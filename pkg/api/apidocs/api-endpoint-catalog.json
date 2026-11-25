@@ -5277,6 +5277,16 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/script-debug/sessions/{session_id}/save",
+      "operationId": "handleSaveScriptDebugSession",
+      "summary": "Save Script Debug Session",
+      "category": "Recording \u0026 Replay",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/script-debug/sessions/{session_id}/step",
       "operationId": "handleStepScriptDebugSession_2",
       "summary": "Step Script Debug Session",
@@ -5450,6 +5460,16 @@
       "path": "/api/v1/scripts/browser-to-http/preview",
       "operationId": "handlePreviewBrowserToHTTP",
       "summary": "Preview Browser To HTTP",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/scripts/debug/concurrency/preflight",
+      "operationId": "handleScriptDebugConcurrencyPreflightDraft",
+      "summary": "Script Debug Concurrency Preflight Draft",
       "category": "Script Authoring",
       "public": false,
       "authenticated": true,
@@ -6230,6 +6250,66 @@
       "path": "/api/v1/scripts/{id}/clone-draft",
       "operationId": "handleCloneScriptDraft",
       "summary": "Clone Script Draft",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/scripts/{id}/debug/concurrency/preflight",
+      "operationId": "handleScriptDebugConcurrencyPreflightStored",
+      "summary": "Script Debug Concurrency Preflight Stored",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/scripts/{id}/debug/runs",
+      "operationId": "handleListScriptDebugRuns",
+      "summary": "List Script Debug Runs",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/scripts/{id}/debug/runs/{run_id}",
+      "operationId": "handleDeleteScriptDebugRun",
+      "summary": "Delete Script Debug Run",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/scripts/{id}/debug/runs/{run_id}",
+      "operationId": "handleGetScriptDebugRun",
+      "summary": "Get Script Debug Run",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/scripts/{id}/debug/runs/{run_id}/evidence",
+      "operationId": "handleGetScriptDebugRunEvidence",
+      "summary": "Get Script Debug Run Evidence",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/scripts/{id}/debug/runs/{run_id}/export",
+      "operationId": "handleExportScriptDebugRun",
+      "summary": "Export Script Debug Run",
       "category": "Script Authoring",
       "public": false,
       "authenticated": true,

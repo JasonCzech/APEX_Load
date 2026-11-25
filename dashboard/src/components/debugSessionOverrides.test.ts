@@ -86,6 +86,14 @@ describe('debug session overrides model', () => {
     expect(sessionOverrideProvenance(draft)).toEqual({ base_url: 'session_override', 'http.keep_alive': 'session_override' })
   })
 
+  it('keeps pacing skipped for single-VUser debug but overridable in multi-VUser mode', () => {
+    expect(setSessionOverride(undefined, 'pacing.delay_ms', 500)).toBeUndefined()
+    const multi = setSessionOverride(undefined, 'pacing.delay_ms', 500, true)
+    expect(sessionOverrideCount(multi, false)).toBe(0)
+    expect(sessionOverrideCount(multi, true)).toBe(1)
+    expect(sessionRuntimeOverrides(multi, true)).toEqual({ pacing: { delay_ms: 500 }, override_fields: ['pacing.delay_ms'] })
+  })
+
   it('resolves a value session override → script → engine default', () => {
     const engine = { base_url: '', http: { request_timeout_ms: 60000, connect_timeout_ms: 30000 } }
     const draft = setSessionOverride(undefined, 'http.connect_timeout_ms', 1500)

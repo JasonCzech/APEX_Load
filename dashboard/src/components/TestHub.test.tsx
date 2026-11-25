@@ -3274,28 +3274,30 @@ describe('TestHub', () => {
     expect(libraryHeaders.some(header => header.includes('Scenario'))).toBe(true)
     expect(libraryHeaders.some(header => header.includes('Test ID'))).toBe(false)
     expect(libraryHeaders.some(header => header.includes('Workload'))).toBe(true)
-    expect(libraryHeaders.some(header => header.includes('Run releases'))).toBe(true)
+    expect(libraryHeaders.some(header => header.includes('Groups'))).toBe(true)
+    expect(libraryHeaders.some(header => header.includes('Runs'))).toBe(true)
     expect(libraryHeaders.some(header => header.includes('Updated'))).toBe(true)
     expect(libraryHeaders.some(header => header.includes('Start'))).toBe(false)
     expect(libraryHeaders.some(header => header.includes('Finish'))).toBe(false)
     expect(libraryHeaders.some(header => header.includes('Last Run'))).toBe(false)
     // No remote workspace rows: every row is local, so there is no Source column.
     expect(libraryHeaders).not.toContain('Source')
-    expect(libraryHeaders).toContain('Assignment')
+    expect(libraryHeaders.some(header => header.includes('Assignment'))).toBe(true)
     // Archive lives in the row's More menu.
     expect(container.querySelector('.scenario-library-table button[aria-label="Archive Pinned Checkout"]')?.closest('.ux-row-actions-menu')).not.toBeNull()
-    expect(container.textContent).toContain('Pinned Checkout')
-    expect(container.textContent).toContain('Specific Hosts')
-    expect(container.textContent).not.toContain('gen-a, gen-b')
-    expect((await openInfoPopover('Pinned Checkout')).textContent).toContain('gen-a, gen-b')
-    expect(container.textContent).not.toContain('run-checkout-1')
-    expect(container.textContent).not.toContain(new Date('2026-05-13T00:00:00Z').toLocaleString())
-    expect(container.textContent).not.toContain(new Date('2026-05-13T00:05:00Z').toLocaleString())
-    expect(container.textContent).toContain('PI29')
-    expect(container.textContent).not.toContain('No data pools')
-    expect(container.textContent).toContain('0 results')
-    expect(container.textContent).not.toContain('Automatic placement')
-    expect(container.textContent).not.toContain('Uses controller recommendations')
+    const row = container.querySelector<HTMLTableRowElement>('.scenario-library-table tbody tr')!
+    expect(row.textContent).toContain('Pinned Checkout')
+    expect(row.textContent).not.toContain('gen-a, gen-b')
+    expect(row.textContent).not.toContain('run-checkout-1')
+    expect(row.textContent).not.toContain('No data pools')
+    await act(async () => { row.click() })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="scenario-library-right-rail"]')!
+    expect(rail.textContent).toContain('Specific Hosts')
+    expect(rail.textContent).toContain('gen-a, gen-b')
+    expect(rail.textContent).toContain('PI29')
+    expect(rail.textContent).toContain('0 results')
+    expect(rail.textContent).not.toContain('Uses controller recommendations')
 
     const searchInput = container.querySelector('input[type="search"]') as HTMLInputElement | null
     expect(searchInput).toBeTruthy()
@@ -3454,20 +3456,16 @@ describe('TestHub', () => {
     expect(apiMock.deleteScenario).not.toHaveBeenCalled()
   })
 
-  it('limits header selection to the current page and offers explicit selection of all matches', async () => {
+  it('selects all scenarios continuously without pagination chrome', async () => {
     const scenarios = Array.from({ length: 12 }, (_, index) => scenarioFixture(`page-${index}`, `Page scenario ${index}`))
     apiMock.listScenarios.mockResolvedValue({ scenarios, count: scenarios.length })
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />))
     await flushPromises()
-    expect(container.textContent).toContain('Showing 1–10 of 12')
+    expect(container.textContent).toContain('12 matching scenarios')
+    expect(container.querySelector('.library-pagination')).toBeNull()
+    expect(container.textContent).toContain('Page scenario 11')
     await act(async () => container.querySelector<HTMLInputElement>('input[aria-label="Select all scenarios on this page"]')!.click())
-    expect(container.textContent).toContain('Delete Selected (10)')
-    await clickButton('Select all 12 matching scenarios')
     expect(container.textContent).toContain('Delete Selected (12)')
-    await clickButton('Next')
-    expect(container.textContent).toContain('Showing 11–12 of 12')
-    await act(async () => container.querySelector<HTMLInputElement>('input[aria-label="Select all scenarios on this page"]')!.click())
-    expect(container.textContent).toContain('Delete Selected (10)')
   })
 
   it('selects all visible scenarios and preserves failed rows after a partial bulk delete', async () => {
@@ -4441,8 +4439,12 @@ describe('TestHub', () => {
     await flushPromises()
 
     expect(container.textContent).toContain('Mobile Checkout')
-    expect(container.textContent).toContain('Browser')
-    expect((await openInfoPopover('Mobile Checkout')).textContent).toContain('iphone_se · Portrait · Touch enabled · Headed')
+    const mobileRow = container.querySelector<HTMLTableRowElement>('.scenario-library-table tbody tr')!
+    await act(async () => { mobileRow.click() })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="scenario-library-right-rail"]')!
+    expect(rail.textContent).toContain('Browser')
+    expect(rail.textContent).toContain('iphone_se · Portrait · Touch enabled · Headed')
   })
 
   it('applies workload templates and renders load-model validation findings', async () => {
@@ -4896,7 +4898,11 @@ describe('TestHub', () => {
     apiMock.listScenarios.mockResolvedValue({ scenarios: [stored], count: 1 })
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
     await flushPromises()
-    await clickButton('Edit')
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Edit Edit steps"]')?.click()
+      await Promise.resolve()
+    })
+    await flushPromises()
     expect(container.querySelector('.scenario-builder-mode')?.textContent).toBe('Editing')
     expect(container.querySelector('[aria-label="How to start this scenario"]')).toBeNull()
     // On Start; the saved steps after it are done.
@@ -4912,7 +4918,11 @@ describe('TestHub', () => {
     apiMock.listScenarioDrafts.mockResolvedValue({ drafts: [{ id: 'scenario-draft-3', project_id: 'project-1', scenario_id: 'edited', scenario_name: 'Edited', name: 'Edited changes', revision: 1, updated_by: 'Grace', created_at: '', updated_at: '2026-10-13T10:00:00Z' }], count: 1 })
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
     await flushPromises()
-    await clickButton('Edit')
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Edit Edited"]')?.click()
+      await Promise.resolve()
+    })
+    await flushPromises()
     const note = container.querySelector('.scenario-save-notice[role="note"]')?.textContent
     expect(note).toContain('Grace saved a draft of changes to this scenario')
     expect(note).toContain('continue “Edited changes” from the library')
@@ -5102,18 +5112,23 @@ describe('TestHub', () => {
     expect(container.querySelector('.ux-library-filters-toggle')?.getAttribute('aria-expanded')).toBe('false')
     expect(container.querySelector('.library-pagination')).toBeNull()
 
-    const rows = Array.from(container.querySelectorAll('.scenario-library-table tbody tr'))
+    const rows = Array.from(container.querySelectorAll<HTMLTableRowElement>('.scenario-library-table tbody tr'))
     // One action in the row; View runs, Edit and the rest are in More.
     const cell = rows[0].querySelector('.library-row-actions-cell')!
     expect(Array.from(cell.querySelectorAll(':scope > button')).map(button => button.textContent)).toEqual(['New run'])
     const more = Array.from(cell.querySelectorAll('.scenario-more-actions button')).map(button => button.textContent)
     expect(more).toEqual(expect.arrayContaining(['View runs', 'Edit', 'Edit run settings', 'Edit data', 'Duplicate']))
-    // The load model by name, and a shared name flagged with the reference that tells the rows apart.
+    // The load model by name stays on one line, while Duplicate name and ref keys live in Details.
     expect(rows[0].textContent).toContain('Closed VUser')
     expect(rows[0].textContent).not.toContain('closed-vuser')
-    expect(rows[0].textContent).toContain('Duplicate name')
-    expect(rows[0].textContent).toContain('SCN-0001')
-    expect(rows[1].textContent).toContain('SCN-0002')
+    await act(async () => { rows[0].click() })
+    await flushPromises()
+    const rail = container.querySelector('[data-testid="scenario-library-right-rail"]')!
+    expect(rail.textContent).toContain('Duplicate name')
+    expect(rail.textContent).toContain('SCN-0001')
+    await act(async () => { rows[1].click() })
+    await flushPromises()
+    expect(rail.textContent).toContain('SCN-0002')
     // Assignment says what it is.
     expect(container.querySelector('.scenario-library-table thead button[aria-label="About assignment"]')).not.toBeNull()
   })
@@ -8024,7 +8039,10 @@ describe('TestHub', () => {
     // Open saved scenario 'edit-1': Release changes mark dirty, and scenario:<id> autosaves alongside 'new'.
     await clickButton('Cancel')
     await flushPromises()
-    await clickButton('Edit')
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Edit Editable scenario"]')?.click()
+      await Promise.resolve()
+    })
     await flushPromises()
     expect(container.querySelector('.scenario-builder-progress')?.textContent).toContain('Editing · Saved')
 
@@ -10003,6 +10021,53 @@ describe('TestHub', () => {
     await act(async () => { activeHelpTab.click() })
     await act(async () => { peakVUsersInput.focus() })
     expect(container.querySelector('[data-testid="scenario-help-current-value"]')?.textContent).toBe('45 VUsers')
+  })
+
+  it('sorts scenarios by peak VUsers and Assignment and persists archiveState in session storage', async () => {
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [
+        {
+          ...scenarioFixture('scn-low', 'Low Load'),
+          scripts: [{ order: 0, script_id: 's1', vusers: 5 }],
+          library_assignment: { revision: 1, application: { id: 'a1', name: 'Payments' }, releases: [] },
+        },
+        {
+          ...scenarioFixture('scn-high', 'High Load'),
+          scripts: [{ order: 0, script_id: 's2', vusers: 50 }],
+          library_assignment: { revision: 1, application: { id: 'a2', name: 'Billing' }, releases: [] },
+        },
+        {
+          ...scenarioFixture('scn-arch', 'Archived Load'),
+          archived_at: '2026-10-01T00:00:00Z',
+          scripts: [{ order: 0, script_id: 's3', vusers: 10 }],
+        },
+      ],
+      count: 3,
+    })
+
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
+    await flushPromises()
+
+    const workloadSort = Array.from(container.querySelectorAll<HTMLButtonElement>('th button')).find(btn => btn.textContent?.includes('Workload'))!
+    await act(async () => { workloadSort.click() })
+    const rowsByVUsers = Array.from(container.querySelectorAll('.scenario-library-table tbody tr td.cell-name')).map(cell => cell.textContent?.trim())
+    expect(rowsByVUsers).toEqual(['High Load', 'Low Load'])
+
+    const assignSort = Array.from(container.querySelectorAll<HTMLButtonElement>('th button')).find(btn => btn.textContent?.includes('Assignment'))!
+    await act(async () => { assignSort.click() })
+    const rowsByAssign = Array.from(container.querySelectorAll('.scenario-library-table tbody tr td.cell-name')).map(cell => cell.textContent?.trim())
+    expect(rowsByAssign).toEqual(['High Load', 'Low Load'])
+
+    const archiveSelect = Array.from(container.querySelectorAll<HTMLSelectElement>('.ux-library-filter-fields select')).find(select => select.closest('label')?.textContent?.includes('Scenario archive state'))!
+    await act(async () => { setSelectValue(archiveSelect, 'archived') })
+    expect(container.textContent).toContain('Archived Load')
+    expect(container.textContent).not.toContain('High Load')
+
+    await act(async () => { root.unmount() })
+    root = createRoot(container)
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
+    await flushPromises()
+    expect(container.textContent).toContain('Archived Load')
   })
 })
 

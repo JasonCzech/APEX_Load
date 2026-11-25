@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -49,7 +50,10 @@ var newerBuildSchemaErrors = map[string]string{
 	"index no column":      `CREATE INDEX future_i ON future_t(nocol)`,
 }
 
-const newerLedgerRow = `INSERT INTO schema_migrations (version, name, fingerprint, applied_at) VALUES (101, 'release-101', 'f', CURRENT_TIMESTAMP)`
+func newerLedgerRow() string {
+	next := currentSchemaRelease(storeDialectSQLite).Version + 1
+	return fmt.Sprintf("INSERT INTO schema_migrations (version, name, fingerprint, applied_at) VALUES (%d, 'release-%d', 'f', CURRENT_TIMESTAMP)", next, next)
+}
 
 // A database with a newer ledger whose schema holds anything this SQLite
 // rejects is newer_build, whatever SQLite's message says.
@@ -57,7 +61,7 @@ func TestNewerBuildSchemaErrorsAreNewerBuildWhateverTheMessage(t *testing.T) {
 	for name, statement := range newerBuildSchemaErrors {
 		t.Run(name, func(t *testing.T) {
 			path := baselineDatabaseWith(t)
-			rawSQLiteExec(t, path, append([]string{newerLedgerRow}, futureStatement(statement)...)...)
+			rawSQLiteExec(t, path, append([]string{newerLedgerRow()}, futureStatement(statement)...)...)
 			err := openAndClose(path)
 			if err == nil {
 				return // this SQLite parses it after all
@@ -76,7 +80,7 @@ func TestStructuralSchemaErrorsDeferToTheLedger(t *testing.T) {
 	const invalidRootpage = `UPDATE sqlite_master SET rootpage=9999999 WHERE name='future_i'`
 	t.Run("newer ledger", func(t *testing.T) {
 		path := baselineDatabaseWith(t)
-		rawSQLiteExec(t, path, newerLedgerRow, `CREATE TABLE future_t (a INTEGER)`, `CREATE INDEX future_i ON future_t(a)`, `PRAGMA writable_schema=ON`, invalidRootpage)
+		rawSQLiteExec(t, path, newerLedgerRow(), `CREATE TABLE future_t (a INTEGER)`, `CREATE INDEX future_i ON future_t(a)`, `PRAGMA writable_schema=ON`, invalidRootpage)
 		wantRefusalCause(t, openAndClose(path), SchemaRefusalNewerBuild)
 	})
 	t.Run("no APEX Load tables", func(t *testing.T) {

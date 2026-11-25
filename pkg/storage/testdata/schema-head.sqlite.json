@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
-  "version": 100,
-  "fingerprint": "175676e9575bca9107cca47697c5a4bfc8b131349e5cc2816862e7a33842f88f",
+  "version": 101,
+  "fingerprint": "f8a9d20b248379159349b4a8ef019d69f5ecfb405badeff61099b95bd282e411",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3125,6 +3125,29 @@
       ]
     },
     {
+      "name": "run_change_log",
+      "primary_key": ["revision","test_id"],
+      "columns": [
+        {"name":"changed_at","type":"DATETIME","not_null":true},
+        {"name":"op","type":"TEXT","not_null":true},
+        {"name":"revision","type":"BIGINT","not_null":true},
+        {"name":"test_id","type":"TEXT","not_null":true}
+      ],
+      "indexes": [
+        {"name":"idx_run_change_log_changed_at","columns":["changed_at"],"origin":"index"},
+        {"name":"sqlite_autoindex_run_change_log_1","columns":["revision","test_id"],"unique":true,"origin":"primary_key"}
+      ]
+    },
+    {
+      "name": "run_change_revision",
+      "primary_key": ["id"],
+      "columns": [
+        {"name":"id","type":"INTEGER"},
+        {"name":"pruned_through","type":"BIGINT","not_null":true,"default":"0"},
+        {"name":"revision","type":"BIGINT","not_null":true}
+      ]
+    },
+    {
       "name": "run_evidence_receipts",
       "primary_key": ["test_id","source_identity","source_generation"],
       "columns": [
@@ -3198,11 +3221,14 @@
       "columns": [
         {"name":"collector_id","type":"TEXT","not_null":true},
         {"name":"expires_at","type":"DATETIME","not_null":true},
+        {"name":"has_provider_cursor","type":"INTEGER","not_null":true,"default":"0"},
         {"name":"id","type":"TEXT"},
         {"name":"management_config_key","type":"TEXT"},
         {"name":"next_sequence","type":"BIGINT","not_null":true,"default":"0"},
+        {"name":"pack","type":"TEXT","not_null":true,"default":"''"},
         {"name":"payload","type":"TEXT","not_null":true},
         {"name":"project_id","type":"TEXT","not_null":true},
+        {"name":"retired_continuations_pending","type":"INTEGER","not_null":true,"default":"0"},
         {"name":"source_id","type":"TEXT"},
         {"name":"state","type":"TEXT","not_null":true},
         {"name":"test_id","type":"TEXT","not_null":true}
@@ -3214,6 +3240,7 @@
       "indexes": [
         {"name":"idx_monitor_jobs_management","columns":["project_id","source_id","management_config_key","state","expires_at"],"origin":"index"},
         {"name":"idx_monitor_jobs_source","columns":["project_id","source_id","state"],"origin":"index"},
+        {"name":"idx_run_monitor_jobs_pack_has_provider_cursor_expires_at_id","columns":["pack","has_provider_cursor","expires_at","id"],"origin":"index"},
         {"name":"idx_run_monitor_jobs_poll","columns":["collector_id","state","expires_at"],"origin":"index"},
         {"name":"idx_run_monitor_jobs_test","columns":["test_id"],"origin":"index"},
         {"name":"sqlite_autoindex_run_monitor_jobs_1","columns":["id"],"unique":true,"origin":"primary_key"}
@@ -3752,6 +3779,70 @@
       ]
     },
     {
+      "name": "script_data_pool_links",
+      "primary_key": ["script_id","ordinal"],
+      "columns": [
+        {"name":"alias","type":"TEXT","not_null":true},
+        {"name":"ordinal","type":"INTEGER","not_null":true},
+        {"name":"pool_id","type":"TEXT","not_null":true},
+        {"name":"project_id","type":"TEXT","not_null":true},
+        {"name":"script_id","type":"TEXT","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["pool_id"],"parent_table":"shared_data_pools","parent_columns":["id"],"on_delete":"NO ACTION"},
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["script_id"],"parent_table":"scripts","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_script_data_pool_links_pool_id","columns":["pool_id"],"origin":"index"},
+        {"name":"idx_script_data_pool_links_project_id","columns":["project_id"],"origin":"index"},
+        {"name":"sqlite_autoindex_script_data_pool_links_1","columns":["script_id","ordinal"],"unique":true,"origin":"primary_key"}
+      ]
+    },
+    {
+      "name": "script_debug_runs",
+      "primary_key": ["id"],
+      "columns": [
+        {"name":"client_context_json","type":"TEXT","not_null":true,"default":"'{}'"},
+        {"name":"completed_at","type":"DATETIME","not_null":true},
+        {"name":"config_json","type":"TEXT","not_null":true,"default":"'{}'"},
+        {"name":"created_at","type":"DATETIME","not_null":true},
+        {"name":"created_by","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"duration_ms","type":"INTEGER","not_null":true,"default":"0"},
+        {"name":"evidence_bytes","type":"INTEGER","not_null":true,"default":"0"},
+        {"name":"evidence_json","type":"TEXT","not_null":true},
+        {"name":"expires_at","type":"DATETIME","not_null":true},
+        {"name":"header_json","type":"TEXT","not_null":true},
+        {"name":"id","type":"TEXT"},
+        {"name":"iterations","type":"INTEGER","not_null":true,"default":"0"},
+        {"name":"mode","type":"TEXT","not_null":true},
+        {"name":"name","type":"TEXT","not_null":true},
+        {"name":"note","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"outcome","type":"TEXT","not_null":true},
+        {"name":"project_id","type":"TEXT","not_null":true},
+        {"name":"protocol","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"script_content_hash","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"script_content_revision","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"script_id","type":"TEXT","not_null":true},
+        {"name":"source_session_id","type":"TEXT","not_null":true},
+        {"name":"started_at","type":"DATETIME","not_null":true},
+        {"name":"stop_mode","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"summary_json","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"vusers","type":"INTEGER","not_null":true,"default":"1"}
+      ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["script_id"],"parent_table":"scripts","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_script_debug_runs_expires","columns":["expires_at"],"origin":"index"},
+        {"name":"idx_script_debug_runs_project_id","columns":["project_id"],"origin":"index"},
+        {"name":"idx_script_debug_runs_script_created","columns":["script_id","created_at"],"origin":"index"},
+        {"name":"idx_script_debug_runs_source_session","columns":["source_session_id"],"unique":true,"origin":"index"},
+        {"name":"sqlite_autoindex_script_debug_runs_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ]
+    },
+    {
       "name": "script_library_assignments",
       "primary_key": ["item_id"],
       "columns": [
@@ -3840,6 +3931,7 @@
         {"name":"generated_from","type":"TEXT"},
         {"name":"goal_config_json","type":"TEXT"},
         {"name":"id","type":"TEXT"},
+        {"name":"import_source","type":"TEXT"},
         {"name":"init","type":"TEXT"},
         {"name":"metadata_json","type":"TEXT"},
         {"name":"name","type":"TEXT"},
@@ -3858,6 +3950,7 @@
       "indexes": [
         {"name":"idx_scripts_folder_id","columns":["folder_id"],"origin":"index"},
         {"name":"idx_scripts_project_id_created_at_id","columns":["project_id","created_at","id"],"descending":[false,true,false],"origin":"index"},
+        {"name":"idx_scripts_project_id_import_source","columns":["project_id","import_source"],"origin":"index"},
         {"name":"idx_scripts_ref_key","columns":["ref_key"],"unique":true,"predicate":"ref_key IS NOT NULL AND ref_key != ''","origin":"index"},
         {"name":"sqlite_autoindex_scripts_1","columns":["id"],"unique":true,"origin":"primary_key"}
       ],
@@ -4176,6 +4269,7 @@
         {"name":"groups_json","type":"TEXT"},
         {"name":"id","type":"TEXT"},
         {"name":"initial_provenance_json","type":"TEXT"},
+        {"name":"interval_rows_pruned_at","type":"DATETIME"},
         {"name":"joint_evidence_json","type":"TEXT"},
         {"name":"materialization_key","type":"TEXT"},
         {"name":"monitor_bindings_json","type":"TEXT"},
@@ -4205,6 +4299,7 @@
         {"name":"telemetry_budget_policy_id","type":"TEXT"},
         {"name":"telemetry_checkpoint_json","type":"TEXT"},
         {"name":"telemetry_checkpoint_revision","type":"BIGINT","not_null":true,"default":"0"},
+        {"name":"terminal_summary_json","type":"TEXT"},
         {"name":"termination_mode","type":"TEXT","not_null":true,"default":"'duration'"},
         {"name":"timeslot_id","type":"TEXT"},
         {"name":"total_vusers","type":"INTEGER"},
@@ -4230,6 +4325,11 @@
         {"name":"idx_tests_status_start_time","columns":["status","start_time"],"descending":[false,true],"origin":"index"},
         {"name":"idx_tests_timeslot","columns":["timeslot_id"],"origin":"index"},
         {"name":"sqlite_autoindex_tests_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "triggers": [
+        "apexload_run_change_delete",
+        "apexload_run_change_insert",
+        "apexload_run_change_update"
       ]
     },
     {

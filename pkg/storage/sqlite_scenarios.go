@@ -562,6 +562,9 @@ func (s *SQLiteStore) deleteScenario(id string, guard *ScenarioWriterGuard) erro
 	if _, err := tx.Exec(`DELETE FROM scenarios WHERE id = ?`, id); err != nil {
 		return err
 	}
+	if err := lockPostgresRevisionSingletonsBeforeCommit(tx); err != nil {
+		return err
+	}
 	return commitScenarioWriterTx(tx)
 }
 

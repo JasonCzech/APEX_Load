@@ -348,7 +348,7 @@ export function useScriptAuthoringSession({ initialScript, initiallyDirty: given
     return {
       requestId: latestRequestRef.current,
       stored,
-      sent: { fingerprint: draft.fingerprint, contentRevision: current?.contentRevision ?? '', context: current?.context ?? '' },
+      sent: { fingerprint: draft.fingerprint, contentRevision: contentRevisionRef.current, context: contextRef.current },
       issuedAgainst: current,
     }
   }, [readCurrentBinding])

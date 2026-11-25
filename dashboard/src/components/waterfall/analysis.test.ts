@@ -67,6 +67,18 @@ describe('waterfall tree views', () => {
       ['it', 0, 1, 2, null], ['slow', 1, 1, 3, 'it'], ['mid', 1, 2, 3, 'it'], ['fast', 1, 3, 3, 'it'], ['it2', 0, 2, 2, null],
     ])
     expect(flattenAll([iteration, second]).map(n => n.id)).toEqual(['it', 'slow', 'fast', 'mid', 'it2', 'z'])
+
+    // Concurrency VUser roots keep VUser order under chronological (Lifecycle at once last),
+    // sort under slowest mode, and keep each VUser's lifecycle/iteration children in order.
+    const vuInit: WaterfallNode = { ...parent('vu:0:init', [leaf('i1', 10, 40)]), kind: 'iteration' }
+    const vuIter: WaterfallNode = { ...parent('vu:0:it:1', [leaf('a1', 50, 100), leaf('a2', 110, 310)]), kind: 'iteration' }
+    const vuFast: WaterfallNode = { ...parent('vuser:0', [vuInit, vuIter]), kind: 'iteration', startMs: 10 }
+    const vuSlow: WaterfallNode = { ...parent('vuser:1', [leaf('s1', 5, 500)]), kind: 'iteration', startMs: 5 }
+    const vuLifecycle: WaterfallNode = { ...parent('vuser:-1', [leaf('l1', 0, 20)]), kind: 'iteration', startMs: 0 }
+    expect(flattenVisible([vuFast, vuSlow, vuLifecycle], new Set(), 'chronological').map(r => r.node.id)).toEqual(['vuser:0', 'vuser:1', 'vuser:-1'])
+    expect(flattenVisible([vuFast, vuSlow, vuLifecycle], new Set(['vuser:0', 'vu:0:it:1']), 'slowest').map(r => r.node.id)).toEqual([
+      'vuser:1', 'vuser:0', 'vu:0:init', 'vu:0:it:1', 'a2', 'a1', 'vuser:-1',
+    ])
   })
 
   it('filters to matches while keeping their ancestors', () => {

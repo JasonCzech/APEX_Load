@@ -5,10 +5,12 @@ import {
   MAX_ERROR_RETRIES,
   MAX_PROTOCOL_TIMEOUT_MS,
   MAX_THINK_TIME_PERCENT,
+  PACING_TYPE_OPTIONS,
   RETRY_BACKOFF_OPTIONS,
   THINK_TIME_TYPE_OPTIONS,
   type OverrideOption,
 } from './runtime-settings/scenarioOverrideOptions'
+import { CONCURRENCY_DEBUG_PROTOCOLS } from './debugConcurrencyModel'
 import { HTTP_SOAP_OVERRIDE_FIELD_SPECS } from './runtime-settings/httpSoapOverrideFieldSpecs'
 import { effectiveRuntimeValue, isBaseURLApplicable, overrideFieldValue } from './runtimeSettingsModel'
 import { isSessionOverridden, promoteSessionOverrides, scriptDefaultHeaderValue, sessionOverridePaths, type DebugSessionOverrideDraft } from './debugSessionOverrides'
@@ -34,14 +36,17 @@ export interface DebugOverrideFieldSpec {
   group: CanonicalRuntimeGroupId
   /**
    * 'http' = HTTP-like protocols only; 'soap' = SOAP only; 'target' = every
-   * protocol whose executor reads config.base_url; unset = every protocol.
+   * protocol whose executor reads config.base_url; 'multiVUser' = concurrency-capable
+   * protocols when multi-VUser pacing overrides are active; unset = every protocol.
    */
-  scope?: 'http' | 'soap' | 'target'
+  scope?: 'http' | 'soap' | 'target' | 'multiVUser'
   /**
    * Shown only while the effective think-time type uses it (std dev for
    * gaussian, percentages for random_percentage), or while the session sets it.
    */
   thinkTimeMode?: 'std' | 'percent'
+  /** Shown only while the effective pacing type uses it, or while the session sets it. */
+  pacingModes?: readonly string[]
   /**
    * A WS-Security UsernameToken leaf that only makes sense on a token: with no
    * username in the script or the session, an override would allocate a token
@@ -118,17 +123,36 @@ const AUTHORED_DEBUG_OVERRIDE_FIELDS: readonly AuthoredDebugOverrideField[] = [
   { path: 'log.max_response_bytes', kind: 'number', min: 0, max: LOG_MAX_RESPONSE_BYTES },
 ]
 
-// Each field takes its label (unit included) and canonical group from the
-// generated config catalog, so the debugger, the group editor and the run
-// report call one field the same thing and file it in the same group.
-export const DEBUG_OVERRIDE_FIELDS: readonly DebugOverrideFieldSpec[] = AUTHORED_DEBUG_OVERRIDE_FIELDS.map(spec => {
+const AUTHORED_MULTI_VUSER_DEBUG_OVERRIDE_FIELDS: readonly AuthoredDebugOverrideField[] = [
+  // Inter-iteration pacing (honored in multi-VUser debug runs; skipped in single-VUser replay).
+  { path: 'pacing.type', kind: 'select', scope: 'multiVUser', options: PACING_TYPE_OPTIONS },
+  { path: 'pacing.delay_ms', kind: 'number', scope: 'multiVUser', pacingModes: ['fixed_delay'], min: 0, max: MAX_PROTOCOL_TIMEOUT_MS },
+  { path: 'pacing.min_delay_ms', kind: 'number', scope: 'multiVUser', pacingModes: ['random_delay'], min: 0, max: MAX_PROTOCOL_TIMEOUT_MS },
+  { path: 'pacing.max_delay_ms', kind: 'number', scope: 'multiVUser', pacingModes: ['random_delay'], min: 0, max: MAX_PROTOCOL_TIMEOUT_MS },
+  { path: 'pacing.interval_ms', kind: 'number', scope: 'multiVUser', pacingModes: ['fixed_interval'], min: 0, max: MAX_PROTOCOL_TIMEOUT_MS },
+  { path: 'pacing.min_interval_ms', kind: 'number', scope: 'multiVUser', pacingModes: ['random_interval'], min: 0, max: MAX_PROTOCOL_TIMEOUT_MS },
+  { path: 'pacing.max_interval_ms', kind: 'number', scope: 'multiVUser', pacingModes: ['random_interval'], min: 0, max: MAX_PROTOCOL_TIMEOUT_MS },
+  { path: 'pacing.tps', kind: 'number', scope: 'multiVUser', pacingModes: ['tps'], min: 0, max: 1_000_000, decimal: true },
+]
+
+function materializeDebugOverrideField(spec: AuthoredDebugOverrideField): DebugOverrideFieldSpec {
   const field = runtimeConfigField(spec.path)
   if (!field) {
     if (spec.label && spec.group) return { ...spec, label: spec.label, group: spec.group }
     throw new Error(`debug override field ${spec.path} is not a config catalog path`)
   }
   return { ...spec, label: runtimeConfigFieldDisplayLabel(spec.path)!, group: field.group }
-})
+}
+
+// Each field takes its label (unit included) and canonical group from the
+// generated config catalog, so the debugger, the group editor and the run
+// report call one field the same thing and file it in the same group.
+export const DEBUG_OVERRIDE_FIELDS: readonly DebugOverrideFieldSpec[] = AUTHORED_DEBUG_OVERRIDE_FIELDS.map(materializeDebugOverrideField)
+
+/** Additional debug session override fields available only in multi-VUser runs. */
+export const MULTI_VUSER_DEBUG_OVERRIDE_FIELDS: readonly DebugOverrideFieldSpec[] = AUTHORED_MULTI_VUSER_DEBUG_OVERRIDE_FIELDS.map(materializeDebugOverrideField)
+
+const ALL_DEBUG_OVERRIDE_FIELDS: readonly DebugOverrideFieldSpec[] = [...DEBUG_OVERRIDE_FIELDS, ...MULTI_VUSER_DEBUG_OVERRIDE_FIELDS]
 
 /** The header map whose keys the editor overrides one at a time (http.default_headers.NAME). */
 export const DEBUG_HEADER_MAP_PATH = 'http.default_headers'
@@ -139,8 +163,12 @@ export const DEBUG_HEADER_EDITOR_LABEL = 'Default headers'
 export { isDebugHttpLikeProtocol }
 
 /** Whether a field's protocol scope admits `protocol`. */
-function fieldAppliesToProtocol(field: DebugOverrideFieldSpec, protocol?: string): boolean {
+function fieldAppliesToProtocol(field: DebugOverrideFieldSpec, protocol?: string, multiVUser = false): boolean {
   if (field.scope === undefined) return true
+  if (field.scope === 'multiVUser') {
+    const normalized = (protocol || 'http').trim().toLowerCase() || 'http'
+    return multiVUser && CONCURRENCY_DEBUG_PROTOCOLS.has(normalized)
+  }
   if (field.scope === 'http') return isDebugHttpLikeProtocol(protocol)
   // The catalog's base_url protocols decide, by protocol family (jms-solace is
   // JMS, http/2 is HTTP): messaging, database, network, device and Java VUser
@@ -156,22 +184,33 @@ export function thinkTimeModeUsesField(spec: DebugOverrideFieldSpec, thinkTimeTy
   return spec.thinkTimeMode === 'std' ? thinkTimeUsesStdDeviation(type) : type === 'random_percentage'
 }
 
+/** Whether the effective pacing type uses a mode-specific field. */
+export function pacingModeUsesField(spec: DebugOverrideFieldSpec, pacingType: unknown): boolean {
+  if (!spec.pacingModes) return true
+  const type = typeof pacingType === 'string' ? pacingType.trim().toLowerCase() : ''
+  return spec.pacingModes.includes(type)
+}
+
 /** Session overrides cover these settings only; the rest come from the script's runtime settings. */
 export const DEBUG_SESSION_OVERRIDE_SCOPE = 'Session overrides cover the base URL, HTTP, SOAP, think time, error handling and logging settings.'
 
 /**
  * What the panel renders as rail search references, so debug search hits exactly what it shows:
- * the offered fields (a mode-specific think-time field only while the effective type uses it or
- * the session sets it, as the panel filters them), and for HTTP-like protocols the Default
- * headers editor with each session header row.
+ * the offered fields (mode-specific think-time/pacing fields only while the effective type uses
+ * them or the session sets them, as the panel filters them), and for HTTP-like protocols the
+ * Default headers editor with each session header row.
  */
 export function debugOverrideSearchFields(
   protocol?: string,
-  shown: { thinkTimeType?: unknown; overrides?: DebugSessionOverrideDraft } = {},
+  shown: { thinkTimeType?: unknown; pacingType?: unknown; multiVUser?: boolean; overrides?: DebugSessionOverrideDraft } = {},
 ): Array<{ path: string; group: CanonicalRuntimeGroupId; label: string }> {
-  const fields = DEBUG_OVERRIDE_FIELDS
-    .filter(field => fieldAppliesToProtocol(field, protocol))
-    .filter(field => thinkTimeModeUsesField(field, shown.thinkTimeType) || isSessionOverridden(shown.overrides, field.path))
+  const multiVUser = Boolean(shown.multiVUser)
+  const fields = ALL_DEBUG_OVERRIDE_FIELDS
+    .filter(field => fieldAppliesToProtocol(field, protocol, multiVUser))
+    .filter(field => (
+      (thinkTimeModeUsesField(field, shown.thinkTimeType) && pacingModeUsesField(field, shown.pacingType))
+      || isSessionOverridden(shown.overrides, field.path, multiVUser)
+    ))
     .map(field => ({ path: field.path, group: field.group, label: field.label }))
   if (!isDebugHttpLikeProtocol(protocol)) return fields
   const headerGroup: CanonicalRuntimeGroupId = 'protocol_behavior_session'
@@ -183,8 +222,8 @@ export function debugOverrideSearchFields(
 }
 
 /** The fields a group offers for a protocol. */
-export function debugOverrideFieldsFor(group: CanonicalRuntimeGroupId, protocol?: string): DebugOverrideFieldSpec[] {
-  return DEBUG_OVERRIDE_FIELDS.filter(field => field.group === group && fieldAppliesToProtocol(field, protocol))
+export function debugOverrideFieldsFor(group: CanonicalRuntimeGroupId, protocol?: string, multiVUser = false): DebugOverrideFieldSpec[] {
+  return ALL_DEBUG_OVERRIDE_FIELDS.filter(field => field.group === group && fieldAppliesToProtocol(field, protocol, multiVUser))
 }
 
 /** The session's per-header overrides (name → value; undefined = explicit removal). */
@@ -196,10 +235,10 @@ export function sessionHeaderOverrides(draft?: DebugSessionOverrideDraft): Array
 }
 
 /** Every overridden path no field control renders (so each still has a reset). */
-export function unrenderedSessionOverrides(draft: DebugSessionOverrideDraft | undefined, protocol?: string): string[] {
+export function unrenderedSessionOverrides(draft: DebugSessionOverrideDraft | undefined, protocol?: string, multiVUser = false): string[] {
   const httpLike = isDebugHttpLikeProtocol(protocol)
-  const rendered = new Set(DEBUG_OVERRIDE_FIELDS.filter(field => fieldAppliesToProtocol(field, protocol)).map(field => field.path))
-  return sessionOverridePaths(draft).filter(path => !rendered.has(path) && !(httpLike && path.startsWith(`${DEBUG_HEADER_MAP_PATH}.`)))
+  const rendered = new Set(ALL_DEBUG_OVERRIDE_FIELDS.filter(field => fieldAppliesToProtocol(field, protocol, multiVUser)).map(field => field.path))
+  return sessionOverridePaths(draft, multiVUser).filter(path => !rendered.has(path) && !(httpLike && path.startsWith(`${DEBUG_HEADER_MAP_PATH}.`)))
 }
 
 export interface PromotePreviewRow {
@@ -229,11 +268,11 @@ function scriptValueAt(config: ScriptConfig, path: string): unknown {
  * path with the script's current value and the session's value, plus the
  * paths promotion leaves in the session (no script setting holds them).
  */
-export function sessionPromotePreview(config: ScriptConfig, draft?: DebugSessionOverrideDraft): { groups: PromotePreviewGroup[]; skipped: string[]; count: number } {
-  const { promoted, skipped } = promoteSessionOverrides(config, draft)
+export function sessionPromotePreview(config: ScriptConfig, draft?: DebugSessionOverrideDraft, multiVUser = false): { groups: PromotePreviewGroup[]; skipped: string[]; count: number } {
+  const { promoted, skipped } = promoteSessionOverrides(config, draft, multiVUser)
   const byGroup = new Map<CanonicalRuntimeGroupId | 'other', PromotePreviewRow[]>()
   for (const path of promoted) {
-    const spec = DEBUG_OVERRIDE_FIELDS.find(field => field.path === path)
+    const spec = ALL_DEBUG_OVERRIDE_FIELDS.find(field => field.path === path)
     const groupId = spec?.group ?? getCanonicalGroupForPath(path) ?? 'other'
     const current = scriptValueAt(config, path)
     const row: PromotePreviewRow = {

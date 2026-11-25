@@ -49,6 +49,13 @@ type VUser struct {
 	debugRetryEvidence    *ReplayActionEvent
 	debugRetryError       error
 	debugRetryGroupCount  int
+	debugSink             DebugEvidenceSink
+	debugSampled          bool
+	debugHARCapture       *protocol.ReplayHARCapture
+	debugActionIndex      int
+	iterationSink         IterationSink
+	initFailedNotified    bool
+	logHandler            slog.Handler
 
 	webSocketCallbackSteps []dsl.Action
 	inWebSocketCallback    bool
@@ -472,20 +479,29 @@ func (vu *VUser) runLifecycleActions(ctx context.Context, actions []dsl.Action, 
 }
 
 func (vu *VUser) runLifecycleActionsWithContexts(actionCtx, boundaryCtx context.Context, actions []dsl.Action, phase string, ignoreErrors bool, logger *slog.Logger, logCfg dsl.LogConfig, errCfg dsl.ErrorHandlingConfig) bool {
+	return vu.runLifecycleActionsInternal(actionCtx, boundaryCtx, actions, phase, ignoreErrors, logger, logCfg, errCfg, false)
+}
+
+func (vu *VUser) runNestedLifecycleActions(ctx context.Context, actions []dsl.Action, phase string, ignoreErrors bool, logger *slog.Logger, logCfg dsl.LogConfig, errCfg dsl.ErrorHandlingConfig) bool {
+	return vu.runLifecycleActionsInternal(ctx, ctx, actions, phase, ignoreErrors, logger, logCfg, errCfg, true)
+}
+
+func (vu *VUser) runLifecycleActionsInternal(actionCtx, boundaryCtx context.Context, actions []dsl.Action, phase string, ignoreErrors bool, logger *slog.Logger, logCfg dsl.LogConfig, errCfg dsl.ErrorHandlingConfig, preserveDebugActionIndex bool) bool {
 	previousPhase := vu.resultPhase
 	vu.resultPhase = strings.ToLower(strings.TrimSpace(phase))
 	defer func() { vu.resultPhase = previousPhase }()
 	lc := &lifecycleRun{
-		vu:                  vu,
-		actionCtx:           actionCtx,
-		boundaryCtx:         boundaryCtx,
-		softBoundaryCtx:     boundaryCtx,
-		entitledBoundaryCtx: actionCtx,
-		phase:               phase,
-		ignoreErrors:        ignoreErrors,
-		logger:              logger,
-		logCfg:              logCfg,
-		errCfg:              errCfg,
+		vu:                       vu,
+		actionCtx:                actionCtx,
+		boundaryCtx:              boundaryCtx,
+		softBoundaryCtx:          boundaryCtx,
+		entitledBoundaryCtx:      actionCtx,
+		phase:                    phase,
+		ignoreErrors:             ignoreErrors,
+		preserveDebugActionIndex: preserveDebugActionIndex,
+		logger:                   logger,
+		logCfg:                   logCfg,
+		errCfg:                   errCfg,
 	}
 	if ignoreErrors {
 		lc.errCfg.ContinueOnError = dsl.ContinueOnErrorValue(true)
@@ -516,13 +532,14 @@ type lifecycleRun struct {
 	// entitledBoundaryCtx the one it switches to while the phase holds a goal
 	// reservation: a source transaction's, or a business-transaction
 	// emitter's.
-	softBoundaryCtx     context.Context
-	entitledBoundaryCtx context.Context
-	phase               string
-	ignoreErrors        bool
-	logger              *slog.Logger
-	logCfg              dsl.LogConfig
-	errCfg              dsl.ErrorHandlingConfig
+	softBoundaryCtx          context.Context
+	entitledBoundaryCtx      context.Context
+	phase                    string
+	ignoreErrors             bool
+	preserveDebugActionIndex bool
+	logger                   *slog.Logger
+	logCfg                   dsl.LogConfig
+	errCfg                   dsl.ErrorHandlingConfig
 	// deniedSourceScopes are the source transactions best-effort teardown
 	// could not get a goal slot for; their enclosed actions are skipped.
 	deniedSourceScopes []string
@@ -553,6 +570,9 @@ func lifecycleSourceScopeKey(action dsl.Action) string {
 // flowTeardown means "abort the phase".
 func (lc *lifecycleRun) runActions(actions []dsl.Action, depth int) actionFlow {
 	for index := range actions {
+		if depth == 0 && !lc.preserveDebugActionIndex {
+			lc.vu.debugActionIndex = index
+		}
 		action := &actions[index]
 		if depth == 0 && lc.signIn != nil {
 			if lc.signIn.skips(index) {
@@ -832,18 +852,19 @@ func (lc *lifecycleRun) runLeaf(step *dsl.Action) (actionFlow, bool) {
 		}
 	}
 	vu.markUserWorkStarted()
+	execStart := time.Now()
 	result, err := vu.executeWithRetryStream(leasedCtx, resolved, lc.errCfg, func(child *protocol.Result) error {
 		if child != nil && child.BusinessTransaction && !claimEmittedTransaction() {
 			return errTransactionGoalReached
 		}
-		vu.recordResult(child, lc.errCfg, lc.logCfg)
+		vu.recordResultWithDebugMeta(child, lc.errCfg, lc.logCfg, vu.newDebugActionMeta(step, resolved, "", nil, 0))
 		if child != nil {
 			vu.noteSourceTransactionResult(*step, child.Success)
 		}
 		return nil
 	})
 	releasePause()
-	vu.takeLLMQuotaWait()
+	quotaWait := vu.takeLLMQuotaWait()
 	vu.acceptWebSocketCallback(action, result, err)
 	if err != nil {
 		releaseEmitterReservation()
@@ -853,6 +874,8 @@ func (lc *lifecycleRun) runLeaf(step *dsl.Action) (actionFlow, bool) {
 			}
 			return flowTeardown, false
 		}
+		execElapsed := max(0, time.Since(execStart)-quotaWait)
+		vu.emitDebugActionFailure(action.Name, action.Type, execStart, execElapsed, err, vu.newDebugActionMeta(step, resolved, "", nil, 0))
 		vu.noteSourceTransactionResult(action, false)
 		logger.Error(phase+" action failed", "action", action.Name, "err", scrubSensitiveError(err, vu.RedactionConfig))
 		if !ignoreErrors {
@@ -868,7 +891,7 @@ func (lc *lifecycleRun) runLeaf(step *dsl.Action) (actionFlow, bool) {
 		return flowTeardown, false
 	}
 	releaseEmitterReservation()
-	vu.recordResult(result, lc.errCfg, lc.logCfg)
+	vu.recordResultWithDebugMeta(result, lc.errCfg, lc.logCfg, vu.newDebugActionMeta(step, resolved, "", nil, 0))
 	if result != nil {
 		vu.noteSourceTransactionResult(action, result.Success)
 	}
@@ -957,6 +980,9 @@ func (vu *VUser) resetProtocolForIteration(ctx context.Context) error {
 	config, err := withBrowserIdentityConfig(config, vu.browserIdentity, vu.Script)
 	if err != nil {
 		return err
+	}
+	if vu.debugSampled {
+		config = injectDebugEvidenceProtoConfig(config, vu.debugHARCapture)
 	}
 	if err := callProtocolInit(ctx, vu.Proto, config, vu.RedactionConfig); err != nil {
 		return err

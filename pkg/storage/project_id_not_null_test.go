@@ -65,14 +65,12 @@ var (
 	sqlQualifierPattern      = regexp.MustCompile(`(?i)\b([a-z_][a-z0-9_]*)\.[a-z_]`)
 )
 
-// schemaTableNames are the baseline's tables, the names a qualifier or a FROM
+// schemaTableNames are the application's tables, the names a qualifier or a FROM
 // may resolve to; anything else (a CTE, a derived table) proves nothing.
 var schemaTableNames = func() map[string]bool {
 	names := map[string]bool{}
-	for _, statement := range schemaCreateTableStatements() {
-		if match := createTableNamePattern.FindStringSubmatch(statement); len(match) == 2 {
-			names[strings.ToLower(match[1])] = true
-		}
+	for name := range applicationTableNames(storeDialectSQLite) {
+		names[name] = true
 	}
 	return names
 }()

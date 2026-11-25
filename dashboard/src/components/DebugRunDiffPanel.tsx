@@ -1,11 +1,17 @@
-import { useId, useMemo, useState } from 'react'
-import type { BrowserReplayReport } from '../types/replay'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { BrowserReplayReport, ScriptDebugSavedRunHeader } from '../types/replay'
+import { formatDateTime } from '../utils/dateTime'
 import type { DebugRunRecord } from './debuggerExperience'
+import { formatSavedRunKindLabel, formatSavedRunOutcomeLabel } from './savedDebugRunModel'
+import { buildMultiVUserRunDiff } from './debugConcurrencySummaryModel'
+import { formatMsValue, formatNumber } from './runReport/runReportModel'
+import PercentileQualityMark from './PercentileQualityMark'
 import { Waterfall } from './waterfall/Waterfall'
 import { findNode } from './waterfall/analysis'
-import { buildDebugRunDiffTree, buildRunDiffOptions, formatDeltaMs, runTransactionRows, type RunDiffEntry } from './waterfall/debugRunDiff'
+import { buildDebugRunDiffTree, buildRunDiffOptions, formatDeltaMs, runTransactionRows, type RunDiffEntry, type RunDiffRecordMetadata } from './waterfall/debugRunDiff'
 import type { DebugWaterfallNode } from './waterfall/debugTree'
 import { TIMING_SOURCE_LABELS, WATERFALL_PHASES, formatWaterfallMs } from './waterfall/phases'
+import './DebugRunDiffPanel.css'
 
 function PhaseComparison({ entry }: { entry: RunDiffEntry }) {
   const base = entry.base
@@ -114,22 +120,80 @@ function DiffDrawer({ node, entry }: { node: DebugWaterfallNode; entry?: RunDiff
  * Debug-run diff (plan D7): overlay two retained runs aligned by action, with
  * a baseline ghost bar, a per-row change bar and a phase-level explanation.
  */
+interface SelectableRunOption {
+  id: string
+  label: string
+  savedRunId?: string
+  report?: BrowserReplayReport
+  record?: RunDiffRecordMetadata
+}
+
 export function DebugRunDiffPanel({
   runs,
   current,
   currentRecord,
+  savedRuns,
+  savedRunRecords,
+  loadingSavedRunId,
+  savedRunLoadError,
+  onLoadSavedRun,
 }: {
   runs: readonly DebugRunRecord[]
   current?: BrowserReplayReport | null
-  currentRecord?: Pick<DebugRunRecord, 'transactions' | 'draft'> | null
+  currentRecord?: RunDiffRecordMetadata | null
+  savedRuns?: readonly ScriptDebugSavedRunHeader[]
+  savedRunRecords?: Readonly<Record<string, DebugRunRecord>>
+  loadingSavedRunId?: string | null
+  savedRunLoadError?: string
+  onLoadSavedRun?: (runId: string) => Promise<void> | void
 }) {
   const baseId = useId()
-  const options = useMemo(() => buildRunDiffOptions(runs, current, currentRecord), [runs, current, currentRecord])
+  const requestedSavedIdsRef = useRef<Set<string>>(new Set())
+  const options = useMemo<SelectableRunOption[]>(() => {
+    const inMem: SelectableRunOption[] = buildRunDiffOptions(runs, current, currentRecord)
+    const knownSessionIds = new Set<string>()
+    if (current?.replay_session_id) knownSessionIds.add(current.replay_session_id)
+    for (const run of runs) {
+      knownSessionIds.add(run.id)
+      if (run.report.replay_session_id) knownSessionIds.add(run.report.replay_session_id)
+    }
+    const existingIds = new Set(inMem.map(option => option.id))
+    const savedOpts: SelectableRunOption[] = []
+    for (const saved of savedRuns || []) {
+      if (saved.mode !== 'script_debug') continue
+      const optId = `saved:${saved.id}`
+      if (existingIds.has(optId)) continue
+      if (saved.source_session_id && knownSessionIds.has(saved.source_session_id)) continue
+      const loaded = savedRunRecords?.[saved.id]
+      const outcomeLabel = formatSavedRunOutcomeLabel(saved.outcome)
+      savedOpts.push({
+        id: optId,
+        savedRunId: saved.id,
+        label: `Saved · ${saved.name} · ${formatDateTime(saved.started_at, { milliseconds: false })} · ${formatSavedRunKindLabel(saved)} · ${outcomeLabel}`,
+        report: loaded?.report,
+        record: loaded,
+      })
+    }
+    return [...inMem, ...savedOpts]
+  }, [runs, current, currentRecord, savedRuns, savedRunRecords])
   const [baselineId, setBaselineId] = useState<string | null>(null)
   const [compareId, setCompareId] = useState<string | null>(null)
   const compare = options.find(o => o.id === compareId) ?? options[0]
   const baseline = options.find(o => o.id === baselineId && o.id !== compare?.id) ?? options.find(o => o.id !== compare?.id)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!onLoadSavedRun) return
+    const pending = [compare, baseline].find(opt => opt?.savedRunId && !opt.report)
+    if (
+      pending?.savedRunId &&
+      loadingSavedRunId !== pending.savedRunId &&
+      !requestedSavedIdsRef.current.has(pending.savedRunId)
+    ) {
+      requestedSavedIdsRef.current.add(pending.savedRunId)
+      void onLoadSavedRun(pending.savedRunId)
+    }
+  }, [baseline, compare, loadingSavedRunId, onLoadSavedRun])
 
   // Keyed on the reports themselves: a streaming current run must not rebuild
   // a comparison between two retained runs.
@@ -156,27 +220,103 @@ export function DebugRunDiffPanel({
     return map
   }, [diffTree])
 
-  if (options.length < 2 || !baseline || !compare || !diffTree) {
+  const multiVUserDeltas = useMemo(() => {
+    if (!baseRecord?.concurrencySummary || !compareRecord?.concurrencySummary) return []
+    return buildMultiVUserRunDiff(baseRecord.concurrencySummary, compareRecord.concurrencySummary)
+  }, [baseRecord?.concurrencySummary, compareRecord?.concurrencySummary])
+
+  if (options.length < 2 || !baseline || !compare) {
     return <p className="wf-empty">Run the script again to compare timing between two runs. The editor keeps the last 5 runs.</p>
   }
 
-  const selected = selectedId ? findNode(diffTree.roots, selectedId) : null
+  const formatSignedCount = (delta: number) => (delta > 0 ? `+${formatNumber(delta)}` : formatNumber(delta))
+  const selected = selectedId && diffTree ? findNode(diffTree.roots, selectedId) : null
+  const pendingSavedId =
+    (baseline.savedRunId && !baseline.report ? baseline.savedRunId : null) ||
+    (compare.savedRunId && !compare.report ? compare.savedRunId : null)
   return (
     <div className="debug-run-diff">
       {/* Outside the keyed waterfall: changing runs must not drop keyboard focus. */}
       <div className="wf-toolbar debug-run-diff-controls" role="group" aria-label="Runs to compare">
         <div className="wf-toolbar-group wf-toolbar-caller">
           <label htmlFor={`${baseId}-baseline`}>Baseline</label>
-          <select id={`${baseId}-baseline`} value={baseline.id} onChange={e => setBaselineId(e.target.value)}>
+          <select
+            id={`${baseId}-baseline`}
+            value={baseline.id}
+            onChange={e => {
+              const nextId = e.target.value
+              if (nextId.startsWith('saved:')) {
+                requestedSavedIdsRef.current.delete(nextId.slice('saved:'.length))
+              }
+              setBaselineId(nextId)
+            }}
+          >
             {options.filter(o => o.id !== compare.id).map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>
           <label htmlFor={`${baseId}-compare`}>Compared with</label>
-          <select id={`${baseId}-compare`} value={compare.id} onChange={e => setCompareId(e.target.value)}>
+          <select
+            id={`${baseId}-compare`}
+            value={compare.id}
+            onChange={e => {
+              const nextId = e.target.value
+              if (nextId.startsWith('saved:')) {
+                requestedSavedIdsRef.current.delete(nextId.slice('saved:'.length))
+              }
+              setCompareId(nextId)
+            }}
+          >
             {options.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>
           <button type="button" className="wf-text-btn" onClick={() => { setBaselineId(compare.id); setCompareId(baseline.id) }}>Swap</button>
         </div>
       </div>
+      {!diffTree ? (
+        <div className="wf-empty">
+          {pendingSavedId && loadingSavedRunId === pendingSavedId && (
+            <p role="status">Loading saved run for comparison…</p>
+          )}
+          {savedRunLoadError && (
+            <p role="alert" className="error-message">{savedRunLoadError}</p>
+          )}
+          {!loadingSavedRunId && !savedRunLoadError && (
+            <p>Select two runs with retained executions to compare timing.</p>
+          )}
+        </div>
+      ) : (
+        <>
+      {multiVUserDeltas.length > 0 && (
+        <div className="run-report-table-wrap" role="region" tabIndex={0} aria-label="Multi-VUser metric comparison">
+          <table className="run-report-table">
+            <caption className="sr-only">Per-row count, failure, and P95 latency deltas across two multi-VUser runs</caption>
+            <thead>
+              <tr>
+                <th scope="col">Kind</th>
+                <th scope="col">Phase</th>
+                <th scope="col">Name</th>
+                <th scope="col">Count (Δ)</th>
+                <th scope="col">Failures (Δ)</th>
+                <th scope="col">P95 ms (Δ)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {multiVUserDeltas.map(row => (
+                <tr key={row.key}>
+                  <td>{row.kind}</td>
+                  <td>{row.phase}</td>
+                  <td>{row.name}</td>
+                  <td>{formatNumber(row.baselineCount)} → {formatNumber(row.currentCount)} ({formatSignedCount(row.countDelta)})</td>
+                  <td>{formatNumber(row.baselineFailures)} → {formatNumber(row.currentFailures)} ({formatSignedCount(row.failuresDelta)})</td>
+                  <td>
+                    <PercentileQualityMark quality={row.baselineQuality} value={row.baselineP95Ms} />
+                    {formatMsValue(row.baselineP95Ms)} → <PercentileQualityMark quality={row.currentQuality} value={row.currentP95Ms} />
+                    {formatMsValue(row.currentP95Ms)} ({formatDeltaMs(row.p95DeltaMs)})
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       <Waterfall<DebugWaterfallNode['payload']>
         key={`${baseline.id}|${compare.id}`}
         roots={diffTree.roots}
@@ -192,6 +332,8 @@ export function DebugRunDiffPanel({
         )}
         emptyMessage="Neither run retained executions to compare."
       />
+        </>
+      )}
     </div>
   )
 }

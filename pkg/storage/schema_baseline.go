@@ -184,6 +184,8 @@ var legacyApplicationTableNames = []string{
 	"import_source_artifacts", "import_source_revisions", "import_batches",
 }
 
+var anyCreateTableNamePattern = regexp.MustCompile(`(?i)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z_][a-z0-9_]*)`)
+
 // applicationTableNames lists every table name an APEX Load build creates,
 // in lower case.
 func applicationTableNames(dialect storeDialect) map[string]bool {
@@ -191,6 +193,13 @@ func applicationTableNames(dialect storeDialect) map[string]bool {
 	for _, statement := range schemaCreateTableStatementsFor(dialect) {
 		for _, match := range createTableNamePattern.FindAllStringSubmatch(statement, -1) {
 			names[strings.ToLower(match[1])] = true
+		}
+	}
+	for _, migration := range schemaMigrations {
+		for _, statement := range migration.statements(dialect) {
+			for _, match := range anyCreateTableNamePattern.FindAllStringSubmatch(statement, -1) {
+				names[strings.ToLower(match[1])] = true
+			}
 		}
 	}
 	for _, name := range legacyApplicationTableNames {
@@ -912,6 +921,7 @@ func (s *SQLiteStore) buildBaselineSteps() error {
 		{"object_activity_events insertion order", func() error { return s.ensurePostgresInsertSeq(objectActivityTable) }},
 		{"scheduler content triggers", s.ensureSchedulerContentRevisionTracking},
 		{"start admission triggers", s.ensureStartAdmissionRevisionTracking},
+		{"run change triggers", s.ensureRunChangeRevisionTracking},
 		{dataPoolRowsPageIndex.name, exec(dataPoolRowsPageIndex.query)},
 		{"script recordings", s.RepairLegacyScriptRecordings},
 		{"generator pool pointers", s.alignGeneratorMetadataPoolPointers},
@@ -1106,6 +1116,14 @@ func normalizeFingerprintWhitespace(statement string) string {
 var fingerprintWhitespace = regexp.MustCompile(`\s+`)
 
 func computeBaselineFingerprint(dialect storeDialect) string {
+	return computeBaselineFingerprintWithIndexes(dialect, schemaIndexes)
+}
+
+// computeBaselineFingerprintWithIndexes is computeBaselineFingerprint with
+// indexes in place of schemaIndexes: the sealed-baseline negative control
+// (TestBaselineFingerprintIsFrozenCatchesABaselineEdit) fingerprints an
+// edited baseline without changing the package's own list.
+func computeBaselineFingerprintWithIndexes(dialect storeDialect, indexes []schemaIndex) string {
 	hash := sha256.New()
 	write := func(kind, name, statement string) {
 		_, _ = fmt.Fprintf(hash, "%s\x00%s\x00%s\x00", kind, name, normalizeFingerprintWhitespace(statement))
@@ -1120,7 +1138,7 @@ func computeBaselineFingerprint(dialect storeDialect) string {
 		for _, name := range postgresBaselineFunctionNames() {
 			write("function-config", name, "search_path = <schema>, pg_temp")
 		}
-		for _, tracking := range []postgresDeferredRevisionTracking{postgresSchedulerContentTracking(), postgresStartAdmissionTracking()} {
+		for _, tracking := range postgresDeferredRevisionTrackings() {
 			write("function", tracking.function, tracking.functionSQL)
 			for _, table := range tracking.tables {
 				name := tracking.triggerName(table)
@@ -1140,7 +1158,7 @@ func computeBaselineFingerprint(dialect storeDialect) string {
 			write("trigger", trigger.name, postgresScenarioRevisionTriggerSQL(trigger))
 		}
 	} else {
-		for _, triggers := range [][]sqliteNamedTrigger{sqliteSchedulerContentTriggers(), sqliteStartAdmissionTriggers()} {
+		for _, triggers := range sqliteRevisionTriggerSets() {
 			for _, trigger := range triggers {
 				write("trigger", trigger.name, trigger.sql)
 			}
@@ -1153,7 +1171,7 @@ func computeBaselineFingerprint(dialect storeDialect) string {
 		}
 	}
 	write("index", dataPoolRowsPageIndex.name, rewriteSQL(dataPoolRowsPageIndex.query, dialect))
-	for _, index := range schemaIndexes {
+	for _, index := range indexes {
 		write("index", index.name, rewriteSQL(index.statement(dialect), dialect))
 	}
 	if dialect == storeDialectPostgres {

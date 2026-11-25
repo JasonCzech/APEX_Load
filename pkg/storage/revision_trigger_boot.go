@@ -155,3 +155,16 @@ func (s *SQLiteStore) ensureSQLiteRevisionTriggers(label string, triggers []sqli
 type sqliteNamedTrigger struct {
 	name, table, operation, sql string
 }
+
+// postgresDeferredRevisionTrackings are the singleton revisions the baseline
+// tracks with deferred constraint triggers, in lock order: a transaction
+// takes scheduler_content_revision, then start_admission_revision, then
+// run_change_revision (postgresRunChangeFunctionSQL).
+func postgresDeferredRevisionTrackings() []postgresDeferredRevisionTracking {
+	return []postgresDeferredRevisionTracking{postgresSchedulerContentTracking(), postgresStartAdmissionTracking(), postgresRunChangeTracking()}
+}
+
+// sqliteRevisionTriggerSets are the SQLite triggers of the same singletons.
+func sqliteRevisionTriggerSets() [][]sqliteNamedTrigger {
+	return [][]sqliteNamedTrigger{sqliteSchedulerContentTriggers(), sqliteStartAdmissionTriggers(), sqliteRunChangeTriggers()}
+}

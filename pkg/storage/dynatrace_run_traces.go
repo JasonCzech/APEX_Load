@@ -147,7 +147,11 @@ func (s *SQLiteStore) RecordDynatraceRunTraceIDsFencedContext(ctx context.Contex
 		if err != nil {
 			return false, err
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE run_monitor_jobs SET payload=? WHERE id=? AND project_id=? AND test_id=? AND state IN `+monitorJobLiveIn, joinArgs([]any{string(body), job.ID, project, run}, monitorJobLiveArgs)...); err != nil {
+		values, err := runMonitorJobPayloadValues(string(body))
+		if err != nil {
+			return false, err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE run_monitor_jobs SET `+runMonitorJobPayloadSet+` WHERE id=? AND project_id=? AND test_id=? AND state IN `+monitorJobLiveIn, joinArgs(values, []any{job.ID, project, run}, monitorJobLiveArgs)...); err != nil {
 			return false, err
 		}
 	}

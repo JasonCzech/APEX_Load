@@ -277,6 +277,7 @@ func TestPostgresColumnTypeModifierChangeIsDrift(t *testing.T) {
 // test on PostgreSQL.
 func TestPostgresPendingMigrationsAreRefusedByEntraRecovery(t *testing.T) {
 	scoped := w32PostgresURL(t, "recovery")
+	withSchemaMigrations(t)
 	closePostgresStore(t, openPostgresBootStore(t, scoped))
 	withSchemaMigrations(t, plannedRegistry(nil)...)
 	recovery, err := OpenEntraRecoveryStore(t.Context(), StoreConfig{Backend: StoreBackendPostgres, DatabaseURL: scoped})

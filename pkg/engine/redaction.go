@@ -1794,6 +1794,12 @@ func scrubSensitiveText(value string) string {
 	return scrubSensitiveTextWithConfig(value, nil)
 }
 
+// ScrubSensitiveTextWithConfig scrubs secret/PII tokens from value using config
+// (or default credential/JWT scrubbing when config is nil).
+func ScrubSensitiveTextWithConfig(value string, config *RedactionConfig) string {
+	return scrubSensitiveTextWithConfig(value, config)
+}
+
 func scrubSensitiveError(err error, config *RedactionConfig) error {
 	if err == nil {
 		return nil

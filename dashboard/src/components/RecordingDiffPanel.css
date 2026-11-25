@@ -1,10 +1,60 @@
 /* Redesigned Recording diff / correlation diagnosis workspace. */
 
-.correlation-diagnose {
+:is(
+  .correlation-diagnose,
+  .recording-diff-header,
+  .recording-diff-header-copy,
+  .recording-diff-baseline-bar,
+  .recording-diff-baseline-head,
+  .recording-diff-toolbar,
+  .recording-diff-controls,
+  .recording-diff-filters,
+  .recording-diff-field,
+  .recording-diff-field input,
+  .recording-diff-field select,
+  .recording-diff-findings,
+  .correlation-diff-rows,
+  .recording-diff-section,
+  .recording-diff-card,
+  .correlation-diff-row,
+  .correlation-diagnose-item-head,
+  .recording-diff-card-head,
+  .recording-diff-head-main,
+  .recording-diff-meta-grid,
+  .recording-diff-meta-grid > div,
+  .recording-diff-meta-grid dd,
+  .recording-diff-card-actions,
+  .recording-diff-disclosure,
+  .recording-diff-consumer-list,
+  .recording-diff-consumer-item,
+  .recording-diff-step-fix-row,
+  .recording-diff-step-fix-top,
+  .recording-diff-step-fix-text,
+  .correlation-diff-step-name
+) {
   min-inline-size: 0;
+}
+
+:is(.correlation-diagnose, .recording-diff-card, .correlation-diff-row) {
   max-inline-size: 100%;
   box-sizing: border-box;
+}
+
+:is(
+  .correlation-diagnose,
+  .recording-diff-baseline-bar,
+  .recording-diff-toolbar,
+  .recording-diff-findings,
+  .correlation-diff-rows,
+  .recording-diff-section,
+  .recording-diff-card,
+  .correlation-diff-row,
+  .recording-diff-meta-grid > div
+) {
   display: grid;
+}
+
+.correlation-diagnose {
   gap: 12px;
   padding: 14px;
   border: 1px solid var(--border);
@@ -12,43 +62,84 @@
   background: var(--bg-primary);
 }
 
-.recording-diff-header {
+:is(
+  .recording-diff-header,
+  .recording-diff-baseline-head,
+  .recording-diff-controls,
+  .recording-diff-filters,
+  .correlation-diagnose-item-head,
+  .recording-diff-card-head,
+  .recording-diff-step-fix-top,
+  .recording-diff-clean-toggle
+) {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
   justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.recording-diff-header {
+  align-items: flex-start;
   gap: 8px 16px;
-  min-inline-size: 0;
 }
 
 .recording-diff-header-copy {
-  min-inline-size: 0;
   display: grid;
   gap: 4px;
 }
 
-.recording-diff-header-copy .extractor-tester-hint {
+.recording-diff-header-copy .extractor-tester-hint,
+.recording-diff-copy,
+.recording-diff-empty-note,
+.recording-diff-error-box,
+.recording-diff-banner {
   margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+:is(
+  .recording-diff-header-copy .extractor-tester-hint,
+  .recording-diff-banner,
+  .recording-diff-var-chip,
+  .recording-diff-meta-grid dd,
+  .recording-diff-meta-grid code,
+  .recording-diff-error-box,
+  .recording-diff-error-box code,
+  .recording-diff-copy,
+  .recording-diff-step-fix-text
+) {
   overflow-wrap: anywhere;
 }
 
-.recording-diff-baseline-bar {
-  display: grid;
-  gap: 8px;
+:is(
+  .recording-diff-baseline-bar,
+  .recording-diff-toolbar,
+  .recording-diff-card,
+  .correlation-diff-row
+) {
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg-secondary);
-  min-inline-size: 0;
 }
 
-.recording-diff-baseline-head {
-  display: flex;
-  flex-wrap: wrap;
+:is(.recording-diff-baseline-bar, .recording-diff-section, .recording-diff-card, .correlation-diff-row) {
+  gap: 8px;
+}
+
+.recording-diff-toolbar {
+  gap: 10px;
+}
+
+:is(
+  .recording-diff-baseline-head,
+  .correlation-diagnose-item-head,
+  .recording-diff-card-head,
+  .recording-diff-step-fix-top,
+  .recording-diff-clean-toggle
+) {
   align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-  min-inline-size: 0;
 }
 
 .recording-diff-baseline-title {
@@ -58,38 +149,29 @@
 }
 
 .recording-diff-banner {
-  margin: 0;
   padding: 8px 12px;
   border-radius: 8px;
   border: 1px solid var(--border);
-  font-size: 12px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
 }
 
 .recording-diff-banner.warning {
-  border-color: var(--warning-border, var(--warning));
-  background: var(--warning-bg, var(--subtle-fill));
-  color: var(--warning-text, var(--text-primary));
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning-text);
 }
 
-.recording-diff-banner.info {
-  border-color: var(--info-border, var(--border));
-  background: var(--accent-soft, var(--subtle-fill));
-  color: var(--text-primary);
+.recording-diff-banner.info,
+.recording-diff-status-pill.info {
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
-.recording-diff-toolbar {
-  display: grid;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-secondary);
-  min-inline-size: 0;
-}
-
-.recording-diff-kpis {
+.recording-diff-kpis,
+.recording-diff-head-main,
+.recording-diff-head-badges,
+.recording-diff-card-actions,
+.recording-diff-consumer-item,
+.recording-diff-step-fix-text {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -115,22 +197,25 @@
   color: var(--text-primary);
 }
 
+:is(.recording-diff-kpi-btn, .recording-diff-view-btn).active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
 .recording-diff-kpi-btn.active {
   border-color: var(--accent);
-  background: var(--accent-soft, var(--subtle-fill-strong));
-  color: var(--accent-text, var(--text-primary));
 }
 
 .recording-diff-kpi-btn.tone-error.active {
   border-color: var(--danger);
-  background: var(--danger-bg, var(--subtle-fill-strong));
-  color: var(--danger-text, var(--danger));
+  background: var(--danger-bg);
+  color: var(--danger-text);
 }
 
 .recording-diff-kpi-btn.tone-warning.active {
   border-color: var(--warning);
-  background: var(--warning-bg, var(--subtle-fill-strong));
-  color: var(--warning-text, var(--warning));
+  background: var(--warning-bg);
+  color: var(--warning-text);
 }
 
 .recording-diff-kpi-count {
@@ -140,26 +225,18 @@
   min-inline-size: 18px;
   padding: 0 5px;
   border-radius: 999px;
-  background: var(--subtle-fill-strong, rgba(127, 127, 127, 0.14));
+  background: var(--subtle-fill-strong);
   font-size: 11px;
 }
 
 .recording-diff-controls {
-  display: flex;
-  flex-wrap: wrap;
   align-items: flex-end;
-  justify-content: space-between;
-  gap: 8px 12px;
-  min-inline-size: 0;
 }
 
 .recording-diff-filters {
-  display: flex;
-  flex-wrap: wrap;
   align-items: flex-end;
-  gap: 8px 12px;
+  justify-content: flex-start;
   flex: 1 1 280px;
-  min-inline-size: 0;
 }
 
 .recording-diff-field {
@@ -168,7 +245,6 @@
   font-size: 11px;
   font-weight: 600;
   color: var(--text-secondary);
-  min-inline-size: 0;
 }
 
 .recording-diff-field.search {
@@ -176,15 +252,13 @@
   max-inline-size: 360px;
 }
 
-.recording-diff-field input,
-.recording-diff-field select {
+.recording-diff-field :is(input, select) {
   padding: 5px 9px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg-primary);
   color: var(--text-primary);
   font-size: 12px;
-  min-inline-size: 0;
 }
 
 .recording-diff-view-toggle {
@@ -209,22 +283,8 @@
   border-left: 1px solid var(--border);
 }
 
-.recording-diff-view-btn.active {
-  background: var(--accent-soft, var(--subtle-fill-strong));
-  color: var(--accent-text, var(--text-primary));
-}
-
-.recording-diff-findings,
-.correlation-diff-rows {
-  display: grid;
+:is(.recording-diff-findings, .correlation-diff-rows) {
   gap: 12px;
-  min-inline-size: 0;
-}
-
-.recording-diff-section {
-  display: grid;
-  gap: 8px;
-  min-inline-size: 0;
 }
 
 .recording-diff-section-title {
@@ -236,22 +296,11 @@
   color: var(--text-secondary);
 }
 
-.recording-diff-card,
-.correlation-diff-row {
-  display: grid;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
+:is(.recording-diff-card, .correlation-diff-row) {
   border-left: 3px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-secondary);
-  min-inline-size: 0;
-  max-inline-size: 100%;
-  box-sizing: border-box;
 }
 
-.recording-diff-card.severity-error,
-.correlation-diff-row.has-error {
+:is(.recording-diff-card.severity-error, .correlation-diff-row.has-error) {
   border-left-color: var(--danger);
 }
 
@@ -259,35 +308,19 @@
   border-left-color: var(--warning);
 }
 
-.recording-diff-card.severity-info,
-.correlation-diff-row.has-suggestion {
+:is(.recording-diff-card.severity-info, .correlation-diff-row.has-suggestion) {
   border-left-color: var(--accent);
 }
 
-.correlation-diagnose-item-head,
-.recording-diff-card-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 10px;
-  min-inline-size: 0;
-}
-
 .recording-diff-head-main {
-  display: flex;
-  align-items: center;
+  flex-wrap: nowrap;
   gap: 8px;
   flex: 1 1 220px;
-  min-inline-size: 0;
 }
 
 .recording-diff-head-badges {
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
   flex-shrink: 0;
-  flex-wrap: wrap;
 }
 
 .correlation-step-badge {
@@ -296,7 +329,6 @@
 }
 
 .correlation-diff-step-name {
-  min-inline-size: 0;
   flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -316,34 +348,28 @@
   flex-shrink: 0;
 }
 
-.recording-diff-status-pill.error {
-  background: var(--danger-bg, var(--subtle-fill));
-  color: var(--danger-text, var(--danger));
+:is(.recording-diff-status-pill.error, .recording-diff-error-box) {
+  background: var(--danger-bg);
+  color: var(--danger-text);
 }
 
 .recording-diff-status-pill.warning {
-  background: var(--warning-bg, var(--subtle-fill));
-  color: var(--warning-text, var(--warning));
+  background: var(--warning-bg);
+  color: var(--warning-text);
 }
 
 .recording-diff-status-pill.passed {
-  background: var(--success-bg, var(--subtle-fill));
-  color: var(--success-text, var(--success));
-}
-
-.recording-diff-status-pill.info {
-  background: var(--accent-soft, var(--subtle-fill));
-  color: var(--accent-text, var(--text-primary));
+  background: var(--success-bg);
+  color: var(--success-text);
 }
 
 .recording-diff-var-chip {
   font-size: 12px;
   padding: 2px 7px;
   border-radius: 5px;
-  background: var(--code-bg, var(--subtle-fill));
-  color: var(--code-text, var(--text-primary));
-  border: 1px solid var(--border-subtle, var(--border));
-  overflow-wrap: anywhere;
+  background: var(--code-bg);
+  color: var(--code-text);
+  border: 1px solid var(--border-subtle);
 }
 
 .recording-diff-meta-grid {
@@ -353,16 +379,13 @@
   margin: 0;
   padding: 8px 10px;
   border-radius: 6px;
-  border: 1px solid var(--border-subtle, var(--border));
+  border: 1px solid var(--border-subtle);
   background: var(--bg-primary);
   font-size: 12px;
-  min-inline-size: 0;
 }
 
 .recording-diff-meta-grid > div {
-  display: grid;
   gap: 2px;
-  min-inline-size: 0;
 }
 
 .recording-diff-meta-grid dt {
@@ -373,60 +396,43 @@
 
 .recording-diff-meta-grid dd {
   margin: 0;
-  min-inline-size: 0;
-  overflow-wrap: anywhere;
   color: var(--text-primary);
 }
 
-.recording-diff-meta-grid code,
-.recording-diff-error-box code {
+:is(.recording-diff-meta-grid, .recording-diff-error-box) code {
   font-size: 11px;
   padding: 1px 4px;
   border-radius: 4px;
-  background: var(--code-bg, var(--subtle-fill));
-  color: var(--code-text, var(--text-primary));
-  overflow-wrap: anywhere;
+  background: var(--code-bg);
+  color: var(--code-text);
   word-break: break-word;
 }
 
 .recording-diff-error-box {
-  margin: 0;
   padding: 7px 10px;
   border-radius: 6px;
-  background: var(--danger-bg, var(--subtle-fill));
-  color: var(--danger-text, var(--danger));
-  font-size: 12px;
-  overflow-wrap: anywhere;
 }
 
-.recording-diff-copy {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.45;
+.recording-diff-copy,
+.recording-diff-empty-note {
   color: var(--text-secondary);
-  overflow-wrap: anywhere;
 }
 
 .recording-diff-card-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  min-inline-size: 0;
 }
 
 .recording-diff-disclosure {
-  border-top: 1px solid var(--border-subtle, var(--border));
+  border-top: 1px solid var(--border-subtle);
   padding-top: 6px;
-  min-inline-size: 0;
 }
 
 .recording-diff-disclosure > summary {
   list-style: none;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 12px;
   font-weight: 600;
   color: var(--text-secondary);
@@ -440,16 +446,17 @@
 
 .recording-diff-disclosure > summary::before {
   content: '';
-  inline-size: 0.9em;
-  block-size: 0.9em;
+  inline-size: 6px;
+  block-size: 6px;
   flex-shrink: 0;
-  background-color: currentColor;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M4 6l4 4 4-4'/%3E%3C/svg%3E") no-repeat center / contain;
-  rotate: -90deg;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  rotate: -45deg;
+  margin-inline-start: 2px;
 }
 
 .recording-diff-disclosure[open] > summary::before {
-  rotate: 0deg;
+  rotate: 45deg;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -464,62 +471,28 @@
   margin: 8px 0 0;
   padding: 0;
   list-style: none;
-  min-inline-size: 0;
+}
+
+:is(.recording-diff-consumer-item, .recording-diff-step-fix-row) {
+  border-radius: 6px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
 }
 
 .recording-diff-consumer-item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: 6px 10px;
   padding: 6px 8px;
-  border-radius: 6px;
-  background: var(--bg-primary);
-  border: 1px solid var(--border-subtle, var(--border));
   font-size: 12px;
-  min-inline-size: 0;
 }
 
 .recording-diff-step-fix-row {
   display: grid;
   gap: 6px;
   padding: 8px 10px;
-  border-radius: 6px;
-  border: 1px solid var(--border-subtle, var(--border));
-  background: var(--bg-primary);
-  min-inline-size: 0;
-}
-
-.recording-diff-step-fix-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-inline-size: 0;
 }
 
 .recording-diff-step-fix-text {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: 6px 8px;
   flex: 1 1 240px;
-  min-inline-size: 0;
   font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
-.recording-diff-empty-note {
-  margin: 0;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.recording-diff-clean-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
 }

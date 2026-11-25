@@ -2,7 +2,10 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -12,6 +15,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -254,5 +259,211 @@ func TestDebuggerWebSocketOIDCBootstrapChecksExpiryAndOnboarding(t *testing.T) {
 	}
 	if authorizer(identity)("project-a", true) {
 		t.Fatal("OIDC bootstrap socket retained access after onboarding")
+	}
+}
+
+func TestScriptDebugSavedRunConcurrencyDisclosure(t *testing.T) {
+	server, _ := newSavedRunsTestServer(t)
+	stored, err := server.runner.StoreScriptDurable(&dsl.Script{
+		ID:        "saved-conc-disclosure-script",
+		Name:      "Conc Disclosure",
+		Version:   "1",
+		Protocol:  "http",
+		ProjectID: "proj-a",
+		Actions:   []dsl.Action{{Name: "Step", Type: "request", Method: "GET", Target: "https://internal.invalid/items"}},
+	})
+	if err != nil {
+		t.Fatalf("StoreScriptDurable: %v", err)
+	}
+
+	now := time.Now().UTC()
+	redactionCfg, err := engine.NewRedactionConfig([]engine.RedactionRule{{Name: "acct", Pattern: `acct-\d{4}`, Replacement: "[ACCT]"}})
+	if err != nil {
+		t.Fatalf("NewRedactionConfig: %v", err)
+	}
+	redactionCfg = engine.WithSecretValueRedaction(redactionCfg, []string{"ultra-secret-conc-value"})
+	vu0 := 0
+	retention := newConcurrencyRetentionBuffer(64, 512<<10, 32, 64, 512<<10)
+	failEv, _ := retention.recordEvent("conc-discl-1", engine.ReplayActionEvent{
+		EventID: "ev-conc-discl-1", Phase: "action", ActionIndex: 0, ActionName: "Step", ActionType: "request",
+		Method: "GET", Target: "https://internal.invalid/items?s=ultra-secret-conc-value", StatusCode: 500,
+		ErrorMessage: "failed ultra-secret-conc-value acct-5566", Success: false, StartedAt: now, CompletedAt: now, VUserID: &vu0,
+	}, true)
+	retention.appendLog("debug", "error", "http", "log ultra-secret-conc-value acct-5566", "", &vu0, 1, &failEv, now)
+
+	sess := &ScriptDebugSession{
+		ID: "conc-discl-1", ProjectID: "proj-a", ScriptID: stored.ID, Mode: "concurrency", Status: ScriptDebugFailed,
+		Protocol: "http", Group: "Conc Disclosure-debug", LogLevel: "debug", terminalFenceEstablished: true,
+		resolvedContentRevision: stored.ContentRevision, StartedAt: &now, CompletedAt: &now, concurrencyRetention: retention,
+		Concurrency: &ScriptDebugSessionConcurrency{
+			Config: ScriptDebugConcurrencyOptions{VUsers: 3, Stop: ScriptDebugConcurrencyStop{Mode: "iterations", IterationsPerVUser: 1}},
+			Summary: &ScriptDebugConcurrencySummary{
+				Schema: defaultScriptDebugConcurrencySummarySchema, Outcome: "failed",
+				Config:   ScriptDebugConcurrencyOptions{VUsers: 3, Stop: ScriptDebugConcurrencyStop{Mode: "iterations", IterationsPerVUser: 1}},
+				ScriptID: stored.ID, ScriptName: "Conc Disclosure", StartedAt: &now, CompletedAt: &now, ElapsedMs: 120,
+				VUsers:     ScriptDebugConcurrencyVUserStats{Planned: 3, Started: 3, PeakActive: 3},
+				Iterations: ScriptDebugConcurrencyIterationStats{Expected: 3, Started: 3, Completed: 3, Passed: 2, Failed: 1},
+				Totals:     ScriptDebugConcurrencyTotals{Requests: 3, RequestFailures: 1, ErrorRate: 0.33},
+				Requests: []ScriptDebugConcurrencyMetricRow{{
+					Name: "GET https://api.example.test?t=ultra-secret-conc-value", Phase: "action", Count: 3, Failures: 1,
+				}},
+				VUserRows: []ScriptDebugConcurrencyVUserRow{{
+					VUserID: 0, Sampled: true, InitFailed: true,
+					InitError: "init failed acct-5566 ultra-secret-conc-value",
+				}},
+				ErrorGroups: []ScriptDebugConcurrencyErrorGroup{{
+					Class: "http_5xx", Phase: "action", Action: "Step", StatusCode: 500,
+					Message: "failed ultra-secret-conc-value acct-5566", Count: 1, VUsersAffected: []int{0}, SampleEventIDs: []string{"ev-conc-discl-1"},
+				}},
+			},
+		},
+	}
+	sess.concurrencySink = newScriptDebugConcurrencySink(server.scriptDebug, sess, 3, 1, now, 0, "debug", redactionCfg, retention)
+	server.scriptDebug.mu.Lock()
+	server.scriptDebug.sessions[sess.ID] = sess
+	server.scriptDebug.mu.Unlock()
+
+	saveResp := doSavedRunTrustedReq(t, server, http.MethodPost, "/api/v1/script-debug/sessions/conc-discl-1/save", "editor-a", "proj-a=editor", map[string]any{"name": "Saved Conc"})
+	if saveResp.Code != http.StatusCreated {
+		t.Fatalf("save concurrency = %d %s", saveResp.Code, saveResp.Body.String())
+	}
+	var savedOut ScriptDebugSavedRunSaveResponse
+	if err := json.Unmarshal(saveResp.Body.Bytes(), &savedOut); err != nil {
+		t.Fatalf("decode saveOut: %v", err)
+	}
+
+	// Viewer can list & read header+summary on GET /runs/{run_id} (without evidence/client_context or unredacted secrets).
+	viewerMeta := doSavedRunTrustedReq(t, server, http.MethodGet, "/api/v1/scripts/"+stored.ID+"/debug/runs/"+savedOut.Run.ID, "viewer-a", "proj-a=viewer", nil)
+	if viewerMeta.Code != http.StatusOK {
+		t.Fatalf("viewer get concurrency meta = %d %s", viewerMeta.Code, viewerMeta.Body.String())
+	}
+	var parsedMeta struct {
+		Run struct {
+			Summary       json.RawMessage `json:"summary"`
+			Evidence      json.RawMessage `json:"evidence"`
+			ClientContext json.RawMessage `json:"client_context"`
+		} `json:"run"`
+	}
+	metaBody := viewerMeta.Body.String()
+	if err := json.Unmarshal(viewerMeta.Body.Bytes(), &parsedMeta); err != nil {
+		t.Fatalf("decode viewer meta: %v", err)
+	}
+	if len(parsedMeta.Run.Evidence) > 0 || len(parsedMeta.Run.ClientContext) > 0 {
+		t.Fatalf("viewer concurrency meta leaked evidence/client_context: %s", metaBody)
+	}
+	if len(parsedMeta.Run.Summary) == 0 || strings.Contains(metaBody, "ultra-secret-conc-value") || strings.Contains(metaBody, "acct-5566") {
+		t.Fatalf("viewer concurrency meta missing summary or leaked secret: %s", metaBody)
+	}
+
+	// Viewer must be denied on evidence, JSON export, CSV export, and delete.
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/scripts/" + stored.ID + "/debug/runs/" + savedOut.Run.ID + "/evidence"},
+		{http.MethodGet, "/api/v1/scripts/" + stored.ID + "/debug/runs/" + savedOut.Run.ID + "/export?format=json"},
+		{http.MethodGet, "/api/v1/scripts/" + stored.ID + "/debug/runs/" + savedOut.Run.ID + "/export?format=csv"},
+		{http.MethodDelete, "/api/v1/scripts/" + stored.ID + "/debug/runs/" + savedOut.Run.ID},
+	} {
+		r := doSavedRunTrustedReq(t, server, tc.method, tc.path, "viewer-a", "proj-a=viewer", nil)
+		if r.Code != http.StatusForbidden {
+			t.Fatalf("viewer %s %s = %d, want 403", tc.method, tc.path, r.Code)
+		}
+	}
+
+	// Foreign-project editor cannot access summary, evidence, export, or delete.
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/scripts/" + stored.ID + "/debug/runs/" + savedOut.Run.ID},
+		{http.MethodGet, "/api/v1/scripts/" + stored.ID + "/debug/runs/" + savedOut.Run.ID + "/evidence"},
+		{http.MethodGet, "/api/v1/scripts/" + stored.ID + "/debug/runs/" + savedOut.Run.ID + "/export?format=csv"},
+		{http.MethodDelete, "/api/v1/scripts/" + stored.ID + "/debug/runs/" + savedOut.Run.ID},
+	} {
+		r := doSavedRunTrustedReq(t, server, tc.method, tc.path, "editor-b", "proj-b=editor", nil)
+		if r.Code != http.StatusForbidden && r.Code != http.StatusNotFound {
+			t.Fatalf("foreign editor %s %s = %d, want 403/404", tc.method, tc.path, r.Code)
+		}
+	}
+}
+
+func TestScriptDebugSavedRunSlashIDAccessControl(t *testing.T) {
+	server, store := newSavedRunsTestServer(t)
+	stored, err := server.runner.StoreScriptDurable(&dsl.Script{
+		ID:        "saved/slash-script",
+		Name:      "Slash Script",
+		Version:   "1",
+		Protocol:  "http",
+		ProjectID: "proj-a",
+		Actions:   []dsl.Action{{Name: "Step", Type: "request", Method: "GET", Target: "https://internal.invalid/items"}},
+	})
+	if err != nil {
+		t.Fatalf("StoreScriptDurable: %v", err)
+	}
+	now := time.Now().UTC()
+	_, _, err = store.SaveScriptDebugRun(context.Background(), storage.ScriptDebugRun{
+		ScriptDebugRunMeta: storage.ScriptDebugRunMeta{
+			ScriptDebugRunHeader: storage.ScriptDebugRunHeader{
+				ID:                    "run/slash-1",
+				ProjectID:             "proj-a",
+				ScriptID:              stored.ID,
+				SourceSessionID:       "sess-slash-rbac",
+				Name:                  "Slash Run",
+				Mode:                  storage.ScriptDebugRunModeSingle,
+				Outcome:               "passed",
+				Protocol:              "http",
+				ScriptContentRevision: stored.ContentRevision,
+				VUsers:                1,
+				StopMode:              "iterations",
+				Iterations:            1,
+				DurationMS:            15,
+				StartedAt:             now,
+				CompletedAt:           now,
+				Header:                json.RawMessage(`{"outcome":"passed","passed_actions":1,"failed_actions":0}`),
+				EvidenceBytes:         48,
+				CreatedBy:             "editor-a",
+				CreatedAt:             now,
+				ExpiresAt:             now.Add(24 * time.Hour),
+			},
+			Config: json.RawMessage(`{"group":"default","iterations":1}`),
+		},
+		Evidence:      json.RawMessage(`{"session":{"id":"sess-slash-rbac","status":"completed"}}`),
+		ClientContext: json.RawMessage(`{}`),
+	})
+	if err != nil {
+		t.Fatalf("SaveScriptDebugRun: %v", err)
+	}
+
+	readKey := "sa-read-slash-key"
+	keySum := sha256.Sum256([]byte(readKey))
+	if err := store.SaveServiceAccount(&storage.ServiceAccount{
+		ID:           "sa-read-slash",
+		Name:         "Read SA Slash",
+		KeyHash:      fmt.Sprintf("%x", keySum[:]),
+		Active:       true,
+		ProjectRoles: map[string][]string{"proj-a": {RoleEditor}},
+		Scopes:       []string{"read"},
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}); err != nil {
+		t.Fatalf("SaveServiceAccount: %v", err)
+	}
+
+	basePath := "/api/v1/scripts/saved%2Fslash-script/debug/runs/run%2Fslash-1"
+	for _, p := range []string{
+		basePath + "/evidence",
+		basePath + "/%65vidence",
+		basePath + "/export?format=json",
+	} {
+		viewerResp := doSavedRunTrustedReq(t, server, http.MethodGet, p, "viewer-a", "proj-a=viewer", nil)
+		if viewerResp.Code != http.StatusForbidden {
+			t.Fatalf("viewer %s = %d, want 403 (%s)", p, viewerResp.Code, viewerResp.Body.String())
+		}
+		saReq := httptest.NewRequest(http.MethodGet, p, nil)
+		saReq.Header.Set("X-APEXLoad-API-Key", readKey)
+		saResp := httptest.NewRecorder()
+		server.mux.ServeHTTP(saResp, saReq)
+		if saResp.Code != http.StatusForbidden {
+			t.Fatalf("read-SA %s = %d, want 403 (%s)", p, saResp.Code, saResp.Body.String())
+		}
+		editorResp := doSavedRunTrustedReq(t, server, http.MethodGet, p, "editor-a", "proj-a=editor", nil)
+		if editorResp.Code != http.StatusOK || !strings.Contains(editorResp.Body.String(), "sess-slash-rbac") {
+			t.Fatalf("editor %s = %d (%s)", p, editorResp.Code, editorResp.Body.String())
+		}
 	}
 }

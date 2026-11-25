@@ -93,7 +93,11 @@ func (s *SQLiteStore) CompleteLegacyPrometheusFlush(project, collector, id strin
 	if err != nil {
 		return err
 	}
-	if _, err = tx.Exec(`UPDATE run_monitor_jobs SET state=?,payload=? WHERE id=? AND project_id=?`, job.State, string(body), id, project); err != nil {
+	values, err := runMonitorJobPayloadValues(string(body))
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`UPDATE run_monitor_jobs SET state=?,`+runMonitorJobPayloadSet+` WHERE id=? AND project_id=?`, joinArgs([]any{job.State}, values, []any{id, project})...); err != nil {
 		return err
 	}
 	return tx.Commit()

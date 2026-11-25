@@ -67,6 +67,7 @@ export interface ScriptsAuthoringSurfaceProps {
   onEditDraft: (script: ScriptDefinition, focus?: DraftEditorFocus, returnTarget?: AuthoringReturnTarget | null, options?: { initiallyDirty?: boolean }) => void
   /** Transfers already-dropped files from EnterpriseArchiveImport to another importer without re-picking. */
   onHandoffFilesToImporter?: (launcher: string, files: File[], mode?: string | null) => void
+  canManageScripts?: boolean
   /** Recording Studio's method and session, when the page holds them (to route them). */
   recordMethod?: ScriptsRecordMethod
   onRecordMethodChange?: (method: ScriptsRecordMethod, choice: { byUser: boolean }) => void
@@ -262,6 +263,7 @@ function ScriptsAuthoringContent({
   onImported,
   onEditDraft,
   onHandoffFilesToImporter,
+  canManageScripts = true,
   onReturnToDraftSource,
   recordMethod,
   onRecordMethodChange,
@@ -724,7 +726,7 @@ function ScriptsAuthoringContent({
         || draftReturnTarget?.subView === 'sample'
         || draftReturnTarget?.subView === 'bruno-import'
         || draftReturnTarget?.subView === 'recorder'
-      const editor = <div className="page">{editingId && editingScript?.archived_at && <ObjectHistory key={editingId} projectId={projectId} resourceType="script" resourceId={editingId} activity={editingActivity} />}{editingScript?.archived_at ? <section aria-label="Archived script"><h2>{editingScript.name} — Archived</h2><p>Restore this script from the library before editing or executing it.</p>{!onReturnToScenario && <button className="btn btn-secondary" onClick={onOpenLibrary}>Back to library</button>}<pre className="object-archive-content">{JSON.stringify(editingScript, null, 2)}</pre></section> : <>{authoringNotice && <div className="settings-notice">{authoringNotice}</div>}<ScriptEditor returnTarget={retainsImportSurface && draftReturnTarget ? { label: draftReturnTarget.label, description: draftReturnTarget.description, retainedGuardIds: draftReturnTarget.retainedGuardIds, onReturn: onReturnToDraftSource } : undefined} onReturnToScenario={onReturnToScenario} scriptId={editingId} initialScript={editingScript} initialAuthoring={editingAuthoring} initialRetainedDraft={editingRetainedDraft} initialRetainedNeedsReview={editingRetainedNeedsReview} initialRetainedJsonText={editingRetainedJsonText} initialRetainedCreatedSecretNames={editingRetainedCreatedSecretNames} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={onSaved} onClose={editorCloseHandler} activity={editingActivity} initialWorkspace={editingWorkspace} initialCenterTab={initialEditTab} onWorkspaceChange={onEditWorkspaceChange} onCenterTabChange={onEditTabChange} secretStatusRevision={secretStatusRevision} /></>}</div>
+      const editor = <div className="page">{editingId && editingScript?.archived_at && <ObjectHistory key={editingId} projectId={projectId} resourceType="script" resourceId={editingId} activity={editingActivity} />}{editingScript?.archived_at ? <section aria-label="Archived script"><h2>{editingScript.name} — Archived</h2><p>Restore this script from the library before editing or executing it.</p>{!onReturnToScenario && <button className="btn btn-secondary" onClick={onOpenLibrary}>Back to library</button>}<pre className="object-archive-content">{JSON.stringify(editingScript, null, 2)}</pre></section> : <>{authoringNotice && <div className="settings-notice">{authoringNotice}</div>}<ScriptEditor returnTarget={retainsImportSurface && draftReturnTarget ? { label: draftReturnTarget.label, description: draftReturnTarget.description, retainedGuardIds: draftReturnTarget.retainedGuardIds, onReturn: onReturnToDraftSource } : undefined} onReturnToScenario={onReturnToScenario} scriptId={editingId} initialScript={editingScript} initialAuthoring={editingAuthoring} initialRetainedDraft={editingRetainedDraft} initialRetainedNeedsReview={editingRetainedNeedsReview} initialRetainedJsonText={editingRetainedJsonText} initialRetainedCreatedSecretNames={editingRetainedCreatedSecretNames} projectId={projectId} folderId={destinationFolderValue} takenScriptNames={takenScriptNames} onSave={onSaved} onClose={editorCloseHandler} activity={editingActivity} initialWorkspace={editingWorkspace} initialCenterTab={initialEditTab} onWorkspaceChange={onEditWorkspaceChange} onCenterTabChange={onEditTabChange} secretStatusRevision={secretStatusRevision} canEditSavedDebugRuns={canManageScripts} /></>}</div>
       if (draftReturnTarget?.subView === 'import') {
         return <div className="scripts-authoring-stack">{renderEnterpriseArchiveImportSurface(true)}{renderEditorWithSuspense(editor)}</div>
       }

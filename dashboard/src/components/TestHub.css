@@ -885,11 +885,23 @@ body .scenario-builder-run-tabs.ux-underline-tabs [role='tab'] { padding-inline:
 }
 
 .scenario-library-table {
-  overflow-x: auto;
+  min-width: 0;
 }
 
-.scenario-library-table table {
-  min-width: 1280px;
+.scenario-library-th-help {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.scenario-library-table th.sortable.scenario-assignment-th > .scenario-library-th-help {
+  width: 100%;
+  padding: 0 8px 0 0;
+}
+
+.scenario-library-table th.sortable.scenario-assignment-th > .scenario-library-th-help > button:first-child {
+  width: auto;
+  flex: 1 1 auto;
 }
 
 .scenario-run-time-cell {
@@ -2323,9 +2335,7 @@ fieldset.scenario-builder { min-width: 0; border: 0; margin-inline: 0; }
 .scenario-script-readiness { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .scenario-script-readiness p { margin: 0; flex: 1 1 240px; color: var(--text-secondary); }
 .scenario-shape-catalog-card .scenario-support-card-header small { display: block; margin: 5px 0; }
-.scenario-library-table table { min-width: 720px; }
-.scenario-library-table > table > tbody > tr > td:last-child:not([colspan]) { min-width: 160px; white-space: normal; }
-.scenario-more-actions { margin: 6px; }
+.scenario-library-table .workspace-row-primary { max-width: 240px; }
 /* The step column is wide enough for Run Settings' one row of tabs at 1280 px. */
 .scenario-builder-workspace.with-preview, .scenario-builder-workspace.with-preview.stepped-ramp-layout { grid-template-columns: minmax(0, 1.8fr) minmax(300px, 1fr); }
 .stepped-ramp-layout .scenario-builder-preview { position: static; max-height: none; overflow: visible; }

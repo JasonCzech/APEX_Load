@@ -58,10 +58,11 @@ func TestPostgresConcurrentInitialization(t *testing.T) {
 						return
 					}
 					defer store.Close()
+					releases := schemaReleasesFor(storeDialectPostgres)
 					status, err := store.SchemaStatus()
-					if err == nil && (status.AppliedVersion != baselineSchemaVersion || len(status.Pending) != 0 || len(status.Applied) != 1 ||
+					if err == nil && (status.AppliedVersion != releases[len(releases)-1].Version || len(status.Pending) != 0 || len(status.Applied) != len(releases) ||
 						status.Applied[0].Fingerprint != baselineFingerprint(storeDialectPostgres)) {
-						err = fmt.Errorf("not one baseline: applied=%d pending=%d rows=%d", status.AppliedVersion, len(status.Pending), len(status.Applied))
+						err = fmt.Errorf("unexpected schema status: applied=%d pending=%d rows=%d", status.AppliedVersion, len(status.Pending), len(status.Applied))
 					}
 					if err == nil && phase == "initialized" {
 						value, readErr := store.GetSetting("initialization-sentinel")

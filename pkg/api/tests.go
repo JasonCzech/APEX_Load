@@ -41,9 +41,20 @@ func (tr *TestRunner) GetTestSummary(id string) (*ManagedTest, bool) {
 // so a small dashboard window does not copy the controller's complete retained
 // history while holding tr.mu.
 func (tr *TestRunner) GetTestMetricsWindow(id string, since *time.Time, limit int) (*ManagedTest, bool) {
+	test, ok, err := tr.GetTestMetricsWindowContext(context.Background(), id, since, limit)
+	if err != nil {
+		slog.Warn("failed to load terminal test history", "test_id", id, "error", err)
+	}
+	return test, ok
+}
+
+// GetTestMetricsWindowContext is GetTestMetricsWindow for request handlers:
+// a run whose interval rows retention removed and whose archive cannot be
+// read returns errIntervalHistoryUnavailable instead of an empty history.
+func (tr *TestRunner) GetTestMetricsWindowContext(ctx context.Context, id string, since *time.Time, limit int) (*ManagedTest, bool, error) {
 	test, ok := tr.getTestSnapshot(id, false)
 	if !ok {
-		return nil, false
+		return nil, false, nil
 	}
 
 	tr.mu.RLock()
@@ -61,7 +72,9 @@ func (tr *TestRunner) GetTestMetricsWindow(id string, since *time.Time, limit in
 	// instead of hydrating the runner-wide maximum and trimming it afterward.
 	if isTerminalTestStatus(test.Status) && tr.historyStore != nil && (limit > 0 || !canonicalMatches) {
 		loaded := &ManagedTest{ID: test.ID}
-		if err := tr.loadStoredTestHistoryLimit(loaded, limit); err == nil {
+		if err := tr.loadStoredTestHistoryLimitContext(ctx, loaded, limit); errors.Is(err, errIntervalHistoryUnavailable) {
+			return nil, true, err
+		} else if err == nil {
 			// A prior execution handle may remain attached for teardown. Its
 			// replacement's current point must come from durable history too,
 			// independently of the caller's since filter for historical points.
@@ -76,7 +89,9 @@ func (tr *TestRunner) GetTestMetricsWindow(id string, since *time.Time, limit in
 		// An unbounded request keeps the endpoint's historical contract. Loading the
 		// full terminal series is intentional here; unlike bounded dashboard polls,
 		// the caller explicitly omitted a limit.
-		tr.attachStoredTerminalHistory(test)
+		if err := tr.attachStoredTerminalHistoryContext(ctx, test); errors.Is(err, errIntervalHistoryUnavailable) {
+			return nil, true, err
+		}
 		test.History = selectLiveMetricsHistory(test.History, since, 0)
 	}
 	tr.attachTerminalArchiveCatalog(test)
@@ -89,7 +104,7 @@ func (tr *TestRunner) GetTestMetricsWindow(id string, since *time.Time, limit in
 	for i := range test.History {
 		scrubLiveTelemetry(test.History[i], scrubber)
 	}
-	return test, true
+	return test, true, nil
 }
 
 func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedTest, bool) {
@@ -146,12 +161,12 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 		managed.runtimeHydrationError = err.Error()
 		slog.Error("failed to restore test runtime during durable read", "test_id", managed.ID, "error", err)
 	}
-	if includeHistory {
-		if isTerminalTestStatus(managed.Status) {
-			tr.loadStoredTerminalTestSummary(managed)
-		} else {
-			tr.loadStoredTestHistory(managed)
-		}
+	// A finished run's stored summary costs no read, so it is applied whether
+	// or not history was asked for.
+	if isTerminalTestStatus(managed.Status) {
+		tr.loadStoredTerminalTestSummary(managed)
+	} else if includeHistory {
+		tr.loadStoredTestHistory(managed)
 	}
 	// Do not publish an archive pointer until the durable identity has won the
 	// final cache race below. loadStoredTestArchive writes tr.archives eagerly and
@@ -226,7 +241,7 @@ func (tr *TestRunner) refreshTestsForHARead() {
 	if err := tr.haTestRefresh.refresh(haTestRefreshInterval, func() error {
 		tr.testReloadMu.Lock()
 		defer tr.testReloadMu.Unlock()
-		return tr.reloadStoredTestsLocked()
+		return tr.refreshStoredTestsForFollowerLocked()
 	}); err != nil {
 		slog.Warn("failed to refresh tests for HA read", "error", err)
 	}
@@ -517,9 +532,9 @@ const maxComparisonBaselineBreakdownEntries = 500
 // point; a run terminalized in this process has had those maps released by
 // compactTerminalManagedTestLocked and serves the bounded copy captured just
 // before that (captureComparisonBaselineBreakdown). A run re-hydrated after a
-// restart has neither - its stored history is typed interval summaries, which
-// carry no per-transaction breakdown - and reports no baseline, exactly as
-// before.
+// restart serves the same bounded copy from its stored terminal summary
+// (WP5.3), which records it; a run whose summary is missing reports no
+// baseline.
 func comparableBaselineBreakdown(test *ManagedTest) (map[string]*TxMetrics, map[string]*TxMetrics, bool) {
 	if metrics := latestMetricsWithComparableBreakdown(test); metrics != nil {
 		return cloneTxMetricsMap(metrics.Transactions), cloneTxMetricsMap(metrics.DependencyHealth), true

@@ -1,0 +1,372 @@
+.concurrency-debug-summary {
+  padding: 24px;
+  overflow: auto;
+  height: 100%;
+  box-sizing: border-box;
+  container: concurrency-summary / inline-size;
+}
+
+.concurrency-summary-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.concurrency-summary-title-row h2 {
+  margin: 0;
+}
+
+.concurrency-outcome-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.concurrency-outcome-pill.passed {
+  background: var(--success-bg);
+  color: var(--success-text, var(--success));
+}
+
+.concurrency-outcome-pill.failed {
+  background: var(--danger-bg);
+  color: var(--danger-text, var(--danger));
+}
+
+.concurrency-outcome-pill.warning {
+  background: var(--warning-bg, var(--subtle-fill));
+  color: var(--warning-text, var(--warning));
+}
+
+.concurrency-summary-subtitle {
+  margin: 6px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.concurrency-summary-reasons {
+  margin: 12px 0 0;
+  padding-inline-start: 20px;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.concurrency-summary-reasons li + li {
+  margin-top: 4px;
+}
+
+.concurrency-summary-notices {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.concurrency-debug-summary .error-message,
+.concurrency-debug-summary .warning-message {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  border: 1px solid var(--border);
+}
+
+.concurrency-debug-summary .error-message {
+  border-color: var(--danger-border, var(--danger));
+  background: var(--danger-bg);
+  color: var(--danger-text, var(--danger));
+}
+
+.concurrency-debug-summary .warning-message {
+  border-color: var(--warning-border, var(--warning));
+  background: var(--warning-bg, var(--bg-secondary));
+  color: var(--warning-text, var(--text-primary));
+}
+
+.concurrency-summary-evidence-notice {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.concurrency-summary-evidence-notice.incomplete {
+  border-color: var(--warning-border, var(--border));
+  background: var(--warning-bg, var(--bg-secondary));
+}
+
+.concurrency-summary-evidence-notice small {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-secondary);
+}
+
+.concurrency-caveats {
+  margin: 8px 0 16px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  font-size: 13px;
+}
+
+.concurrency-caveats summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.concurrency-caveats ul {
+  margin: 8px 0 0;
+  padding-inline-start: 20px;
+  color: var(--text-secondary);
+}
+
+.concurrency-caveats li + li {
+  margin-top: 4px;
+}
+
+.concurrency-summary-tabpanel[hidden] {
+  display: none;
+}
+
+.concurrency-summary-panel-body {
+  display: grid;
+  gap: 16px;
+}
+
+.concurrency-overview-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.concurrency-overview-card {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-secondary);
+}
+
+.concurrency-overview-card h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.concurrency-overview-card dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.concurrency-overview-card dt {
+  color: var(--text-secondary);
+}
+
+.concurrency-overview-card dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: end;
+}
+
+.concurrency-only-failures {
+  padding: 14px 16px;
+  border: 1px solid var(--danger-border, rgba(var(--danger-rgb), 0.35));
+  border-left: 3px solid var(--danger);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+}
+
+.concurrency-only-failures h3,
+.concurrency-only-failures h4 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.concurrency-only-failures p {
+  margin: 0 0 10px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.concurrency-only-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.concurrency-only-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  font-size: 13px;
+}
+
+.concurrency-summary-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.concurrency-summary-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.concurrency-summary-filter input {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.concurrency-summary-table-status {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+/* Reuse the plain run-report-table presentation inside the lazy summary chunk. */
+.concurrency-debug-summary .run-report-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-primary);
+}
+
+.concurrency-debug-summary .run-report-table {
+  width: 100%;
+  min-width: 820px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.concurrency-debug-summary .run-report-table th,
+.concurrency-debug-summary .run-report-table td {
+  padding: 9px 10px;
+  text-align: start;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.concurrency-debug-summary .run-report-table thead th {
+  background: var(--bg-secondary);
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.concurrency-debug-summary .run-report-table tbody tr:hover {
+  background: var(--bg-secondary);
+}
+
+.concurrency-debug-summary .run-report-table-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.concurrency-debug-summary .run-report-table-sort:hover {
+  color: var(--text-primary);
+}
+
+.concurrency-debug-summary .num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.concurrency-error-breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.concurrency-error-chip {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.concurrency-row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.concurrency-chart-grid {
+  display: grid;
+  gap: 16px;
+}
+
+.concurrency-chart-box {
+  width: 100%;
+  height: 260px;
+}
+
+.concurrency-load-note {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+@container concurrency-summary (max-width: 820px) {
+  .concurrency-debug-summary .debug-summary-facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 12px 16px;
+  }
+
+  .concurrency-debug-summary .debug-summary-facts > div {
+    min-inline-size: 120px;
+  }
+}
+
+@container concurrency-summary (max-width: 720px) {
+  .concurrency-debug-summary {
+    padding: 16px;
+  }
+}

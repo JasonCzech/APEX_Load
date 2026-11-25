@@ -65,7 +65,11 @@ func assertElasticCleanupBackpressureAndExactAcknowledgementResume(t *testing.T,
 	// suspended job. Routing changes here do not issue upstream work.
 	job.Source.CollectorID, job.Source.ExecutorMode = "monitor-collector", "collector"
 	body, _ := json.Marshal(job)
-	if _, err = s.db.Exec(`UPDATE run_monitor_jobs SET collector_id=?,payload=? WHERE id=?`, job.Source.CollectorID, string(body), job.ID); err != nil {
+	values, err := runMonitorJobPayloadValues(string(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`UPDATE run_monitor_jobs SET collector_id=?,`+runMonitorJobPayloadSet+` WHERE id=?`, joinArgs([]any{job.Source.CollectorID}, values, []any{job.ID})...); err != nil {
 		t.Fatal(err)
 	}
 	if collected, err := s.PollRunMonitorJobs(source.ProjectID, job.Source.CollectorID, time.Now().UTC()); err != nil || len(collected) != 0 {
@@ -91,7 +95,10 @@ func assertElasticCleanupBackpressureAndExactAcknowledgementResume(t *testing.T,
 	job, _ = s.GetRunMonitorJob(source.ProjectID, job.ID)
 	job.Source.CollectorID, job.Source.ExecutorMode = "", "direct"
 	body, _ = json.Marshal(job)
-	if _, err = s.db.Exec(`UPDATE run_monitor_jobs SET collector_id='',payload=? WHERE id=?`, string(body), job.ID); err != nil {
+	if values, err = runMonitorJobPayloadValues(string(body)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`UPDATE run_monitor_jobs SET collector_id='',`+runMonitorJobPayloadSet+` WHERE id=?`, joinArgs(values, []any{job.ID})...); err != nil {
 		t.Fatal(err)
 	}
 	if direct, err := s.PollDirectRunMonitorJobs(time.Now().UTC()); err != nil || len(direct) != 1 {

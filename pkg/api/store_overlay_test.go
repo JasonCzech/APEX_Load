@@ -1419,6 +1419,15 @@ func (o *sqliteStoreOverlay) CountDataPoolRows(a0 string) (int, error) {
 	return o.base().CountDataPoolRows(a0)
 }
 
+func (o *sqliteStoreOverlay) CountRunIntervalRows(a0 context.Context, a1 string) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		CountRunIntervalRows(context.Context, string) (int64, error)
+	}); ok {
+		return fake.CountRunIntervalRows(a0, a1)
+	}
+	return o.base().CountRunIntervalRows(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) CountScenarioScheduleOccurrencesByStatus() (map[string]int, error) {
 	if fake, ok := o.fake.(interface {
 		CountScenarioScheduleOccurrencesByStatus() (map[string]int, error)
@@ -2557,6 +2566,15 @@ func (o *sqliteStoreOverlay) DeletePrometheusConnectionIfRevision(a0 string, a1 
 	return o.base().DeletePrometheusConnectionIfRevision(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) DeletePrunedIntervalRows(a0 context.Context, a1 string, a2 int) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		DeletePrunedIntervalRows(context.Context, string, int) (int64, error)
+	}); ok {
+		return fake.DeletePrunedIntervalRows(a0, a1, a2)
+	}
+	return o.base().DeletePrunedIntervalRows(a0, a1, a2)
+}
+
 func (o *sqliteStoreOverlay) DeleteRejectedCapacityReservationsBefore(a0 time.Time) (int64, error) {
 	if fake, ok := o.fake.(interface {
 		DeleteRejectedCapacityReservationsBefore(time.Time) (int64, error)
@@ -2717,6 +2735,15 @@ func (o *sqliteStoreOverlay) DeleteScriptAuthoringIfCurrent(a0 string, a1 storag
 		return fake.DeleteScriptAuthoringIfCurrent(a0, a1)
 	}
 	return o.base().DeleteScriptAuthoringIfCurrent(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) DeleteScriptDebugRun(a0 context.Context, a1 string, a2 string, a3 string) error {
+	if fake, ok := o.fake.(interface {
+		DeleteScriptDebugRun(context.Context, string, string, string) error
+	}); ok {
+		return fake.DeleteScriptDebugRun(a0, a1, a2, a3)
+	}
+	return o.base().DeleteScriptDebugRun(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) DeleteScriptIfUnchanged(a0 string, a1 time.Time) (bool, error) {
@@ -4107,6 +4134,15 @@ func (o *sqliteStoreOverlay) GetRunArchiveReplicaFloor(a0 string, a1 string, a2 
 	return o.base().GetRunArchiveReplicaFloor(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) GetRunChangeHead() (storage.RunChangeHead, error) {
+	if fake, ok := o.fake.(interface {
+		GetRunChangeHead() (storage.RunChangeHead, error)
+	}); ok {
+		return fake.GetRunChangeHead()
+	}
+	return o.base().GetRunChangeHead()
+}
+
 func (o *sqliteStoreOverlay) GetRunMonitorJob(a0 string, a1 string) (*storage.RunMonitorJob, error) {
 	if fake, ok := o.fake.(interface {
 		GetRunMonitorJob(string, string) (*storage.RunMonitorJob, error)
@@ -4258,6 +4294,24 @@ func (o *sqliteStoreOverlay) GetScriptAuthoringSnapshotByRefKey(a0 string) (*sto
 	return o.base().GetScriptAuthoringSnapshotByRefKey(a0)
 }
 
+func (o *sqliteStoreOverlay) GetScriptDebugRunFull(a0 context.Context, a1 string, a2 string, a3 string) (*storage.ScriptDebugRun, error) {
+	if fake, ok := o.fake.(interface {
+		GetScriptDebugRunFull(context.Context, string, string, string) (*storage.ScriptDebugRun, error)
+	}); ok {
+		return fake.GetScriptDebugRunFull(a0, a1, a2, a3)
+	}
+	return o.base().GetScriptDebugRunFull(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) GetScriptDebugRunMeta(a0 context.Context, a1 string, a2 string, a3 string) (*storage.ScriptDebugRunMeta, error) {
+	if fake, ok := o.fake.(interface {
+		GetScriptDebugRunMeta(context.Context, string, string, string) (*storage.ScriptDebugRunMeta, error)
+	}); ok {
+		return fake.GetScriptDebugRunMeta(a0, a1, a2, a3)
+	}
+	return o.base().GetScriptDebugRunMeta(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) GetScriptRecording(a0 string) (*storage.ScriptRecordingRecord, error) {
 	if fake, ok := o.fake.(interface {
 		GetScriptRecording(string) (*storage.ScriptRecordingRecord, error)
@@ -4364,6 +4418,15 @@ func (o *sqliteStoreOverlay) GetTestNote(a0 string) (*storage.TestNote, error) {
 	return o.base().GetTestNote(a0)
 }
 
+func (o *sqliteStoreOverlay) GetTestsByIDs(a0 []string) ([]*storage.TestRecord, error) {
+	if fake, ok := o.fake.(interface {
+		GetTestsByIDs([]string) ([]*storage.TestRecord, error)
+	}); ok {
+		return fake.GetTestsByIDs(a0)
+	}
+	return o.base().GetTestsByIDs(a0)
+}
+
 func (o *sqliteStoreOverlay) GetThresholdIncident(a0 string) (*storage.ThresholdIncident, error) {
 	if fake, ok := o.fake.(interface {
 		GetThresholdIncident(string) (*storage.ThresholdIncident, error)
@@ -4468,6 +4531,15 @@ func (o *sqliteStoreOverlay) InsertDataPool(a0 *storage.SharedDataPool) error {
 		return fake.InsertDataPool(a0)
 	}
 	return o.base().InsertDataPool(a0)
+}
+
+func (o *sqliteStoreOverlay) IntervalRowsPrunedAt(a0 context.Context, a1 string) (*time.Time, error) {
+	if fake, ok := o.fake.(interface {
+		IntervalRowsPrunedAt(context.Context, string) (*time.Time, error)
+	}); ok {
+		return fake.IntervalRowsPrunedAt(a0, a1)
+	}
+	return o.base().IntervalRowsPrunedAt(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) InvalidateDynatraceSecretPreparations(a0 string, a1 string, a2 time.Time) ([]storage.Preparation, error) {
@@ -5339,6 +5411,15 @@ func (o *sqliteStoreOverlay) ListIncompleteGitHubCheckLinks(a0 int) ([]*storage.
 	return o.base().ListIncompleteGitHubCheckLinks(a0)
 }
 
+func (o *sqliteStoreOverlay) ListIntervalRowRetentionCandidates(a0 context.Context, a1 time.Time, a2 int) ([]string, error) {
+	if fake, ok := o.fake.(interface {
+		ListIntervalRowRetentionCandidates(context.Context, time.Time, int) ([]string, error)
+	}); ok {
+		return fake.ListIntervalRowRetentionCandidates(a0, a1, a2)
+	}
+	return o.base().ListIntervalRowRetentionCandidates(a0, a1, a2)
+}
+
 func (o *sqliteStoreOverlay) ListLatestAnalysisDefinitions(a0 string, a1 string) ([]storage.AnalysisDefinition, error) {
 	if fake, ok := o.fake.(interface {
 		ListLatestAnalysisDefinitions(string, string) ([]storage.AnalysisDefinition, error)
@@ -5609,6 +5690,15 @@ func (o *sqliteStoreOverlay) ListProvisioningRequests(a0 string, a1 int, a2 int)
 	return o.base().ListProvisioningRequests(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) ListPrunedRunsWithIntervalRows(a0 context.Context, a1 int) ([]string, error) {
+	if fake, ok := o.fake.(interface {
+		ListPrunedRunsWithIntervalRows(context.Context, int) ([]string, error)
+	}); ok {
+		return fake.ListPrunedRunsWithIntervalRows(a0, a1)
+	}
+	return o.base().ListPrunedRunsWithIntervalRows(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) ListRCAAutoAdmissions(a0 context.Context, a1 string, a2 int) ([]storage.RCAAutoAdmission, string, error) {
 	if fake, ok := o.fake.(interface {
 		ListRCAAutoAdmissions(context.Context, string, int) ([]storage.RCAAutoAdmission, string, error)
@@ -5697,6 +5787,15 @@ func (o *sqliteStoreOverlay) ListRunArchivesByTestIDs(a0 []string) (map[string]*
 		return fake.ListRunArchivesByTestIDs(a0)
 	}
 	return o.base().ListRunArchivesByTestIDs(a0)
+}
+
+func (o *sqliteStoreOverlay) ListRunChangesAfter(a0 int64, a1 int) ([]storage.RunChange, error) {
+	if fake, ok := o.fake.(interface {
+		ListRunChangesAfter(int64, int) ([]storage.RunChange, error)
+	}); ok {
+		return fake.ListRunChangesAfter(a0, a1)
+	}
+	return o.base().ListRunChangesAfter(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) ListRunEvidenceReceipts(a0 string) ([]storage.RunEvidenceReceipt, error) {
@@ -5850,6 +5949,15 @@ func (o *sqliteStoreOverlay) ListScriptAuthoringSnapshots(a0 string, a1 *string)
 		return fake.ListScriptAuthoringSnapshots(a0, a1)
 	}
 	return o.base().ListScriptAuthoringSnapshots(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) ListScriptDebugRuns(a0 context.Context, a1 string, a2 string, a3 string, a4 int) ([]storage.ScriptDebugRunHeader, error) {
+	if fake, ok := o.fake.(interface {
+		ListScriptDebugRuns(context.Context, string, string, string, int) ([]storage.ScriptDebugRunHeader, error)
+	}); ok {
+		return fake.ListScriptDebugRuns(a0, a1, a2, a3, a4)
+	}
+	return o.base().ListScriptDebugRuns(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) ListScripts(a0 string, a1 *string) ([]*dsl.Script, error) {
@@ -6276,6 +6384,15 @@ func (o *sqliteStoreOverlay) PruneEntraAuth(a0 context.Context, a1 time.Time) er
 	return o.base().PruneEntraAuth(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) PruneExpiredScriptDebugRuns(a0 context.Context, a1 time.Time) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		PruneExpiredScriptDebugRuns(context.Context, time.Time) (int64, error)
+	}); ok {
+		return fake.PruneExpiredScriptDebugRuns(a0, a1)
+	}
+	return o.base().PruneExpiredScriptDebugRuns(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) PruneManagementPolls(a0 string, a1 time.Time, a2 int) (int64, error) {
 	if fake, ok := o.fake.(interface {
 		PruneManagementPolls(string, time.Time, int) (int64, error)
@@ -6292,6 +6409,24 @@ func (o *sqliteStoreOverlay) PruneProjectLiveTableInstances(a0 context.Context, 
 		return fake.PruneProjectLiveTableInstances(a0, a1, a2)
 	}
 	return o.base().PruneProjectLiveTableInstances(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) PruneRunChangeLog(a0 time.Time, a1 int) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		PruneRunChangeLog(time.Time, int) (int64, error)
+	}); ok {
+		return fake.PruneRunChangeLog(a0, a1)
+	}
+	return o.base().PruneRunChangeLog(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) PruneRunIntervalRows(a0 context.Context, a1 string, a2 time.Time, a3 time.Time) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		PruneRunIntervalRows(context.Context, string, time.Time, time.Time) (bool, error)
+	}); ok {
+		return fake.PruneRunIntervalRows(a0, a1, a2, a3)
+	}
+	return o.base().PruneRunIntervalRows(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) PublishAnalysisImportAttempt(a0 context.Context, a1 storage.AnalysisAttemptPublication) (*storage.AnalysisImport, error) {
@@ -7782,6 +7917,15 @@ func (o *sqliteStoreOverlay) SaveScript(a0 *dsl.Script) error {
 	return o.base().SaveScript(a0)
 }
 
+func (o *sqliteStoreOverlay) SaveScriptDebugRun(a0 context.Context, a1 storage.ScriptDebugRun) (*storage.ScriptDebugRun, bool, error) {
+	if fake, ok := o.fake.(interface {
+		SaveScriptDebugRun(context.Context, storage.ScriptDebugRun) (*storage.ScriptDebugRun, bool, error)
+	}); ok {
+		return fake.SaveScriptDebugRun(a0, a1)
+	}
+	return o.base().SaveScriptDebugRun(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) SaveScriptRecording(a0 *storage.ScriptRecordingRecord) error {
 	if fake, ok := o.fake.(interface {
 		SaveScriptRecording(*storage.ScriptRecordingRecord) error
@@ -8002,6 +8146,15 @@ func (o *sqliteStoreOverlay) SetTestComparisonBaseline(a0 string, a1 *time.Time)
 		return fake.SetTestComparisonBaseline(a0, a1)
 	}
 	return o.base().SetTestComparisonBaseline(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) StampIntervalRowsPruned(a0 context.Context, a1 string, a2 time.Time, a3 time.Time) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		StampIntervalRowsPruned(context.Context, string, time.Time, time.Time) (bool, error)
+	}); ok {
+		return fake.StampIntervalRowsPruned(a0, a1, a2, a3)
+	}
+	return o.base().StampIntervalRowsPruned(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) StartAdmissionRevision() (int64, error) {
@@ -8982,6 +9135,15 @@ func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveAndLeaseHeld(a0 string, a1 
 	return o.base().UpdateTestStatusIfActiveAndLeaseHeld(a0, a1, a2, a3, a4, a5)
 }
 
+func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(a0 string, a1 string, a2 *time.Time, a3 string, a4 string, a5 string, a6 string) (storage.TestStatusTransitionResult, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateTestStatusIfActiveAndLeaseHeldWithSummary(string, string, *time.Time, string, string, string, string) (storage.TestStatusTransitionResult, error)
+	}); ok {
+		return fake.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(a0, a1, a2, a3, a4, a5, a6)
+	}
+	return o.base().UpdateTestStatusIfActiveAndLeaseHeldWithSummary(a0, a1, a2, a3, a4, a5, a6)
+}
+
 func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveAndMaterializationKey(a0 string, a1 string, a2 string, a3 *time.Time, a4 string) (storage.TestStatusTransitionResult, error) {
 	if fake, ok := o.fake.(interface {
 		UpdateTestStatusIfActiveAndMaterializationKey(string, string, string, *time.Time, string) (storage.TestStatusTransitionResult, error)
@@ -8998,6 +9160,42 @@ func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveAndMaterializationKeyAndLea
 		return fake.UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld(a0, a1, a2, a3, a4, a5, a6, a7)
 	}
 	return o.base().UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld(a0, a1, a2, a3, a4, a5, a6, a7)
+}
+
+func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary(a0 string, a1 string, a2 string, a3 *time.Time, a4 string, a5 string, a6 string, a7 string, a8 uint64) (storage.TestStatusTransitionResult, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary(string, string, string, *time.Time, string, string, string, string, uint64) (storage.TestStatusTransitionResult, error)
+	}); ok {
+		return fake.UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary(a0, a1, a2, a3, a4, a5, a6, a7, a8)
+	}
+	return o.base().UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary(a0, a1, a2, a3, a4, a5, a6, a7, a8)
+}
+
+func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(a0 string, a1 string, a2 string, a3 *time.Time, a4 string, a5 string) (storage.TestStatusTransitionResult, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(string, string, string, *time.Time, string, string) (storage.TestStatusTransitionResult, error)
+	}); ok {
+		return fake.UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(a0, a1, a2, a3, a4, a5)
+}
+
+func (o *sqliteStoreOverlay) UpdateTestStatusIfActiveWithSummary(a0 string, a1 string, a2 *time.Time, a3 string, a4 string) (storage.TestStatusTransitionResult, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateTestStatusIfActiveWithSummary(string, string, *time.Time, string, string) (storage.TestStatusTransitionResult, error)
+	}); ok {
+		return fake.UpdateTestStatusIfActiveWithSummary(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpdateTestStatusIfActiveWithSummary(a0, a1, a2, a3, a4)
+}
+
+func (o *sqliteStoreOverlay) UpdateTestStatusWithSummary(a0 string, a1 string, a2 *time.Time, a3 string, a4 string) error {
+	if fake, ok := o.fake.(interface {
+		UpdateTestStatusWithSummary(string, string, *time.Time, string, string) error
+	}); ok {
+		return fake.UpdateTestStatusWithSummary(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpdateTestStatusWithSummary(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) UpdateTestVUserScale(a0 storage.TestVUserScaleUpdate) (bool, error) {

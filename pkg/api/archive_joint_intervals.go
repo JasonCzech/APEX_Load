@@ -210,10 +210,14 @@ var errJointIntervalBudget = errors.New("joint interval archive budget exhausted
 // is then marked truncated, since earlier writes may have failed too. Without
 // that store rows come from the retained history alone, which cannot prove
 // it holds the whole run, so the sidecar is marked truncated. A failed write
-// leaves neither file behind.
+// leaves neither file behind. A run whose interval rows retention removed
+// before the sidecar was written refuses with ErrIntervalRowsPruned.
 func (tr *TestRunner) persistJointIntervalArchive(ctx context.Context, test *ManagedTest, record *storage.RunArchiveRecord, manifest *RunArchiveManifest) (err error) {
 	if test == nil || record == nil || manifest == nil || manifest.JointIntervalsFile != "" || manifest.Provenance.JointEvidence == nil {
 		return nil
+	}
+	if err := tr.refuseIfIntervalRowsPruned(ctx, test.ID, "joint interval evidence"); err != nil {
+		return err
 	}
 	reader, _ := tr.testStore.(storage.NativeIntervalEvidenceReader)
 	// History points are replaced, never mutated, so the copied pointers are

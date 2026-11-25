@@ -22,12 +22,15 @@ import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEdito
 import { readConfigValueAtPath, withScriptFieldValue } from './scriptFieldPath'
 import type { ReplayOptionsState } from './scriptEditorState'
 import { useEngineConfigDefaults } from './debugEngineDefaults'
+import { concurrencyDebugProtocolUnsupportedReason } from './debugConcurrencyModel'
 import {
+  DEBUG_MULTI_VUSER_PACING_LABEL,
   DEBUG_OPTION_OWNED_PATHS,
   DEBUG_PACING_SKIPPED_LABEL,
   DEBUG_SESSION_PRECEDENCE,
   browserEmulationUserAgent,
   effectiveDebugValue,
+  hasPacingSessionOverride,
   isSessionOverridden,
   sessionOverridePaths,
   sessionOverrideValue,
@@ -581,6 +584,7 @@ export interface DebugRuntimeConfigHelpPanelProps {
   parityEntries?: RuntimeParityEntry[]
   paritySummary?: string
   onOpenImportedSource?: () => void
+  multiVUser?: boolean
 }
 
 const FORBIDDEN_OVERRIDE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
@@ -602,9 +606,11 @@ function resolveDebugRuntimeFieldOverlay(
   replayOptions: Pick<ReplayOptionsState, 'ignoreThinkTime' | 'afterFailure' | 'logLevel' | 'runtimeOverrides'>,
   engineDefaults: ReturnType<typeof useEngineConfigDefaults>,
   field: RuntimeConfigFieldMeta,
+  multiVUser = false,
 ): { updated: boolean; value?: unknown; provenanceLabel: string; provenanceNote: string } {
   const rawOverridePath = field.path.replace(/^config\./, '')
   const overridePath = normalizeRuntimeOverrideFieldPath(rawOverridePath) ?? rawOverridePath
+  const allowPacing = multiVUser || (!concurrencyDebugProtocolUnsupportedReason(script.protocol) && hasPacingSessionOverride(replayOptions.runtimeOverrides))
   const ownedOption = DEBUG_OPTION_OWNED_PATHS[overridePath]
 
   if (ownedOption) {
@@ -623,7 +629,11 @@ function resolveDebugRuntimeFieldOverlay(
     return { updated: false, provenanceLabel: 'Debug option', provenanceNote: note }
   }
 
-  if (overridePath === 'pacing' || overridePath.startsWith('pacing.')) {
+  if (
+    (overridePath === 'pacing' || overridePath.startsWith('pacing.'))
+    && !multiVUser
+    && !isSessionOverridden(replayOptions.runtimeOverrides, overridePath, allowPacing)
+  ) {
     return {
       updated: false,
       provenanceLabel: 'Debug skipped',
@@ -636,22 +646,24 @@ function resolveDebugRuntimeFieldOverlay(
     return { updated: true, value: emulated.value, provenanceLabel: 'Script default', provenanceNote: emulated.note }
   }
 
-  if (isSessionOverridden(replayOptions.runtimeOverrides, overridePath)) {
+  if (isSessionOverridden(replayOptions.runtimeOverrides, overridePath, allowPacing)) {
     return {
       updated: true,
-      value: sessionOverrideValue(replayOptions.runtimeOverrides, overridePath),
+      value: sessionOverrideValue(replayOptions.runtimeOverrides, overridePath, allowPacing),
       provenanceLabel: 'Session override',
-      provenanceNote: 'Overridden for this Debug session only; the script draft is unchanged.',
+      provenanceNote: (overridePath === 'pacing' || overridePath.startsWith('pacing.'))
+        ? `Pacing: ${DEBUG_MULTI_VUSER_PACING_LABEL}${multiVUser ? '.' : '; single-VUser debug replay still skips pacing.'}`
+        : 'Overridden for this Debug session only; the script draft is unchanged.',
     }
   }
 
-  const childOverridePaths = sessionOverridePaths(replayOptions.runtimeOverrides)
+  const childOverridePaths = sessionOverridePaths(replayOptions.runtimeOverrides, allowPacing)
     .filter(candidate => candidate.startsWith(`${overridePath}.`))
   if (childOverridePaths.length > 0) {
     const merged = cloneSafeRecord(readConfigValueAtPath(script.config, field.path))
     for (const childPath of childOverridePaths) {
       const suffix = childPath.slice(overridePath.length + 1)
-      const childVal = sessionOverrideValue(replayOptions.runtimeOverrides, childPath)
+      const childVal = sessionOverrideValue(replayOptions.runtimeOverrides, childPath, allowPacing)
       if (field.type === 'key_value_map' || isMapKeyOverridePath(childPath) || !suffix.includes('.')) {
         if (!FORBIDDEN_OVERRIDE_KEYS.has(suffix)) {
           if (childVal === undefined) {
@@ -686,7 +698,7 @@ function resolveDebugRuntimeFieldOverlay(
   }
 
   const rawScriptVal = readConfigValueAtPath(script.config, field.path)
-  const inherited = effectiveDebugValue(overridePath, { script: script.config, engine: engineDefaults })
+  const inherited = effectiveDebugValue(overridePath, { script: script.config, engine: engineDefaults }, allowPacing)
   if (inherited.provenance === 'script' || (rawScriptVal !== undefined && rawScriptVal !== null && rawScriptVal !== '')) {
     return {
       updated: false,
@@ -710,6 +722,7 @@ export function DebugRuntimeConfigHelpPanel({
   script,
   replayOptions,
   selectedFieldPath,
+  multiVUser = false,
   ...bodyProps
 }: DebugRuntimeConfigHelpPanelProps) {
   const engineDefaults = useEngineConfigDefaults()
@@ -720,7 +733,7 @@ export function DebugRuntimeConfigHelpPanel({
   let provenanceNote: string | undefined
 
   if (selectedField) {
-    const resolved = resolveDebugRuntimeFieldOverlay(script, replayOptions, engineDefaults, selectedField)
+    const resolved = resolveDebugRuntimeFieldOverlay(script, replayOptions, engineDefaults, selectedField, multiVUser)
     provenanceLabel = resolved.provenanceLabel
     provenanceNote = resolved.provenanceNote
     if (resolved.updated) {
@@ -737,7 +750,7 @@ export function DebugRuntimeConfigHelpPanel({
     for (const field of applicableFields) {
       const meta = runtimeConfigField(field.path)
       if (!meta) continue
-      const resolved = resolveDebugRuntimeFieldOverlay(script, replayOptions, engineDefaults, meta)
+      const resolved = resolveDebugRuntimeFieldOverlay(script, replayOptions, engineDefaults, meta, multiVUser)
       if (resolved.updated) {
         effectiveScript = withScriptFieldValue(effectiveScript, meta.path, resolved.value)
       }

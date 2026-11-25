@@ -51,7 +51,8 @@ var notReferences = map[columnRef]bool{
 	// Claim, attempt, session and upload tokens.
 	{"github_script_sync_claims", "claim_id"}: true, {"github_script_sync_target_claims", "claim_id"}: true,
 	{"dynatrace_scan_reservations", "attempt_id"}: true, {"replay_session_leases", "session_id"}: true,
-	{"analysis_upload_writers", "file_id"}: true, {"import_assets", "import_id"}: true,
+	{"script_debug_runs", "source_session_id"}: true,
+	{"analysis_upload_writers", "file_id"}:     true, {"import_assets", "import_id"}: true,
 	{"run_monitor_observation_heads", "evidence_trace_id"}: true,
 	// Reserved: the API only ever clears it.
 	{"capacity_reservations", "approval_id"}: true,

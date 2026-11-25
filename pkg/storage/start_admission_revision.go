@@ -157,6 +157,31 @@ func postgresStartAdmissionRevisionLockOrderSQL() []string {
 	}
 }
 
+// lockPostgresRevisionSingletonsBeforeCommit takes scheduler_content_revision
+// then start_admission_revision on PostgreSQL, for a transaction that may
+// queue an admission-only event before a scheduler-content one (the run, project,
+// scenario and schedule deletes). Deferred triggers take the singletons at
+// commit in the order the transaction wrote its tables; holding both in order
+// first means they find them held, so the delete cannot invert them against a
+// run write (scheduler, admission, then run_change_revision). It is called
+// after the transaction's last write and immediately before its commit, never
+// at its start: a singleton held while the delete still takes content rows
+// would invert the content-row -> singleton order every writer follows.
+// A no-op on SQLite and for an executor that is not a store transaction.
+func lockPostgresRevisionSingletonsBeforeCommit(executor any) error {
+	tx, ok := executor.(*storeTx)
+	if !ok || tx == nil || tx.dialect != storeDialectPostgres {
+		return nil
+	}
+	for _, query := range postgresStartAdmissionRevisionLockOrderSQL() {
+		var revision int64
+		if err := tx.QueryRow(query).Scan(&revision); err != nil {
+			return fmt.Errorf("lock revision singletons before commit: %w", err)
+		}
+	}
+	return nil
+}
+
 func validateExpectedPostgresStartAdmissionRevision(tx *storeTx, expected int64) error {
 	if tx == nil {
 		return nil

@@ -2,7 +2,6 @@ package storage
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -24,13 +23,6 @@ type DataPoolScriptLink struct {
 	Dataset    string
 	Archived   bool
 }
-
-// dataPoolLinkPrefilter narrows a scan to scripts whose stored data sources
-// hold a link. Storage writes the type in one spelling
-// (canonicalStoredDataSources) and Go's JSON never escapes it, so a plain,
-// case-sensitive match is exact on both backends; a script whose inline data
-// merely contains the text is dropped by the decode that follows.
-const dataPoolLinkPrefilter = `COALESCE(data_sources, '') LIKE '%"type":"` + dsl.DataSourceTypeDataPool + `"%'`
 
 // validateScriptSharedAssetReferencesTx checks, inside a script write, that
 // every shared asset the script points at belongs to its project.
@@ -86,34 +78,14 @@ func validateScriptDataPoolLinksTx(tx *storeTx, projectID string, script *dsl.Sc
 	return nil
 }
 
-// decodeScriptDataPoolLinks returns the datasets of a stored data_sources
-// column that link a data pool, keyed by pool id, in script order.
-func decodeScriptDataPoolLinks(raw string) ([]dsl.DataSource, error) {
-	if strings.TrimSpace(raw) == "" || strings.TrimSpace(raw) == "null" {
-		return nil, nil
-	}
-	var sources []dsl.DataSource
-	if err := json.Unmarshal([]byte(raw), &sources); err != nil {
-		return nil, fmt.Errorf("decode script data sources while listing data pool links: %w", err)
-	}
-	links := make([]dsl.DataSource, 0)
-	for _, source := range sources {
-		if source.IsDataPoolLink() && strings.TrimSpace(source.PoolID) != "" {
-			links = append(links, source)
-		}
-	}
-	return links, nil
-}
-
 // maxDataPoolDeleteLinkNames bounds the script names a refused delete names.
 const maxDataPoolDeleteLinkNames = 3
 
-// scriptsLinkingDataPoolTx names the project's scripts, archived ones
-// included, that link the data pool. The caller holds the project row lock.
-func scriptsLinkingDataPoolTx(tx *storeTx, projectID, poolID string) ([]string, int, error) {
-	rows, err := tx.Query(`SELECT COALESCE(name, ''), COALESCE(data_sources, '') FROM scripts
-		WHERE project_id = ? AND `+dataPoolLinkPrefilter+` ORDER BY name, id`,
-		normalizeProjectID(projectID))
+// scriptsLinkingDataPoolTx names the scripts, archived ones included, that
+// link the data pool, from script_data_pool_links. The caller holds the
+// project row lock.
+func scriptsLinkingDataPoolTx(tx *storeTx, poolID string) ([]string, int, error) {
+	rows, err := tx.Query(scriptsLinkingDataPoolQuery, poolID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -121,26 +93,27 @@ func scriptsLinkingDataPoolTx(tx *storeTx, projectID, poolID string) ([]string, 
 	names := []string{}
 	count := 0
 	for rows.Next() {
-		var name, raw string
-		if err := rows.Scan(&name, &raw); err != nil {
+		var name string
+		if err := rows.Scan(&name); err != nil {
 			return nil, 0, err
 		}
-		links, err := decodeScriptDataPoolLinks(raw)
-		if err != nil {
-			return nil, 0, err
-		}
-		for _, link := range links {
-			if strings.TrimSpace(link.PoolID) == poolID {
-				count++
-				if len(names) < maxDataPoolDeleteLinkNames {
-					names = append(names, name)
-				}
-				break
-			}
+		count++
+		if len(names) < maxDataPoolDeleteLinkNames {
+			names = append(names, name)
 		}
 	}
 	return names, count, rows.Err()
 }
+
+// scriptsLinkingDataPoolQuery lists, once each, the names of the scripts that
+// link a data pool, starting from the pool's link rows
+// (idx_script_data_pool_links_pool_id). It does not filter by project: every
+// link row holds the pool's key, so each one must refuse the delete (with
+// DataPoolInUseError, not the key's error), even one validation would have
+// refused from another project.
+const scriptsLinkingDataPoolQuery = `SELECT COALESCE(s.name, '') FROM scripts s
+	WHERE s.id IN (SELECT l.script_id FROM script_data_pool_links l WHERE l.pool_id = ?)
+	ORDER BY s.name, s.id`
 
 // dataPoolLinkedError says which scripts keep a data pool from being deleted.
 func dataPoolLinkedError(names []string, count int) error {
@@ -173,36 +146,33 @@ func (e *DataPoolInUseError) Is(target error) bool { return target == ErrDataPoo
 
 // ListProjectDataPoolScriptLinks lists every script dataset in the project
 // that links a data pool, archived scripts included: the links that keep a
-// data pool from being deleted.
+// data pool from being deleted. It reads script_data_pool_links.
 func (s *SQLiteStore) ListProjectDataPoolScriptLinks(projectID string) ([]DataPoolScriptLink, error) {
 	project := normalizeProjectID(strings.TrimSpace(projectID))
-	rows, err := s.db.Query(`SELECT id, COALESCE(name, ''), COALESCE(data_sources, ''),
-		(SELECT archived_at FROM object_archive_states a WHERE a.resource_type='script' AND a.resource_id=scripts.id AND `+archiveIncarnationMatch(s.db.dialect, "a.incarnation", "scripts.created_at")+`)
-		FROM scripts WHERE project_id = ? AND `+dataPoolLinkPrefilter+` ORDER BY name, id`, project)
+	rows, err := s.db.Query(projectDataPoolScriptLinksQuery(s.db.dialect), project)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	links := []DataPoolScriptLink{}
 	for rows.Next() {
-		var id, name, raw string
+		var link DataPoolScriptLink
 		var archivedAt *time.Time
-		if err := rows.Scan(&id, &name, &raw, &archivedAt); err != nil {
+		if err := rows.Scan(&link.PoolID, &link.ScriptID, &link.ScriptName, &link.Dataset, &archivedAt); err != nil {
 			return nil, err
 		}
-		sources, err := decodeScriptDataPoolLinks(raw)
-		if err != nil {
-			return nil, fmt.Errorf("script %s: %w", id, err)
-		}
-		for _, source := range sources {
-			links = append(links, DataPoolScriptLink{
-				PoolID:     strings.TrimSpace(source.PoolID),
-				ScriptID:   id,
-				ScriptName: name,
-				Dataset:    strings.TrimSpace(source.Name),
-				Archived:   archivedAt != nil,
-			})
-		}
+		link.Archived = archivedAt != nil
+		links = append(links, link)
 	}
 	return links, rows.Err()
+}
+
+// projectDataPoolScriptLinksQuery is ListProjectDataPoolScriptLinks' read:
+// the project's link rows with each script's name and archive state, in
+// script name, id and dataset order.
+func projectDataPoolScriptLinksQuery(dialect storeDialect) string {
+	return `SELECT l.pool_id, s.id, COALESCE(s.name, ''), l.alias,
+		(SELECT archived_at FROM object_archive_states a WHERE a.resource_type='script' AND a.resource_id=s.id AND ` + archiveIncarnationMatch(dialect, "a.incarnation", "s.created_at") + `)
+		FROM script_data_pool_links l JOIN scripts s ON s.id = l.script_id
+		WHERE l.project_id = ? ORDER BY s.name, s.id, l.ordinal`
 }

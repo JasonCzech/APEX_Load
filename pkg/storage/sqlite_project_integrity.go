@@ -25,12 +25,16 @@ var ErrOwnedProjectNotFound = errors.New("project not found")
 // writer waits for the delete instead. A no-op on SQLite and outside a
 // transaction. A missing project is left to the write's own key to refuse.
 func keyShareOwningProjectFirst(executor testSaveExecutor, projectID string) error {
+	return keyShareOwningProjectFirstContext(context.Background(), executor, projectID)
+}
+
+func keyShareOwningProjectFirstContext(ctx context.Context, executor testSaveExecutor, projectID string) error {
 	tx, ok := executor.(*storeTx)
 	if !ok || tx.dialect != storeDialectPostgres {
 		return nil
 	}
 	var id string
-	if err := tx.QueryRow(`SELECT id FROM projects WHERE id = ? FOR KEY SHARE`, normalizeProjectID(projectID)).Scan(&id); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE id = ? FOR KEY SHARE`, normalizeProjectID(projectID)).Scan(&id); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("lock the owning project: %w", err)
 	}
 	return nil

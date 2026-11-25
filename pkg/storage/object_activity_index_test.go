@@ -69,7 +69,7 @@ func TestObjectActivitySummaryIndex(t *testing.T) {
 				t.Fatalf("summary history changed: %#v", summary)
 			}
 			status, err := s.SchemaStatus()
-			if err != nil || status.AppliedVersion != baselineSchemaVersion || len(status.Pending) != 0 {
+			if err != nil || status.AppliedVersion != currentSchemaRelease(storeDialectSQLite).Version || len(status.Pending) != 0 {
 				t.Fatalf("schema status = %#v, %v", status, err)
 			}
 		}

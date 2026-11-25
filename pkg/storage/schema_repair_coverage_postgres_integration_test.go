@@ -124,6 +124,7 @@ func TestPostgresReadOnlyLoginPendingWithMissingFunctionIsTheReadOnlyRefusal(t *
 // tracking function is re-created before the pending migrations run.
 func TestPostgresRepairRunsBeforePendingMigrations(t *testing.T) {
 	scoped := w32PostgresURL(t, "repair_first")
+	withSchemaMigrations(t)
 	closePostgresStore(t, openPostgresBootStore(t, scoped))
 	raw := openRawPostgres(t, scoped)
 	const function = "apexload_bump_script_placement_revision"

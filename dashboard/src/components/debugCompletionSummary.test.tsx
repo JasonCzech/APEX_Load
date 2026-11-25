@@ -724,3 +724,264 @@ describe('failures that follow the first failure', () => {
   })
 })
 
+describe('saved debug run controls and banners', () => {
+  it('supports inline save form validation, submission, draft/expired disabled states, and cap error', async () => {
+    const { default: Summary } = await import('./DebugCompletionSummary')
+    const {
+      DRAFT_SAVE_DISABLED_REASON,
+      EXPIRED_SAVE_DISABLED_REASON,
+      SINGLE_USER_SAVE_DISCLOSURE,
+    } = await import('./savedDebugRunModel')
+    const container = document.createElement('div'); document.body.appendChild(container)
+    const root = createRoot(container)
+    const snapshot = fixture()
+
+    try {
+      // Draft run: disabled Save button + explicit reason.
+      act(() => root.render(
+        <Summary
+          snapshot={snapshot}
+          stale={false}
+          unavailable={false}
+          onExportSession={vi.fn()}
+          onSelectEvent={vi.fn()}
+          onDownloadHAR={vi.fn()}
+          saveRun={{
+            canSave: false,
+            disabledReason: DRAFT_SAVE_DISABLED_REASON,
+            defaultName: 'Store · 2026-06-01 10:00',
+            disclosureText: SINGLE_USER_SAVE_DISCLOSURE,
+            onSave: vi.fn(),
+          }}
+        />,
+      ))
+      const disabledBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Save run') as HTMLButtonElement
+      expect(disabledBtn.disabled).toBe(true)
+      expect(container.textContent).toContain(DRAFT_SAVE_DISABLED_REASON)
+
+      // Expired server session: disabled Save button + expiry note.
+      snapshot.key = 'run-expired'
+      act(() => root.render(
+        <Summary
+          snapshot={{ ...snapshot, draft: false }}
+          stale={false}
+          unavailable={false}
+          onExportSession={vi.fn()}
+          onSelectEvent={vi.fn()}
+          onDownloadHAR={vi.fn()}
+          saveRun={{
+            canSave: false,
+            disabledReason: EXPIRED_SAVE_DISABLED_REASON,
+            defaultName: 'Store · 2026-06-01 10:00',
+            disclosureText: SINGLE_USER_SAVE_DISCLOSURE,
+            onSave: vi.fn(),
+          }}
+        />,
+      ))
+      expect(container.textContent).toContain(EXPIRED_SAVE_DISABLED_REASON)
+
+      // Enabled Save form: default name, single-user disclosure, blank-name validation, 409 cap alert, then success.
+      const onSave = vi.fn()
+        .mockRejectedValueOnce(new Error('Script already has the maximum of 20 saved debug runs.'))
+        .mockResolvedValueOnce({ name: 'Store · fixed checkout' })
+      snapshot.key = 'run-savable'
+      act(() => root.render(
+        <Summary
+          snapshot={{ ...snapshot, draft: false }}
+          stale={false}
+          unavailable={false}
+          onExportSession={vi.fn()}
+          onSelectEvent={vi.fn()}
+          onDownloadHAR={vi.fn()}
+          saveRun={{
+            canSave: true,
+            defaultName: 'Store · 2026-06-01 10:00',
+            disclosureText: SINGLE_USER_SAVE_DISCLOSURE,
+            onSave,
+          }}
+        />,
+      ))
+
+      act(() => {
+        const trigger = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Save run') as HTMLButtonElement
+        trigger.click()
+      })
+      const form = container.querySelector<HTMLFormElement>('form.debug-save-run-form')!
+      expect(form.textContent).toContain(SINGLE_USER_SAVE_DISCLOSURE)
+      const nameInput = form.querySelector<HTMLInputElement>('input')!
+      const noteInput = form.querySelector<HTMLTextAreaElement>('textarea')!
+      expect(nameInput.value).toBe('Store · 2026-06-01 10:00')
+      expect(nameInput.getAttribute('aria-invalid')).toBe('false')
+
+      // Blank name -> accessible validation error + focus kept on input.
+      const setNativeValue = (el: HTMLInputElement | HTMLTextAreaElement, val: string) => {
+        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+        Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, val)
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      act(() => { setNativeValue(nameInput, '   ') })
+      await act(async () => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      expect(nameInput.getAttribute('aria-invalid')).toBe('true')
+      expect(nameInput.getAttribute('aria-describedby')).toBeTruthy()
+      expect(document.activeElement).toBe(nameInput)
+      expect(onSave).not.toHaveBeenCalled()
+
+      // First submit hits 20-run cap error.
+      act(() => {
+        setNativeValue(nameInput, 'Store · fixed checkout')
+        setNativeValue(noteInput, 'Checked after pool update')
+      })
+      await act(async () => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      expect(onSave).toHaveBeenCalledWith({ name: 'Store · fixed checkout', note: 'Checked after pool update' })
+      expect(container.querySelector('.debug-save-run-form [role="alert"]')?.textContent).toContain('maximum of 20 saved debug runs')
+
+      // Second submit succeeds and shows Saved status chip.
+      await act(async () => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      expect(container.querySelector('form.debug-save-run-form')).toBeNull()
+      expect(container.textContent).toContain('Saved: Store · fixed checkout')
+    } finally { act(() => root.unmount()); container.remove() }
+  })
+
+  it('restores Save run button after savedRunName clears when the saved run is deleted', async () => {
+    const { default: Summary } = await import('./DebugCompletionSummary')
+    const container = document.createElement('div'); document.body.appendChild(container)
+    const root = createRoot(container)
+    const onSave = vi.fn().mockResolvedValue({ name: 'Run A' })
+
+    const renderWithSavedName = (savedRunName: string | null) => act(() => root.render(
+      <Summary
+        snapshot={fixture()}
+        stale={false}
+        unavailable={false}
+        onExportSession={vi.fn()}
+        onSelectEvent={vi.fn()}
+        onDownloadHAR={vi.fn()}
+        saveRun={{ canSave: true, defaultName: 'Run A', disclosureText: 'Saves what this run showed.', savedRunName, onSave }}
+      />,
+    ))
+
+    try {
+      renderWithSavedName(null)
+      const saveBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Save run')!
+      act(() => saveBtn.click())
+      const form = container.querySelector<HTMLFormElement>('form.debug-save-run-form')!
+      await act(async () => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      expect(container.textContent).toContain('Saved: Run A')
+
+      renderWithSavedName('Run A')
+      expect(container.textContent).toContain('Saved: Run A')
+
+      // Deleting the saved run clears saveRun.savedRunName back to null.
+      renderWithSavedName(null)
+      expect(container.textContent).not.toContain('Saved: Run A')
+      const restoredBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Save run')
+      expect(restoredBtn).toBeDefined()
+    } finally { act(() => root.unmount()); container.remove() }
+  })
+
+  it('shows read-only Saved run banner and trimmed-evidence counts when reopened', async () => {
+    const { default: Summary } = await import('./DebugCompletionSummary')
+    const container = document.createElement('div'); document.body.appendChild(container)
+    const root = createRoot(container)
+    const onCloseSaved = vi.fn()
+    const snapshot = { ...fixture(), key: 'saved:run-1', draft: false }
+    snapshot.session.har = { eligible: true, available: true, retained_request_count: 1, limitations: '' }
+
+    try {
+      act(() => root.render(
+        <Summary
+          snapshot={snapshot}
+          stale={false}
+          unavailable={false}
+          onExportSession={vi.fn()}
+          onSelectEvent={vi.fn()}
+          onDownloadHAR={vi.fn()}
+          savedRun={{
+            name: 'Saved baseline run',
+            note: 'Captured before refactor',
+            createdAt: '2026-06-01T10:00:00Z',
+            createdBy: 'editor@example.test',
+            evidenceTrimmed: true,
+            trimmedCounts: { screenshots: 2, network_bodies: 3 },
+            onCloseSaved,
+          }}
+        />,
+      ))
+
+      expect(container.querySelector('.debug-saved-run-banner')?.textContent).toContain('Saved run')
+      expect(container.querySelector('.debug-saved-run-banner')?.textContent).toContain('Saved baseline run')
+      expect(container.querySelector('.debug-saved-run-banner')?.textContent).toContain('Captured before refactor')
+      expect(container.textContent).toContain('Some evidence was trimmed when this run was saved (2 screenshots, 3 network bodies).')
+      // Live-only Download HAR and Save run are omitted when viewing a saved run.
+      expect(Array.from(container.querySelectorAll('button')).some(b => b.textContent === 'Save run')).toBe(false)
+      expect(Array.from(container.querySelectorAll('button')).some(b => b.textContent === 'Download HAR')).toBe(false)
+
+      const closeBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Close saved run')!
+      act(() => closeBtn.click())
+      expect(onCloseSaved).toHaveBeenCalledTimes(1)
+    } finally { act(() => root.unmount()); container.remove() }
+  })
+
+  it('rejects multi-byte UTF-8 run names and notes exceeding backend byte caps with accessible focus', async () => {
+    const { default: Summary } = await import('./DebugCompletionSummary')
+    const container = document.createElement('div'); document.body.appendChild(container)
+    const root = createRoot(container)
+    const onSave = vi.fn().mockResolvedValue({ name: 'OK' })
+
+    try {
+      act(() => root.render(
+        <Summary
+          snapshot={fixture()}
+          stale={false}
+          unavailable={false}
+          onExportSession={vi.fn()}
+          onSelectEvent={vi.fn()}
+          onDownloadHAR={vi.fn()}
+          saveRun={{ canSave: true, defaultName: 'Run A', disclosureText: 'Saves runtime values.', savedRunName: null, onSave }}
+        />,
+      ))
+      const saveBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Save run')!
+      act(() => saveBtn.click())
+      const form = container.querySelector<HTMLFormElement>('form.debug-save-run-form')!
+      const nameInput = form.querySelector<HTMLInputElement>('input')!
+      const noteInput = form.querySelector<HTMLTextAreaElement>('textarea')!
+      const setInputVal = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+        Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value)
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+
+      // 90 CJK chars = 90 UTF-16 code units (< maxLength 256) but 270 UTF-8 bytes (> 256)
+      act(() => setInputVal(nameInput, 'あ'.repeat(90)))
+      await act(async () => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      expect(nameInput.getAttribute('aria-invalid')).toBe('true')
+      expect(document.activeElement).toBe(nameInput)
+      expect(container.textContent).toContain('256 bytes or fewer')
+      expect(onSave).not.toHaveBeenCalled()
+
+      // Valid name + 1400 CJK note chars = 1400 code units (< 4096) but 4200 UTF-8 bytes (> 4096)
+      act(() => {
+        setInputVal(nameInput, 'Valid name')
+        setInputVal(noteInput, 'あ'.repeat(1400))
+      })
+      await act(async () => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      expect(noteInput.getAttribute('aria-invalid')).toBe('true')
+      expect(document.activeElement).toBe(noteInput)
+      expect(container.textContent).toContain('4,096 bytes or fewer')
+      expect(onSave).not.toHaveBeenCalled()
+    } finally { act(() => root.unmount()); container.remove() }
+  })
+})
+

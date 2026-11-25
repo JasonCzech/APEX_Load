@@ -1,13 +1,18 @@
 import SeriesChartExport from "./SeriesChartExport"
-import ObjectHistory from './ObjectHistory'
 import { testOutcomeStatus } from '../utils/testStatusUtils'
 import BulkActions from './ux/BulkActions'
 import { lifecycleElapsedSeconds, formatElapsedSeconds } from './runReport/executionPresentation'
 import RowActions from './ux/RowActions'
 import TabList from './ux/TabList'
+import WorkspaceCompanionRail from './ux/WorkspaceCompanionRail'
+import './ux/WorkspaceDataTable.css'
+import { useWorkspaceCompanionRailState, useWorkspaceHelpSelection, type WorkspaceHelpTopicTarget } from './ux/workspaceCompanionRailState'
+import { useViewportMaxHeight } from './ux/useSectionListKeys'
 import { confirmAction } from './ux/confirmAction'
 import { handleTabKey } from './tabKeyboard'
-import ResultHeadline from './ResultHeadline'
+import ResultsDetailsPanel from './ResultsDetailsPanel'
+import { RESULTS_DEFAULT_HELP_TOPIC, getResultsHelpTopic } from './resultsHelpCatalog'
+import { formatBaselinePin, formatShortRunId, resultSourceStatusTone, type ResultSourceRow } from './resultsModels'
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
@@ -54,8 +59,7 @@ import {
 import StatusBadge from './StatusBadge'
 import LibraryFederationControls from './LibraryFederationControls'
 import ReferenceKeyBadge from './ReferenceKeyBadge'
-import { libraryStatusTone, shortLibraryHash } from './libraryFederationUtils'
-import { useLibraryFederation, type LibraryAssetSourceKind } from './useLibraryFederation'
+import { useLibraryFederation } from './useLibraryFederation'
 import { useSharedTestList } from '../hooks/useSharedTestList'
 import type { NavPage } from './Sidebar'
 import type { LibraryCatalogItem } from '../types/library'
@@ -79,6 +83,10 @@ interface Props {
   activeApplication?: Application | null
   activeRelease?: Release | null
   activeProjectName?: string
+  canManageTests?: boolean
+  canManageProjects?: boolean
+  canManageSystem?: boolean
+  canOpenAdminSettingsPage?: boolean
 }
 
 type SortField = 'source' | 'name' | 'status' | 'total_vusers' | 'groups' | 'started' | 'duration' | 'archive'
@@ -88,27 +96,6 @@ type ComparisonBreakdown = BrowserBreakdown
 const MAX_COMPARISON_RUNS = 10
 const ALL_COMPARISON_ACTIONS = 'all'
 const EMPTY_EXTERNAL_IMPORTS: ExternalResultImport[] = []
-
-type ResultSourceRow = {
-  rowKey: string
-  source: LibraryAssetSourceKind
-  syncStatus: string
-  name: string
-  status: string
-  startedAt?: string
-  duration?: string
-  durationSeconds?: number
-  applicationId?: string
-  releaseId?: string
-  releaseName?: string
-  hasArchive: boolean
-  archiveCount?: number
-  totalVusers?: number
-  groupCount?: number
-  test?: TestSummary
-  externalImport?: ExternalResultImport
-  item?: LibraryCatalogItem
-}
 
 function formatDate(value?: string) {
   return formatDisplayDateTime(value, { fallback: 'Never' })
@@ -128,24 +115,6 @@ function sortTestsByStartAscending(tests: TestSummary[]) {
 
 function rowStartedAt(row: ResultSourceRow) {
   return new Date(row.startedAt || 0).getTime()
-}
-
-function resultSourceStatusTone(status?: string) {
-  switch ((status || '').toLowerCase()) {
-    case 'complete':
-    case 'completed':
-    case 'passed':
-    case 'pass':
-    case 'finished':
-    case 'success':
-    case 'succeeded':
-      return 'healthy'
-    case 'failed':
-    case 'aborted':
-      return 'danger'
-    default:
-      return libraryStatusTone(status)
-  }
 }
 
 function catalogItemForTest(test: TestSummary): LibraryCatalogItem {
@@ -293,17 +262,9 @@ function isCompletedStatus(status?: string) {
   return isCompletedTestStatus(status)
 }
 
-function formatShortRunId(id: string) {
-  return id.length > 12 ? id.slice(0, 8) : id
-}
-
 function formatComparisonRunLabel(test: TestSummary) {
   const name = test.name || 'Unnamed run'
   return `${name} (${test.ref_key || formatShortRunId(test.id)})`
-}
-
-function formatBaselinePin(value?: string) {
-  return value ? formatDisplayDateTime(value, { seconds: true }) : 'Pinned baseline'
 }
 
 function comparisonFilenameToken(value: string) {
@@ -370,8 +331,29 @@ function comparisonTableDeltaClass(delta: number | undefined, metric: Comparison
   return delta > 0 ? 'text-danger' : 'text-success'
 }
 
-function ResultsPage({ testStatuses, onSelectTest, onOpenTestArchive, onOpenReport, onNavigate, activeApplication, activeRelease, activeProjectName }: Props) {
+function ResultsPage({
+  testStatuses,
+  onSelectTest,
+  onOpenCommandCenter,
+  onOpenTestArchive,
+  onOpenReport,
+  onNavigate,
+  activeApplication,
+  activeRelease,
+  activeProjectName,
+  canManageTests = true,
+  canManageProjects = false,
+  canManageSystem = false,
+  canOpenAdminSettingsPage = false,
+}: Props) {
   const api = useApi()
+  const resultsRailState = useWorkspaceCompanionRailState('apexload.results')
+  const [selectedHelpTarget, setSelectedHelpTarget] = useState<WorkspaceHelpTopicTarget | null>(null)
+  const { callbackRef: helpSelectionCallbackRef } = useWorkspaceHelpSelection(setSelectedHelpTarget)
+  const [inspectedRowKey, setInspectedRowKey] = useState<string | null>(null)
+  const openResultReport = useCallback((id: string) => {
+    ;(onOpenReport ?? onOpenTestArchive ?? onSelectTest)(id)
+  }, [onOpenReport, onOpenTestArchive, onSelectTest])
   const [releaseFilter, setReleaseFilter] = useState(() => activeRelease?.id || 'all')
   const testListParams = useMemo(() => activeApplication?.id ? {
     project_id: activeApplication.project_id,
@@ -597,10 +579,14 @@ function ResultsPage({ testStatuses, onSelectTest, onOpenTestArchive, onOpenRepo
   // Older local pages stream in behind the first page. Keep the usable first
   // page visible while that background work continues.
   const resultsSourcesLoading = resultsLoading || externalImportsLoading
+  const allowConfigureRemotes = Boolean(
+    onNavigate && (canOpenAdminSettingsPage || canManageSystem || canManageProjects),
+  )
   const openRemoteSettings = useCallback(() => {
+    if (!allowConfigureRemotes) return
     requestSettingsFocus('integrations')
     onNavigate?.('settings')
-  }, [onNavigate])
+  }, [allowConfigureRemotes, onNavigate])
 
   const libraryProjectId = activeRelease?.project_id || activeApplication?.project_id
   const federation = useLibraryFederation({
@@ -650,6 +636,7 @@ function ResultsPage({ testStatuses, onSelectTest, onOpenTestArchive, onOpenRepo
 
   useEffect(() => {
     setSelectedIds(new Set())
+    setInspectedRowKey(null)
     setDeletedResultIds(new Set())
     setDeletingResultIds(new Set())
     setComparisonTestIds([])
@@ -864,16 +851,26 @@ function ResultsPage({ testStatuses, onSelectTest, onOpenTestArchive, onOpenRepo
       }
       if (aValue < bValue) return sortDirection === 'asc' ? -1 : 1
       if (aValue > bValue) return sortDirection === 'asc' ? 1 : -1
-      return 0
+      return a.rowKey.localeCompare(b.rowKey)
     })
   }, [filteredRows, sortDirection, sortField])
   const resultsTableRef = useRef<HTMLDivElement | null>(null)
-  const shouldVirtualizeRows = sortedRows.length > 80
+  const setResultsTableViewport = useViewportMaxHeight({
+    maxHeightProperty: '--workspace-table-max-height',
+    minWidthPx: 0,
+    bottomGapPx: 36,
+    minHeightPx: 220,
+  })
+  const attachResultsTableRef = useCallback((element: HTMLDivElement | null) => {
+    resultsTableRef.current = element
+    setResultsTableViewport(element)
+  }, [setResultsTableViewport])
+  const shouldVirtualizeRows = sortedRows.length > 100
   const rowVirtualizer = useVirtualizer({
     count: sortedRows.length,
     getScrollElement: () => resultsTableRef.current,
-    estimateSize: () => 76,
-    overscan: 8,
+    estimateSize: () => 38,
+    overscan: 12,
     getItemKey: index => sortedRows[index]?.rowKey ?? index,
   })
   const virtualRows = shouldVirtualizeRows ? rowVirtualizer.getVirtualItems() : []
@@ -1189,6 +1186,32 @@ function ResultsPage({ testStatuses, onSelectTest, onOpenTestArchive, onOpenRepo
     })
   }
 
+  const toggleCompareById = useCallback((id: string) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }, [])
+
+  const closeComparison = useCallback(() => {
+    setComparisonTestIds([])
+    setComparisonTestSnapshots([])
+    setComparisonActionFilter(ALL_COMPARISON_ACTIONS)
+    setComparisonError('')
+  }, [])
+
+  const inspectResultRow = useCallback((row: ResultSourceRow) => {
+    setInspectedRowKey(row.rowKey)
+    resultsRailState.openDetails()
+  }, [resultsRailState])
+
+  const inspectedRow = useMemo(
+    () => (inspectedRowKey ? applicationQualifiedRows.find(row => row.rowKey === inspectedRowKey) ?? null : null),
+    [applicationQualifiedRows, inspectedRowKey],
+  )
+
   const runSelectedComparison = useCallback(() => {
     if (!canCompareSelected) return
     const sortedSelection = sortTestsByStartAscending(selectedArchivedTests)
@@ -1299,8 +1322,7 @@ function ResultsPage({ testStatuses, onSelectTest, onOpenTestArchive, onOpenRepo
   const selectedDeletePending = visibleSelectedIds.some(id => deletingResultIds.has(id))
   const showResultsActions = showResultsLoadStatus || showComparisonLoadedHint
 
-  const toggleBaselinePin = useCallback(async (test: TestSummary, event: React.MouseEvent) => {
-    event.stopPropagation()
+  const toggleBaselinePinByTest = useCallback(async (test: TestSummary) => {
     try {
       await (test.baseline_pinned
         ? api.unpinComparisonBaseline(test.id)
@@ -1311,6 +1333,11 @@ function ResultsPage({ testStatuses, onSelectTest, onOpenTestArchive, onOpenRepo
       setError(getErrorMessage(error, 'Unable to update pinned comparison baseline'))
     }
   }, [api, refresh])
+
+  const toggleBaselinePin = useCallback(async (test: TestSummary, event: React.MouseEvent) => {
+    event.stopPropagation()
+    await toggleBaselinePinByTest(test)
+  }, [toggleBaselinePinByTest])
 
   const renderResultRow = (row: ResultSourceRow, measureElement?: (element: HTMLTableRowElement | null) => void, dataIndex?: number) => {
     const test = row.test
@@ -1337,13 +1364,21 @@ function ResultsPage({ testStatuses, onSelectTest, onOpenTestArchive, onOpenRepo
     const rowActionBlocked = Boolean(rowActionBlockedReason)
     const transferBlockedByConflict = row.syncStatus === 'conflict'
     const transferBlockTitle = transferBlockedByConflict ? 'Compare this conflict before transferring.' : rowActionBlockedReason
+    const isInspected = inspectedRowKey === row.rowKey
     return (
       <tr
         key={row.rowKey}
         ref={measureElement}
         data-index={dataIndex}
-        className={`${test ? 'clickable-row' : 'no-hover'} ${test && selectedIds.has(test.id) ? 'selected' : ''}`}
-        onClick={test ? event => { if ((event.target as HTMLElement | null)?.closest('.library-selection-target')) return; (onOpenReport ?? onOpenTestArchive ?? onSelectTest)(test.id) } : undefined}
+        className={`clickable-row${test && selectedIds.has(test.id) ? ' selected' : ''}${isInspected ? ' is-inspected' : ''}`}
+        onClick={event => {
+          if ((event.target as HTMLElement | null)?.closest('.library-selection-target, button, a, input, select, summary, [role="dialog"], .ux-row-actions')) return
+          inspectResultRow(row)
+        }}
+        onDoubleClick={test ? event => {
+          if ((event.target as HTMLElement | null)?.closest('.library-selection-target, button, a, input, select, summary, [role="dialog"], .ux-row-actions')) return
+          openResultReport(test.id)
+        } : undefined}
       >
         <td className="results-compare-select-cell">
           {test ? (
@@ -1364,23 +1399,22 @@ function ResultsPage({ testStatuses, onSelectTest, onOpenTestArchive, onOpenRepo
           <span className="script-health-token">{row.source}</span>
         </td>
         <td className="cell-name">
-          <div>{row.name}</div>
-          <div className="results-compact-status" aria-hidden="true">{test ? <StatusBadge status={row.status} stoppedByOperator={Boolean(test.stopped_by_subject)} /> : <span className={`script-health-token ${resultSourceStatusTone(row.status)}`}>{row.status}</span>}</div>
-          {test?.archive && <ResultHeadline testId={test.id} />}
-          <div className="script-table-meta">
-            {test?.ref_key ? (
-              <ReferenceKeyBadge value={test.ref_key} />
-            ) : test ? (
-              <span className="results-run-id" title={test.id}>Run ID {formatShortRunId(test.id)}</span>
-            ) : (
-              <>
-                <span className="script-health-token">result</span>
-                {row.releaseName && <span className="script-health-token">{row.releaseName}</span>}
-                {item?.content_hash && <span className="script-health-token">hash {shortLibraryHash(item.content_hash)}</span>}
-              </>
+          <div className="workspace-row-primary-wrap">
+            <button
+              type="button"
+              className="workspace-row-primary"
+              aria-label={row.name}
+              aria-pressed={isInspected}
+              title={test?.baseline_pinned ? `${row.name} · Pinned comparison baseline` : row.name}
+              onClick={() => inspectResultRow(row)}
+            >
+              <span className="workspace-cell-truncate">{row.name}</span>
+            </button>
+            {test?.baseline_pinned && (
+              <span className="script-health-token healthy" title={`Pinned comparison baseline${test.baseline_pinned_at ? ` · ${formatBaselinePin(test.baseline_pinned_at)}` : ''}`}>
+                Baseline
+              </span>
             )}
-            {/* One compact line: reference, then History (attribution is inside it). */}
-            {(test || externalImport) && <span role="presentation" onClick={event => event.stopPropagation()}><ObjectHistory compact projectId={test?.project_id || externalImport?.project_id} resourceType={test ? 'test' : 'external_result_import'} resourceId={(test || externalImport)!.id} activity={test?.activity || externalImport?.activity} /></span>}
           </div>
         </td>
         <td>
@@ -1390,47 +1424,54 @@ function ResultsPage({ testStatuses, onSelectTest, onOpenTestArchive, onOpenRepo
             <span className={`script-health-token ${resultSourceStatusTone(row.status)}`}>{row.status}</span>
           )}
         </td>
-        <td>{row.totalVusers ?? '-'}</td>
-        <td>{row.groupCount ?? '-'}</td>
+        <td className="num">{row.totalVusers ?? '-'}</td>
+        <td className="num">{row.groupCount ?? '-'}</td>
         <td className="cell-muted">{row.startedAt ? formatDate(row.startedAt) : '-'}</td>
-        <td className="cell-muted">{row.duration || '-'}{!row.test && <small> (source-reported)</small>}</td>
+        <td className="num cell-muted" title={!row.test && row.duration ? 'Source-reported elapsed time' : undefined}>{row.duration || '-'}</td>
         <td className="cell-muted">
           {test
-            ? (test.archive ? <span title="Raw archive rows (requests + transactions): each request and each named transaction that wraps it is a separate row, so this exceeds the transaction count.">{test.archive.transaction_count.toLocaleString()} rows</span> : 'Unavailable')
+            ? (test.archive ? <span className="workspace-cell-truncate" title="Raw archive rows (requests + transactions): each request and each named transaction that wraps it is a separate row, so this exceeds the transaction count.">{test.archive.transaction_count.toLocaleString()} rows</span> : 'Unavailable')
             : (externalImport && row.archiveCount !== undefined ? `${row.archiveCount} tx` : (row.hasArchive ? 'Ready' : '-'))}
-          {test?.baseline_pinned && (
-            <div><span className="script-health-token healthy" title={`Pinned comparison baseline${test.baseline_pinned_at ? ` · ${formatBaselinePin(test.baseline_pinned_at)}` : ''}`}>Baseline</span></div>
-          )}
         </td>
-        <td>
-          <div className="results-row-actions">
+        <td className="workspace-col-actions">
+          <div className="workspace-inline-actions results-row-actions">
             {test ? (
               <>
-                <button className="btn btn-sm btn-primary" aria-label={`View results for ${test.name}`} onClick={event => { event.stopPropagation(); (onOpenReport ?? onOpenTestArchive ?? onSelectTest)(test.id) }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  aria-label={`View results for ${test.name}`}
+                  onClick={event => {
+                    event.stopPropagation()
+                    openResultReport(test.id)
+                  }}
+                >
                   View results
                 </button>
-                <RowActions className="results-management" label={test.name}>
-                <button className="btn btn-sm btn-ghost" onClick={event => toggleBaselinePin(test, event)}>
-                  {test.baseline_pinned ? 'Unpin Baseline' : 'Pin Baseline'}
-                </button>
-                <button className="btn btn-sm btn-ghost" style={{ color: 'var(--danger-text)' }} onClick={event => handleDelete(test, event)} disabled={deletingResultIds.has(test.id)}>
-                  {deletingResultIds.has(test.id) ? 'Deleting…' : 'Delete'}
-                </button>
-                <button
-                  className="btn btn-sm btn-secondary"
-                  type="button"
-                  onClick={event => { event.stopPropagation(); void pushLocalItem(item ?? catalogItemForTest(test)) }}
-                  disabled={rowActionBlocked || transferBlockedByConflict}
-                  title={transferBlockTitle}
-                >
-                  Push
-                </button>
-                {hostItem?.local_item_id && (
-                  <button className="btn btn-sm btn-ghost" type="button" onClick={event => { event.stopPropagation(); void compareItems(test.id, hostItem) }}>
-                    Compare
-                  </button>
+                {canManageTests && (
+                  <RowActions className="results-management" label={test.name}>
+                    <button type="button" className="btn btn-sm btn-ghost" onClick={event => toggleBaselinePin(test, event)}>
+                      {test.baseline_pinned ? 'Unpin Baseline' : 'Pin Baseline'}
+                    </button>
+                    <button type="button" className="btn btn-sm btn-ghost" style={{ color: 'var(--danger-text)' }} onClick={event => handleDelete(test, event)} disabled={deletingResultIds.has(test.id)}>
+                      {deletingResultIds.has(test.id) ? 'Deleting…' : 'Delete'}
+                    </button>
+                    <button
+                      className="btn btn-sm btn-secondary"
+                      type="button"
+                      onClick={event => { event.stopPropagation(); void pushLocalItem(item ?? catalogItemForTest(test)) }}
+                      disabled={rowActionBlocked || transferBlockedByConflict}
+                      title={transferBlockTitle}
+                    >
+                      Push
+                    </button>
+                    {hostItem?.local_item_id && (
+                      <button className="btn btn-sm btn-ghost" type="button" onClick={event => { event.stopPropagation(); void compareItems(test.id, hostItem) }}>
+                        Compare
+                      </button>
+                    )}
+                  </RowActions>
                 )}
-                </RowActions>
               </>
             ) : externalImport && item ? (
               <>
@@ -1445,30 +1486,49 @@ function ResultsPage({ testStatuses, onSelectTest, onOpenTestArchive, onOpenRepo
                     Open Archive
                   </DesktopApiResourceLink>
                 )}
-                {hostItem?.local_item_id && (
-                  <button className="btn btn-sm btn-ghost" type="button" onClick={event => { event.stopPropagation(); void compareItems(externalImport.id, hostItem) }}>
-                    Compare
-                  </button>
-                )}
+                {hostItem?.local_item_id ? (
+                  <RowActions label={externalImport.name}>
+                    <button className="btn btn-sm btn-ghost" type="button" onClick={event => { event.stopPropagation(); void compareItems(externalImport.id, hostItem) }}>
+                      Compare
+                    </button>
+                  </RowActions>
+                ) : (!externalArchiveHref ? <span className="cell-muted">-</span> : null)}
               </>
             ) : item ? (
-              <>
-                <button
-                  className="btn btn-sm btn-secondary"
-                  type="button"
-                  onClick={event => { event.stopPropagation(); void pullRemoteItem(item, resultDestination) }}
-                  disabled={rowActionBlocked || transferBlockedByConflict}
-                  title={transferBlockTitle}
-                >
-                  Pull
-                </button>
-                {localItemID && (
-                  <button className="btn btn-sm btn-ghost" type="button" onClick={event => { event.stopPropagation(); void compareItems(localItemID, item) }}>
-                    Compare
+              canManageTests ? (
+                <>
+                  <button
+                    className="btn btn-sm btn-secondary"
+                    type="button"
+                    onClick={event => { event.stopPropagation(); void pullRemoteItem(item, resultDestination) }}
+                    disabled={rowActionBlocked || transferBlockedByConflict}
+                    title={transferBlockTitle}
+                  >
+                    Pull
                   </button>
-                )}
-                {href && <a className="btn btn-sm btn-ghost" href={href} target="_blank" rel="noreferrer" onClick={event => event.stopPropagation()}>Open in remote workspace</a>}
-              </>
+                  {(localItemID || href) && (
+                    <RowActions label={row.name}>
+                      {localItemID && (
+                        <button className="btn btn-sm btn-ghost" type="button" onClick={event => { event.stopPropagation(); void compareItems(localItemID, item) }}>
+                          Compare
+                        </button>
+                      )}
+                      {href && <a className="btn btn-sm btn-ghost" href={href} target="_blank" rel="noreferrer" onClick={event => event.stopPropagation()}>Open in remote workspace</a>}
+                    </RowActions>
+                  )}
+                </>
+              ) : (localItemID || href) ? (
+                <RowActions label={row.name}>
+                  {localItemID && (
+                    <button className="btn btn-sm btn-ghost" type="button" onClick={event => { event.stopPropagation(); void compareItems(localItemID, item) }}>
+                      Compare
+                    </button>
+                  )}
+                  {href && <a className="btn btn-sm btn-ghost" href={href} target="_blank" rel="noreferrer" onClick={event => event.stopPropagation()}>Open in remote workspace</a>}
+                </RowActions>
+              ) : (
+                <span className="cell-muted">Read-only</span>
+              )
             ) : (
               <span className="cell-muted">-</span>
             )}
@@ -1533,43 +1593,48 @@ function ResultsPage({ testStatuses, onSelectTest, onOpenTestArchive, onOpenRepo
                 <h3 className="section-title">Run comparison</h3>
                 <p className="page-subtitle">Compare 2-{MAX_COMPARISON_RUNS} archived runs. Select the baseline below; the oldest selected run is the initial reference.</p>
               </div>
-              {comparisonCards.length >= 2 && comparisonCards.every(item => item.report) && (
-                <div className="results-compare-controls">
-                  <label className="results-compare-filter"><span>Baseline run</span><select className="settings-input" value={comparisonCards[0].test.id} onChange={event => setComparisonBaselineId(event.target.value)}>{comparisonTests.map(run => <option key={run.id} value={run.id}>{formatComparisonRunLabel(run)}</option>)}</select></label>
-                  <label className="results-compare-filter">
-                    <span>Request / action</span>
-                    <select
-                      className="settings-input library-source-select"
-                      value={comparisonActionFilter}
-                      onChange={event => setComparisonActionFilter(event.target.value)}
-                    >
-                      <option value={ALL_COMPARISON_ACTIONS}>Named transaction population</option>
-                      {comparisonActionOptions.map(action => (
-                        <option key={action} value={action}>{action}</option>
-                      ))}
-                    </select>
-                  </label>
-                  {comparisonHasBrowserBreakdowns && (
-                    <TabList className="results-breakdown-toggle" role="tablist" aria-label="Comparison breakdown mode" onKeyDown={handleTabKey}>
-                      {(['overall', 'platform', 'engine', 'device'] as ComparisonBreakdown[]).map(mode => (
-                        <button
-                          key={mode}
-                          type="button"
-                          role="tab"
-                          aria-selected={comparisonBreakdown === mode}
-                          className={`results-breakdown-button${comparisonBreakdown === mode ? ' active' : ''}`}
-                          onClick={() => setComparisonBreakdown(mode)} tabIndex={(comparisonBreakdown === mode) ? 0 : -1}
-                        >
-                          {mode === 'overall' ? 'Overall' : mode === 'platform' ? 'Platform' : mode === 'engine' ? 'Engine' : 'Device'}
-                        </button>
-                      ))}
-                    </TabList>
-                  )}
-                  <button type="button" className="btn btn-secondary" onClick={exportComparison}>
-                    Export CSV
-                  </button>
-                </div>
-              )}
+              <div className="results-compare-controls">
+                {comparisonCards.length >= 2 && comparisonCards.every(item => item.report) && (
+                  <>
+                    <label className="results-compare-filter"><span>Baseline run</span><select className="settings-input" value={comparisonCards[0].test.id} onChange={event => setComparisonBaselineId(event.target.value)}>{comparisonTests.map(run => <option key={run.id} value={run.id}>{formatComparisonRunLabel(run)}</option>)}</select></label>
+                    <label className="results-compare-filter">
+                      <span>Request / action</span>
+                      <select
+                        className="settings-input library-source-select"
+                        value={comparisonActionFilter}
+                        onChange={event => setComparisonActionFilter(event.target.value)}
+                      >
+                        <option value={ALL_COMPARISON_ACTIONS}>Named transaction population</option>
+                        {comparisonActionOptions.map(action => (
+                          <option key={action} value={action}>{action}</option>
+                        ))}
+                      </select>
+                    </label>
+                    {comparisonHasBrowserBreakdowns && (
+                      <TabList className="results-breakdown-toggle" role="tablist" aria-label="Comparison breakdown mode" onKeyDown={handleTabKey}>
+                        {(['overall', 'platform', 'engine', 'device'] as ComparisonBreakdown[]).map(mode => (
+                          <button
+                            key={mode}
+                            type="button"
+                            role="tab"
+                            aria-selected={comparisonBreakdown === mode}
+                            className={`results-breakdown-button${comparisonBreakdown === mode ? ' active' : ''}`}
+                            onClick={() => setComparisonBreakdown(mode)} tabIndex={(comparisonBreakdown === mode) ? 0 : -1}
+                          >
+                            {mode === 'overall' ? 'Overall' : mode === 'platform' ? 'Platform' : mode === 'engine' ? 'Engine' : 'Device'}
+                          </button>
+                        ))}
+                      </TabList>
+                    )}
+                    <button type="button" className="btn btn-secondary" onClick={exportComparison}>
+                      Export CSV
+                    </button>
+                  </>
+                )}
+                <button type="button" className="btn btn-secondary" onClick={closeComparison}>
+                  Close comparison
+                </button>
+              </div>
             </div>
 
             {comparisonLoading && <p className="results-compare-status">Loading comparison…</p>}
@@ -1747,7 +1812,7 @@ function ResultsPage({ testStatuses, onSelectTest, onOpenTestArchive, onOpenRepo
                       </ResponsiveContainer></SeriesChartExport>
                     </div>
                   )}
-                  <table className="results-compare-table">
+                  <table data-table-pagination="off" className="results-compare-table">
                     <thead>
                       <tr>
                         <th>Action</th>
@@ -1788,14 +1853,16 @@ function ResultsPage({ testStatuses, onSelectTest, onOpenTestArchive, onOpenRepo
       )}
 
       <div className="page-section">
-        <div className="library-source-panel results-library-panel">
-          <LibraryFederationControls
-            kind="result"
-            filtersActive={Boolean(search || fromDate || toDate || releaseFilter !== (activeRelease?.id || 'all') || statusFilter !== 'all' || archiveFilter !== 'all')}
-            federation={federation}
-            projectName={activeProjectName}
-            onConfigureRemotes={openRemoteSettings}
-            searchControl={(<label className="project-redaction-rule-field">
+        <div className={`workspace-companion-layout${resultsRailState.collapsed ? ' right-rail-collapsed' : ''}`}>
+          <div className="workspace-companion-main" ref={helpSelectionCallbackRef}>
+            <div className="library-source-panel results-library-panel">
+              <LibraryFederationControls
+                kind="result"
+                filtersActive={Boolean(search || fromDate || toDate || releaseFilter !== (activeRelease?.id || 'all') || statusFilter !== 'all' || archiveFilter !== 'all')}
+                federation={federation}
+                projectName={activeProjectName}
+                onConfigureRemotes={allowConfigureRemotes ? openRemoteSettings : undefined}
+                searchControl={(<label className="project-redaction-rule-field" data-help-topic="results-search">
                   <span>Search results</span>
                   <input
                     className="settings-input"
@@ -1805,157 +1872,229 @@ function ResultsPage({ testStatuses, onSelectTest, onOpenTestArchive, onOpenRepo
                     placeholder="Find runs by name, reference or scenario…"
                   />
                 </label>)}
-            filterControls={(
-              <>
-                <label className="project-redaction-rule-field"><span>Started from</span><input className="settings-input" type="date" value={fromDate} max={toDate || undefined} onInput={event => setFromDate(event.currentTarget.value)} onChange={event => setFromDate(event.currentTarget.value)} /></label>
-                <label className="project-redaction-rule-field"><span>Started through</span><input className="settings-input" type="date" value={toDate} min={fromDate || undefined} onInput={event => setToDate(event.currentTarget.value)} onChange={event => setToDate(event.currentTarget.value)} /></label>
-                <label className="project-redaction-rule-field">
-                  <span>Associated Release</span>
-                  <select
-                    className="settings-input library-source-select library-release-filter"
-                    value={releaseFilter}
-                    onChange={event => setReleaseFilter(event.target.value)}
-                  >
-                    <option value="all">All releases</option>
-                    {releaseFilter !== 'all' && !releaseOptions.some(option => option.value === releaseFilter) && (
-                      <option value={releaseFilter}>{releaseFilter}</option>
-                    )}
-                    {releaseOptions.map(option => (
-                      <option key={option.value} value={option.value}>{option.label}</option>
-                    ))}
-                  </select>
-                </label>
+                filterControls={(
+                  <>
+                    <label className="project-redaction-rule-field" data-help-topic="from-date"><span>Started from</span><input className="settings-input" type="date" value={fromDate} max={toDate || undefined} onInput={event => setFromDate(event.currentTarget.value)} onChange={event => setFromDate(event.currentTarget.value)} /></label>
+                    <label className="project-redaction-rule-field" data-help-topic="to-date"><span>Started through</span><input className="settings-input" type="date" value={toDate} min={fromDate || undefined} onInput={event => setToDate(event.currentTarget.value)} onChange={event => setToDate(event.currentTarget.value)} /></label>
+                    <label className="project-redaction-rule-field" data-help-topic="release-filter">
+                      <span>Associated Release</span>
+                      <select
+                        className="settings-input library-source-select library-release-filter"
+                        value={releaseFilter}
+                        onChange={event => setReleaseFilter(event.target.value)}
+                      >
+                        <option value="all">All releases</option>
+                        {releaseFilter !== 'all' && !releaseOptions.some(option => option.value === releaseFilter) && (
+                          <option value={releaseFilter}>{releaseFilter}</option>
+                        )}
+                        {releaseOptions.map(option => (
+                          <option key={option.value} value={option.value}>{option.label}</option>
+                        ))}
+                      </select>
+                    </label>
 
-                <label className="project-redaction-rule-field">
-                  <span>Status</span>
-                  <select className="settings-input library-source-select" value={statusFilter} onChange={event => setStatusFilter(event.target.value as StatusFilter)}>
-                    <option value="all">All statuses</option>
-                    <option value="complete">Complete</option>
-                    <option value="stopped">Stopped by operator</option>
-                    <option value="failed">Failed</option>
-                    <option value="aborted">Aborted</option>
-                  </select>
-                </label>
-                <label className="project-redaction-rule-field">
-                  <span>Archive State</span>
-                  <select className="settings-input library-source-select" value={archiveFilter} onChange={event => setArchiveFilter(event.target.value as ArchiveFilter)}>
-                    <option value="all">All archive states</option>
-                    <option value="ready">Archive ready</option>
-                    <option value="pending">Archive unavailable</option>
-                  </select>
-                </label>
-              </>
-            )}
-            summaryText={resultsSourcesLoading
-              ? 'Loading local and remote result sources…'
-              : showResultsLoadErrorCard
-                ? 'Results could not be loaded.'
-                : `${resultsLoadFailed ? 'Local results could not be loaded; showing remote results only. ' : ''}${filteredRows.length} matching run${filteredRows.length === 1 ? '' : 's'} · ${activeRelease.name}.`}
+                    <label className="project-redaction-rule-field" data-help-topic="status-filter">
+                      <span>Status</span>
+                      <select className="settings-input library-source-select" value={statusFilter} onChange={event => setStatusFilter(event.target.value as StatusFilter)}>
+                        <option value="all">All statuses</option>
+                        <option value="complete">Complete</option>
+                        <option value="stopped">Stopped by operator</option>
+                        <option value="failed">Failed</option>
+                        <option value="aborted">Aborted</option>
+                      </select>
+                    </label>
+                    <label className="project-redaction-rule-field" data-help-topic="archive-filter">
+                      <span>Archive State</span>
+                      <select className="settings-input library-source-select" value={archiveFilter} onChange={event => setArchiveFilter(event.target.value as ArchiveFilter)}>
+                        <option value="all">All archive states</option>
+                        <option value="ready">Archive ready</option>
+                        <option value="pending">Archive unavailable</option>
+                      </select>
+                    </label>
+                  </>
+                )}
+                summaryText={resultsSourcesLoading
+                  ? 'Loading local and remote result sources…'
+                  : showResultsLoadErrorCard
+                    ? 'Results could not be loaded.'
+                    : `${resultsLoadFailed ? 'Local results could not be loaded; showing remote results only. ' : ''}${filteredRows.length} matching run${filteredRows.length === 1 ? '' : 's'} · ${activeRelease.name}.`}
+              />
+              {(search || fromDate || toDate || statusFilter !== 'all' || archiveFilter !== 'all' || releaseFilter !== (activeRelease?.id || 'all')) && <div className="settings-inline-actions" aria-label="Active result filters">
+                <span>{[search && `Search: ${search}`, fromDate && `From ${fromDate}`, toDate && `Through ${toDate}`, releaseFilter !== (activeRelease?.id || 'all') && `Release: ${releaseFilter === 'all' ? 'All releases' : releaseFilter}`, statusFilter !== 'all' && `Status: ${statusFilter}`, archiveFilter !== 'all' && `Archive: ${archiveFilter === 'ready' ? 'ready' : 'unavailable'}`].filter(Boolean).join(' · ')}</span>
+                <button className="btn btn-secondary btn-sm" type="button" onClick={() => { setSearch(''); setFromDate(''); setToDate(''); setStatusFilter('all'); setArchiveFilter('all'); setReleaseFilter(activeRelease?.id || 'all') }}>Reset result filters</button>
+              </div>}
+              <p className="setting-desc">Elapsed is the run's lifecycle time from its recorded start and end; configured duration is never substituted. Report evidence windows may differ.</p>
+              {resultsTruncated && (
+                <p className="results-truncation-status" role="status" aria-live="polite">
+                  Loaded {tests.length.toLocaleString()} of {resultListTotal.toLocaleString()} local results. Older results continue loading in the background.
+                </p>
+              )}
+              {visibleSelectedIds.length === 0 && <p className="setting-desc">Select 2-{MAX_COMPARISON_RUNS} archived local results to compare.</p>}
+              <BulkActions count={visibleSelectedIds.length} className="results-table-selection-toolbar">
+                <strong>{selectionState}</strong>
+                <button type="button" className="btn btn-secondary" onClick={runSelectedComparison} disabled={!canCompareSelected}>
+                  Run comparison
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => setSelectedIds(new Set())} disabled={visibleSelectedIds.length === 0}>
+                  Clear
+                </button>
+                {canManageTests && (
+                  <button type="button" className="btn btn-danger" onClick={deleteSelected} disabled={visibleSelectedIds.length === 0 || selectedDeletePending}>
+                    Delete Selected ({visibleSelectedIds.length})
+                  </button>
+                )}
+              </BulkActions>
+              {resultsSourcesLoading ? (
+                <div className="empty-card results-loading-card" role="status" aria-live="polite" aria-busy="true">
+                  <span className="results-loading-spinner" aria-hidden="true" />
+                  <div>
+                    <p>Loading result sources…</p>
+                    <p className="empty-hint">Fetching completed runs and library catalog entries for this release.</p>
+                  </div>
+                </div>
+              ) : showResultsLoadErrorCard ? (
+                <div className="empty-card results-load-error" role="alert">
+                  <p>Results could not be loaded.</p>
+                  <p className="empty-hint">{listError}</p>
+                  <button className="btn btn-secondary" type="button" onClick={() => { void refreshLocalResults() }}>Retry</button>
+                </div>
+              ) : sourceRows.length === 0 ? (
+                <div className="empty-card">
+                  <p>No result sources yet.</p>
+                  <p className="empty-hint">Run a scenario or pull a remote result for this release to populate the library.</p>
+                  {onNavigate && canManageTests && <button type="button" className="btn btn-primary" onClick={() => onNavigate('new-test')}>Create a test</button>}
+                </div>
+              ) : filteredRows.length === 0 ? (
+                <div className="empty-card">
+                  <p>No results match the current filters.</p>
+                  <p className="empty-hint">Clear the search or filter values to bring the result sources back into view.</p>
+                </div>
+              ) : (
+                <div
+                  ref={attachResultsTableRef}
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Results table"
+                  className={`workspace-table-wrap library-source-table-wrap${shouldVirtualizeRows ? ' results-virtual-table-wrap' : ''}`}
+                >
+                  <table data-table-pagination="off" className="workspace-data-table library-source-table results-library-source-table">
+                    <colgroup>
+                      <col className="results-select-col" />
+                      <col className="results-source-col" />
+                      <col className="results-scenario-col" />
+                      <col className="results-status-col" />
+                      <col className="results-number-col" />
+                      <col className="results-number-col" />
+                      <col className="results-started-col" />
+                      <col className="results-duration-col" />
+                      <col className="results-archive-col" />
+                      <col className="results-actions-col" />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th className="workspace-col-select results-compare-select-header">
+                          <SelectAllCheckbox
+                            selectedCount={visibleSelectedIds.length}
+                            visibleCount={visibleSelectableIds.length}
+                            ariaLabel="Select all matching local results"
+                            onChange={toggleAllVisible}
+                          />
+                        </th>
+                        <SortHeader label="Source" field="source" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} helpTopic="col-source" />
+                        <SortHeader label="Run" field="name" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} helpTopic="col-name" />
+                        <SortHeader label="Status" field="status" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} helpTopic="col-status" />
+                        <SortHeader label="VUsers" field="total_vusers" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} numeric helpTopic="col-vusers" />
+                        <SortHeader label="Groups" field="groups" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} numeric helpTopic="col-groups" />
+                        <SortHeader label="Started" field="started" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} helpTopic="col-started" />
+                        <SortHeader label="Elapsed" field="duration" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} numeric helpTopic="col-elapsed" />
+                        <SortHeader label="Archive" field="archive" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} helpTopic="col-archive" />
+                        <th className="workspace-col-actions results-actions-column">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {shouldVirtualizeRows && virtualPaddingTop > 0 && (
+                        <tr aria-hidden="true" className="results-virtual-spacer-row">
+                          <td colSpan={10} aria-hidden="true" style={{ height: virtualPaddingTop }} />
+                        </tr>
+                      )}
+                      {shouldVirtualizeRows
+                        ? virtualRows.map(virtualRow => renderResultRow(
+                          sortedRows[virtualRow.index],
+                          rowVirtualizer.measureElement as (element: HTMLTableRowElement | null) => void,
+                          virtualRow.index,
+                        ))
+                        : sortedRows.map(row => renderResultRow(row))}
+                      {shouldVirtualizeRows && virtualPaddingBottom > 0 && (
+                        <tr aria-hidden="true" className="results-virtual-spacer-row">
+                          <td colSpan={10} aria-hidden="true" style={{ height: virtualPaddingBottom }} />
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <WorkspaceCompanionRail
+            storagePrefix="apexload.results"
+            ariaLabel="Results inspector and contextual help"
+            testId="results-right-rail"
+            panelName="run details & contextual help panel"
+            collapsedLabel="Details & help"
+            collapsed={resultsRailState.collapsed}
+            onToggleCollapsed={resultsRailState.toggleCollapsed}
+            detailsFocusTrigger={resultsRailState.detailsFocusTrigger}
+            helpFocusTrigger={resultsRailState.helpFocusTrigger}
+            defaultHelpTopic={RESULTS_DEFAULT_HELP_TOPIC}
+            activeHelpTopic={getResultsHelpTopic(selectedHelpTarget?.key)}
+            onClearHelpTopic={() => setSelectedHelpTarget(null)}
+            currentHash={typeof window !== 'undefined' ? window.location.hash : ''}
+            detailsEmptyTitle="Select a run to inspect"
+            detailsEmptyHint="Click any run row to inspect its SLA verdict, script groups, generator shards, archive status, and activity."
+            detailsSlot={inspectedRow ? (() => {
+              const inspectedItem = inspectedRow.item
+              const inspectedTest = inspectedRow.test
+              const inspectedHostItem = inspectedRow.source === 'Local' && inspectedItem ? hostItemForLocal(inspectedItem.id) : undefined
+              const inspectedPullDest = inspectedRow.source === 'Remote'
+                ? {
+                    applicationId: activeApplication?.id,
+                    releaseId: inspectedRow.releaseId ? localReleaseByRemoteId.get(inspectedRow.releaseId) : undefined,
+                  }
+                : {
+                    applicationId: inspectedRow.applicationId || activeApplication?.id,
+                    releaseId: inspectedRow.releaseId || activeRelease?.id,
+                  }
+              const inspectedBlockedReason = inspectedItem
+                ? transferBlockReasonForItem(inspectedItem, inspectedPullDest)
+                : actionBlockedReason
+              return (
+                <ResultsDetailsPanel
+                  row={inspectedRow}
+                  applicationName={activeApplication?.name}
+                  releaseName={inspectedRow.releaseName || (inspectedRow.releaseId === activeRelease?.id ? activeRelease?.name : undefined)}
+                  resolvedStatus={inspectedTest ? testOutcomeStatus(resolveStatus(inspectedTest, testStatuses), Boolean(inspectedTest.stopped_by_subject)) : inspectedRow.status}
+                  isSelectedForCompare={Boolean(inspectedTest && selectedIds.has(inspectedTest.id))}
+                  canSelectForCompare={Boolean(inspectedTest)}
+                  deleting={Boolean(inspectedTest && deletingResultIds.has(inspectedTest.id))}
+                  canManageTests={canManageTests}
+                  hostItem={inspectedHostItem}
+                  remoteItemHref={inspectedRow.source === 'Remote' && inspectedItem ? remoteItemHref(inspectedItem) : undefined}
+                  federationActionBlocked={Boolean(inspectedBlockedReason)}
+                  federationActionBlockedReason={inspectedBlockedReason}
+                  pullDestination={inspectedPullDest}
+                  onOpenReport={openResultReport}
+                  onOpenCommandCenter={onOpenCommandCenter}
+                  onToggleCompare={toggleCompareById}
+                  onToggleBaselinePin={test => { void toggleBaselinePinByTest(test) }}
+                  onDelete={test => { void deleteResult(test) }}
+                  onPushLocal={item => { void pushLocalItem(item) }}
+                  onPullRemote={(item, dest) => { void pullRemoteItem(item, dest) }}
+                  onCompareFederation={(localId, host) => { void compareItems(localId, host) }}
+                />
+              )
+            })() : null}
           />
-          {(search || fromDate || toDate || statusFilter !== 'all' || archiveFilter !== 'all' || releaseFilter !== (activeRelease?.id || 'all')) && <div className="settings-inline-actions" aria-label="Active result filters">
-            <span>{[search && `Search: ${search}`, fromDate && `From ${fromDate}`, toDate && `Through ${toDate}`, releaseFilter !== (activeRelease?.id || 'all') && `Release: ${releaseFilter === 'all' ? 'All releases' : releaseFilter}`, statusFilter !== 'all' && `Status: ${statusFilter}`, archiveFilter !== 'all' && `Archive: ${archiveFilter === 'ready' ? 'ready' : 'unavailable'}`].filter(Boolean).join(' · ')}</span>
-            <button className="btn btn-secondary btn-sm" type="button" onClick={() => { setSearch(''); setFromDate(''); setToDate(''); setStatusFilter('all'); setArchiveFilter('all'); setReleaseFilter(activeRelease?.id || 'all') }}>Reset result filters</button>
-          </div>}
-          <p className="setting-desc">Elapsed is the run's lifecycle time from its recorded start and end; configured duration is never substituted. Report evidence windows may differ.</p>
-          {resultsTruncated && (
-            <p className="results-truncation-status" role="status" aria-live="polite">
-              Loaded {tests.length.toLocaleString()} of {resultListTotal.toLocaleString()} local results. Older results continue loading in the background.
-            </p>
-          )}
-          {visibleSelectedIds.length === 0 && <p className="setting-desc">Select 2-{MAX_COMPARISON_RUNS} archived local results to compare.</p>}<BulkActions count={visibleSelectedIds.length} className="results-table-selection-toolbar"><strong>{selectionState}</strong>
-              <button className="btn btn-secondary" onClick={runSelectedComparison} disabled={!canCompareSelected}>
-                Run comparison
-              </button>
-              <button className="btn btn-ghost" onClick={() => setSelectedIds(new Set())} disabled={visibleSelectedIds.length === 0}>
-                Clear
-              </button>
-              <button className="btn btn-danger" onClick={deleteSelected} disabled={visibleSelectedIds.length === 0 || selectedDeletePending}>
-                Delete Selected ({visibleSelectedIds.length})
-              </button>
-            </BulkActions>
-          {resultsSourcesLoading ? (
-            <div className="empty-card results-loading-card" role="status" aria-live="polite" aria-busy="true">
-              <span className="results-loading-spinner" aria-hidden="true" />
-              <div>
-                <p>Loading result sources…</p>
-                <p className="empty-hint">Fetching completed runs and library catalog entries for this release.</p>
-              </div>
-            </div>
-          ) : showResultsLoadErrorCard ? (
-            <div className="empty-card results-load-error" role="alert">
-              <p>Results could not be loaded.</p>
-              <p className="empty-hint">{listError}</p>
-              <button className="btn btn-secondary" type="button" onClick={() => { void refreshLocalResults() }}>Retry</button>
-            </div>
-          ) : sourceRows.length === 0 ? (
-            <div className="empty-card">
-              <p>No result sources yet.</p>
-              <p className="empty-hint">Run a scenario or pull a remote result for this release to populate the library.</p>
-              {onNavigate && <button className="btn btn-primary" onClick={() => onNavigate('new-test')}>Create a test</button>}
-            </div>
-          ) : filteredRows.length === 0 ? (
-            <div className="empty-card">
-              <p>No results match the current filters.</p>
-              <p className="empty-hint">Clear the search or filter values to bring the result sources back into view.</p>
-            </div>
-          ) : (
-            <div ref={resultsTableRef} className={`data-table library-source-table-wrap${shouldVirtualizeRows ? ' results-virtual-table-wrap' : ''}`}>
-              <table data-table-pagination="off" className="library-source-table results-library-source-table">
-                <colgroup>
-                  <col className="results-select-col" />
-                  <col className="results-source-col" />
-                  <col className="results-scenario-col" />
-                  <col className="results-status-col" />
-                  <col className="results-number-col" />
-                  <col className="results-number-col" />
-                  <col className="results-started-col" />
-                  <col className="results-duration-col" />
-                  <col className="results-archive-col" />
-                  <col className="results-actions-col" />
-                </colgroup>
-                <thead>
-                  <tr>
-                    <th className="results-compare-select-header">
-                      <SelectAllCheckbox
-                        selectedCount={visibleSelectedIds.length}
-                        visibleCount={visibleSelectableIds.length}
-                        ariaLabel="Select all matching local results"
-                        onChange={toggleAllVisible}
-                      />
-                    </th>
-                    <SortHeader label="Source" field="source" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} />
-                    <SortHeader label="Run" field="name" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} />
-                    <SortHeader label="Status" field="status" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} />
-                    <SortHeader label="VUsers" field="total_vusers" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} numeric />
-                    <SortHeader label="Groups" field="groups" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} numeric />
-                    <SortHeader label="Started" field="started" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} />
-                    <SortHeader label="Elapsed" field="duration" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} numeric />
-                    <SortHeader label="Archive" field="archive" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} />
-                    <th className="results-actions-column">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {shouldVirtualizeRows && virtualPaddingTop > 0 && (
-                    <tr aria-hidden="true" className="results-virtual-spacer-row">
-                  <td colSpan={10} aria-hidden="true" style={{ height: virtualPaddingTop }} />
-                    </tr>
-                  )}
-                  {shouldVirtualizeRows
-                    ? virtualRows.map(virtualRow => renderResultRow(
-                      sortedRows[virtualRow.index],
-                      rowVirtualizer.measureElement as (element: HTMLTableRowElement | null) => void,
-                      virtualRow.index,
-                    ))
-                    : sortedRows.map(row => renderResultRow(row))}
-                  {shouldVirtualizeRows && virtualPaddingBottom > 0 && (
-                    <tr aria-hidden="true" className="results-virtual-spacer-row">
-                  <td colSpan={10} aria-hidden="true" style={{ height: virtualPaddingBottom }} />
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          )}
         </div>
       </div>
     </div>

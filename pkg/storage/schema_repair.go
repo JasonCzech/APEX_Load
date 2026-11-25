@@ -609,7 +609,11 @@ func (s *SQLiteStore) repairSchema(live *SchemaCatalog) bool {
 		}
 	}
 	var builderTasks []onlineSchemaTask
-	for _, index := range declaredSchemaIndexes(dialect) {
+	maxVersion := currentSchemaRelease(dialect).Version
+	if s.boot != nil {
+		maxVersion -= len(s.boot.pendingMigrations)
+	}
+	for _, index := range declaredSchemaIndexesUpTo(dialect, maxVersion) {
 		table := live.Table(index.table)
 		if table == nil || table.Index(index.name) != nil {
 			continue

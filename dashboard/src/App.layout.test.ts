@@ -58,6 +58,43 @@ describe('printing', () => {
   })
 })
 
+describe('workspace companion rail and data table layout', () => {
+  it('uses range media queries, zoom-compensated max-height, and no sticky checkbox overlaps', async () => {
+    // @ts-expect-error Vitest runs in Node, but the dashboard app tsconfig intentionally omits Node types.
+    const { readFileSync } = await import('node:fs')
+    const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
+    const read = (path: string) => readFileSync(`${cwd}/${path}`, 'utf8') as string
+
+    const railCss = read('src/components/ux/WorkspaceCompanionRail.css')
+    expect(railCss).toContain('@media (width > 1320px)')
+    expect(railCss).toContain('@media (width <= 1320px)')
+    expect(railCss).not.toMatch(/@media\s*\([^)]*1321px\)/)
+    expect(railCss).not.toContain('aspect-ratio')
+    expect(railCss).toContain('100dvh / var(--dashboard-zoom, 1) - 92px')
+
+    const tableCss = read('src/components/ux/WorkspaceDataTable.css')
+    expect(cssRule(tableCss, '.workspace-table-wrap')).toContain('height: auto;')
+    expect(cssRule(tableCss, '.workspace-table-wrap')).toContain('100dvh / var(--dashboard-zoom, 1) - 220px')
+    expect(cssRule(tableCss, '.workspace-data-table th,\n.workspace-data-table td')).toContain('white-space: nowrap;')
+    expect(cssRule(tableCss, '.workspace-data-table tbody td')).toContain('height: 38px;')
+    expect(cssRule(tableCss, '.workspace-data-table thead th:has(.ux-info-popover-panel:not([hidden])),\n.workspace-data-table td.workspace-col-actions:has(.ux-row-actions[data-open])')).toContain('z-index: 31;')
+    expect(cssRule(tableCss, '.workspace-data-table th.workspace-col-actions,\n.workspace-data-table td.workspace-col-actions')).toContain('-1px 0 0 var(--border)')
+    expect(cssRule(tableCss, '.workspace-data-table .ux-row-actions-toggle,\n.workspace-data-table .workspace-inline-actions .btn-sm,\n.workspace-data-table .repository-row-actions .btn-sm')).toContain('min-height: 26px;')
+
+    const rightRailCss = read('src/components/SettingsRightRail.css')
+    expect(cssRule(rightRailCss, '.settings-companion-card-heading')).not.toContain('flex: 1 1 160px;')
+    expect(cssRule(rightRailCss, '.settings-companion-card-header > .settings-companion-card-heading')).toContain('flex: 1 1 160px;')
+
+    expect(read('src/components/ResultsPage.tsx')).toContain("import './ux/WorkspaceDataTable.css'")
+    expect(read('src/components/ApplicationRepositoryPage.tsx')).toContain("import './ux/WorkspaceDataTable.css'")
+    expect(read('src/components/ResultHeadline.css')).not.toContain('tbody tr.is-inspected td:last-child')
+
+    const uxCss = read('src/components/ux/ux.css')
+    expect(uxCss).not.toContain('td[aria-label="Repository asset"] { position: sticky; left: 0')
+    expect(uxCss).not.toContain('.scripts-library-table tr > :nth-last-child(7)')
+  })
+})
+
 function cssTokens(rule: string): Record<string, string> {
   return Object.fromEntries(Array.from(rule.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g), match => [match[1], match[2].trim()]))
 }

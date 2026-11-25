@@ -219,6 +219,9 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
             started_at DATETIME NOT NULL, stopped_at DATETIME, binding_revision BIGINT NOT NULL
         )`,
+		// pack, has_provider_cursor and retired_continuations_pending are
+		// derived from payload by runMonitorJobPayloadValues, which every
+		// payload write uses (WP5.6).
 		`CREATE TABLE IF NOT EXISTS run_monitor_jobs (
             id TEXT PRIMARY KEY,
             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -226,7 +229,10 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
             collector_id TEXT NOT NULL, state TEXT NOT NULL, next_sequence BIGINT NOT NULL DEFAULT 0,
             expires_at DATETIME NOT NULL, payload TEXT NOT NULL,
             source_id TEXT,
-            management_config_key TEXT
+            management_config_key TEXT,
+            pack TEXT NOT NULL DEFAULT '',
+            has_provider_cursor ` + dialect.booleanColumnDDL(true, false) + `,
+            retired_continuations_pending ` + dialect.booleanColumnDDL(true, false) + `
         )`,
 		`CREATE TABLE IF NOT EXISTS run_monitor_batches (
             job_id TEXT NOT NULL REFERENCES run_monitor_jobs(id) ON DELETE CASCADE,
@@ -480,6 +486,21 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			id INTEGER PRIMARY KEY CHECK (id = 1),
 			revision BIGINT NOT NULL CHECK (revision > 0)
 		)`,
+		// Run change log (WP5.4, run_change_log.go). test_id has no foreign
+		// key: a delete entry must outlive its run (owner-approved R7
+		// exception, schemaLintApprovedNewTableExceptions).
+		`CREATE TABLE IF NOT EXISTS run_change_revision (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			revision BIGINT NOT NULL CHECK (revision > 0),
+			pruned_through BIGINT NOT NULL DEFAULT 0 CHECK (pruned_through >= 0)
+		)`,
+		`CREATE TABLE IF NOT EXISTS run_change_log (
+			revision BIGINT NOT NULL,
+			test_id TEXT NOT NULL,
+			op TEXT NOT NULL CHECK (op IN ('upsert', 'delete')),
+			changed_at DATETIME NOT NULL,
+			PRIMARY KEY (revision, test_id)
+		)`,
 		`CREATE TABLE IF NOT EXISTS replay_session_leases (
 			session_id TEXT PRIMARY KEY,
 			owner_token TEXT NOT NULL,
@@ -662,6 +683,9 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			FOREIGN KEY(project_id) REFERENCES projects(id),
 			FOREIGN KEY(parent_id) REFERENCES folders(id)
 		)`,
+		// scripts.import_source is the lower-cased import source the metadata
+		// names, derived by syncScriptDerivedRowsTx after every content write
+		// (WP5.6).
 		`CREATE TABLE IF NOT EXISTS scripts (
 			id TEXT PRIMARY KEY,
 			content_revision TEXT,
@@ -682,8 +706,20 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			actions TEXT,
 			teardown TEXT,
 			created_at DATETIME,
-			updated_at DATETIME
+			updated_at DATETIME,
+			import_source TEXT
 		)`,
+		// The data pools a script's datasets link, one row per linking
+		// dataset in script order, derived by syncScriptDerivedRowsTx after
+		// every scripts content write (WP5.6). The pool key has no delete
+		// action: DeleteDataPool refuses a linked pool.
+		`CREATE TABLE IF NOT EXISTS script_data_pool_links (
+ script_id TEXT NOT NULL REFERENCES scripts(id) ON DELETE CASCADE,
+ ordinal INTEGER NOT NULL,
+ project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+ pool_id TEXT NOT NULL REFERENCES shared_data_pools(id),
+ alias TEXT NOT NULL,
+ PRIMARY KEY(script_id, ordinal))`,
 		`CREATE TABLE IF NOT EXISTS bruno_source_artifacts (
 			id TEXT PRIMARY KEY,
 			project_id TEXT NOT NULL REFERENCES projects(id),
@@ -828,6 +864,8 @@ func schemaCreateTableStatementsFor(dialect storeDialect) []string {
 			execution_generation BIGINT NOT NULL DEFAULT 0,
 			runtime_settings_json TEXT,
 			materialization_key TEXT,
+			terminal_summary_json TEXT,
+			interval_rows_pruned_at DATETIME,
 			FOREIGN KEY(timeslot_id) REFERENCES capacity_reservations(id) ON DELETE SET NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS test_history (
@@ -2231,6 +2269,18 @@ var schemaIndexesAfterIndexWave = []schemaIndex{
 	{name: "idx_scenario_schedule_occurrences_scenario_id", query: `CREATE INDEX IF NOT EXISTS idx_scenario_schedule_occurrences_scenario_id ON scenario_schedule_occurrences(scenario_id)`},
 	{name: "idx_scenario_schedules_timeslot_id", query: `CREATE INDEX IF NOT EXISTS idx_scenario_schedules_timeslot_id ON scenario_schedules(timeslot_id)`},
 	{name: "idx_script_recordings_project_id", query: `CREATE INDEX IF NOT EXISTS idx_script_recordings_project_id ON script_recordings(project_id)`},
+	// WP5.4: the leader's 24-hour prune of the run change log (PruneRunChangeLog).
+	{name: "idx_run_change_log_changed_at", query: `CREATE INDEX IF NOT EXISTS idx_run_change_log_changed_at ON run_change_log(changed_at)`},
+	// WP5.6 promoted fields. Script data pool links by project
+	// (ListProjectDataPoolScriptLinks) and by pool (DeleteDataPool's link
+	// check, and the pool foreign key).
+	{name: "idx_script_data_pool_links_project_id", query: `CREATE INDEX IF NOT EXISTS idx_script_data_pool_links_project_id ON script_data_pool_links(project_id)`},
+	{name: "idx_script_data_pool_links_pool_id", query: `CREATE INDEX IF NOT EXISTS idx_script_data_pool_links_pool_id ON script_data_pool_links(pool_id)`},
+	// Re-import matching (ListImportedScriptIdentities).
+	{name: "idx_scripts_project_id_import_source", online: true, query: `CREATE INDEX IF NOT EXISTS idx_scripts_project_id_import_source ON scripts(project_id, import_source)`},
+	// Dynatrace cancellation cleanup (PollDynatraceCancellationJobs), in its
+	// ORDER BY.
+	{name: "idx_run_monitor_jobs_pack_has_provider_cursor_expires_at_id", online: true, query: `CREATE INDEX IF NOT EXISTS idx_run_monitor_jobs_pack_has_provider_cursor_expires_at_id ON run_monitor_jobs(pack, has_provider_cursor, expires_at, id)`},
 }
 
 var schemaIndexesBeforeIndexWave = []schemaIndex{

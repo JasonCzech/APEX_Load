@@ -37,4 +37,25 @@ describe('IntegerField', () => {
     expect(commits).toHaveBeenLastCalledWith(40)
     expect(container.querySelector('[role="alert"]')).toBeNull()
   })
+
+  it('commits previously out-of-range typed input when max widens to allow it', async () => {
+    const commits = vi.fn()
+    function Harness({ max }: { max: number }) {
+      const [value, setValue] = useState(3)
+      return <IntegerField label="Sampled VUsers" min={1} max={max} value={value} onCommit={next => { commits(next); setValue(next) }} />
+    }
+    await act(async () => root.render(<Harness max={5} />))
+    const input = container.querySelector('input')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, '8')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('at most 5')
+    expect(commits).not.toHaveBeenCalled()
+
+    await act(async () => root.render(<Harness max={10} />))
+    expect(input.value).toBe('8')
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(commits).toHaveBeenCalledWith(8)
+  })
 })

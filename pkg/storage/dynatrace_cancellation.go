@@ -15,7 +15,7 @@ func (s *SQLiteStore) PollDynatraceCancellationJobs(now time.Time, limit int) ([
 	if now.IsZero() || limit < 1 || limit > 100 {
 		return nil, errors.New("invalid Dynatrace cancellation poll")
 	}
-	rows, err := s.db.Query(`SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE collector_id='' AND (state IN `+monitorJobEndedIn+` OR expires_at<=?) AND payload LIKE '%"pack":"dynatrace"%' AND payload LIKE '%"provider_cursor":%' ORDER BY expires_at,id LIMIT ?`, joinArgs(monitorJobEndedArgs, []any{now.UTC(), limit})...)
+	rows, err := s.db.Query(dynatraceCancellationJobsQuery, dynatraceCancellationJobsArgs(now, limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -30,6 +30,16 @@ func (s *SQLiteStore) PollDynatraceCancellationJobs(now time.Time, limit int) ([
 		}
 	}
 	return out, nil
+}
+
+// dynatraceCancellationJobsQuery reads the jobs that may hold Dynatrace
+// cleanup work by the promoted pack and has_provider_cursor columns
+// (idx_run_monitor_jobs_pack_has_provider_cursor_expires_at_id), in expiry
+// order.
+var dynatraceCancellationJobsQuery = `SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE pack=? AND has_provider_cursor=? AND collector_id='' AND (state IN ` + monitorJobEndedIn + ` OR expires_at<=?) ORDER BY expires_at,id LIMIT ?`
+
+func dynatraceCancellationJobsArgs(now time.Time, limit int) []any {
+	return joinArgs([]any{monitorprovider.PackDynatrace, true}, monitorJobEndedArgs, []any{now.UTC(), limit})
 }
 
 func (s *SQLiteStore) ClearDynatraceCancellationCursorFenced(project, jobID, cursor, leaseName, owner string, generation uint64) (bool, error) {
@@ -71,7 +81,11 @@ func (s *SQLiteStore) ClearDynatraceCancellationCursorFenced(project, jobID, cur
 	if err != nil {
 		return false, err
 	}
-	result, err := tx.Exec(`UPDATE run_monitor_jobs SET payload=? WHERE id=? AND project_id=? AND payload=?`, string(raw), jobID, project, body)
+	values, err := runMonitorJobPayloadValues(string(raw))
+	if err != nil {
+		return false, err
+	}
+	result, err := tx.Exec(`UPDATE run_monitor_jobs SET `+runMonitorJobPayloadSet+` WHERE id=? AND project_id=? AND payload=?`, joinArgs(values, []any{jobID, project, body})...)
 	if err != nil {
 		return false, err
 	}

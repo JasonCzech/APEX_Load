@@ -38,11 +38,11 @@ var Domains = []Domain{
 	},
 	{
 		Title:   "Script authoring & import",
-		Summary: "A script belongs to a project and can sit in a project folder; scripts outside any folder have no folder_id. A script's DSL body (configuration, parameters, data sources, init, actions and teardown) is stored in columns of its own row. Recordings, import receipts and Bruno source revisions record where a script came from.",
-		Tables: []string{"folders", "scripts", "script_recordings", "reusable_blocks", "correlation_rulesets", "object_repositories",
+		Summary: "A script belongs to a project and can sit in a project folder; scripts outside any folder have no folder_id. A script's DSL body (configuration, parameters, data sources, init, actions and teardown) is stored in columns of its own row. Recordings, import receipts and Bruno source revisions record where a script came from. script_data_pool_links holds one row per dataset that links a shared data pool, and scripts.import_source the import source the metadata names; both are copies kept in step with the script's JSON on every write, for the filters that would otherwise scan it.",
+		Tables: []string{"folders", "scripts", "script_data_pool_links", "script_recordings", "reusable_blocks", "correlation_rulesets", "object_repositories",
 			"authoring_sessions", "authoring_mutation_receipts", "import_assets", "direct_import_receipts",
 			"bruno_source_artifacts", "bruno_source_revisions", "bruno_native_import_batches", "grafana_import_sessions",
-			"protected_source_secret_sessions", "replay_session_leases", "replay_artifact_receipts"},
+			"protected_source_secret_sessions", "replay_session_leases", "replay_artifact_receipts", "script_debug_runs"},
 	},
 	{
 		Title:   "Scenarios & test data",
@@ -62,10 +62,11 @@ var Domains = []Domain{
 	},
 	{
 		Title:   "Runs & results",
-		Summary: "A run is a row in tests. It references its scenario, release and application, and also keeps a copy of the groups, pools, goals and plan it started with, so later edits to the scenario do not change its history. Interval summaries are the per-interval metrics written while the run is live. Telemetry policy segments record each policy change made while a run is live, in order, without rewriting earlier ones.",
+		Summary: "A run is a row in tests. It references its scenario, release and application, and also keeps a copy of the groups, pools, goals and plan it started with, so later edits to the scenario do not change its history. Interval summaries are the per-interval metrics written while the run is live. Telemetry policy segments record each policy change made while a run is live, in order, without rewriting earlier ones. Triggers on tests append a run_change_log row, stamped with the run_change_revision counter, for every insert, delete and change other than a telemetry checkpoint; HA followers read it to refresh only the runs that changed. Its test_id has no constraint because a delete entry outlives the run.",
 		Tables: []string{"tests", "test_history", "test_interval_summaries", "test_notes", "run_annotations", "preparations",
 			"run_rendezvous", "threshold_evaluations", "threshold_incidents", "baseline_comparison_snapshots",
-			"usage_accounting_snapshots", "test_telemetry_policy_segments", "run_report_annotations", "run_report_verdicts"},
+			"usage_accounting_snapshots", "test_telemetry_policy_segments", "run_report_annotations", "run_report_verdicts",
+			"run_change_revision", "run_change_log"},
 	},
 	{
 		Title:   "Run analysis & live state",
@@ -181,6 +182,7 @@ var LogicalRefs = map[ColumnRef]string{
 	{"reverse_generator_owners", "generator_id"}:             "generator_metadata",
 	{"reverse_generator_owners", "execution_target_id"}:      "execution_targets",
 	{"run_evidence_receipts", "test_id"}:                     "tests",
+	{"run_change_log", "test_id"}:                            "tests",
 	{"run_monitor_batches", "management_poll_id"}:            "monitor_management_polls",
 	{"run_monitor_jobs", "collector_id"}:                     "monitoring_collectors",
 	{"run_monitor_jobs", "source_id"}:                        "monitor_sources",

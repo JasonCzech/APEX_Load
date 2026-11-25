@@ -103,6 +103,6 @@ func TestNullNameNewerVersionIsForeignLedger(t *testing.T) {
 		})
 	}
 	// A whole newer row still decides first.
-	path := baselineDatabaseWith(t, newerLedgerRow)
+	path := baselineDatabaseWith(t, newerLedgerRow())
 	wantRefusalCause(t, openAndClose(path), SchemaRefusalNewerBuild)
 }

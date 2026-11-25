@@ -234,15 +234,16 @@ var testRowColumnNames = []string{
 	"groups_json", "data_pools_json", "runtime_settings_json", "goal_config_json", "traffic_profile_json", "elk_capture_json",
 	"dynatrace_capture_json", "start_authorization_json", "execution_plan_approval_json", "execution_plan_json", "initial_provenance_json",
 	"timeslot_id", "monitor_bindings_json", "trace_context_json", "joint_evidence_json", "analysis_policy_selections_json",
-	"telemetry_acceptance_policy_id", "telemetry_budget_policy_id", "scenario_auto_assigned",
+	"telemetry_acceptance_policy_id", "telemetry_budget_policy_id", "scenario_auto_assigned", "terminal_summary_json",
 }
 
 var (
 	testRowColumns      = strings.Join(testRowColumnNames, ", ")
 	testRowPlaceholders = sqlPlaceholders(len(testRowColumnNames))
 	// testRowFromExcluded is the ON CONFLICT DO UPDATE assignment list of the
-	// full run upsert: every column but id, and a run's initial provenance
-	// is written once and then kept.
+	// full run upsert: every column but id. A run's initial provenance is
+	// written once and then kept, and so is its terminal summary
+	// (terminalSummaryUpsertAssignment).
 	testRowFromExcluded = testUpsertAssignments()
 )
 
@@ -254,6 +255,10 @@ func testUpsertAssignments() string {
     WHEN tests.initial_provenance_json IS NULL OR TRIM(tests.initial_provenance_json) IN ('', 'null') THEN excluded.initial_provenance_json
     ELSE tests.initial_provenance_json
   END`)
+			continue
+		}
+		if column == "terminal_summary_json" {
+			parts = append(parts, terminalSummaryUpsertAssignment)
 			continue
 		}
 		parts = append(parts, column+"=excluded."+column)

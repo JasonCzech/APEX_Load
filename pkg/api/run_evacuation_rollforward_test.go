@@ -874,6 +874,16 @@ func (s *statusWriteFaultStore) UpdateTestStatusIfActiveAndLeaseHeld(id, status 
 	return s.SQLiteStore.UpdateTestStatusIfActiveAndLeaseHeld(id, status, endTime, errStr, lease, owner)
 }
 
+func (s *statusWriteFaultStore) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id, status string, endTime *time.Time, errStr, summary, lease, owner string) (storage.TestStatusTransitionResult, error) {
+	if s.fail.Load() {
+		return "", errors.New("injected status write failure")
+	}
+	if s.beforeWrite != nil {
+		s.beforeWrite()
+	}
+	return s.SQLiteStore.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id, status, endTime, errStr, summary, lease, owner)
+}
+
 // term is the fixture's current controller term.
 func (f *evacuationRollbackFixture) term() executionLeaseTerm {
 	owner, generation := f.tr.leadership.executionLeaseTerm()

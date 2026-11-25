@@ -83,7 +83,9 @@ type IntervalDistributionMetric struct {
 
 // persistIntervalDistributionArchive writes interval_distributions.jsonl once,
 // after finalize. Later adjunct refreshes keep the first sidecar because the
-// stored history it was copied from may since have been pruned.
+// stored history it was copied from may since have been pruned; a run whose
+// interval rows retention removed before the sidecar was written refuses
+// with ErrIntervalRowsPruned.
 //
 // The sidecar has its own byte budget. Sharing the adjunct budget would let a
 // long run's distributions exhaust it and fail the archive manifest write that
@@ -92,6 +94,12 @@ type IntervalDistributionMetric struct {
 func (tr *TestRunner) persistIntervalDistributionArchive(ctx context.Context, testID string, record *storage.RunArchiveRecord, manifest *RunArchiveManifest) error {
 	if manifest.IntervalDistributionsFile != "" {
 		return nil
+	}
+	// The native copy re-reads the database rows; once retention pruned them
+	// it would find none and publish a row reconstruction as if the run had
+	// kept no distributions.
+	if err := tr.refuseIfIntervalRowsPruned(ctx, testID, "interval distributions"); err != nil {
+		return err
 	}
 	budget, err := newEvidenceSidecarBudget(ctx, record, envArchiveIntervalDistributionsMaxBytes, 256<<20)
 	if err != nil {

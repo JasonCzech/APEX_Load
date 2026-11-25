@@ -108,7 +108,11 @@ func (s *SQLiteStore) RetireAppDynamicsMonitoring(leaseName, leaseOwner string, 
 		}
 	}
 	for _, job := range jobs {
-		result, updateErr := tx.Exec(`UPDATE run_monitor_jobs SET state='incomplete',payload=? WHERE id=? AND project_id=? AND state=? AND payload=?`, job.after, job.id, job.project, job.state, job.before)
+		values, updateErr := runMonitorJobPayloadValues(job.after)
+		if updateErr != nil {
+			return false, updateErr
+		}
+		result, updateErr := tx.Exec(`UPDATE run_monitor_jobs SET state='incomplete',`+runMonitorJobPayloadSet+` WHERE id=? AND project_id=? AND state=? AND payload=?`, joinArgs(values, []any{job.id, job.project, job.state, job.before})...)
 		if updateErr != nil {
 			return false, updateErr
 		}

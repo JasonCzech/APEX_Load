@@ -89,7 +89,7 @@ func (s *SQLiteStore) schemaTrackingDrift() ([]string, error) {
 
 func (s *SQLiteStore) sqliteTrackingDrift() ([]string, error) {
 	expected := map[string]string{} // name -> exact text, or "" when only presence matters
-	for _, triggers := range [][]sqliteNamedTrigger{sqliteSchedulerContentTriggers(), sqliteStartAdmissionTriggers()} {
+	for _, triggers := range sqliteRevisionTriggerSets() {
 		for _, trigger := range triggers {
 			expected[trigger.name] = ""
 		}
@@ -133,7 +133,7 @@ func (s *SQLiteStore) sqliteTrackingDrift() ([]string, error) {
 // installs to its table and function.
 func postgresExpectedTriggers() map[string][2]string {
 	expected := map[string][2]string{}
-	for _, tracking := range []postgresDeferredRevisionTracking{postgresSchedulerContentTracking(), postgresStartAdmissionTracking()} {
+	for _, tracking := range postgresDeferredRevisionTrackings() {
 		function := strings.TrimSuffix(tracking.function, "()")
 		for _, table := range tracking.tables {
 			expected[tracking.triggerName(table)] = [2]string{table, function}

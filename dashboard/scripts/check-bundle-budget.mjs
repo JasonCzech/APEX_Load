@@ -404,20 +404,43 @@ const mib = (value) => value * 1024 * 1024
 // route (489.78 KiB <= 520.00 KiB), per-asset JS/CSS, and aggregate CSS limits
 // unchanged. Recalibrate only aggregate JS totals to 11.86 MiB raw / 3.48 MiB
 // gzip (~1.1-1.2% headroom).
+//
+// 2026-11-24 Library & Repository UX streamlining (right-rail Details & Help
+// panels + help catalogs + lazy virtualizer chunk on Scripts, Scenarios,
+// Results, and Repository) + Multi-VUser debug run (WP1-WP5b merged with
+// origin/main a57e46323, PRs #452 WP5.3, #453 Library UX, #454 WP5.4):
+// combined lazy chunks measure 12.03 MiB raw / 3.52 MiB gzip JS (405 .js
+// files; largest gzip asset 194.47 KiB <= 261 KiB) and 1.16 MiB raw /
+// 225.85 KiB gzip CSS (105 .css files; largest gzip asset 35.70 KiB <= 38 KiB)
+// while keeping Initial shell (211.91 KiB <= 212.00 KiB), Scripts library route
+// (213.82 KiB <= 238.00 KiB), Test execution route (490.60 KiB <= 520.00 KiB),
+// CSS aggregate limits (1204 KiB raw / 228 KiB gzip), and all per-asset
+// ceilings unchanged. Recalibrate only aggregate JS totals to 12.18 MiB raw /
+// 3.57 MiB gzip (~1.3% headroom).
+// 2026-11-25 Debug summary -> Recording diff UX & correlation redesign
+// (RecordingDiffPanel.css deferred chunk at 8.64 KiB raw / 1.79 KiB gzip
+// layered onto origin/main 223d9d5c9 after PR #460): aggregate inventory
+// measures 12.08 MiB raw / 3.54 MiB gzip JS (405 .js files; largest gzip
+// asset 194.53 KiB <= 261 KiB) and 1.17 MiB raw / 228.39 KiB gzip CSS
+// (106 .css files; largest gzip asset 35.70 KiB <= 38 KiB) while keeping
+// Initial shell (211.94 KiB <= 212.00 KiB), Scripts library route
+// (213.83 KiB <= 238.00 KiB), Test execution route (490.62 KiB <= 520.00 KiB),
+// aggregate JS totals, and all per-asset ceilings unchanged. Recalibrate only
+// aggregate CSS totals to 1220 KiB raw / 232 KiB gzip (~1.5% headroom).
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(11.86),
-    maxTotalGzipBytes: mib(3.48),
+    maxTotalBytes: mib(12.18),
+    maxTotalGzipBytes: mib(3.57),
   }),
   '.css': Object.freeze({
     label: 'CSS',
     maxAssetBytes: kib(236),
     maxAssetGzipBytes: kib(38),
-    maxTotalBytes: kib(1204),
-    maxTotalGzipBytes: kib(224),
+    maxTotalBytes: kib(1220),
+    maxTotalGzipBytes: kib(232),
   }),
 })
 

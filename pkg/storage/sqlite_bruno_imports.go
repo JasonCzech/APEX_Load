@@ -202,7 +202,7 @@ func upsertBrunoImportScriptTx(tx *storeTx, script *dsl.Script, encoded storedSc
 			scriptRowValues(script, encoded)...); err != nil {
 			return false, err
 		}
-		return true, nil
+		return true, syncWrittenScriptDerivedRowsTx(tx, script, encoded)
 	}
 	if err != nil {
 		return false, err
@@ -228,7 +228,7 @@ func upsertBrunoImportScriptTx(tx *storeTx, script *dsl.Script, encoded storedSc
 	if affected != 1 {
 		return false, ErrBrunoImportConcurrentChange
 	}
-	return false, nil
+	return false, syncWrittenScriptDerivedRowsTx(tx, script, encoded)
 }
 
 func normalizeBrunoArtifact(artifact *ImportSourceArtifact, projectID, kind string) error {
@@ -470,6 +470,9 @@ func (s *SQLiteStore) activateImportSourceRevision(scriptID string, projectID st
 			return nil, nil, err
 		}
 		return nil, nil, ErrBrunoImportConcurrentChange
+	}
+	if err := syncScriptDerivedRowsTx(tx, scriptID); err != nil {
+		return nil, nil, err
 	}
 	if _, err := tx.Exec(`UPDATE bruno_source_revisions SET active_flag = 0 WHERE script_id = ? AND project_id = ?`, scriptID, projectID); err != nil {
 		return nil, nil, err

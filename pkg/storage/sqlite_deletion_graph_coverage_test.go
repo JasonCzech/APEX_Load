@@ -34,7 +34,7 @@ var manuallyDeletedProjectTables = stringSet(
 	"provisioning_requests", "release_sla_waivers", "releases", "reusable_blocks",
 	"run_archives", "runtime_secret_provisioning_attempts", "scenario_data_pool_bindings", "scenario_drafts",
 	"scenario_schedule_approvals", "scenario_schedule_occurrences", "scenario_schedules",
-	"scenario_scripts", "scenarios", "script_recordings", "scripts", "shared_data_pool_rows",
+	"scenario_scripts", "scenarios", "script_data_pool_links", "script_recordings", "scripts", "shared_data_pool_rows",
 	"shared_data_pools", "tests",
 	"usage_accounting_snapshots", "import_assets",
 	"live_tables", "live_table_finalizations", "run_rendezvous", "project_live_tables", "project_live_table_instances", "project_live_table_attachments",
@@ -182,6 +182,33 @@ func TestPostgresDeletionGraphsCoverOwnedTables(t *testing.T) {
 	specs, err := postgresForeignKeySpecs()
 	if err != nil {
 		t.Fatal(err)
+	}
+	seenSpecs := make(map[string]bool, len(specs))
+	for _, spec := range specs {
+		seenSpecs[spec.table+"\x00"+spec.column] = true
+	}
+	golden, err := schemaGoldenCatalogFor(storeDialectPostgres)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range golden.Tables {
+		for _, fk := range table.ForeignKeys {
+			if len(fk.Columns) != 1 || len(fk.ParentColumns) != 1 {
+				continue
+			}
+			key := table.Name + "\x00" + fk.Columns[0]
+			if seenSpecs[key] {
+				continue
+			}
+			seenSpecs[key] = true
+			specs = append(specs, postgresForeignKeySpec{
+				table:      table.Name,
+				column:     fk.Columns[0],
+				references: fk.ParentTable,
+				refColumn:  fk.ParentColumns[0],
+				onDelete:   fk.OnDelete,
+			})
+		}
 	}
 	// The two dialects share table definitions. Columns such as test_id on a
 	// recovery journal may intentionally have no FK, so they do not appear in

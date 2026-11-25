@@ -221,6 +221,7 @@ export default function ScriptsAuthoringShell({
             onEditDraft={onEditDraft}
             onReturnToDraftSource={onReturnToDraftSource}
             onHandoffFilesToImporter={onHandoffFilesToImporter}
+            canManageScripts={effectiveAccessLoaded ? Boolean(canManageScripts) : true}
             recordMethod={recordMethod}
             onRecordMethodChange={onRecordMethodChange}
             recordSession={recordSession}

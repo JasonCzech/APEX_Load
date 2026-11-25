@@ -1,0 +1,55 @@
+.concurrency-status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.concurrency-status-strip-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.concurrency-status-phase {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--bg-tertiary, var(--bg-primary));
+  border: 1px solid var(--border);
+}
+
+.concurrency-status-phase.phase-stopping,
+.concurrency-status-phase.phase-failed {
+  border-color: var(--danger-text, var(--danger, #a8002a));
+  color: var(--danger-text, #a8002a);
+}
+
+.concurrency-status-metrics {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.concurrency-status-rate {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.concurrency-status-strip-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
