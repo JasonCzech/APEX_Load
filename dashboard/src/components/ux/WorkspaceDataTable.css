@@ -157,7 +157,7 @@
 
 .workspace-data-table thead th:has(.ux-info-popover-panel:not([hidden])),
 .workspace-data-table td.workspace-col-actions:has(.ux-row-actions[data-open]) {
-  z-index: 31;
+  z-index: 4;
 }
 
 .workspace-data-table tbody tr:not(.no-hover):hover td.workspace-col-actions {

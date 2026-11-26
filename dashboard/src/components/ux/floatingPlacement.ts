@@ -6,7 +6,8 @@ const MARGIN = 8
 /** The dashboard's zoom (App.css zooms .app-layout); a panel on document.body applies it itself. */
 export function dashboardZoom(): number {
   if (typeof document === 'undefined') return 1
-  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dashboard-zoom')) || 1
+  const parsed = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dashboard-zoom'))
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1
 }
 
 /**

@@ -649,9 +649,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
 
   return (
     <DialogLayer><div className="editor-dialog-backdrop" {...(onClose ? dialogBackdropProps(onClose) : {})}>
-      <div>
-        {dialog}
-      </div>
+      {dialog}
     </div></DialogLayer>
   )
 }

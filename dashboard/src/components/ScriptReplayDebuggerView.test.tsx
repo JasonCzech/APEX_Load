@@ -1061,6 +1061,65 @@ describe('ScriptReplayDebuggerView', () => {
     expect(readinessPopover.style.right).toBe('auto')
   })
 
+  it('compensates popover anchor position and maxHeight for --dashboard-zoom and updates when zoom changes', async () => {
+    const originalInnerHeight = window.innerHeight
+    try {
+      document.documentElement.style.setProperty('--dashboard-zoom', '1.5')
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
+
+      await act(async () => {
+        root.render(<Harness detailHost={portalHost} report={null} session={null} />)
+      })
+      const shell = host.querySelector<HTMLDivElement>('.script-ide-debugger')!
+      const bar = host.querySelector<HTMLDivElement>('.debug-session-bar')!
+      const optionsBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.startsWith('Debug options'))!
+
+      Object.defineProperty(shell, 'clientWidth', { configurable: true, value: 720 })
+      Object.defineProperty(shell, 'clientHeight', { configurable: true, value: 500 })
+      vi.spyOn(shell, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 60, top: 60, left: 0, right: 1080, bottom: 810, width: 1080, height: 750, toJSON: () => ({}) })
+      vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 60, top: 60, left: 0, right: 1080, bottom: 225, width: 1080, height: 165, toJSON: () => ({}) })
+      vi.spyOn(optionsBtn, 'getBoundingClientRect').mockReturnValue({ x: 420, y: 120, top: 120, left: 420, right: 615, bottom: 168, width: 195, height: 48, toJSON: () => ({}) })
+
+      await act(async () => {
+        await import('./DebugSessionOverridesPanel')
+        optionsBtn.click()
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      const popover = host.querySelector<HTMLDivElement>('#debug-session-options')!
+      Object.defineProperty(popover, 'offsetWidth', { configurable: true, value: 400 })
+      await act(async () => {
+        window.dispatchEvent(new Event('resize'))
+        await Promise.resolve()
+      })
+
+      // In local CSS px under zoom=1.5: left=(420-0)/1.5=280 (280+400+12=692 <= 720, not right-pinned),
+      // top=(225-60)/1.5+6=116, maxHeight=min(500-116-12=372, (900-60)/1.5-116-12=432, floor(600*0.76)=456)=372.
+      expect(popover.style.left).toBe('280px')
+      expect(popover.style.right).toBe('auto')
+      expect(popover.style.top).toBe('116px')
+      expect(popover.style.maxHeight).toBe('372px')
+
+      // Changing --dashboard-zoom on document.documentElement triggers MutationObserver re-anchoring.
+      await act(async () => {
+        document.documentElement.style.setProperty('--dashboard-zoom', '2')
+        await Promise.resolve()
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      // At zoom=2 with the same mocked visual rects: top=(225-60)/2+6=89, left=210,
+      // availableInViewport=(900-60)/2-89-12=319 (< floor(450*0.76)=342 and < shell 399).
+      expect(popover.style.left).toBe('210px')
+      expect(popover.style.right).toBe('auto')
+      expect(popover.style.top).toBe('89px')
+      expect(popover.style.maxHeight).toBe('319px')
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      document.documentElement.style.removeProperty('--dashboard-zoom')
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight })
+    }
+  })
+
   it('jumps from a concurrency log entry to its retained event by event_index and inspects error group samples', async () => {
     const onOpenRequestResponse = vi.fn()
     const concurrencyReport: BrowserReplayReport = {
@@ -1522,6 +1581,11 @@ describe('ScriptReplayDebuggerView', () => {
     expect(host.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('outline')
     const optionsBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.startsWith('Debug options'))!
     await act(async () => { optionsBtn.click() })
+    const overridesSection = host.querySelector<HTMLDetailsElement>('[data-testid="debug-section-session-overrides"]')!
+    expect(overridesSection).toBeTruthy()
+    if (!overridesSection.open) {
+      await act(async () => { overridesSection.querySelector('summary')!.click() })
+    }
     await vi.waitFor(() => expect(host.querySelector('#debug-session-options [data-testid="debug-open-all-session-overrides"]')).toBeTruthy())
     await act(async () => {
       host.querySelector<HTMLButtonElement>('#debug-session-options [data-testid="debug-open-all-session-overrides"]')!.click()

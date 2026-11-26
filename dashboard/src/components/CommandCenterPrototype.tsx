@@ -7,6 +7,7 @@ import CommandCenterLiveTables from './CommandCenterLiveTables'
 import LiveObservationNotice from './LiveObservationNotice'
 import ResourceSnapshotList from './ResourceSnapshotList'
 import TabList from './ux/TabList'
+import { dashboardZoom, placeAtPoint } from './ux/floatingPlacement'
 import { handleTabKey } from './tabKeyboard'
 import { createContext, Fragment, lazy, Suspense, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import type { CommandCenterRouteView } from '../appRouting'
@@ -4396,9 +4397,35 @@ function GroupLoadTable({
 }) {
   const basis = useContext(CommandMetricBasisContext)
   const [groupMenu, setGroupMenu] = useState<{ group: string; x: number; y: number } | null>(null)
+  const [groupMenuPos, setGroupMenuPos] = useState<{ left: number; top: number } | null>(null)
   const groupMenuRef = useRef<HTMLDivElement | null>(null)
   const firstMenuItemRef = useRef<HTMLButtonElement | null>(null)
   const groupMenuAnchorRef = useRef<HTMLElement | null>(null)
+
+  useLayoutEffect(() => {
+    if (!groupMenu) {
+      setGroupMenuPos(null)
+      return
+    }
+    const updatePosition = () => {
+      const rect = groupMenuRef.current?.getBoundingClientRect()
+      const placed = placeAtPoint(
+        { x: groupMenu.x, y: groupMenu.y },
+        { width: rect?.width || 0, height: rect?.height || 0 },
+      )
+      const zoom = dashboardZoom()
+      const next = { left: placed.left / zoom, top: placed.top / zoom }
+      setGroupMenuPos(current => (current && current.left === next.left && current.top === next.top ? current : next))
+    }
+    updatePosition()
+    const rootStyleObserver = typeof MutationObserver === 'undefined' || typeof document === 'undefined'
+      ? null
+      : new MutationObserver(updatePosition)
+    if (rootStyleObserver) {
+      rootStyleObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
+    }
+    return () => rootStyleObserver?.disconnect()
+  }, [groupMenu])
 
   useEffect(() => {
     if (!groupMenu) return undefined
@@ -4416,7 +4443,10 @@ function GroupLoadTable({
         if (groupMenuAnchorRef.current?.isConnected) groupMenuAnchorRef.current.focus()
       }
     }
-    const dismissOnViewportChange = () => setGroupMenu(null)
+    const dismissOnViewportChange = (event?: Event) => {
+      if (event?.type === 'scroll' && event.target instanceof Node && groupMenuRef.current?.contains(event.target)) return
+      setGroupMenu(null)
+    }
     window.addEventListener('mousedown', dismissOnOutsidePress)
     window.addEventListener('keydown', dismissOnEscape)
     window.addEventListener('resize', dismissOnViewportChange)
@@ -4434,14 +4464,7 @@ function GroupLoadTable({
   const openGroupMenu = (groupName: string, x: number, y: number, anchor: HTMLElement | null) => {
     if (!onOpenGroupSettings) return
     groupMenuAnchorRef.current = anchor
-    const viewportPadding = 8
-    const maxX = Math.max(viewportPadding, window.innerWidth - 220)
-    const maxY = Math.max(viewportPadding, window.innerHeight - 120)
-    setGroupMenu({
-      group: groupName,
-      x: Math.min(Math.max(viewportPadding, x), maxX),
-      y: Math.min(Math.max(viewportPadding, y), maxY),
-    })
+    setGroupMenu({ group: groupName, x, y })
   }
 
   const selectGroupMenuItem = (kind: GroupSettingsDialogKind) => {
@@ -4654,32 +4677,39 @@ function GroupLoadTable({
           )
         })}
       </div>
-      {groupMenu && onOpenGroupSettings && createPortal(
-        <div
-          ref={groupMenuRef}
-          className="action-parameter-menu command-group-context-menu"
-          role="menu"
-          tabIndex={-1}
-          aria-label={`${groupMenu.group} group actions`}
-          style={{ left: groupMenu.x, top: groupMenu.y }}
-          onKeyDown={handleGroupMenuKeyDown}
-        >
-          <header className="panel-title" aria-hidden="true">{groupMenu.group}</header>
-          <button
-            ref={firstMenuItemRef}
-            type="button"
-            className="btn btn-ghost"
-            role="menuitem"
-            onClick={() => selectGroupMenuItem('runtime-settings')}
+      {groupMenu && onOpenGroupSettings && (() => {
+        const zoom = dashboardZoom()
+        const initialPlaced = groupMenuPos ?? (() => {
+          const placed = placeAtPoint({ x: groupMenu.x, y: groupMenu.y }, { width: 0, height: 0 })
+          return { left: placed.left / zoom, top: placed.top / zoom }
+        })()
+        return createPortal(
+          <div
+            ref={groupMenuRef}
+            className="action-parameter-menu command-group-context-menu"
+            role="menu"
+            tabIndex={-1}
+            aria-label={`${groupMenu.group} group actions`}
+            style={{ left: initialPlaced.left, top: initialPlaced.top }}
+            onKeyDown={handleGroupMenuKeyDown}
           >
-            Runtime settings
-          </button>
-          <button type="button" className="btn btn-ghost" role="menuitem" onClick={() => selectGroupMenuItem('parameters')}>
-            Inputs
-          </button>
-        </div>,
-        document.body,
-      )}
+            <header className="panel-title" aria-hidden="true">{groupMenu.group}</header>
+            <button
+              ref={firstMenuItemRef}
+              type="button"
+              className="btn btn-ghost"
+              role="menuitem"
+              onClick={() => selectGroupMenuItem('runtime-settings')}
+            >
+              Runtime settings
+            </button>
+            <button type="button" className="btn btn-ghost" role="menuitem" onClick={() => selectGroupMenuItem('parameters')}>
+              Inputs
+            </button>
+          </div>,
+          document.body,
+        )
+      })()}
     </section>
   )
 }

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import './ux.css'
 import { useAnchoredPopover } from './useAnchoredPopover'
 
@@ -19,7 +20,7 @@ export default function InfoPopover({ label, title, triggerClassName = '', trigg
   onOpenChange?: (open: boolean) => void
   children: ReactNode
 }) {
-  const { open, position, toggle, containerRef, triggerRef, panelRef } = useAnchoredPopover({ align })
+  const { open, position, toggle, containerRef, triggerRef, panelRef, portalTarget } = useAnchoredPopover({ align, portal: true })
   const panelId = useId()
   const titleId = useId()
   const onOpenChangeRef = useRef(onOpenChange)
@@ -32,7 +33,7 @@ export default function InfoPopover({ label, title, triggerClassName = '', trigg
       prevOpenRef.current = open
       onOpenChangeRef.current?.(open)
     }
-  }, [open, panelRef])
+  }, [open, panelRef, portalTarget])
 
   // The badge and its panel sit inside clickable rows: their clicks must not select or expand the row.
   return <div ref={element => { containerRef.current = element }} className="ux-info-popover" role="presentation" onClick={event => event.stopPropagation()}>
@@ -46,7 +47,7 @@ export default function InfoPopover({ label, title, triggerClassName = '', trigg
       title={label}
       onClick={toggle}
     >{trigger}</button>
-    {open && <div
+    {open && portalTarget && createPortal(<div
       ref={panelRef}
       id={panelId}
       className="ux-info-popover-panel"
@@ -57,6 +58,6 @@ export default function InfoPopover({ label, title, triggerClassName = '', trigg
     >
       <p id={titleId} className="ux-info-popover-title">{title}</p>
       {children}
-    </div>}
+    </div>, portalTarget)}
   </div>
 }
