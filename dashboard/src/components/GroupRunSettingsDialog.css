@@ -1,16 +1,27 @@
 /* Unique sizing/layout layered on the shared editor, table, and menu primitives. */
 .group-run-settings-overlay { z-index: 230; }
-.group-run-settings-dialog {
-  width: min(980px, calc(100vw - 48px));
-  max-height: min(88vh, 900px);
+.editor-dialog.group-run-settings-dialog {
+  width: min(980px, calc((100vw - 48px) * var(--dashboard-zoom-inverse, 1)));
+  max-width: calc((100vw - 48px) * var(--dashboard-zoom-inverse, 1));
+  max-height: min(calc(88dvh * var(--dashboard-zoom-inverse, 1)), calc((100dvh - 48px) * var(--dashboard-zoom-inverse, 1)), 900px);
   background: linear-gradient(var(--bg-card), var(--bg-card)), var(--bg-primary);
 }
 .group-run-settings-messages { padding-bottom: 0; }
-.group-run-settings-messages > * { margin: 0; }
+.group-run-settings-messages > * { margin: 0; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .group-run-settings-error { white-space: pre-wrap; }
 .group-run-settings-body { flex: 1; min-height: 0; }
 .group-run-settings-footer {
   padding: 12px 20px;
   border-top: 1px solid var(--border);
 }
-.command-group-context-menu { z-index: 240; }
+.action-parameter-menu.command-group-context-menu {
+  z-index: var(--z-modal-nested, 240);
+  zoom: var(--dashboard-zoom, 1);
+}
+@media (width <= 900px) {
+  .editor-dialog.group-run-settings-dialog {
+    width: calc((100vw - 24px) * var(--dashboard-zoom-inverse, 1));
+    max-width: calc((100vw - 24px) * var(--dashboard-zoom-inverse, 1));
+    max-height: calc((100dvh - 24px) * var(--dashboard-zoom-inverse, 1));
+  }
+}

@@ -142,7 +142,8 @@ describe('ScriptsLibraryTable federation', () => {
     const status = buttonByLabel(/^Authoring health for Local Checkout: Needs review, score 72/)!
     expect(status.className).toContain('warning')
     await act(async () => status.click())
-    const panel = container.querySelector('[role="dialog"]')!
+    const panel = document.getElementById(status.getAttribute('aria-controls') || '')!
+    expect(panel).not.toBeNull()
     expect(panel.textContent).toContain('Score 72 of 100')
     // Most severe first.
     expect(panel.querySelector('li')?.textContent).toContain('runtime parity · 2 — Runtime parity is partial.')

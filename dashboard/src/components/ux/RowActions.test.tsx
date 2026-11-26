@@ -23,29 +23,45 @@ describe('RowActions', () => {
     onDuplicate.mockReset()
   })
   const toggle = () => container.querySelector<HTMLButtonElement>('.ux-row-actions-toggle')!
-  const menu = () => container.querySelector<HTMLElement>('.ux-row-actions-menu')!
+  const menu = () => document.querySelector<HTMLElement>('.ux-row-actions-menu')!
 
-  it('overlays the row and closes on Escape with focus back on the toggle', async () => {
+  it('overlays the row via a body popover layer and closes on Escape with focus back on the toggle', async () => {
     expect(toggle().getAttribute('aria-label')).toBe('More actions for Checkout')
     expect(menu().hidden).toBe(true)
+    expect(container.contains(menu())).toBe(true)
+    expect(document.querySelector('.ux-popover-layer')).toBeNull()
     await act(async () => toggle().click())
     expect(toggle().getAttribute('aria-expanded')).toBe('true')
     expect(menu().hidden).toBe(false)
+    expect(container.contains(menu())).toBe(false)
+    expect(menu().closest('.ux-popover-layer')).toBe(document.body.querySelector('.ux-popover-layer'))
     expect(menu().style.top || menu().style.bottom).not.toBe('')
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
     expect(menu().hidden).toBe(true)
+    expect(container.contains(menu())).toBe(true)
+    expect(document.querySelector('.ux-popover-layer')).toBeNull()
     expect(document.activeElement).toBe(toggle())
   })
 
-  it('closes on an outside click and after choosing an action', async () => {
+  it('keeps open on an inside pointerdown and closes on an outside click, action click, or unmount', async () => {
     await act(async () => toggle().click())
+    await act(async () => menu().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
+    expect(menu().hidden).toBe(false)
+
     await act(async () => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
     expect(menu().hidden).toBe(true)
+    expect(document.querySelector('.ux-popover-layer')).toBeNull()
 
     await act(async () => toggle().click())
     await act(async () => menu().querySelector('button')!.click())
     expect(onDuplicate).toHaveBeenCalledTimes(1)
     expect(menu().hidden).toBe(true)
+    expect(document.querySelector('.ux-popover-layer')).toBeNull()
     expect(document.activeElement).toBe(toggle())
+
+    await act(async () => toggle().click())
+    expect(document.querySelector('.ux-popover-layer')).not.toBeNull()
+    await act(async () => root.unmount())
+    expect(document.querySelector('.ux-popover-layer')).toBeNull()
   })
 })
