@@ -576,7 +576,7 @@ Commands:
   script    Validate or explain a JSON DSL script
   status    Print a test's current status + SLA verdict (exits 1 on breach/failure)
   wait      Block until a started test finishes, then report SLA verdict
-  archive   Inspect an archive (verify integrity; evidence captures a pinned final result)
+  archive   Export, import, verify, or capture evidence for a run archive
   record    Record a browser script with the embedded recorder (ranked selectors + side-car HAR)
   record-agent  Start the localhost browser recording bridge for a remote dashboard
   github    Inspect and run GitHub Enterprise sync/check workflows

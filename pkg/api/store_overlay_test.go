@@ -4461,6 +4461,15 @@ func (o *sqliteStoreOverlay) GetTestsByIDs(a0 []string) ([]*storage.TestRecord, 
 	return o.base().GetTestsByIDs(a0)
 }
 
+func (o *sqliteStoreOverlay) GetThresholdEvaluation(a0 string) (*storage.ThresholdEvaluationRecord, error) {
+	if fake, ok := o.fake.(interface {
+		GetThresholdEvaluation(string) (*storage.ThresholdEvaluationRecord, error)
+	}); ok {
+		return fake.GetThresholdEvaluation(a0)
+	}
+	return o.base().GetThresholdEvaluation(a0)
+}
+
 func (o *sqliteStoreOverlay) GetThresholdIncident(a0 string) (*storage.ThresholdIncident, error) {
 	if fake, ok := o.fake.(interface {
 		GetThresholdIncident(string) (*storage.ThresholdIncident, error)
@@ -4538,6 +4547,15 @@ func (o *sqliteStoreOverlay) ImportBatchSnapshots(a0 string, a1 []string) (map[s
 		return fake.ImportBatchSnapshots(a0, a1)
 	}
 	return o.base().ImportBatchSnapshots(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) ImportCompletedRCAAnalysis(a0 *storage.RCAAnalysis, a1 []storage.RCACritique) error {
+	if fake, ok := o.fake.(interface {
+		ImportCompletedRCAAnalysis(*storage.RCAAnalysis, []storage.RCACritique) error
+	}); ok {
+		return fake.ImportCompletedRCAAnalysis(a0, a1)
+	}
+	return o.base().ImportCompletedRCAAnalysis(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) InitializeLiveTable(a0 context.Context, a1 storage.LiveTableRecord, a2 []byte, a3 storage.LiveTableExecutionTerm) (*storage.LiveTableRecord, error) {
@@ -6093,6 +6111,15 @@ func (o *sqliteStoreOverlay) ListThresholdIncidents(a0 string, a1 int, a2 int, a
 	return o.base().ListThresholdIncidents(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) ListThresholdIncidentsForTest(a0 string, a1 string) ([]storage.ThresholdIncident, error) {
+	if fake, ok := o.fake.(interface {
+		ListThresholdIncidentsForTest(string, string) ([]storage.ThresholdIncident, error)
+	}); ok {
+		return fake.ListThresholdIncidentsForTest(a0, a1)
+	}
+	return o.base().ListThresholdIncidentsForTest(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) ListUsageAccountingSnapshots(a0 string, a1 int, a2 int) ([]*storage.UsageAccountingSnapshot, error) {
 	if fake, ok := o.fake.(interface {
 		ListUsageAccountingSnapshots(string, int, int) ([]*storage.UsageAccountingSnapshot, error)
@@ -7108,6 +7135,24 @@ func (o *sqliteStoreOverlay) RestoreAuthoringMutationReceiptTombstones(a0 string
 	return o.base().RestoreAuthoringMutationReceiptTombstones(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) RestoreTelemetryPolicySegments(a0 string, a1 []storage.TelemetryPolicySegment) error {
+	if fake, ok := o.fake.(interface {
+		RestoreTelemetryPolicySegments(string, []storage.TelemetryPolicySegment) error
+	}); ok {
+		return fake.RestoreTelemetryPolicySegments(a0, a1)
+	}
+	return o.base().RestoreTelemetryPolicySegments(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) RestoreThresholdEvaluationAndIncidents(a0 string, a1 string, a2 string, a3 *storage.ThresholdEvaluationRecord, a4 []storage.ThresholdIncident) error {
+	if fake, ok := o.fake.(interface {
+		RestoreThresholdEvaluationAndIncidents(string, string, string, *storage.ThresholdEvaluationRecord, []storage.ThresholdIncident) error
+	}); ok {
+		return fake.RestoreThresholdEvaluationAndIncidents(a0, a1, a2, a3, a4)
+	}
+	return o.base().RestoreThresholdEvaluationAndIncidents(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) RetainElasticInspectionCleanup(a0 string, a1 string, a2 []*analysis.ProviderContinuation, a3 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		RetainElasticInspectionCleanup(string, string, []*analysis.ProviderContinuation, time.Time) (bool, error)
@@ -7861,6 +7906,15 @@ func (o *sqliteStoreOverlay) SaveRunArchiveFailure(a0 *storage.RunArchiveFailure
 		return fake.SaveRunArchiveFailure(a0, a1, a2)
 	}
 	return o.base().SaveRunArchiveFailure(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) SaveRunArchiveWithoutAutoPublish(a0 *storage.RunArchiveRecord) error {
+	if fake, ok := o.fake.(interface {
+		SaveRunArchiveWithoutAutoPublish(*storage.RunArchiveRecord) error
+	}); ok {
+		return fake.SaveRunArchiveWithoutAutoPublish(a0)
+	}
+	return o.base().SaveRunArchiveWithoutAutoPublish(a0)
 }
 
 func (o *sqliteStoreOverlay) SaveRunReportAnnotations(a0 storage.RunReportRecord) error {

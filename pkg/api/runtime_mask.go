@@ -911,6 +911,7 @@ func maskManagedTestWithOptions(test *ManagedTest, opts managedTestMaskOptions) 
 	}
 	masked.RuntimeSettings = maskRuntimeSettings(test.RuntimeSettings)
 	masked.Archive = maskRunArchiveRecord(test.Archive)
+	masked.ImportedFrom = cloneRunArchiveImportProvenance(test.ImportedFrom)
 	if len(test.Groups) > 0 {
 		groups := make([]TestGroup, len(test.Groups))
 		copy(groups, test.Groups)
@@ -962,6 +963,7 @@ func maskRunArchiveProvenance(provenance RunArchiveProvenance) RunArchiveProvena
 	provenance.DynatraceCapture = cloneDynatraceCaptureConfig(provenance.DynatraceCapture)
 	provenance.Groups = maskTestGroupsRuntimeSettings(provenance.Groups)
 	provenance.Inputs = maskRunInputsSnapshot(provenance.Inputs)
+	provenance.ImportedFrom = cloneRunArchiveImportProvenance(provenance.ImportedFrom)
 	return provenance
 }
 

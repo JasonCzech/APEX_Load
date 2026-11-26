@@ -175,6 +175,23 @@ export default function RunExecutionDetails({ test, report, history = [], histor
         <strong>{event.label}</strong><span>{executionDate(event.created_at)}{event.status ? ` · ${event.status}` : ''}</span>
       </li>)}</ol> : !manifestLoading && !manifestError && manifest && <EmptyState compact title="No lifecycle event history was retained." hint="Missing events do not establish that an action never occurred." />}
     </section>
+    {test.imported_from && (
+      <section className="run-report-panel" aria-label="Import provenance">
+        <h2>Import provenance</h2>
+        <dl className="run-execution-facts">
+          {test.imported_from.source_domain_name && <div><dt>Source domain</dt><dd>{test.imported_from.source_domain_name}</dd></div>}
+          {test.imported_from.source_project_name && <div><dt>Source project</dt><dd>{test.imported_from.source_project_name}</dd></div>}
+          {test.imported_from.source_application_name && <div><dt>Source application</dt><dd>{test.imported_from.source_application_name}</dd></div>}
+          {test.imported_from.source_release_name && <div><dt>Source release</dt><dd>{test.imported_from.source_release_name}</dd></div>}
+          {(test.imported_from.source_ref_key || test.imported_from.source_test_id) && <div><dt>Source run</dt><dd>{test.imported_from.source_ref_key || test.imported_from.source_test_id}</dd></div>}
+          {test.imported_from.source_instance_version && <div><dt>Source version</dt><dd>{test.imported_from.source_instance_version}</dd></div>}
+          {test.imported_from.exported_at && <div><dt>Exported at</dt><dd>{executionDate(test.imported_from.exported_at)}</dd></div>}
+          {test.imported_from.imported_by && <div><dt>Imported by</dt><dd>{test.imported_from.imported_by}</dd></div>}
+          <div><dt>Imported at</dt><dd>{executionDate(test.imported_from.imported_at)}</dd></div>
+          {test.imported_from.format && <div><dt>Dataset format</dt><dd>{test.imported_from.format}</dd></div>}
+        </dl>
+      </section>
+    )}
     {/* On the evidence tabs the telemetry budget receipt is shown; on Execution it
         is evidence about the run, not its story, so it waits with the manifest. */}
     {manifest && evidenceOnly && <TelemetryPolicy evidence={manifest.telemetry_policy} />}

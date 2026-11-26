@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -991,4 +994,273 @@ func (c *ApiClient) GetSLAStatusContext(ctx context.Context, testID string) (*ru
 		return nil, err
 	}
 	return &report, nil
+}
+
+// RunDatasetImportProvenance describes the origin recorded when importing a
+// portable run dataset archive.
+type RunDatasetImportProvenance struct {
+	ImportedAt            time.Time  `json:"imported_at"`
+	ImportedBy            string     `json:"imported_by,omitempty"`
+	SourceTestID          string     `json:"source_test_id,omitempty"`
+	SourceRefKey          string     `json:"source_ref_key,omitempty"`
+	SourceProjectID       string     `json:"source_project_id,omitempty"`
+	SourceProjectName     string     `json:"source_project_name,omitempty"`
+	SourceDomainID        string     `json:"source_domain_id,omitempty"`
+	SourceDomainName      string     `json:"source_domain_name,omitempty"`
+	SourceApplicationName string     `json:"source_application_name,omitempty"`
+	SourceReleaseName     string     `json:"source_release_name,omitempty"`
+	SourceInstanceVersion string     `json:"source_instance_version,omitempty"`
+	ExportedAt            *time.Time `json:"exported_at,omitempty"`
+	Format                string     `json:"format,omitempty"`
+}
+
+// RunDatasetImportTest holds the summary of a test materialized from an
+// imported run dataset archive.
+type RunDatasetImportTest struct {
+	ID           string                      `json:"id"`
+	RefKey       string                      `json:"ref_key,omitempty"`
+	Name         string                      `json:"name"`
+	Status       string                      `json:"status"`
+	ProjectID    string                      `json:"project_id,omitempty"`
+	ImportedFrom *RunDatasetImportProvenance `json:"imported_from,omitempty"`
+}
+
+// RunDatasetImportResult is returned by ImportArchiveDataset.
+type RunDatasetImportResult struct {
+	Test         *RunDatasetImportTest       `json:"test"`
+	ImportedFrom *RunDatasetImportProvenance `json:"imported_from,omitempty"`
+	Warnings     []string                    `json:"warnings,omitempty"`
+}
+
+func (c *ApiClient) doStreamContext(ctx context.Context, method, path string, body io.Reader, contentType string) (*http.Response, error) {
+	req, err := c.newRequest(method, path, body, contentType)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	client := c.Client
+	if client == nil {
+		client = &http.Client{}
+	}
+	clientCopy := *client
+	// Large archive transfers rely on ctx deadlines rather than the 30s control-plane HTTP timeout.
+	clientCopy.Timeout = 0
+	baseRedirectPolicy := client.CheckRedirect
+	clientCopy.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if len(via) >= 10 && baseRedirectPolicy == nil {
+			return fmt.Errorf("stopped after 10 redirects")
+		}
+		if len(via) > 0 {
+			origin := via[0].URL
+			if strings.EqualFold(origin.Scheme, "https") && strings.EqualFold(next.URL.Scheme, "http") {
+				return fmt.Errorf("refusing HTTPS-to-HTTP redirect to %s", next.URL.Redacted())
+			}
+			if !sameHTTPOrigin(origin, next.URL) {
+				return fmt.Errorf("refusing cross-origin redirect from %s to %s", origin.Redacted(), next.URL.Redacted())
+			}
+		}
+		if baseRedirectPolicy != nil {
+			return baseRedirectPolicy(next, via)
+		}
+		return nil
+	}
+	return clientCopy.Do(req)
+}
+
+// ExportArchiveDataset downloads a portable run dataset ZIP from
+// GET /api/v1/tests/{id}/dataset and writes it atomically to outputPath (or to
+// the server-supplied filename in the working directory when outputPath is empty).
+func (c *ApiClient) ExportArchiveDataset(ctx context.Context, testID, outputPath string, includeHAR bool) (string, int64, error) {
+	testID = strings.TrimSpace(testID)
+	if testID == "" {
+		return "", 0, fmt.Errorf("test id is required")
+	}
+	reqPath := "/api/v1/tests/" + url.PathEscape(testID) + "/dataset"
+	if includeHAR {
+		reqPath += "?include=har"
+	}
+	resp, err := c.doStreamContext(ctx, http.MethodGet, reqPath, nil, "")
+	if err != nil {
+		return "", 0, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return "", 0, &controllerHTTPStatusError{
+			operation:  "export run dataset",
+			status:     resp.Status,
+			statusCode: resp.StatusCode,
+			detail:     string(detail),
+		}
+	}
+
+	destPath := strings.TrimSpace(outputPath)
+	if destPath == "" {
+		destPath = parseAttachmentFilename(resp.Header.Get("Content-Disposition"))
+		if destPath == "" {
+			destPath = fmt.Sprintf("apexload-dataset-%s.zip", sanitizeDatasetCLIFileSegment(testID))
+		}
+	}
+	dir := filepath.Dir(destPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", 0, fmt.Errorf("create output directory: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, ".apexload-dataset-*.zip.tmp")
+	if err != nil {
+		return "", 0, fmt.Errorf("create staging output file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	written, copyErr := io.Copy(tmp, resp.Body)
+	closeErr := tmp.Close()
+	if copyErr != nil {
+		return "", 0, fmt.Errorf("download dataset archive: %w", copyErr)
+	}
+	if closeErr != nil {
+		return "", 0, fmt.Errorf("close dataset archive: %w", closeErr)
+	}
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		return "", 0, fmt.Errorf("finalize dataset archive %q: %w", destPath, err)
+	}
+	cleanupTmp = false
+	return destPath, written, nil
+}
+
+// ImportArchiveDataset uploads a portable run dataset (or legacy run archive)
+// ZIP via POST /api/v1/tests/import and returns the newly materialized test.
+func (c *ApiClient) ImportArchiveDataset(ctx context.Context, zipPath, projectID, applicationID, releaseID, name string) (*RunDatasetImportResult, error) {
+	zipPath = strings.TrimSpace(zipPath)
+	if zipPath == "" {
+		return nil, fmt.Errorf("dataset archive path is required")
+	}
+	file, err := os.Open(zipPath)
+	if err != nil {
+		return nil, fmt.Errorf("open dataset archive: %w", err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("stat dataset archive: %w", err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("%q is a directory; expected a .zip archive file", zipPath)
+	}
+
+	reader, writer := io.Pipe()
+	mw := multipart.NewWriter(writer)
+	writeErr := make(chan error, 1)
+	go func() {
+		var wErr error
+		writeField := func(k, v string) {
+			if wErr == nil && strings.TrimSpace(v) != "" {
+				wErr = mw.WriteField(k, strings.TrimSpace(v))
+			}
+		}
+		writeField("application_id", applicationID)
+		writeField("release_id", releaseID)
+		writeField("name", name)
+		if wErr == nil {
+			var part io.Writer
+			part, wErr = mw.CreateFormFile("file", filepath.Base(zipPath))
+			if wErr == nil {
+				_, wErr = io.Copy(part, file)
+			}
+		}
+		if closeErr := mw.Close(); wErr == nil {
+			wErr = closeErr
+		}
+		if wErr != nil {
+			_ = writer.CloseWithError(wErr)
+		} else {
+			_ = writer.Close()
+		}
+		writeErr <- wErr
+		close(writeErr)
+	}()
+
+	reqPath := "/api/v1/tests/import"
+	if pid := strings.TrimSpace(projectID); pid != "" {
+		q := url.Values{}
+		q.Set("project_id", pid)
+		reqPath += "?" + q.Encode()
+	}
+
+	resp, err := c.doStreamContext(ctx, http.MethodPost, reqPath, reader, mw.FormDataContentType())
+	if err != nil {
+		_ = reader.CloseWithError(err)
+		<-writeErr
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	// Check the HTTP status before closing the upload pipe: an early 4xx/5xx
+	// response leaves the streaming writer goroutine blocked in io.Copy, and
+	// closing the pipe first would turn writeErr into io.ErrClosedPipe and mask
+	// the controller's error payload.
+	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		_ = reader.CloseWithError(errors.New("controller rejected upload"))
+		<-writeErr
+		return nil, &controllerHTTPStatusError{
+			operation:  "import run dataset",
+			status:     resp.Status,
+			statusCode: resp.StatusCode,
+			detail:     string(detail),
+		}
+	}
+
+	_ = reader.Close()
+	if wErr := <-writeErr; wErr != nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("stream dataset upload: %w", wErr)
+	}
+
+	var result RunDatasetImportResult
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, fmt.Errorf("decode import response: %w", err)
+	}
+	return &result, nil
+}
+
+func parseAttachmentFilename(headerValue string) string {
+	if strings.TrimSpace(headerValue) == "" {
+		return ""
+	}
+	_, params, err := mime.ParseMediaType(headerValue)
+	if err != nil {
+		return ""
+	}
+	name := strings.TrimSpace(params["filename"])
+	if name == "" {
+		return ""
+	}
+	base := filepath.Base(strings.ReplaceAll(name, "\\", "/"))
+	if base == "" || base == "." || base == ".." {
+		return ""
+	}
+	return base
+}
+
+func sanitizeDatasetCLIFileSegment(raw string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(raw) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if out == "" {
+		return "run"
+	}
+	return out
 }

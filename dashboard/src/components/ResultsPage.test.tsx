@@ -33,12 +33,21 @@ const libraryApiMock = {
   compareItems: vi.fn(),
 }
 
+const datasetApiMock = {
+  downloadTestDataset: vi.fn(),
+  importTestDataset: vi.fn(),
+}
+
 vi.mock('../hooks/useApi', () => ({
   useApi: () => apiMock,
 }))
 
 vi.mock('../hooks/api/useLibraryApi', () => ({
   useLibraryApi: () => libraryApiMock,
+}))
+
+vi.mock('../hooks/api/useDatasetApi', () => ({
+  useDatasetApi: () => datasetApiMock,
 }))
 
 vi.mock('../utils/fileUtils', () => ({
@@ -255,6 +264,19 @@ describe('ResultsPage', () => {
     apiMock.getTestArchiveSummaries.mockResolvedValue({ summaries: [] })
     apiMock.deleteTest.mockResolvedValue(undefined)
     apiMock.downloadTestArchive.mockResolvedValue(new Blob())
+    datasetApiMock.downloadTestDataset.mockResolvedValue(new Blob(['PK'], { type: 'application/zip' }))
+    datasetApiMock.importTestDataset.mockResolvedValue({
+      test: {
+        id: 'imported-1',
+        name: 'Imported Run',
+        status: 'COMPLETE',
+        groups: [],
+        total_vusers: 10,
+        duration: '1m',
+        created_at: '2026-05-14T10:00:00Z',
+        project_id: 'project-1',
+      },
+    })
     apiMock.downloadTestArchiveComparison.mockResolvedValue(new Blob(['backend comparison csv'], { type: 'text/csv' }))
     apiMock.downloadTestArchiveMultiComparison.mockResolvedValue(new Blob(['backend multi comparison csv'], { type: 'text/csv' }))
     libraryApiMock.listRemotes.mockResolvedValue({
@@ -2410,6 +2432,87 @@ describe('ResultsPage', () => {
     expect(container.textContent).toContain('Alice (user:alice)')
     expect(container.textContent).toContain('Last edited by')
     expect(container.textContent).toContain('Bob (user:bob)')
+  })
+
+  it('shows Import results only for editors, exposes Export dataset to viewers, and renders Imported provenance', async () => {
+    apiMock.listTests.mockResolvedValue({
+      tests: [
+        {
+          id: 'run-imported',
+          name: 'Cross Domain Peak',
+          ref_key: 'LOC-RUN-20260514-009',
+          status: 'COMPLETE',
+          groups: [],
+          total_vusers: 25,
+          duration: '5m',
+          created_at: '2026-05-14T10:00:00Z',
+          start_time: '2026-05-14T10:00:00Z',
+          application_id: 'app-1',
+          release_id: 'rel-1',
+          project_id: 'project-1',
+          archive: {
+            test_id: 'run-imported',
+            schema_version: 2,
+            archive_path: '/tmp/run-imported',
+            manifest_path: '/tmp/run-imported/manifest.json',
+            created_at: '2026-05-14T10:00:00Z',
+            completed_at: '2026-05-14T10:05:00Z',
+            transaction_count: 100,
+          },
+          imported_from: {
+            imported_at: '2026-05-14T12:00:00Z',
+            imported_by: 'alice@beta.test',
+            source_domain_name: 'Alpha Domain',
+            source_project_name: 'Checkout',
+            source_ref_key: 'ALPHA-RUN-9',
+          },
+        },
+      ],
+      total: 1,
+    })
+    const viewerProps = {
+      testStatuses: {},
+      onSelectTest: vi.fn(),
+      activeApplication: { id: 'app-1', name: 'Orders', project_id: 'project-1', created_at: '2026-05-01T00:00:00Z', updated_at: '2026-05-01T00:00:00Z' },
+      activeRelease: { id: 'rel-1', name: 'Release 1', application_id: 'app-1', project_id: 'project-1', created_at: '2026-05-01T00:00:00Z', updated_at: '2026-05-01T00:00:00Z' },
+      activeProjectName: 'Orders Project',
+      canManageTests: false,
+    }
+
+    await act(async () => {
+      root.render(<ResultsPage {...viewerProps} />)
+    })
+    await flushPromises()
+
+    expect(buttonByText(container, 'Import results')).toBeUndefined()
+    const row = sourceRowNamed(container, 'Cross Domain Peak')
+    expect(row.textContent).toContain('Imported')
+
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+
+    const rail = container.querySelector('[data-testid="results-right-rail"]') as HTMLElement
+    expect(rail.textContent).toContain('Import provenance')
+    expect(rail.textContent).toContain('Imported from Alpha Domain / Checkout · run ALPHA-RUN-9')
+    expect(rail.textContent).toContain('alice@beta.test')
+
+    const exportBtn = buttonByText(rail, 'Export dataset')!
+    expect(exportBtn).toBeDefined()
+    await act(async () => exportBtn.click())
+    await flushPromises()
+    expect(datasetApiMock.downloadTestDataset).toHaveBeenCalledWith('run-imported', { includeHar: false })
+    expect(downloadBlob).toHaveBeenCalled()
+
+    await act(async () => {
+      root.render(<ResultsPage {...viewerProps} canManageTests />)
+    })
+    await flushPromises()
+    const importBtn = buttonByText(container, 'Import results')
+    expect(importBtn).toBeDefined()
+    await act(async () => importBtn!.click())
+    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('Import results dataset')
   })
 })
 

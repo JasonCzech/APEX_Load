@@ -17,6 +17,7 @@ import ObjectHistory from './ObjectHistory'
 import ReferenceKeyBadge from './ReferenceKeyBadge'
 import ResultHeadline from './ResultHeadline'
 import { formatBaselinePin, type ResultSourceRow, resultSourceStatusTone } from './resultsModels'
+import { formatImportProvenanceSummary } from '../utils/importProvenance'
 import StatusBadge from './StatusBadge'
 
 interface Props {
@@ -27,6 +28,7 @@ interface Props {
   isSelectedForCompare: boolean
   canSelectForCompare: boolean
   deleting: boolean
+  exportingDataset?: boolean
   canManageTests: boolean
   hostItem?: LibraryCatalogItem
   pushItem?: LibraryCatalogItem
@@ -35,6 +37,7 @@ interface Props {
   federationActionBlockedReason?: string
   pullDestination: { applicationId?: string; releaseId?: string }
   onOpenReport?: (id: string) => void
+  onExportDataset?: (test: TestSummary) => void
   onOpenCommandCenter?: (id: string) => void
   onToggleCompare?: (id: string) => void
   onToggleBaselinePin?: (test: TestSummary) => void
@@ -52,6 +55,7 @@ export default function ResultsDetailsPanel({
   isSelectedForCompare,
   canSelectForCompare,
   deleting,
+  exportingDataset = false,
   canManageTests,
   hostItem,
   pushItem,
@@ -60,6 +64,7 @@ export default function ResultsDetailsPanel({
   federationActionBlockedReason,
   pullDestination,
   onOpenReport,
+  onExportDataset,
   onOpenCommandCenter,
   onToggleCompare,
   onToggleBaselinePin,
@@ -270,6 +275,11 @@ export default function ResultsDetailsPanel({
           </div>
           <div className="settings-companion-badges">
             <StatusBadge status={displayStatus} stoppedByOperator={Boolean(test.stopped_by_subject)} />
+            {test.imported_from && (
+              <span className="script-health-token" title={formatImportProvenanceSummary(test.imported_from)}>
+                Imported
+              </span>
+            )}
             {test.baseline_pinned && <span className="script-health-token healthy">Baseline</span>}
             {test.script_shakeout && <span className="script-health-token">Shakeout</span>}
           </div>
@@ -285,6 +295,16 @@ export default function ResultsDetailsPanel({
           {onOpenReport && (
             <button type="button" className="btn btn-sm btn-primary" onClick={() => onOpenReport(test.id)}>
               View results
+            </button>
+          )}
+          {test.archive && onExportDataset && (
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary"
+              disabled={exportingDataset}
+              onClick={() => onExportDataset(test)}
+            >
+              {exportingDataset ? 'Exporting dataset…' : 'Export dataset'}
             </button>
           )}
           {onOpenCommandCenter && (
@@ -359,6 +379,20 @@ export default function ResultsDetailsPanel({
             </dd>
           </div>
           <div><dt>Sync status</dt><dd>{row.syncStatus}</dd></div>
+          {test.imported_from && (
+            <>
+              <div>
+                <dt>Import provenance</dt>
+                <dd>{formatImportProvenanceSummary(test.imported_from)}</dd>
+              </div>
+              {test.imported_from.imported_by && (
+                <div>
+                  <dt>Imported by</dt>
+                  <dd>{test.imported_from.imported_by}</dd>
+                </div>
+              )}
+            </>
+          )}
         </dl>
       </div>
 

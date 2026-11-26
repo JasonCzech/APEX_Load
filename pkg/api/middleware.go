@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -1097,6 +1098,17 @@ func extendLargeUploadDeadlines(w http.ResponseWriter, r *http.Request) {
 	_ = controller.SetWriteDeadline(deadline.Add(largeUploadWriteGrace))
 }
 
+func isMultipartFormDataContentType(headerValue string) bool {
+	if strings.TrimSpace(headerValue) == "" {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(headerValue)
+	if err == nil {
+		return strings.EqualFold(mediaType, "multipart/form-data")
+	}
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(headerValue)), "multipart/form-data")
+}
+
 func requestMaxBodyBytes(r *http.Request) int64 {
 	limit := defaultMaxRequestBodyBytes
 	// An explicit per-route MaxBodyBytes is authoritative — it may tighten the
@@ -1105,7 +1117,11 @@ func requestMaxBodyBytes(r *http.Request) int64 {
 	// Per-route limits are code-defined constants, not attacker-controlled.
 	if requirement, ok := accessRequirementForRequest(r); ok && requirement.MaxBodyBytes > 0 {
 		limit = requirement.MaxBodyBytes
-		if requirement.NonMultipartMaxBodyBytes > 0 && !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		multipart := isMultipartFormDataContentType(r.Header.Get("Content-Type"))
+		if r.URL != nil && r.URL.Path == "/api/v1/tests/import" && multipart {
+			limit = runDatasetImportRequestMaxBodyBytes()
+		}
+		if requirement.NonMultipartMaxBodyBytes > 0 && !multipart {
 			limit = requirement.NonMultipartMaxBodyBytes
 		}
 	}

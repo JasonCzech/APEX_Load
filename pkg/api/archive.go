@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -344,6 +345,38 @@ type RunArchiveProvenance struct {
 	// ran the run when this provenance was captured (0 without a durable
 	// execution fence). Orphan recovery matches it to the durable run row.
 	ExecutionGeneration uint64 `json:"execution_generation,omitempty"`
+
+	// ImportedFrom records the origin domain/project/run when this archive was
+	// imported from a portable dataset or run archive ZIP.
+	ImportedFrom *RunArchiveImportProvenance `json:"imported_from,omitempty"`
+}
+
+// RunArchiveImportProvenance describes the source domain, project, and run
+// recorded when a completed run dataset is imported into another controller or
+// project.
+type RunArchiveImportProvenance struct {
+	ImportedAt            time.Time  `json:"imported_at"`
+	ImportedBy            string     `json:"imported_by,omitempty"`
+	SourceTestID          string     `json:"source_test_id,omitempty"`
+	SourceRefKey          string     `json:"source_ref_key,omitempty"`
+	SourceProjectID       string     `json:"source_project_id,omitempty"`
+	SourceProjectName     string     `json:"source_project_name,omitempty"`
+	SourceDomainID        string     `json:"source_domain_id,omitempty"`
+	SourceDomainName      string     `json:"source_domain_name,omitempty"`
+	SourceApplicationName string     `json:"source_application_name,omitempty"`
+	SourceReleaseName     string     `json:"source_release_name,omitempty"`
+	SourceInstanceVersion string     `json:"source_instance_version,omitempty"`
+	ExportedAt            *time.Time `json:"exported_at,omitempty"`
+	Format                string     `json:"format,omitempty"`
+}
+
+func cloneRunArchiveImportProvenance(src *RunArchiveImportProvenance) *RunArchiveImportProvenance {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	cp.ExportedAt = cloneTimePtr(src.ExportedAt)
+	return &cp
 }
 
 type RunArchiveGovernanceSnapshot struct {
@@ -1444,16 +1477,59 @@ func zipDirectoryContextWithReplacements(ctx context.Context, sourceDir string, 
 }
 
 func zipDirectoryContextWithSanitizers(ctx context.Context, sourceDir string, dst io.Writer, replacements map[string][]byte, streamReplacements map[string]func(io.Writer) error, omit map[string]struct{}) error {
+	return zipDirectoryContextWithSanitizersAndExtras(ctx, sourceDir, dst, replacements, streamReplacements, omit, nil)
+}
+
+func zipDirectoryContextWithSanitizersAndExtras(ctx context.Context, sourceDir string, dst io.Writer, replacements map[string][]byte, streamReplacements map[string]func(io.Writer) error, omit map[string]struct{}, extraFiles map[string][]byte) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	normalizedExtras := make(map[string][]byte, len(extraFiles))
+	extraNames := make([]string, 0, len(extraFiles))
+	for rawName, payload := range extraFiles {
+		trimmed := strings.TrimSpace(rawName)
+		if trimmed == "" || strings.Contains(trimmed, "\\") || strings.Contains(trimmed, "\x00") || strings.HasPrefix(trimmed, "/") || strings.HasSuffix(trimmed, "/") {
+			return fmt.Errorf("unsafe extra archive entry %q", rawName)
+		}
+		clean := path.Clean(trimmed)
+		if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || clean == archiveMaterializationCacheMarkerSuffix {
+			return fmt.Errorf("unsafe extra archive entry %q", rawName)
+		}
+		if _, dup := normalizedExtras[clean]; dup {
+			return fmt.Errorf("duplicate extra archive entry %q", clean)
+		}
+		normalizedExtras[clean] = payload
+		extraNames = append(extraNames, clean)
+	}
+	sort.Strings(extraNames)
+
 	zipWriter := zip.NewWriter(dst)
 	root, err := openArchiveDirectoryNoSymlink(sourceDir)
 	if err != nil {
 		_ = zipWriter.Close()
 		return err
 	}
-	err = zipArchiveDirectoryRoot(ctx, root, "", zipWriter, replacements, streamReplacements, omit)
+	seenPaths := make(map[string]struct{})
+	err = zipArchiveDirectoryRoot(ctx, root, "", zipWriter, replacements, streamReplacements, omit, seenPaths)
+	if err == nil {
+		for _, extraName := range extraNames {
+			if err = ctx.Err(); err != nil {
+				break
+			}
+			if _, exists := seenPaths[extraName]; exists {
+				err = fmt.Errorf("extra archive entry %q collides with existing archive file", extraName)
+				break
+			}
+			var fileWriter io.Writer
+			fileWriter, err = zipWriter.Create(extraName)
+			if err != nil {
+				break
+			}
+			if _, err = fileWriter.Write(normalizedExtras[extraName]); err != nil {
+				break
+			}
+		}
+	}
 	rootCloseErr := root.Close()
 	zipCloseErr := zipWriter.Close()
 	if err != nil {
@@ -1465,7 +1541,7 @@ func zipDirectoryContextWithSanitizers(ctx context.Context, sourceDir string, ds
 	return zipCloseErr
 }
 
-func zipArchiveDirectoryRoot(ctx context.Context, root *os.Root, prefix string, zipWriter *zip.Writer, replacements map[string][]byte, streamReplacements map[string]func(io.Writer) error, omit map[string]struct{}) error {
+func zipArchiveDirectoryRoot(ctx context.Context, root *os.Root, prefix string, zipWriter *zip.Writer, replacements map[string][]byte, streamReplacements map[string]func(io.Writer) error, omit map[string]struct{}, seen map[string]struct{}) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -1498,6 +1574,9 @@ func zipArchiveDirectoryRoot(ctx context.Context, root *os.Root, prefix string, 
 			return fmt.Errorf("archive contains symbolic link %s", filepath.Join(prefix, name))
 		}
 		archiveName := filepath.ToSlash(filepath.Join(prefix, name))
+		if seen != nil {
+			seen[archiveName] = struct{}{}
+		}
 		if _, omitted := omit[archiveName]; omitted {
 			continue
 		}
@@ -1506,7 +1585,7 @@ func zipArchiveDirectoryRoot(ctx context.Context, root *os.Root, prefix string, 
 			if err != nil {
 				return err
 			}
-			err = zipArchiveDirectoryRoot(ctx, child, archiveName, zipWriter, replacements, streamReplacements, omit)
+			err = zipArchiveDirectoryRoot(ctx, child, archiveName, zipWriter, replacements, streamReplacements, omit, seen)
 			closeErr := child.Close()
 			if err != nil {
 				return err

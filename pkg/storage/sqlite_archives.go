@@ -17,6 +17,18 @@ import (
 var ErrArchiveCleanupPending = errors.New("archive cleanup is pending")
 
 func (s *SQLiteStore) SaveRunArchive(record *RunArchiveRecord) error {
+	return s.saveRunArchive(record, true)
+}
+
+// SaveRunArchiveWithoutAutoPublish persists the run archive catalog record
+// without enqueueing automatic Confluence publications. Imported historical
+// runs use this so bringing an archive into another domain never triggers
+// outbound publish side effects.
+func (s *SQLiteStore) SaveRunArchiveWithoutAutoPublish(record *RunArchiveRecord) error {
+	return s.saveRunArchive(record, false)
+}
+
+func (s *SQLiteStore) saveRunArchive(record *RunArchiveRecord, autoPublish bool) error {
 	if record == nil {
 		return errors.New("run archive record is nil")
 	}
@@ -93,12 +105,14 @@ func (s *SQLiteStore) SaveRunArchive(record *RunArchiveRecord) error {
 	if _, err := tx.Exec(`DELETE FROM run_archive_failures WHERE test_id = ?`, record.TestID); err != nil {
 		return err
 	}
-	var projectID string
-	if err := tx.QueryRow(`SELECT project_id FROM tests WHERE id=?`, record.TestID).Scan(&projectID); err != nil {
-		return err
-	}
-	if err := enqueueConfluencePublicationTx(tx, record.TestID, projectID); err != nil {
-		return err
+	if autoPublish {
+		var projectID string
+		if err := tx.QueryRow(`SELECT project_id FROM tests WHERE id=?`, record.TestID).Scan(&projectID); err != nil {
+			return err
+		}
+		if err := enqueueConfluencePublicationTx(tx, record.TestID, projectID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

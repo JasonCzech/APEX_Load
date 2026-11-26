@@ -23,6 +23,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { isReportLens, type ReportLens } from '../appRouting'
 import { useApi } from '../hooks/useApi'
+import { useDatasetApi } from '../hooks/api/useDatasetApi'
 import type { ReportAnnotations, RunArchiveErrorPattern, RunArchiveReport, TestSummary } from '../types'
 import type { IterationReplayTarget } from '../types/iterationReplay'
 import { getErrorMessage } from '../utils/errorUtils'
@@ -71,6 +72,7 @@ import {
   mergeTimelineHistory,
   slaRowsForReport,
 } from './runReport/runReportModel'
+import { formatImportProvenanceSummary } from '../utils/importProvenance'
 import './RunReportPage.css'
 
 type ReportArea = 'Summary' | 'Performance' | 'Load Impact' | 'Comparison' | 'Diagnostics' | 'Browser' | 'Evidence' | 'Execution'
@@ -144,6 +146,7 @@ export default function RunReportPage({
   onNavigateReport,
 }: Props) {
   const api = useApi()
+  const datasetApi = useDatasetApi()
   const { runGuarded } = useNavigationGuardRunner()
   const [activeLens, setActiveLens] = useState<ReportLens>(initialLens || 'executive')
   const [area, setAreaState] = useState<ReportArea>('Summary')
@@ -694,7 +697,7 @@ export default function RunReportPage({
   return (
     <div className="page run-report-page">
       <div className="run-report-toolbar">
-        <div><p className="run-report-kicker">Run results · {test.ref_key || test.id}</p><h2 className="run-report-title">{test.name || test.id}</h2><p><StatusBadge status={resolvedStatus} stoppedByOperator={report?.manifest?.termination_reason === 'operator_stopped'} /> · Configured {recordedNumber(facts.vusers)} VUsers for {facts.duration || 'Not recorded'} · Lifecycle elapsed {facts.lifecycleElapsed}{/* Stated once the archive has loaded; until then it is unknown, not unrecorded. */}{hasArchive && report && <> · Archived evidence elapsed {facts.elapsed}</>}</p></div>
+        <div><p className="run-report-kicker">Run results · {test.ref_key || test.id}</p><h2 className="run-report-title">{test.name || test.id}</h2><p><StatusBadge status={resolvedStatus} stoppedByOperator={report?.manifest?.termination_reason === 'operator_stopped'} />{test.imported_from && <> · <span className="script-health-token" title={formatImportProvenanceSummary(test.imported_from)}>Imported</span></>} · Configured {recordedNumber(facts.vusers)} VUsers for {facts.duration || 'Not recorded'} · Lifecycle elapsed {facts.lifecycleElapsed}{/* Stated once the archive has loaded; until then it is unknown, not unrecorded. */}{hasArchive && report && <> · Archived evidence elapsed {facts.elapsed}</>}</p></div>
         <div className="run-report-toolbar-actions">
           <button className="btn btn-secondary" type="button" disabled={!hasArchive} aria-expanded={area === 'Comparison'} onClick={() => { setShowCompare(false); setArea('Comparison') }}>Compare</button>
           {hasArchive && <RunReportLensSwitcher activeLens={activeLens} onLensChange={setLens} />}
@@ -719,7 +722,15 @@ export default function RunReportPage({
       {showExport && hasArchive && <section className="run-report-panel" aria-label="Report export options">
         <h2>Export report</h2><p>Exports use the {REPORT_LENS_LABELS[activeLens]} report audience and {populationLabels[population]} metric population selected on this page. Outputs cover the whole run. Any release trend in an output uses the prior release run and names that reference.</p>
         <button className="btn btn-secondary" type="button" onClick={() => setShowComposer(true)}>Preview / edit commentary</button>
-        <RunReportExportActions testId={testId} lens={activeLens} testName={test.name} downloadHTML={(id, lens) => api.downloadTestReport(id, lens, { comparisonId: initialComparisonId, population })} downloadFormat={(id, lens, format) => api.downloadTestReportFormat(id, lens, format, { comparisonId: initialComparisonId, population })} />
+        <RunReportExportActions
+          testId={testId}
+          lens={activeLens}
+          testName={test.name}
+          downloadHTML={(id, lens) => api.downloadTestReport(id, lens, { comparisonId: initialComparisonId, population })}
+          downloadFormat={(id, lens, format) => api.downloadTestReportFormat(id, lens, format, { comparisonId: initialComparisonId, population })}
+          downloadDataset={(id, options) => datasetApi.downloadTestDataset(id, options)}
+          canIncludeHar={canManageTests}
+        />
         <details><summary>Publish to Power BI</summary><RunReportPowerBIPublish testId={testId} publish={api.publishTestToPowerBI} getStatus={api.getPowerBIPublishStatus} /></details>
         <details><summary>Publish to Confluence</summary><RunReportConfluencePublish testId={testId} canPublish={canPublishConfluence} /></details>
       </section>}

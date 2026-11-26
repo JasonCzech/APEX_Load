@@ -328,8 +328,8 @@ func isAllowedDesktopBrowserDownloadSegments(segments []string) bool {
 	if len(segments) < 3 || segments[0] != "api" || segments[1] != "v1" {
 		return false
 	}
-	// Run archives, individual archive artifacts, and generated reports.
-	if len(segments) == 5 && segments[2] == "tests" && segments[3] != "" && (segments[4] == "archive" || segments[4] == "report") {
+	// Run archives, portable datasets, individual archive artifacts, and generated reports.
+	if len(segments) == 5 && segments[2] == "tests" && segments[3] != "" && (segments[4] == "archive" || segments[4] == "dataset" || segments[4] == "report") {
 		return true
 	}
 	if len(segments) == 6 && segments[2] == "tests" && segments[3] != "" && segments[4] == "archive" && (segments[5] == "browser-diagnostics" || segments[5] == "report") {

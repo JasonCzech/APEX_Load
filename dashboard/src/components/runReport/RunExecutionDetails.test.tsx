@@ -246,4 +246,32 @@ describe('RunExecutionDetails load timeline', () => {
     await act(async () => toggle.click())
     expect(section.querySelector('[data-runtime-path="http.request_timeout_ms"]')?.textContent).toContain('Not recorded for this run')
   })
+
+  it('renders the Import provenance panel when imported_from metadata is attached', async () => {
+    const importedRun: TestSummary = {
+      ...run,
+      imported_from: {
+        imported_at: '2026-10-12T08:00:00Z',
+        imported_by: 'alice@beta.test',
+        source_domain_name: 'Alpha Domain',
+        source_project_name: 'Checkout',
+        source_application_name: 'Orders API',
+        source_release_name: '2026.10',
+        source_ref_key: 'ALPHA-RUN-42',
+        source_instance_version: '2.5.0',
+        exported_at: '2026-10-12T07:30:00Z',
+        format: 'apexload.run_dataset',
+      },
+    }
+    await act(async () => root.render(<RunExecutionDetails test={importedRun} report={null} history={[]} manifestModel={manifestModel} />))
+    const section = container.querySelector('[aria-label="Import provenance"]')!
+    expect(section).toBeTruthy()
+    expect(section.textContent).toContain('Alpha Domain')
+    expect(section.textContent).toContain('Checkout')
+    expect(section.textContent).toContain('Orders API')
+    expect(section.textContent).toContain('2026.10')
+    expect(section.textContent).toContain('ALPHA-RUN-42')
+    expect(section.textContent).toContain('alice@beta.test')
+    expect(section.textContent).toContain('apexload.run_dataset')
+  })
 })
