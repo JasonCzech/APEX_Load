@@ -7327,6 +7327,16 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/tests/import",
+      "operationId": "handleImportRunDataset",
+      "summary": "Import Run Dataset",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: results:write"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/tests/preflight",
       "operationId": "handlePreflightTest",
       "summary": "Preflight Test",
@@ -7854,6 +7864,16 @@
       "public": false,
       "authenticated": true,
       "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tests/{id}/dataset",
+      "operationId": "handleExportRunDataset",
+      "summary": "Export Run Dataset",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin"
     },
     {
       "method": "GET",

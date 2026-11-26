@@ -1114,6 +1114,10 @@ func cloneManagedTestFieldsLocked(test *ManagedTest) *ManagedTest {
 		initial := maskRunArchiveProvenance(*test.initialArchiveProvenance)
 		cloned.initialArchiveProvenance = &initial
 	}
+	cloned.ImportedFrom = cloneRunArchiveImportProvenance(test.ImportedFrom)
+	if cloned.ImportedFrom == nil && cloned.initialArchiveProvenance != nil && cloned.initialArchiveProvenance.ImportedFrom != nil {
+		cloned.ImportedFrom = cloneRunArchiveImportProvenance(cloned.initialArchiveProvenance.ImportedFrom)
+	}
 	cloned.ciSLADetails = append([]string(nil), test.ciSLADetails...)
 	cloned.thresholdAlertActive = cloneStringBoolMap(test.thresholdAlertActive)
 	cloned.thresholdAlertNotifiedAt = cloneStringTimeMap(test.thresholdAlertNotifiedAt)

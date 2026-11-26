@@ -20,6 +20,12 @@ var runArchiveAPIRouteCatalog = preserveRawAccessRequirementsForMethod(apiRouteC
 		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/tests/{id}/archive", "handleDownloadRunArchive", viewerProjectAccess(resolveTestProjectID), func(s *Server) http.Handler {
 			return http.HandlerFunc(s.handleDownloadRunArchive)
 		}),
+		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/tests/{id}/dataset", "handleExportRunDataset", viewerProjectAccess(resolveTestProjectID), func(s *Server) http.Handler {
+			return http.HandlerFunc(s.handleExportRunDataset)
+		}),
+		newAuthenticatedAPIRoute(http.MethodPost, "/api/v1/tests/import", "handleImportRunDataset", runDatasetImportAccess(), func(s *Server) http.Handler {
+			return http.HandlerFunc(s.handleImportRunDataset)
+		}),
 		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/tests/{id}/archive/manifest", "handleGetRunArchiveManifest", viewerProjectAccess(resolveTestProjectID), func(s *Server) http.Handler {
 			return http.HandlerFunc(s.handleGetRunArchiveManifest)
 		}),

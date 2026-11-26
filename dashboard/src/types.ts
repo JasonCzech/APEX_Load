@@ -804,6 +804,28 @@ export interface RunContinuityStatus {
   failovers?: RunFailover[]
 }
 
+export interface RunArchiveImportProvenance {
+  imported_at: string
+  imported_by?: string
+  source_test_id?: string
+  source_ref_key?: string
+  source_project_id?: string
+  source_project_name?: string
+  source_domain_id?: string
+  source_domain_name?: string
+  source_application_name?: string
+  source_release_name?: string
+  source_instance_version?: string
+  exported_at?: string
+  format?: string
+}
+
+export interface RunDatasetImportResponse {
+  test: TestSummary
+  imported_from?: RunArchiveImportProvenance
+  warnings?: string[]
+}
+
 export interface TestSummary {
   analysis_policy_selections?: import('./types/analysisPolicies').RunAnalysisPolicySelections
   /** Safe configured capture identities; credentials are never part of this projection. */
@@ -884,6 +906,7 @@ export interface TestSummary {
   archive?: RunArchiveRecord
   archive_failure?: RunArchiveFailure
   archive_recovery?: RunArchiveRecovery
+  imported_from?: RunArchiveImportProvenance
   // backwards compat
   script_id?: string
   script_name?: string

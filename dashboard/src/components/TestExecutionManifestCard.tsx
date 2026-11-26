@@ -365,7 +365,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
           ['Created', formatDate(manifest.identity.created_at)],
           ['Started', formatDate(manifest.identity.started_at)],
           ['Ended', formatDate(manifest.identity.ended_at)],
-          ['Created By', manifest.identity.created_by_display_name || manifest.identity.created_by_subject],
+          ['Created by', manifest.identity.created_by_display_name || manifest.identity.created_by_subject],
           ['Started By', manifest.identity.started_by_display_name || manifest.identity.started_by_subject],
         ])}
       </div>

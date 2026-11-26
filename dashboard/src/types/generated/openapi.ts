@@ -6604,6 +6604,7 @@ export interface operations {
                     "source"?: string;
                   }>;
                 }) | null;
+                "imported_from"?: (Record<string, unknown>) | null;
                 "inputs"?: (Record<string, unknown>) | null;
                 "joint_evidence"?: (Record<string, unknown>) | null;
                 "live_tables"?: Array<Record<string, unknown>>;
@@ -6795,6 +6796,7 @@ export interface operations {
                     "source"?: string;
                   }>;
                 }) | null;
+                "imported_from"?: (Record<string, unknown>) | null;
                 "inputs"?: (Record<string, unknown>) | null;
                 "joint_evidence"?: (Record<string, unknown>) | null;
                 "live_tables"?: Array<Record<string, unknown>>;
@@ -48608,6 +48610,21 @@ export interface operations {
               }) | null>;
               "id": string;
               "ignored_runtime_fields"?: Array<string>;
+              "imported_from"?: ({
+                "exported_at"?: (string) | null;
+                "format"?: string;
+                "imported_at": string;
+                "imported_by"?: string;
+                "source_application_name"?: string;
+                "source_domain_id"?: string;
+                "source_domain_name"?: string;
+                "source_instance_version"?: string;
+                "source_project_id"?: string;
+                "source_project_name"?: string;
+                "source_ref_key"?: string;
+                "source_release_name"?: string;
+                "source_test_id"?: string;
+              }) | null;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -60025,6 +60042,21 @@ export interface operations {
             }) | null>;
             "id": string;
             "ignored_runtime_fields"?: Array<string>;
+            "imported_from"?: ({
+              "exported_at"?: (string) | null;
+              "format"?: string;
+              "imported_at": string;
+              "imported_by"?: string;
+              "source_application_name"?: string;
+              "source_domain_id"?: string;
+              "source_domain_name"?: string;
+              "source_instance_version"?: string;
+              "source_project_id"?: string;
+              "source_project_name"?: string;
+              "source_ref_key"?: string;
+              "source_release_name"?: string;
+              "source_test_id"?: string;
+            }) | null;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -77419,6 +77451,58 @@ export interface operations {
       };
     };
   };
+  "handleExportRunDataset": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+      "query"?: {
+        "include"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "2XX": {
+        content: {
+          "application/json": unknown;
+          "application/zip": string;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleExportScript": {
     parameters: {
       "path": {
@@ -94005,6 +94089,21 @@ export interface operations {
               }) | null>;
               "id": string;
               "ignored_runtime_fields"?: Array<string>;
+              "imported_from"?: ({
+                "exported_at"?: (string) | null;
+                "format"?: string;
+                "imported_at": string;
+                "imported_by"?: string;
+                "source_application_name"?: string;
+                "source_domain_id"?: string;
+                "source_domain_name"?: string;
+                "source_instance_version"?: string;
+                "source_project_id"?: string;
+                "source_project_name"?: string;
+                "source_ref_key"?: string;
+                "source_release_name"?: string;
+                "source_test_id"?: string;
+              }) | null;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -97647,6 +97746,21 @@ export interface operations {
                   "source": string;
                 }>;
               }) | null;
+              "imported_from"?: ({
+                "exported_at"?: (string) | null;
+                "format"?: string;
+                "imported_at": string;
+                "imported_by"?: string;
+                "source_application_name"?: string;
+                "source_domain_id"?: string;
+                "source_domain_name"?: string;
+                "source_instance_version"?: string;
+                "source_project_id"?: string;
+                "source_project_name"?: string;
+                "source_ref_key"?: string;
+                "source_release_name"?: string;
+                "source_test_id"?: string;
+              }) | null;
               "inputs"?: ({
                 "captured_at": string;
                 "groups": Array<{
@@ -98868,6 +98982,21 @@ export interface operations {
                   "region"?: string;
                   "source": string;
                 }>;
+              }) | null;
+              "imported_from"?: ({
+                "exported_at"?: (string) | null;
+                "format"?: string;
+                "imported_at": string;
+                "imported_by"?: string;
+                "source_application_name"?: string;
+                "source_domain_id"?: string;
+                "source_domain_name"?: string;
+                "source_instance_version"?: string;
+                "source_project_id"?: string;
+                "source_project_name"?: string;
+                "source_ref_key"?: string;
+                "source_release_name"?: string;
+                "source_test_id"?: string;
               }) | null;
               "inputs"?: ({
                 "captured_at": string;
@@ -105667,6 +105796,21 @@ export interface operations {
                     "source": string;
                   }>;
                 }) | null;
+                "imported_from"?: ({
+                  "exported_at"?: (string) | null;
+                  "format"?: string;
+                  "imported_at": string;
+                  "imported_by"?: string;
+                  "source_application_name"?: string;
+                  "source_domain_id"?: string;
+                  "source_domain_name"?: string;
+                  "source_instance_version"?: string;
+                  "source_project_id"?: string;
+                  "source_project_name"?: string;
+                  "source_ref_key"?: string;
+                  "source_release_name"?: string;
+                  "source_test_id"?: string;
+                }) | null;
                 "inputs"?: ({
                   "captured_at": string;
                   "groups": Array<Record<string, unknown>>;
@@ -106221,6 +106365,21 @@ export interface operations {
                     "region"?: string;
                     "source": string;
                   }>;
+                }) | null;
+                "imported_from"?: ({
+                  "exported_at"?: (string) | null;
+                  "format"?: string;
+                  "imported_at": string;
+                  "imported_by"?: string;
+                  "source_application_name"?: string;
+                  "source_domain_id"?: string;
+                  "source_domain_name"?: string;
+                  "source_instance_version"?: string;
+                  "source_project_id"?: string;
+                  "source_project_name"?: string;
+                  "source_ref_key"?: string;
+                  "source_release_name"?: string;
+                  "source_test_id"?: string;
                 }) | null;
                 "inputs"?: ({
                   "captured_at": string;
@@ -118535,6 +118694,21 @@ export interface operations {
             }) | null>;
             "id": string;
             "ignored_runtime_fields"?: Array<string>;
+            "imported_from"?: ({
+              "exported_at"?: (string) | null;
+              "format"?: string;
+              "imported_at": string;
+              "imported_by"?: string;
+              "source_application_name"?: string;
+              "source_domain_id"?: string;
+              "source_domain_name"?: string;
+              "source_instance_version"?: string;
+              "source_project_id"?: string;
+              "source_project_name"?: string;
+              "source_ref_key"?: string;
+              "source_release_name"?: string;
+              "source_test_id"?: string;
+            }) | null;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -129738,6 +129912,2876 @@ export interface operations {
       };
     };
   };
+  "handleImportRunDataset": {
+    parameters: {
+      "query"?: {
+        "project_id"?: string;
+      };
+    };
+    requestBody: {
+      content: {
+        "multipart/form-data": Record<string, unknown>;
+      };
+    };
+    responses: {
+      "201": {
+        content: {
+          "application/json": ({
+            "imported_from"?: ({
+              "exported_at"?: (string) | null;
+              "format"?: string;
+              "imported_at": string;
+              "imported_by"?: string;
+              "source_application_name"?: string;
+              "source_domain_id"?: string;
+              "source_domain_name"?: string;
+              "source_instance_version"?: string;
+              "source_project_id"?: string;
+              "source_project_name"?: string;
+              "source_ref_key"?: string;
+              "source_release_name"?: string;
+              "source_test_id"?: string;
+            }) | null;
+            "test": ({
+              "activity"?: ({
+                "creator"?: ({
+                  "action": string;
+                  "actor_display_name"?: string;
+                  "actor_subject": string;
+                  "actor_type": string;
+                  "changed_fields"?: Array<string>;
+                  "created_at": string;
+                  "deleted"?: boolean;
+                  "id": string;
+                  "initiated_by"?: string;
+                  "project_id": string;
+                  "resource_id": string;
+                  "resource_name": string;
+                  "resource_type": string;
+                  "status": string;
+                }) | null;
+                "last_archive"?: ({
+                  "action": string;
+                  "actor_display_name"?: string;
+                  "actor_subject": string;
+                  "actor_type": string;
+                  "changed_fields"?: Array<string>;
+                  "created_at": string;
+                  "deleted"?: boolean;
+                  "id": string;
+                  "initiated_by"?: string;
+                  "project_id": string;
+                  "resource_id": string;
+                  "resource_name": string;
+                  "resource_type": string;
+                  "status": string;
+                }) | null;
+                "last_modifier"?: ({
+                  "action": string;
+                  "actor_display_name"?: string;
+                  "actor_subject": string;
+                  "actor_type": string;
+                  "changed_fields"?: Array<string>;
+                  "created_at": string;
+                  "deleted"?: boolean;
+                  "id": string;
+                  "initiated_by"?: string;
+                  "project_id": string;
+                  "resource_id": string;
+                  "resource_name": string;
+                  "resource_type": string;
+                  "status": string;
+                }) | null;
+              }) | null;
+              "analysis_policy_selections"?: ({
+                "browser"?: ({
+                  "id": string;
+                  "revision": number;
+                }) | null;
+                "journey"?: ({
+                  "id": string;
+                  "revision": number;
+                }) | null;
+              }) | null;
+              "application_id"?: string;
+              "archive"?: ({
+                "archive_backend"?: string;
+                "archive_path": string;
+                "archive_uri"?: string;
+                "completed_at": string;
+                "created_at": string;
+                "execution_generation"?: number;
+                "interval_summary_count": number;
+                "manifest_path": string;
+                "manifest_sha256"?: string;
+                "manifest_uri"?: string;
+                "ref_key"?: string;
+                "resource_sample_count": number;
+                "run_incarnation"?: string;
+                "schema_version": string;
+                "test_id": string;
+                "transaction_count": number;
+                "trend_point_json"?: string;
+              }) | null;
+              "archive_failure"?: ({
+                "reason": string;
+                "recorded_at": string;
+              }) | null;
+              "archive_recovery"?: ({
+                "expected_sources"?: (number) | null;
+                "recovery_attempts"?: (number) | null;
+                "retry_window_ends_at"?: (string) | null;
+                "state": string;
+                "updated_at"?: (string) | null;
+                "verified_sources"?: (number) | null;
+              }) | null;
+              "assignment"?: ({
+                "failover_policy"?: string;
+                "java_host"?: ({
+                  "preparation_ms": number;
+                  "profile_id": string;
+                  "run_lifetime_ms": number;
+                }) | null;
+                "load_zone_weights"?: Record<string, number>;
+                "mode"?: string;
+                "pool_id"?: string;
+                "recovery_spare_vusers"?: number;
+                "region_weights"?: Record<string, number>;
+                "required_labels"?: Record<string, string>;
+                "selected_targets"?: Array<string>;
+                "shard_strategy"?: string;
+                "sharing_mode"?: string;
+                "source_affinity"?: string;
+                "tolerate_generator_loss"?: boolean;
+              }) | null;
+              "baseline_pinned"?: boolean;
+              "baseline_pinned_at"?: (string) | null;
+              "capacity_advisory"?: ({
+                "availability_source"?: string;
+                "available_generators": number;
+                "baseline_window_enabled": boolean;
+                "bottleneck": string;
+                "browser_benchmark_evidence"?: string;
+                "browser_benchmark_evidence_attached"?: boolean;
+                "browser_benchmark_evidence_required"?: boolean;
+                "browser_claim_policy"?: string;
+                "browser_density_override_requested"?: boolean;
+                "browser_density_override_required"?: boolean;
+                "browser_density_release_gate"?: string;
+                "browser_density_tier"?: string;
+                "browser_vusers"?: number;
+                "complexity_score": number;
+                "configured_available_generators"?: number;
+                "dimension_recommendations": {
+                  "cpu": number;
+                  "memory": number;
+                  "network": number;
+                  "vusers": number;
+                };
+                "duration_seconds": number;
+                "estimated_per_vuser": {
+                  "cpu_cores": number;
+                  "memory_mb": number;
+                  "network_mbps": number;
+                };
+                "estimated_total": {
+                  "cpu_cores": number;
+                  "memory_mb": number;
+                  "network_mbps": number;
+                };
+                "headroom_pct": number;
+                "live_available_generators"?: (number) | null;
+                "max_browser_canary_vusers_per_generator"?: number;
+                "max_browser_vusers_per_generator"?: number;
+                "protocol_densities"?: Array<{
+                  "benchmark_evidence"?: string;
+                  "benchmark_profile"?: string;
+                  "calibrated_at"?: string;
+                  "calibration_source"?: string;
+                  "compatibility_confidence"?: string;
+                  "cpu_cores_per_vuser": number;
+                  "max_vusers_per_generator": number;
+                  "memory_mb_per_vuser": number;
+                  "network_mbps_per_vuser": number;
+                  "protocol": string;
+                  "vusers": number;
+                }>;
+                "recommended_generators": number;
+                "requires_override"?: boolean;
+                "reservation_project_id"?: string;
+                "reserved_generators"?: number;
+                "shared_available_generators"?: number;
+                "shortfall_generators"?: number;
+                "total_vusers": number;
+                "usable_per_generator": {
+                  "cpu_cores": number;
+                  "memory_mb": number;
+                  "network_mbps": number;
+                };
+                "warnings"?: Array<string>;
+                "workload_class"?: string;
+              }) | null;
+              "capacity_window_end_at"?: (string) | null;
+              "capacity_window_start_at"?: (string) | null;
+              "comparison_baseline"?: ({
+                "completed_at"?: string;
+                "dependency_health"?: Record<string, ({
+                  "avg_connect_ms"?: number;
+                  "avg_dns_ms"?: number;
+                  "avg_ms": number;
+                  "avg_no_response_ms"?: (number) | null;
+                  "avg_server_ms"?: (number) | null;
+                  "avg_tls_ms"?: number;
+                  "avg_ttfb_ms"?: number;
+                  "by_group"?: Record<string, (Record<string, unknown>) | null>;
+                  "byte_evidence"?: string;
+                  "byte_samples"?: number;
+                  "bytes_received"?: number;
+                  "bytes_sent"?: number;
+                  "correlation_count"?: number;
+                  "correlation_ids"?: Array<string>;
+                  "count": number;
+                  "dependency_target"?: string;
+                  "dependency_type"?: string;
+                  "errors": number;
+                  "exemplars"?: Array<Record<string, unknown>>;
+                  "groups"?: Array<string>;
+                  "last_error_at"?: string;
+                  "last_error_message"?: string;
+                  "last_status_code"?: number;
+                  "name": string;
+                  "p50_ms": number;
+                  "p90_ms": number;
+                  "p95_ms"?: number;
+                  "p99_ms": number;
+                  "percentile_quality"?: string;
+                  "phase_observed"?: (Record<string, unknown>) | null;
+                  "phase_percentiles"?: (Record<string, unknown>) | null;
+                  "server_telemetry"?: (Record<string, unknown>) | null;
+                  "tps": number;
+                }) | null>;
+                "policy"?: string;
+                "source_test_id": string;
+                "source_test_name": string;
+                "transactions"?: Record<string, ({
+                  "avg_connect_ms"?: number;
+                  "avg_dns_ms"?: number;
+                  "avg_ms": number;
+                  "avg_no_response_ms"?: (number) | null;
+                  "avg_server_ms"?: (number) | null;
+                  "avg_tls_ms"?: number;
+                  "avg_ttfb_ms"?: number;
+                  "by_group"?: Record<string, (Record<string, unknown>) | null>;
+                  "byte_evidence"?: string;
+                  "byte_samples"?: number;
+                  "bytes_received"?: number;
+                  "bytes_sent"?: number;
+                  "correlation_count"?: number;
+                  "correlation_ids"?: Array<string>;
+                  "count": number;
+                  "dependency_target"?: string;
+                  "dependency_type"?: string;
+                  "errors": number;
+                  "exemplars"?: Array<Record<string, unknown>>;
+                  "groups"?: Array<string>;
+                  "last_error_at"?: string;
+                  "last_error_message"?: string;
+                  "last_status_code"?: number;
+                  "name": string;
+                  "p50_ms": number;
+                  "p90_ms": number;
+                  "p95_ms"?: number;
+                  "p99_ms": number;
+                  "percentile_quality"?: string;
+                  "phase_observed"?: (Record<string, unknown>) | null;
+                  "phase_percentiles"?: (Record<string, unknown>) | null;
+                  "server_telemetry"?: (Record<string, unknown>) | null;
+                  "tps": number;
+                }) | null>;
+              }) | null;
+              "continuity"?: ({
+                "armed": boolean;
+                "execution_generation"?: number;
+                "failovers"?: Array<{
+                  "adopted_at": string;
+                  "adopted_generators": number;
+                  "completed_generators"?: number;
+                  "gap_seconds"?: number;
+                  "generation": number;
+                  "last_observed_at"?: (string) | null;
+                  "prior_generation": number;
+                  "restarted_groups"?: Array<string>;
+                  "restarted_vusers"?: number;
+                }>;
+                "policy": string;
+              }) | null;
+              "created_at": string;
+              "created_by_display_name"?: string;
+              "created_by_subject"?: string;
+              "cumulative_pause_ns"?: number;
+              "data_pools"?: Array<{
+                "access_mode": string;
+                "alias": string;
+                "created_at"?: string;
+                "id": string;
+                "live_options"?: ({
+                  "columns"?: Array<string>;
+                  "durability"?: string;
+                  "empty_policy"?: string;
+                  "end_mode"?: string;
+                  "lease_ttl_ms"?: number;
+                  "max_bytes"?: number;
+                  "max_delivery_attempts"?: number;
+                  "max_lease_lifetime_ms"?: number;
+                  "max_receipts"?: number;
+                  "max_result_bytes"?: number;
+                  "max_rows"?: number;
+                  "operation_timeout_ms"?: number;
+                  "output_pool_name"?: string;
+                  "profile"?: string;
+                  "retry_window_ms"?: number;
+                  "seed_policy"?: string;
+                  "seed_run_id"?: string;
+                  "wait_ms"?: number;
+                }) | null;
+                "pool_id": string;
+                "pool_name"?: string;
+                "project_table_id"?: string;
+                "scenario_id"?: string;
+                "scope"?: string;
+                "selection_strategy": string;
+                "updated_at"?: string;
+              }>;
+              "duration": string;
+              "duration_ns": number;
+              "dynatrace_capture"?: ({
+                "connection_id": string;
+                "connection_name"?: string;
+              }) | null;
+              "elk_capture"?: ({
+                "connection_id": string;
+                "connection_name"?: string;
+              }) | null;
+              "ended_at"?: (string) | null;
+              "error"?: string;
+              "evacuation_quarantine"?: ({
+                "max_retries": number;
+                "next_retry_at"?: (string) | null;
+                "original_cause"?: string;
+                "quarantined_owners"?: Array<string>;
+                "required_intervention_action"?: string;
+                "retries_exhausted"?: boolean;
+                "retry_count": number;
+              }) | null;
+              "execution_plan"?: ({
+                "entry_count"?: number;
+                "entry_number"?: number;
+                "entry_order": number;
+                "plan_id": string;
+                "plan_name"?: string;
+                "plan_run_id": string;
+              }) | null;
+              "execution_plan_approval"?: ({
+                "approved_peak_vusers"?: number;
+                "decision_reason"?: string;
+                "id"?: string;
+                "plan_content_hash"?: string;
+                "plan_id"?: string;
+                "policy"?: string;
+                "requested_at"?: string;
+                "requested_by"?: string;
+                "required_role"?: string;
+                "resolved_at"?: (string) | null;
+                "resolved_by"?: string;
+                "status"?: string;
+              }) | null;
+              "folder_id"?: (string) | null;
+              "generator_shards"?: Array<{
+                "group": string;
+                "java_host"?: ({
+                  "admitted_vusers"?: number;
+                  "containment": string;
+                  "contract": string;
+                  "max_hosts": number;
+                  "max_vusers": number;
+                  "mode": string;
+                  "preparation_ms": number;
+                  "prepared_vusers"?: number;
+                  "profile": Record<string, unknown>;
+                  "reservation_id"?: string;
+                  "run_lifetime_ms": number;
+                }) | null;
+                "java_vm"?: ({
+                  "jvms"?: number;
+                  "mode": string;
+                  "reason"?: string;
+                  "vusers_per_jvm"?: number;
+                  "warnings"?: Array<string>;
+                }) | null;
+                "parameter_offset"?: number;
+                "parameter_population"?: number;
+                "parameter_span"?: number;
+                "runtime_resource_admission"?: (Record<string, unknown>) | null;
+                "runtime_resource_claim"?: (Record<string, unknown>) | null;
+                "shard_count"?: number;
+                "shard_ordinal"?: number;
+                "shard_strategy"?: string;
+                "target": string;
+                "vuser_id_offset"?: number;
+                "vusers": number;
+              }>;
+              "goal_config"?: ({
+                "early_stop"?: ({
+                  "breach_window": string;
+                  "enabled": boolean;
+                  "error_rate_pct": number;
+                }) | null;
+                "llm_slo_e2e_ms"?: (number) | null;
+                "llm_slo_tpot_ms"?: (number) | null;
+                "llm_slo_ttft_ms"?: (number) | null;
+                "max_avg_server_processing_ms"?: (number) | null;
+                "max_avg_transfer_ms"?: (number) | null;
+                "max_cls"?: (number) | null;
+                "max_dead_letter_rate_pct"?: (number) | null;
+                "max_end_to_end_latency_ms"?: (number) | null;
+                "max_error_count"?: (number) | null;
+                "max_error_pct"?: (number) | null;
+                "max_inp_ms"?: (number) | null;
+                "max_lcp_ms"?: (number) | null;
+                "max_llm_p95_tpot_ms"?: (number) | null;
+                "max_llm_p95_ttft_ms"?: (number) | null;
+                "max_llm_throttle_rate_pct"?: (number) | null;
+                "max_partition_skew_pct"?: (number) | null;
+                "max_redelivery_rate_pct"?: (number) | null;
+                "max_throttled_requests"?: (number) | null;
+                "max_vusers"?: (number) | null;
+                "min_llm_goodput_pct"?: (number) | null;
+                "min_llm_output_tokens_per_sec"?: (number) | null;
+                "min_vusers"?: (number) | null;
+                "monitor_rules"?: Array<{
+                  "backend"?: string;
+                  "comparator": string;
+                  "dimensions"?: Record<string, string>;
+                  "end_offset_seconds"?: (number) | null;
+                  "entity_ids"?: Record<string, string>;
+                  "evaluation_mode"?: string;
+                  "evaluation_operation"?: string;
+                  "metric": string;
+                  "metric_id"?: string;
+                  "min_coverage_pct"?: number;
+                  "provider"?: string;
+                  "query_id"?: string;
+                  "require_freshness"?: boolean;
+                  "resolution_seconds"?: number;
+                  "severity"?: string;
+                  "source_id": string;
+                  "source_statistic"?: string;
+                  "start_offset_seconds"?: number;
+                  "statistic": string;
+                  "threshold": number;
+                  "unit": string;
+                }>;
+                "p95_latency_ms"?: (number) | null;
+                "sla_breach_window"?: string;
+                "stop_on_max_errors"?: boolean;
+                "stop_on_sla_breach"?: boolean;
+                "target_average_tps"?: (number) | null;
+                "transaction_response_time_sla_ms"?: (number) | null;
+                "transaction_rules"?: Array<{
+                  "comparator": string;
+                  "group"?: string;
+                  "iterations"?: string;
+                  "metric": string;
+                  "phase"?: string;
+                  "population"?: string;
+                  "protocol"?: string;
+                  "severity"?: string;
+                  "slo_e2e_ms"?: (number) | null;
+                  "slo_tpot_ms"?: (number) | null;
+                  "slo_ttft_ms"?: (number) | null;
+                  "threshold": number;
+                  "transaction": string;
+                }>;
+                "workload_shape_config"?: ({
+                  "capacity_sweep"?: (Record<string, unknown>) | null;
+                  "closed_vuser"?: (Record<string, unknown>) | null;
+                  "goal_driven"?: (Record<string, unknown>) | null;
+                  "stepped_ramp"?: (Record<string, unknown>) | null;
+                }) | null;
+              }) | null;
+              "goal_targets"?: Record<string, {
+                "group": string;
+                "target_tps": number;
+                "updated_at"?: string;
+              }>;
+              "groups": Array<{
+                "active_stage"?: ({
+                  "duration": string;
+                  "group": string;
+                  "kind"?: string;
+                  "name"?: string;
+                  "stage_index": number;
+                  "started_at": string;
+                  "target_tps"?: number;
+                  "target_vusers": number;
+                  "warmup"?: boolean;
+                }) | null;
+                "assignment"?: ({
+                  "failover_policy"?: string;
+                  "java_host"?: (Record<string, unknown>) | null;
+                  "load_zone_weights"?: Record<string, number>;
+                  "mode"?: string;
+                  "pool_id"?: string;
+                  "recovery_spare_vusers"?: number;
+                  "region_weights"?: Record<string, number>;
+                  "required_labels"?: Record<string, string>;
+                  "selected_targets"?: Array<string>;
+                  "shard_strategy"?: string;
+                  "sharing_mode"?: string;
+                  "source_affinity"?: string;
+                  "tolerate_generator_loss"?: boolean;
+                }) | null;
+                "browser_document_capture_requested"?: boolean;
+                "continue_on_error"?: ({
+                  "conflict"?: boolean;
+                  "effective": boolean;
+                  "scenario_explicit": boolean;
+                  "scenario_value": boolean;
+                  "source": string;
+                }) | null;
+                "effective_end_at"?: (string) | null;
+                "ended_at"?: (string) | null;
+                "initialization"?: string;
+                "iteration_override"?: (number) | null;
+                "iteration_override_known"?: boolean;
+                "iterations"?: (number) | null;
+                "linked_data_pools"?: Array<Record<string, unknown>>;
+                "name": string;
+                "parameter_override_sources"?: Record<string, Record<string, string>>;
+                "protocol": string;
+                "ramp_down"?: string;
+                "ramp_up"?: string;
+                "replaced_script_source_types"?: Record<string, string>;
+                "replaced_script_sources"?: Array<string>;
+                "role"?: string;
+                "run_logic_goals"?: ({
+                  "global_iterations"?: number;
+                  "max_transactions"?: number;
+                }) | null;
+                "runtime_settings"?: ({
+                  "appium"?: (Record<string, unknown>) | null;
+                  "auto_transactions"?: string;
+                  "base_url"?: string;
+                  "browser"?: (Record<string, unknown>) | null;
+                  "browser_config"?: (Record<string, unknown>) | null;
+                  "browser_emulation"?: (Record<string, unknown>) | null;
+                  "database"?: (Record<string, unknown>) | null;
+                  "env"?: Record<string, string>;
+                  "error_handling"?: (Record<string, unknown>) | null;
+                  "eventhubs"?: (Record<string, unknown>) | null;
+                  "grpc"?: (Record<string, unknown>) | null;
+                  "http"?: (Record<string, unknown>) | null;
+                  "iterations"?: (number) | null;
+                  "java_http"?: (Record<string, unknown>) | null;
+                  "java_vuser"?: (Record<string, unknown>) | null;
+                  "jms"?: (Record<string, unknown>) | null;
+                  "kafka"?: (Record<string, unknown>) | null;
+                  "log"?: (Record<string, unknown>) | null;
+                  "log_level"?: string;
+                  "network"?: (Record<string, unknown>) | null;
+                  "override_fields"?: Array<string>;
+                  "pacing"?: (Record<string, unknown>) | null;
+                  "redaction_rules"?: Array<Record<string, unknown>>;
+                  "results"?: (Record<string, unknown>) | null;
+                  "run_logic"?: (Record<string, unknown>) | null;
+                  "soap"?: (Record<string, unknown>) | null;
+                  "think_time"?: (Record<string, unknown>) | null;
+                  "web_runtime"?: (Record<string, unknown>) | null;
+                  "websocket"?: (Record<string, unknown>) | null;
+                }) | null;
+                "runtime_state"?: string;
+                "script_id": string;
+                "script_name": string;
+                "stages"?: Array<Record<string, unknown>>;
+                "start_offset"?: string;
+                "target_duration"?: string;
+                "transaction_response_time_sla_ms"?: (number) | null;
+                "vusers": number;
+              }>;
+              "history"?: Array<({
+                "active_vusers": number;
+                "avg_connect_ms"?: number;
+                "avg_dns_ms"?: number;
+                "avg_no_response_ms"?: (number) | null;
+                "avg_response_ms": number;
+                "avg_server_ms"?: (number) | null;
+                "avg_tls_ms"?: number;
+                "avg_ttfb_ms"?: number;
+                "avg_wait_ms"?: number;
+                "browser"?: ({
+                  "avg_blocking_resources"?: number;
+                  "avg_browser_process_cpu_pct"?: number;
+                  "avg_browser_process_mem_mb"?: number;
+                  "avg_cls_score"?: number;
+                  "avg_fcp_ms"?: number;
+                  "avg_inp_ms"?: number;
+                  "avg_js_heap_used_mb"?: number;
+                  "avg_lcp_ms"?: number;
+                  "avg_long_task_count"?: number;
+                  "avg_ttfb_ms"?: number;
+                  "document_loads": number;
+                  "samples": number;
+                }) | null;
+                "browser_by_device"?: Record<string, (Record<string, unknown>) | null>;
+                "browser_documents"?: ({
+                  "dropped_observations": number;
+                  "incomplete": boolean;
+                  "metrics": (Array<{
+                    "algorithm": string;
+                    "algorithm_sha256": string;
+                    "censored": number;
+                    "cohort"?: ({
+                      "browser_version": string;
+                      "cache_content_urls"?: (boolean) | null;
+                      "cache_enabled"?: (boolean) | null;
+                      "check_newer_versions"?: (boolean) | null;
+                      "cpu_throttle_rate": number;
+                      "device_scale_factor": number;
+                      "headless"?: (boolean) | null;
+                      "mobile"?: (boolean) | null;
+                      "network_bandwidth_kbps": number;
+                      "network_latency_ms": number;
+                      "new_user_policy": string;
+                      "new_user_policy_applied": boolean;
+                      "platform": string;
+                      "shaping_applied": boolean;
+                      "touch"?: (boolean) | null;
+                      "unavailable_reason"?: string;
+                      "version": number;
+                      "viewport_height": number;
+                      "viewport_width": number;
+                    }) | null;
+                    "device_profile": string;
+                    "distribution": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "eligible_final": number;
+                    "engine": string;
+                    "excluded_reasons"?: Record<string, number>;
+                    "frame_scope": string;
+                    "group"?: string;
+                    "lifecycle_phase": string;
+                    "metric": string;
+                    "provisional": number;
+                    "region"?: string;
+                    "unavailable_final": number;
+                    "unit": string;
+                    "unqualified_final": number;
+                  }>) | null;
+                  "version": number;
+                }) | null;
+                "by_region"?: Record<string, (Record<string, unknown>) | null>;
+                "capacity_status"?: ({
+                  "allocated_vusers": number;
+                  "available_generators": number;
+                  "by_protocol"?: Record<string, (Record<string, unknown>) | null>;
+                  "by_region"?: Record<string, (Record<string, unknown>) | null>;
+                  "queued_vusers": number;
+                  "recommended_generators": number;
+                  "rejected_vusers": number;
+                  "saturated": boolean;
+                }) | null;
+                "completed_iterations": number;
+                "dependency_health"?: Record<string, (Record<string, unknown>) | null>;
+                "dependency_map"?: ({
+                  "edges": Array<Record<string, unknown>>;
+                  "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "dynatrace"?: ({
+                  "capabilities"?: Record<string, Record<string, unknown>>;
+                  "connection_id": string;
+                  "connection_name"?: string;
+                  "last_polled_at"?: (string) | null;
+                  "last_successful_at"?: (string) | null;
+                  "logs"?: Array<Record<string, unknown>>;
+                  "message"?: string;
+                  "metrics"?: Record<string, number>;
+                  "problems"?: Array<Record<string, unknown>>;
+                  "status": string;
+                }) | null;
+                "elk"?: ({
+                  "connection_id": string;
+                  "connection_name"?: string;
+                  "last_polled_at"?: (string) | null;
+                  "last_successful_at"?: (string) | null;
+                  "message"?: string;
+                  "metrics"?: Record<string, number>;
+                  "observation"?: string;
+                  "samples"?: Array<Record<string, unknown>>;
+                  "status": string;
+                }) | null;
+                "error_breakdown"?: Record<string, number>;
+                "error_patterns"?: Array<Record<string, unknown>>;
+                "error_pct": number;
+                "generator_resources"?: Record<string, (Record<string, unknown>) | null>;
+                "goal_gap_pct"?: (number) | null;
+                "goal_status"?: ({
+                  "breach_active"?: boolean;
+                  "breach_duration_sec"?: number;
+                  "cls_breached"?: boolean;
+                  "current_total_vusers": number;
+                  "current_tps": number;
+                  "dead_letter_rate_breached"?: boolean;
+                  "end_to_end_latency_breached"?: boolean;
+                  "error_breached"?: boolean;
+                  "error_count_breached"?: boolean;
+                  "inp_breached"?: boolean;
+                  "last_scale_at"?: (string) | null;
+                  "last_scale_direction"?: string;
+                  "last_scale_reason"?: string;
+                  "latency_breached"?: boolean;
+                  "lcp_breached"?: boolean;
+                  "live_table_note"?: string;
+                  "llm_goodput_breached"?: boolean;
+                  "llm_output_tokens_per_sec_breached"?: boolean;
+                  "llm_p95_tpot_breached"?: boolean;
+                  "llm_p95_ttft_breached"?: boolean;
+                  "llm_throttle_rate_breached"?: boolean;
+                  "max_error_count"?: (number) | null;
+                  "max_vusers"?: (number) | null;
+                  "min_vusers"?: (number) | null;
+                  "mode": string;
+                  "partition_skew_breached"?: boolean;
+                  "redelivery_rate_breached"?: boolean;
+                  "server_processing_breached"?: boolean;
+                  "stop_reason"?: string;
+                  "stop_triggered"?: boolean;
+                  "suggested_total_vusers"?: number;
+                  "target_average_tps"?: (number) | null;
+                  "throttled_requests_breached"?: boolean;
+                  "transfer_breached"?: boolean;
+                }) | null;
+                "goal_window_target_tps"?: number;
+                "goal_window_tps"?: number;
+                "groups"?: Record<string, (Record<string, unknown>) | null>;
+                "http_versions"?: ({
+                  "actions": number;
+                  "attempts"?: number;
+                  "by_fallback"?: Record<string, number>;
+                  "by_quic_error"?: Record<string, number>;
+                  "by_selection"?: Record<string, number>;
+                  "by_version"?: Record<string, number>;
+                  "fallback_ratio": {
+                    "denominator": number;
+                    "numerator": number;
+                    "value": number;
+                  };
+                  "fell_back"?: number;
+                  "finding"?: ({
+                    "breaches": Array<{
+                      "expected": number;
+                      "min_samples": number;
+                      "observed": {
+                        "denominator": number;
+                        "numerator": number;
+                        "value": number;
+                      };
+                      "ratio": string;
+                    }>;
+                    "summary": string;
+                    "top_reasons"?: Array<{
+                      "count": number;
+                      "reason": string;
+                    }>;
+                  }) | null;
+                  "http3_policies"?: number;
+                  "min_samples"?: number;
+                  "quic_attempted"?: number;
+                  "quic_failed"?: number;
+                  "quic_failure_ratio": {
+                    "denominator": number;
+                    "numerator": number;
+                    "value": number;
+                  };
+                  "upgrade_eligible"?: number;
+                }) | null;
+                "java_http"?: ({
+                  "actions"?: Record<string, {
+                    "diagnostics": ({
+                      "base64_decode_ms": {
+                        "buckets": Array<number>;
+                        "count": number;
+                        "max": number;
+                        "min": number;
+                        "sum": number;
+                      };
+                      "base64_encode_ms": {
+                        "buckets": Array<number>;
+                        "count": number;
+                        "max": number;
+                        "min": number;
+                        "sum": number;
+                      };
+                      "base64_per_retained": {
+                        "denominator_bytes": number;
+                        "numerator_bytes": number;
+                        "overflow"?: boolean;
+                        "samples": number;
+                      };
+                      "base64_work": {
+                        "base64_ms": number;
+                        "enclosing_ms": number;
+                        "samples": number;
+                      };
+                      "contained_object_footprint"?: ({
+                        "codec_samples": number;
+                        "java_deserialization_ms": {
+                          "buckets": Array<number>;
+                          "count": number;
+                          "max": number;
+                          "min": number;
+                          "sum": number;
+                        };
+                        "java_reachable_graph_bytes": {
+                          "count": number;
+                          "max_bytes": number;
+                          "min_bytes": number;
+                          "overflow"?: boolean;
+                          "sum_bytes": number;
+                        };
+                        "java_serialization_ms": {
+                          "buckets": Array<number>;
+                          "count": number;
+                          "max": number;
+                          "min": number;
+                          "sum": number;
+                        };
+                        "java_shallow_object_bytes": {
+                          "count": number;
+                          "max_bytes": number;
+                          "min_bytes": number;
+                          "overflow"?: boolean;
+                          "sum_bytes": number;
+                        };
+                        "jvm_version"?: string;
+                        "max_depth": number;
+                        "max_nodes": number;
+                        "reachable_graph_fallback_bytes": {
+                          "count": number;
+                          "max_bytes": number;
+                          "min_bytes": number;
+                          "overflow"?: boolean;
+                          "sum_bytes": number;
+                        };
+                        "reachable_graph_method": string;
+                        "retained_heap_note": string;
+                        "samples": number;
+                        "serialized_bytes": {
+                          "count": number;
+                          "max_bytes": number;
+                          "min_bytes": number;
+                          "overflow"?: boolean;
+                          "sum_bytes": number;
+                        };
+                        "shallow_available_samples": number;
+                        "shallow_fallback_bytes": {
+                          "count": number;
+                          "max_bytes": number;
+                          "min_bytes": number;
+                          "overflow"?: boolean;
+                          "sum_bytes": number;
+                        };
+                        "shallow_method": string;
+                        "traversal_exhausted_samples": number;
+                        "unavailable_reason"?: string;
+                        "unavailable_samples": number;
+                        "unique_objects": {
+                          "count": number;
+                          "max_bytes": number;
+                          "min_bytes": number;
+                          "overflow"?: boolean;
+                          "sum_bytes": number;
+                        };
+                      }) | null;
+                      "decoded_per_encoded": {
+                        "denominator_bytes": number;
+                        "numerator_bytes": number;
+                        "overflow"?: boolean;
+                        "samples": number;
+                      };
+                      "enclosing_ms": {
+                        "buckets": Array<number>;
+                        "count": number;
+                        "max": number;
+                        "min": number;
+                        "sum": number;
+                      };
+                      "incomplete"?: boolean;
+                      "invalid_samples": number;
+                      "mode": string;
+                      "object_footprint": string;
+                      "population"?: number;
+                      "prepared_per_decoded": {
+                        "denominator_bytes": number;
+                        "numerator_bytes": number;
+                        "overflow"?: boolean;
+                        "samples": number;
+                      };
+                      "prepared_request_body": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "request_compression_deflate": number;
+                      "request_compression_gzip": number;
+                      "request_compression_none": number;
+                      "request_decoded": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "request_encoded": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "response_base64": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "response_discarded": number;
+                      "response_retained": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "response_unavailable": number;
+                      "response_window": number;
+                      "sample_limit_reached"?: boolean;
+                      "samples": number;
+                      "version": number;
+                    }) | null;
+                    "population": number;
+                  }>;
+                  "incomplete"?: boolean;
+                  "unavailable_reason"?: string;
+                  "version": number;
+                }) | null;
+                "latency"?: ({
+                  "targets": Array<Record<string, unknown>>;
+                }) | null;
+                "llm"?: ({
+                  "by_action"?: Record<string, (Record<string, unknown>) | null>;
+                  "goodput_pct"?: number;
+                  "incomplete"?: boolean;
+                  "input_tokens_per_sec"?: number;
+                  "interval_input_tokens_per_sec"?: number;
+                  "interval_output_tokens_per_sec"?: number;
+                  "interval_requests"?: number;
+                  "interval_summary"?: (Record<string, unknown>) | null;
+                  "output_tokens_per_sec"?: number;
+                  "rolling_window_seconds"?: number;
+                  "summary"?: (Record<string, unknown>) | null;
+                  "throttle_rate_pct"?: number;
+                  "total_tokens_per_sec"?: number;
+                  "truncation_rate_pct"?: number;
+                }) | null;
+                "load_levels"?: Array<Record<string, unknown>>;
+                "messaging"?: Record<string, (Record<string, unknown>) | null>;
+                "messaging_progress"?: ({
+                  "captured_at": string;
+                  "dropped_rows"?: number;
+                  "incomplete"?: boolean;
+                  "lifecycle"?: string;
+                  "rows": Array<Record<string, unknown>>;
+                  "unavailable_reason"?: string;
+                  "version": number;
+                }) | null;
+                "native_evidence"?: ({
+                  "dimensions": Record<string, Record<string, Record<string, unknown>>>;
+                  "incomplete"?: boolean;
+                  "joint"?: (Record<string, unknown>) | null;
+                  "joint_publications"?: Array<(Record<string, unknown>) | null>;
+                  "publication"?: (Record<string, unknown>) | null;
+                  "version": number;
+                  "window_seconds": number;
+                }) | null;
+                "network_profiles"?: Record<string, (Record<string, unknown>) | null>;
+                "observation_state"?: string;
+                "observation_valid_until"?: (string) | null;
+                "p50_ms": number;
+                "p90_ms": number;
+                "p95_ms": number;
+                "p99_ms": number;
+                "percentile_quality"?: string;
+                "phase_observed"?: ({
+                  "connect": number;
+                  "dns": number;
+                  "no_ttfb"?: number;
+                  "no_ttfb_remainder_ms"?: number;
+                  "no_ttfb_setup_ms"?: number;
+                  "tls": number;
+                }) | null;
+                "phase_percentiles"?: ({
+                  "connect"?: (Record<string, unknown>) | null;
+                  "dns"?: (Record<string, unknown>) | null;
+                  "download"?: (Record<string, unknown>) | null;
+                  "server"?: (Record<string, unknown>) | null;
+                  "tls"?: (Record<string, unknown>) | null;
+                  "version": number;
+                }) | null;
+                "properties"?: Record<string, (Record<string, unknown>) | null>;
+                "request_errors"?: number;
+                "request_rate"?: number;
+                "requests"?: number;
+                "resources"?: ({
+                  "container_cpu_limit_cores"?: number;
+                  "container_cpu_periods_delta"?: number;
+                  "container_cpu_throttled_periods_delta"?: number;
+                  "container_cpu_throttled_seconds_rate"?: number;
+                  "container_cpu_usage_pct"?: number;
+                  "container_memory_fail_count_delta"?: number;
+                  "container_memory_limit_mb"?: number;
+                  "container_memory_usage_pct"?: number;
+                  "container_memory_working_set_mb"?: number;
+                  "container_oom_kill_count_delta"?: number;
+                  "cpu_free_pct": number;
+                  "cpu_iowait_pct"?: number;
+                  "cpu_process_pct": number;
+                  "cpu_process_pct_max"?: number;
+                  "cpu_steal_pct"?: number;
+                  "cpu_system_pct"?: number;
+                  "cpu_user_pct"?: number;
+                  "disk_in_progress"?: number;
+                  "disk_io_time_pct"?: number;
+                  "disk_read_kbps": number;
+                  "disk_weighted_io_time_pct"?: number;
+                  "disk_write_kbps": number;
+                  "ephemeral_port_utilization_pct"?: number;
+                  "external_metrics"?: Record<string, number>;
+                  "gc_count_delta"?: number;
+                  "gc_pause_ms"?: number;
+                  "goroutine_count"?: number;
+                  "heap_alloc_mb"?: number;
+                  "heap_in_use_mb"?: number;
+                  "load1"?: number;
+                  "load15"?: number;
+                  "load5"?: number;
+                  "mem_free_mb": number;
+                  "mem_process_mb": number;
+                  "net_drop_in_per_sec"?: number;
+                  "net_drop_out_per_sec"?: number;
+                  "net_error_in_per_sec"?: number;
+                  "net_error_out_per_sec"?: number;
+                  "net_recv_kbps": number;
+                  "net_sent_kbps": number;
+                  "open_fd_count"?: number;
+                  "tcp_established"?: number;
+                  "tcp_retransmits_per_sec"?: number;
+                  "tcp_time_wait"?: number;
+                  "thread_count"?: number;
+                }) | null;
+                "run_error_pct"?: (number) | null;
+                "run_request_error_pct"?: (number) | null;
+                "run_request_errors"?: (number) | null;
+                "run_total_errors"?: (number) | null;
+                "run_total_requests"?: (number) | null;
+                "run_total_transactions"?: (number) | null;
+                "soap_operations"?: Record<string, (Record<string, unknown>) | null>;
+                "statistical_findings"?: Array<Record<string, unknown>>;
+                "target_tps"?: number;
+                "telemetry"?: ({
+                  "acceptance"?: ({
+                    "criteria": Array<{
+                      "advisory"?: boolean;
+                      "bound"?: string;
+                      "comparator": string;
+                      "criterion": string;
+                      "denominator"?: (number) | null;
+                      "numerator"?: (number) | null;
+                      "observed"?: (number) | null;
+                      "outcome": string;
+                      "reason"?: string;
+                      "threshold": number;
+                      "unit": string;
+                    }>;
+                    "exclusions"?: Array<string>;
+                    "mode": string;
+                    "outcome": string;
+                    "policy"?: ({
+                      "applied": boolean;
+                      "id": string;
+                      "kind": string;
+                      "name": string;
+                      "revision": number;
+                      "sha256": string;
+                      "source": string;
+                    }) | null;
+                    "provisional"?: boolean;
+                    "reasons"?: Array<string>;
+                  }) | null;
+                  "browser_render_lag_ms"?: number;
+                  "collected_at"?: string;
+                  "controller_fanout_lag_ms"?: number;
+                  "controller_received_at"?: string;
+                  "coverage"?: ({
+                    "observed_ms": number;
+                    "observer_lost"?: string;
+                    "source_requirements"?: boolean;
+                    "sources": Array<{
+                      "observed_ms": number;
+                      "required_ms": number;
+                      "source": string;
+                      "truncated"?: boolean;
+                      "unknown_ms": number;
+                    }>;
+                    "truncated"?: boolean;
+                    "unknown_ms": number;
+                    "window_end": string;
+                    "window_ms": number;
+                    "window_start": string;
+                  }) | null;
+                  "dropped_results"?: number;
+                  "dropped_results_available"?: boolean;
+                  "dropped_subscriber_batches"?: number;
+                  "generator_processing_lag_ms"?: number;
+                  "generator_published_at"?: string;
+                  "history_points"?: number;
+                  "interval_condition_labels"?: Array<string>;
+                  "loss"?: ({
+                    "dropped_results"?: ({
+                      "reason"?: string;
+                      "state": string;
+                      "value": number;
+                    }) | null;
+                    "dropped_subscriber_batches"?: ({
+                      "reason"?: string;
+                      "state": string;
+                      "value": number;
+                    }) | null;
+                    "lost_publications"?: ({
+                      "reason"?: string;
+                      "state": string;
+                      "value": number;
+                    }) | null;
+                    "shedded_arrivals"?: ({
+                      "reason"?: string;
+                      "state": string;
+                      "value": number;
+                    }) | null;
+                    "websocket_dropped_events"?: ({
+                      "reason"?: string;
+                      "state": string;
+                      "value": number;
+                    }) | null;
+                    "websocket_dropped_messages"?: ({
+                      "reason"?: string;
+                      "state": string;
+                      "value": number;
+                    }) | null;
+                  }) | null;
+                  "missing_metric_windows"?: number;
+                  "policy_segments"?: Array<Record<string, unknown>>;
+                  "publication"?: (Record<string, unknown>) | null;
+                  "published_at"?: string;
+                  "render_population"?: (Record<string, unknown>) | null;
+                  "sample_age_ms"?: number;
+                  "sample_age_quality"?: ({
+                    "lower_bound_ms"?: (number) | null;
+                    "qualified": boolean;
+                    "reason"?: string;
+                    "uncertainty_ms"?: number;
+                  }) | null;
+                  "sample_age_unavailable"?: boolean;
+                  "shedded_arrivals"?: number;
+                  "sources"?: ({
+                    "epochs": number;
+                    "legacy_epochs"?: number;
+                    "loss_exact": boolean;
+                    "lost_publications": number;
+                    "sources": number;
+                    "truncated"?: boolean;
+                    "unobserved_generations"?: number;
+                  }) | null;
+                  "stage_budgets"?: Array<{
+                    "enabled": boolean;
+                    "limit_ms": number;
+                    "stage": string;
+                  }>;
+                  "stage_distributions"?: Array<Record<string, unknown>>;
+                  "transport_lag_ms"?: number;
+                  "transport_lag_quality"?: ({
+                    "lower_bound_ms"?: (number) | null;
+                    "qualified": boolean;
+                    "reason"?: string;
+                    "uncertainty_ms"?: number;
+                  }) | null;
+                  "validity_findings"?: Array<Record<string, unknown>>;
+                  "websocket_clients"?: number;
+                  "websocket_dropped_events"?: number;
+                  "websocket_dropped_messages"?: number;
+                }) | null;
+                "telemetry_policy"?: ({
+                  "availability": string;
+                  "policy"?: ({
+                    "budgets": Array<{
+                      "enabled": boolean;
+                      "limit_ms": number;
+                      "stage": string;
+                    }>;
+                    "cadence_scope": string;
+                    "capture_boundary": string;
+                    "captured_at": string;
+                    "classification_algorithm": string;
+                    "coverage_rule": string;
+                    "definition_sha256"?: string;
+                    "expected_controller_publication_interval_ms": number;
+                    "hash": string;
+                    "policy_id": string;
+                    "revision": number;
+                    "schema_version": string;
+                    "sustained_breach_window_ms": number;
+                  }) | null;
+                  "reason"?: string;
+                }) | null;
+                "telemetry_status"?: ({
+                  "breach_active"?: boolean;
+                  "breach_duration_sec"?: number;
+                  "breach_started_at"?: (string) | null;
+                  "condition_labels"?: Array<string>;
+                  "conditions"?: Array<string>;
+                  "current_signature"?: string;
+                  "last_observed_at": string;
+                  "last_transition_at"?: string;
+                  "policy_segment"?: number;
+                  "severity": string;
+                  "stage_budgets"?: Array<{
+                    "enabled": boolean;
+                    "limit_ms": number;
+                    "stage": string;
+                  }>;
+                  "status": string;
+                  "summary"?: string;
+                  "sustained_breach"?: boolean;
+                  "unscored"?: Array<string>;
+                }) | null;
+                "throughput_gap_pct"?: number;
+                "throughput_target_missed"?: boolean;
+                "timestamp": string;
+                "total_errors": number;
+                "total_transactions": number;
+                "tps": number;
+                "transaction_response_time_sla"?: Array<Record<string, unknown>>;
+                "transactions"?: Record<string, (Record<string, unknown>) | null>;
+              }) | null>;
+              "id": string;
+              "ignored_runtime_fields"?: Array<string>;
+              "imported_from"?: ({
+                "exported_at"?: (string) | null;
+                "format"?: string;
+                "imported_at": string;
+                "imported_by"?: string;
+                "source_application_name"?: string;
+                "source_domain_id"?: string;
+                "source_domain_name"?: string;
+                "source_instance_version"?: string;
+                "source_project_id"?: string;
+                "source_project_name"?: string;
+                "source_ref_key"?: string;
+                "source_release_name"?: string;
+                "source_test_id"?: string;
+              }) | null;
+              "joint_evidence"?: ({
+                "dimensions": Array<string>;
+                "population": string;
+              }) | null;
+              "live_metrics"?: ({
+                "active_vusers": number;
+                "avg_connect_ms"?: number;
+                "avg_dns_ms"?: number;
+                "avg_no_response_ms"?: (number) | null;
+                "avg_response_ms": number;
+                "avg_server_ms"?: (number) | null;
+                "avg_tls_ms"?: number;
+                "avg_ttfb_ms"?: number;
+                "avg_wait_ms"?: number;
+                "browser"?: ({
+                  "avg_blocking_resources"?: number;
+                  "avg_browser_process_cpu_pct"?: number;
+                  "avg_browser_process_mem_mb"?: number;
+                  "avg_cls_score"?: number;
+                  "avg_fcp_ms"?: number;
+                  "avg_inp_ms"?: number;
+                  "avg_js_heap_used_mb"?: number;
+                  "avg_lcp_ms"?: number;
+                  "avg_long_task_count"?: number;
+                  "avg_ttfb_ms"?: number;
+                  "document_loads": number;
+                  "samples": number;
+                }) | null;
+                "browser_by_device"?: Record<string, ({
+                  "avg_blocking_resources"?: number;
+                  "avg_browser_process_cpu_pct"?: number;
+                  "avg_browser_process_mem_mb"?: number;
+                  "avg_cls_score"?: number;
+                  "avg_fcp_ms"?: number;
+                  "avg_inp_ms"?: number;
+                  "avg_js_heap_used_mb"?: number;
+                  "avg_lcp_ms"?: number;
+                  "avg_long_task_count"?: number;
+                  "avg_ttfb_ms"?: number;
+                  "browser_engine"?: string;
+                  "device_platform"?: string;
+                  "device_profile"?: string;
+                  "device_tier"?: string;
+                  "document_loads": number;
+                  "samples": number;
+                }) | null>;
+                "browser_documents"?: ({
+                  "dropped_observations": number;
+                  "incomplete": boolean;
+                  "metrics": (Array<{
+                    "algorithm": string;
+                    "algorithm_sha256": string;
+                    "censored": number;
+                    "cohort"?: ({
+                      "browser_version": string;
+                      "cache_content_urls"?: (boolean) | null;
+                      "cache_enabled"?: (boolean) | null;
+                      "check_newer_versions"?: (boolean) | null;
+                      "cpu_throttle_rate": number;
+                      "device_scale_factor": number;
+                      "headless"?: (boolean) | null;
+                      "mobile"?: (boolean) | null;
+                      "network_bandwidth_kbps": number;
+                      "network_latency_ms": number;
+                      "new_user_policy": string;
+                      "new_user_policy_applied": boolean;
+                      "platform": string;
+                      "shaping_applied": boolean;
+                      "touch"?: (boolean) | null;
+                      "unavailable_reason"?: string;
+                      "version": number;
+                      "viewport_height": number;
+                      "viewport_width": number;
+                    }) | null;
+                    "device_profile": string;
+                    "distribution": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "eligible_final": number;
+                    "engine": string;
+                    "excluded_reasons"?: Record<string, number>;
+                    "frame_scope": string;
+                    "group"?: string;
+                    "lifecycle_phase": string;
+                    "metric": string;
+                    "provisional": number;
+                    "region"?: string;
+                    "unavailable_final": number;
+                    "unit": string;
+                    "unqualified_final": number;
+                  }>) | null;
+                  "version": number;
+                }) | null;
+                "by_region"?: Record<string, ({
+                  "avg_connect_ms"?: number;
+                  "avg_dns_ms"?: number;
+                  "avg_ms": number;
+                  "avg_no_response_ms"?: (number) | null;
+                  "avg_server_ms"?: (number) | null;
+                  "avg_tls_ms"?: number;
+                  "avg_ttfb_ms"?: number;
+                  "by_group"?: Record<string, (Record<string, unknown>) | null>;
+                  "byte_evidence"?: string;
+                  "byte_samples"?: number;
+                  "bytes_received"?: number;
+                  "bytes_sent"?: number;
+                  "correlation_count"?: number;
+                  "correlation_ids"?: Array<string>;
+                  "count": number;
+                  "dependency_target"?: string;
+                  "dependency_type"?: string;
+                  "errors": number;
+                  "exemplars"?: Array<Record<string, unknown>>;
+                  "groups"?: Array<string>;
+                  "last_error_at"?: string;
+                  "last_error_message"?: string;
+                  "last_status_code"?: number;
+                  "name": string;
+                  "p50_ms": number;
+                  "p90_ms": number;
+                  "p95_ms"?: number;
+                  "p99_ms": number;
+                  "percentile_quality"?: string;
+                  "phase_observed"?: (Record<string, unknown>) | null;
+                  "phase_percentiles"?: (Record<string, unknown>) | null;
+                  "server_telemetry"?: (Record<string, unknown>) | null;
+                  "tps": number;
+                }) | null>;
+                "capacity_status"?: ({
+                  "allocated_vusers": number;
+                  "available_generators": number;
+                  "by_protocol"?: Record<string, (Record<string, unknown>) | null>;
+                  "by_region"?: Record<string, (Record<string, unknown>) | null>;
+                  "queued_vusers": number;
+                  "recommended_generators": number;
+                  "rejected_vusers": number;
+                  "saturated": boolean;
+                }) | null;
+                "completed_iterations": number;
+                "dependency_health"?: Record<string, ({
+                  "avg_connect_ms"?: number;
+                  "avg_dns_ms"?: number;
+                  "avg_ms": number;
+                  "avg_no_response_ms"?: (number) | null;
+                  "avg_server_ms"?: (number) | null;
+                  "avg_tls_ms"?: number;
+                  "avg_ttfb_ms"?: number;
+                  "by_group"?: Record<string, (Record<string, unknown>) | null>;
+                  "byte_evidence"?: string;
+                  "byte_samples"?: number;
+                  "bytes_received"?: number;
+                  "bytes_sent"?: number;
+                  "correlation_count"?: number;
+                  "correlation_ids"?: Array<string>;
+                  "count": number;
+                  "dependency_target"?: string;
+                  "dependency_type"?: string;
+                  "errors": number;
+                  "exemplars"?: Array<Record<string, unknown>>;
+                  "groups"?: Array<string>;
+                  "last_error_at"?: string;
+                  "last_error_message"?: string;
+                  "last_status_code"?: number;
+                  "name": string;
+                  "p50_ms": number;
+                  "p90_ms": number;
+                  "p95_ms"?: number;
+                  "p99_ms": number;
+                  "percentile_quality"?: string;
+                  "phase_observed"?: (Record<string, unknown>) | null;
+                  "phase_percentiles"?: (Record<string, unknown>) | null;
+                  "server_telemetry"?: (Record<string, unknown>) | null;
+                  "tps": number;
+                }) | null>;
+                "dependency_map"?: ({
+                  "edges": Array<Record<string, unknown>>;
+                  "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "dynatrace"?: ({
+                  "capabilities"?: Record<string, Record<string, unknown>>;
+                  "connection_id": string;
+                  "connection_name"?: string;
+                  "last_polled_at"?: (string) | null;
+                  "last_successful_at"?: (string) | null;
+                  "logs"?: Array<Record<string, unknown>>;
+                  "message"?: string;
+                  "metrics"?: Record<string, number>;
+                  "problems"?: Array<Record<string, unknown>>;
+                  "status": string;
+                }) | null;
+                "elk"?: ({
+                  "connection_id": string;
+                  "connection_name"?: string;
+                  "last_polled_at"?: (string) | null;
+                  "last_successful_at"?: (string) | null;
+                  "message"?: string;
+                  "metrics"?: Record<string, number>;
+                  "observation"?: string;
+                  "samples"?: Array<Record<string, unknown>>;
+                  "status": string;
+                }) | null;
+                "error_breakdown"?: Record<string, number>;
+                "error_patterns"?: Array<{
+                  "actions"?: Array<string>;
+                  "affected_groups"?: Array<string>;
+                  "count": number;
+                  "error_pct"?: number;
+                  "evidence_count"?: number;
+                  "evidence_url"?: string;
+                  "first_seen": string;
+                  "latest_evidence_id"?: string;
+                  "latest_seen": string;
+                  "sample": string;
+                  "share_of_errors_pct"?: number;
+                  "signature": string;
+                  "snapshot_url"?: string;
+                  "status_code"?: number;
+                }>;
+                "error_pct": number;
+                "generator_resources"?: Record<string, ({
+                  "active_vusers": number;
+                  "error_pct"?: (number) | null;
+                  "generator_id": string;
+                  "impact_reasons"?: Array<string>;
+                  "p95_ms"?: number;
+                  "p99_ms"?: number;
+                  "pod_capacity"?: (Record<string, unknown>) | null;
+                  "region"?: string;
+                  "resources"?: (Record<string, unknown>) | null;
+                  "saturation_state"?: string;
+                  "target": string;
+                  "timestamp": string;
+                  "tps"?: number;
+                }) | null>;
+                "goal_gap_pct"?: (number) | null;
+                "goal_status"?: ({
+                  "breach_active"?: boolean;
+                  "breach_duration_sec"?: number;
+                  "cls_breached"?: boolean;
+                  "current_total_vusers": number;
+                  "current_tps": number;
+                  "dead_letter_rate_breached"?: boolean;
+                  "end_to_end_latency_breached"?: boolean;
+                  "error_breached"?: boolean;
+                  "error_count_breached"?: boolean;
+                  "inp_breached"?: boolean;
+                  "last_scale_at"?: (string) | null;
+                  "last_scale_direction"?: string;
+                  "last_scale_reason"?: string;
+                  "latency_breached"?: boolean;
+                  "lcp_breached"?: boolean;
+                  "live_table_note"?: string;
+                  "llm_goodput_breached"?: boolean;
+                  "llm_output_tokens_per_sec_breached"?: boolean;
+                  "llm_p95_tpot_breached"?: boolean;
+                  "llm_p95_ttft_breached"?: boolean;
+                  "llm_throttle_rate_breached"?: boolean;
+                  "max_error_count"?: (number) | null;
+                  "max_vusers"?: (number) | null;
+                  "min_vusers"?: (number) | null;
+                  "mode": string;
+                  "partition_skew_breached"?: boolean;
+                  "redelivery_rate_breached"?: boolean;
+                  "server_processing_breached"?: boolean;
+                  "stop_reason"?: string;
+                  "stop_triggered"?: boolean;
+                  "suggested_total_vusers"?: number;
+                  "target_average_tps"?: (number) | null;
+                  "throttled_requests_breached"?: boolean;
+                  "transfer_breached"?: boolean;
+                }) | null;
+                "goal_window_target_tps"?: number;
+                "goal_window_tps"?: number;
+                "groups"?: Record<string, ({
+                  "avg_response_ms": number;
+                  "completed_iterations"?: (number) | null;
+                  "errors": number;
+                  "goal_gap_pct"?: (number) | null;
+                  "goal_window_target_tps"?: number;
+                  "goal_window_tps"?: number;
+                  "name": string;
+                  "p50_ms": number;
+                  "p90_ms": number;
+                  "p95_ms"?: number;
+                  "p99_ms": number;
+                  "percentile_quality"?: string;
+                  "request_errors"?: number;
+                  "request_rate"?: number;
+                  "requests"?: number;
+                  "run_error_pct"?: (number) | null;
+                  "run_errors"?: (number) | null;
+                  "run_request_error_pct"?: (number) | null;
+                  "run_request_errors"?: (number) | null;
+                  "run_requests"?: (number) | null;
+                  "run_transactions"?: (number) | null;
+                  "target_tps"?: number;
+                  "throughput_gap_pct"?: number;
+                  "throughput_target_missed"?: boolean;
+                  "tps": number;
+                  "transactions": number;
+                  "vusers": number;
+                }) | null>;
+                "http_versions"?: ({
+                  "actions": number;
+                  "attempts"?: number;
+                  "by_fallback"?: Record<string, number>;
+                  "by_quic_error"?: Record<string, number>;
+                  "by_selection"?: Record<string, number>;
+                  "by_version"?: Record<string, number>;
+                  "fallback_ratio": {
+                    "denominator": number;
+                    "numerator": number;
+                    "value": number;
+                  };
+                  "fell_back"?: number;
+                  "finding"?: ({
+                    "breaches": Array<{
+                      "expected": number;
+                      "min_samples": number;
+                      "observed": {
+                        "denominator": number;
+                        "numerator": number;
+                        "value": number;
+                      };
+                      "ratio": string;
+                    }>;
+                    "summary": string;
+                    "top_reasons"?: Array<{
+                      "count": number;
+                      "reason": string;
+                    }>;
+                  }) | null;
+                  "http3_policies"?: number;
+                  "min_samples"?: number;
+                  "quic_attempted"?: number;
+                  "quic_failed"?: number;
+                  "quic_failure_ratio": {
+                    "denominator": number;
+                    "numerator": number;
+                    "value": number;
+                  };
+                  "upgrade_eligible"?: number;
+                }) | null;
+                "java_http"?: ({
+                  "actions"?: Record<string, {
+                    "diagnostics": ({
+                      "base64_decode_ms": {
+                        "buckets": Array<number>;
+                        "count": number;
+                        "max": number;
+                        "min": number;
+                        "sum": number;
+                      };
+                      "base64_encode_ms": {
+                        "buckets": Array<number>;
+                        "count": number;
+                        "max": number;
+                        "min": number;
+                        "sum": number;
+                      };
+                      "base64_per_retained": {
+                        "denominator_bytes": number;
+                        "numerator_bytes": number;
+                        "overflow"?: boolean;
+                        "samples": number;
+                      };
+                      "base64_work": {
+                        "base64_ms": number;
+                        "enclosing_ms": number;
+                        "samples": number;
+                      };
+                      "contained_object_footprint"?: ({
+                        "codec_samples": number;
+                        "java_deserialization_ms": {
+                          "buckets": Array<number>;
+                          "count": number;
+                          "max": number;
+                          "min": number;
+                          "sum": number;
+                        };
+                        "java_reachable_graph_bytes": {
+                          "count": number;
+                          "max_bytes": number;
+                          "min_bytes": number;
+                          "overflow"?: boolean;
+                          "sum_bytes": number;
+                        };
+                        "java_serialization_ms": {
+                          "buckets": Array<number>;
+                          "count": number;
+                          "max": number;
+                          "min": number;
+                          "sum": number;
+                        };
+                        "java_shallow_object_bytes": {
+                          "count": number;
+                          "max_bytes": number;
+                          "min_bytes": number;
+                          "overflow"?: boolean;
+                          "sum_bytes": number;
+                        };
+                        "jvm_version"?: string;
+                        "max_depth": number;
+                        "max_nodes": number;
+                        "reachable_graph_fallback_bytes": {
+                          "count": number;
+                          "max_bytes": number;
+                          "min_bytes": number;
+                          "overflow"?: boolean;
+                          "sum_bytes": number;
+                        };
+                        "reachable_graph_method": string;
+                        "retained_heap_note": string;
+                        "samples": number;
+                        "serialized_bytes": {
+                          "count": number;
+                          "max_bytes": number;
+                          "min_bytes": number;
+                          "overflow"?: boolean;
+                          "sum_bytes": number;
+                        };
+                        "shallow_available_samples": number;
+                        "shallow_fallback_bytes": {
+                          "count": number;
+                          "max_bytes": number;
+                          "min_bytes": number;
+                          "overflow"?: boolean;
+                          "sum_bytes": number;
+                        };
+                        "shallow_method": string;
+                        "traversal_exhausted_samples": number;
+                        "unavailable_reason"?: string;
+                        "unavailable_samples": number;
+                        "unique_objects": {
+                          "count": number;
+                          "max_bytes": number;
+                          "min_bytes": number;
+                          "overflow"?: boolean;
+                          "sum_bytes": number;
+                        };
+                      }) | null;
+                      "decoded_per_encoded": {
+                        "denominator_bytes": number;
+                        "numerator_bytes": number;
+                        "overflow"?: boolean;
+                        "samples": number;
+                      };
+                      "enclosing_ms": {
+                        "buckets": Array<number>;
+                        "count": number;
+                        "max": number;
+                        "min": number;
+                        "sum": number;
+                      };
+                      "incomplete"?: boolean;
+                      "invalid_samples": number;
+                      "mode": string;
+                      "object_footprint": string;
+                      "population"?: number;
+                      "prepared_per_decoded": {
+                        "denominator_bytes": number;
+                        "numerator_bytes": number;
+                        "overflow"?: boolean;
+                        "samples": number;
+                      };
+                      "prepared_request_body": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "request_compression_deflate": number;
+                      "request_compression_gzip": number;
+                      "request_compression_none": number;
+                      "request_decoded": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "request_encoded": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "response_base64": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "response_discarded": number;
+                      "response_retained": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "response_unavailable": number;
+                      "response_window": number;
+                      "sample_limit_reached"?: boolean;
+                      "samples": number;
+                      "version": number;
+                    }) | null;
+                    "population": number;
+                  }>;
+                  "incomplete"?: boolean;
+                  "unavailable_reason"?: string;
+                  "version": number;
+                }) | null;
+                "latency"?: ({
+                  "targets": Array<Record<string, unknown>>;
+                }) | null;
+                "llm"?: ({
+                  "by_action"?: Record<string, (Record<string, unknown>) | null>;
+                  "goodput_pct"?: number;
+                  "incomplete"?: boolean;
+                  "input_tokens_per_sec"?: number;
+                  "interval_input_tokens_per_sec"?: number;
+                  "interval_output_tokens_per_sec"?: number;
+                  "interval_requests"?: number;
+                  "interval_summary"?: (Record<string, unknown>) | null;
+                  "output_tokens_per_sec"?: number;
+                  "rolling_window_seconds"?: number;
+                  "summary"?: (Record<string, unknown>) | null;
+                  "throttle_rate_pct"?: number;
+                  "total_tokens_per_sec"?: number;
+                  "truncation_rate_pct"?: number;
+                }) | null;
+                "load_levels"?: Array<{
+                  "duration": string;
+                  "group": string;
+                  "kind"?: string;
+                  "name"?: string;
+                  "stage_index": number;
+                  "started_at": string;
+                  "target_tps"?: number;
+                  "target_vusers": number;
+                  "warmup"?: boolean;
+                }>;
+                "messaging"?: Record<string, ({
+                  "dimensions": Array<Record<string, unknown>>;
+                  "incomplete"?: boolean;
+                }) | null>;
+                "messaging_progress"?: ({
+                  "captured_at": string;
+                  "dropped_rows"?: number;
+                  "incomplete"?: boolean;
+                  "lifecycle"?: string;
+                  "rows": Array<Record<string, unknown>>;
+                  "unavailable_reason"?: string;
+                  "version": number;
+                }) | null;
+                "native_evidence"?: ({
+                  "dimensions": Record<string, Record<string, Record<string, unknown>>>;
+                  "incomplete"?: boolean;
+                  "joint"?: (Record<string, unknown>) | null;
+                  "joint_publications"?: Array<(Record<string, unknown>) | null>;
+                  "publication"?: (Record<string, unknown>) | null;
+                  "version": number;
+                  "window_seconds": number;
+                }) | null;
+                "network_profiles"?: Record<string, ({
+                  "avg_connect_ms"?: number;
+                  "avg_dns_ms"?: number;
+                  "avg_ms": number;
+                  "avg_no_response_ms"?: (number) | null;
+                  "avg_server_ms"?: (number) | null;
+                  "avg_tls_ms"?: number;
+                  "avg_ttfb_ms"?: number;
+                  "by_group"?: Record<string, (Record<string, unknown>) | null>;
+                  "byte_evidence"?: string;
+                  "byte_samples"?: number;
+                  "bytes_received"?: number;
+                  "bytes_sent"?: number;
+                  "correlation_count"?: number;
+                  "correlation_ids"?: Array<string>;
+                  "count": number;
+                  "dependency_target"?: string;
+                  "dependency_type"?: string;
+                  "errors": number;
+                  "exemplars"?: Array<Record<string, unknown>>;
+                  "groups"?: Array<string>;
+                  "last_error_at"?: string;
+                  "last_error_message"?: string;
+                  "last_status_code"?: number;
+                  "name": string;
+                  "p50_ms": number;
+                  "p90_ms": number;
+                  "p95_ms"?: number;
+                  "p99_ms": number;
+                  "percentile_quality"?: string;
+                  "phase_observed"?: (Record<string, unknown>) | null;
+                  "phase_percentiles"?: (Record<string, unknown>) | null;
+                  "server_telemetry"?: (Record<string, unknown>) | null;
+                  "tps": number;
+                }) | null>;
+                "observation_state"?: string;
+                "observation_valid_until"?: (string) | null;
+                "p50_ms": number;
+                "p90_ms": number;
+                "p95_ms": number;
+                "p99_ms": number;
+                "percentile_quality"?: string;
+                "phase_observed"?: ({
+                  "connect": number;
+                  "dns": number;
+                  "no_ttfb"?: number;
+                  "no_ttfb_remainder_ms"?: number;
+                  "no_ttfb_setup_ms"?: number;
+                  "tls": number;
+                }) | null;
+                "phase_percentiles"?: ({
+                  "connect"?: (Record<string, unknown>) | null;
+                  "dns"?: (Record<string, unknown>) | null;
+                  "download"?: (Record<string, unknown>) | null;
+                  "server"?: (Record<string, unknown>) | null;
+                  "tls"?: (Record<string, unknown>) | null;
+                  "version": number;
+                }) | null;
+                "properties"?: Record<string, ({
+                  "avg_connect_ms"?: number;
+                  "avg_dns_ms"?: number;
+                  "avg_ms": number;
+                  "avg_no_response_ms"?: (number) | null;
+                  "avg_server_ms"?: (number) | null;
+                  "avg_tls_ms"?: number;
+                  "avg_ttfb_ms"?: number;
+                  "by_group"?: Record<string, (Record<string, unknown>) | null>;
+                  "byte_evidence"?: string;
+                  "byte_samples"?: number;
+                  "bytes_received"?: number;
+                  "bytes_sent"?: number;
+                  "correlation_count"?: number;
+                  "correlation_ids"?: Array<string>;
+                  "count": number;
+                  "dependency_target"?: string;
+                  "dependency_type"?: string;
+                  "errors": number;
+                  "exemplars"?: Array<Record<string, unknown>>;
+                  "groups"?: Array<string>;
+                  "last_error_at"?: string;
+                  "last_error_message"?: string;
+                  "last_status_code"?: number;
+                  "name": string;
+                  "p50_ms": number;
+                  "p90_ms": number;
+                  "p95_ms"?: number;
+                  "p99_ms": number;
+                  "percentile_quality"?: string;
+                  "phase_observed"?: (Record<string, unknown>) | null;
+                  "phase_percentiles"?: (Record<string, unknown>) | null;
+                  "server_telemetry"?: (Record<string, unknown>) | null;
+                  "tps": number;
+                }) | null>;
+                "request_errors"?: number;
+                "request_rate"?: number;
+                "requests"?: number;
+                "resources"?: ({
+                  "container_cpu_limit_cores"?: number;
+                  "container_cpu_periods_delta"?: number;
+                  "container_cpu_throttled_periods_delta"?: number;
+                  "container_cpu_throttled_seconds_rate"?: number;
+                  "container_cpu_usage_pct"?: number;
+                  "container_memory_fail_count_delta"?: number;
+                  "container_memory_limit_mb"?: number;
+                  "container_memory_usage_pct"?: number;
+                  "container_memory_working_set_mb"?: number;
+                  "container_oom_kill_count_delta"?: number;
+                  "cpu_free_pct": number;
+                  "cpu_iowait_pct"?: number;
+                  "cpu_process_pct": number;
+                  "cpu_process_pct_max"?: number;
+                  "cpu_steal_pct"?: number;
+                  "cpu_system_pct"?: number;
+                  "cpu_user_pct"?: number;
+                  "disk_in_progress"?: number;
+                  "disk_io_time_pct"?: number;
+                  "disk_read_kbps": number;
+                  "disk_weighted_io_time_pct"?: number;
+                  "disk_write_kbps": number;
+                  "ephemeral_port_utilization_pct"?: number;
+                  "external_metrics"?: Record<string, number>;
+                  "gc_count_delta"?: number;
+                  "gc_pause_ms"?: number;
+                  "goroutine_count"?: number;
+                  "heap_alloc_mb"?: number;
+                  "heap_in_use_mb"?: number;
+                  "load1"?: number;
+                  "load15"?: number;
+                  "load5"?: number;
+                  "mem_free_mb": number;
+                  "mem_process_mb": number;
+                  "net_drop_in_per_sec"?: number;
+                  "net_drop_out_per_sec"?: number;
+                  "net_error_in_per_sec"?: number;
+                  "net_error_out_per_sec"?: number;
+                  "net_recv_kbps": number;
+                  "net_sent_kbps": number;
+                  "open_fd_count"?: number;
+                  "tcp_established"?: number;
+                  "tcp_retransmits_per_sec"?: number;
+                  "tcp_time_wait"?: number;
+                  "thread_count"?: number;
+                }) | null;
+                "run_error_pct"?: (number) | null;
+                "run_request_error_pct"?: (number) | null;
+                "run_request_errors"?: (number) | null;
+                "run_total_errors"?: (number) | null;
+                "run_total_requests"?: (number) | null;
+                "run_total_transactions"?: (number) | null;
+                "soap_operations"?: Record<string, ({
+                  "avg_connect_ms"?: number;
+                  "avg_dns_ms"?: number;
+                  "avg_ms": number;
+                  "avg_no_response_ms"?: (number) | null;
+                  "avg_server_ms"?: (number) | null;
+                  "avg_tls_ms"?: number;
+                  "avg_ttfb_ms"?: number;
+                  "by_group"?: Record<string, (Record<string, unknown>) | null>;
+                  "byte_evidence"?: string;
+                  "byte_samples"?: number;
+                  "bytes_received"?: number;
+                  "bytes_sent"?: number;
+                  "correlation_count"?: number;
+                  "correlation_ids"?: Array<string>;
+                  "count": number;
+                  "dependency_target"?: string;
+                  "dependency_type"?: string;
+                  "errors": number;
+                  "exemplars"?: Array<Record<string, unknown>>;
+                  "groups"?: Array<string>;
+                  "last_error_at"?: string;
+                  "last_error_message"?: string;
+                  "last_status_code"?: number;
+                  "name": string;
+                  "p50_ms": number;
+                  "p90_ms": number;
+                  "p95_ms"?: number;
+                  "p99_ms": number;
+                  "percentile_quality"?: string;
+                  "phase_observed"?: (Record<string, unknown>) | null;
+                  "phase_percentiles"?: (Record<string, unknown>) | null;
+                  "server_telemetry"?: (Record<string, unknown>) | null;
+                  "tps": number;
+                }) | null>;
+                "statistical_findings"?: Array<{
+                  "advisory": boolean;
+                  "baseline_end": string;
+                  "baseline_start": string;
+                  "timestamp": string;
+                }>;
+                "target_tps"?: number;
+                "telemetry"?: ({
+                  "acceptance"?: ({
+                    "criteria": Array<{
+                      "advisory"?: boolean;
+                      "bound"?: string;
+                      "comparator": string;
+                      "criterion": string;
+                      "denominator"?: (number) | null;
+                      "numerator"?: (number) | null;
+                      "observed"?: (number) | null;
+                      "outcome": string;
+                      "reason"?: string;
+                      "threshold": number;
+                      "unit": string;
+                    }>;
+                    "exclusions"?: Array<string>;
+                    "mode": string;
+                    "outcome": string;
+                    "policy"?: ({
+                      "applied": boolean;
+                      "id": string;
+                      "kind": string;
+                      "name": string;
+                      "revision": number;
+                      "sha256": string;
+                      "source": string;
+                    }) | null;
+                    "provisional"?: boolean;
+                    "reasons"?: Array<string>;
+                  }) | null;
+                  "browser_render_lag_ms"?: number;
+                  "collected_at"?: string;
+                  "controller_fanout_lag_ms"?: number;
+                  "controller_received_at"?: string;
+                  "coverage"?: ({
+                    "observed_ms": number;
+                    "observer_lost"?: string;
+                    "source_requirements"?: boolean;
+                    "sources": Array<{
+                      "observed_ms": number;
+                      "required_ms": number;
+                      "source": string;
+                      "truncated"?: boolean;
+                      "unknown_ms": number;
+                    }>;
+                    "truncated"?: boolean;
+                    "unknown_ms": number;
+                    "window_end": string;
+                    "window_ms": number;
+                    "window_start": string;
+                  }) | null;
+                  "dropped_results"?: number;
+                  "dropped_results_available"?: boolean;
+                  "dropped_subscriber_batches"?: number;
+                  "generator_processing_lag_ms"?: number;
+                  "generator_published_at"?: string;
+                  "history_points"?: number;
+                  "interval_condition_labels"?: Array<string>;
+                  "loss"?: ({
+                    "dropped_results"?: ({
+                      "reason"?: string;
+                      "state": string;
+                      "value": number;
+                    }) | null;
+                    "dropped_subscriber_batches"?: ({
+                      "reason"?: string;
+                      "state": string;
+                      "value": number;
+                    }) | null;
+                    "lost_publications"?: ({
+                      "reason"?: string;
+                      "state": string;
+                      "value": number;
+                    }) | null;
+                    "shedded_arrivals"?: ({
+                      "reason"?: string;
+                      "state": string;
+                      "value": number;
+                    }) | null;
+                    "websocket_dropped_events"?: ({
+                      "reason"?: string;
+                      "state": string;
+                      "value": number;
+                    }) | null;
+                    "websocket_dropped_messages"?: ({
+                      "reason"?: string;
+                      "state": string;
+                      "value": number;
+                    }) | null;
+                  }) | null;
+                  "missing_metric_windows"?: number;
+                  "policy_segments"?: Array<Record<string, unknown>>;
+                  "publication"?: (Record<string, unknown>) | null;
+                  "published_at"?: string;
+                  "render_population"?: (Record<string, unknown>) | null;
+                  "sample_age_ms"?: number;
+                  "sample_age_quality"?: ({
+                    "lower_bound_ms"?: (number) | null;
+                    "qualified": boolean;
+                    "reason"?: string;
+                    "uncertainty_ms"?: number;
+                  }) | null;
+                  "sample_age_unavailable"?: boolean;
+                  "shedded_arrivals"?: number;
+                  "sources"?: ({
+                    "epochs": number;
+                    "legacy_epochs"?: number;
+                    "loss_exact": boolean;
+                    "lost_publications": number;
+                    "sources": number;
+                    "truncated"?: boolean;
+                    "unobserved_generations"?: number;
+                  }) | null;
+                  "stage_budgets"?: Array<{
+                    "enabled": boolean;
+                    "limit_ms": number;
+                    "stage": string;
+                  }>;
+                  "stage_distributions"?: Array<Record<string, unknown>>;
+                  "transport_lag_ms"?: number;
+                  "transport_lag_quality"?: ({
+                    "lower_bound_ms"?: (number) | null;
+                    "qualified": boolean;
+                    "reason"?: string;
+                    "uncertainty_ms"?: number;
+                  }) | null;
+                  "validity_findings"?: Array<Record<string, unknown>>;
+                  "websocket_clients"?: number;
+                  "websocket_dropped_events"?: number;
+                  "websocket_dropped_messages"?: number;
+                }) | null;
+                "telemetry_policy"?: ({
+                  "availability": string;
+                  "policy"?: ({
+                    "budgets": Array<{
+                      "enabled": boolean;
+                      "limit_ms": number;
+                      "stage": string;
+                    }>;
+                    "cadence_scope": string;
+                    "capture_boundary": string;
+                    "captured_at": string;
+                    "classification_algorithm": string;
+                    "coverage_rule": string;
+                    "definition_sha256"?: string;
+                    "expected_controller_publication_interval_ms": number;
+                    "hash": string;
+                    "policy_id": string;
+                    "revision": number;
+                    "schema_version": string;
+                    "sustained_breach_window_ms": number;
+                  }) | null;
+                  "reason"?: string;
+                }) | null;
+                "telemetry_status"?: ({
+                  "breach_active"?: boolean;
+                  "breach_duration_sec"?: number;
+                  "breach_started_at"?: (string) | null;
+                  "condition_labels"?: Array<string>;
+                  "conditions"?: Array<string>;
+                  "current_signature"?: string;
+                  "last_observed_at": string;
+                  "last_transition_at"?: string;
+                  "policy_segment"?: number;
+                  "severity": string;
+                  "stage_budgets"?: Array<{
+                    "enabled": boolean;
+                    "limit_ms": number;
+                    "stage": string;
+                  }>;
+                  "status": string;
+                  "summary"?: string;
+                  "sustained_breach"?: boolean;
+                  "unscored"?: Array<string>;
+                }) | null;
+                "throughput_gap_pct"?: number;
+                "throughput_target_missed"?: boolean;
+                "timestamp": string;
+                "total_errors": number;
+                "total_transactions": number;
+                "tps": number;
+                "transaction_response_time_sla"?: Array<{
+                  "eligible_success_count": number;
+                  "excluded_error_count": number;
+                  "group": string;
+                  "met_pct": number;
+                  "missed_count": number;
+                  "missed_pct": number;
+                  "required_met_pct": number;
+                  "status": string;
+                  "threshold_ms": number;
+                  "total_count": number;
+                  "transaction": string;
+                }>;
+                "transactions"?: Record<string, ({
+                  "avg_connect_ms"?: number;
+                  "avg_dns_ms"?: number;
+                  "avg_ms": number;
+                  "avg_no_response_ms"?: (number) | null;
+                  "avg_server_ms"?: (number) | null;
+                  "avg_tls_ms"?: number;
+                  "avg_ttfb_ms"?: number;
+                  "by_group"?: Record<string, (Record<string, unknown>) | null>;
+                  "byte_evidence"?: string;
+                  "byte_samples"?: number;
+                  "bytes_received"?: number;
+                  "bytes_sent"?: number;
+                  "correlation_count"?: number;
+                  "correlation_ids"?: Array<string>;
+                  "count": number;
+                  "dependency_target"?: string;
+                  "dependency_type"?: string;
+                  "errors": number;
+                  "exemplars"?: Array<Record<string, unknown>>;
+                  "groups"?: Array<string>;
+                  "last_error_at"?: string;
+                  "last_error_message"?: string;
+                  "last_status_code"?: number;
+                  "name": string;
+                  "p50_ms": number;
+                  "p90_ms": number;
+                  "p95_ms"?: number;
+                  "p99_ms": number;
+                  "percentile_quality"?: string;
+                  "phase_observed"?: (Record<string, unknown>) | null;
+                  "phase_percentiles"?: (Record<string, unknown>) | null;
+                  "server_telemetry"?: (Record<string, unknown>) | null;
+                  "tps": number;
+                }) | null>;
+              }) | null;
+              "monitor_bindings"?: ({
+                "project_id": string;
+                "revision": number;
+                "scenario_id": string;
+                "sources": Array<{
+                  "required": boolean;
+                  "source_id": string;
+                }>;
+              }) | null;
+              "monitor_warnings"?: Array<string>;
+              "name": string;
+              "paused_at"?: (string) | null;
+              "pending_reason"?: string;
+              "pending_since"?: (string) | null;
+              "project_id"?: string;
+              "queue_position"?: number;
+              "ref_key"?: string;
+              "release_id"?: string;
+              "resource_baseline"?: boolean;
+              "runtime_settings"?: ({
+                "appium"?: ({
+                  "capabilities"?: Record<string, unknown>;
+                  "element_timeout_ms"?: number;
+                  "server_url"?: string;
+                  "session_timeout_ms"?: number;
+                }) | null;
+                "auto_transactions"?: string;
+                "base_url"?: string;
+                "browser"?: ({
+                  "device_profile"?: string;
+                  "headless"?: (boolean) | null;
+                  "orientation"?: string;
+                  "touch_mode"?: (boolean) | null;
+                }) | null;
+                "browser_config"?: ({
+                  "available_screen_height"?: number;
+                  "available_screen_width"?: number;
+                  "cache_content_urls"?: (boolean) | null;
+                  "cache_enabled"?: (boolean) | null;
+                  "capture_document_metrics"?: (boolean) | null;
+                  "capture_interactions"?: (boolean) | null;
+                  "capture_screenshots"?: string;
+                  "check_newer_versions"?: (boolean) | null;
+                  "client_certificates"?: Array<Record<string, unknown>>;
+                  "client_metrics"?: (boolean) | null;
+                  "device_profile"?: string;
+                  "download_resources"?: string;
+                  "engine"?: string;
+                  "ept_calibration"?: (boolean) | null;
+                  "experience_canary"?: boolean;
+                  "geolocation"?: Record<string, unknown>;
+                  "har_artifact_dir"?: string;
+                  "har_capture"?: string;
+                  "har_capture_policy"?: string;
+                  "har_sla_threshold_ms"?: number;
+                  "headless"?: (boolean) | null;
+                  "http_credentials"?: Record<string, unknown>;
+                  "locale"?: string;
+                  "new_user_per_iteration"?: (boolean) | null;
+                  "orientation"?: string;
+                  "proxy"?: Record<string, unknown>;
+                  "quic"?: string;
+                  "review_policy"?: Record<string, unknown>;
+                  "session"?: (Record<string, unknown>) | null;
+                  "slow_mo_ms"?: number;
+                  "storage_state"?: string;
+                  "system_language"?: string;
+                  "timezone"?: string;
+                  "touch_mode"?: (boolean) | null;
+                  "traceparent"?: (boolean) | null;
+                  "user_agent"?: string;
+                  "viewport"?: Record<string, unknown>;
+                }) | null;
+                "browser_emulation"?: ({
+                  "browser_type"?: string;
+                  "browser_version"?: string;
+                  "cache"?: (Record<string, unknown>) | null;
+                  "custom_user_agent"?: string;
+                  "language"?: string;
+                  "mode"?: string;
+                  "platform"?: string;
+                }) | null;
+                "database"?: ({
+                  "conn_max_lifetime_ms"?: number;
+                  "driver"?: string;
+                  "dsn"?: string;
+                  "dsn_secret"?: string;
+                  "max_idle_conns"?: number;
+                  "max_open_conns"?: number;
+                  "max_rows"?: number;
+                  "query_timeout_ms"?: number;
+                  "read_only"?: boolean;
+                  "rollback_on_teardown"?: boolean;
+                }) | null;
+                "env"?: Record<string, string>;
+                "error_handling"?: ({
+                  "continue_on_error"?: (boolean) | null;
+                  "fail_transaction_on_error_message"?: (boolean) | null;
+                  "honor_retry_after"?: boolean;
+                  "max_retries"?: number;
+                  "retry_after_max_ms"?: number;
+                  "retry_backoff"?: string;
+                  "retry_delay_ms"?: number;
+                  "retry_on"?: Array<string>;
+                  "snapshot_on_error"?: boolean;
+                }) | null;
+                "eventhubs"?: ({
+                  "auth_type"?: string;
+                  "checkpoint_container_url"?: string;
+                  "connection_string"?: string;
+                  "connection_string_secret"?: string;
+                  "consumer_group"?: string;
+                  "consumer_mode"?: string;
+                  "event_hub"?: string;
+                  "mock"?: boolean;
+                  "namespace"?: string;
+                  "observe_partition_tail"?: boolean;
+                  "owner_level"?: (number) | null;
+                  "partition_id"?: string;
+                  "partition_key"?: string;
+                  "processor_max_partitions"?: number;
+                  "start_position"?: string;
+                  "tail_poll_interval_ms"?: number;
+                  "timeout_ms"?: number;
+                }) | null;
+                "grpc"?: ({
+                  "authority"?: string;
+                  "max_recv_msg_size"?: number;
+                  "metadata"?: Record<string, string>;
+                  "plain_text"?: boolean;
+                  "proto_files"?: Array<string>;
+                  "timeout_ms"?: number;
+                  "use_reflection"?: boolean;
+                }) | null;
+                "http"?: ({
+                  "accept_encoding"?: string;
+                  "accept_language"?: string;
+                  "aura_recorded_failures"?: string;
+                  "auth"?: Record<string, unknown>;
+                  "cache_enabled"?: (boolean) | null;
+                  "cache_excluded_mime_types"?: Array<string>;
+                  "cache_max_unused_iterations"?: number;
+                  "challenge_delay_ms"?: number;
+                  "clear_cookies_per_iteration"?: (boolean) | null;
+                  "connect_timeout_ms"?: number;
+                  "content_check_error_limit"?: number;
+                  "cookies_enabled"?: (boolean) | null;
+                  "default_header_list"?: Array<Record<string, unknown>>;
+                  "default_headers"?: Record<string, string>;
+                  "dns_cache"?: (boolean) | null;
+                  "fail_noncritical_resources"?: (boolean) | null;
+                  "html_excluded_mime_types"?: Array<string>;
+                  "html_parse_mode"?: string;
+                  "http_errors_as_warnings"?: (boolean) | null;
+                  "idle_timeout_ms"?: number;
+                  "ip_version"?: string;
+                  "keep_alive"?: (boolean) | null;
+                  "legacy_html_checks"?: (boolean) | null;
+                  "max_conns_per_host"?: number;
+                  "max_idle_conns"?: number;
+                  "max_meta_refresh"?: number;
+                  "max_redirects"?: (number) | null;
+                  "page_timeout_ms"?: number;
+                  "proxy"?: Record<string, unknown>;
+                  "proxy_mode"?: string;
+                  "quic"?: (Record<string, unknown>) | null;
+                  "receive_buffer_bytes"?: number;
+                  "request_timeout_ms"?: number;
+                  "resource_timeout_as_warning"?: (boolean) | null;
+                  "tls"?: Record<string, unknown>;
+                  "tls_timeout_ms"?: number;
+                  "traceparent"?: (boolean) | null;
+                  "traceparent_sampled"?: (boolean) | null;
+                  "user_agent"?: string;
+                  "version"?: string;
+                }) | null;
+                "iterations"?: (number) | null;
+                "java_http"?: ({
+                  "accept"?: string;
+                  "body_encoding"?: string;
+                  "codec"?: string;
+                  "content_type"?: string;
+                  "extractor_type"?: string;
+                  "helper_mode"?: string;
+                  "object_schema"?: string;
+                  "preserve_binary_result"?: boolean;
+                  "request_mapping"?: Record<string, string>;
+                  "response_mapping"?: Record<string, string>;
+                }) | null;
+                "java_vuser"?: ({
+                  "action_timeout_ms"?: number;
+                  "additional_vm_parameters"?: Array<string>;
+                  "classpath"?: Array<string>;
+                  "dedicated_class_loader"?: (boolean) | null;
+                  "jdk_home"?: string;
+                  "jdk_selection"?: string;
+                  "jvm_sharing"?: string;
+                  "param_left_brace"?: string;
+                  "param_right_brace"?: string;
+                  "skip_parameter_evaluation"?: (boolean) | null;
+                  "startup_timeout_ms"?: number;
+                  "use_xbootclasspath"?: (boolean) | null;
+                  "vusers_per_jvm"?: number;
+                }) | null;
+                "jms"?: ({
+                  "acknowledgement"?: string;
+                  "broker_url"?: string;
+                  "client_id"?: string;
+                  "delivery_mode"?: string;
+                  "destination"?: string;
+                  "destination_type"?: string;
+                  "message_vpn"?: string;
+                  "mock"?: boolean;
+                  "password"?: string;
+                  "properties"?: Record<string, string>;
+                  "provider"?: string;
+                  "reply_to"?: string;
+                  "subscription"?: string;
+                  "timeout_ms"?: number;
+                  "tls"?: (Record<string, unknown>) | null;
+                  "username"?: string;
+                }) | null;
+                "kafka"?: ({
+                  "acks"?: string;
+                  "auto_offset_reset"?: string;
+                  "brokers"?: Array<string>;
+                  "client_id"?: string;
+                  "compression"?: string;
+                  "consumer_group"?: string;
+                  "consumer_transactions"?: boolean;
+                  "idempotence"?: string;
+                  "isolation_level"?: string;
+                  "max_message_bytes"?: number;
+                  "mock"?: boolean;
+                  "oauth"?: (Record<string, unknown>) | null;
+                  "oauth_scope"?: string;
+                  "partition_strategy"?: string;
+                  "partitions"?: number;
+                  "producer"?: (Record<string, unknown>) | null;
+                  "profile"?: string;
+                  "properties"?: Record<string, string>;
+                  "sasl_mechanism"?: string;
+                  "sasl_password"?: string;
+                  "sasl_password_secret"?: string;
+                  "sasl_username"?: string;
+                  "schema"?: string;
+                  "schema_id"?: number;
+                  "schema_registry_url"?: string;
+                  "security_protocol"?: string;
+                  "serialization"?: string;
+                  "subject"?: string;
+                  "timeout_ms"?: number;
+                  "tls"?: (Record<string, unknown>) | null;
+                  "topic"?: string;
+                  "transactional_id"?: string;
+                }) | null;
+                "log"?: ({
+                  "error_buffer_bytes"?: number;
+                  "extended_options"?: Array<string>;
+                  "level"?: string;
+                  "max_response_bytes"?: number;
+                  "on_error_only"?: boolean;
+                  "redact_run_evidence"?: (boolean) | null;
+                }) | null;
+                "log_level"?: string;
+                "network"?: ({
+                  "address"?: string;
+                  "base_dn"?: string;
+                  "from"?: string;
+                  "host"?: string;
+                  "password"?: string;
+                  "port"?: number;
+                  "subprotocol"?: string;
+                  "timeout_ms"?: number;
+                  "tls"?: boolean;
+                  "to"?: Array<string>;
+                  "username"?: string;
+                }) | null;
+                "override_fields"?: Array<string>;
+                "pacing"?: ({
+                  "arrival_process"?: string;
+                  "burstiness"?: number;
+                  "delay_ms"?: number;
+                  "interval_ms"?: number;
+                  "max_delay_ms"?: number;
+                  "max_interval_ms"?: number;
+                  "min_delay_ms"?: number;
+                  "min_interval_ms"?: number;
+                  "quota"?: (Record<string, unknown>) | null;
+                  "rate_stages"?: Array<Record<string, unknown>>;
+                  "seed"?: (number) | null;
+                  "tps"?: number;
+                  "type": string;
+                }) | null;
+                "redaction_rules"?: Array<{
+                  "name"?: string;
+                  "pattern": string;
+                  "replacement"?: string;
+                }>;
+                "results"?: ({
+                  "csv_exports"?: Array<Record<string, unknown>>;
+                  "message_detail"?: (Record<string, unknown>) | null;
+                  "property_analytics"?: Array<Record<string, unknown>>;
+                  "protocol_mix"?: (Record<string, unknown>) | null;
+                }) | null;
+                "run_logic"?: ({
+                  "action_sequence"?: Array<string>;
+                  "auto_transactions"?: string;
+                  "block_scheduling"?: string;
+                  "blocks"?: Array<Record<string, unknown>>;
+                  "global_iterations"?: number;
+                  "iterations"?: number;
+                  "max_in_flight"?: number;
+                  "max_transactions"?: number;
+                  "termination_mode"?: string;
+                  "workload_model"?: string;
+                }) | null;
+                "soap"?: ({
+                  "fault_handling"?: Record<string, unknown>;
+                  "namespaces"?: Record<string, string>;
+                  "version"?: string;
+                  "ws_security"?: (Record<string, unknown>) | null;
+                }) | null;
+                "think_time"?: ({
+                  "distribution"?: string;
+                  "force"?: boolean;
+                  "ignore"?: boolean;
+                  "limit_ms"?: number;
+                  "max_ms"?: number;
+                  "max_percent"?: number;
+                  "mean_ms": number;
+                  "min_ms"?: number;
+                  "min_percent"?: number;
+                  "multiplier"?: number;
+                  "std_ms"?: number;
+                  "type": string;
+                }) | null;
+                "web_runtime"?: ({
+                  "additional_attributes"?: Record<string, string>;
+                  "content_checks"?: Array<Record<string, unknown>>;
+                  "data_formatting"?: Record<string, unknown>;
+                  "download_filters"?: Record<string, unknown>;
+                  "network_profiles"?: Array<Record<string, unknown>>;
+                  "network_simulation"?: Record<string, unknown>;
+                  "source_ips"?: Array<string>;
+                  "streaming"?: Record<string, unknown>;
+                }) | null;
+                "websocket"?: ({
+                  "callback_interval_ms"?: number;
+                  "compression"?: boolean;
+                  "max_message_size"?: number;
+                  "origin"?: string;
+                  "read_timeout_ms"?: number;
+                  "reconnect"?: (boolean) | null;
+                  "subprotocol"?: string;
+                  "write_timeout_ms"?: number;
+                }) | null;
+              }) | null;
+              "runtime_settings_review"?: ({
+                "blocking_findings"?: Array<{
+                  "area"?: string;
+                  "concept"?: string;
+                  "evidence"?: Array<string>;
+                  "group"?: string;
+                  "id": string;
+                  "protocol"?: string;
+                  "recommended_action"?: string;
+                  "scope": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "severity": string;
+                  "status": string;
+                  "summary": string;
+                }>;
+                "findings"?: Array<{
+                  "area"?: string;
+                  "concept"?: string;
+                  "evidence"?: Array<string>;
+                  "group"?: string;
+                  "id": string;
+                  "protocol"?: string;
+                  "recommended_action"?: string;
+                  "scope": string;
+                  "script_id"?: string;
+                  "script_name"?: string;
+                  "severity": string;
+                  "status": string;
+                  "summary": string;
+                }>;
+                "status": string;
+                "status_counts"?: Record<string, number>;
+                "summary"?: string;
+                "warnings"?: Array<string>;
+              }) | null;
+              "scenario_auto_assigned"?: boolean;
+              "scenario_id"?: string;
+              "scenario_mode"?: string;
+              "scheduled_start_at"?: (string) | null;
+              "script_id"?: string;
+              "script_name"?: string;
+              "script_shakeout"?: boolean;
+              "script_sourced_redaction_dropped_groups"?: Array<string>;
+              "sparkline"?: Array<{
+                "timestamp": string;
+                "tps": number;
+              }>;
+              "start_authorization"?: ({
+                "capacity_shortfall"?: ({
+                  "approved_at": string;
+                  "approved_by_display_name"?: string;
+                  "approved_by_subject"?: string;
+                  "available_generators": number;
+                  "recommended_generators": number;
+                  "shortfall_generators": number;
+                  "total_vusers": number;
+                }) | null;
+                "script_shakeout"?: ({
+                  "approved_at": string;
+                  "approved_by_display_name"?: string;
+                  "approved_by_subject"?: string;
+                  "review_evidence_sha256"?: string;
+                }) | null;
+                "script_shakeout_pass"?: ({
+                  "evidence_sha256": string;
+                  "passed_at": string;
+                  "reusable_after_restart"?: boolean;
+                }) | null;
+              }) | null;
+              "start_delay"?: string;
+              "started_at"?: (string) | null;
+              "started_by_display_name"?: string;
+              "started_by_subject"?: string;
+              "status": string;
+              "stopped_by_display_name"?: string;
+              "stopped_by_subject"?: string;
+              "telemetry_acceptance_policy_id"?: string;
+              "telemetry_budget_policy_id"?: string;
+              "telemetry_health"?: ({
+                "breach_active"?: boolean;
+                "breach_duration_sec"?: number;
+                "breach_started_at"?: (string) | null;
+                "condition_labels"?: Array<string>;
+                "conditions"?: Array<string>;
+                "current_signature"?: string;
+                "last_observed_at": string;
+                "last_transition_at"?: string;
+                "policy_segment"?: number;
+                "severity": string;
+                "stage_budgets"?: Array<{
+                  "enabled": boolean;
+                  "limit_ms": number;
+                  "stage": string;
+                }>;
+                "status": string;
+                "summary"?: string;
+                "sustained_breach"?: boolean;
+                "unscored"?: Array<string>;
+              }) | null;
+              "telemetry_policy_segments"?: Array<{
+                "effective_at": string;
+                "policy": ({
+                  "budgets": Array<{
+                    "enabled": boolean;
+                    "limit_ms": number;
+                    "stage": string;
+                  }>;
+                  "cadence_scope": string;
+                  "capture_boundary": string;
+                  "captured_at": string;
+                  "classification_algorithm": string;
+                  "coverage_rule": string;
+                  "definition_sha256"?: string;
+                  "expected_controller_publication_interval_ms": number;
+                  "hash": string;
+                  "policy_id": string;
+                  "revision": number;
+                  "schema_version": string;
+                  "sustained_breach_window_ms": number;
+                }) | null;
+                "policy_id"?: string;
+                "requested_by"?: string;
+                "sequence": number;
+                "source": string;
+              }>;
+              "termination_mode"?: string;
+              "timeslot_id"?: (string) | null;
+              "total_vusers": number;
+              "trace_context"?: ({
+                "enabled": boolean;
+                "origins"?: Array<string>;
+                "transaction_marker"?: boolean;
+              }) | null;
+              "traffic_profile"?: ({
+                "amplitude"?: {
+                  "mode"?: string;
+                  "value"?: number;
+                };
+                "gap_policy"?: string;
+                "interpolation": string;
+                "mappings": Array<{
+                  "art"?: (Record<string, unknown>) | null;
+                  "group_name": string;
+                  "peak_target": number;
+                  "points": Array<Record<string, unknown>>;
+                  "series_key": string;
+                  "series_name": string;
+                  "source"?: (Record<string, unknown>) | null;
+                  "source_duration"?: string;
+                  "source_end"?: string;
+                  "source_start"?: string;
+                }>;
+                "refreshed_at": string;
+                "runtime_target": string;
+                "sizing"?: ({
+                  "complete": boolean;
+                  "estimated_peak_vusers": number;
+                  "profile_peak_vusers": number;
+                  "recommended_generators"?: number;
+                  "static_peak_vusers": number;
+                  "suggested_max_vusers": number;
+                  "suggested_min_vusers": number;
+                }) | null;
+                "source": {
+                  "file"?: (Record<string, unknown>) | null;
+                  "kind": string;
+                  "name"?: string;
+                  "opensearch"?: (Record<string, unknown>) | null;
+                  "prometheus"?: (Record<string, unknown>) | null;
+                  "sources"?: Array<Record<string, unknown>>;
+                };
+                "source_duration": string;
+                "target_duration": string;
+                "value_semantics": string;
+                "version": number;
+                "warnings"?: Array<string>;
+                "window"?: {
+                  "duration"?: string;
+                  "end"?: string;
+                  "end_offset"?: string;
+                  "mode"?: string;
+                  "peak_scope"?: string;
+                  "start"?: string;
+                  "start_offset"?: string;
+                };
+              }) | null;
+              "vuser_ramps"?: Record<string, {
+                "group": string;
+                "ramp_duration": string;
+                "ramp_duration_seconds": number;
+                "start_vusers": number;
+                "started_at": string;
+                "target_vusers": number;
+              }>;
+            }) | null;
+            "warnings"?: Array<string>;
+          }) | null;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleImportSalesforce": {
     parameters: {
       "query"?: {
@@ -132242,6 +135286,7 @@ export interface operations {
                   "history"?: Array<(Record<string, unknown>) | null>;
                   "id": string;
                   "ignored_runtime_fields"?: Array<string>;
+                  "imported_from"?: (Record<string, unknown>) | null;
                   "joint_evidence"?: (Record<string, unknown>) | null;
                   "live_metrics"?: (Record<string, unknown>) | null;
                   "monitor_bindings"?: (Record<string, unknown>) | null;
@@ -148346,6 +151391,21 @@ export interface operations {
             }) | null>;
             "id": string;
             "ignored_runtime_fields"?: Array<string>;
+            "imported_from"?: ({
+              "exported_at"?: (string) | null;
+              "format"?: string;
+              "imported_at": string;
+              "imported_by"?: string;
+              "source_application_name"?: string;
+              "source_domain_id"?: string;
+              "source_domain_name"?: string;
+              "source_instance_version"?: string;
+              "source_project_id"?: string;
+              "source_project_name"?: string;
+              "source_ref_key"?: string;
+              "source_release_name"?: string;
+              "source_test_id"?: string;
+            }) | null;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -169577,6 +172637,21 @@ export interface operations {
               }) | null>;
               "id": string;
               "ignored_runtime_fields"?: Array<string>;
+              "imported_from"?: ({
+                "exported_at"?: (string) | null;
+                "format"?: string;
+                "imported_at": string;
+                "imported_by"?: string;
+                "source_application_name"?: string;
+                "source_domain_id"?: string;
+                "source_domain_name"?: string;
+                "source_instance_version"?: string;
+                "source_project_id"?: string;
+                "source_project_name"?: string;
+                "source_ref_key"?: string;
+                "source_release_name"?: string;
+                "source_test_id"?: string;
+              }) | null;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -172477,6 +175552,21 @@ export interface operations {
               }) | null>;
               "id": string;
               "ignored_runtime_fields"?: Array<string>;
+              "imported_from"?: ({
+                "exported_at"?: (string) | null;
+                "format"?: string;
+                "imported_at": string;
+                "imported_by"?: string;
+                "source_application_name"?: string;
+                "source_domain_id"?: string;
+                "source_domain_name"?: string;
+                "source_instance_version"?: string;
+                "source_project_id"?: string;
+                "source_project_name"?: string;
+                "source_ref_key"?: string;
+                "source_release_name"?: string;
+                "source_test_id"?: string;
+              }) | null;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -175377,6 +178467,21 @@ export interface operations {
               }) | null>;
               "id": string;
               "ignored_runtime_fields"?: Array<string>;
+              "imported_from"?: ({
+                "exported_at"?: (string) | null;
+                "format"?: string;
+                "imported_at": string;
+                "imported_by"?: string;
+                "source_application_name"?: string;
+                "source_domain_id"?: string;
+                "source_domain_name"?: string;
+                "source_instance_version"?: string;
+                "source_project_id"?: string;
+                "source_project_name"?: string;
+                "source_ref_key"?: string;
+                "source_release_name"?: string;
+                "source_test_id"?: string;
+              }) | null;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -178277,6 +181382,21 @@ export interface operations {
               }) | null>;
               "id": string;
               "ignored_runtime_fields"?: Array<string>;
+              "imported_from"?: ({
+                "exported_at"?: (string) | null;
+                "format"?: string;
+                "imported_at": string;
+                "imported_by"?: string;
+                "source_application_name"?: string;
+                "source_domain_id"?: string;
+                "source_domain_name"?: string;
+                "source_instance_version"?: string;
+                "source_project_id"?: string;
+                "source_project_name"?: string;
+                "source_ref_key"?: string;
+                "source_release_name"?: string;
+                "source_test_id"?: string;
+              }) | null;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -181177,6 +184297,21 @@ export interface operations {
               }) | null>;
               "id": string;
               "ignored_runtime_fields"?: Array<string>;
+              "imported_from"?: ({
+                "exported_at"?: (string) | null;
+                "format"?: string;
+                "imported_at": string;
+                "imported_by"?: string;
+                "source_application_name"?: string;
+                "source_domain_id"?: string;
+                "source_domain_name"?: string;
+                "source_instance_version"?: string;
+                "source_project_id"?: string;
+                "source_project_name"?: string;
+                "source_ref_key"?: string;
+                "source_release_name"?: string;
+                "source_test_id"?: string;
+              }) | null;
               "joint_evidence"?: ({
                 "dimensions": Array<string>;
                 "population": string;
@@ -188635,6 +191770,21 @@ export interface operations {
             }) | null>;
             "id": string;
             "ignored_runtime_fields"?: Array<string>;
+            "imported_from"?: ({
+              "exported_at"?: (string) | null;
+              "format"?: string;
+              "imported_at": string;
+              "imported_by"?: string;
+              "source_application_name"?: string;
+              "source_domain_id"?: string;
+              "source_domain_name"?: string;
+              "source_instance_version"?: string;
+              "source_project_id"?: string;
+              "source_project_name"?: string;
+              "source_ref_key"?: string;
+              "source_release_name"?: string;
+              "source_test_id"?: string;
+            }) | null;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -229415,6 +232565,21 @@ export interface operations {
             }) | null>;
             "id": string;
             "ignored_runtime_fields"?: Array<string>;
+            "imported_from"?: ({
+              "exported_at"?: (string) | null;
+              "format"?: string;
+              "imported_at": string;
+              "imported_by"?: string;
+              "source_application_name"?: string;
+              "source_domain_id"?: string;
+              "source_domain_name"?: string;
+              "source_instance_version"?: string;
+              "source_project_id"?: string;
+              "source_project_name"?: string;
+              "source_ref_key"?: string;
+              "source_release_name"?: string;
+              "source_test_id"?: string;
+            }) | null;
             "joint_evidence"?: ({
               "dimensions": Array<string>;
               "population": string;
@@ -257051,6 +260216,9 @@ export interface paths {
   "/api/v1/tests/estimate": {
     "post": operations["handleEstimateTest"];
   };
+  "/api/v1/tests/import": {
+    "post": operations["handleImportRunDataset"];
+  };
   "/api/v1/tests/preflight": {
     "post": operations["handlePreflightTest"];
   };
@@ -257199,6 +260367,9 @@ export interface paths {
   "/api/v1/tests/{id}/comparison-baseline/pin": {
     "post": operations["handlePinComparisonBaseline"];
     "delete": operations["handleUnpinComparisonBaseline"];
+  };
+  "/api/v1/tests/{id}/dataset": {
+    "get": operations["handleExportRunDataset"];
   };
   "/api/v1/tests/{id}/dependency-evidence": {
     "get": operations["handleDependencyEvidence"];

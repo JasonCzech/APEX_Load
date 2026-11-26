@@ -1429,6 +1429,11 @@ func applyStoredManagedTestSnapshot(current, stored *ManagedTest) {
 	current.ExecutionPlan = cloneTestExecutionPlanLink(stored.ExecutionPlan)
 	current.durableExecutionGeneration = stored.durableExecutionGeneration
 	current.initialArchiveProvenance = decodeStoredInitialProvenance(stored.initialArchiveProvenance)
+	if current.initialArchiveProvenance != nil && current.initialArchiveProvenance.ImportedFrom != nil {
+		current.ImportedFrom = cloneRunArchiveImportProvenance(current.initialArchiveProvenance.ImportedFrom)
+	} else {
+		current.ImportedFrom = cloneRunArchiveImportProvenance(stored.ImportedFrom)
+	}
 	current.Error = stored.Error
 }
 
@@ -1648,6 +1653,9 @@ func managedTestFromRecord(record *storage.TestRecord) *ManagedTest {
 		managedTest.storedRuntimeSettingsError = decodeErr.Error()
 		managedTest.unreadableRuntimeSettings = unreadable
 		slog.Warn("stored test runtime settings could not be read; the run cannot be restored for execution", "test_id", record.ID, "error", decodeErr)
+	}
+	if managedTest.initialArchiveProvenance != nil && managedTest.initialArchiveProvenance.ImportedFrom != nil {
+		managedTest.ImportedFrom = cloneRunArchiveImportProvenance(managedTest.initialArchiveProvenance.ImportedFrom)
 	}
 	managedTest.durableExecutionGeneration = record.ExecutionGeneration
 	managedTest.TelemetryAcceptancePolicyID = record.TelemetryAcceptancePolicyID

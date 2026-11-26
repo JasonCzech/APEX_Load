@@ -10,6 +10,9 @@ import { useViewportMaxHeight } from './ux/useSectionListKeys'
 import { confirmAction } from './ux/confirmAction'
 import { handleTabKey } from './tabKeyboard'
 import ResultsDetailsPanel from './ResultsDetailsPanel'
+import ImportRunDatasetModal from './ImportRunDatasetModal'
+import { exportRunDatasetZip } from '../utils/datasetExport'
+import { formatImportProvenanceSummary } from '../utils/importProvenance'
 import { RESULTS_DEFAULT_HELP_TOPIC, getResultsHelpTopic } from './resultsHelpCatalog'
 import { formatBaselinePin, formatShortRunId, resultSourceStatusTone, type ResultSourceRow } from './resultsModels'
 import {
@@ -27,6 +30,7 @@ import { downloadBlob } from '../utils/fileUtils'
 import { isCompletedTestStatus, resolveTestStatus } from '../utils/testStatusUtils'
 import { Application, ExternalResultImport, IntervalSummaryRecord, Release, RunArchiveActionStats, RunArchiveReport, TestSummary } from '../types'
 import { useApi } from '../hooks/useApi'
+import { useDatasetApi } from '../hooks/api/useDatasetApi'
 import { getErrorMessage } from '../utils/errorUtils'
 import BrowserBreakdownChart from './BrowserBreakdownChart'
 import DesktopApiResourceLink from './DesktopApiResourceLink'
@@ -352,6 +356,7 @@ function ResultsPage({
   canOpenAdminSettingsPage = false,
 }: Props) {
   const api = useApi()
+  const datasetApi = useDatasetApi()
   const resultsRailState = useWorkspaceCompanionRailState('apexload.results')
   const [selectedHelpTarget, setSelectedHelpTarget] = useState<WorkspaceHelpTopicTarget | null>(null)
   const { callbackRef: helpSelectionCallbackRef } = useWorkspaceHelpSelection(setSelectedHelpTarget)
@@ -567,6 +572,8 @@ function ResultsPage({
   const [comparisonChartMetric, setComparisonChartMetric] = useState<ComparisonChartMetric>('tps')
   const [comparisonActionFilter, setComparisonActionFilter] = useState(ALL_COMPARISON_ACTIONS)
   const [operationError, setError] = useState('')
+  const [showImportDatasetModal, setShowImportDatasetModal] = useState(false)
+  const [exportingDatasetId, setExportingDatasetId] = useState('')
   // Completion of a delete, announced in the page's status line.
   const [deleteNotice, setDeleteNotice] = useState('')
   // A delete confirmation belongs to the catalog it happened in.
@@ -648,6 +655,7 @@ function ResultsPage({
     setComparisonTestSnapshots([])
     setComparisonActionFilter(ALL_COMPARISON_ACTIONS)
     setReleaseFilter(activeRelease?.id || 'all')
+    setShowImportDatasetModal(false)
   }, [activeApplication?.id, activeRelease?.id])
 
   const completed = useMemo(
@@ -1348,6 +1356,19 @@ function ResultsPage({
     }
   }, [api, refresh])
 
+  const exportDatasetForTest = useCallback(async (test: TestSummary) => {
+    if (!test.archive || exportingDatasetId) return
+    setExportingDatasetId(test.id)
+    setError('')
+    try {
+      await exportRunDatasetZip(test.id, datasetApi.downloadTestDataset, { testName: test.name })
+    } catch (cause: unknown) {
+      setError(getErrorMessage(cause, 'Unable to export results dataset'))
+    } finally {
+      setExportingDatasetId(current => (current === test.id ? '' : current))
+    }
+  }, [datasetApi, exportingDatasetId])
+
   const renderResultRow = (row: ResultSourceRow, measureElement?: (element: HTMLTableRowElement | null) => void, dataIndex?: number) => {
     const test = row.test
     const externalImport = row.externalImport
@@ -1423,6 +1444,11 @@ function ResultsPage({
             {test?.baseline_pinned && (
               <span className="script-health-token healthy" title={`Pinned comparison baseline${test.baseline_pinned_at ? ` · ${formatBaselinePin(test.baseline_pinned_at)}` : ''}`}>
                 Baseline
+              </span>
+            )}
+            {test?.imported_from && (
+              <span className="script-health-token" title={formatImportProvenanceSummary(test.imported_from)}>
+                Imported
               </span>
             )}
           </div>
@@ -1822,6 +1848,15 @@ function ResultsPage({
                 filtersActive={Boolean(search || fromDate || toDate || releaseFilter !== (activeRelease?.id || 'all') || statusFilter !== 'all' || archiveFilter !== 'all')}
                 federation={federation}
                 projectName={activeProjectName}
+                primaryAction={canManageTests && libraryProjectId ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setShowImportDatasetModal(true)}
+                  >
+                    Import results
+                  </button>
+                ) : undefined}
                 onConfigureRemotes={allowConfigureRemotes ? openRemoteSettings : undefined}
                 searchControl={(<label className="project-redaction-rule-field" data-help-topic="results-search">
                   <span>Search results</span>
@@ -2044,6 +2079,7 @@ function ResultsPage({
                   isSelectedForCompare={Boolean(inspectedTest && selectedIds.has(inspectedTest.id))}
                   canSelectForCompare={Boolean(inspectedTest)}
                   deleting={Boolean(inspectedTest && deletingResultIds.has(inspectedTest.id))}
+                  exportingDataset={Boolean(inspectedTest && exportingDatasetId === inspectedTest.id)}
                   canManageTests={canManageTests}
                   hostItem={inspectedHostItem}
                   remoteItemHref={inspectedRow.source === 'Remote' && inspectedItem ? remoteItemHref(inspectedItem) : undefined}
@@ -2051,6 +2087,7 @@ function ResultsPage({
                   federationActionBlockedReason={inspectedBlockedReason}
                   pullDestination={inspectedPullDest}
                   onOpenReport={openResultReport}
+                  onExportDataset={test => { void exportDatasetForTest(test) }}
                   onOpenCommandCenter={onOpenCommandCenter}
                   onToggleCompare={toggleCompareById}
                   onToggleBaselinePin={test => { void toggleBaselinePinByTest(test) }}
@@ -2064,6 +2101,22 @@ function ResultsPage({
           />
         </div>
       </div>
+      {showImportDatasetModal && libraryProjectId && (
+        <ImportRunDatasetModal
+          projectId={libraryProjectId}
+          projectName={activeProjectName}
+          applicationId={activeApplication.id}
+          applicationName={activeApplication.name}
+          releaseId={activeRelease.id}
+          releaseName={activeRelease.name}
+          onClose={() => setShowImportDatasetModal(false)}
+          onImport={datasetApi.importTestDataset}
+          onImported={() => {
+            void refreshLocalResults()
+          }}
+          onOpenReport={openResultReport}
+        />
+      )}
     </div>
   )
 }

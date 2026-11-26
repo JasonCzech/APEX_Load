@@ -83,6 +83,15 @@
 
 .run-report-export-option:disabled { opacity: .6; cursor: wait; }
 
+.run-report-dataset-har-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
 .run-report-audience {
   display: inline-flex;
   flex-wrap: wrap;

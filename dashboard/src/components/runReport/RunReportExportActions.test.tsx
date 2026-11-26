@@ -64,4 +64,55 @@ describe('RunReportExportActions', () => {
     expect(downloadFormat).toHaveBeenCalledWith('run-1', 'engineer', 'analysis_zip')
     expect(downloadBlob).toHaveBeenCalledWith(bundle, 'Checkout-engineer.zip')
   })
+
+  it('exports the portable full results dataset without HARs by default and lets editors opt into HARs', async () => {
+    const datasetZip = new Blob(['PK'], { type: 'application/zip' })
+    const downloadDataset = vi.fn().mockResolvedValue(datasetZip)
+    await act(async () => {
+      root.render(
+        <RunReportExportActions
+          testId="run-1"
+          lens="engineer"
+          testName="Peak Checkout"
+          downloadHTML={vi.fn()}
+          downloadFormat={vi.fn()}
+          downloadDataset={downloadDataset}
+          canIncludeHar
+        />,
+      )
+    })
+
+    const checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+    expect(checkbox.checked).toBe(false)
+
+    const datasetBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(candidate => candidate.textContent?.includes('Full results dataset'))!
+    await act(async () => datasetBtn.click())
+    expect(downloadDataset).toHaveBeenCalledWith('run-1', { includeHar: false })
+    expect(downloadBlob).toHaveBeenCalledWith(datasetZip, 'Peak-Checkout-dataset.zip')
+
+    await act(async () => {
+      checkbox.click()
+    })
+    expect(checkbox.checked).toBe(true)
+
+    await act(async () => datasetBtn.click())
+    expect(downloadDataset).toHaveBeenCalledWith('run-1', { includeHar: true })
+  })
+
+  it('hides the browser HAR opt-in toggle when the user is not allowed to export HARs', async () => {
+    await act(async () => {
+      root.render(
+        <RunReportExportActions
+          testId="run-1"
+          lens="executive"
+          downloadHTML={vi.fn()}
+          downloadFormat={vi.fn()}
+          downloadDataset={vi.fn()}
+          canIncludeHar={false}
+        />,
+      )
+    })
+    expect(container.querySelector('input[type="checkbox"]')).toBeNull()
+    expect(container.textContent).toContain('Full results dataset (ZIP)')
+  })
 })

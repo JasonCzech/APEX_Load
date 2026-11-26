@@ -746,6 +746,10 @@ type ManagedTest struct {
 	// budget receipt.
 	TelemetryBudgetPolicyID string `json:"telemetry_budget_policy_id,omitempty"`
 
+	// ImportedFrom records cross-domain / cross-instance origin metadata when
+	// the test was created by importing a portable results dataset or archive.
+	ImportedFrom *RunArchiveImportProvenance `json:"imported_from,omitempty"`
+
 	// deprecated single-script fields kept for backwards compat in JSON
 	ScriptID   string `json:"script_id,omitempty"`
 	ScriptName string `json:"script_name,omitempty"`
