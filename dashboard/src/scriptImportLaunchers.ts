@@ -101,6 +101,7 @@ export const SCRIPT_EDITOR_TAB_IDS = [
   'object-descriptors',
   'http-conversion',
   'debug-summary',
+  'saved-runs',
 ] as const
 
 export type ScriptEditorTabId = (typeof SCRIPT_EDITOR_TAB_IDS)[number]

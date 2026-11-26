@@ -416,6 +416,34 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.center-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--subtle-fill);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.center-tab-item.active .center-tab-badge {
+  border-color: var(--accent-border, var(--border));
+  background: var(--accent-soft);
+  color: var(--accent-text, var(--text-primary));
+}
+.center-tab-indicator {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  flex: 0 0 auto;
+}
 .center-tab-close {
   width: 24px;
   height: 24px;
@@ -6836,23 +6864,9 @@ button.debugger-problem-row:hover {
 .debug-session-tools small { color: var(--text-secondary); }
 .debug-selection-status { flex-shrink: 0; font-size: 12px; padding: 4px 8px; }
 .debug-selection-status > small { flex-basis: 100%; }
-.debug-effective-settings, .debug-run-history, .debug-breakpoint-controls, .debug-saved-runs { flex-shrink: 0; font-size: 12px; padding: 3px 8px; }
-.debug-run-history summary, .debug-breakpoint-controls summary, .debug-saved-runs summary { cursor: pointer; padding: 5px 0; }
-.debug-run-history[open], .debug-breakpoint-controls[open], .debug-saved-runs[open] { max-height: calc(45vh / var(--dashboard-zoom, 1)); overflow: auto; border: 1px solid var(--border); border-radius: 6px; padding-bottom: 8px; }
-.debug-saved-runs-header-bar, .debug-saved-run-top, .debug-saved-run-actions, .debug-saved-run-confirm { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.debug-saved-runs-header-bar, .debug-saved-run-top { justify-content: space-between; }
-.debug-saved-runs-header-bar { margin-top: 6px; }
-.debug-saved-runs-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.debug-saved-run-item { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-primary, var(--surface)); }
-.debug-saved-run-item[data-active='true'] { border-color: var(--accent, var(--primary)); background: var(--accent-soft); }
-.debug-saved-run-name { font-weight: 600; font-size: 13px; word-break: break-word; }
-.debug-saved-run-badges { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.debug-saved-run-outcome { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); }
-.debug-saved-run-outcome.outcome-passed { color: var(--success-text, var(--success)); }
-.debug-saved-run-outcome.outcome-failed { color: var(--danger-text, var(--danger)); }
-.debug-saved-run-outcome.outcome-stopped { color: var(--warning-text, var(--warning)); }
-.debug-saved-run-meta, .debug-saved-run-note, .debug-saved-runs-empty, .debug-saved-runs-viewer-note { margin: 0; font-size: 12px; color: var(--text-secondary); }
-.debug-saved-runs-viewer-note { margin-top: 6px; }
+.debug-effective-settings, .debug-run-history, .debug-breakpoint-controls { flex-shrink: 0; font-size: 12px; padding: 3px 8px; }
+.debug-run-history summary, .debug-breakpoint-controls summary { cursor: pointer; padding: 5px 0; }
+.debug-run-history[open], .debug-breakpoint-controls[open] { max-height: calc(45vh / var(--dashboard-zoom, 1)); overflow: auto; border: 1px solid var(--border); border-radius: 6px; padding-bottom: 8px; }
 .debugger-run-config-body { display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow: auto; min-height: 0; flex: 1 1 auto; }
 .debug-effective-settings-header { display: flex; flex-direction: column; gap: 2px; }
 .debug-effective-settings-header strong { font-size: 13px; color: var(--text-primary); }
@@ -7182,8 +7196,8 @@ button.debugger-problem-row:hover {
 .debug-session-row > .debug-selection-status { flex: 1 1 460px; flex-wrap: nowrap; min-inline-size: 0; max-inline-size: 100%; }
 .debug-selection-status > span:first-child { flex: 0 1 auto; min-inline-size: 0; max-inline-size: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .debug-selection-status > label, .debug-selection-status > button { flex: 0 0 auto; white-space: nowrap; }
-.debug-run-history, .debug-breakpoint-controls, .debug-saved-runs { min-inline-size: 0; max-inline-size: 100%; }
-.debug-run-history summary, .debug-breakpoint-controls summary, .debug-saved-runs summary { min-inline-size: 0; max-inline-size: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.debug-run-history, .debug-breakpoint-controls { min-inline-size: 0; max-inline-size: 100%; }
+.debug-run-history summary, .debug-breakpoint-controls summary { min-inline-size: 0; max-inline-size: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @container (max-width: 640px) { .debug-session-row > .debug-selection-status { flex-basis: 100%; flex-wrap: wrap; } .debug-selection-status > span:first-child { flex-basis: 100%; } }
 .debug-session-row > .debug-session-disclosures:has(> details[open]) { flex-basis: 100%; }
 @container (max-width: 1240px) { .debug-session-summary, .debug-session-bar .debugger-live-strip-time { display: none; } }

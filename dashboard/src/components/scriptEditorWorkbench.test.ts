@@ -117,6 +117,7 @@ describe('center tabs state', () => {
   it('isCenterWorkbenchTabId validates known ids', () => {
     expect(isCenterWorkbenchTabId('action-list')).toBe(true)
     expect(isCenterWorkbenchTabId('source')).toBe(true)
+    expect(isCenterWorkbenchTabId('saved-runs')).toBe(true)
     expect(isCenterWorkbenchTabId('script-json')).toBe(false)
     expect(isCenterWorkbenchTabId('metadata-json')).toBe(true)
     expect(isCenterWorkbenchTabId('conversion-mapping')).toBe(false)

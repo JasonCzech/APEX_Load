@@ -56,6 +56,7 @@ import {
   type DebugSavedRunBannerData,
   type DebugSaveRunConfig,
 } from './DebugSaveRunControl'
+import { shouldAutoFocusSummaryHeading } from './savedDebugRunModel'
 import './DebugCompletionSummary.css'
 import './DebugConcurrencySummary.css'
 
@@ -312,7 +313,9 @@ export default function DebugConcurrencySummary({
   const [errSortDir, setErrSortDir] = useState<SortDirection>('desc')
 
   useEffect(() => {
-    headingRef.current?.focus()
+    if (shouldAutoFocusSummaryHeading(headingRef.current, headingRef.current?.closest('section') ?? null)) {
+      headingRef.current?.focus()
+    }
   }, [snapshot.key])
 
   const retainedEvents = useMemo(

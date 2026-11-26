@@ -254,7 +254,9 @@ describe('standalone layout fixes', () => {
     expect(seUnder1100).toContain('.editor-body.workspace-debug .debugger-shell.debug-dock-collapsed > .debugger-bottom { height: auto; min-height: 42px; }')
     expect(seUnder1100).not.toContain('height: 38px;')
     expect(cssRule(scriptEditorCss, '.debugger-shell')).toContain('--debugger-dock-offset: min(var(--bottom-h, 220px), 50vh / var(--dashboard-zoom, 1));')
-    expect(cssRule(scriptEditorCss, '.debug-run-history[open], .debug-breakpoint-controls[open], .debug-saved-runs[open]')).toContain('max-height: calc(45vh / var(--dashboard-zoom, 1));')
+    expect(cssRule(scriptEditorCss, '.debug-run-history[open], .debug-breakpoint-controls[open]')).toContain('max-height: calc(45vh / var(--dashboard-zoom, 1));')
+    const debugSavedRunsCss = read('src/components/DebugSavedRuns.css')
+    expect(cssRule(debugSavedRunsCss, '.debug-saved-runs-table-wrap')).toContain('max-block-size: min(560px, 65vh / var(--dashboard-zoom, 1));')
     expect(cssRule(scriptEditorCss, '.modal.author-insert-dialog')).toContain('calc((100vw - 32px) * var(--dashboard-zoom-inverse, 1))')
     expect(cssRule(scriptEditorCss, '.modal.author-insert-dialog')).toContain('calc((100dvh - 48px) * var(--dashboard-zoom-inverse, 1))')
     expect(cssRule(scriptEditorCss, '.author-body-document .cm-scroller')).toContain('max-height: calc(60vh / var(--dashboard-zoom, 1));')
@@ -612,8 +614,11 @@ describe('standalone layout fixes', () => {
     expect(cssRule(linkDataPoolCss, '.link-data-pool-option > span')).toContain('min-width: 0;')
     expect(cssRule(linkDataPoolCss, '.link-data-pool-option > span')).toContain('overflow-wrap: anywhere;')
 
+    const debugCompletionSummaryCss = read('src/components/DebugCompletionSummary.css')
     for (const [label, cssText] of [
       ['src/components/ScriptEditor.css', scriptEditorCss],
+      ['src/components/DebugSavedRuns.css', debugSavedRunsCss],
+      ['src/components/DebugCompletionSummary.css', debugCompletionSummaryCss],
       ['src/components/ActionChecks.css', actionChecksCss],
       ['src/components/ParameterForm.css', parameterFormCss],
       ['src/components/GroupRunSettingsDialog.css', groupRunSettingsCss],
