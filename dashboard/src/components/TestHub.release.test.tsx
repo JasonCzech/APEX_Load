@@ -146,6 +146,13 @@ describe('TestHub scenario release picker', () => {
     await flushPromises()
     await flushTimeouts()
   }
+  const selectFirstScenarioRow = async () => {
+    const row = container.querySelector<HTMLTableRowElement>('.scenario-library-table tbody tr.clickable-row')
+    expect(row).not.toBeNull()
+    await act(async () => { row!.click() })
+    await flushPromises()
+    await flushTimeouts()
+  }
   const nameInput = () => container.querySelector<HTMLInputElement>('input[placeholder="Scenario name"]')!
   const releaseSelect = () => Array.from(container.querySelectorAll('label')).find(label => label.querySelector('span')?.textContent === 'Release')?.querySelector('select') as HTMLSelectElement | undefined
 
@@ -261,6 +268,7 @@ describe('TestHub scenario release picker', () => {
 
   it('starts a copy with the source release only when it belongs to the active application', async () => {
     await render()
+    await selectFirstScenarioRow()
     await clickButton('Duplicate', true)
     expect(nameInput().value).toBe('Checkout (Copy)')
     expect(releaseSelect()?.value).toBe('rel-1')
@@ -272,6 +280,7 @@ describe('TestHub scenario release picker', () => {
     sessionStorage.clear()
     localStorage.clear()
     await render()
+    await selectFirstScenarioRow()
     await clickButton('Duplicate', true)
     expect(nameInput().value).toBe('Checkout (Copy)')
     expect(releaseSelect()?.value).toBe('')

@@ -21,7 +21,7 @@ func appDynamicsCollectorSourceFixture(t *testing.T) (*SQLiteStore, MonitorSourc
 	}
 	key := base64.StdEncoding.EncodeToString(private.PublicKey().Bytes())
 	collector := &MonitoringCollector{ID: "appd-compat-collector", ProjectID: source.ProjectID, Name: "APM", TokenHash: "fixture", Health: "healthy", LastSeenAt: &now, AllowedMetricPacks: []string{"appdynamics"}}
-	if err := store.CreateMonitoringCollector(collector); err != nil {
+	if err := store.SaveMonitoringCollector(collector); err != nil {
 		t.Fatal(err)
 	}
 	connection, err := store.GetAppDynamicsConnection(source.ConnectionID)

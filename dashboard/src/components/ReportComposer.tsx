@@ -620,7 +620,7 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
                     <tr><th>Compatibility</th><td>{report.compatibility?.status || 'n/a'}</td></tr>
                     <tr><th>Completeness</th><td>{formatNum(report.completeness?.score_pct)}% · {report.completeness?.status || 'n/a'}</td></tr>
                     <tr><th>Created by</th><td>{formatActor(report.manifest.provenance?.created_by_display_name, report.manifest.provenance?.created_by_subject)}</td></tr>
-                    <tr><th>Started By</th><td>{formatActor(report.manifest.provenance?.started_by_display_name, report.manifest.provenance?.started_by_subject)}</td></tr>
+                    <tr><th>Started by</th><td>{formatActor(report.manifest.provenance?.started_by_display_name, report.manifest.provenance?.started_by_subject)}</td></tr>
                     <tr><th>Stopped by</th><td>{formatActor(report.manifest.provenance?.stopped_by_display_name, report.manifest.provenance?.stopped_by_subject)}</td></tr>
                     <tr><th>Execution-plan approval</th><td>{executionPlanApprovalSummary}</td></tr>
                     <tr><th>Runtime overrides</th><td>{report.change_attribution?.runtime_overrides ? (report.change_attribution.runtime_override_fields || []).join(', ') || 'Yes' : 'No'}</td></tr>

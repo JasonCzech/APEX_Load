@@ -502,7 +502,7 @@ select_changed_go_tests() {
   while IFS= read -r changed_dir; do
     [[ -z "${changed_dir}" ]] && continue
     case "${changed_dir}" in
-      _retired/*|dashboard/*|deployments/azure/*|deployments/aws/*|deployments/helm/*|deployments/docker/*|.github/*|mcp/*|pkg/api/static*)
+      _retired|_retired/*|dashboard|dashboard/*|deployments/azure|deployments/azure/*|deployments/aws|deployments/aws/*|deployments/helm|deployments/helm/*|deployments/docker|deployments/docker/*|.github|.github/*|mcp|mcp/*|pkg/api/static*)
         continue
         ;;
       third_party/playwright-go|third_party/playwright-go/*)
@@ -513,16 +513,22 @@ select_changed_go_tests() {
     # Walk up to nearest Go package directory when an embedded/testdata/SQL file changed.
     probe_dir="${changed_dir}"
     while [[ "${probe_dir}" != "." && "${probe_dir}" != "/" ]]; do
-      if [[ -d "${probe_dir}" ]] && compgen -G "${probe_dir}/*.go" >/dev/null; then
-        if [[ "${probe_dir}" == "pkg/api" ]]; then
-          run_changed_api=1
-        elif [[ "${probe_dir}" == "pkg/storage" ]]; then
-          run_changed_storage=1
-        else
-          changed_race_pkgs+=("./${probe_dir}")
-        fi
-        break
-      fi
+      case "/${probe_dir}/" in
+        */_*/*|*/.*/*|*/testdata/*)
+          ;;
+        *)
+          if [[ -d "${probe_dir}" ]] && compgen -G "${probe_dir}/*.go" >/dev/null; then
+            if [[ "${probe_dir}" == "pkg/api" ]]; then
+              run_changed_api=1
+            elif [[ "${probe_dir}" == "pkg/storage" ]]; then
+              run_changed_storage=1
+            else
+              changed_race_pkgs+=("./${probe_dir}")
+            fi
+            break
+          fi
+          ;;
+      esac
       if [[ "${probe_dir}" != */* ]]; then
         break
       fi

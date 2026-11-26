@@ -20,7 +20,7 @@ var reviewAUCFixed = map[string]any{
 	"entra_auth_runtime.id": "current", "feature_acceptance_records.result": "passed", "feature_evaluation_jobs.state": "ready",
 	"replay_artifact_receipts.state": "ready", "replay_session_leases.state": "active", "run_evidence_receipts.state": "accepted",
 	"user_directory_observations.availability": "complete", "user_directory_observations.kind": "token_group",
-	"tests.status": "COMPLETED",
+	"tests.status":    "COMPLETED",
 	"scripts.actions": "[]", "scripts.init": "[]", "scripts.teardown": "[]", "scripts.data_sources": "[]", "scripts.parameters": "[]", "scripts.config": "{}",
 	"scenario_schedule_occurrences.status": "materialized", "execution_plan_schedule_occurrences.status": "materialized",
 }
@@ -28,15 +28,15 @@ var reviewAUCFixed = map[string]any{
 // reviewAUCPrep are statements run after the populate, so an application
 // guard does not stop the delete before its foreign keys are exercised.
 var reviewAUCPrep = map[string][]string{
-	"DeleteProject":  {`DELETE FROM analysis_attempt_journal`, `DELETE FROM analysis_upload_writers`, `DELETE FROM analysis_imports`},
-	"DeleteScript":   {`DELETE FROM scenario_scripts`},
-	"DeleteScenario": {`UPDATE tests SET scenario_id = NULL`},
-	"DeleteDataPool": {`DELETE FROM scenario_data_pool_bindings`, `DELETE FROM script_data_pool_links`},
+	"DeleteProject":             {`DELETE FROM analysis_attempt_journal`, `DELETE FROM analysis_upload_writers`, `DELETE FROM analysis_imports`},
+	"DeleteScript":              {`DELETE FROM scenario_scripts`},
+	"DeleteScenario":            {`UPDATE tests SET scenario_id = NULL`},
+	"DeleteDataPool":            {`DELETE FROM scenario_data_pool_bindings`, `DELETE FROM script_data_pool_links`},
 	"DeleteCapacityReservation": {`UPDATE capacity_reservations SET approval_state = 'rejected', bound_test_id = NULL`, `UPDATE scenario_schedules SET timeslot_id = NULL`, `UPDATE execution_plans SET timeslot_id = NULL`},
-	"DeleteFolder":      {`UPDATE scripts SET folder_id = NULL`, `UPDATE tests SET folder_id = NULL`},
-	"DeleteApplication": {`DELETE FROM script_library_assignments_releases`, `DELETE FROM scenario_library_assignments_releases`, `DELETE FROM script_library_assignments`, `DELETE FROM scenario_library_assignments`},
-	"DeleteRelease":     {`DELETE FROM script_library_assignments_releases`, `DELETE FROM scenario_library_assignments_releases`},
-	"DeleteDomain":      {`DELETE FROM analysis_attempt_journal`, `DELETE FROM analysis_upload_writers`, `DELETE FROM analysis_imports`},
+	"DeleteFolder":              {`UPDATE scripts SET folder_id = NULL`, `UPDATE tests SET folder_id = NULL`},
+	"DeleteApplication":         {`DELETE FROM script_library_assignments_releases`, `DELETE FROM scenario_library_assignments_releases`, `DELETE FROM script_library_assignments`, `DELETE FROM scenario_library_assignments`},
+	"DeleteRelease":             {`DELETE FROM script_library_assignments_releases`, `DELETE FROM scenario_library_assignments_releases`},
+	"DeleteDomain":              {`DELETE FROM analysis_attempt_journal`, `DELETE FROM analysis_upload_writers`, `DELETE FROM analysis_imports`},
 }
 
 var reviewAUCSkipTables = map[string]bool{
@@ -209,28 +209,56 @@ func reviewAUCID(rows map[string]map[string]any, table string) string {
 }
 
 var reviewAUCDeletes = []reviewAUCDelete{
-	{"DeleteProject", func(s *SQLiteStore, r map[string]map[string]any) error { return s.DeleteProject(reviewAUCID(r, "projects")) }},
+	{"DeleteProject", func(s *SQLiteStore, r map[string]map[string]any) error {
+		return s.DeleteProject(reviewAUCID(r, "projects"))
+	}},
 	{"DeleteTest", func(s *SQLiteStore, r map[string]map[string]any) error { return s.DeleteTest(reviewAUCID(r, "tests")) }},
-	{"DeleteScript", func(s *SQLiteStore, r map[string]map[string]any) error { return s.DeleteScript(reviewAUCID(r, "scripts")) }},
-	{"DeleteScenario", func(s *SQLiteStore, r map[string]map[string]any) error { return s.DeleteScenario(reviewAUCID(r, "scenarios")) }},
-	{"DeleteDataPool", func(s *SQLiteStore, r map[string]map[string]any) error { return s.DeleteDataPool(reviewAUCID(r, "shared_data_pools")) }},
+	{"DeleteScript", func(s *SQLiteStore, r map[string]map[string]any) error {
+		return s.DeleteScript(reviewAUCID(r, "scripts"))
+	}},
+	{"DeleteScenario", func(s *SQLiteStore, r map[string]map[string]any) error {
+		return s.DeleteScenario(reviewAUCID(r, "scenarios"))
+	}},
+	{"DeleteDataPool", func(s *SQLiteStore, r map[string]map[string]any) error {
+		return s.DeleteDataPool(reviewAUCID(r, "shared_data_pools"))
+	}},
 	{"DeleteUser", func(s *SQLiteStore, r map[string]map[string]any) error { return s.DeleteUser(reviewAUCID(r, "users")) }},
-	{"DeleteServiceAccount", func(s *SQLiteStore, r map[string]map[string]any) error { return s.DeleteServiceAccount(reviewAUCID(r, "service_accounts")) }},
-	{"DeleteExecutionPlan", func(s *SQLiteStore, r map[string]map[string]any) error { return s.DeleteExecutionPlan(reviewAUCID(r, "execution_plans")) }},
-	{"DeleteScenarioSchedule", func(s *SQLiteStore, r map[string]map[string]any) error { return s.DeleteScenarioSchedule(reviewAUCID(r, "scenario_schedules")) }},
-	{"DeleteCapacityReservation", func(s *SQLiteStore, r map[string]map[string]any) error { return s.DeleteCapacityReservation(reviewAUCID(r, "capacity_reservations")) }},
-	{"DeleteFolder", func(s *SQLiteStore, r map[string]map[string]any) error { return s.DeleteFolder(reviewAUCID(r, "folders")) }},
-	{"DeleteApplication", func(s *SQLiteStore, r map[string]map[string]any) error { return s.DeleteApplication(reviewAUCID(r, "applications")) }},
-	{"DeleteRelease", func(s *SQLiteStore, r map[string]map[string]any) error { return s.DeleteRelease(reviewAUCID(r, "releases")) }},
+	{"DeleteServiceAccount", func(s *SQLiteStore, r map[string]map[string]any) error {
+		return s.DeleteServiceAccount(reviewAUCID(r, "service_accounts"))
+	}},
+	{"DeleteExecutionPlan", func(s *SQLiteStore, r map[string]map[string]any) error {
+		return s.DeleteExecutionPlan(reviewAUCID(r, "execution_plans"))
+	}},
+	{"DeleteScenarioSchedule", func(s *SQLiteStore, r map[string]map[string]any) error {
+		return s.DeleteScenarioSchedule(reviewAUCID(r, "scenario_schedules"))
+	}},
+	{"DeleteCapacityReservation", func(s *SQLiteStore, r map[string]map[string]any) error {
+		return s.DeleteCapacityReservation(reviewAUCID(r, "capacity_reservations"))
+	}},
+	{"DeleteFolder", func(s *SQLiteStore, r map[string]map[string]any) error {
+		return s.DeleteFolder(reviewAUCID(r, "folders"))
+	}},
+	{"DeleteApplication", func(s *SQLiteStore, r map[string]map[string]any) error {
+		return s.DeleteApplication(reviewAUCID(r, "applications"))
+	}},
+	{"DeleteRelease", func(s *SQLiteStore, r map[string]map[string]any) error {
+		return s.DeleteRelease(reviewAUCID(r, "releases"))
+	}},
 	{"DeleteDomain", func(s *SQLiteStore, r map[string]map[string]any) error {
 		if err := s.DeleteProject(reviewAUCID(r, "projects")); err != nil {
 			return fmt.Errorf("project first: %w", err)
 		}
 		return s.DeleteDomain(reviewAUCID(r, "domains"))
 	}},
-	{"DeleteFleetPool", func(s *SQLiteStore, r map[string]map[string]any) error { return s.DeleteFleetPool(reviewAUCID(r, "fleet_pools")) }},
-	{"DeleteMonitoringCollector", func(s *SQLiteStore, r map[string]map[string]any) error { return s.DeleteMonitoringCollector(reviewAUCID(r, "monitoring_collectors")) }},
-	{"DeleteObjectRepository", func(s *SQLiteStore, r map[string]map[string]any) error { return s.DeleteObjectRepository(reviewAUCID(r, "object_repositories")) }},
+	{"DeleteFleetPool", func(s *SQLiteStore, r map[string]map[string]any) error {
+		return s.DeleteFleetPool(reviewAUCID(r, "fleet_pools"))
+	}},
+	{"DeleteMonitoringCollector", func(s *SQLiteStore, r map[string]map[string]any) error {
+		return s.DeleteMonitoringCollector(reviewAUCID(r, "monitoring_collectors"))
+	}},
+	{"DeleteObjectRepository", func(s *SQLiteStore, r map[string]map[string]any) error {
+		return s.DeleteObjectRepository(reviewAUCID(r, "object_repositories"))
+	}},
 }
 
 func reviewAUCRunDeletes(t *testing.T, open func(t *testing.T) *SQLiteStore) {

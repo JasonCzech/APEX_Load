@@ -19,7 +19,7 @@ func TestAppDynamicsCollectorNeedsTypedContractForStartAndInspection(t *testing.
 	key := base64.StdEncoding.EncodeToString(public.PublicKey().Bytes())
 	origin := "https://apm.example.com"
 	collector := &MonitoringCollector{ID: "typed-appd", ProjectID: "monitor-p", Name: "APM", TokenHash: "hash", Health: "healthy", LastSeenAt: &now, AllowedMetricPacks: []string{"appdynamics"}}
-	if err := store.CreateMonitoringCollector(collector); err != nil {
+	if err := store.SaveMonitoringCollector(collector); err != nil {
 		t.Fatal(err)
 	}
 	connection := &AppDynamicsConnection{ID: "typed-connection", ProjectID: "monitor-p", Name: "APM", Enabled: true, CollectionMode: "collector", CollectorAgentID: collector.ID, Config: appdynamics.Config{Endpoint: origin, AccountName: "account", AuthType: "basic"}, UsernameSecretName: "user", PasswordSecretName: "pass"}
