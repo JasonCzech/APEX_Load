@@ -1985,7 +1985,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   })
   const [authorUtilityResizing, setAuthorUtilityResizing] = useState(false)
   const [authorUtilityActualWidth, setAuthorUtilityActualWidth] = useState<number | null>(null)
-  const [authorUtilityMaxWidth, setAuthorUtilityMaxWidth] = useState(() => Math.max(220, window.innerWidth - 360))
+  const [authorUtilityMaxWidth, setAuthorUtilityMaxWidth] = useState(() => Math.max(220, Math.round(window.innerWidth / dashboardZoom() - 360)))
 
   useEffect(() => {
     try {
@@ -5070,7 +5070,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     workspaceTabRef.current = 'debug'
     setWorkspaceTab('debug')
     openCenterTab('debug-summary')
-  }, [browserReplaySession?.id, openCenterTab, replayReport?.replay_session_id])
+    setDebugNarrowPane('editor')
+  }, [browserReplaySession?.id, openCenterTab, replayReport?.replay_session_id, setDebugNarrowPane])
   const debugCompletionSnapshot = useDebugCompletionSummary({
     session: liveEffectiveBrowserReplaySession, report: liveEffectiveReplayReport, running: replaying || nativeReplayBusy,
     scriptName: currentRunRef.current?.scriptName || script.name,
@@ -5219,6 +5220,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       workspaceTabRef.current = 'debug'
       setWorkspaceTab('debug')
       openCenterTab('debug-summary')
+      setDebugNarrowPane('editor')
     } catch (cause: unknown) {
       if (!editorMountedRef.current || editorResourceScopeRef.current !== scope || openSavedRunSeqRef.current !== seq) {
         return
@@ -5243,6 +5245,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     projectId,
     scriptEditorDirty,
     scriptId,
+    setDebugNarrowPane,
     setError,
     setExpandedReplayEvent,
   ])
@@ -6584,11 +6587,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const clampAuthorRail = (px: number) => Math.max(200, Math.min(620, Math.round(px)))
 
   const startAuthorRailDrag = (event: React.PointerEvent<HTMLElement>) => {
+    const zoom = dashboardZoom()
     const startX = event.clientX
     const startW = authorRailWidth ?? (authorRailRef.current?.offsetWidth || 240)
     const started = startPointerDrag(event, {
       cursor: 'col-resize',
-      onMove: ev => setAuthorRailWidth(clampAuthorRail(startW + (ev.clientX - startX))),
+      onMove: ev => setAuthorRailWidth(clampAuthorRail(startW + (ev.clientX - startX) / zoom)),
       onEnd: () => setAuthorRailResizing(false),
     })
     if (started) setAuthorRailResizing(true)
@@ -6608,27 +6612,33 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const authorUtilityMaximum = () => {
+    const zoom = dashboardZoom()
     const grid = authorUtilityRef.current?.closest('.actions-content-grid') as HTMLElement | null
-    const width = grid?.getBoundingClientRect().width || window.innerWidth
+    const gridRectWidth = grid?.getBoundingClientRect().width || 0
+    const width = (gridRectWidth > 0 ? gridRectWidth : window.innerWidth) / zoom
     const outlineBox = authorRailRef.current?.getBoundingClientRect()
     const utilityBox = authorUtilityRef.current?.getBoundingClientRect()
     const outlineAboveUtility = outlineBox && utilityBox && outlineBox.bottom <= utilityBox.top + 1
-    const outline = outlineAboveUtility ? 0 : outlineBox?.width || (authorOutlineCollapsed ? 32 : authorRailWidth ?? 280)
+    const outlineRectWidth = outlineBox?.width || 0
+    const outline = outlineAboveUtility ? 0 : (outlineRectWidth > 0 ? outlineRectWidth / zoom : (authorOutlineCollapsed ? 32 : authorRailWidth ?? 280))
     return Math.max(220, Math.round(width - outline - 80))
   }
   const clampAuthorUtility = (width: number) => Math.max(220, Math.min(authorUtilityMaximum(), Math.round(width)))
   const startAuthorUtilityDrag = (event: React.PointerEvent<HTMLElement>) => {
+    const zoom = dashboardZoom()
     const startX = event.clientX
-    const startWidth = authorUtilityRef.current?.getBoundingClientRect().width || authorUtilityWidth || 320
+    const rawWidth = authorUtilityRef.current?.getBoundingClientRect().width || 0
+    const startWidth = rawWidth > 0 ? rawWidth / zoom : (authorUtilityWidth || 320)
     const started = startPointerDrag(event, {
       cursor: 'col-resize',
-      onMove: move => setAuthorUtilityWidth(clampAuthorUtility(startWidth + startX - move.clientX)),
+      onMove: move => setAuthorUtilityWidth(clampAuthorUtility(startWidth + (startX - move.clientX) / zoom)),
       onEnd: () => setAuthorUtilityResizing(false),
     })
     if (started) setAuthorUtilityResizing(true)
   }
   const handleAuthorUtilityResizeKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const width = authorUtilityRef.current?.getBoundingClientRect().width || authorUtilityWidth || 320
+    const rawWidth = authorUtilityRef.current?.getBoundingClientRect().width || 0
+    const width = rawWidth > 0 ? rawWidth / dashboardZoom() : (authorUtilityWidth || 320)
     const step = event.shiftKey ? 48 : 24
     let next: number
     if (event.key === 'ArrowLeft') next = width + step
@@ -6651,7 +6661,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const sidebar = authorUtilityRef.current
     if (!sidebar || authorRightSidebarCollapsed || workspaceTab !== 'author') return
     const updateSize = () => {
-      const width = sidebar.getBoundingClientRect().width
+      const width = sidebar.getBoundingClientRect().width / dashboardZoom()
       setAuthorUtilityActualWidth(width > 0 ? Math.round(width) : null)
       setAuthorUtilityMaxWidth(authorUtilityMaximum())
     }
@@ -6661,7 +6671,17 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     observer?.observe(sidebar)
     const grid = sidebar.closest('.actions-content-grid')
     if (grid) observer?.observe(grid)
-    return () => { window.removeEventListener('resize', updateSize); observer?.disconnect() }
+    const rootStyleObserver = typeof MutationObserver === 'undefined' || typeof document === 'undefined'
+      ? null
+      : new MutationObserver(updateSize)
+    if (rootStyleObserver) {
+      rootStyleObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
+    }
+    return () => {
+      window.removeEventListener('resize', updateSize)
+      observer?.disconnect()
+      rootStyleObserver?.disconnect()
+    }
   // Width and outline changes can alter the maximum available to the sidebar.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authorOutlineCollapsed, authorRailWidth, authorRightSidebarCollapsed, workspaceTab])
@@ -6707,18 +6727,19 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const el = authorRailRef.current
     const grid = el?.closest('.actions-content-grid') as HTMLElement | null
     if (!el || !grid) return
+    const zoom = dashboardZoom()
     // The outline fits names to the column and renders only the rows in view, so
     // it says how wide its whole names need it; the rest of the column is chrome.
     const tree = el.querySelector<HTMLElement>('.script-outline-treeview')
     const treeNeeds = outlineNaturalWidthRef.current?.() || 0
     const treeStyle = tree ? getComputedStyle(tree) : null
-    const treeChrome = tree && treeStyle ? el.getBoundingClientRect().width - (tree.clientWidth - (parseFloat(treeStyle.paddingLeft) || 0) - (parseFloat(treeStyle.paddingRight) || 0)) : 0
+    const treeChrome = tree && treeStyle ? Math.max(0, el.getBoundingClientRect().width / zoom - (tree.clientWidth - (parseFloat(treeStyle.paddingLeft) || 0) - (parseFloat(treeStyle.paddingRight) || 0))) : 0
     grid.style.setProperty('--author-rail-width', 'max-content')
-    const natural = Math.max(Math.ceil(el.getBoundingClientRect().width), treeNeeds ? Math.ceil(treeNeeds + treeChrome) : 0)
+    const natural = Math.max(Math.ceil(el.getBoundingClientRect().width / zoom), treeNeeds ? Math.ceil(treeNeeds + treeChrome) : 0)
     if (authorRailWidth != null) grid.style.setProperty('--author-rail-width', `${authorRailWidth}px`)
     else grid.style.removeProperty('--author-rail-width')
     // Reserve room for the center + utility columns at their widest minimums.
-    const cap = Math.min(620, Math.max(280, Math.round(grid.getBoundingClientRect().width - (520 + 320))))
+    const cap = Math.min(620, Math.max(280, Math.round(grid.getBoundingClientRect().width / zoom - (520 + 320))))
     setAuthorRailWidth(Math.max(200, Math.min(cap, natural)))
   }
 
@@ -7302,6 +7323,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
     if (reuseExisting && selectedIdx < currentParameters.length) {
       openCenterTab('parameter-data')
+      setNarrowAuthorPane('editor')
       setSelectedParameterIdx(selectedIdx)
       setError('')
       setSuccess(`Inserted existing parameter ${currentParameters[selectedIdx].name || resolvedName}.`)
@@ -7313,6 +7335,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       const resolved = resolveBuiltinParameterRequest(currentParameters, request, parameterType!, typeConfig)
       if (!resolved.reused) setScript(prev => ({ ...prev, parameters: resolveBuiltinParameterRequest(prev.parameters || [], request, parameterType!, typeConfig).parameters }))
       openCenterTab('parameter-data')
+      setNarrowAuthorPane('editor')
       setSelectedParameterIdx(resolved.index)
       setError('')
       setSuccess(resolved.reused
@@ -7357,6 +7380,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     })
 
     openCenterTab('parameter-data')
+    setNarrowAuthorPane('editor')
     setSelectedParameterIdx(selectedIdx)
     setError('')
     setSuccess(existingName ? `Updated parameter ${resolvedName}.` : `Created parameter ${resolvedName}.`)
@@ -7367,6 +7391,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setFocusedDataField(null)
     setPendingParameterDraft(draft)
     openCenterTab('parameter-data')
+    setNarrowAuthorPane('editor')
     setError('')
   }
 
@@ -7491,6 +7516,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setExistingParameterChoice(null)
     setFocusParameterIdx(paramIdx)
     openCenterTab('parameter-data')
+    setNarrowAuthorPane('editor')
   }
 
   const applyParameterDraft = (draft: ActionEditorParameterDraft) => {
@@ -7899,6 +7925,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setScriptJsonSidebarTab('auto-params')
     setAuthorRightSidebarCollapsed(false)
     openCenterTab(SCRIPT_JSON_TAB_ID)
+    setNarrowAuthorPane('editor')
   }
 
   const moveAutoParameterOccurrence = (delta: number) => {
@@ -7923,6 +7950,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         setSuccess('')
         setDebuggerBottomTab('problems')
         openCenterTab(SCRIPT_JSON_TAB_ID)
+        setNarrowAuthorPane('editor')
         return
       }
       sourceScript = parsed.script
@@ -7931,6 +7959,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
     const candidates = buildAutoParameterCandidates(sourceScript)
     openCenterTab(SCRIPT_JSON_TAB_ID)
+    setNarrowAuthorPane('editor')
     setAuthorCompanionMode('primary')
     setScriptJsonSidebarTab('auto-params')
     setAuthorRightSidebarCollapsed(false)
@@ -8817,6 +8846,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const blockers = gate.kind === 'blocked' ? gate.blockers : []
     activateWorkspaceTab('author')
     openCenterTab(ACTION_LIST_TAB_ID)
+    setNarrowAuthorPane('editor')
     const last = blockers.findIndex(blocker => blocker.id === replayBlockerCursorRef.current)
     const next = blockers.length > 0 ? blockers[(last + 1) % blockers.length] : undefined
     replayBlockerCursorRef.current = next?.id ?? null
@@ -9827,6 +9857,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       }
     }
     openCenterTab('parameter-data')
+    setNarrowAuthorPane('editor')
   }
 
   const renderActionInspectorContent = (): ReactNode => (
@@ -10550,6 +10581,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           onSummaryCountChange={setRecordingDiffCount}
           onInspectEvent={eventIndex => {
             openCenterTab(isBrowserScript ? BROWSER_REPLAY_TAB_ID : ACTION_LIST_TAB_ID)
+            setDebugNarrowPane('editor')
             setDebugDetailCollapsed(false)
             setDebuggerTab('variables')
             setExpandedReplayEvent(eventIndex)
@@ -10585,7 +10617,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             if (row) {
               selectAuthorStep(row, normalized.stepPath)
             } else {
+              setAuthorOverview(false)
               openCenterTab(ACTION_LIST_TAB_ID)
+              setNarrowAuthorPane('editor')
               selectAuthorPhaseIndex(normalized.phase, normalized.actionIndex)
             }
           }}
@@ -10596,6 +10630,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const openRecordingDiff = () => {
     setDebugSummaryTabRequest(previous => ({ tab: 'recording-diff', id: (previous?.id ?? 0) + 1 }))
     openCenterTab('debug-summary')
+    setDebugNarrowPane('editor')
   }
   const renderCenterTabPanel = (tabId: CenterWorkbenchTabId) => {
     if (tabId === 'debug-summary') {
@@ -11804,6 +11839,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     if (row?.onSelect) {
       activateWorkspaceTab('author')
       openCenterTab(ACTION_LIST_TAB_ID)
+      setNarrowAuthorPane('editor')
       row.onSelect()
     } else if (gate && step) {
       // Listed nowhere else: open the gate's own step, on its repair.

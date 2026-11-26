@@ -17,6 +17,7 @@ import type {
   ScriptDebugSession,
 } from '../types/replay'
 import { startPointerDrag } from './pointerDrag'
+import { dashboardZoom } from './ux/floatingPlacement'
 import {
   debugBreakpointKey,
   debugLogLevelWeight,
@@ -137,15 +138,18 @@ function loadPaneSize(kind: DebuggerResizeKind): number {
 }
 
 function debuggerVarsMaximum(target: HTMLElement): number {
+  const zoom = dashboardZoom()
   const shell = target.closest('.debugger-shell') as HTMLElement | null
-  const shellWidth = shell?.getBoundingClientRect().width || window.innerWidth
-  const railWidth = shell?.querySelector<HTMLElement>('.debugger-rail')?.getBoundingClientRect().width || DEBUGGER_LAYOUT_DEFAULTS.rail
+  const shellRectWidth = shell?.getBoundingClientRect().width || 0
+  const shellWidth = (shellRectWidth > 0 ? shellRectWidth : window.innerWidth) / zoom
+  const railRectWidth = shell?.querySelector<HTMLElement>('.debugger-rail')?.getBoundingClientRect().width || 0
+  const railWidth = railRectWidth > 0 ? railRectWidth / zoom : DEBUGGER_LAYOUT_DEFAULTS.rail
   return Math.max(DEBUGGER_LAYOUT_LIMITS.vars.min, Math.round(shellWidth - railWidth - 100))
 }
 
 function debuggerBottomMaximum(): number {
   const viewportHeight = typeof window === 'undefined' ? 800 : window.innerHeight
-  return Math.max(DEBUGGER_LAYOUT_LIMITS.bottom.min, Math.round(viewportHeight * 0.5))
+  return Math.max(DEBUGGER_LAYOUT_LIMITS.bottom.min, Math.round((viewportHeight * 0.5) / dashboardZoom()))
 }
 
 function currentDebugAncestorKeys(action?: ScriptDebugAction): Set<string> {
@@ -210,7 +214,7 @@ export function useScriptReplayDebuggerController({
   const [debuggerVarsWidth, setDebuggerVarsWidth] = useState(() => loadPaneSize('vars'))
   const [debuggerDetailElement, setDebuggerDetailElement] = useState<HTMLElement | null>(null)
   const [debuggerVarsActualWidth, setDebuggerVarsActualWidth] = useState<number | null>(null)
-  const [debuggerVarsMaximumWidth, setDebuggerVarsMaximumWidth] = useState(() => Math.max(DEBUGGER_LAYOUT_LIMITS.vars.min, window.innerWidth - 100))
+  const [debuggerVarsMaximumWidth, setDebuggerVarsMaximumWidth] = useState(() => Math.max(DEBUGGER_LAYOUT_LIMITS.vars.min, Math.round(window.innerWidth / dashboardZoom() - 100)))
   const [debuggerBottomHeight, setDebuggerBottomHeight] = useState(() => loadPaneSize('bottom'))
   const [debuggerBottomMaximumHeight, setDebuggerBottomMaximumHeight] = useState(() => debuggerBottomMaximum())
   const [activeDebuggerResize, setActiveDebuggerResize] = useState<DebuggerResizeKind | null>(null)
@@ -277,7 +281,16 @@ export function useScriptReplayDebuggerController({
     const updateBottomMax = () => setDebuggerBottomMaximumHeight(debuggerBottomMaximum())
     updateBottomMax()
     window.addEventListener('resize', updateBottomMax)
-    return () => window.removeEventListener('resize', updateBottomMax)
+    const rootStyleObserver = typeof MutationObserver === 'undefined' || typeof document === 'undefined'
+      ? null
+      : new MutationObserver(updateBottomMax)
+    if (rootStyleObserver) {
+      rootStyleObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
+    }
+    return () => {
+      window.removeEventListener('resize', updateBottomMax)
+      rootStyleObserver?.disconnect()
+    }
   }, [])
 
   // Keep the splitter's accessible value in sync with the rendered track when
@@ -286,7 +299,7 @@ export function useScriptReplayDebuggerController({
   useEffect(() => {
     if (!debuggerDetailElement || debugDetailCollapsed) return
     const updateSize = () => {
-      const width = debuggerDetailElement.getBoundingClientRect().width
+      const width = debuggerDetailElement.getBoundingClientRect().width / dashboardZoom()
       setDebuggerVarsActualWidth(width > 0 ? Math.round(width) : null)
       setDebuggerVarsMaximumWidth(debuggerVarsMaximum(debuggerDetailElement))
     }
@@ -296,7 +309,17 @@ export function useScriptReplayDebuggerController({
     observer?.observe(debuggerDetailElement)
     const shell = debuggerDetailElement.closest('.debugger-shell')
     if (shell) observer?.observe(shell)
-    return () => { window.removeEventListener('resize', updateSize); observer?.disconnect() }
+    const rootStyleObserver = typeof MutationObserver === 'undefined' || typeof document === 'undefined'
+      ? null
+      : new MutationObserver(updateSize)
+    if (rootStyleObserver) {
+      rootStyleObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
+    }
+    return () => {
+      window.removeEventListener('resize', updateSize)
+      observer?.disconnect()
+      rootStyleObserver?.disconnect()
+    }
   }, [debugDetailCollapsed, debuggerDetailElement, debuggerRailWidth])
 
   useEffect(() => {
@@ -373,7 +396,12 @@ export function useScriptReplayDebuggerController({
     const limits = DEBUGGER_LAYOUT_LIMITS[kind]
     const step = limits.step * (event.shiftKey ? 2 : 1)
     const maxBottom = debuggerBottomMaximum()
-    const currentValue = kind === 'rail' ? debuggerRailWidth : kind === 'vars' ? (event.currentTarget.parentElement?.getBoundingClientRect().width || debuggerVarsWidth) : Math.min(maxBottom, debuggerBottomHeight)
+    const rawVarsWidth = kind === 'vars' ? (event.currentTarget.parentElement?.getBoundingClientRect().width || 0) : 0
+    const currentValue = kind === 'rail'
+      ? debuggerRailWidth
+      : kind === 'vars'
+        ? (rawVarsWidth > 0 ? rawVarsWidth / dashboardZoom() : debuggerVarsWidth)
+        : Math.min(maxBottom, debuggerBottomHeight)
     let nextValue: number | null = null
     if (kind === 'bottom') {
       if (event.key === 'ArrowUp') nextValue = currentValue + step
@@ -395,19 +423,23 @@ export function useScriptReplayDebuggerController({
   }, [debuggerBottomHeight, debuggerRailWidth, debuggerVarsWidth])
 
   const startDebuggerDrag = useCallback((kind: DebuggerResizeKind, event: ReactPointerEvent<HTMLElement>) => {
+    const zoom = dashboardZoom()
     const startX = event.clientX
     const startY = event.clientY
     const startRail = debuggerRailWidth
-    const startVars = kind === 'vars' ? (event.currentTarget.parentElement?.getBoundingClientRect().width || debuggerVarsWidth) : debuggerVarsWidth
+    const rawVarsWidth = kind === 'vars' ? (event.currentTarget.parentElement?.getBoundingClientRect().width || 0) : 0
+    const startVars = kind === 'vars'
+      ? (rawVarsWidth > 0 ? rawVarsWidth / zoom : debuggerVarsWidth)
+      : debuggerVarsWidth
     const maxBottom = kind === 'bottom' ? debuggerBottomMaximum() : 0
     const startBottom = kind === 'bottom' ? Math.min(maxBottom, debuggerBottomHeight) : debuggerBottomHeight
     const maxVars = kind === 'vars' ? debuggerVarsMaximum(event.currentTarget) : 0
     const started = startPointerDrag(event, {
       cursor: kind === 'bottom' ? 'row-resize' : 'col-resize',
       onMove: moveEvent => {
-        if (kind === 'rail') setDebuggerRailWidth(clampDebuggerPaneSize('rail', startRail + (moveEvent.clientX - startX)))
-        else if (kind === 'vars') setDebuggerVarsWidth(Math.min(maxVars, clampDebuggerPaneSize('vars', startVars - (moveEvent.clientX - startX))))
-        else setDebuggerBottomHeight(Math.min(maxBottom, clampDebuggerPaneSize('bottom', startBottom - (moveEvent.clientY - startY))))
+        if (kind === 'rail') setDebuggerRailWidth(clampDebuggerPaneSize('rail', startRail + (moveEvent.clientX - startX) / zoom))
+        else if (kind === 'vars') setDebuggerVarsWidth(Math.min(maxVars, clampDebuggerPaneSize('vars', startVars - (moveEvent.clientX - startX) / zoom)))
+        else setDebuggerBottomHeight(Math.min(maxBottom, clampDebuggerPaneSize('bottom', startBottom - (moveEvent.clientY - startY) / zoom)))
       },
       onEnd: () => setActiveDebuggerResize(null),
     })

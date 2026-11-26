@@ -3,7 +3,8 @@ import NativeScriptActionFields from './NativeScriptActionFields'
 import { useActionParameterMenu } from './useActionParameterMenu'
 import { OpenActionBody } from './actionInspectorContext'
 import type { HTTP3ScriptContext } from './httpQUICModel'
-import { useState, useEffect, createContext, useContext, useId, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, createContext, useContext, useId, type ReactNode } from 'react'
+import { dashboardZoom, placeAtPoint } from './ux/floatingPlacement'
 import { useForEachSources } from './forEachSourceContext'
 import TabList from './ux/TabList'
 import type { ScriptActionDefinition, ScriptAssertionDefinition, ScriptParameterDefinition, ScriptValidationResponse } from '../types/scripts'
@@ -1079,6 +1080,23 @@ function ActionThinkTimeToggle({ action, index, onUpdate, onOpenThinkTimeSetting
   )
 }
 
+function fixedContainingBlockOrigin(element: HTMLElement, zoom: number): { left: number; top: number } {
+  const isSet = (value: string) => Boolean(value) && value !== 'none'
+  for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
+    const style = getComputedStyle(node)
+    const backdrop = style.backdropFilter || style.getPropertyValue('-webkit-backdrop-filter')
+    if (isSet(style.transform) || isSet(style.filter) || isSet(backdrop) || isSet(style.perspective)
+      || /paint|layout|strict|content/.test(style.contain || '') || /transform|filter|perspective/.test(style.willChange || '')) {
+      const rect = node.getBoundingClientRect()
+      return {
+        left: rect.left + (node.clientLeft - node.scrollLeft) * zoom,
+        top: rect.top + (node.clientTop - node.scrollTop) * zoom,
+      }
+    }
+  }
+  return { left: 0, top: 0 }
+}
+
 interface ActionParameterMenuProps {
   selectionState: ActionEditorSelectionState | null
   onOpenParameterEditor: (nextExistingName?: string | null) => void
@@ -1094,15 +1112,55 @@ export function ActionParameterMenu({
   onOpenOccurrenceReview,
   variant = 'action',
 }: ActionParameterMenuProps) {
+  const menuRef = useRef<HTMLDivElement>(null)
+  const [place, setPlace] = useState<{ left: number; top: number } | null>(null)
+  const menuX = selectionState?.x ?? 0
+  const menuY = selectionState?.y ?? 0
+  const isOpen = Boolean(selectionState)
+
+  const measure = useCallback(() => {
+    const element = menuRef.current
+    if (!isOpen || !element) return
+    const zoom = dashboardZoom()
+    const origin = fixedContainingBlockOrigin(element, zoom)
+    const placed = placeAtPoint({ x: menuX, y: menuY }, element.getBoundingClientRect())
+    const left = (placed.left - origin.left) / zoom
+    const top = (placed.top - origin.top) / zoom
+    setPlace(current => (current && current.left === left && current.top === top ? current : { left, top }))
+  }, [isOpen, menuX, menuY])
+
+  useLayoutEffect(() => {
+    if (!isOpen) {
+      setPlace(current => (current === null ? current : null))
+      return
+    }
+    measure()
+  }, [isOpen, measure, selectionState?.existingName, variant])
+
+  useEffect(() => {
+    if (!isOpen) return
+    window.addEventListener('resize', measure)
+    const zoomObserver = typeof MutationObserver === 'undefined' || typeof document === 'undefined'
+      ? null
+      : new MutationObserver(measure)
+    zoomObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
+    return () => {
+      zoomObserver?.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [isOpen, measure])
+
   if (!selectionState) return null
   const isJson = variant === 'json'
+  const initialZoom = dashboardZoom()
 
   return (
     <div
+      ref={menuRef}
       className="action-parameter-menu"
       role="toolbar"
       aria-label="Parameter actions"
-      style={{ left: selectionState.x, top: selectionState.y }}
+      style={{ left: place?.left ?? (selectionState.x / initialZoom), top: place?.top ?? (selectionState.y / initialZoom) }}
       onClick={event => event.stopPropagation()}
       onKeyDown={event => event.stopPropagation()}
     >

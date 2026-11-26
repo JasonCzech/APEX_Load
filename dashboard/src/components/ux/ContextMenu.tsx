@@ -41,9 +41,11 @@ interface Props {
 export default function ContextMenu({ label, point, items, onSelect, onClose }: Props) {
   const id = useId()
   const menuRef = useRef<HTMLDivElement>(null)
-  const [zoom] = useState(dashboardZoom)
+  const tipRef = useRef<HTMLDivElement>(null)
+  const [zoom, setZoom] = useState(dashboardZoom)
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null)
-  const [tip, setTip] = useState<{ index: number; left: number; top: number } | null>(null)
+  const [tipIndex, setTipIndex] = useState<number | null>(null)
+  const [tipPlace, setTipPlace] = useState<{ left: number; top: number } | null>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
@@ -51,9 +53,46 @@ export default function ContextMenu({ label, point, items, onSelect, onClose }: 
   useLayoutEffect(() => {
     const menu = menuRef.current
     if (menu) setPlace(placeAtPoint(point, menu.getBoundingClientRect()))
-  }, [point, items.length])
+  }, [point, items.length, zoom])
 
   const buttons = () => Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') || [])
+
+  useLayoutEffect(() => {
+    if (tipIndex === null || !items[tipIndex]?.disabled || !items[tipIndex]?.reason) {
+      setTipPlace(current => (current === null ? current : null))
+      return
+    }
+    const itemEl = buttons()[tipIndex]
+    const element = tipRef.current
+    if (!itemEl || !element) return
+    const box = itemEl.getBoundingClientRect()
+    const rect = element.getBoundingClientRect()
+    if (rect.width <= 0 && rect.height <= 0) return
+    const viewportWidth = window.innerWidth || 1024
+    const viewportHeight = window.innerHeight || 768
+    const anchorBox = menuRef.current?.getBoundingClientRect() || box
+    const rightLeft = Math.max(box.right, anchorBox.right) + 6
+    const flipLeft = Math.min(box.left, anchorBox.left) - 6 - rect.width
+    const fitsRight = rightLeft + rect.width <= viewportWidth - 8
+    const fitsLeft = flipLeft >= 8
+    let left: number
+    let top: number
+    if (fitsRight || fitsLeft) {
+      left = Math.max(8, Math.min(fitsRight ? rightLeft : flipLeft, viewportWidth - 8 - rect.width))
+      top = Math.max(8, Math.min(box.top, viewportHeight - 8 - rect.height))
+    } else {
+      const belowTop = anchorBox.bottom + 6
+      const aboveTop = anchorBox.top - 6 - rect.height
+      left = Math.max(8, Math.min(box.left, viewportWidth - 8 - rect.width))
+      top = belowTop + rect.height <= viewportHeight - 8
+        ? belowTop
+        : aboveTop >= 8
+          ? aboveTop
+          : Math.max(8, Math.min(box.top - 6 - rect.height >= 8 ? box.top - 6 - rect.height : box.bottom + 6, viewportHeight - 8 - rect.height))
+    }
+    setTipPlace(current => (current && current.left === left && current.top === top ? current : { left, top }))
+  }, [tipIndex, zoom, place, items])
+
   // The first command takes focus once the menu is placed (a hidden element cannot).
   const focused = useRef(false)
   useEffect(() => {
@@ -76,6 +115,11 @@ export default function ContextMenu({ label, point, items, onSelect, onClose }: 
       event.stopPropagation()
       onCloseRef.current(true)
     }
+    const onZoomChange = () => setZoom(dashboardZoom())
+    const zoomObserver = typeof MutationObserver === 'undefined' || typeof document === 'undefined'
+      ? null
+      : new MutationObserver(onZoomChange)
+    zoomObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
     window.addEventListener('keydown', onKeyDown, true)
     // Capture phase: a pointer press on another row closes this menu before
     // that row's own handler runs (which may open a new one).
@@ -84,6 +128,7 @@ export default function ContextMenu({ label, point, items, onSelect, onClose }: 
     window.addEventListener('resize', onResize)
     window.addEventListener('blur', onResize)
     return () => {
+      zoomObserver?.disconnect()
       window.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('resize', onResize)
@@ -126,10 +171,9 @@ export default function ContextMenu({ label, point, items, onSelect, onClose }: 
     event.preventDefault()
   }
 
-  const showTip = (index: number, element: HTMLElement) => {
-    if (!items[index]?.disabled || !items[index].reason) { setTip(null); return }
-    const box = element.getBoundingClientRect()
-    setTip({ index, left: box.right + 6, top: box.top })
+  const showTip = (index: number) => {
+    setTipPlace(null)
+    setTipIndex(items[index]?.disabled && items[index].reason ? index : null)
   }
 
   return createPortal(
@@ -156,10 +200,10 @@ export default function ContextMenu({ label, point, items, onSelect, onClose }: 
               aria-keyshortcuts={item.shortcut || undefined}
               className={`ux-context-menu-item${item.danger ? ' danger' : ''}`}
               onClick={() => choose(item)}
-              onMouseEnter={event => { event.currentTarget.focus({ preventScroll: true }); showTip(index, event.currentTarget) }}
-              onMouseLeave={() => setTip(null)}
-              onFocus={event => showTip(index, event.currentTarget)}
-              onBlur={() => setTip(null)}
+              onMouseEnter={event => { event.currentTarget.focus({ preventScroll: true }); showTip(index) }}
+              onMouseLeave={() => { setTipIndex(null); setTipPlace(null) }}
+              onFocus={() => showTip(index)}
+              onBlur={() => { setTipIndex(null); setTipPlace(null) }}
             >
               <span className="ux-context-menu-label">{item.label}</span>
               {item.shortcut && <kbd className="ux-context-menu-shortcut" aria-hidden="true">{item.shortcut}</kbd>}
@@ -168,8 +212,15 @@ export default function ContextMenu({ label, point, items, onSelect, onClose }: 
           </div>
         ))}
       </div>
-      {tip && items[tip.index]?.reason && (
-        <div role="presentation" className="ux-tooltip ux-context-menu-tip" style={{ left: Math.min(tip.left, (window.innerWidth || 1024) - 268), top: tip.top }}>{items[tip.index].reason}</div>
+      {tipIndex !== null && items[tipIndex]?.disabled && items[tipIndex]?.reason && (
+        <div
+          ref={tipRef}
+          role="presentation"
+          className="ux-tooltip ux-context-menu-tip"
+          style={{ left: (tipPlace?.left ?? 8) / zoom, top: (tipPlace?.top ?? 8) / zoom, zoom, visibility: tipPlace ? undefined : 'hidden' }}
+        >
+          {items[tipIndex].reason}
+        </div>
       )}
     </>,
     document.body,

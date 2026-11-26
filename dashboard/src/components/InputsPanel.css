@@ -169,9 +169,18 @@
   z-index: 240;
 }
 
-.inputs-override-dialog {
-  max-width: min(720px, 96vw);
-  max-height: min(88vh, calc(100vh - 48px));
+.editor-dialog.group-run-settings-dialog.inputs-override-dialog {
+  width: min(720px, calc((100vw - 48px) * var(--dashboard-zoom-inverse, 1)));
+  max-width: min(720px, calc((100vw - 48px) * var(--dashboard-zoom-inverse, 1)));
+  max-height: min(calc(88dvh * var(--dashboard-zoom-inverse, 1)), calc((100dvh - 48px) * var(--dashboard-zoom-inverse, 1)));
+}
+
+@media (width <= 900px) {
+  .editor-dialog.group-run-settings-dialog.inputs-override-dialog {
+    width: calc((100vw - 24px) * var(--dashboard-zoom-inverse, 1));
+    max-width: calc((100vw - 24px) * var(--dashboard-zoom-inverse, 1));
+    max-height: calc((100dvh - 24px) * var(--dashboard-zoom-inverse, 1));
+  }
 }
 
 @container (max-width: 640px) {

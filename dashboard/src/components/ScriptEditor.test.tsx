@@ -23253,7 +23253,7 @@ describe('ScriptEditor', () => {
       } as DOMRect)
       await act(async () => {
         document.documentElement.style.setProperty('--dashboard-zoom', '1.5')
-        await Promise.resolve()
+        await new Promise(resolve => setTimeout(resolve, 0))
       })
       await flushReact()
       expect(panelBtn().getAttribute('aria-pressed')).toBe('false')
@@ -23274,7 +23274,7 @@ describe('ScriptEditor', () => {
       } as DOMRect)
       await act(async () => {
         document.documentElement.style.setProperty('--dashboard-zoom', '0.7')
-        await Promise.resolve()
+        await new Promise(resolve => setTimeout(resolve, 0))
       })
       await flushReact()
       // Unzoomed width > 1100 disables narrowDebugContainer, so Panel reflects !debugDetailCollapsed even when switching out.
@@ -23302,6 +23302,9 @@ describe('ScriptEditor', () => {
       await flushReact()
       expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
     } finally {
+      await act(async () => {
+        root.unmount()
+      })
       document.documentElement.style.removeProperty('--dashboard-zoom')
       rectSpy.mockRestore()
     }
@@ -23560,6 +23563,678 @@ describe('ScriptEditor', () => {
     await flushReact()
     expect(editorEl.getAttribute('data-author-pane')).toBe('editor')
     expect(findCenterTab(container, 'DSL')?.getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('switches narrow Debug pane to editor when debug completion opens Summary from Outline or Inspector', async () => {
+    const runningReport = {
+      group: 'Checkout Flow-debug',
+      protocol: 'http',
+      started_at: '2026-11-24T00:00:00Z',
+      success: true,
+      events: [{
+        phase: 'action' as const,
+        action_index: 0,
+        action_name: 'Read products',
+        action_type: 'GET',
+        target: '/api/products',
+        success: true,
+        started_at: '2026-11-24T00:00:00Z',
+        completed_at: '2026-11-24T00:00:01Z',
+        duration_ms: 12,
+      }],
+    }
+    const terminalReport = {
+      ...runningReport,
+      replay_session_id: 'debug-session-1',
+      completed_at: '2026-11-24T00:00:02Z',
+    }
+
+    for (const [index, paneLabel] of (['Outline', 'Inspector'] as const).entries()) {
+      if (index > 0) {
+        await act(async () => { root.unmount() })
+        window.localStorage.clear()
+        root = createRoot(container)
+      }
+      replaySessionIdMock.mockReturnValueOnce('debug-session-1')
+      apiMock.startScriptDebugSession.mockResolvedValueOnce({
+        ...debugSessionResponse(runningReport),
+        replay_session_id: 'debug-session-1',
+        debug_session_id: 'debug-session-1',
+        session: {
+          ...debugSessionResponse(runningReport).session,
+          id: 'debug-session-1',
+          status: 'running',
+        },
+      })
+      apiMock.getScriptDebugSession.mockReturnValue(new Promise(() => {}))
+
+      await act(async () => { root.render(<ScriptEditor scriptId="script-1" initialScript={initialScript} projectId="project-1" />) })
+      await flushReact()
+      await act(async () => { findDebuggerRunButton(container)!.click(); await Promise.resolve() })
+      await flushReact()
+
+      const debugPaneGroup = container.querySelector('[role="group"][aria-label="Debug panes"]')!
+      expect(debugPaneGroup).not.toBeNull()
+      await act(async () => { findButtonByText(debugPaneGroup, paneLabel)!.click() })
+      expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe(paneLabel === 'Outline' ? 'outline' : 'inspector')
+      expect(findCenterTab(container, 'Summary')?.getAttribute('aria-selected')).toBe('false')
+
+      const socket = useWebSocketMock.mock.calls[useWebSocketMock.mock.calls.length - 1]?.[0] as { onMessage: (m: unknown) => void }
+      await act(async () => {
+        socket.onMessage({
+          type: 'script_debug_completed',
+          debug_session_id: 'debug-session-1',
+          report: terminalReport,
+          session: {
+            ...debugSessionResponse(terminalReport).session,
+            ...unavailableRuntimeMetadata('debug-session-1', 'completed', '2'),
+            completed_at: terminalReport.completed_at,
+          },
+        })
+      })
+      await flushReact()
+
+      expect(findCenterTab(container, 'Summary')?.getAttribute('aria-selected')).toBe('true')
+      expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+    }
+  })
+
+  it('compensates Author and Debug splitters, fitAuthorRailToContent, and ARIA bounds for --dashboard-zoom', async () => {
+    const originalInnerWidth = window.innerWidth
+    const originalInnerHeight = window.innerHeight
+    const rect = (width: number, height = 900): DOMRect => ({
+      x: 0, y: 0, top: 0, left: 0, right: width, bottom: height, width, height, toJSON: () => ({}),
+    })
+    try {
+      document.documentElement.style.setProperty('--dashboard-zoom', '1.5')
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1500 })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
+
+      await act(async () => {
+        root.render(<ScriptEditor initialScript={initialScript} projectId="project-1" />)
+      })
+      await flushReact()
+
+      const actionsGrid = container.querySelector<HTMLElement>('.actions-content-grid')!
+      const authorRail = container.querySelector<HTMLElement>('#script-outline-panel')!
+      const authorUtility = container.querySelector<HTMLElement>('#script-details-panel')!
+      const outlineResizer = container.querySelector<HTMLDivElement>('[aria-label="Resize outline panel (double-click to fit content)"]')!
+      const utilityResizer = container.querySelector<HTMLDivElement>('[aria-label="Resize right sidebar"]')!
+
+      Object.defineProperty(authorRail, 'offsetWidth', { configurable: true, value: 240 })
+      vi.spyOn(actionsGrid, 'getBoundingClientRect').mockReturnValue(rect(1800))
+      vi.spyOn(authorRail, 'getBoundingClientRect').mockReturnValue(rect(360))
+      vi.spyOn(authorUtility, 'getBoundingClientRect').mockReturnValue(rect(480))
+
+      await act(async () => {
+        window.dispatchEvent(new Event('resize'))
+      })
+      await flushReact()
+
+      // Visual 480 / 1.5 = 320; max = 1800 / 1.5 - 360 / 1.5 - 80 = 880.
+      expect(utilityResizer.getAttribute('aria-valuenow')).toBe('320')
+      expect(utilityResizer.getAttribute('aria-valuemax')).toBe('880')
+
+      await act(async () => {
+        utilityResizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      })
+      expect(window.localStorage.getItem('authorUtilityWidth')).toBe('296')
+
+      await act(async () => {
+        utilityResizer.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 1, clientX: 500, clientY: 100 }))
+        window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, clientX: 455, clientY: 100 }))
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, clientX: 455, clientY: 100 }))
+      })
+      expect(window.localStorage.getItem('authorUtilityWidth')).toBe('350')
+
+      // Zoom mutation updates Author utility ARIA bounds via MutationObserver.
+      await act(async () => {
+        document.documentElement.style.setProperty('--dashboard-zoom', '2')
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      await flushReact()
+      expect(utilityResizer.getAttribute('aria-valuenow')).toBe('240')
+      expect(utilityResizer.getAttribute('aria-valuemax')).toBe('640')
+
+      // Zoom < 1 (0.7) scales Author ARIA bounds up and zero-width rect falls back to stored local width.
+      await act(async () => {
+        document.documentElement.style.setProperty('--dashboard-zoom', '0.7')
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      await flushReact()
+      expect(utilityResizer.getAttribute('aria-valuenow')).toBe('686')
+      expect(utilityResizer.getAttribute('aria-valuemax')).toBe('1977')
+      await act(async () => {
+        utilityResizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+      })
+      expect(window.localStorage.getItem('authorUtilityWidth')).toBe('1977')
+
+      vi.spyOn(authorUtility, 'getBoundingClientRect').mockReturnValue(rect(0, 0))
+      await act(async () => {
+        utilityResizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      })
+      expect(window.localStorage.getItem('authorUtilityWidth')).toBe('1953')
+      vi.spyOn(authorUtility, 'getBoundingClientRect').mockReturnValue(rect(480))
+
+      await act(async () => {
+        document.documentElement.style.setProperty('--dashboard-zoom', '1.5')
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      await flushReact()
+
+      // Author outline pointer drag and double-click fit divide rects and deltas by 1.5.
+      await act(async () => {
+        outlineResizer.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 2, clientX: 200, clientY: 100 }))
+        window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 2, clientX: 260, clientY: 100 }))
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 2, clientX: 260, clientY: 100 }))
+      })
+      expect(window.localStorage.getItem('authorRailWidth')).toBe('280')
+
+      vi.spyOn(authorRail, 'getBoundingClientRect').mockReturnValue(rect(450))
+      await act(async () => {
+        outlineResizer.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+      })
+      expect(window.localStorage.getItem('authorRailWidth')).toBe('300')
+
+      // Switch to Debug and check Debugger splitters under --dashboard-zoom = 1.5.
+      await act(async () => {
+        findOpenDebuggerButton(container)!.click()
+        await Promise.resolve()
+      })
+      await flushReact()
+
+      const debuggerShell = container.querySelector<HTMLElement>('.debugger-shell')!
+      const debuggerRail = container.querySelector<HTMLElement>('.debugger-rail')!
+      const debuggerCenter = container.querySelector<HTMLElement>('.debugger-center')!
+      const actionsResizer = container.querySelector<HTMLDivElement>('[aria-label="Resize actions panel"]')!
+      const panelResizer = container.querySelector<HTMLDivElement>('[aria-label="Resize debug panel"]')!
+      const bottomResizer = container.querySelector<HTMLDivElement>('[aria-label="Resize bottom panel"]')!
+
+      vi.spyOn(debuggerShell, 'getBoundingClientRect').mockReturnValue(rect(1500))
+      vi.spyOn(debuggerRail, 'getBoundingClientRect').mockReturnValue(rect(450))
+      vi.spyOn(debuggerCenter, 'getBoundingClientRect').mockReturnValue(rect(600))
+
+      await act(async () => {
+        window.dispatchEvent(new Event('resize'))
+      })
+      await flushReact()
+
+      // Local widths: shell=1000, rail=300, center=400, varsMax=600, bottomMax=round(900*0.5/1.5)=300.
+      expect(panelResizer.getAttribute('aria-valuenow')).toBe('400')
+      expect(panelResizer.getAttribute('aria-valuemax')).toBe('600')
+      expect(bottomResizer.getAttribute('aria-valuemax')).toBe('300')
+
+      await act(async () => {
+        panelResizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      })
+      expect(window.localStorage.getItem('debuggerVarsWidth')).toBe('376')
+
+      await act(async () => {
+        panelResizer.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 3, clientX: 500, clientY: 100 }))
+        window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 3, clientX: 440, clientY: 100 }))
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 3, clientX: 440, clientY: 100 }))
+      })
+      expect(window.localStorage.getItem('debuggerVarsWidth')).toBe('440')
+
+      await act(async () => {
+        actionsResizer.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 4, clientX: 300, clientY: 100 }))
+        window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 4, clientX: 360, clientY: 100 }))
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 4, clientX: 360, clientY: 100 }))
+      })
+      expect(window.localStorage.getItem('debuggerRailWidth')).toBe('340')
+
+      await act(async () => {
+        bottomResizer.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 5, clientX: 300, clientY: 600 }))
+        window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 5, clientX: 300, clientY: 540 }))
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 5, clientX: 300, clientY: 540 }))
+      })
+      expect(window.localStorage.getItem('debuggerBottomHeight')).toBe('260')
+
+      // Zoom mutation updates Debug vars and bottom ARIA bounds via MutationObserver.
+      await act(async () => {
+        document.documentElement.style.setProperty('--dashboard-zoom', '2')
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      await flushReact()
+      expect(panelResizer.getAttribute('aria-valuenow')).toBe('300')
+      expect(panelResizer.getAttribute('aria-valuemax')).toBe('425')
+      expect(bottomResizer.getAttribute('aria-valuemax')).toBe('225')
+
+      // Zoom < 1 (0.7) scales Debug bounds up, keyboard End applies zoom-compensated bottom max,
+      // and zero-width vars rect falls back to stored local width.
+      await act(async () => {
+        document.documentElement.style.setProperty('--dashboard-zoom', '0.7')
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      await flushReact()
+      expect(panelResizer.getAttribute('aria-valuenow')).toBe('857')
+      expect(panelResizer.getAttribute('aria-valuemax')).toBe('1400')
+      expect(bottomResizer.getAttribute('aria-valuemax')).toBe('643')
+      await act(async () => {
+        bottomResizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+      })
+      expect(window.localStorage.getItem('debuggerBottomHeight')).toBe('643')
+
+      vi.spyOn(debuggerCenter, 'getBoundingClientRect').mockReturnValue(rect(0, 0))
+      await act(async () => {
+        panelResizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      })
+      expect(window.localStorage.getItem('debuggerVarsWidth')).toBe('416')
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      document.documentElement.style.removeProperty('--dashboard-zoom')
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight })
+    }
+  })
+
+  it('switches narrow Author and Debug panes to editor when navigating from stale Recording diff findings', async () => {
+    const staleDraftScript: ScriptDefinition = {
+      name: 'Stale Diff Script',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Get Cart', type: 'request', method: 'GET', target: '/cart' }],
+    }
+    const savedHeader = {
+      id: 'saved-stale-diff-1',
+      project_id: 'project-1',
+      script_id: 'script-stale-diff-1',
+      source_session_id: 'debug-session-stale-diff',
+      name: 'Stale diff run',
+      mode: 'script_debug',
+      outcome: 'failed',
+      protocol: 'http',
+      script_content_revision: '',
+      script_content_hash: 'sha256:stale-diff',
+      vusers: 1,
+      stop_mode: '',
+      iterations: 1,
+      duration_ms: 150,
+      started_at: '2026-06-01T10:00:00Z',
+      completed_at: '2026-06-01T10:00:00.15Z',
+      header: {
+        outcome: 'failed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 1,
+        failed_actions: 1,
+        elapsed_ms: 150,
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.15Z',
+        evidence_trimmed: false,
+      },
+      evidence_bytes: 512,
+      created_by: 'editor@example.test',
+      created_at: '2026-06-01T10:01:00Z',
+      expires_at: '2026-08-30T10:01:00Z',
+    }
+    const savedEvents = [
+      {
+        event_id: 'ev-stale-1',
+        action_index: 0,
+        event_index: 0,
+        phase: 'action',
+        action_name: 'Get Cart',
+        action_type: 'request',
+        method: 'GET',
+        target: '/cart',
+        started_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:00:00.05Z',
+        duration_ms: 50,
+        status_code: 200,
+        success: true,
+      },
+      {
+        event_id: 'ev-stale-2',
+        action_index: 1,
+        event_index: 1,
+        phase: 'action',
+        action_name: 'Removed Submit',
+        action_type: 'request',
+        method: 'POST',
+        target: '/submit',
+        started_at: '2026-06-01T10:00:00.05Z',
+        completed_at: '2026-06-01T10:00:00.15Z',
+        duration_ms: 100,
+        status_code: 500,
+        success: false,
+        error_message: 'extractor "csrf_token" found no match',
+        diagnosis: {
+          category: 'correlation',
+          severity: 'error',
+          cause: 'extractor "csrf_token" found no match',
+        },
+      },
+    ]
+
+    apiMock.getScriptRecordingStatus.mockResolvedValue({
+      exists: true,
+      correlation_usable: true,
+      request_count: 2,
+      correlation_request_count: 2,
+    })
+    apiMock.listScriptDebugRuns.mockResolvedValue({
+      script_id: 'script-stale-diff-1',
+      runs: [savedHeader],
+      count: 1,
+      limit: 50,
+    })
+    apiMock.getScriptDebugRun.mockResolvedValue({
+      run: { ...savedHeader, config: { group: 'Stale Diff Script-debug', protocol: 'http', iterations: 1, log_level: 'info' } },
+    })
+    apiMock.getScriptDebugRunEvidence.mockResolvedValue({
+      run_id: 'saved-stale-diff-1',
+      script_id: 'script-stale-diff-1',
+      project_id: 'project-1',
+      mode: 'script_debug',
+      header: savedHeader.header,
+      evidence: {
+        session: {
+          ...debugSessionResponse({
+            replay_session_id: 'debug-session-stale-diff',
+            group: 'Stale Diff Script-debug',
+            protocol: 'http',
+            started_at: '2026-06-01T10:00:00Z',
+            completed_at: '2026-06-01T10:00:00.15Z',
+            success: false,
+            events: savedEvents,
+          }).session,
+        },
+      },
+      client_context: { script_name: 'Stale Diff Script', iterations: 1 },
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-stale-diff-1" initialScript={staleDraftScript} projectId="project-1" />)
+    })
+    await flushLazy()
+
+    // Leave Author narrow pane on 'inspector' and Overview & bulk active before switching to Debug.
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('inspector')
+    const overviewBtn = findButtonByText(container, 'Overview & bulk')!
+    expect(overviewBtn).toBeDefined()
+    await act(async () => { overviewBtn.click() })
+    expect(overviewBtn.getAttribute('aria-pressed')).toBe('true')
+
+    await act(async () => {
+      findOpenDebuggerButton(container)!.click()
+    })
+    await flushLazy()
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('details.debug-saved-runs button[aria-label="Open Stale diff run"]')!.click()
+    })
+    await flushLazy()
+
+    // Switch to Recording diff sub-tab, then test Test & fix extractor (Outline -> editor),
+    // Compare with recording (Inspector -> editor), and Open in Author (stale action -> Author editor).
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('.center-tab-panel.active #debug-summary-tab-recording-diff')!.click()
+    })
+    await flushLazy()
+
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Debug panes"]')!, 'Outline')!.click()
+    })
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('outline')
+    const testExtractorBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('#debug-summary-panel-recording-diff button'))
+      .find(btn => btn.textContent?.trim() === 'Test & fix extractor')!
+    expect(testExtractorBtn).toBeDefined()
+    await act(async () => { testExtractorBtn.click() })
+    await flushLazy()
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+    expect(findCenterTab(container, 'Request/Response')?.getAttribute('aria-selected')).toBe('true')
+
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Debug panes"]')!, 'Inspector')!.click()
+    })
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('inspector')
+    const compareBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.debugger-request-body button'))
+      .find(btn => btn.textContent?.trim() === 'Compare with recording' || btn.textContent?.trim() === 'Compare with a recording')!
+    expect(compareBtn).toBeDefined()
+    await act(async () => { compareBtn.click() })
+    await flushLazy()
+    expect(container.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
+    expect(findCenterTab(container, 'Summary')?.getAttribute('aria-selected')).toBe('true')
+
+    // Stale action_index=1 in Recording diff hits onSelectAction's else branch and restores Author pane to editor.
+    const openInAuthorBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('#debug-summary-panel-recording-diff button'))
+      .find(btn => btn.textContent?.trim() === 'Open in Author')!
+    expect(openInAuthorBtn).toBeDefined()
+    await act(async () => { openInAuthorBtn.click() })
+    await flushLazy()
+
+    expect(container.querySelector('.editor-body')?.classList.contains('workspace-author')).toBe(true)
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'Action editor')?.getAttribute('aria-selected')).toBe('true')
+    expect(findButtonByText(container, 'Overview & bulk')?.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('restores the narrow Author pane to editor on auto-parameter candidate and action parameterization transitions', async () => {
+    const paramScript: ScriptDefinition = {
+      name: 'Narrow Author Param Sync',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{
+        name: 'Checkout',
+        type: 'POST',
+        target: '/orders?customer=cust_123',
+        headers: { 'X-Customer': 'cust_123' },
+        body: '{"token":"demo_seed"}',
+      }],
+    }
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={paramScript} projectId="project-1" />)
+    })
+    await flushLazy()
+
+    // 1. Auto-parameter scan + selecting a candidate from Context restores narrowAuthorPane to 'editor'.
+    await act(async () => {
+      findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushLazy()
+    const addParamBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.parameter-workspace-actions button'))
+      .find(button => button.textContent?.trim() === '+ Add parameter')!
+    expect(addParamBtn).toBeDefined()
+    await act(async () => { addParamBtn.click() })
+    const autoBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.add-parameter-dialog button'))
+      .find(button => button.textContent?.trim() === 'Auto params')!
+    expect(autoBtn).toBeDefined()
+    await act(async () => { autoBtn.click() })
+    await flushLazy()
+
+    expect(findCenterTab(container, 'DSL')?.getAttribute('aria-selected')).toBe('true')
+    const utilitySidebar = container.querySelector('.editor-utility-sidebar')!
+    const customerCandidate = Array.from(utilitySidebar.querySelectorAll<HTMLButtonElement>('.auto-parameter-candidate-select'))
+      .find(button => button.textContent?.includes('X-Customer'))!
+    expect(customerCandidate).toBeDefined()
+
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('inspector')
+
+    await act(async () => { customerCandidate.click() })
+    await flushLazy()
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'DSL')?.getAttribute('aria-selected')).toBe('true')
+
+    // 2. Opening a Parameterize selection -> File / data draft while narrow pane is on Context restores 'editor'.
+    await act(async () => {
+      findCenterTab(container, 'Action editor')?.click()
+    })
+    await flushLazy()
+    await act(async () => {
+      container.querySelector<HTMLElement>('.action-row-select-btn')?.click()
+    })
+    await flushLazy()
+    const editBodyBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent === 'Edit request body in center')!
+    expect(editBodyBtn).toBeDefined()
+    await act(async () => { editBodyBtn.click() })
+    await flushLazy()
+
+    const bodyArea = container.querySelector('.author-body-document textarea[data-testid="codemirror-mock"]') as HTMLTextAreaElement
+    expect(bodyArea).not.toBeNull()
+    const demoStart = bodyArea.value.indexOf('demo_seed')
+    expect(demoStart).toBeGreaterThan(-1)
+    await act(async () => {
+      bodyArea.focus()
+      bodyArea.setSelectionRange(demoStart, demoStart + 'demo_seed'.length)
+      bodyArea.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 60 }))
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.action-parameter-menu button'))
+        .find(b => b.textContent?.includes('Parameterize selection'))?.click()
+    })
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('inspector')
+
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.parameterize-dialog .parameter-choice-option'))
+        .find(b => b.textContent?.includes('File / data'))?.click()
+    })
+    await flushLazy()
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'Data and parameters')?.getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('restores the narrow Author pane to editor from Resolve blockers and readiness gate selection', async () => {
+    const secretScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [{
+        ...initialScript.actions[0],
+        headers: { Authorization: 'Bearer {{secret.LOGIN_TOKEN}}' },
+      }],
+    }
+    apiMock.getScriptSecretStatus.mockResolvedValue({
+      script_id: 'script-secret-nav',
+      project_id: 'project-1',
+      required: ['LOGIN_TOKEN'],
+      configured: [],
+      missing: ['LOGIN_TOKEN'],
+      secrets: [{ name: 'LOGIN_TOKEN', configured: false }],
+      bindings: [{ name: 'LOGIN_TOKEN', configured: false, occurrence_count: 1, locations: ['/actions/0/headers/Authorization'] }],
+      capabilities: {
+        provider: 'encrypted_database',
+        writable: true,
+        create_supported: true,
+        replace_supported: true,
+        source_secret_migration_policy_enabled: false,
+      },
+    })
+
+    const flushLazy = async () => {
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-secret-nav" initialScript={secretScript} projectId="project-1" />)
+    })
+    await flushLazy()
+
+    // 1. Leave Author narrow pane on 'inspector' and trigger Resolve 1 blocker from Debug (goToReplayBlocker).
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('inspector')
+
+    await act(async () => {
+      findOpenDebuggerButton(container)!.click()
+    })
+    await flushLazy()
+
+    const resolveBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.includes('Resolve 1 blocker'))!
+    expect(resolveBtn).toBeDefined()
+    await act(async () => { resolveBtn.click() })
+    await flushLazy()
+
+    expect(container.querySelector('.editor-body')?.classList.contains('workspace-author')).toBe(true)
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'Action editor')?.getAttribute('aria-selected')).toBe('true')
+    await act(async () => {
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Close')?.click()
+    })
+
+    // 2. Leave Author narrow pane on 'inspector' with a review-gate action, switch to Debug,
+    //    and click the readiness gate item in Checks & readiness (selectReviewGate).
+    await act(async () => { root.unmount() })
+    window.localStorage.clear()
+    root = createRoot(container)
+    const gateScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [{
+        ...initialScript.actions[0],
+        name: 'Legacy socket',
+        metadata: { execution_blocker: 'legacy_tls_replacement' },
+      }],
+    }
+    apiMock.getScriptSecretStatus.mockResolvedValue({
+      script_id: 'script-gate-nav',
+      project_id: 'project-1',
+      required: [],
+      configured: [],
+      missing: [],
+      secrets: [],
+      bindings: [],
+      capabilities: {
+        provider: 'encrypted_database',
+        writable: true,
+        create_supported: true,
+        replace_supported: true,
+        source_secret_migration_policy_enabled: false,
+      },
+    })
+    await act(async () => {
+      root.render(<ScriptEditor scriptId="script-gate-nav" initialScript={gateScript} projectId="project-1" />)
+    })
+    await flushLazy()
+
+    await act(async () => {
+      findButtonByText(container.querySelector('[role="group"][aria-label="Author panes"]')!, 'Context')!.click()
+    })
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('inspector')
+
+    await act(async () => {
+      findOpenDebuggerButton(container)!.click()
+    })
+    await flushLazy()
+
+    const readinessBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.trim() === 'Checks & readiness')!
+    expect(readinessBtn).toBeDefined()
+    await act(async () => { readinessBtn.click() })
+    await flushLazy()
+
+    const readinessIssueBtn = container.querySelector<HTMLButtonElement>('.replay-preflight-gates button')!
+    expect(readinessIssueBtn).not.toBeNull()
+    await act(async () => { readinessIssueBtn.click() })
+    await flushLazy()
+
+    expect(container.querySelector('.editor-body')?.classList.contains('workspace-author')).toBe(true)
+    expect(container.querySelector('.script-editor')?.getAttribute('data-author-pane')).toBe('editor')
+    expect(findCenterTab(container, 'Action editor')?.getAttribute('aria-selected')).toBe('true')
   })
 
   it('saves, reopens, inspects, compares, and deletes persisted single-user debug runs and handles 404 expiry', async () => {

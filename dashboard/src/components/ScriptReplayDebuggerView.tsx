@@ -91,6 +91,7 @@ import type {
   ScriptEditorStateSetter,
 } from './scriptEditorState'
 import { matchesDebugVUserFilter, type DebuggerTab, type useScriptReplayDebuggerController } from './useScriptReplayDebuggerController'
+import { dashboardZoom } from './ux/floatingPlacement'
 import { formatDateTime as formatDisplayDateTime } from '../utils/dateTime'
 import { DEBUGGER_REDACTION_NOTE, RUN_EVIDENCE_REDACTION_LABEL, RUN_EVIDENCE_REDACTION_OFF_SUMMARY } from './runEvidenceRedactionCopy'
 
@@ -624,24 +625,27 @@ export function ScriptReplayDebuggerView({
       return
     }
     const updateAnchor = () => {
+      const rawZoom = dashboardZoom()
+      const zoom = Number.isFinite(rawZoom) && rawZoom > 0 ? rawZoom : 1
       const shellRect = shell.getBoundingClientRect()
-      const shellWidth = shell.clientWidth || shellRect.width
+      const shellWidth = shell.clientWidth || shellRect.width / zoom
       if (shellWidth <= 0) return
-      const shellHeight = shell.clientHeight || shellRect.height
+      const shellHeight = shell.clientHeight || shellRect.height / zoom
       const barRect = sessionBarRef.current?.getBoundingClientRect()
       const triggerRect = activeTrigger.getBoundingClientRect()
       const popoverRect = activePopover.getBoundingClientRect()
-      const rawTop = Math.max(44, Math.round((barRect ? barRect.bottom : triggerRect.bottom) - shellRect.top + 6))
+      const rawTop = Math.max(44, Math.round(((barRect ? barRect.bottom : triggerRect.bottom) - shellRect.top) / zoom + 6))
       const top = shellHeight > 120 ? Math.min(rawTop, Math.max(44, Math.floor(shellHeight - 120))) : rawTop
       const availableInShell = shellHeight > 0 ? Math.max(96, Math.floor(shellHeight - top - 12)) : 0
-      const availableInViewport = window.innerHeight > 0
-        ? Math.max(96, Math.min(Math.floor(window.innerHeight * 0.76), Math.floor(window.innerHeight - (shellRect.top + top) - 12)))
+      const viewportHeightLocal = window.innerHeight / zoom
+      const availableInViewport = viewportHeightLocal > 0
+        ? Math.max(96, Math.min(Math.floor(viewportHeightLocal * 0.76), Math.floor((window.innerHeight - shellRect.top) / zoom - top - 12)))
         : 0
       const maxH = availableInShell > 0 && availableInViewport > 0
         ? Math.min(availableInShell, availableInViewport)
         : availableInShell || availableInViewport
-      const clampedDesiredLeft = Math.max(12, Math.round(triggerRect.left - shellRect.left))
-      const popoverWidth = activePopover.offsetWidth || popoverRect.width
+      const clampedDesiredLeft = Math.max(12, Math.round((triggerRect.left - shellRect.left) / zoom))
+      const popoverWidth = activePopover.offsetWidth || popoverRect.width / zoom
       setPopoverAnchor(prev => {
         const wasRightPinned = prev?.key === activeKey && prev.style.right === '12px'
         const shouldRightPin = wasRightPinned
@@ -675,9 +679,14 @@ export function ScriptReplayDebuggerView({
       observer?.observe(sessionBarRef.current)
       if (sessionBarRef.current.firstElementChild) observer?.observe(sessionBarRef.current.firstElementChild)
     }
+    const rootStyleObserver = typeof MutationObserver === 'undefined' || typeof document === 'undefined'
+      ? null
+      : new MutationObserver(updateAnchor)
+    rootStyleObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
     window.addEventListener('resize', updateAnchor)
     return () => {
       observer?.disconnect()
+      rootStyleObserver?.disconnect()
       window.removeEventListener('resize', updateAnchor)
     }
   }, [controller.debuggerReadinessBtnRef, controller.debuggerSettingsBtnRef, debuggerReadinessOpen, debuggerReadinessRef, debuggerSettingsOpen, debuggerSettingsRef])

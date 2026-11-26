@@ -1,17 +1,37 @@
+.parameter-form {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .parameter-form-field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  max-width: 100%;
   gap: .25rem;
 }
 
-.parameter-form-group:is([aria-label="Selection"], [aria-label="Values and selection"]) .parameter-settings-grid {
+.parameter-form-group .parameter-settings-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
   gap: 12px 16px;
+  padding: 0;
   align-items: start;
 }
 
-.parameter-settings-grid .parameter-form-field {
+.parameter-settings-grid .parameter-form {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.parameter-form-field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  max-width: 100%;
   gap: 6px;
   color: var(--text-secondary);
   font-size: 12px;
@@ -19,10 +39,36 @@
   align-content: start;
 }
 
+.parameter-form-field input:not([type="checkbox"]):not([type="radio"]),
+.parameter-form-field select,
+.parameter-form-field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.parameter-form-field select {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .parameter-form-field > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
+}
+
+.parameter-form-field > * {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.parameter-form-field code {
+  overflow-wrap: anywhere;
 }
 
 .parameter-form-field input[type="checkbox"] {
@@ -34,30 +80,68 @@
   font-weight: 600;
 }
 
+.parameter-form-advanced {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .parameter-form-advanced > summary {
+  min-width: 0;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
 .parameter-form-readonly-row {
   display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   gap: .75rem;
   align-items: baseline;
+}
+
+.parameter-form-readonly-row > span {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .parameter-form-ignored ul {
   list-style: none;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  max-width: 100%;
   gap: .35rem;
 }
 
 .parameter-form-ignored li {
   display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   gap: .5rem;
   align-items: center;
   justify-content: space-between;
 }
 
+.parameter-form-ignored li > span {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.parameter-form-actions,
+.parameter-form-field > [role="alert"] {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .parameter-form-inherited {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   color: var(--text-muted, var(--muted, inherit));
 }

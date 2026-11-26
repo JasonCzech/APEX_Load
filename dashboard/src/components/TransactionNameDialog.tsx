@@ -32,7 +32,7 @@ export default function TransactionNameDialog({ title, point, initialName, submi
   const [name, setName] = useState(initialName)
   const [mode, setMode] = useState<TransactionTiming>('span')
   const [touched, setTouched] = useState(false)
-  const [zoom] = useState(dashboardZoom)
+  const [zoom, setZoom] = useState(dashboardZoom)
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null)
   const onCancelRef = useRef(onCancel)
   onCancelRef.current = onCancel
@@ -42,7 +42,7 @@ export default function TransactionNameDialog({ title, point, initialName, submi
     place()
     window.addEventListener('resize', place)
     return () => window.removeEventListener('resize', place)
-  }, [point])
+  }, [point, zoom])
   // The name takes focus once the dialog is placed (a hidden element cannot).
   const focused = useRef(false)
   useEffect(() => {
@@ -55,8 +55,16 @@ export default function TransactionNameDialog({ title, point, initialName, submi
     const onPointerDown = (event: PointerEvent) => {
       if (!panelRef.current?.contains(event.target as Node)) onCancelRef.current(false)
     }
+    const onZoomChange = () => setZoom(dashboardZoom())
+    const zoomObserver = typeof MutationObserver === 'undefined' || typeof document === 'undefined'
+      ? null
+      : new MutationObserver(onZoomChange)
+    zoomObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
     window.addEventListener('pointerdown', onPointerDown, true)
-    return () => window.removeEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      zoomObserver?.disconnect()
+      window.removeEventListener('pointerdown', onPointerDown, true)
+    }
   }, [])
 
   const problem = transactionNameProblem(name) || nameConflict?.(name) || ''

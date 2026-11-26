@@ -3604,6 +3604,58 @@ describe('CommandCenterPrototype', () => {
     expect(document.activeElement?.textContent).toContain('Runtime settings')
   })
 
+  it('positions the portaled group context menu with --dashboard-zoom, live zoom changes, and internal scroll retention', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}))
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(400)
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(300)
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('command-group-context-menu')) {
+        return { left: 0, top: 0, right: 240, bottom: 140, width: 240, height: 140, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
+      }
+      return { left: 20, top: 30, right: 120, bottom: 60, width: 100, height: 30, x: 20, y: 30, toJSON: () => ({}) } as DOMRect
+    })
+    try {
+      document.documentElement.style.setProperty('--dashboard-zoom', '2')
+      await act(async () => {
+        root.render(<CommandCenterPrototype testId="live-vuser-1" initialTest={buildLiveVuserTest()} history={[]} />)
+      })
+
+      const groupRow = container.querySelector('.command-group-row:not(.header)') as HTMLElement
+      await act(async () => {
+        groupRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 250 }))
+      })
+      await flush()
+
+      const menu = document.querySelector('.command-group-context-menu') as HTMLElement | null
+      expect(menu).not.toBeNull()
+      // placed = { left: 300 - 240 = 60, top: 250 - 140 = 110 }; divided by zoom 2 => 30, 55.
+      expect(menu?.style.left).toBe('30px')
+      expect(menu?.style.top).toBe('55px')
+
+      // Live zoom change to 0.5 recomputes unzoomed coordinates (60 / 0.5 = 120, 110 / 0.5 = 220).
+      await act(async () => {
+        document.documentElement.style.setProperty('--dashboard-zoom', '0.5')
+        await new Promise(resolve => window.setTimeout(resolve, 0))
+      })
+      expect(menu?.style.left).toBe('120px')
+      expect(menu?.style.top).toBe('220px')
+
+      // Scrolling inside the menu itself keeps it open; external scroll dismisses it.
+      await act(async () => {
+        menu?.dispatchEvent(new Event('scroll', { bubbles: false }))
+      })
+      expect(document.querySelector('.command-group-context-menu')).not.toBeNull()
+
+      await act(async () => {
+        window.dispatchEvent(new Event('scroll'))
+      })
+      expect(document.querySelector('.command-group-context-menu')).toBeNull()
+    } finally {
+      rectSpy.mockRestore()
+      document.documentElement.style.removeProperty('--dashboard-zoom')
+    }
+  })
+
   it('opens the Inputs dialog from the group context menu', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = requestUrl(input)

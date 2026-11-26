@@ -1,4 +1,5 @@
 import { useEffect, useId, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import './ux.css'
 import { useAnchoredPopover } from './useAnchoredPopover'
 
@@ -11,7 +12,7 @@ import { useAnchoredPopover } from './useAnchoredPopover'
  * label names the row, so each "More" toggle announces which row it belongs to.
  */
 export default function RowActions({ children, className = '', label }: { children: ReactNode; className?: string; label?: string }) {
-  const { open, position, toggle, close, containerRef, triggerRef, panelRef } = useAnchoredPopover()
+  const { open, position, toggle, close, containerRef, triggerRef, panelRef, portalTarget } = useAnchoredPopover({ portal: true })
   const menuId = useId()
 
   useEffect(() => {
@@ -24,7 +25,17 @@ export default function RowActions({ children, className = '', label }: { childr
     const menu = panelRef.current
     menu?.addEventListener('click', onActionClick, true)
     return () => menu?.removeEventListener('click', onActionClick, true)
-  }, [close, open, panelRef])
+  }, [close, open, panelRef, portalTarget])
+
+  const menu = <div
+    ref={panelRef}
+    id={menuId}
+    className="ux-row-actions-menu"
+    role="group"
+    aria-label={label ? `Actions for ${label}` : 'More actions'}
+    hidden={!open}
+    style={position || undefined}
+  >{children}</div>
 
   return <div ref={element => { containerRef.current = element }} className={`ux-row-actions ${className}`} data-open={open || undefined} role="presentation" onClick={event => event.stopPropagation()}>
     <button
@@ -36,14 +47,6 @@ export default function RowActions({ children, className = '', label }: { childr
       aria-label={label ? `More actions for ${label}` : undefined}
       onClick={toggle}
     >More</button>
-    <div
-      ref={panelRef}
-      id={menuId}
-      className="ux-row-actions-menu"
-      role="group"
-      aria-label={label ? `Actions for ${label}` : 'More actions'}
-      hidden={!open}
-      style={position || undefined}
-    >{children}</div>
+    {open ? (portalTarget ? createPortal(menu, portalTarget) : null) : menu}
   </div>
 }
