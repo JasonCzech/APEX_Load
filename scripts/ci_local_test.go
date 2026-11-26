@@ -554,4 +554,37 @@ func TestCILocalPlanReportsSkippedToolGatesAndBlocksPrePush(t *testing.T) {
 			t.Fatalf("package change selection wrong:\n%s", out)
 		}
 	})
+
+	t.Run("go-ignored _proofs directory does not select a non-buildable package", func(t *testing.T) {
+		repo := setupBranch(t, "docs/plans/audit/_proofs/pkg/storage/proof_test.go")
+		out, runErr := runPlan(t, repo, newBinDir(t))
+		if runErr != nil {
+			t.Fatalf("plan failed: %v\n%s", runErr, out)
+		}
+		if strings.Contains(out, "_proofs") || strings.Contains(out, "-race") {
+			t.Fatalf("go-ignored _proofs directory selected Go tests:\n%s", out)
+		}
+	})
+
+	t.Run("testdata Go fixture selects parent package instead of testdata", func(t *testing.T) {
+		repo := setupBranch(t, "pkg/example/testdata/fixture.go")
+		out, runErr := runPlan(t, repo, newBinDir(t))
+		if runErr != nil {
+			t.Fatalf("plan failed: %v\n%s", runErr, out)
+		}
+		if !strings.Contains(out, "-race ./pkg/example") || strings.Contains(out, "testdata") {
+			t.Fatalf("testdata fixture selection wrong:\n%s", out)
+		}
+	})
+
+	t.Run("non-leading underscore package name is still selected", func(t *testing.T) {
+		repo := setupBranch(t, "pkg/java_vuser/a.go")
+		out, runErr := runPlan(t, repo, newBinDir(t))
+		if runErr != nil {
+			t.Fatalf("plan failed: %v\n%s", runErr, out)
+		}
+		if !strings.Contains(out, "-race ./pkg/java_vuser") {
+			t.Fatalf("underscore-named package selection wrong:\n%s", out)
+		}
+	})
 }

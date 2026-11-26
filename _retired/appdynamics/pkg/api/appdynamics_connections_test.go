@@ -102,7 +102,7 @@ func TestAppDynamicsCollectorInspectionEnrollmentLeaseAndHealthCAS(t *testing.T)
 		t.Fatal(err)
 	}
 	publicKey := base64.StdEncoding.EncodeToString(encryptionKey.PublicKey().Bytes())
-	if err = durable.CreateMonitoringCollector(&storage.MonitoringCollector{ID: "appd-collector", ProjectID: "proj-a", Name: "collector", Health: "healthy", LastSeenAt: &now, TokenHash: hashAPIKey("collector-token"), AllowedMetricPacks: []string{"appdynamics"}}); err != nil {
+	if err = durable.SaveMonitoringCollector(&storage.MonitoringCollector{ID: "appd-collector", ProjectID: "proj-a", Name: "collector", Health: "healthy", LastSeenAt: &now, TokenHash: hashAPIKey("collector-token"), AllowedMetricPacks: []string{"appdynamics"}}); err != nil {
 		t.Fatal(err)
 	}
 	req := appDynamicsRequestFixture()

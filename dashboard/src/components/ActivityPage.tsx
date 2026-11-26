@@ -228,6 +228,7 @@ export default function ActivityPage({
                   <input
                     className="settings-input"
                     type="search"
+                    autoComplete="off"
                     placeholder="Filter by object name…"
                     value={draft.search}
                     onChange={event => setDraft(value => ({ ...value, search: event.target.value }))}

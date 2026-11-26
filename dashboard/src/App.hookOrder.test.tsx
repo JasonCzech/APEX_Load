@@ -1568,13 +1568,20 @@ describe('AppShell hook-order stability across navigation', () => {
         </ApiProvider>,
       )
     })
-    for (let attempt = 0; attempt < 25 && !container.querySelector('.scenario-library-table'); attempt += 1) {
+    for (let attempt = 0; attempt < 25 && !container.querySelector('.scenario-library-table tbody tr.clickable-row'); attempt += 1) {
       await act(async () => {
         await vi.dynamicImportSettled()
         await new Promise((resolve) => setTimeout(resolve, 20))
       })
       await flush()
     }
+
+    const scenarioRow = container.querySelector<HTMLTableRowElement>('.scenario-library-table tbody tr.clickable-row')
+    expect(scenarioRow).not.toBeNull()
+    await act(async () => {
+      scenarioRow!.click()
+    })
+    await flush()
 
     const startIndex = readAppHistoryIndex(window.history.state)
     expect(startIndex).not.toBeNull()
