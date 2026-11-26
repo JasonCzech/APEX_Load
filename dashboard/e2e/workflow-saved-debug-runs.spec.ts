@@ -90,18 +90,31 @@ test('saves a single-user debug run, reloads, reopens it, drills into request, c
   await saveForm.getByRole('button', { name: 'Save', exact: true }).click()
 
   await expect(summary).toContainText('Saved: Single run baseline', { timeout: 15_000 })
-  const savedSection = page.locator('details.debug-saved-runs')
-  await expect(savedSection).toContainText('Saved runs (1)')
-  await expect(savedSection).toContainText('Single run baseline')
-  await expect(savedSection).toContainText('1 VUser')
+  await expect(page.locator('details.debug-saved-runs')).toHaveCount(0)
+  const savedRunsTab = page.locator('#center-tab-saved-runs')
+  await expect(savedRunsTab).toContainText('Saved runs 1')
 
-  // 3) Reload page, switch to Debug, open saved run from Saved runs.
+  // 3) Reload page, switch to Debug, open Saved runs tab, inspect detail + direct export, then open saved run.
   await page.reload()
   await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true }).click()
 
-  const reloadedSaved = page.locator('details.debug-saved-runs')
-  await expect(reloadedSaved).toContainText('Saved runs (1)', { timeout: 15_000 })
-  await reloadedSaved.getByRole('button', { name: 'Open Single run baseline', exact: true }).click()
+  await expect(page.locator('details.debug-saved-runs')).toHaveCount(0)
+  await expect(savedRunsTab).toContainText('Saved runs 1', { timeout: 15_000 })
+  await savedRunsTab.click()
+
+  const savedPanel = page.locator('#center-tab-panel-saved-runs')
+  await expect(savedPanel).toContainText('1 of 20 saved')
+  await expect(savedPanel).toContainText('Single run baseline')
+  await expect(savedPanel).toContainText('1 VUser')
+  await expect(savedPanel.locator('.debug-saved-run-detail')).toContainText('E2E baseline note')
+
+  // Direct JSON export from Saved runs tab works without opening the run.
+  const directExportEvent = page.waitForEvent('download')
+  await savedPanel.getByRole('button', { name: 'JSON export for Single run baseline', exact: true }).click()
+  const directExportDownload = await directExportEvent
+  expect(directExportDownload.suggestedFilename()).toContain('script-debug-run-')
+
+  await savedPanel.getByRole('button', { name: 'Open Single run baseline', exact: true }).click()
 
   const reopenedBanner = summary.locator('.debug-saved-run-banner')
   await expect(reopenedBanner).toBeVisible({ timeout: 15_000 })
@@ -129,12 +142,15 @@ test('saves a single-user debug run, reloads, reopens it, drills into request, c
   await expect(summary).toBeVisible({ timeout: 20_000 })
   await expect(summary.locator('.debug-saved-run-banner')).toHaveCount(0)
 
+  const historyDetails = page.locator('details.debug-run-history')
+  await expect(historyDetails).toBeVisible({ timeout: 15_000 })
+  await historyDetails.locator(':scope > summary').click()
   const diffSection = page.locator('details.debug-run-diff-section')
   await expect(diffSection).toBeVisible({ timeout: 15_000 })
   await expect(diffSection.getByLabel('Baseline')).toContainText('Single run baseline')
   await expect(diffSection.locator('.debug-run-diff')).toContainText('Check health', { timeout: 15_000 })
 
-  // 6) Verify viewer can read headers only and receives 403 on evidence/export/save/delete in local-auth.
+  // 6) Verify viewer can read headers in UI and API, and receives 403 on evidence/export/save/delete in local-auth.
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') {
     const users = ((await json(await request.get('/api/v1/auth/users'))).users || []) as Array<{ id: string; subject: string }>
     const viewerUser = users.find(user => user.subject === 'local:user')
@@ -163,21 +179,28 @@ test('saves a single-user debug run, reloads, reopens it, drills into request, c
         expect((await viewerReq.get(`/api/v1/scripts/${scriptId}/debug/runs/${savedRunId}/evidence`)).status()).toBe(403)
         expect((await viewerReq.get(`/api/v1/scripts/${scriptId}/debug/runs/${savedRunId}/export?format=json`)).status()).toBe(403)
         expect((await viewerReq.delete(`/api/v1/scripts/${scriptId}/debug/runs/${savedRunId}`)).status()).toBe(403)
+
+        // Viewers opening mode=edit are redirected to the read-only Script library instead of the editor.
+        await viewerPage.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&workspace=debug&tab=saved-runs&${scopeQuery(workspace)}`)
+        await expect(viewerPage.getByText('Your role in this project can view scripts but not create or edit them, so the script library is shown instead.')).toBeVisible({ timeout: 15_000 })
       } finally {
         await viewerContext.close()
       }
     }
   }
 
-  // 7) Delete the saved run with inline confirmation and verify persistence across reload.
-  await savedSection.getByRole('button', { name: 'Delete Single run baseline', exact: true }).click()
-  await savedSection.getByRole('button', { name: 'Confirm delete Single run baseline', exact: true }).click()
-  await expect(savedSection).toContainText('Saved runs (0)', { timeout: 15_000 })
-  await expect(savedSection).toContainText('No saved debug runs for this script yet.')
+  // 7) Delete the saved run with inline confirmation from the Saved runs tab and verify persistence across reload.
+  await savedRunsTab.click()
+  await savedPanel.getByRole('button', { name: 'Delete Single run baseline', exact: true }).click()
+  await savedPanel.getByRole('button', { name: 'Confirm delete Single run baseline', exact: true }).click()
+  await expect(savedRunsTab).toHaveText('Saved runs', { timeout: 15_000 })
+  await expect(savedPanel).toContainText('No saved debug runs yet.')
 
   await page.reload()
   await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true }).click()
-  await expect(page.locator('details.debug-saved-runs')).toContainText('Saved runs (0)', { timeout: 15_000 })
+  await expect(savedRunsTab).toHaveText('Saved runs', { timeout: 15_000 })
+  await savedRunsTab.click()
+  await expect(page.locator('#center-tab-panel-saved-runs')).toContainText('No saved debug runs yet.', { timeout: 15_000 })
 })
 
 test('saves a multi-VUser debug run, reloads, reopens it, drills down, exports CSV/JSON, enforces viewer access, and deletes it', async ({ page, browser }) => {
@@ -235,16 +258,28 @@ test('saves a multi-VUser debug run, reloads, reopens it, drills down, exports C
   await saveForm.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(summary).toContainText('Saved: Multi-VUser race snapshot', { timeout: 15_000 })
 
-  // 3) Reload the page so in-memory live state clears, then open the saved multi-VUser run.
+  // 3) Reload the page so in-memory live state clears, then open the saved multi-VUser run from Saved runs tab.
   await page.reload()
   await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true }).click()
 
-  const savedSection = page.locator('details.debug-saved-runs')
-  await expect(savedSection).toContainText('Saved runs (1)', { timeout: 15_000 })
-  await expect(savedSection).toContainText('Multi-VUser race snapshot')
-  await expect(savedSection).toContainText('3 VUsers')
+  await expect(page.locator('details.debug-saved-runs')).toHaveCount(0)
+  const savedRunsTab = page.locator('#center-tab-saved-runs')
+  await expect(savedRunsTab).toContainText('Saved runs 1', { timeout: 15_000 })
+  await savedRunsTab.click()
 
-  await savedSection.getByRole('button', { name: 'Open Multi-VUser race snapshot', exact: true }).click()
+  const savedPanel = page.locator('#center-tab-panel-saved-runs')
+  await expect(savedPanel).toContainText('Multi-VUser race snapshot')
+  await expect(savedPanel).toContainText('3 VUsers')
+  await expect(savedPanel.locator('.debug-saved-run-detail')).toContainText('Saved 3-VUser race investigation')
+
+  // Direct CSV export from Saved runs tab works before opening.
+  const [directCsvDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    savedPanel.getByRole('button', { name: 'CSV export for Multi-VUser race snapshot', exact: true }).click(),
+  ])
+  expect(directCsvDownload.suggestedFilename()).toMatch(/\.csv$/)
+
+  await savedPanel.getByRole('button', { name: 'Open Multi-VUser race snapshot', exact: true }).click()
 
   const reopened = page.getByTestId('concurrency-debug-summary')
   await expect(reopened).toBeVisible({ timeout: 15_000 })
@@ -295,7 +330,7 @@ test('saves a multi-VUser debug run, reloads, reopens it, drills down, exports C
   expect(jsonText).toContain('apexload.script_debug_saved_export.v1')
   expect(jsonText).toContain('apexload.script_debug_concurrency_run.v1')
 
-  // 6) Verify viewer can inspect header-only list without Open/Delete in UI and gets 403 on evidence/export/delete in local-auth.
+  // 6) Verify viewer receives header-only run metadata and 403 on evidence/export/delete in local-auth (read-only UI gating is covered in DebugSavedRuns.test.tsx).
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') {
     const usersResp = await json(await request.get('/api/v1/auth/users')) as { users?: Array<{ id: string; subject: string }> }
     const viewerUser = (usersResp.users || []).find(user => user.subject === 'local:user')
@@ -336,12 +371,15 @@ test('saves a multi-VUser debug run, reloads, reopens it, drills down, exports C
     }
   }
 
-  // 7) Delete the saved concurrency run and confirm persistence across reload.
-  await savedSection.getByRole('button', { name: 'Delete Multi-VUser race snapshot', exact: true }).click()
-  await savedSection.getByRole('button', { name: 'Confirm delete Multi-VUser race snapshot', exact: true }).click()
-  await expect(savedSection).toContainText('Saved runs (0)', { timeout: 15_000 })
+  // 7) Delete the saved concurrency run from Saved runs tab and confirm persistence across reload.
+  await savedRunsTab.click()
+  await savedPanel.getByRole('button', { name: 'Delete Multi-VUser race snapshot', exact: true }).click()
+  await savedPanel.getByRole('button', { name: 'Confirm delete Multi-VUser race snapshot', exact: true }).click()
+  await expect(savedRunsTab).toHaveText('Saved runs', { timeout: 15_000 })
 
   await page.reload()
   await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true }).click()
-  await expect(page.locator('details.debug-saved-runs')).toContainText('Saved runs (0)', { timeout: 15_000 })
+  await expect(savedRunsTab).toHaveText('Saved runs', { timeout: 15_000 })
+  await savedRunsTab.click()
+  await expect(page.locator('#center-tab-panel-saved-runs')).toContainText('No saved debug runs yet.', { timeout: 15_000 })
 })

@@ -16,6 +16,7 @@ import {
   type DebugSavedRunBannerData,
   type DebugSaveRunConfig,
 } from './DebugSaveRunControl'
+import { shouldAutoFocusSummaryHeading } from './savedDebugRunModel'
 // The Debug vs load panel (and its model) loads on first use, off ScriptEditor's chunk.
 const DebugLoadComparisonPanel = lazy(() => import('./DebugLoadComparisonPanel'))
 
@@ -298,8 +299,11 @@ export default function DebugCompletionSummary({ snapshot, stale, unavailable, o
 
   const summaryRef = useRef<HTMLElement>(null)
   useEffect(() => {
-    // The plain Recording diff may have just taken focus on request: keep it there.
-    if (!summaryRef.current?.contains(document.activeElement)) heading.current?.focus()
+    // The plain Recording diff may have just taken focus on request: keep it there,
+    // and never steal focus from open dialogs or active external controls.
+    if (shouldAutoFocusSummaryHeading(heading.current, summaryRef.current)) {
+      heading.current?.focus()
+    }
     setDownloadError('')
   }, [snapshot.key])
   useEffect(() => {

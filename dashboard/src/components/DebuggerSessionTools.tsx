@@ -415,7 +415,7 @@ export function DebugRunHistory({
   if (!selected) {
     if (!canCompareTiming) return null
     return (
-      <details className="debug-run-history" open>
+      <details className="debug-run-history">
         <summary>Recent runs ({runs.length}) · Compare evidence</summary>
         <details className="debug-run-diff-section" open>
           <summary>Compare timing between runs</summary>

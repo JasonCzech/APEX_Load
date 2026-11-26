@@ -275,10 +275,18 @@ export function formatTrimmedEvidenceNotice(counts?: ScriptDebugTrimmedCounts | 
   return formatTrimmedNoticeFromDetails(formatTrimmedEvidenceCounts(counts))
 }
 
+function finiteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
 export function extractConcurrencyHeader(header: unknown): ScriptDebugConcurrencySavedHeader | null {
   if (!header || typeof header !== 'object') return null
   const candidate = header as Partial<ScriptDebugConcurrencySavedHeader>
-  if (typeof candidate.vusers !== 'number' || typeof candidate.iterations !== 'number' || typeof candidate.error_rate !== 'number') {
+  if (
+    finiteNumber(candidate.vusers) === null ||
+    finiteNumber(candidate.iterations) === null ||
+    finiteNumber(candidate.error_rate) === null
+  ) {
     return null
   }
   return candidate as ScriptDebugConcurrencySavedHeader
@@ -301,8 +309,10 @@ export function formatConcurrencyTrimmedEvidenceNotice(counts?: ScriptDebugConcu
 }
 
 export function formatSavedRunKindLabel(run: Pick<ScriptDebugSavedRunHeader, 'mode' | 'vusers'>): string {
-  if (run.mode === 'script_debug' || run.vusers <= 1) return '1 VUser'
-  return `${run.vusers} VUsers`
+  const vusers = finiteNumber(run.vusers)
+  if (run.mode === 'script_debug' || (vusers !== null && vusers <= 1)) return '1 VUser'
+  if (vusers === null) return run.mode === 'concurrency' ? 'Multi-VUser' : '1 VUser'
+  return `${vusers} VUsers`
 }
 
 export function formatSavedRunOutcomeLabel(outcome: string): 'Passed' | 'Failed' | 'Stopped' {
@@ -314,6 +324,192 @@ export function formatSavedRunOutcomeLabel(outcome: string): 'Passed' | 'Failed'
     default:
       return 'Passed'
   }
+}
+
+export type SavedRunRevisionStatus = 'current' | 'modified' | 'older' | 'unknown'
+
+export interface SavedRunRevisionContext {
+  baselineRevision?: string | null
+  scriptDirty?: boolean
+}
+
+export function classifySavedRunRevision(
+  run: Pick<ScriptDebugSavedRunHeader, 'script_content_revision'>,
+  ctx: SavedRunRevisionContext,
+): SavedRunRevisionStatus {
+  const runRevision = (run.script_content_revision || '').trim()
+  const baselineRevision = (ctx.baselineRevision || '').trim()
+  if (!runRevision || !baselineRevision) return 'unknown'
+  if (runRevision !== baselineRevision) return 'older'
+  if (ctx.scriptDirty) return 'modified'
+  return 'current'
+}
+
+export function formatSavedRunRevisionLabel(status: SavedRunRevisionStatus): string {
+  switch (status) {
+    case 'current':
+      return 'Matches current script'
+    case 'modified':
+      return 'Script has unsaved edits'
+    case 'older':
+      return 'Earlier script revision'
+    default:
+      return 'Revision unavailable'
+  }
+}
+
+export function formatSavedRunMetricsSummary(run: ScriptDebugSavedRunHeader): string {
+  const singleHeader = run.mode === 'script_debug' ? extractSingleUserHeader(run.header) : null
+  if (singleHeader) {
+    const passed = finiteNumber(singleHeader.passed_actions)
+    const failed = finiteNumber(singleHeader.failed_actions)
+    const iters = finiteNumber(singleHeader.iterations) ?? finiteNumber(run.iterations) ?? 1
+    if (passed !== null || failed !== null) {
+      const base = `${(passed ?? 0).toLocaleString()} passed, ${(failed ?? 0).toLocaleString()} failed`
+      return iters > 1 ? `${base} · ${iters.toLocaleString()} iterations` : base
+    }
+    const iterLabel = iters === 1 ? 'iteration' : 'iterations'
+    return `${iters.toLocaleString()} ${iterLabel}`
+  }
+  const concurrencyHeader = run.mode === 'concurrency' ? extractConcurrencyHeader(run.header) : null
+  if (concurrencyHeader) {
+    const errPct = Math.max(0, concurrencyHeader.error_rate * 100)
+    const errLabel = errPct === 0
+      ? '0% errors'
+      : `${errPct < 0.1 ? errPct.toFixed(2) : errPct.toFixed(1)}% errors`
+    const iterLabel = concurrencyHeader.iterations === 1 ? 'iteration' : 'iterations'
+    return `${concurrencyHeader.iterations.toLocaleString()} ${iterLabel}, ${errLabel}`
+  }
+  const iters = finiteNumber(run.iterations) ?? 0
+  const iterLabel = iters === 1 ? 'iteration' : 'iterations'
+  return `${iters.toLocaleString()} ${iterLabel}`
+}
+
+export function savedRunDurationMs(run: ScriptDebugSavedRunHeader): number {
+  const singleHeader = run.mode === 'script_debug' ? extractSingleUserHeader(run.header) : null
+  const concurrencyHeader = run.mode === 'concurrency' ? extractConcurrencyHeader(run.header) : null
+  const singleElapsed = finiteNumber(singleHeader?.elapsed_ms)
+  if (singleElapsed !== null && singleElapsed >= 0) return singleElapsed
+  const concurrencyElapsed = finiteNumber(concurrencyHeader?.elapsed_ms)
+  if (concurrencyElapsed !== null && concurrencyElapsed >= 0) return concurrencyElapsed
+  const topDuration = finiteNumber(run.duration_ms)
+  if (topDuration !== null && topDuration >= 0) return topDuration
+  return 0
+}
+
+export function formatSavedRunDuration(durationMs: number): string {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return '0 ms'
+  if (durationMs < 1000) return `${Math.round(durationMs)} ms`
+  if (durationMs < 60_000) return `${(durationMs / 1000).toFixed(2)} s`
+  const minutes = Math.floor(durationMs / 60_000)
+  const seconds = (durationMs % 60_000) / 1000
+  return `${minutes}m ${seconds.toFixed(1)}s`
+}
+
+export function formatSavedRunBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  if (bytes < 1024) return `${Math.round(bytes)} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`
+}
+
+export function formatSavedRunExpiry(expiresAt: string, now = new Date()): string {
+  if (!expiresAt) return ''
+  const expiresMs = Date.parse(expiresAt)
+  if (!Number.isFinite(expiresMs)) return ''
+  const diffMs = expiresMs - now.getTime()
+  if (diffMs <= 0) return 'Expired'
+  const days = Math.floor(diffMs / 86_400_000)
+  if (days < 1) return 'Expires today'
+  return days === 1 ? '1 day left' : `${days} days left`
+}
+
+export type SavedRunSortField = 'name' | 'outcome' | 'mode' | 'duration' | 'created_at'
+export type SavedRunSortDirection = 'asc' | 'desc'
+
+export interface SavedRunFilterState {
+  query: string
+  outcome: 'all' | 'passed' | 'failed' | 'stopped'
+  mode: 'all' | 'script_debug' | 'concurrency'
+  revision: 'all' | 'current'
+}
+
+export const DEFAULT_SAVED_RUN_FILTER: SavedRunFilterState = {
+  query: '',
+  outcome: 'all',
+  mode: 'all',
+  revision: 'all',
+}
+
+const SAVED_RUN_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+const OUTCOME_RANK: Record<'failed' | 'stopped' | 'passed', number> = {
+  failed: 0,
+  stopped: 1,
+  passed: 2,
+}
+
+export function filterAndSortSavedRuns(
+  runs: readonly ScriptDebugSavedRunHeader[],
+  filter: SavedRunFilterState,
+  sort: { field: SavedRunSortField; direction: SavedRunSortDirection },
+  revisionCtx: SavedRunRevisionContext = {},
+): ScriptDebugSavedRunHeader[] {
+  const needle = filter.query.trim().toLowerCase()
+  const filtered = runs.filter(run => {
+    const normalizedOutcome = formatSavedRunOutcomeLabel(run.outcome).toLowerCase() as 'passed' | 'failed' | 'stopped'
+    if (filter.outcome !== 'all' && normalizedOutcome !== filter.outcome) return false
+    if (filter.mode !== 'all' && run.mode !== filter.mode) return false
+    if (filter.revision === 'current' && classifySavedRunRevision(run, revisionCtx) !== 'current') return false
+    if (!needle) return true
+    const haystack = [
+      run.name,
+      run.note,
+      run.created_by,
+      run.protocol,
+      run.script_content_revision,
+      formatSavedRunKindLabel(run),
+      normalizedOutcome,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+    return haystack.includes(needle)
+  })
+
+  const factor = sort.direction === 'asc' ? 1 : -1
+  return [...filtered].sort((a, b) => {
+    let cmp = 0
+    switch (sort.field) {
+      case 'name':
+        cmp = SAVED_RUN_COLLATOR.compare(a.name || '', b.name || '')
+        break
+      case 'outcome': {
+        const rankA = OUTCOME_RANK[formatSavedRunOutcomeLabel(a.outcome).toLowerCase() as 'passed' | 'failed' | 'stopped']
+        const rankB = OUTCOME_RANK[formatSavedRunOutcomeLabel(b.outcome).toLowerCase() as 'passed' | 'failed' | 'stopped']
+        cmp = rankA - rankB
+        break
+      }
+      case 'mode': {
+        const vusersA = finiteNumber(a.vusers) ?? (a.mode === 'script_debug' ? 1 : 0)
+        const vusersB = finiteNumber(b.vusers) ?? (b.mode === 'script_debug' ? 1 : 0)
+        cmp = vusersA - vusersB || SAVED_RUN_COLLATOR.compare(a.mode || '', b.mode || '')
+        break
+      }
+      case 'duration':
+        cmp = savedRunDurationMs(a) - savedRunDurationMs(b)
+        break
+      case 'created_at': {
+        const timeA = Date.parse(a.created_at) || 0
+        const timeB = Date.parse(b.created_at) || 0
+        cmp = timeA - timeB
+        break
+      }
+    }
+    if (cmp !== 0) return cmp * factor
+    const createdDiff = (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0)
+    if (createdDiff !== 0) return createdDiff
+    return SAVED_RUN_COLLATOR.compare(a.id, b.id)
+  })
 }
 
 export interface ReconstructedSingleUserSavedRun {
@@ -539,4 +735,37 @@ export function reconstructSavedDebugRun(
     return reconstructConcurrencySavedRun(detail, evidenceResp)
   }
   return reconstructSingleUserSavedRun(detail, evidenceResp)
+}
+
+export function hasOpenModalDialog(): boolean {
+  return typeof document !== 'undefined' && Boolean(
+    document.querySelector('[role="dialog"]:not([hidden]), dialog[open], [role="alertdialog"]:not([hidden])'),
+  )
+}
+
+export function isFocusOrphanedOrInactivePanel(active: Element | null, withinContainer?: HTMLElement | null): boolean {
+  if (!active || active === document.body || active === document.documentElement) return true
+  if (active instanceof HTMLButtonElement && active.disabled && (!withinContainer || withinContainer.contains(active))) {
+    return true
+  }
+  return Boolean(active.closest('.center-tab-panel:not(.active)'))
+}
+
+export function shouldAutoFocusSummaryHeading(
+  headingEl: HTMLElement | null,
+  summaryEl: HTMLElement | null,
+): boolean {
+  if (typeof document === 'undefined' || !headingEl || !headingEl.isConnected) return false
+  const panel = headingEl.closest('.center-tab-panel')
+  if (panel && (!panel.classList.contains('active') || panel.hasAttribute('hidden'))) {
+    return false
+  }
+  if (hasOpenModalDialog()) return false
+  const active = document.activeElement
+  if (summaryEl && active && summaryEl.contains(active)) return false
+  if (!isFocusOrphanedOrInactivePanel(active)) return false
+  if (panel && panel.hasAttribute('inert')) {
+    panel.removeAttribute('inert')
+  }
+  return true
 }

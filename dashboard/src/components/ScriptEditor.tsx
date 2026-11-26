@@ -15,6 +15,8 @@ import {
   EXPIRED_SAVE_DISABLED_REASON,
   formatConcurrencyTrimmedEvidenceNotice,
   formatSavedRunDefaultName,
+  hasOpenModalDialog,
+  isFocusOrphanedOrInactivePanel,
   reconstructSavedDebugRun,
   SINGLE_USER_SAVE_DISCLOSURE,
   type ReconstructedSavedDebugRun,
@@ -392,6 +394,7 @@ const loadScriptReplayDebuggerView = () => import('./ScriptReplayDebuggerView')
 const loadParameterDataDialog = () => import('./ScriptEditorParameterDataDialog')
 const loadDebugCompletionSummary = () => import('./DebugCompletionSummary')
 const loadDebugConcurrencySummary = () => import('./DebugConcurrencySummary')
+const loadDebugSavedRuns = () => import('./DebugSavedRuns')
 const loadParameterizationReview = () => import('./ParameterizationReview')
 const loadScriptBrowserEvidence = () => import('./ScriptBrowserEvidence')
 const loadSharedAssetsDialog = () => import('./SharedAssetsDialog')
@@ -425,6 +428,7 @@ const NativeServicesEditor = lazy(() => loadParameterFeatures().then(m => ({ def
 const ScriptBlockerRepairPanel = lazy(() => loadImportReviewView().then(m => ({ default: m.ScriptBlockerRepairPanel })))
 const DebugCompletionSummary = lazy(loadDebugCompletionSummary)
 const DebugConcurrencySummary = lazy(loadDebugConcurrencySummary)
+const DebugSavedRuns = lazy(loadDebugSavedRuns)
 const DebugSummaryRecordingDiff = lazy(() => loadDebugCompletionSummary().then(m => ({ default: m.DebugSummaryRecordingDiff })))
 const loadDebugConcurrencyRunDialog = () => import('./DebugConcurrencyRunDialog')
 const DebugConcurrencyRunDialog = lazy(loadDebugConcurrencyRunDialog)
@@ -521,6 +525,8 @@ interface CenterWorkbenchTabDescriptor {
   label: string
   title: string
   closeable: boolean
+  badge?: number
+  indicator?: boolean
 }
 
 const DEBUG_HIDDEN_CENTER_TABS = new Set<CenterWorkbenchTabId>(['imported-metadata', 'request-body'])
@@ -558,6 +564,7 @@ const AUTHORING_COMPONENT_GROUPS = [
 
 
 const BROWSER_REPLAY_TAB_ID: CenterWorkbenchTabId = 'browser-replay'
+const SAVED_RUNS_TAB_ID: CenterWorkbenchTabId = 'saved-runs'
 
 
 
@@ -743,6 +750,13 @@ function CenterTabbedPane({
                 onKeyDown={event => handleTabKeyDown(event, index)}
               >
                 <span className="center-tab-label">{tab.label}</span>
+                {typeof tab.badge === 'number' && tab.badge > 0 && (
+                  <>
+                    {' '}
+                    <span className="center-tab-badge">{tab.badge}</span>
+                  </>
+                )}
+                {tab.indicator && <span className="center-tab-indicator" aria-hidden="true" />}
               </button>
               {tab.closeable && (
                 <button
@@ -1019,7 +1033,8 @@ const REPAIR_APPLIED = 'Repair applied and saved to the script.'
 
 const activateCenterTabInState = (state: CenterTabsState, tabId: CenterWorkbenchTabId | null | undefined): CenterTabsState => {
   if (!tabId) return state
-  const tabs = state.tabs.includes(tabId) ? state.tabs : [...state.tabs, tabId]
+  const shouldStoreTab = tabId === 'request-body'
+  const tabs = !shouldStoreTab || state.tabs.includes(tabId) ? state.tabs : [...state.tabs, tabId]
   return tabs === state.tabs && state.activeTabId === tabId ? state : { tabs, activeTabId: tabId }
 }
 
@@ -1385,25 +1400,67 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const nativeReplayStartedAtRef = useRef('')
   const nativeReplayNotFoundCountRef = useRef(0)
   const currentRunRef = useRef<Omit<DebugRunRecord, 'report'> | null>(null)
-  const [savedDebugRuns, setSavedDebugRuns] = useState<ScriptDebugSavedRunHeader[]>([])
-  const [savedDebugRunsLoading, setSavedDebugRunsLoading] = useState(false)
-  const [savedDebugRunsError, setSavedDebugRunsError] = useState('')
+  const savedRunsScopeKey = JSON.stringify([projectId || '', scriptId || ''])
+  const savedRunsPrevPropsRef = useRef({ projectId, folderId, scriptId, initialScript })
+  const savedRunsAsyncScopeRef = useRef(0)
+  const savedRunsListSeqRef = useRef(0)
+  const savedRunsResetPendingRef = useRef(false)
+  const savedRunsResetVersionRef = useRef(0)
+  const savedRunsListInvalidatedRef = useRef(false)
+  const [savedDebugRunsState, setSavedDebugRunsState] = useState<{
+    scopeKey: string
+    runs: ScriptDebugSavedRunHeader[]
+    loading: boolean
+    error: string
+  }>(() => ({
+    scopeKey: savedRunsScopeKey,
+    runs: [],
+    loading: false,
+    error: '',
+  }))
   const [savedDebugRunsNonce, setSavedDebugRunsNonce] = useState(0)
   const [openingSavedRunId, setOpeningSavedRunId] = useState<string | null>(null)
-  const [deletingSavedRunId, setDeletingSavedRunId] = useState<string | null>(null)
+  const openingSavedRunIdRef = useRef<string | null>(null)
+  const [deletingSavedRunIds, setDeletingSavedRunIds] = useState<ReadonlySet<string>>(() => new Set())
+  const deletingSavedRunIdsRef = useRef<Set<string>>(new Set())
+  const [exportingSavedRunKeys, setExportingSavedRunKeys] = useState<ReadonlySet<string>>(() => new Set())
+  const exportingSavedRunKeysRef = useRef<Set<string>>(new Set())
   const [openedSavedRun, setOpenedSavedRun] = useState<(ReconstructedSavedDebugRun & {
+    scopeKey: string
     openedEditableActionsKey: string | null
     openedLayoutKey: string | null
   }) | null>(null)
+  const openedSavedRunRef = useRef(openedSavedRun)
+  openedSavedRunRef.current = openedSavedRun
   const openSavedRunSeqRef = useRef(0)
   const [savedRunDiffRecords, setSavedRunDiffRecords] = useState<Record<string, DebugRunRecord>>({})
   const [loadingSavedRunDiffId, setLoadingSavedRunDiffId] = useState<string | null>(null)
   const [savedRunDiffError, setSavedRunDiffError] = useState('')
   const [savedBySessionId, setSavedBySessionId] = useState<Record<string, string>>({})
   const [expiredSaveSessionIds, setExpiredSaveSessionIds] = useState<Record<string, boolean>>({})
-  const activeSavedRun = openedSavedRun && !replaying && !nativeReplayBusy && !replayStartPending && !nativeReplayStarting
-    ? openedSavedRun
-    : null
+  const [savedRunsFocusRequest, setSavedRunsFocusRequest] = useState<{
+    id: number
+    scopeKey: string
+    asyncScope: number
+    runId?: string | null
+  } | null>(null)
+  const savedRunsFocusRequestSeqRef = useRef(0)
+  const handleSavedRunsFocusRequestConsumed = useCallback((id: number) => {
+    setSavedRunsFocusRequest(prev => (prev && prev.id === id ? null : prev))
+  }, [])
+  const [summaryHeadingFocusRequestId, setSummaryHeadingFocusRequestId] = useState(0)
+  const summaryHeadingFocusRequestIdRef = useRef(0)
+  summaryHeadingFocusRequestIdRef.current = summaryHeadingFocusRequestId
+  const consumedSummaryFocusRequestIdRef = useRef(0)
+  const activeSavedRun =
+    openedSavedRun &&
+    openedSavedRun.scopeKey === savedRunsScopeKey &&
+    !replaying &&
+    !nativeReplayBusy &&
+    !replayStartPending &&
+    !nativeReplayStarting
+      ? openedSavedRun
+      : null
   const liveEffectiveBrowserReplaySession = nativeReplayStarting ? null : browserReplaySession
   const liveEffectiveReplayReport = nativeReplayStarting ? null : replayReport
   const effectiveBrowserReplaySession = activeSavedRun ? activeSavedRun.session : liveEffectiveBrowserReplaySession
@@ -1796,7 +1853,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const importReviewController = useScriptImportReviewController({
     activeCenterTabId: workspaceTab === 'debug' && DEBUG_HIDDEN_CENTER_TABS.has(centerTabsState.activeTabId)
       ? ACTION_LIST_TAB_ID
-      : workspaceTab === 'author' && (centerTabsState.activeTabId === BROWSER_REPLAY_TAB_ID || centerTabsState.activeTabId === 'debug-summary')
+      : workspaceTab === 'author' && (centerTabsState.activeTabId === BROWSER_REPLAY_TAB_ID || centerTabsState.activeTabId === 'debug-summary' || centerTabsState.activeTabId === SAVED_RUNS_TAB_ID)
         ? ACTION_LIST_TAB_ID
         : centerTabsState.activeTabId,
     editorHistory,
@@ -1815,6 +1872,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setShowMetadataJsonDialog,
     sourceReview,
   } = importReviewController
+  const savedDebugRuns = savedDebugRunsState.scopeKey === savedRunsScopeKey ? savedDebugRunsState.runs : []
+  const savedDebugRunsLoading =
+    workspaceTab === 'debug' && savedDebugRunsState.scopeKey === savedRunsScopeKey
+      ? savedDebugRunsState.loading
+      : false
+  const savedDebugRunsError = savedDebugRunsState.scopeKey === savedRunsScopeKey ? savedDebugRunsState.error : ''
   // The script's own documents are fixed tabs, always present in this order
   // (the import, object-descriptor and browser ones when they apply); only the
   // selected action's request body opens and closes as needed.
@@ -1823,6 +1886,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       { id: ACTION_LIST_TAB_ID, label: 'Action editor', title: 'Action editor', closeable: false },
       { id: SCRIPT_JSON_TAB_ID, label: 'DSL', title: 'DSL', closeable: false },
       { id: 'debug-summary', label: 'Summary', title: 'Debug run summary', closeable: false },
+      {
+        id: SAVED_RUNS_TAB_ID,
+        label: 'Saved runs',
+        title: 'Saved debug runs',
+        closeable: false,
+        badge: scriptId && savedDebugRuns.length > 0 ? savedDebugRuns.length : undefined,
+        indicator: Boolean(activeSavedRun),
+      },
       ...(isBrowserScript ? [{ id: BROWSER_REPLAY_TAB_ID, label: 'Browser Replay', title: 'Browser Replay Cockpit', closeable: false }] : []),
       { id: 'runtime-settings', label: 'Runtime settings', title: 'Runtime settings', closeable: false },
       { id: 'parameter-data', label: 'Data and parameters', title: 'Data and parameters', closeable: false },
@@ -1835,7 +1906,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       { id: 'request-body', label: 'Request body', title: 'Request body', closeable: true },
     ]
     return descriptors
-  }, [importMetadata, isBrowserScript, objectDescriptorReview.rows.length])
+  }, [activeSavedRun, importMetadata, isBrowserScript, objectDescriptorReview.rows.length, savedDebugRuns.length, scriptId])
   const centerTabDescriptorById = useMemo(() => {
     return new Map(centerTabDescriptors.map(tab => [tab.id, tab]))
   }, [centerTabDescriptors])
@@ -1851,7 +1922,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       ? visibleCenterTabs
         .filter(tab => !DEBUG_HIDDEN_CENTER_TABS.has(tab.id) && (!isBrowserScript || tab.id !== ACTION_LIST_TAB_ID))
         .map(tab => (tab.id === ACTION_LIST_TAB_ID ? { ...tab, label: 'Request/Response', title: 'Request/Response' } : tab))
-      : visibleCenterTabs.filter(tab => tab.id !== BROWSER_REPLAY_TAB_ID && tab.id !== 'debug-summary')
+      : visibleCenterTabs.filter(tab => tab.id !== BROWSER_REPLAY_TAB_ID && tab.id !== 'debug-summary' && tab.id !== SAVED_RUNS_TAB_ID)
     if (filtered.length > 0) return filtered
     const fallbackTabs = centerTabDescriptors.filter(tab => mode !== 'debug' || !DEBUG_HIDDEN_CENTER_TABS.has(tab.id))
     return fallbackTabs.slice(0, 1)
@@ -1899,19 +1970,55 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const selectCenterTab = useCallback((tabId: CenterWorkbenchTabId) => {
     if (!availableCenterTabIds.has(tabId)) return
     setNarrowAuthorPane('editor')
-    setCenterTabsState(prev => {
-      if (prev.activeTabId === 'debug-summary' && tabId !== 'debug-summary') setDebugDetailCollapsed(false)
-      return prev.activeTabId === tabId ? prev : { ...prev, activeTabId: tabId }
-    })
-  }, [availableCenterTabIds, setDebugDetailCollapsed])
+    if (workspaceTabRef.current === 'debug') {
+      setDebugNarrowPane('editor')
+    }
+    if (
+      (effectiveActiveCenterTabId === 'debug-summary' || effectiveActiveCenterTabId === SAVED_RUNS_TAB_ID) &&
+      tabId !== 'debug-summary' &&
+      tabId !== SAVED_RUNS_TAB_ID
+    ) {
+      setDebugDetailCollapsed(false)
+    }
+    if (tabId !== SAVED_RUNS_TAB_ID) {
+      setSavedRunsFocusRequest(null)
+    }
+    setCenterTabsState(prev => (prev.activeTabId === tabId ? prev : { ...prev, activeTabId: tabId }))
+  }, [availableCenterTabIds, effectiveActiveCenterTabId, setDebugDetailCollapsed, setDebugNarrowPane])
+
+  useLayoutEffect(() => {
+    if (summaryHeadingFocusRequestId === consumedSummaryFocusRequestIdRef.current) return
+    if (workspaceTab !== 'debug' || effectiveActiveCenterTabId !== 'debug-summary') {
+      consumedSummaryFocusRequestIdRef.current = summaryHeadingFocusRequestId
+      return
+    }
+    const active = typeof document !== 'undefined' ? document.activeElement : null
+    if (hasOpenModalDialog() || !isFocusOrphanedOrInactivePanel(active)) {
+      consumedSummaryFocusRequestIdRef.current = summaryHeadingFocusRequestId
+      return
+    }
+    const panel = centerTabPanelElements['debug-summary']
+    if (!panel || !panel.classList.contains('active') || panel.hasAttribute('hidden')) return
+    const headingEl = panel.querySelector<HTMLElement>('.debug-summary-heading h2, h2[tabindex="-1"]')
+    if (!headingEl) return
+    consumedSummaryFocusRequestIdRef.current = summaryHeadingFocusRequestId
+    if (panel.hasAttribute('inert')) {
+      panel.removeAttribute('inert')
+    }
+    headingEl.focus()
+  }, [centerTabPanelElements, effectiveActiveCenterTabId, summaryHeadingFocusRequestId, workspaceTab])
   const openCenterTab = useCallback((tabId: CenterWorkbenchTabId) => {
-    if (!availableCenterTabIds.has(tabId)) return
+    const descriptor = centerTabDescriptorById.get(tabId)
+    if (!descriptor) return
+    if (tabId !== SAVED_RUNS_TAB_ID) {
+      setSavedRunsFocusRequest(null)
+    }
     setCenterTabsState(prev => {
-      const tabs = prev.tabs.includes(tabId) ? prev.tabs : [...prev.tabs, tabId]
+      const tabs = !descriptor.closeable || prev.tabs.includes(tabId) ? prev.tabs : [...prev.tabs, tabId]
       if (tabs === prev.tabs && prev.activeTabId === tabId) return prev
       return { tabs, activeTabId: tabId }
     })
-  }, [availableCenterTabIds])
+  }, [centerTabDescriptorById])
   const selectDebugParameter = useCallback((parameterName: string) => {
     setSelectedOutlineParameterName(parameterName)
     setDebugDetailCollapsed(false)
@@ -1936,7 +2043,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     })
   }, [centerTabDescriptorById, isBrowserScript, setDebugDetailCollapsed])
   const setCenterTabPanelElement = useCallback((tabId: CenterWorkbenchTabId, element: HTMLDivElement | null) => {
-    if (tabId !== ACTION_LIST_TAB_ID) return
+    if (tabId !== ACTION_LIST_TAB_ID && tabId !== 'debug-summary') return
     setCenterTabPanelElements(prev => {
       if (prev[tabId] === element) return prev
       return { ...prev, [tabId]: element }
@@ -2274,6 +2381,33 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     initialAuthoringEtag,
     initialScriptDocumentKey,
   )
+  if (
+    savedRunsPrevPropsRef.current.projectId !== projectId
+    || savedRunsPrevPropsRef.current.folderId !== folderId
+    || savedRunsPrevPropsRef.current.scriptId !== scriptId
+    || savedRunsPrevPropsRef.current.initialScript !== initialScript
+  ) {
+    const sameResource =
+      savedRunsPrevPropsRef.current.projectId === projectId
+      && savedRunsPrevPropsRef.current.folderId === folderId
+      && savedRunsPrevPropsRef.current.scriptId === scriptId
+    const isInitialHydration =
+      sameResource && savedRunsPrevPropsRef.current.initialScript == null && initialScript != null
+    const sameScriptSaveEcho = sameResource && editorOwnsSavedEcho
+    savedRunsPrevPropsRef.current = { projectId, folderId, scriptId, initialScript }
+    if (!isInitialHydration && !sameScriptSaveEcho) {
+      savedRunsAsyncScopeRef.current += 1
+      savedRunsResetVersionRef.current += 1
+      openSavedRunSeqRef.current += 1
+      openingSavedRunIdRef.current = null
+      deletingSavedRunIdsRef.current.clear()
+      exportingSavedRunKeysRef.current.clear()
+      savedRunsResetPendingRef.current = true
+      if (sameResource) {
+        savedRunsListInvalidatedRef.current = true
+      }
+    }
+  }
   const isInitialScriptHydrated = !isEditingExisting || Boolean(
     initialScript
     && (editorOwnsSavedEcho || (hydratedScriptScope.scriptId === scriptId && hydratedScriptScope.initialScript === initialScript)),
@@ -2287,9 +2421,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     // Navigating between scripts keeps a URL-requested center tab active.
     if (!editorOwnsSavedEcho) {
       setCenterTabsState(activateCenterTabInState(readCenterTabsState(centerTabsStorageKey), resolvedInitialCenterTab))
+      setNarrowAuthorPane('editor')
+      setDebugNarrowPane('editor')
     }
     setCenterTabsHydratedKey(centerTabsStorageKey)
-  }, [centerTabsStorageKey, editorOwnsSavedEcho, resolvedInitialCenterTab])
+  }, [centerTabsStorageKey, editorOwnsSavedEcho, resolvedInitialCenterTab, setDebugNarrowPane])
   useEffect(() => {
     setCenterTabsState(prev => {
       const keepUnhydratedTab = !isInitialScriptHydrated && Boolean(resolvedInitialCenterTab) && prev.activeTabId === resolvedInitialCenterTab
@@ -4949,20 +5085,28 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     workspaceDocuments.current[currentTab] = effectiveActiveCenterTabId
     const nextDocument = workspaceDocuments.current[nextTab]
       || (nextTab === 'debug' && isBrowserScript ? BROWSER_REPLAY_TAB_ID : ACTION_LIST_TAB_ID)
+    const resolvedNextDocument = (nextDocument === BROWSER_REPLAY_TAB_ID || nextDocument === 'debug-summary' || nextDocument === SAVED_RUNS_TAB_ID) && nextTab === 'author'
+      ? ACTION_LIST_TAB_ID
+      : nextDocument
     setWorkspaceTab(nextTab)
     onWorkspaceChange?.(nextTab)
     if (!options?.skipDefaultTab) {
-      openCenterTab((nextDocument === BROWSER_REPLAY_TAB_ID || nextDocument === 'debug-summary') && nextTab === 'author' ? ACTION_LIST_TAB_ID : nextDocument)
+      openCenterTab(resolvedNextDocument)
     }
     if (nextTab === 'debug') {
       setDebuggerTab(prev => (prev === 'help' || prev === 'agent' || prev === 'run-config' ? prev : 'variables'))
+      if (!options?.skipDefaultTab) {
+        setDebugNarrowPane('editor')
+      }
     } else {
+      setSavedRunsFocusRequest(null)
       setDebuggerSettingsOpen(false)
       setDebuggerReadinessOpen(false)
     }
-  }, [effectiveActiveCenterTabId, isBrowserScript, onWorkspaceChange, openCenterTab, setDebuggerReadinessOpen, setDebuggerSettingsOpen, setDebuggerTab])
+  }, [effectiveActiveCenterTabId, isBrowserScript, onWorkspaceChange, openCenterTab, setDebugNarrowPane, setDebuggerReadinessOpen, setDebuggerSettingsOpen, setDebuggerTab])
   useEffect(() => {
     if (workspaceTab !== 'debug') {
+      setSavedRunsFocusRequest(null)
       setDebuggerSettingsOpen(false)
       setDebuggerReadinessOpen(false)
     }
@@ -4978,6 +5122,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       ? resolvedInitialCenterTab
       : undefined,
   })
+  const effectiveActiveCenterTabIdRef = useRef(effectiveActiveCenterTabId)
+  effectiveActiveCenterTabIdRef.current = effectiveActiveCenterTabId
+  const onCenterTabChangeRef = useRef(onCenterTabChange)
+  onCenterTabChangeRef.current = onCenterTabChange
   const targetSyncedWorkspace = initialWorkspace || (isEditingExisting ? 'author' : undefined)
   const workspaceSyncPending = prevSyncedRouteRef.current.workspace !== initialWorkspace
     && Boolean(targetSyncedWorkspace && targetSyncedWorkspace !== workspaceTab)
@@ -4988,16 +5136,22 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     : undefined
   const tabSyncPending = routeTargetTab !== undefined
     && routeTargetTab !== null
-    && (workspaceSyncPending
-      ? availableCenterTabIds.has(routeTargetTab)
+    && (workspaceSyncPending && targetSyncedWorkspace
+      ? tabsForWorkspaceMode(targetSyncedWorkspace).some(tab => tab.id === routeTargetTab)
       : currentWorkbenchTabs.some(tab => tab.id === routeTargetTab))
     && effectiveActiveCenterTabId !== routeTargetTab
   const pendingRouteSync = (isEditingExisting && !isInitialScriptHydrated) || workspaceSyncPending || tabSyncPending
   useEffect(() => {
     if (!isInitialScriptHydrated || pendingRouteSync) return
-    if (workspaceTab === 'debug' && isBrowserScript && (centerTabsState.activeTabId === ACTION_LIST_TAB_ID || DEBUG_HIDDEN_CENTER_TABS.has(centerTabsState.activeTabId))) openCenterTab(BROWSER_REPLAY_TAB_ID)
-    if (workspaceTab === 'author' && (centerTabsState.activeTabId === BROWSER_REPLAY_TAB_ID || centerTabsState.activeTabId === 'debug-summary')) openCenterTab(ACTION_LIST_TAB_ID)
-  }, [centerTabsState.activeTabId, isBrowserScript, isInitialScriptHydrated, openCenterTab, pendingRouteSync, workspaceTab])
+    if (workspaceTab === 'debug' && isBrowserScript && (centerTabsState.activeTabId === ACTION_LIST_TAB_ID || DEBUG_HIDDEN_CENTER_TABS.has(centerTabsState.activeTabId))) {
+      openCenterTab(BROWSER_REPLAY_TAB_ID)
+      setDebugNarrowPane('editor')
+    }
+    if (workspaceTab === 'author' && (centerTabsState.activeTabId === BROWSER_REPLAY_TAB_ID || centerTabsState.activeTabId === 'debug-summary' || centerTabsState.activeTabId === SAVED_RUNS_TAB_ID)) {
+      openCenterTab(ACTION_LIST_TAB_ID)
+      setNarrowAuthorPane('editor')
+    }
+  }, [centerTabsState.activeTabId, isBrowserScript, isInitialScriptHydrated, openCenterTab, pendingRouteSync, setDebugNarrowPane, workspaceTab])
   useEffect(() => {
     if (!isInitialScriptHydrated) return
     const prev = prevSyncedRouteRef.current
@@ -5017,20 +5171,49 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         skipDefaultTab: tabChanged || Boolean(resolvedInitialCenterTab),
       })
     }
+    const effectiveWorkspace = targetWorkspace || workspaceTabRef.current
+    const targetTabs = tabsForWorkspaceMode(effectiveWorkspace)
     if (tabChanged) {
       if (resolvedInitialCenterTab) {
-        if (availableCenterTabIds.has(resolvedInitialCenterTab)) {
+        if (targetTabs.some(tab => tab.id === resolvedInitialCenterTab)) {
           setCenterTabsState(current => activateCenterTabInState(current, resolvedInitialCenterTab))
+          if (effectiveWorkspace === 'debug') {
+            setDebugNarrowPane('editor')
+          } else if (effectiveWorkspace === 'author') {
+            setNarrowAuthorPane('editor')
+          }
+        } else if (!editorOwnsSavedEcho) {
+          const fallbackTabId = effectiveWorkspace === 'debug' && isBrowserScript ? BROWSER_REPLAY_TAB_ID : ACTION_LIST_TAB_ID
+          const normalizedTabId = targetTabs.some(tab => tab.id === effectiveActiveCenterTabIdRef.current)
+            ? effectiveActiveCenterTabIdRef.current
+            : (targetTabs.find(tab => tab.id === fallbackTabId)?.id ?? targetTabs[0]?.id ?? fallbackTabId)
+          if (normalizedTabId !== effectiveActiveCenterTabIdRef.current) {
+            openCenterTab(normalizedTabId)
+          }
+          if (effectiveWorkspace === 'debug') {
+            setDebugNarrowPane('editor')
+          } else if (effectiveWorkspace === 'author') {
+            setNarrowAuthorPane('editor')
+          }
+          if (isEditingExisting) {
+            onCenterTabChangeRef.current?.(normalizedTabId)
+          }
         }
       } else if (prev.tab != null && !storageKeyChanged && !editorOwnsSavedEcho) {
-        const effectiveWorkspace = targetWorkspace || workspaceTabRef.current
         const fallbackTabId = effectiveWorkspace === 'debug' && isBrowserScript ? BROWSER_REPLAY_TAB_ID : ACTION_LIST_TAB_ID
         openCenterTab(fallbackTabId)
+        if (effectiveWorkspace === 'debug') {
+          setDebugNarrowPane('editor')
+        } else if (effectiveWorkspace === 'author') {
+          setNarrowAuthorPane('editor')
+        }
       }
+    }
+    if (targetWorkspace === 'debug') {
+      setDebugNarrowPane('editor')
     }
   }, [
     activateWorkspaceTab,
-    availableCenterTabIds,
     centerTabsStorageKey,
     editorOwnsSavedEcho,
     initialWorkspace,
@@ -5039,6 +5222,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     isInitialScriptHydrated,
     openCenterTab,
     resolvedInitialCenterTab,
+    setDebugNarrowPane,
+    tabsForWorkspaceMode,
   ])
   useEffect(() => {
     if (!isEditingExisting || !isInitialScriptHydrated || pendingRouteSync) return
@@ -5118,17 +5303,35 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setConcurrencyDialogOpen(false)
     setConcurrencyDialogInitialConfig(null)
     setDebugRunHistory([])
-    openSavedRunSeqRef.current += 1
-    setOpenedSavedRun(null)
-    setSavedRunDiffRecords({})
-    setOpeningSavedRunId(null)
-    setDeletingSavedRunId(null)
-    setLoadingSavedRunDiffId(null)
-    setSavedDebugRunsError('')
-    setSavedRunDiffError('')
-    setSavedBySessionId({})
-    setExpiredSaveSessionIds({})
-    if (!scriptId) setSavedDebugRuns([])
+    if (savedRunsResetPendingRef.current) {
+      savedRunsResetPendingRef.current = false
+      openSavedRunSeqRef.current += 1
+      openingSavedRunIdRef.current = null
+      deletingSavedRunIdsRef.current.clear()
+      exportingSavedRunKeysRef.current.clear()
+      setOpenedSavedRun(null)
+      setSavedRunDiffRecords({})
+      setOpeningSavedRunId(null)
+      setDeletingSavedRunIds(prev => (prev.size === 0 ? prev : new Set()))
+      setExportingSavedRunKeys(prev => (prev.size === 0 ? prev : new Set()))
+      setSavedRunsFocusRequest(null)
+      consumedSummaryFocusRequestIdRef.current = summaryHeadingFocusRequestIdRef.current
+      setLoadingSavedRunDiffId(null)
+      setSavedRunDiffError('')
+      setSavedBySessionId({})
+      setExpiredSaveSessionIds({})
+    }
+    if (savedRunsListInvalidatedRef.current) {
+      savedRunsListInvalidatedRef.current = false
+      setSavedDebugRunsNonce(prev => prev + 1)
+    }
+    if (!scriptId) {
+      setSavedDebugRunsState(prev => (
+        prev.scopeKey === savedRunsScopeKey && prev.runs.length === 0 && !prev.loading && !prev.error
+          ? prev
+          : { scopeKey: savedRunsScopeKey, runs: [], loading: false, error: '' }
+      ))
+    }
     nativeReplaySessionIdRef.current = null
     nativeReplayRunningRef.current = false
     nativeReplayEvidenceUnavailableRef.current = false
@@ -5143,34 +5346,58 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setNativeReplayReport(null)
     setNativeReplayUnavailable(false)
     setNativeReplayHarAvailable(false)
-  }, [scriptId, projectId, folderId, initialScript])
+  }, [scriptId, projectId, folderId, initialScript, savedRunsScopeKey])
 
   useEffect(() => {
     if (!scriptId || workspaceTab !== 'debug' || typeof api?.listScriptDebugRuns !== 'function') {
       return
     }
-    const scope = editorResourceScopeRef.current
+    const opScope = savedRunsAsyncScopeRef.current
+    const listSeq = ++savedRunsListSeqRef.current
+    const effectScopeKey = savedRunsScopeKey
     let cancelled = false
-    setSavedDebugRunsLoading(true)
-    setSavedDebugRunsError('')
+    setSavedDebugRunsState(prev => ({
+      scopeKey: effectScopeKey,
+      runs: prev.scopeKey === effectScopeKey ? prev.runs : [],
+      loading: true,
+      error: '',
+    }))
     Promise.resolve(api.listScriptDebugRuns(scriptId))
       .then(response => {
-        if (cancelled || !editorMountedRef.current || editorResourceScopeRef.current !== scope) return
-        setSavedDebugRuns(Array.isArray(response?.runs) ? response.runs : [])
+        if (cancelled || !editorMountedRef.current || savedRunsAsyncScopeRef.current !== opScope) return
+        if (savedRunsListSeqRef.current !== listSeq) {
+          setSavedDebugRunsNonce(prev => prev + 1)
+          return
+        }
+        setSavedDebugRunsState({
+          scopeKey: effectScopeKey,
+          runs: Array.isArray(response?.runs) ? response.runs : [],
+          loading: false,
+          error: '',
+        })
       })
       .catch((cause: unknown) => {
-        if (cancelled || !editorMountedRef.current || editorResourceScopeRef.current !== scope) return
-        setSavedDebugRunsError(getErrorMessage(cause, 'Failed to load saved debug runs.'))
-      })
-      .finally(() => {
-        if (!cancelled && editorMountedRef.current && editorResourceScopeRef.current === scope) {
-          setSavedDebugRunsLoading(false)
+        if (cancelled || !editorMountedRef.current || savedRunsAsyncScopeRef.current !== opScope) return
+        if (savedRunsListSeqRef.current !== listSeq) {
+          setSavedDebugRunsNonce(prev => prev + 1)
+          return
         }
+        setSavedDebugRunsState(prev => ({
+          scopeKey: effectScopeKey,
+          runs: prev.scopeKey === effectScopeKey ? prev.runs : [],
+          loading: false,
+          error: getErrorMessage(cause, 'Failed to load saved debug runs.'),
+        }))
       })
     return () => {
       cancelled = true
+      setSavedDebugRunsState(prev => (
+        prev.scopeKey === effectScopeKey && prev.loading
+          ? { ...prev, loading: false }
+          : prev
+      ))
     }
-  }, [api, projectId, savedDebugRunsNonce, scriptId, workspaceTab])
+  }, [api, folderId, projectId, savedDebugRunsNonce, savedRunsScopeKey, scriptId, workspaceTab])
 
   const fetchSavedRunById = useCallback(async (runId: string): Promise<ReconstructedSavedDebugRun> => {
     if (!scriptId) throw new Error('Save the script to open saved runs.')
@@ -5185,13 +5412,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }, [api, scriptId])
 
   const handleOpenSavedRun = useCallback(async (run: ScriptDebugSavedRunHeader) => {
-    const scope = editorResourceScopeRef.current
+    const opScope = savedRunsAsyncScopeRef.current
     const seq = ++openSavedRunSeqRef.current
+    openingSavedRunIdRef.current = run.id
     setOpeningSavedRunId(run.id)
-    setError('')
     try {
       const reconstructed = await fetchSavedRunById(run.id)
-      if (!editorMountedRef.current || editorResourceScopeRef.current !== scope || openSavedRunSeqRef.current !== seq) return
+      if (!editorMountedRef.current || savedRunsAsyncScopeRef.current !== opScope || openSavedRunSeqRef.current !== seq) return
       if (reconstructed.mode === 'script_debug') {
         setSavedRunDiffRecords(prev => ({ ...prev, [run.id]: reconstructed.record }))
       }
@@ -5212,6 +5439,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       )
       setOpenedSavedRun({
         ...reconstructed,
+        scopeKey: savedRunsScopeKey,
         openedEditableActionsKey: matchesRevision ? resolvedActionsKey : null,
         openedLayoutKey: matchesRevision && resolvedActionsKey !== null ? stepLayoutKey(currentDraftScript) : null,
       })
@@ -5219,17 +5447,17 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setExpandedReplayEvent(reconstructed.report.events.length > 0 ? replayEvidenceIndex(reconstructed.report) : null)
       workspaceTabRef.current = 'debug'
       setWorkspaceTab('debug')
+      setSummaryHeadingFocusRequestId(prev => prev + 1)
       openCenterTab('debug-summary')
       setDebugNarrowPane('editor')
     } catch (cause: unknown) {
-      if (!editorMountedRef.current || editorResourceScopeRef.current !== scope || openSavedRunSeqRef.current !== seq) {
+      if (!editorMountedRef.current || savedRunsAsyncScopeRef.current !== opScope || openSavedRunSeqRef.current !== seq) {
         return
       }
-      const message = getErrorMessage(cause, 'Failed to open saved debug run.')
-      setError(message)
-      throw new Error(message)
+      throw new Error(getErrorMessage(cause, 'Failed to open saved debug run.'))
     } finally {
-      if (editorMountedRef.current && editorResourceScopeRef.current === scope && openSavedRunSeqRef.current === seq) {
+      if (editorMountedRef.current && savedRunsAsyncScopeRef.current === opScope && openSavedRunSeqRef.current === seq) {
+        openingSavedRunIdRef.current = null
         setOpeningSavedRunId(prev => (prev === run.id ? null : prev))
       }
     }
@@ -5243,28 +5471,51 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setReplayScreenshotSelection,
     openCenterTab,
     projectId,
+    savedRunsScopeKey,
     scriptEditorDirty,
     scriptId,
     setDebugNarrowPane,
-    setError,
     setExpandedReplayEvent,
   ])
 
   const handleDeleteSavedRun = useCallback(async (run: ScriptDebugSavedRunHeader) => {
     if (!scriptId || typeof api?.deleteScriptDebugRun !== 'function') return
-    const scope = editorResourceScopeRef.current
-    setDeletingSavedRunId(run.id)
+    if (deletingSavedRunIdsRef.current.has(run.id)) return
+    const opScope = savedRunsAsyncScopeRef.current
+    const targetScopeKey = savedRunsScopeKey
+    deletingSavedRunIdsRef.current.add(run.id)
+    if (openingSavedRunIdRef.current === run.id) {
+      openSavedRunSeqRef.current += 1
+      openingSavedRunIdRef.current = null
+      setOpeningSavedRunId(prev => (prev === run.id ? null : prev))
+    }
+    setDeletingSavedRunIds(prev => {
+      if (prev.has(run.id)) return prev
+      const next = new Set(prev)
+      next.add(run.id)
+      return next
+    })
     try {
       await api.deleteScriptDebugRun(scriptId, run.id)
-      if (!editorMountedRef.current || editorResourceScopeRef.current !== scope) return
-      setSavedDebugRuns(prev => prev.filter(item => item.id !== run.id))
+      if (!editorMountedRef.current || savedRunsAsyncScopeRef.current !== opScope) return
+      if (openingSavedRunIdRef.current === run.id) {
+        openSavedRunSeqRef.current += 1
+        openingSavedRunIdRef.current = null
+        setOpeningSavedRunId(prev => (prev === run.id ? null : prev))
+      }
+      savedRunsListSeqRef.current += 1
+      setSavedDebugRunsState(prev => (
+        prev.scopeKey === targetScopeKey
+          ? { ...prev, runs: prev.runs.filter(item => item.id !== run.id) }
+          : prev
+      ))
       setSavedRunDiffRecords(prev => {
         if (!(run.id in prev)) return prev
         const next = { ...prev }
         delete next[run.id]
         return next
       })
-      if (openedSavedRun?.detail.id === run.id) {
+      if (openedSavedRunRef.current?.detail.id === run.id) {
         setReplayScreenshotSelection(null)
       }
       setOpenedSavedRun(prev => (prev?.detail.id === run.id ? null : prev))
@@ -5276,30 +5527,88 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           return next
         })
       }
+    } catch (cause: unknown) {
+      if (!editorMountedRef.current || savedRunsAsyncScopeRef.current !== opScope) {
+        return
+      }
+      throw cause
     } finally {
-      if (editorMountedRef.current && editorResourceScopeRef.current === scope) {
-        setDeletingSavedRunId(null)
+      if (savedRunsAsyncScopeRef.current === opScope) {
+        deletingSavedRunIdsRef.current.delete(run.id)
+        if (editorMountedRef.current) {
+          setDeletingSavedRunIds(prev => {
+            if (!prev.has(run.id)) return prev
+            const next = new Set(prev)
+            next.delete(run.id)
+            return next
+          })
+        }
       }
     }
-  }, [api, openedSavedRun?.detail.id, scriptId, setReplayScreenshotSelection])
+  }, [api, savedRunsScopeKey, scriptId, setReplayScreenshotSelection])
+
+  const handleExportSavedRun = useCallback(async (run: ScriptDebugSavedRunHeader, format: 'json' | 'csv') => {
+    if (!scriptId || typeof api?.exportScriptDebugRun !== 'function') {
+      throw new Error('Exporting saved debug runs is unavailable.')
+    }
+    const key = `${run.id}:${format}`
+    if (exportingSavedRunKeysRef.current.has(key)) return
+    const opScope = savedRunsAsyncScopeRef.current
+    exportingSavedRunKeysRef.current.add(key)
+    setExportingSavedRunKeys(prev => {
+      if (prev.has(key)) return prev
+      const next = new Set(prev)
+      next.add(key)
+      return next
+    })
+    try {
+      const { blob, filename } = await api.exportScriptDebugRun(scriptId, run.id, format)
+      if (!editorMountedRef.current || savedRunsAsyncScopeRef.current !== opScope) return
+      const outcome = await downloadBlob(blob, filename)
+      if (!editorMountedRef.current || savedRunsAsyncScopeRef.current !== opScope) return
+      setError('')
+      if (outcome === 'cancelled') {
+        setSuccess('Export cancelled.')
+        return
+      }
+      setSuccess(`Exported ${run.name} (${format.toUpperCase()}).`)
+    } catch (cause: unknown) {
+      if (!editorMountedRef.current || savedRunsAsyncScopeRef.current !== opScope) {
+        return
+      }
+      throw cause
+    } finally {
+      if (savedRunsAsyncScopeRef.current === opScope) {
+        exportingSavedRunKeysRef.current.delete(key)
+        if (editorMountedRef.current) {
+          setExportingSavedRunKeys(prev => {
+            if (!prev.has(key)) return prev
+            const next = new Set(prev)
+            next.delete(key)
+            return next
+          })
+        }
+      }
+    }
+  }, [api, scriptId, setError, setSuccess])
 
   const handleLoadSavedRunForDiff = useCallback(async (runId: string) => {
-    const scope = editorResourceScopeRef.current
+    const opScope = savedRunsAsyncScopeRef.current
     setLoadingSavedRunDiffId(runId)
     setSavedRunDiffError('')
     try {
       const reconstructed = await fetchSavedRunById(runId)
-      if (!editorMountedRef.current || editorResourceScopeRef.current !== scope) return
+      if (!editorMountedRef.current || savedRunsAsyncScopeRef.current !== opScope) return
       if (reconstructed.mode !== 'script_debug') {
         throw new Error('Run diff comparison supports single-user saved debug runs only.')
       }
       setSavedRunDiffRecords(prev => ({ ...prev, [runId]: reconstructed.record }))
     } catch (cause: unknown) {
-      if (editorMountedRef.current && editorResourceScopeRef.current === scope) {
+      if (editorMountedRef.current && savedRunsAsyncScopeRef.current === opScope) {
         setSavedRunDiffError(getErrorMessage(cause, 'Failed to load saved run for comparison.'))
       }
     } finally {
-      if (editorMountedRef.current && editorResourceScopeRef.current === scope) {
+      if (editorMountedRef.current && savedRunsAsyncScopeRef.current === opScope) {
         setLoadingSavedRunDiffId(prev => (prev === runId ? null : prev))
       }
     }
@@ -5353,6 +5662,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const replayResourceScope = editorResourceScopeRef.current
     if (replayStartInFlightRef.current === replayResourceScope || nativeReplayRunningRef.current) return
     openSavedRunSeqRef.current += 1
+    openingSavedRunIdRef.current = null
     setOpeningSavedRunId(null)
     const replayResourceIsCurrent = () => (
       editorMountedRef.current
@@ -5980,12 +6290,20 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const handleDownloadBrowserReplayExport = async () => {
     if (activeSavedRun) {
       if (scriptId && typeof api?.exportScriptDebugRun === 'function') {
+        const opScope = savedRunsAsyncScopeRef.current
         try {
           const { blob, filename } = await api.exportScriptDebugRun(scriptId, activeSavedRun.detail.id, 'json')
-          await downloadBlob(blob, filename)
+          if (!editorMountedRef.current || savedRunsAsyncScopeRef.current !== opScope) return
+          const outcome = await downloadBlob(blob, filename)
+          if (!editorMountedRef.current || savedRunsAsyncScopeRef.current !== opScope) return
           setError('')
+          if (outcome === 'cancelled') {
+            setSuccess('Export cancelled.')
+            return
+          }
           setSuccess('Exported saved debug run.')
         } catch (cause: unknown) {
+          if (!editorMountedRef.current || savedRunsAsyncScopeRef.current !== opScope) return
           setSuccess('')
           setError(getErrorMessage(cause, 'Failed to export saved debug run.'))
         }
@@ -10519,6 +10837,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         void loadDebugRuntimeSettingsWorkspace().catch(() => {})
         void loadScriptReplayDebuggerView().catch(() => {})
         void loadDebugCompletionSummary().catch(() => {})
+        void loadDebugConcurrencySummary().catch(() => {})
+        void loadDebugSavedRuns().catch(() => {})
         if (!isBrowserScript) void loadRecordingDiffPanel().catch(() => {})
       }
     }
@@ -10672,8 +10992,18 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           ? formatConcurrencyTrimmedEvidenceNotice(concurrencyBannerHeader.trimmed_counts)
           : undefined,
         onCloseSaved: () => {
+          const closedRunId = activeSavedRun.detail.id
           setOpenedSavedRun(null)
           setReplayScreenshotSelection(null)
+          if (!liveSummaryMatches) {
+            setSavedRunsFocusRequest({
+              id: ++savedRunsFocusRequestSeqRef.current,
+              scopeKey: savedRunsScopeKey,
+              asyncScope: savedRunsAsyncScopeRef.current,
+              runId: closedRunId,
+            })
+            selectCenterTab(SAVED_RUNS_TAB_ID)
+          }
         },
       } : null
       const summaryUnavailable = activeSavedRun
@@ -10706,10 +11036,22 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           defaultName: formatSavedRunDefaultName(activeSummarySnapshot.scriptName || script.name),
           disclosureText,
           savedRunName: savedBySessionId[summarySession.id] || null,
+          onViewSavedRuns: () => {
+            const savedId = savedDebugRuns.find(item => item.source_session_id === summarySession.id)?.id ?? null
+            setSavedRunsFocusRequest({
+              id: ++savedRunsFocusRequestSeqRef.current,
+              scopeKey: savedRunsScopeKey,
+              asyncScope: savedRunsAsyncScopeRef.current,
+              runId: savedId,
+            })
+            selectCenterTab(SAVED_RUNS_TAB_ID)
+          },
           onSave: async ({ name, note }: { name: string; note: string }) => {
             if (typeof api?.saveScriptDebugSession !== 'function') {
               throw new Error('Saving debug runs is unavailable.')
             }
+            const opScope = savedRunsAsyncScopeRef.current
+            const targetScopeKey = savedRunsScopeKey
             const activeRunRecord = currentRunRef.current?.id === summarySession.id ? currentRunRef.current : null
             try {
               const savedResp = await api.saveScriptDebugSession(summarySession.id, {
@@ -10728,11 +11070,28 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   inputs: activeRunRecord?.inputs,
                 }),
               })
+              if (!editorMountedRef.current || savedRunsAsyncScopeRef.current !== opScope) {
+                return { name: savedResp.run.name }
+              }
+              savedRunsListSeqRef.current += 1
               setSavedBySessionId(prev => ({ ...prev, [summarySession.id]: savedResp.run.name }))
-              setSavedDebugRuns(prev => [savedResp.run, ...prev.filter(item => item.id !== savedResp.run.id)].slice(0, 50))
+              setSavedDebugRunsState(prev => ({
+                scopeKey: targetScopeKey,
+                runs: [
+                  savedResp.run,
+                  ...(prev.scopeKey === targetScopeKey ? prev.runs : []).filter(item => item.id !== savedResp.run.id),
+                ].slice(0, 50),
+                loading: prev.scopeKey === targetScopeKey ? prev.loading : false,
+                error: '',
+              }))
               return { name: savedResp.run.name }
             } catch (cause: unknown) {
-              if (cause instanceof ApiError && cause.status === 404) {
+              if (
+                cause instanceof ApiError &&
+                cause.status === 404 &&
+                editorMountedRef.current &&
+                savedRunsAsyncScopeRef.current === opScope
+              ) {
                 setExpiredSaveSessionIds(prev => ({ ...prev, [summarySession.id]: true }))
               }
               throw cause
@@ -10746,10 +11105,20 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             if (!scriptId || typeof api?.exportScriptDebugRun !== 'function') {
               throw new Error('Exporting saved debug runs is unavailable.')
             }
+            const opScope = savedRunsAsyncScopeRef.current
             const { blob, filename } = await api.exportScriptDebugRun(scriptId, activeSavedRun.detail.id, format)
-            await downloadBlob(blob, filename)
+            if (!editorMountedRef.current || savedRunsAsyncScopeRef.current !== opScope) return
+            const outcome = await downloadBlob(blob, filename)
+            if (!editorMountedRef.current || savedRunsAsyncScopeRef.current !== opScope) return
+            setError('')
+            if (outcome === 'cancelled') {
+              setSuccess('Export cancelled.')
+              return
+            }
+            setSuccess(`Exported ${activeSavedRun.detail.name} (${format.toUpperCase()}).`)
             return
           }
+          const scope = editorResourceScopeRef.current
           const sid = summarySession.id
           const base = `${sanitizeDownloadName(script.name, 'script')}-${sanitizeDownloadName(sid, 'concurrency-debug')}`
           if (format === 'json' && !api.exportScriptDebugSession) {
@@ -10757,14 +11126,29 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             return
           }
           const exported = await api.exportScriptDebugSession(sid, format)
+          if (!editorMountedRef.current || editorResourceScopeRef.current !== scope) return
           if (exported instanceof Blob) {
-            await downloadBlob(exported, `${base}.${format}`)
+            const outcome = await downloadBlob(exported, `${base}.${format}`)
+            if (!editorMountedRef.current || editorResourceScopeRef.current !== scope) return
+            setError('')
+            if (outcome === 'cancelled') {
+              setSuccess('Export cancelled.')
+              return
+            }
+            setSuccess(`Exported multi-VUser debug ${format.toUpperCase()}.`)
             return
           }
           if (format === 'json') {
             await exportGeneratedTextFile(String(exported), `${base}.json`, 'Exported multi-VUser debug JSON.')
           } else {
-            await downloadBlob(new Blob([String(exported)], { type: 'text/csv;charset=utf-8' }), `${base}.csv`)
+            const outcome = await downloadBlob(new Blob([String(exported)], { type: 'text/csv;charset=utf-8' }), `${base}.csv`)
+            if (!editorMountedRef.current || editorResourceScopeRef.current !== scope) return
+            setError('')
+            if (outcome === 'cancelled') {
+              setSuccess('Export cancelled.')
+              return
+            }
+            setSuccess('Exported multi-VUser debug CSV.')
           }
         }
         return (
@@ -10853,6 +11237,50 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         }}
       /></Suspense></LazyLoadBoundary>
     }
+    if (tabId === SAVED_RUNS_TAB_ID) {
+      if (!visitedCenterTabIds.has(SAVED_RUNS_TAB_ID)) return null
+      return (
+        <LazyLoadBoundary title="Saved debug runs could not be loaded.">
+          <Suspense fallback={<LoadingState what="saved debug runs" />}>
+            <DebugSavedRuns
+              key={savedRunsScopeKey}
+              scriptId={scriptId}
+              scopeResetVersion={savedRunsResetVersionRef.current}
+              focusRequest={
+                savedRunsFocusRequest
+                && savedRunsFocusRequest.scopeKey === savedRunsScopeKey
+                && savedRunsFocusRequest.asyncScope === savedRunsAsyncScopeRef.current
+                  ? savedRunsFocusRequest
+                  : null
+              }
+              onFocusRequestConsumed={handleSavedRunsFocusRequestConsumed}
+              runs={savedDebugRuns}
+              loading={savedDebugRunsLoading}
+              error={savedDebugRunsError}
+              canEdit={canEditSavedDebugRuns}
+              baselineRevision={authoringBaseline?.projection.content_revision ?? null}
+              scriptDirty={scriptEditorDirty || jsonDirty}
+              activeRunId={activeSavedRun?.detail.id || null}
+              openingRunId={openingSavedRunId}
+              deletingRunIds={deletingSavedRunIds}
+              exportingRunKeys={exportingSavedRunKeys}
+              onOpenRun={handleOpenSavedRun}
+              onOpenActiveSummary={() => {
+                setSummaryHeadingFocusRequestId(prev => prev + 1)
+                selectCenterTab('debug-summary')
+              }}
+              onCloseActiveRun={() => {
+                setOpenedSavedRun(null)
+                setReplayScreenshotSelection(null)
+              }}
+              onExportRun={handleExportSavedRun}
+              onDeleteRun={handleDeleteSavedRun}
+              onRefresh={() => setSavedDebugRunsNonce(prev => prev + 1)}
+            />
+          </Suspense>
+        </LazyLoadBoundary>
+      )
+    }
     if (tabId === BROWSER_REPLAY_TAB_ID && isBrowserScript) {
       return (
         <LazyLoadBoundary title="The browser replay cockpit could not be loaded.">
@@ -10892,6 +11320,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             if (gate.kind === 'waiting' && (gate.cause === 'secrets' || gate.cause === 'save' || gate.cause === 'busy')) return null
             replayStartInFlightRef.current = replayResourceScope
             openSavedRunSeqRef.current += 1
+            openingSavedRunIdRef.current = null
             setOpeningSavedRunId(null)
             setOpenedSavedRun(null)
             setNativeReplayStarting(true)
@@ -11260,6 +11689,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         return 'Objects'
       case 'http-conversion':
         return 'Conversion'
+      case 'debug-summary':
+        return 'Summary'
+      case SAVED_RUNS_TAB_ID:
+        return 'Saved runs'
       case BROWSER_REPLAY_TAB_ID:
         return 'Replay'
       default:
@@ -12907,8 +13340,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             http3UpgradeScopes={http3UpgradeScopes}
             onSwitchToHTTP3Upgrade={switchReplayEventToHTTP3Upgrade}
             onActivateDebug={() => activateWorkspaceTab('debug')}
-            onOpenRequestResponse={() => { if (!isBrowserScript) openCenterTab(ACTION_LIST_TAB_ID) }}
-            onOpenRuntimeSettings={() => openCenterTab('runtime-settings')}
+            onOpenRequestResponse={() => { if (!isBrowserScript) { openCenterTab(ACTION_LIST_TAB_ID); setDebugNarrowPane('editor') } }}
+            onOpenRuntimeSettings={() => { openCenterTab('runtime-settings'); setDebugNarrowPane('editor') }}
             onCompareWithRecording={recordingDiff ? openRecordingDiff : undefined}
             onSelectProblemAction={row => {
               activateWorkspaceTab('author')
@@ -12943,15 +13376,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   : null
             }
             savedRuns={savedDebugRuns}
-            savedRunsLoading={savedDebugRunsLoading}
-            savedRunsError={savedDebugRunsError}
             canEditSavedRuns={canEditSavedDebugRuns}
-            activeSavedRunId={activeSavedRun?.detail.id || null}
-            openingSavedRunId={openingSavedRunId}
-            deletingSavedRunId={deletingSavedRunId}
-            onOpenSavedRun={handleOpenSavedRun}
-            onDeleteSavedRun={handleDeleteSavedRun}
-            onRefreshSavedRuns={() => setSavedDebugRunsNonce(prev => prev + 1)}
             savedRunDiffRecords={savedRunDiffRecords}
             loadingSavedRunDiffId={loadingSavedRunDiffId}
             savedRunDiffError={savedRunDiffError}

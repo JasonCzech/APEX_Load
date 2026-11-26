@@ -10,6 +10,7 @@ export interface DebugSaveRunConfig {
   disclosureText: string
   savedRunName?: string | null
   onSave: (input: { name: string; note: string }) => Promise<{ name: string }>
+  onViewSavedRuns?: () => void
 }
 
 export interface DebugSavedRunBannerData {
@@ -38,7 +39,12 @@ export function DebugSaveRunTrigger({
   if (savedName) {
     return (
       <span className="debug-saved-status-chip" role="status">
-        Saved: {savedName}
+        <span>Saved: {savedName}</span>
+        {saveRun.onViewSavedRuns && (
+          <button type="button" className="link-button debug-saved-status-link" onClick={saveRun.onViewSavedRuns}>
+            View saved runs
+          </button>
+        )}
       </span>
     )
   }

@@ -6,17 +6,26 @@ import { debugSummaryModel } from './debugCompletionModel'
 import {
   buildSavedRunClientContext,
   canEditProjectDebugRuns,
+  classifySavedRunRevision,
   CONCURRENCY_SAVE_DISCLOSURE,
+  DEFAULT_SAVED_RUN_FILTER,
   extractConcurrencyHeader,
+  filterAndSortSavedRuns,
   formatConcurrencyTrimmedEvidenceCounts,
   formatConcurrencyTrimmedEvidenceNotice,
+  formatSavedRunBytes,
   formatSavedRunDefaultName,
+  formatSavedRunDuration,
+  formatSavedRunExpiry,
   formatSavedRunKindLabel,
+  formatSavedRunMetricsSummary,
+  formatSavedRunRevisionLabel,
   formatTrimmedEvidenceCounts,
   formatTrimmedEvidenceNotice,
   reconstructConcurrencySavedRun,
   reconstructSavedDebugRun,
   reconstructSingleUserSavedRun,
+  savedRunDurationMs,
   utf8ByteLength,
 } from './savedDebugRunModel'
 import { DEFAULT_REPLAY_OPTIONS } from './scriptEditorState'
@@ -506,5 +515,190 @@ describe('savedDebugRunModel', () => {
       },
     })
     expect(singleCtx.runtime_override_paths).toEqual(['http.timeout'])
+  })
+
+  it('classifies revision alignment, formats metrics/durations/bytes/expiry, and filters/sorts runs', () => {
+    const now = new Date('2026-06-10T12:00:00Z')
+    const baseRun = {
+      project_id: 'p1',
+      script_id: 's1',
+      source_session_id: 'sess-a',
+      note: '',
+      protocol: 'http',
+      script_content_hash: 'sha256:a',
+      stop_mode: '',
+      evidence_bytes: 1024,
+      created_by: 'alice@example.test',
+      expires_at: '2026-09-08T12:00:00Z',
+    }
+    const r1 = {
+      ...baseRun,
+      id: 'r1',
+      name: 'Alpha baseline',
+      mode: 'script_debug' as const,
+      outcome: 'passed',
+      script_content_revision: 'rev-2',
+      vusers: 1,
+      iterations: 1,
+      duration_ms: 420,
+      started_at: '2026-06-08T10:00:00Z',
+      completed_at: '2026-06-08T10:00:00.42Z',
+      created_at: '2026-06-08T10:01:00Z',
+      header: {
+        outcome: 'passed',
+        protocol: 'http',
+        iterations: 1,
+        passed_actions: 5,
+        failed_actions: 0,
+        elapsed_ms: 420,
+        started_at: '2026-06-08T10:00:00Z',
+        completed_at: '2026-06-08T10:00:00.42Z',
+        evidence_trimmed: false,
+      },
+    }
+    const r2 = {
+      ...baseRun,
+      id: 'r2',
+      name: 'Load check 10',
+      note: 'Saw timeout spikes',
+      mode: 'concurrency' as const,
+      outcome: 'failed',
+      script_content_revision: 'rev-1',
+      vusers: 10,
+      iterations: 20,
+      duration_ms: 3500,
+      started_at: '2026-06-09T10:00:00Z',
+      completed_at: '2026-06-09T10:00:03.5Z',
+      created_at: '2026-06-09T10:02:00Z',
+      created_by: 'bob@example.test',
+      header: {
+        outcome: 'failed',
+        protocol: 'http',
+        vusers: 10,
+        stop_mode: 'iterations',
+        iterations: 20,
+        error_rate: 0.05,
+        elapsed_ms: 3500,
+        started_at: '2026-06-09T10:00:00Z',
+        completed_at: '2026-06-09T10:00:03.5Z',
+        evidence_trimmed: true,
+      },
+    }
+    const r3 = {
+      ...baseRun,
+      id: 'r3',
+      name: 'Load check 2',
+      mode: 'script_debug' as const,
+      outcome: 'stopped',
+      script_content_revision: '',
+      vusers: 1,
+      iterations: 2,
+      duration_ms: 65_200,
+      started_at: '2026-06-10T09:00:00Z',
+      completed_at: '2026-06-10T09:01:05.2Z',
+      created_at: '2026-06-10T09:02:00Z',
+      header: {},
+    }
+
+    expect(classifySavedRunRevision(r1, { baselineRevision: 'rev-2', scriptDirty: false })).toBe('current')
+    expect(classifySavedRunRevision(r1, { baselineRevision: 'rev-2', scriptDirty: true })).toBe('modified')
+    expect(classifySavedRunRevision(r2, { baselineRevision: 'rev-2', scriptDirty: false })).toBe('older')
+    expect(classifySavedRunRevision(r3, { baselineRevision: 'rev-2', scriptDirty: false })).toBe('unknown')
+    expect(formatSavedRunRevisionLabel('current')).toBe('Matches current script')
+    expect(formatSavedRunRevisionLabel('modified')).toBe('Script has unsaved edits')
+    expect(formatSavedRunRevisionLabel('older')).toBe('Earlier script revision')
+    expect(formatSavedRunRevisionLabel('unknown')).toBe('Revision unavailable')
+
+    expect(formatSavedRunMetricsSummary(r1)).toBe('5 passed, 0 failed')
+    expect(formatSavedRunMetricsSummary(r2)).toBe('20 iterations, 5.0% errors')
+    expect(formatSavedRunMetricsSummary(r3)).toBe('2 iterations')
+    expect(savedRunDurationMs(r1)).toBe(420)
+    expect(formatSavedRunDuration(0)).toBe('0 ms')
+    expect(formatSavedRunDuration(420)).toBe('420 ms')
+    expect(formatSavedRunDuration(3500)).toBe('3.50 s')
+    expect(formatSavedRunDuration(65_200)).toBe('1m 5.2s')
+    expect(formatSavedRunBytes(512)).toBe('512 B')
+    expect(formatSavedRunBytes(2048)).toBe('2.0 KiB')
+    expect(formatSavedRunBytes(2 * 1024 * 1024)).toBe('2.00 MiB')
+    expect(formatSavedRunExpiry('2026-06-10T10:00:00Z', now)).toBe('Expired')
+    expect(formatSavedRunExpiry('2026-06-10T22:00:00Z', now)).toBe('Expires today')
+    expect(formatSavedRunExpiry('2026-06-11T15:00:00Z', now)).toBe('1 day left')
+    expect(formatSavedRunExpiry('2026-09-08T12:00:00Z', now)).toBe('90 days left')
+    expect(formatSavedRunExpiry('not-a-date', now)).toBe('')
+
+    const runs = [r1, r2, r3]
+    expect(
+      filterAndSortSavedRuns(runs, DEFAULT_SAVED_RUN_FILTER, { field: 'created_at', direction: 'desc' }).map(r => r.id),
+    ).toEqual(['r3', 'r2', 'r1'])
+    expect(
+      filterAndSortSavedRuns(runs, DEFAULT_SAVED_RUN_FILTER, { field: 'name', direction: 'asc' }).map(r => r.id),
+    ).toEqual(['r1', 'r3', 'r2']) // numeric collation: Load check 2 before Load check 10
+    expect(
+      filterAndSortSavedRuns(runs, DEFAULT_SAVED_RUN_FILTER, { field: 'duration', direction: 'asc' }).map(r => r.id),
+    ).toEqual(['r1', 'r2', 'r3'])
+    expect(
+      filterAndSortSavedRuns(runs, DEFAULT_SAVED_RUN_FILTER, { field: 'outcome', direction: 'asc' }).map(r => r.id),
+    ).toEqual(['r2', 'r3', 'r1']) // failed, stopped, passed
+    expect(
+      filterAndSortSavedRuns(runs, DEFAULT_SAVED_RUN_FILTER, { field: 'mode', direction: 'desc' }).map(r => r.id),
+    ).toEqual(['r2', 'r3', 'r1'])
+    expect(
+      filterAndSortSavedRuns(
+        runs,
+        { query: 'timeout', outcome: 'failed', mode: 'concurrency', revision: 'all' },
+        { field: 'created_at', direction: 'desc' },
+      ).map(r => r.id),
+    ).toEqual(['r2'])
+    expect(
+      filterAndSortSavedRuns(
+        runs,
+        { ...DEFAULT_SAVED_RUN_FILTER, revision: 'current' },
+        { field: 'created_at', direction: 'desc' },
+        { baselineRevision: 'rev-2', scriptDirty: false },
+      ).map(r => r.id),
+    ).toEqual(['r1'])
+
+    const malformedSingle = {
+      ...r1,
+      id: 'r-malformed-single',
+      mode: 'script_debug' as const,
+      vusers: undefined as unknown as number,
+      iterations: undefined as unknown as number,
+      header: { outcome: 'passed', protocol: 'http' },
+    }
+    const malformedMulti = {
+      ...r2,
+      id: 'r-malformed-multi',
+      mode: 'concurrency' as const,
+      vusers: Number.NaN,
+      iterations: Number.NaN,
+      header: { vusers: Number.NaN, iterations: 10, error_rate: 0.1 },
+    }
+    expect(formatSavedRunKindLabel(malformedSingle)).toBe('1 VUser')
+    expect(formatSavedRunKindLabel(malformedMulti)).toBe('Multi-VUser')
+    expect(formatSavedRunMetricsSummary(malformedSingle)).toBe('1 iteration')
+    expect(formatSavedRunMetricsSummary(malformedMulti)).toBe('0 iterations')
+    expect(savedRunDurationMs({
+      ...r1,
+      duration_ms: 420,
+      header: { ...r1.header, elapsed_ms: Number.NaN },
+    })).toBe(420)
+    expect(savedRunDurationMs({
+      ...r1,
+      duration_ms: 420,
+      header: { ...r1.header, elapsed_ms: -5 },
+    })).toBe(420)
+    expect(savedRunDurationMs({
+      ...r2,
+      duration_ms: 910,
+      header: { outcome: 'passed', protocol: 'http', vusers: 4, stop_mode: 'iterations', iterations: 8, error_rate: 0, elapsed_ms: Number.NaN },
+    })).toBe(910)
+    expect(() =>
+      filterAndSortSavedRuns(
+        [malformedMulti, malformedSingle],
+        DEFAULT_SAVED_RUN_FILTER,
+        { field: 'mode', direction: 'asc' },
+      ),
+    ).not.toThrow()
   })
 })

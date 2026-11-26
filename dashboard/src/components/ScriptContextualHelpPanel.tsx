@@ -997,6 +997,28 @@ export function ScriptContextualHelpPanel({
     if (mappingCard) return mappingCard
   }
 
+  if (surface === 'debug-replay' && debugActiveSubTab === 'saved-runs') {
+    return (
+      <HelpCard
+        title="Saved debug runs"
+        badge="Saved runs"
+        askPrompt="Explain how saved debug runs differ from live sessions, including retention, revision matching, and redaction."
+        onAskAgent={onAskAgent}
+      >
+        <p className="runtime-help-copy">
+          Browse, filter, inspect, export, and reopen up to 20 saved single-user and multi-VUser debug snapshots retained for 90 days.
+        </p>
+        <HelpTips
+          tips={[
+            'Select any row to inspect its full note, script revision alignment, trimmed-evidence counts, and expiry without replacing your live debug session.',
+            'Project editors can open saved runs in read-only Summary mode, export JSON or multi-VUser CSV directly, or delete snapshots; project viewers see header metadata only.',
+            'Single-user saves retain runtime values with secret-store bindings masked; multi-VUser saves retain aggregate metrics and re-scrubbed sampled traces and logs.',
+          ]}
+        />
+      </HelpCard>
+    )
+  }
+
   if (surface === 'debug-replay' && !replayEvent && debugActiveSubTab === 'debug-summary') {
     if (concurrencySummary) {
       return (
