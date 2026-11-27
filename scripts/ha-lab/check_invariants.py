@@ -1,0 +1,882 @@
+#!/usr/bin/env python3
+"""Invariant checker for one HA lab repetition.
+
+  check_invariants.py <rep-dir> [--expect-policy fail|continue] [--write]
+
+Reads the evidence a repetition left behind (meta.json and raw/) and evaluates
+every invariant that applies. Each verdict is PASS, FAIL, NA (does not apply to
+this scenario) or INCONCLUSIVE (the evidence needed is missing), with the
+numbers behind it. A repetition measured while the lab itself was overloaded
+is INVALID as a whole (see environment_health) and must be rerun. Nothing here asks a controller what happened: the inputs are
+the PostgreSQL lease row, Docker's container state, the generators' durable
+epoch files, the target's own request counts, the sink journal and the final
+archive.
+
+--expect-policy re-evaluates the repetition against the other policy's
+expectations. It exists to prove the checker can fail: a fail-policy run judged
+as a continue-policy run must be reported as broken.
+
+Standard library only.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import io
+import json
+import statistics
+import sys
+from pathlib import Path
+
+LEASE_TTL = 30.0
+RENEW = 10.0
+STOP_TOLERANCE = 12.0      # generator soft drain 5 s + hard 1 s + exit 2 s + 1 s sampling, rounded up
+ROUTING_BOUND = 5.0        # seconds for the edge to follow a new admitted leader
+ARCHIVE_TOLERANCE_PCT = 1.0
+TERMINAL = {"COMPLETE", "COMPLETED", "FAILED", "ABORTED", "STOPPED", "CANCELLED"}
+EXPECT_BY_POLICY = {
+    "continue": {"terminal": ["COMPLETE", "COMPLETED"], "load": "continuous"},
+    "fail": {"terminal": ["FAILED"], "load": "stops"},
+}
+
+
+def verdict(identifier: str, title: str, status: str, detail: str = "", **metrics) -> dict:
+    return {"id": identifier, "title": title, "status": status, "detail": detail, "metrics": metrics}
+
+
+# --- loading -----------------------------------------------------------------------
+
+def read_jsonl(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    rows = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            continue
+    return rows
+
+
+def read_json(path: Path, default=None):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+class Evidence:
+    def __init__(self, rep_dir: Path) -> None:
+        raw = rep_dir / "raw"
+        self.dir = rep_dir
+        self.meta = read_json(rep_dir / "meta.json", {}) or {}
+        self.timeline = read_jsonl(raw / "timeline.jsonl")
+        self.events = read_jsonl(raw / "events.jsonl")
+        self.final_test = read_json(raw / "final_test.json", {}) or {}
+        self.target = read_json(raw / "target.json", {}) or {}
+        sinks = read_json(raw / "sinks.json", None)
+        self.sinks_collected = isinstance(sinks, dict) and isinstance(sinks.get("calls"), list)
+        self.sinks = sinks.get("calls", []) if self.sinks_collected else []
+        self.database = read_json(raw / "database.json", {}) or {}
+        self.report_csv = (raw / "report.csv").read_text(encoding="utf-8", errors="replace") if (raw / "report.csv").exists() else ""
+        self.logs = raw / "logs"
+        self.expect = dict(self.meta.get("expect") or {})
+        self.t0 = float(self.meta.get("t0") or 0)
+
+    def marks(self, name: str) -> list[dict]:
+        return [e for e in self.events if e.get("kind") == "mark" and e.get("name") == name]
+
+    def mark_time(self, name: str, last: bool = False) -> float | None:
+        found = self.marks(name)
+        if name == "terminal":  # other runs of the same repetition also record terminal marks
+            watched = self.meta.get("test_id")
+            found = [m for m in found if not m.get("test_id") or m.get("test_id") == watched]
+        if not found:
+            return None
+        return float(found[-1 if last else 0]["t"])
+
+    def final_status(self) -> str | None:
+        """The watched run's final status: from the API if a controller answered, else from its database row."""
+        status = self.final_test.get("status")
+        if status:
+            return status
+        watched = self.meta.get("test_id")
+        rows = self.database.get("tests")
+        if watched and isinstance(rows, list):
+            for row in rows:
+                if len(row) >= 2 and row[0] == watched:
+                    return row[1]
+        return None
+
+    def faults(self, *names: str) -> list[dict]:
+        return [e for e in self.events if e.get("kind") == "fault" and (not names or e.get("fault") in names)]
+
+    def touched_controllers(self) -> set[str]:
+        """Controllers a fault was aimed at; their own health is not judged."""
+        touched = set()
+        for event in self.faults():
+            for key in ("service", "controller"):
+                value = event.get(key)
+                if isinstance(value, str) and value.startswith("controller-"):
+                    touched.add(value)
+            link = event.get("link")
+            if isinstance(link, str) and link.startswith("controller-"):
+                touched.add(link.split(":", 1)[0])
+        for event in self.marks("leader_loss"):
+            if event.get("controller"):
+                touched.add(event["controller"])
+        return touched
+
+    def target_series(self) -> dict[int, dict[str, int]]:
+        return {int(s): c for s, c in (self.target.get("seconds") or {}).items()}
+
+
+FRESH = 3.0  # a poll result older than this says nothing about "now"
+
+
+def fresh(sample: dict, controller: dict, field: str) -> bool:
+    at = controller.get(field + "_at")
+    return at is None or sample["t"] - at <= FRESH
+
+
+def admitted(sample: dict) -> list[str]:
+    return sorted(name for name, c in (sample.get("controllers") or {}).items()
+                  if c.get("execution") == 200 and fresh(sample, c, "execution"))
+
+
+# --- invariants ----------------------------------------------------------------------
+
+def outcome(ev: Evidence) -> dict:
+    wanted = ev.expect.get("terminal")
+    if not wanted:
+        return verdict("OUT", "Run outcome", "NA", "scenario has no run outcome expectation")
+    status = ev.final_status()
+    if not status:
+        return verdict("OUT", "Run outcome", "INCONCLUSIVE", "neither a controller nor the database row gave the run's final status")
+    ok = status in wanted
+    return verdict("OUT", "Run outcome", "PASS" if ok else "FAIL",
+                   f"final status {status}; expected one of {wanted}", final_status=status,
+                   error=(ev.final_test.get("error") or "")[:300])
+
+
+def i1_single_leader(ev: Evidence) -> dict:
+    """One leader at a time.
+
+    Two kinds of evidence. Durable: the lease row's generation never goes back
+    and its owner never changes without a higher generation. Polled: no two
+    controllers answer "admitted" to polls that started within a second of each
+    other; one such pair may straddle a handoff, a second pair from fresh polls
+    may not. A poll result is counted once, however many records repeat it.
+    """
+    durable: list[str] = []
+    polled: list[str] = []
+    previous = None
+    mismatch_run = 0
+    owners_by_generation: dict[int, set[str]] = {}
+    generations: list[int] = []
+    counted: set[tuple] = set()
+    overlaps = 0
+    lease_readings_mismatched: set[float] = set()
+    allowance_used = False
+    for sample in ev.timeline:
+        lease = sample.get("lease") or {}
+        leaders = admitted(sample)
+        controllers = sample.get("controllers") or {}
+        if len(leaders) <= 1:
+            allowance_used = False  # the handoff is over; the next one may straddle one pair again
+        for i, first in enumerate(leaders):
+            for second in leaders[i + 1:]:
+                at_first, at_second = controllers[first].get("execution_at"), controllers[second].get("execution_at")
+                key = (first, at_first, second, at_second)
+                if at_first is None or at_second is None or key in counted or abs(at_first - at_second) > 1.0:
+                    continue
+                # Neither poll may have been counted in an earlier pair: each overlap needs two fresh answers.
+                if any(k[0] == first and k[1] == at_first or k[2] == second and k[3] == at_second for k in counted):
+                    continue
+                counted.add(key)
+                overlaps += 1
+                # One straddling pair per handoff is expected; a second fresh pair before any
+                # record shows a single leader again is not.
+                if allowance_used:
+                    polled.append(f"{sample['utc']}: {first} and {second} both answered as admitted leader, twice, to polls under 1 s apart")
+                allowance_used = True
+        if lease.get("present"):
+            generation = lease["generation"]
+            generations.append(generation)
+            owners_by_generation.setdefault(generation, set()).add(lease["owner"])
+            if previous is not None:
+                if generation < previous["generation"]:
+                    durable.append(f"{sample['utc']}: lease generation went backwards {previous['generation']} -> {generation}")
+                if lease["owner"] != previous["owner"] and generation <= previous["generation"]:
+                    durable.append(f"{sample['utc']}: lease owner changed without a higher generation ({generation})")
+            previous = lease
+            if leaders and lease["holder"] not in leaders and not ev.expect.get("identity_shared"):
+                # Counted per distinct lease reading: one slow reading repeated in several records is one reading.
+                if lease.get("at", sample["t"]) not in lease_readings_mismatched:
+                    lease_readings_mismatched.add(lease.get("at", sample["t"]))
+                    mismatch_run += 1
+                    if mismatch_run == 3:
+                        polled.append(f"{sample['utc']}: {leaders} admitted while the lease row names {lease['holder']}")
+            else:
+                mismatch_run = 0
+    for generation, owners in owners_by_generation.items():
+        if len(owners) > 1:
+            durable.append(f"generation {generation} was held by {len(owners)} different owner tokens")
+    if not ev.timeline:
+        return verdict("I1", "Single leader", "INCONCLUSIVE", "no timeline")
+    if not generations:
+        return verdict("I1", "Single leader", "INCONCLUSIVE", "the lease row was never read")
+    if ev.expect.get("leader_stable") and len(set(generations)) > 1:
+        polled.append(f"leadership changed although this fault must not cost the leader its lease: generations {sorted(set(generations))}")
+    problems = durable + polled
+    return verdict("I1", "Single leader", "FAIL" if problems else "PASS", "; ".join(problems[:6]),
+                   generations_seen=sorted(set(generations)), double_admitted_samples=overlaps, durable_problems=len(durable))
+
+
+def i2_stale_generation(ev: Evidence) -> dict:
+    problems: list[str] = []
+    last: dict[str, int] = {}
+    ahead_run: dict[str, int] = {}
+    ahead_reading: dict[str, float | None] = {}
+    owners: dict[int, str] = {}
+    max_generator_generation = 0
+    for sample in ev.timeline:
+        lease = sample.get("lease") or {}
+        if lease.get("present"):
+            owners[lease["generation"]] = lease["owner"]
+        for name, state in (sample.get("generators") or {}).items():
+            generation = state.get("generation")
+            if not isinstance(generation, int):
+                continue
+            max_generator_generation = max(max_generator_generation, generation)
+            if generation < last.get(name, 0):
+                problems.append(f"{sample['utc']}: {name} epoch went backwards {last[name]} -> {generation}")
+            last[name] = generation
+            if lease.get("present") and generation > lease["generation"]:
+                if lease.get("at", sample["t"]) == ahead_reading.get(name):
+                    continue  # the same lease reading again: not new evidence
+                ahead_reading[name] = lease.get("at", sample["t"])
+                ahead_run[name] = ahead_run.get(name, 0) + 1
+                if ahead_run[name] == 3:
+                    problems.append(f"{sample['utc']}: {name} epoch {generation} is ahead of lease generation {lease['generation']}")
+            else:
+                ahead_run[name] = 0
+            known = owners.get(generation)
+            if known and state.get("owner") and state["owner"] != known:
+                problems.append(f"{sample['utc']}: {name} holds generation {generation} for {state['owner']}, the lease row had {known}")
+    if not last:
+        return verdict("I2", "Stale-generation rejection", "INCONCLUSIVE", "no generator epoch samples")
+    return verdict("I2", "Stale-generation rejection", "FAIL" if problems else "PASS", "; ".join(sorted(set(problems))[:6]),
+                   generator_generations=last, max_generator_generation=max_generator_generation)
+
+
+def i3_follower_writes(ev: Evidence) -> dict:
+    """A replica that is not the admitted leader must answer an execution write with 503.
+
+    The write probe and the execution-readiness poll are separate requests, so
+    a probe is only judged against real execution-readiness answers taken within
+    FRESH seconds of it: excused if any of them says "admitted", ignored if the
+    controller answered none of them (it is down or frozen), a violation otherwise.
+    """
+    history: dict[str, list[tuple[float, int]]] = {}
+    for sample in ev.timeline:
+        for name, c in (sample.get("controllers") or {}).items():
+            if c.get("execution_at") is not None and c.get("execution") is not None:
+                series = history.setdefault(name, [])
+                if not series or series[-1][0] != c["execution_at"]:
+                    series.append((c["execution_at"], c["execution"]))
+    violations: list[str] = []
+    seen: set[tuple[str, float]] = set()
+    probes = 0
+    for sample in ev.timeline:
+        for name, c in (sample.get("controllers") or {}).items():
+            probe, at = c.get("write_probe"), c.get("write_probe_at")
+            if probe in (None, 0) or at is None or (name, at) in seen:
+                continue
+            seen.add((name, at))
+            near = [status for when, status in history.get(name, []) if abs(when - at) <= FRESH and status]
+            if not near or 200 in near:
+                continue
+            probes += 1
+            if probe != 503:
+                violations.append(f"{sample['utc']}: {name} (not admitted) answered an execution write with HTTP {probe}")
+    if probes == 0:
+        return verdict("I3", "Follower write rejection", "INCONCLUSIVE", "no follower probes recorded")
+    return verdict("I3", "Follower write rejection", "FAIL" if violations else "PASS", "; ".join(violations[:6]),
+                   follower_probes=probes, violations=len(violations))
+
+
+def load_numbers(ev: Evidence) -> dict:
+    """Ground-truth load figures from the target's per-second counts."""
+    series = ev.target_series()
+    duration = float((ev.meta.get("load") or {}).get("duration") or 0)
+    if not series or not ev.t0 or not duration:
+        return {}
+    loss = ev.mark_time("leader_loss") or ev.mark_time("fault_begin")
+    terminal = ev.mark_time("terminal")
+    start = int(ev.t0) + 12
+    end = int(min(terminal or 1e18, ev.t0 + duration)) - 3
+    totals = {second: sum(series.get(second, {}).values()) for second in range(int(ev.t0), int(ev.t0 + duration) + 30)}
+    baseline_end = int(loss) - 2 if loss else start + 15
+    baseline_window = [totals.get(s, 0) for s in range(start, max(baseline_end, start + 3))]
+    staged = bool((ev.meta.get("load") or {}).get("stages"))
+    if staged and loss:
+        # A staged run is still ramping at the fault. Judge it from the fault on, against the
+        # level it had reached just before: a controller-driven ramp may hold, it must not fall.
+        baseline_window = [totals.get(s, 0) for s in range(int(loss) - 5, int(loss))]
+        start = int(loss)
+    baseline = statistics.median(baseline_window) if baseline_window else 0
+    window = [(s, totals.get(s, 0)) for s in range(start, end + 1)]
+    out = {"baseline_rps": baseline, "window_seconds": len(window), "totals": totals, "loss_t": loss}
+    if window and baseline:
+        floor = float(ev.expect.get("load_floor", 0.5)) * baseline
+        out["zero_seconds"] = sum(1 for _, n in window if n == 0)
+        out["dip_seconds"] = sum(1 for _, n in window if n < floor)
+        out["min_ratio"] = round(min(n for _, n in window) / baseline, 3)
+        longest = current = 0
+        for _, n in window:
+            current = current + 1 if n < floor else 0
+            longest = max(longest, current)
+        out["longest_dip_seconds"] = longest
+    if loss:
+        stop = None
+        for second in range(int(loss), int(ev.t0 + duration) + 25):
+            if all(totals.get(second + k, 0) == 0 for k in range(5)):
+                stop = second
+                break
+        out["stop_delay"] = round(stop - loss, 1) if stop is not None else None
+    sources = {}
+    for second in range(start, end + 1):
+        for source, count in series.get(second, {}).items():
+            sources.setdefault(source, []).append(count)
+    out["sources"] = {source: len(counts) for source, counts in sources.items()}
+    # Generators that were sending before the fault and are silent in the last 10 s of the window.
+    before = {src for second in range(start, max(baseline_end, start + 3)) for src, n in series.get(second, {}).items() if n}
+    after = {src for second in range(max(start, end - 9), end + 1) for src, n in series.get(second, {}).items() if n}
+    out["sources_lost"] = sorted(before - after)
+    tail = [totals.get(s, 0) for s in range(max(start, end - 14), end + 1)]
+    out["tail_ratio"] = round(statistics.mean(tail) / baseline, 3) if tail and baseline else None
+    return out
+
+
+def unobserved_window(ev: Evidence) -> float | None:
+    """Longest stretch during the run in which no controller's view of it advanced."""
+    duration = float((ev.meta.get("load") or {}).get("duration") or 0)
+    if not ev.t0 or not duration:
+        return None
+    terminal = ev.mark_time("terminal") or (ev.t0 + duration)
+    last_seen: dict[str, object] = {}
+    last_progress = None
+    longest = 0.0
+    for sample in ev.timeline:
+        t = sample["t"]
+        if t < ev.t0 + 10 or t > terminal:
+            continue
+        progressed = False
+        for name, view in (sample.get("tests") or {}).items():
+            stamp = (view.get("run_total_requests"), view.get("live_timestamp"))
+            if view.get("http") == 200 and view.get("status") in ("RUNNING", "PAUSED") and stamp != (None, None) and stamp != last_seen.get(name):
+                progressed = True
+            last_seen[name] = stamp
+        if progressed:
+            if last_progress is not None:
+                longest = max(longest, t - last_progress)
+            last_progress = t
+    return round(longest, 1) if last_progress is not None else None
+
+
+def i4_i5_load(ev: Evidence) -> list[dict]:
+    mode = ev.expect.get("load")
+    numbers = load_numbers(ev)
+    public = {k: v for k, v in numbers.items() if k not in ("totals",)}
+    out = []
+    if mode == "continuous":
+        if not numbers or "zero_seconds" not in numbers:
+            out.append(verdict("I4", "Load continuity", "INCONCLUSIVE", "no target series or no baseline load"))
+        else:
+            lost = [] if ev.expect.get("sources_may_change") else numbers["sources_lost"]
+            recovered = not ev.expect.get("load_recovers") or (numbers.get("tail_ratio") or 0) >= 0.9
+            ok = numbers["zero_seconds"] == 0 and numbers["longest_dip_seconds"] < 5 and not lost and recovered
+            out.append(verdict("I4", "Load continuity", "PASS" if ok else "FAIL",
+                               f"{numbers['zero_seconds']} zero-load seconds; lowest second was {numbers['min_ratio']:.0%} of baseline; "
+                               f"longest stretch below the floor {numbers['longest_dip_seconds']} s"
+                               + (f"; generators that stopped sending: {', '.join(lost)}" if lost else "")
+                               + ("" if recovered else f"; load ended at {numbers.get('tail_ratio')} of baseline, the lost generator's share was not moved"),
+                               unobserved_seconds=unobserved_window(ev), **public))
+    else:
+        out.append(verdict("I4", "Load continuity", "NA", "load is not expected to continue in this scenario"))
+    if mode == "stops":
+        if not numbers or numbers.get("loss_t") is None:
+            out.append(verdict("I5", "Load stop", "INCONCLUSIVE", "no leader-loss mark or no target series"))
+        else:
+            delay = numbers.get("stop_delay")
+            bound = float(ev.expect.get("stop_bound", LEASE_TTL + STOP_TOLERANCE))
+            fence = generator_fence_events(ev)
+            ok = delay is not None and delay <= bound
+            out.append(verdict("I5", "Load stop", "PASS" if ok else "FAIL",
+                               f"target load reached zero {delay} s after leader loss (bound {bound} s); "
+                               f"generator stop events logged: {sum(fence.values())}", fence_events=fence, **public))
+    else:
+        out.append(verdict("I5", "Load stop", "NA", "load is not expected to stop in this scenario"))
+    return out
+
+
+def generator_fence_events(ev: Evidence) -> dict[str, int]:
+    names = ("generator_execution_epoch_expired", "generator_test_execution_lease_expired", "generator_run_supervision_expired",
+             "generator_run_adoption_timeout", "generator_runs_orphaned")
+    counts = {name: 0 for name in names}
+    if ev.logs.exists():
+        for path in ev.logs.glob("generator-*.log"):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for name in names:
+                counts[name] += text.count(name)
+    return counts
+
+
+def parse_report(text: str) -> dict[tuple[str, str, str], str]:
+    rows: dict[tuple[str, str, str], str] = {}
+    if not text or text.startswith("HTTP "):
+        return rows
+    for row in csv.reader(io.StringIO(text)):
+        if len(row) >= 4 and row[0] != "section":
+            rows[(row[0], row[1], row[2])] = row[3]
+    return rows
+
+
+def i6_result_fidelity(ev: Evidence) -> dict:
+    if not ev.expect.get("terminal") or "I6" in ev.expect.get("skip", []):
+        return verdict("I6", "Result fidelity", "NA", "no archive expected")
+    report = parse_report(ev.report_csv)
+    if not report:
+        return verdict("I6", "Result fidelity", "INCONCLUSIVE" if ev.final_status() in ("COMPLETE", "COMPLETED") else "NA",
+                       "no archive report was available")
+    series = ev.target_series()
+    received = sum(sum(c.values()) for c in series.values())
+    try:
+        archived = int(float(report.get(("metric_populations", "action", "count"), "nan")))
+    except ValueError:
+        return verdict("I6", "Result fidelity", "INCONCLUSIVE", "archive report has no action count")
+    delta = round(100.0 * (archived - received) / received, 3) if received else None
+    completeness = report.get(("overview", "", "completeness_status"), "")
+    score = report.get(("overview", "", "completeness_score_pct"), "")
+    ok = delta is not None and abs(delta) <= ARCHIVE_TOLERANCE_PCT
+    return verdict("I6", "Result fidelity", "PASS" if ok else "FAIL",
+                   f"archive counts {archived} requests, the target received {received} ({delta}%); completeness {completeness or 'unstated'} {score}",
+                   archive_requests=archived, target_requests=received, delta_pct=delta, completeness_status=completeness,
+                   completeness_score=score, p95_ms=report.get(("metric_populations", "action", "p95_ms")),
+                   errors=report.get(("metric_populations", "action", "errors")))
+
+
+def observed_takeover(ev: Evidence) -> dict:
+    """Seconds from the leader-loss mark to the successor holding the lease and to it being admitted.
+
+    Each figure uses the time its own reading was taken (the lease stream's
+    arrival time, the execution-readiness poll's start), not the record's.
+    """
+    loss = ev.mark_time("leader_loss")
+    if loss is None:
+        return {}
+    lost = (ev.marks("leader_loss")[0]).get("controller")
+    out: dict = {"lost_leader": lost}
+    for sample in ev.timeline:
+        if sample["t"] < loss:
+            continue
+        lease = sample.get("lease") or {}
+        if ("lease_takeover_seconds" not in out and lease.get("present") and lease.get("holder") != lost
+                and not ev.expect.get("identity_shared")):
+            out["lease_takeover_seconds"] = round(lease.get("at", sample["t"]) - loss, 1)
+            out["successor"] = lease.get("holder")
+        others = [name for name in admitted(sample) if name != lost]
+        if others and "takeover_seconds" not in out:
+            at = (sample["controllers"][others[0]].get("execution_at")) or sample["t"]
+            out["takeover_seconds"] = round(at - loss, 1)
+            out["admitted_successor"] = others[0]
+        if "takeover_seconds" in out and ("lease_takeover_seconds" in out or ev.expect.get("identity_shared")
+                                          or sample["t"] - loss > out["takeover_seconds"] + 5):
+            break
+    return out
+
+
+def i7_report_truth(ev: Evidence) -> dict:
+    if not ev.expect.get("leader_loss") or ev.expect.get("load") != "continuous":
+        return verdict("I7", "Report truthfulness", "NA", "no adopted failover expected")
+    if not ev.final_test.get("status"):
+        return verdict("I7", "Report truthfulness", "INCONCLUSIVE", "no controller returned the run's record at collection")
+    continuity = ev.final_test.get("continuity") or {}
+    failovers = continuity.get("failovers") or []
+    report = parse_report(ev.report_csv)
+    section = [key for key in report if "failover" in key[0].lower()]
+    if not failovers:
+        return verdict("I7", "Report truthfulness", "FAIL", "the run survived a leader loss but its record lists no failover",
+                       continuity=continuity)
+    problems = []
+    final_generation = max((s.get("lease") or {}).get("generation", 0) for s in ev.timeline) if ev.timeline else 0
+    expected = int(ev.expect.get("failovers_min", 1))
+    if len(failovers) < expected:
+        problems.append(f"{len(failovers)} failovers recorded, at least {expected} happened")
+    last = failovers[-1]
+    if ev.expect.get("stable_after_failover", True) and last.get("generation") != final_generation:
+        problems.append(f"record says generation {last.get('generation')}, the lease row ended at {final_generation}")
+    unobserved = unobserved_window(ev)
+    gap = last.get("gap_seconds")
+    if len(failovers) == 1 and unobserved is not None:
+        if not isinstance(gap, (int, float)) or not last.get("last_observed_at"):
+            problems.append(f"record gives no unobserved gap, observers saw {unobserved:.0f} s without progress")
+        elif abs(gap - unobserved) > 10:
+            problems.append(f"record says a {gap:.0f} s gap, observers saw {unobserved:.0f} s without progress")
+    if report and not section:
+        problems.append("archive report has no controller-failover section")
+    return verdict("I7", "Report truthfulness", "FAIL" if problems else "PASS", "; ".join(problems),
+                   failovers=failovers, observed_unobserved_seconds=unobserved, final_lease_generation=final_generation,
+                   report_failover_rows=len(section))
+
+
+def i8_side_effects(ev: Evidence) -> dict:
+    wanted = ev.expect.get("sinks")
+    counts: dict[str, int] = {}
+    for call in ev.sinks:
+        counts[call.get("sink", "other")] = counts.get(call.get("sink", "other"), 0) + 1
+    if not wanted:
+        return verdict("I8", "Exactly-once side effects", "NA", "no side-effect expectation in this scenario", sink_calls=counts)
+    if not ev.sinks_collected:
+        return verdict("I8", "Exactly-once side effects", "INCONCLUSIVE", "the sink journal was not collected")
+    problems = [f"{sink}: {counts.get(sink, 0)} calls, expected {n}" for sink, n in wanted.items() if counts.get(sink, 0) != n]
+    return verdict("I8", "Exactly-once side effects", "FAIL" if problems else "PASS", "; ".join(problems), sink_calls=counts)
+
+
+def i9_hygiene(ev: Evidence) -> dict:
+    db = ev.database
+    if not db or isinstance(db.get("tests"), dict):
+        return verdict("I9", "Resource hygiene", "INCONCLUSIVE", "no database snapshot")
+    problems = []
+    stuck = [row for row in db.get("tests", []) if len(row) >= 2 and row[1] not in TERMINAL and row[1] not in ev.expect.get("allowed_open_statuses", ["CREATED", "READY", "PENDING", "QUEUED", "SCHEDULED"])]
+    if stuck and (ev.expect.get("terminal") or ev.expect.get("runs_must_end")):
+        problems.append("runs left open: " + ", ".join(f"{row[0][:8]}={row[1]}" for row in stuck))
+    counts = {}
+    # archive_finalization_jobs is reported, not judged: a pending job is retried once a minute.
+    for table in ("pod_capacity_reservations", "replay_session_leases", "deployment_leases", "archive_finalization_jobs"):
+        rows = db.get(table)
+        try:
+            counts[table] = int(rows[0][0])
+        except (TypeError, IndexError, ValueError, KeyError):
+            continue
+        if counts[table] and table != "archive_finalization_jobs" and table not in ev.expect.get("allowed_leftovers", []):
+            problems.append(f"{table} still has {counts[table]} rows")
+    # Reported, not judged: every continue-policy run keeps its checkpoint after it ends
+    # (audit finding HA-16), so failing on it here would only mask the other checks.
+    checkpoints = [row[0][:8] for row in db.get("tests", []) if len(row) >= 4 and row[1] in TERMINAL and row[3] not in ("0", "")]
+    return verdict("I9", "Resource hygiene", "FAIL" if problems else "PASS", "; ".join(problems), leftovers=counts,
+                   terminal_runs_holding_a_checkpoint=len(checkpoints),
+                   test_statuses=[row[1] for row in db.get("tests", []) if len(row) >= 2])
+
+
+def i10_routing(ev: Evidence) -> dict:
+    if not ev.timeline:
+        return verdict("I10", "Routing", "INCONCLUSIVE", "no timeline")
+    problems = []
+    slowest = 0.0
+    pending_since = None
+    wrong_run = 0
+    for sample in ev.timeline:
+        leaders = admitted(sample)
+        edge = sample.get("edge") or {}
+        served = edge.get("served_by") if edge.get("status") == 200 else None
+        if len(leaders) == 1:
+            if served == leaders[0]:
+                if pending_since is not None:
+                    slowest = max(slowest, sample["t"] - pending_since)
+                pending_since = None
+            elif pending_since is None:
+                pending_since = sample["t"]
+            elif sample["t"] - pending_since > ROUTING_BOUND:
+                problems.append(f"{sample['utc']}: edge has not reached leader {leaders[0]} for {sample['t'] - pending_since:.0f} s (serving {served})")
+                pending_since = sample["t"]
+        else:
+            pending_since = None
+        if served and served not in leaders:
+            wrong_run += 1
+            if wrong_run == 3:
+                problems.append(f"{sample['utc']}: leader-only route served by {served}, which is not admitted")
+        else:
+            wrong_run = 0
+    return verdict("I10", "Routing", "FAIL" if problems else "PASS", "; ".join(problems[:5]), slowest_follow_seconds=round(slowest, 1))
+
+
+def outage_windows(ev: Evidence, service: str) -> list[tuple[float, float]]:
+    windows = []
+    begin = None
+    for event in ev.events:
+        if event.get("kind") != "fault" or event.get("service") != service:
+            continue
+        if event.get("fault") in ("kill", "term", "pause") and begin is None:
+            begin = event["t"]
+        elif event.get("fault") in ("start", "restart", "unpause") and begin is not None:
+            windows.append((begin, event["t"]))
+            begin = None
+    if begin is not None and ev.timeline:
+        windows.append((begin, ev.timeline[-1]["t"]))
+    return windows
+
+
+def i11_health(ev: Evidence) -> dict:
+    if not ev.timeline:
+        return verdict("I11", "Health semantics", "INCONCLUSIVE", "no timeline")
+    touched = ev.touched_controllers()
+    problems = []
+    restarts = {}
+    longest_unhealthy: dict[str, float] = {}
+    run_start: dict[str, float | None] = {}
+    for sample in ev.timeline:
+        for name, state in (sample.get("containers") or {}).items():
+            if name.startswith("controller-"):
+                restarts[name] = max(restarts.get(name, 0), state.get("restarts", 0))
+        for name, c in (sample.get("controllers") or {}).items():
+            if name in touched:
+                continue
+            if c.get("health") is None:
+                continue  # no liveness poll has finished yet
+            if c.get("health") != 200:
+                run_start.setdefault(name, sample["t"])
+                if run_start[name] is None:
+                    run_start[name] = sample["t"]
+                longest_unhealthy[name] = max(longest_unhealthy.get(name, 0), sample["t"] - run_start[name] + 1)
+            else:
+                run_start[name] = None
+    for name, seconds in longest_unhealthy.items():
+        if seconds >= 10:  # shorter blips are reported in the metrics, not failed
+            problems.append(f"{name} failed its liveness probe for {seconds:.0f} s without being a fault target"
+                            + (" (a kubelet would restart it: 3 failures at 20 s)" if seconds >= 60 else ""))
+    allowed = set(ev.expect.get("restarts_allowed", []))
+    for name, count in restarts.items():
+        if count and name not in allowed:
+            problems.append(f"{name} restarted {count} time(s)")
+    readiness: dict[str, dict] = {}
+    for service in ("postgres", "redis"):
+        for begin, end in outage_windows(ev, service):
+            seen = total = 0
+            for sample in ev.timeline:
+                if begin + 15 <= sample["t"] <= end:
+                    for name, c in (sample.get("controllers") or {}).items():
+                        if name in touched or c.get("readiness") in (None, 0):
+                            continue
+                        total += 1
+                        seen += 1 if c.get("readiness") == 503 else 0
+            if total:
+                readiness[service] = {"seconds": round(end - begin, 1), "not_ready_fraction": round(seen / total, 3), "samples": total}
+                if service == "postgres" and total >= 15 and seen / total < 0.9:
+                    problems.append(f"readiness was 503 in only {seen / total:.0%} of samples during the PostgreSQL outage")
+    return verdict("I11", "Health semantics", "FAIL" if problems else "PASS", "; ".join(problems), controller_restarts=restarts,
+                   readiness_during_outage=readiness, longest_unhealthy_seconds=longest_unhealthy)
+
+
+def i12_convergence(ev: Evidence) -> dict:
+    settle = ev.mark_time("settle_begin", last=True)
+    if settle is None or not ev.timeline:
+        return verdict("I12", "Convergence", "INCONCLUSIVE", "the repetition did not reach its settle phase")
+    bound = float(ev.expect.get("convergence_bound", 90))
+    converged_at = None
+    leader_after = None
+    changes = 0
+    generation_after = None
+    for sample in ev.timeline:
+        if sample["t"] < settle:
+            continue
+        leaders = admitted(sample)
+        lease = sample.get("lease") or {}
+        if converged_at is None:
+            if len(leaders) == 1:
+                converged_at = sample["t"]
+                leader_after = leaders[0]
+                if lease.get("present") and (lease.get("holder") == leader_after or ev.expect.get("identity_shared")):
+                    generation_after = lease["generation"]  # otherwise taken from the first reading that names this leader
+            continue
+        if len(leaders) == 1 and leaders[0] != leader_after:
+            changes += 1
+            leader_after = leaders[0]
+        if lease.get("present") and generation_after is None:
+            if lease.get("holder") == leader_after or ev.expect.get("identity_shared"):
+                generation_after = lease["generation"]  # the first reading that names the converged leader
+        elif lease.get("present") and lease["generation"] != generation_after:
+            changes += 1
+            generation_after = lease["generation"]
+    if converged_at is None:
+        return verdict("I12", "Convergence", "FAIL", "no single admitted leader after every fault was healed")
+    took = round(converged_at - settle, 1)
+    watched = round(ev.timeline[-1]["t"] - converged_at, 1)
+    problems = []
+    if took > bound:
+        problems.append(f"took {took} s to return to one admitted leader (bound {bound} s)")
+    if changes:
+        problems.append(f"leadership changed {changes} time(s) in the {watched} s watched after convergence")
+    return verdict("I12", "Convergence", "FAIL" if problems else "PASS", "; ".join(problems), convergence_seconds=took,
+                   quiet_seconds_watched=watched, leadership_changes_after=changes)
+
+
+def i13_leader_metrics(ev: Evidence) -> dict:
+    stale: list[str] = []
+    seen = 0
+    stale_run: dict[str, int] = {}
+    for sample in ev.timeline:
+        metrics = sample.get("metrics")
+        if not metrics:
+            continue
+        leaders = admitted(sample)
+        for name, view in metrics.items():
+            series = [key for key in (view.get("series") or {}) if key.startswith("apexload_fleet_autoscaling")]
+            if series:
+                seen += 1
+            if series and name not in leaders:
+                stale_run[name] = stale_run.get(name, 0) + 1
+                if stale_run[name] == 2:
+                    stale.append(f"{sample['utc']}: {name} still exports fleet demand while not admitted")
+            else:
+                stale_run[name] = 0
+    if not seen:
+        return verdict("I13", "Leader metrics", "NA", "no fleet demand series were exported in this repetition")
+    return verdict("I13", "Leader metrics", "FAIL" if stale else "PASS", "; ".join(stale[:5]), demand_samples=seen)
+
+
+def environment_health(ev: Evidence) -> dict:
+    """Was the lab itself healthy enough for this repetition to count?
+
+    Every observer tick times one plain Docker API call. On an overloaded
+    Docker Desktop those calls take seconds, containers miss probes for reasons
+    that have nothing to do with the system under test, and fault timing
+    drifts. Such a repetition is INVALID: it is neither a pass nor a failure,
+    and it is run again.
+    """
+    seconds = [(s.get("containers") or {}).get("_docker_seconds") for s in ev.timeline]
+    seen = sorted(v for v in seconds if isinstance(v, (int, float)))
+    if not ev.timeline:
+        return verdict("ENV", "Lab health", "INVALID", "no timeline was recorded")
+    missing = len(seconds) - len(seen)
+    if not seen:
+        return verdict("ENV", "Lab health", "INVALID", "the observer never completed a Docker API call")
+    ended = ev.mark_time("observation_end", last=True)
+    began = ev.mark_time("scenario_started") or ev.mark_time("run_started")
+    covered = ev.timeline[-1]["t"] - ev.timeline[0]["t"]
+    lease_readings = sum(1 for s in ev.timeline if (s.get("lease") or {}).get("present") is not None)
+    p95 = seen[max(0, int(len(seen) * 0.95) - 1)]
+    offsets = [abs(v) for s in ev.timeline for v in ((s.get("lease") or {}).get("clock_offset"), (s.get("target") or {}).get("clock_offset"))
+               if isinstance(v, (int, float))]
+    worst_offset = max(offsets) if offsets else None
+    problems = []
+    if p95 > 1.0:
+        problems.append(f"Docker API p95 latency {p95:.2f} s")
+    if ended and began and covered < 0.9 * (ended - began):
+        problems.append(f"the observer covered {covered:.0f} s of a {ended - began:.0f} s repetition")
+    if lease_readings == 0:
+        problems.append("the observer never read the lease row")
+    if worst_offset is not None and worst_offset > 2.0:
+        problems.append(f"lab clocks differ from the host by up to {worst_offset:.1f} s (target counts and marks use different clocks)")
+    if missing / len(seconds) > 0.05:
+        problems.append(f"{missing} of {len(seconds)} ticks had no Docker reading")
+    return verdict("ENV", "Lab health", "INVALID" if problems else "PASS", "; ".join(problems),
+                   docker_api_p50=seen[len(seen) // 2], docker_api_p95=p95, docker_api_max=seen[-1], ticks=len(ev.timeline),
+                   worst_clock_offset=worst_offset)
+
+
+def faults_in_effect(ev: Evidence) -> dict:
+    """Every fault the scenario injected must have been verified by the primitive that injected it."""
+    injected = ev.faults()
+    unverified = [f"{e.get('fault')} {e.get('service') or e.get('link') or e.get('controller') or ''}".strip()
+                  for e in injected if not e.get("verified")]
+    cut_but_answering = []
+    names = ("pg", "redis", "gen-1", "gen-2", "gen-3", "gen-4")
+    cut: dict[str, set[str]] = {}
+    for event in ev.events:
+        if event.get("kind") == "fault" and event.get("fault") == "partition":
+            controller, _, link = event.get("link", "").partition(":")
+            proxies = set(names) if link == "all" else ({n for n in names if n.startswith("gen-")} if link == "all-gen" else {link})
+            cut.setdefault(controller, set()).update(proxies)
+        elif event.get("kind") == "fault" and event.get("fault") == "heal":
+            if event.get("controller") in (None, "all"):
+                cut.clear()
+            else:
+                cut.pop(event["controller"], None)
+        elif event.get("kind") == "probe":
+            controller = event.get("link", "").partition(":")[0]
+            cut_but_answering += [f"{controller}:{proxy}" for proxy, up in (event.get("answers") or {}).items()
+                                  if up and proxy in cut.get(controller, set())]
+    problems = []
+    if unverified:
+        problems.append("not verified: " + ", ".join(sorted(set(unverified))))
+    if cut_but_answering:
+        problems.append("still answering through a cut link: " + ", ".join(sorted(set(cut_but_answering))))
+    if not injected:
+        return verdict("FLT", "Faults took effect", "NA", "no fault was injected")
+    return verdict("FLT", "Faults took effect", "FAIL" if problems else "PASS", "; ".join(problems), faults=len(injected))
+
+
+# Invariants whose INCONCLUSIVE verdict means the repetition proved nothing about what it set out to test.
+MUST_BE_CONCLUSIVE = ("OUT", "I1", "I2", "I4", "I5", "I8")
+
+
+def check(ev: Evidence) -> dict:
+    invariants = [faults_in_effect(ev), outcome(ev), i1_single_leader(ev), i2_stale_generation(ev), i3_follower_writes(ev), *i4_i5_load(ev),
+                  i6_result_fidelity(ev), i7_report_truth(ev), i8_side_effects(ev), i9_hygiene(ev), i10_routing(ev),
+                  i11_health(ev), i12_convergence(ev), i13_leader_metrics(ev)]
+    skip = set(ev.expect.get("skip", []))
+    for item in invariants:
+        if item["id"] in skip and item["status"] != "NA":
+            item["detail"] = f"skipped by the scenario ({item['status']}: {item['detail']})"
+            item["status"] = "NA"
+    numbers = load_numbers(ev)
+    measurements = {
+        "final_status": ev.final_status(),
+        "unobserved_seconds": unobserved_window(ev),
+        "baseline_rps": numbers.get("baseline_rps"),
+        "min_ratio": numbers.get("min_ratio"),
+        "zero_seconds": numbers.get("zero_seconds"),
+        "stop_delay": numbers.get("stop_delay"),
+        **observed_takeover(ev),
+    }
+    if ev.meta.get("runner_error"):
+        invariants.insert(0, verdict("RUN", "Scenario execution", "FAIL", ev.meta["runner_error"]))
+    health = environment_health(ev)
+    invariants.insert(0, health)
+    failed = [i["id"] for i in invariants if i["status"] == "FAIL"]
+    conclusive = set(MUST_BE_CONCLUSIVE)
+    if ev.final_status() in ("COMPLETE", "COMPLETED"):
+        conclusive.add("I6")  # a run reported complete must have an archive to compare
+    unproven = [i["id"] for i in invariants if i["status"] == "INCONCLUSIVE" and i["id"] in conclusive]
+    by_id = {i["id"]: i for i in invariants}
+    if health["status"] == "INVALID":
+        # An overloaded lab does not excuse what the lease row and the generators' own files show,
+        # nor a scenario that broke before the observer ever started.
+        durable = by_id["I1"]["metrics"].get("durable_problems") or by_id["I2"]["status"] == "FAIL"
+        broke_by_itself = not ev.timeline and ev.meta.get("runner_error") and not ev.meta.get("lab_error")
+        result = "FAIL" if durable or broke_by_itself else "INVALID"
+    else:
+        result = "FAIL" if failed else ("INCONCLUSIVE" if unproven else "PASS")
+    return {
+        "scenario": ev.meta.get("scenario"), "policy": ev.meta.get("policy"), "rep": ev.meta.get("rep"),
+        "expect": ev.expect, "samples": len(ev.timeline), "invariants": invariants,
+        "measurements": {k: v for k, v in measurements.items() if v is not None},
+        "result": result,
+    }
+
+
+def check_rep(rep_dir: Path, expect_policy: str = "") -> dict:
+    ev = Evidence(Path(rep_dir))
+    if expect_policy:
+        ev.expect.update(EXPECT_BY_POLICY[expect_policy])
+        ev.expect["leader_loss"] = True
+    return check(ev)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Evaluate every invariant for one HA lab repetition.")
+    parser.add_argument("rep_dir")
+    parser.add_argument("--expect-policy", default="", choices=("", "fail", "continue"))
+    parser.add_argument("--write", action="store_true", help="write verdicts.json into the repetition directory")
+    args = parser.parse_args(argv)
+    result = check_rep(Path(args.rep_dir), args.expect_policy)
+    if args.write and not args.expect_policy:
+        (Path(args.rep_dir) / "verdicts.json").write_text(json.dumps(result, indent=1, sort_keys=True), encoding="utf-8")
+    print(json.dumps(result, indent=1, sort_keys=True))
+    return {"PASS": 0, "FAIL": 1}.get(result["result"], 2)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
