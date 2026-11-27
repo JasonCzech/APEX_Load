@@ -43,6 +43,7 @@ kept for planning or audit context only.
 | [deployments/k8s/eks/README.md](../deployments/k8s/eks/README.md) | Production AWS EKS overlay and AWS Terraform (`EKS`, `ECS Fargate`, `RDS`, `ElastiCache`, `S3`, `EFS`, `KMS`) |
 | [deployments/azure/appservice/README.md](../deployments/azure/appservice/README.md) | Azure App Service `launcher.js` supervisor, single-port constraints, and static/reverse generator topology |
 | [deployments/docker/README.md](../deployments/docker/README.md) | Local multi-service Docker Compose stack (`controller`, `generator`, `prometheus`, optional `java-vuser`) |
+| [deployments/docker/ha-lab/README.md](../deployments/docker/ha-lab/README.md) | Disposable Docker HA lab for leadership and failover audits: three controllers, four generators, fault-injection proxies, and how it differs from AKS |
 | [AUTH_RBAC_OPERATIONS_RUNBOOK.md](AUTH_RBAC_OPERATIONS_RUNBOOK.md) | Auth/RBAC operations, production break-glass recovery, service accounts, and audit evidence |
 | [ENTRA_SIGN_IN_SPEC.md](ENTRA_SIGN_IN_SPEC.md) | Microsoft Entra sign-in, directory grants, session revocation, and optional Graph synchronization |
 | [CICD_INTEGRATION.md](CICD_INTEGRATION.md) | CI/CD performance gates, GitHub Enterprise integration, and pipeline examples (see also [.github/actions/apexload-run/README.md](../.github/actions/apexload-run/README.md)) |

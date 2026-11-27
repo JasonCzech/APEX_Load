@@ -1,0 +1,48 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": false,
+  "leader_stable": true,
+  "load": "continuous",
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-11-27T17:58:18.521+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-27T14:50:27.732732586Z",
+   "id": "sha256:8682b44c9adf1c670680e30b3129310312f9930f253a5c0125471c192f9ebec8",
+   "tag": "apexload-halab-controller:3e7ff14eb"
+  },
+  "generator": {
+   "created": "2026-11-27T14:51:23.682042709Z",
+   "id": "sha256:41a93f38603e90ff30889f744bacad5132a5ff5fc38edf959a892508b7382ff8",
+   "tag": "apexload-halab-generator:3e7ff14eb"
+  }
+ },
+ "instance": 1,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {},
+ "policy": "fail",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "A3",
+ "seed": 20261127,
+ "started_utc": "2026-11-27T17:55:06.524+00:00",
+ "t0": 1795802121.060599,
+ "test_id": "bbf1e5d2-ccb9-49a4-b47b-20d5f1b397c9",
+ "title": "No-failover baseline run",
+ "tooling_commit": "41b623254",
+ "tooling_dirty": true,
+ "tooling_sha256": "ab4b409827ad39ed"
+}

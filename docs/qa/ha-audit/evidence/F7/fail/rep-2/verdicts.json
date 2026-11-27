@@ -1,0 +1,234 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": false,
+  "leader_stable": true,
+  "load": "continuous",
+  "ready_without_redis": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "invariants": [
+  {
+   "detail": "",
+   "id": "ENV",
+   "metrics": {
+    "docker_api_max": 0.132,
+    "docker_api_p50": 0.052,
+    "docker_api_p95": 0.09,
+    "hiccups": 0,
+    "stalls": 0,
+    "stalls_tolerated": 0,
+    "ticks": 180,
+    "worst_clock_offset": 0.026
+   },
+   "status": "PASS",
+   "title": "Lab health"
+  },
+  {
+   "detail": "",
+   "id": "FLT",
+   "metrics": {
+    "faults": 3
+   },
+   "status": "PASS",
+   "title": "Faults took effect"
+  },
+  {
+   "detail": "final status COMPLETE; expected one of ['COMPLETE', 'COMPLETED']",
+   "id": "OUT",
+   "metrics": {
+    "error": "",
+    "final_status": "COMPLETE"
+   },
+   "status": "PASS",
+   "title": "Run outcome"
+  },
+  {
+   "detail": "",
+   "id": "I1",
+   "metrics": {
+    "double_admitted_samples": 0,
+    "durable_problems": 0,
+    "generations_seen": [
+     1
+    ]
+   },
+   "status": "PASS",
+   "title": "Single leader"
+  },
+  {
+   "detail": "",
+   "id": "I2",
+   "metrics": {
+    "generator_generations": {
+     "generator-1": 1,
+     "generator-2": 1,
+     "generator-3": 1,
+     "generator-4": 1
+    },
+    "max_generator_generation": 1
+   },
+   "status": "PASS",
+   "title": "Stale-generation rejection"
+  },
+  {
+   "detail": "",
+   "id": "I3",
+   "metrics": {
+    "follower_probes": 358,
+    "violations": 0
+   },
+   "status": "PASS",
+   "title": "Follower write rejection"
+  },
+  {
+   "detail": "0 zero-load seconds; lowest second was 90% of baseline; longest stretch below the floor 0 s",
+   "id": "I4",
+   "metrics": {
+    "baseline_rps": 80.0,
+    "dip_seconds": 0,
+    "longest_dip_seconds": 0,
+    "loss_t": 1795804488.013,
+    "low_seconds_near_freeze": 0,
+    "min_ratio": 0.9,
+    "sources": {
+     "10.232.0.21": 106,
+     "10.232.0.22": 106,
+     "10.232.0.23": 106,
+     "10.232.0.24": 106
+    },
+    "sources_lost": [],
+    "stop_delay": 93.0,
+    "tail_ratio": 0.991,
+    "unobserved_seconds": 1.0,
+    "window_seconds": 106,
+    "zero_seconds": 0
+   },
+   "status": "PASS",
+   "title": "Load continuity"
+  },
+  {
+   "detail": "load is not expected to stop in this scenario",
+   "id": "I5",
+   "metrics": {},
+   "status": "NA",
+   "title": "Load stop"
+  },
+  {
+   "detail": "archive counts 9384 requests, the target received 9384 (0.0%); completeness needs_review 92",
+   "id": "I6",
+   "metrics": {
+    "archive_requests": 9384,
+    "completeness_score": "92",
+    "completeness_status": "needs_review",
+    "delta_pct": 0.0,
+    "errors": "0",
+    "p95_ms": "1.9505375499999988",
+    "target_requests": 9384
+   },
+   "status": "PASS",
+   "title": "Result fidelity"
+  },
+  {
+   "detail": "no adopted failover expected",
+   "id": "I7",
+   "metrics": {},
+   "status": "NA",
+   "title": "Report truthfulness"
+  },
+  {
+   "detail": "no side-effect expectation in this scenario",
+   "id": "I8",
+   "metrics": {
+    "sink_calls": {}
+   },
+   "status": "NA",
+   "title": "Exactly-once side effects"
+  },
+  {
+   "detail": "",
+   "id": "I9",
+   "metrics": {
+    "leftovers": {
+     "archive_finalization_jobs": 0,
+     "deployment_leases": 0,
+     "pod_capacity_reservations": 0,
+     "replay_session_leases": 0
+    },
+    "terminal_runs_holding_a_checkpoint": 0,
+    "test_statuses": [
+     "COMPLETE"
+    ]
+   },
+   "status": "PASS",
+   "title": "Resource hygiene"
+  },
+  {
+   "detail": "",
+   "id": "I10",
+   "metrics": {
+    "slowest_follow_seconds": 0.0
+   },
+   "status": "PASS",
+   "title": "Routing"
+  },
+  {
+   "detail": "readiness was 503 in 100% of samples during a Redis-only outage, although the lease store was healthy and the run went on",
+   "id": "I11",
+   "metrics": {
+    "controller_restarts": {
+     "controller-1": 0,
+     "controller-2": 0,
+     "controller-3": 0
+    },
+    "longest_unhealthy_seconds": {},
+    "readiness_during_outage": {
+     "redis": {
+      "not_ready_fraction": 1.0,
+      "samples": 174,
+      "seconds": 60.5
+     }
+    }
+   },
+   "status": "FAIL",
+   "title": "Health semantics"
+  },
+  {
+   "detail": "",
+   "id": "I12",
+   "metrics": {
+    "convergence_seconds": 1.0,
+    "leadership_changes_after": 0,
+    "lease_terms": 1,
+    "quiet_seconds_watched": 49.0
+   },
+   "status": "PASS",
+   "title": "Convergence"
+  },
+  {
+   "detail": "",
+   "id": "I13",
+   "metrics": {
+    "demand_samples": 35
+   },
+   "status": "PASS",
+   "title": "Leader metrics"
+  }
+ ],
+ "measurements": {
+  "baseline_rps": 80.0,
+  "final_status": "COMPLETE",
+  "min_ratio": 0.9,
+  "stop_delay": 93.0,
+  "unobserved_seconds": 1.0,
+  "zero_seconds": 0
+ },
+ "policy": "fail",
+ "rep": 2,
+ "result": "FAIL",
+ "samples": 180,
+ "scenario": "F7"
+}

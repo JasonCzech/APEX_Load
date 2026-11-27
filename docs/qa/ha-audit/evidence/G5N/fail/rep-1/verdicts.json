@@ -1,0 +1,208 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": true,
+  "load": "any",
+  "skip": [
+   "I6",
+   "I7"
+  ],
+  "terminal": [
+   "FAILED"
+  ]
+ },
+ "invariants": [
+  {
+   "detail": "",
+   "id": "ENV",
+   "metrics": {
+    "docker_api_max": 1.453,
+    "docker_api_p50": 0.059,
+    "docker_api_p95": 0.147,
+    "hiccups": 2,
+    "stalls": 0,
+    "stalls_tolerated": 0,
+    "ticks": 337,
+    "worst_clock_offset": 0.058
+   },
+   "status": "PASS",
+   "title": "Lab health"
+  },
+  {
+   "detail": "",
+   "id": "FLT",
+   "metrics": {
+    "faults": 3
+   },
+   "status": "PASS",
+   "title": "Faults took effect"
+  },
+  {
+   "detail": "final status FAILED; expected one of ['FAILED']",
+   "id": "OUT",
+   "metrics": {
+    "error": "controller execution ownership was interrupted before the run completed; resolved by Development Mode, who attested that every generator process that could run it is stopped: HA lab: a generator was killed",
+    "final_status": "FAILED"
+   },
+   "status": "PASS",
+   "title": "Run outcome"
+  },
+  {
+   "detail": "",
+   "id": "I1",
+   "metrics": {
+    "double_admitted_samples": 0,
+    "durable_problems": 0,
+    "generations_seen": [
+     1,
+     2
+    ]
+   },
+   "status": "PASS",
+   "title": "Single leader"
+  },
+  {
+   "detail": "",
+   "id": "I2",
+   "metrics": {
+    "generator_generations": {
+     "generator-1": 2,
+     "generator-2": 1,
+     "generator-3": 2,
+     "generator-4": 2
+    },
+    "max_generator_generation": 2
+   },
+   "status": "PASS",
+   "title": "Stale-generation rejection"
+  },
+  {
+   "detail": "",
+   "id": "I3",
+   "metrics": {
+    "follower_probes": 391,
+    "violations": 0
+   },
+   "status": "PASS",
+   "title": "Follower write rejection"
+  },
+  {
+   "detail": "load is not expected to continue in this scenario",
+   "id": "I4",
+   "metrics": {},
+   "status": "NA",
+   "title": "Load continuity"
+  },
+  {
+   "detail": "load is not expected to stop in this scenario",
+   "id": "I5",
+   "metrics": {},
+   "status": "NA",
+   "title": "Load stop"
+  },
+  {
+   "detail": "no archive expected",
+   "id": "I6",
+   "metrics": {},
+   "status": "NA",
+   "title": "Result fidelity"
+  },
+  {
+   "detail": "no adopted failover expected",
+   "id": "I7",
+   "metrics": {},
+   "status": "NA",
+   "title": "Report truthfulness"
+  },
+  {
+   "detail": "no side-effect expectation in this scenario",
+   "id": "I8",
+   "metrics": {
+    "sink_calls": {}
+   },
+   "status": "NA",
+   "title": "Exactly-once side effects"
+  },
+  {
+   "detail": "",
+   "id": "I9",
+   "metrics": {
+    "leftovers": {
+     "archive_finalization_jobs": 0,
+     "deployment_leases": 0,
+     "pod_capacity_reservations": 0,
+     "replay_session_leases": 0
+    },
+    "terminal_runs_holding_a_checkpoint": 0,
+    "test_statuses": [
+     "FAILED"
+    ]
+   },
+   "status": "PASS",
+   "title": "Resource hygiene"
+  },
+  {
+   "detail": "",
+   "id": "I10",
+   "metrics": {
+    "slowest_follow_seconds": 0.0
+   },
+   "status": "PASS",
+   "title": "Routing"
+  },
+  {
+   "detail": "",
+   "id": "I11",
+   "metrics": {
+    "controller_restarts": {
+     "controller-1": 0,
+     "controller-2": 0,
+     "controller-3": 0
+    },
+    "longest_unhealthy_seconds": {},
+    "readiness_during_outage": {}
+   },
+   "status": "PASS",
+   "title": "Health semantics"
+  },
+  {
+   "detail": "",
+   "id": "I12",
+   "metrics": {
+    "convergence_seconds": 0.5,
+    "leadership_changes_after": 0,
+    "lease_terms": 2,
+    "quiet_seconds_watched": 125.0
+   },
+   "status": "PASS",
+   "title": "Convergence"
+  },
+  {
+   "detail": "",
+   "id": "I13",
+   "metrics": {
+    "demand_samples": 62
+   },
+   "status": "PASS",
+   "title": "Leader metrics"
+  }
+ ],
+ "measurements": {
+  "admitted_successor": "controller-2",
+  "baseline_rps": 80.0,
+  "final_status": "FAILED",
+  "lease_takeover_seconds": 27.7,
+  "lost_leader": "controller-3",
+  "min_ratio": 0.0,
+  "stop_delay": 25.1,
+  "successor": "controller-2",
+  "takeover_seconds": 27.8,
+  "unobserved_seconds": 1.0,
+  "zero_seconds": 122
+ },
+ "policy": "fail",
+ "rep": 1,
+ "result": "PASS",
+ "samples": 337,
+ "scenario": "G5N"
+}

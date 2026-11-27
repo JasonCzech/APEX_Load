@@ -1,0 +1,61 @@
+{
+ "expect": {
+  "convergence_bound": 180,
+  "runs_must_end": true,
+  "tolerate_stalls": true
+ },
+ "extra_tests": [
+  "45897269-7b08-46f2-a53a-bb8df1233904",
+  "8833bd99-e3e3-4d68-b94b-dacb0133d434",
+  "360c6d88-5b55-47de-93fb-2f1fce0f32f9",
+  "8e8f291a-dc2b-4d42-be75-7f7fa64c2e9b",
+  "3dd71069-3717-48bb-be73-ad25e5814724",
+  "f2b946cf-8863-48c8-bb32-5e8047122bc5",
+  "f0e50eac-597b-4897-84a1-e8738f061779",
+  "fb2c1cd6-541e-4a33-b053-6033678603a9",
+  "63d7edb9-609a-44d8-8b6f-da8c6c0a1720",
+  "86c592ff-b953-4687-9488-0d03d5f78dda",
+  "ad6b28b9-b52f-479b-928a-f2636dacfbd2",
+  "a0c1b412-40ce-4838-a886-f72f31c77630",
+  "109c5fc0-ee48-4d48-b6bc-30b1c8bdf272",
+  "2a3a9111-f8dc-4cfb-b832-479aab2b5cea",
+  "616fa389-1ede-4ec4-aae3-d6d650dbf228",
+  "84f14d0a-2293-4503-868b-76594a72c6af"
+ ],
+ "finished_utc": "2026-11-27T21:28:56.221+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-27T14:50:27.732732586Z",
+   "id": "sha256:8682b44c9adf1c670680e30b3129310312f9930f253a5c0125471c192f9ebec8",
+   "tag": "apexload-halab-controller:3e7ff14eb"
+  },
+  "generator": {
+   "created": "2026-11-27T14:51:23.682042709Z",
+   "id": "sha256:41a93f38603e90ff30889f744bacad5132a5ff5fc38edf959a892508b7382ff8",
+   "tag": "apexload-halab-generator:3e7ff14eb"
+  }
+ },
+ "instance": 8,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "soak_seconds": 7200,
+  "vusers": 5
+ },
+ "notes": {},
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "LabError: timed out after 20s: docker inspect apexload-halab-8-controller-1-1",
+ "scenario": "L2",
+ "seed": 20261127,
+ "started_utc": "2026-11-27T20:34:52.126+00:00",
+ "t0": 1795811704.0382311,
+ "test_id": "",
+ "title": "Soak: back-to-back continue-policy runs with one seeded random fault each",
+ "tooling_commit": "41b623254",
+ "tooling_dirty": true,
+ "tooling_sha256": "497bbe917106b557"
+}

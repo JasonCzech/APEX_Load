@@ -1,4 +1,4 @@
-.PHONY: all build test test-jms-solace-real import-policy-locality performance-smoke performance-evidence clean generator controller apexctl recording-agent collector-agent package-recording-agent desktop desktop-release desktop-api-binaries clients desktop-preflight clients-release java-vuser-runner java-vuser-runner-legacy proto generate lint docker-generator docker-controller docker-local-up docker-local-down docker-local-logs docker-local-data-up docker-local-data-down docker-local-data-logs docker-local-prometheus-check docker-push docker-push-acr k8s-local-preflight k8s-local-apply k8s-local-status k8s-local-delete k8s-kind-registry-setup k8s-kind-push-images k8s-kind-apply k8s-kind-status k8s-kind-delete k8s-aks-render k8s-aks-apply k8s-aks-status k8s-aks-delete k8s-eks-render k8s-eks-apply k8s-eks-status k8s-eks-delete k8s-onprem-apply k8s-onprem-autoscaling-apply k8s-onprem-status k8s-onprem-delete k8s-smoke-test
+.PHONY: all build test test-jms-solace-real import-policy-locality performance-smoke performance-evidence clean generator controller apexctl recording-agent collector-agent package-recording-agent desktop desktop-release desktop-api-binaries clients desktop-preflight clients-release java-vuser-runner java-vuser-runner-legacy proto generate lint docker-generator docker-controller docker-local-up docker-local-down docker-local-logs docker-local-data-up docker-local-data-down docker-local-data-logs docker-local-prometheus-check docker-push docker-push-acr k8s-local-preflight k8s-local-apply k8s-local-status k8s-local-delete k8s-kind-registry-setup k8s-kind-push-images k8s-kind-apply k8s-kind-status k8s-kind-delete k8s-aks-render k8s-aks-apply k8s-aks-status k8s-aks-delete k8s-eks-render k8s-eks-apply k8s-eks-status k8s-eks-delete k8s-onprem-apply k8s-onprem-autoscaling-apply k8s-onprem-status k8s-onprem-delete k8s-smoke-test ha-lab-init ha-lab-build ha-lab-up ha-lab-down ha-lab-status ha-lab-test ha-lab-scenario
 
 VERSION    ?= $(shell ./scripts/resolve-version.sh 2>/dev/null || echo 0.1.0)
 COMMIT     ?= $(shell git rev-parse HEAD 2>/dev/null)
@@ -307,3 +307,28 @@ install-git-hooks:
 uninstall-git-hooks:
 	git config --unset core.hooksPath || true
 	@echo "Removed custom core.hooksPath."
+
+# Docker HA lab for leadership and failover audits (deployments/docker/ha-lab/README.md).
+# It uses its own compose project (apexload-halab), networks, volumes and host ports.
+ha-lab-init:
+	python3 scripts/ha-lab/lab.py init
+
+ha-lab-build: ha-lab-init
+	python3 scripts/ha-lab/lab.py build
+
+ha-lab-up:
+	python3 scripts/ha-lab/lab.py up
+
+ha-lab-down:
+	python3 scripts/ha-lab/lab.py down
+
+ha-lab-status:
+	python3 scripts/ha-lab/lab.py status
+
+ha-lab-test:
+	python3 -m unittest discover -s scripts/ha-lab -p 'test_*.py'
+
+# Usage: make ha-lab-scenario SCENARIO=B3 [ARGS="--policy continue --reps 3"]
+ha-lab-scenario:
+	test -n "$(SCENARIO)" || (echo "SCENARIO is required, e.g. make ha-lab-scenario SCENARIO=B3" && exit 1)
+	scripts/ha-lab/run-scenario.sh $(SCENARIO) $(ARGS)

@@ -1,0 +1,47 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": true,
+  "load": "stops",
+  "terminal": [
+   "FAILED"
+  ]
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-11-27T20:55:16.154+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-27T14:50:27.732732586Z",
+   "id": "sha256:8682b44c9adf1c670680e30b3129310312f9930f253a5c0125471c192f9ebec8",
+   "tag": "apexload-halab-controller:3e7ff14eb"
+  },
+  "generator": {
+   "created": "2026-11-27T14:51:23.682042709Z",
+   "id": "sha256:41a93f38603e90ff30889f744bacad5132a5ff5fc38edf959a892508b7382ff8",
+   "tag": "apexload-halab-generator:3e7ff14eb"
+  }
+ },
+ "instance": 4,
+ "load": {
+  "archive_patience": 4,
+  "duration": 180,
+  "fault_at": 60,
+  "groups": 4,
+  "quiet": 60,
+  "vusers": 200
+ },
+ "notes": {},
+ "policy": "fail",
+ "profile": "scale",
+ "rep": 3,
+ "runner_error": "",
+ "scenario": "G1",
+ "seed": 20261127,
+ "started_utc": "2026-11-27T20:49:07.704+00:00",
+ "t0": 1795812564.134475,
+ "test_id": "3c833ff5-08d0-411f-a7d0-c368034296fd",
+ "title": "Second failover while the successor is adopting",
+ "tooling_commit": "41b623254",
+ "tooling_dirty": true,
+ "tooling_sha256": "0a4d3a66e57dc841"
+}

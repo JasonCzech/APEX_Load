@@ -1,0 +1,214 @@
+{
+ "expect": {
+  "convergence_bound": 180,
+  "runs_must_end": true
+ },
+ "invariants": [
+  {
+   "detail": "the lab stalled for 2.3 s at 16:44:41, for 2.5 s at 17:04:01, for 2.9 s at 17:10:53, for 2.8 s at 17:25:01",
+   "id": "ENV",
+   "metrics": {
+    "docker_api_max": 1.656,
+    "docker_api_p50": 0.057,
+    "docker_api_p95": 0.181,
+    "stalls": 4,
+    "ticks": 3231,
+    "worst_clock_offset": 1.448
+   },
+   "status": "INVALID",
+   "title": "Lab health"
+  },
+  {
+   "detail": "LabError: test create failed: HTTP 503 {'error': 'internal server error', 'ref': '17a89179f32b77a9'}",
+   "id": "RUN",
+   "metrics": {},
+   "status": "FAIL",
+   "title": "Scenario execution"
+  },
+  {
+   "detail": "",
+   "id": "FLT",
+   "metrics": {
+    "faults": 57
+   },
+   "status": "PASS",
+   "title": "Faults took effect"
+  },
+  {
+   "detail": "scenario has no run outcome expectation",
+   "id": "OUT",
+   "metrics": {},
+   "status": "NA",
+   "title": "Run outcome"
+  },
+  {
+   "detail": "",
+   "id": "I1",
+   "metrics": {
+    "double_admitted_samples": 0,
+    "durable_problems": 0,
+    "generations_seen": [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9
+    ]
+   },
+   "status": "PASS",
+   "title": "Single leader"
+  },
+  {
+   "detail": "",
+   "id": "I2",
+   "metrics": {
+    "generator_generations": {
+     "generator-1": 9,
+     "generator-2": 9,
+     "generator-3": 9,
+     "generator-4": 9
+    },
+    "max_generator_generation": 9
+   },
+   "status": "PASS",
+   "title": "Stale-generation rejection"
+  },
+  {
+   "detail": "",
+   "id": "I3",
+   "metrics": {
+    "follower_probes": 5153,
+    "violations": 0
+   },
+   "status": "PASS",
+   "title": "Follower write rejection"
+  },
+  {
+   "detail": "load is not expected to continue in this scenario",
+   "id": "I4",
+   "metrics": {},
+   "status": "NA",
+   "title": "Load continuity"
+  },
+  {
+   "detail": "load is not expected to stop in this scenario",
+   "id": "I5",
+   "metrics": {},
+   "status": "NA",
+   "title": "Load stop"
+  },
+  {
+   "detail": "no archive expected",
+   "id": "I6",
+   "metrics": {},
+   "status": "NA",
+   "title": "Result fidelity"
+  },
+  {
+   "detail": "no adopted failover expected",
+   "id": "I7",
+   "metrics": {},
+   "status": "NA",
+   "title": "Report truthfulness"
+  },
+  {
+   "detail": "no side-effect expectation in this scenario",
+   "id": "I8",
+   "metrics": {
+    "sink_calls": {}
+   },
+   "status": "NA",
+   "title": "Exactly-once side effects"
+  },
+  {
+   "detail": "",
+   "id": "I9",
+   "metrics": {
+    "leftovers": {
+     "archive_finalization_jobs": 0,
+     "deployment_leases": 0,
+     "pod_capacity_reservations": 0,
+     "replay_session_leases": 0
+    },
+    "terminal_runs_holding_a_checkpoint": 18,
+    "test_statuses": [
+     "COMPLETE",
+     "COMPLETE",
+     "COMPLETE",
+     "COMPLETE",
+     "COMPLETE",
+     "COMPLETE",
+     "COMPLETE",
+     "COMPLETE",
+     "COMPLETE",
+     "COMPLETE",
+     "COMPLETE",
+     "COMPLETE",
+     "COMPLETE",
+     "QUEUED",
+     "COMPLETE",
+     "COMPLETE",
+     "COMPLETE",
+     "COMPLETE",
+     "COMPLETE"
+    ]
+   },
+   "status": "PASS",
+   "title": "Resource hygiene"
+  },
+  {
+   "detail": "",
+   "id": "I10",
+   "metrics": {
+    "slowest_follow_seconds": 2.0
+   },
+   "status": "PASS",
+   "title": "Routing"
+  },
+  {
+   "detail": "",
+   "id": "I11",
+   "metrics": {
+    "controller_restarts": {
+     "controller-1": 0,
+     "controller-2": 0,
+     "controller-3": 0
+    },
+    "longest_unhealthy_seconds": {},
+    "readiness_during_outage": {}
+   },
+   "status": "PASS",
+   "title": "Health semantics"
+  },
+  {
+   "detail": "the repetition did not reach its settle phase",
+   "id": "I12",
+   "metrics": {},
+   "status": "INCONCLUSIVE",
+   "title": "Convergence"
+  },
+  {
+   "detail": "",
+   "id": "I13",
+   "metrics": {
+    "demand_samples": 568
+   },
+   "status": "PASS",
+   "title": "Leader metrics"
+  }
+ ],
+ "measurements": {
+  "baseline_rps": 80,
+  "min_ratio": 0.912,
+  "zero_seconds": 0
+ },
+ "policy": "continue",
+ "rep": 1,
+ "result": "INVALID",
+ "samples": 3231,
+ "scenario": "L2"
+}

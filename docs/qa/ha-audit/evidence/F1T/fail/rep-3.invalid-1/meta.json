@@ -1,0 +1,240 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": false,
+  "leader_stable": true,
+  "load": "continuous",
+  "skip": [
+   "I6"
+  ],
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-11-27T21:58:22.713+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-27T14:50:27.732732586Z",
+   "id": "sha256:8682b44c9adf1c670680e30b3129310312f9930f253a5c0125471c192f9ebec8",
+   "tag": "apexload-halab-controller:3e7ff14eb"
+  },
+  "generator": {
+   "created": "2026-11-27T14:51:23.682042709Z",
+   "id": "sha256:41a93f38603e90ff30889f744bacad5132a5ff5fc38edf959a892508b7382ff8",
+   "tag": "apexload-halab-generator:3e7ff14eb"
+  }
+ },
+ "instance": 1,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {
+  "first_run_ended_seconds_after_postgres_back": 241.2,
+  "first_run_error": "",
+  "first_run_status": "RUNNING",
+  "generation_at_end": 1,
+  "lease_renewed_ago_when_postgres_returned": 23.793,
+  "seconds_from_postgres_back_to_first_accepted_start": null,
+  "start_attempts_after_outage": [
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'b1bedd52eed443a3'}",
+    "http": 500,
+    "seconds_after_postgres_back": 241.2,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'd6855aeddb910721'}",
+    "http": 500,
+    "seconds_after_postgres_back": 251.3,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'aa4813ceb8b8e4e3'}",
+    "http": 500,
+    "seconds_after_postgres_back": 261.5,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'd590182e527cc07a'}",
+    "http": 500,
+    "seconds_after_postgres_back": 271.6,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '9177f41f7c303af0'}",
+    "http": 500,
+    "seconds_after_postgres_back": 281.7,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'f2d80169bfcf8d04'}",
+    "http": 500,
+    "seconds_after_postgres_back": 291.8,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '71e35e14d9f2b409'}",
+    "http": 500,
+    "seconds_after_postgres_back": 301.9,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '4404537b673a73df'}",
+    "http": 500,
+    "seconds_after_postgres_back": 312.1,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'd1d7359a1a336474'}",
+    "http": 500,
+    "seconds_after_postgres_back": 322.4,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'db733ae35d829cc0'}",
+    "http": 500,
+    "seconds_after_postgres_back": 332.5,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'cf47fcce8dddecaf'}",
+    "http": 500,
+    "seconds_after_postgres_back": 342.6,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'ece87dd1839fde3c'}",
+    "http": 500,
+    "seconds_after_postgres_back": 352.7,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'c527ae4e0550fa89'}",
+    "http": 500,
+    "seconds_after_postgres_back": 362.8,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '750f905894666c08'}",
+    "http": 500,
+    "seconds_after_postgres_back": 372.9,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '1a700335dfeb36ca'}",
+    "http": 500,
+    "seconds_after_postgres_back": 383.0,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '52cd0a2366bf6ba1'}",
+    "http": 500,
+    "seconds_after_postgres_back": 393.1,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '70dca7aa6bd4d8f3'}",
+    "http": 500,
+    "seconds_after_postgres_back": 403.2,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '32cd4307ccef69bf'}",
+    "http": 500,
+    "seconds_after_postgres_back": 413.3,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '33fa7897de07c8b4'}",
+    "http": 500,
+    "seconds_after_postgres_back": 423.4,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '91a2d3d1d223a2d4'}",
+    "http": 500,
+    "seconds_after_postgres_back": 433.5,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '09c0cc09bb143ffb'}",
+    "http": 500,
+    "seconds_after_postgres_back": 443.6,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'e4d664526aeb5942'}",
+    "http": 500,
+    "seconds_after_postgres_back": 453.7,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'de03ba5a1901e807'}",
+    "http": 500,
+    "seconds_after_postgres_back": 463.8,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '3ce3dbe2c97fc45e'}",
+    "http": 500,
+    "seconds_after_postgres_back": 473.9,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '22bdc28c11c906c1'}",
+    "http": 500,
+    "seconds_after_postgres_back": 484.0,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '7b02b08c2652c2da'}",
+    "http": 500,
+    "seconds_after_postgres_back": 494.1,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '3ee1c6b14d640b27'}",
+    "http": 500,
+    "seconds_after_postgres_back": 504.2,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '6381e1bc12f8cbf9'}",
+    "http": 500,
+    "seconds_after_postgres_back": 514.4,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '4748d293c631f132'}",
+    "http": 500,
+    "seconds_after_postgres_back": 524.5,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '7b0b5c5f87a6f1c9'}",
+    "http": 500,
+    "seconds_after_postgres_back": 534.6,
+    "test_status_after": "FAILED"
+   }
+  ]
+ },
+ "policy": "fail",
+ "profile": "reduced",
+ "rep": 3,
+ "runner_error": "no test could be started in the 303 s after the first run ended (544 s after PostgreSQL returned): [{'seconds_after_postgres_back': 241.2, 'http': 500, 'test_status_after': 'FAILED', 'answer': \"{'error': 'internal server error', 'ref': 'b1bedd52eed443a3'}\"}, {'seconds_after_postgres_back': 251.3, 'http': 500, 'test_status_after': 'FAILED', 'answer': \"{'error': 'internal server error', 'ref': 'd6855aeddb910721'}\"}, {'seconds_after_postgres_back': 261.5, 'http': 500, 'test_status_after': 'FAILED', 'answer': \"{'error': 'internal server error', 'ref': 'aa4813ceb8b8e4e3'}\"}]",
+ "scenario": "F1T",
+ "seed": 20261127,
+ "started_utc": "2026-11-27T21:34:48.909+00:00",
+ "t0": 1795815301.0470212,
+ "test_id": "a0b950fc-3050-4db1-bd5e-94cf7d48dca3",
+ "title": "PostgreSQL down for exactly two lease renewals (15 s), lease kept",
+ "tooling_commit": "41b623254",
+ "tooling_dirty": true,
+ "tooling_sha256": "9b236c92ce0b9976"
+}

@@ -1,0 +1,8 @@
+[
+  {"name": "pg", "listen": "0.0.0.0:5432", "upstream": "postgres:5432", "enabled": true},
+  {"name": "redis", "listen": "0.0.0.0:6379", "upstream": "redis:6379", "enabled": true},
+  {"name": "gen-1", "listen": "0.0.0.0:9091", "upstream": "generator-1:9090", "enabled": true},
+  {"name": "gen-2", "listen": "0.0.0.0:9092", "upstream": "generator-2:9090", "enabled": true},
+  {"name": "gen-3", "listen": "0.0.0.0:9093", "upstream": "generator-3:9090", "enabled": true},
+  {"name": "gen-4", "listen": "0.0.0.0:9094", "upstream": "generator-4:9090", "enabled": true}
+]
