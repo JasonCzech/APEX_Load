@@ -1,0 +1,70 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": true,
+  "load": "continuous",
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-11-27T18:56:54.078+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-27T14:50:27.732732586Z",
+   "id": "sha256:8682b44c9adf1c670680e30b3129310312f9930f253a5c0125471c192f9ebec8",
+   "tag": "apexload-halab-controller:3e7ff14eb"
+  },
+  "generator": {
+   "created": "2026-11-27T14:51:23.682042709Z",
+   "id": "sha256:41a93f38603e90ff30889f744bacad5132a5ff5fc38edf959a892508b7382ff8",
+   "tag": "apexload-halab-generator:3e7ff14eb"
+  }
+ },
+ "instance": 3,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {
+  "apexctl_unreachable_exit_code": 3,
+  "first_create": {
+   "http": 201,
+   "id": "e5a2e2cf-cdfc-5954-bf11-3d07b8288365"
+  },
+  "retries_http": [
+   0,
+   503,
+   503,
+   503,
+   503,
+   503,
+   503,
+   503,
+   503,
+   503,
+   503,
+   503,
+   201
+  ],
+  "retry_id": "e5a2e2cf-cdfc-5954-bf11-3d07b8288365",
+  "rows_named_halab_keyed": "1"
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 3,
+ "runner_error": "",
+ "scenario": "J2",
+ "seed": 20261127,
+ "started_utc": "2026-11-27T18:53:41.862+00:00",
+ "t0": 1795805636.5834072,
+ "test_id": "fcdb875c-fb19-49b3-abcb-362de077bec4",
+ "title": "Idempotency-Key run create retried across a failover; apexctl exit code on transport error",
+ "tooling_commit": "41b623254",
+ "tooling_dirty": true,
+ "tooling_sha256": "50e31c5e5c94eb5c"
+}

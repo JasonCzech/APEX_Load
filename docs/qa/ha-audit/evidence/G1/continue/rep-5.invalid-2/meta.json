@@ -1,0 +1,47 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": true,
+  "load": "continuous",
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-11-27T21:30:29.146+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-27T14:50:27.732732586Z",
+   "id": "sha256:8682b44c9adf1c670680e30b3129310312f9930f253a5c0125471c192f9ebec8",
+   "tag": "apexload-halab-controller:3e7ff14eb"
+  },
+  "generator": {
+   "created": "2026-11-27T14:51:23.682042709Z",
+   "id": "sha256:41a93f38603e90ff30889f744bacad5132a5ff5fc38edf959a892508b7382ff8",
+   "tag": "apexload-halab-generator:3e7ff14eb"
+  }
+ },
+ "instance": 5,
+ "load": {
+  "duration": 180,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {},
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 5,
+ "runner_error": "LabError: timed out after 20s: docker inspect apexload-halab-5-controller-1-1",
+ "scenario": "G1",
+ "seed": 20261127,
+ "started_utc": "2026-11-27T21:16:56.584+00:00",
+ "t0": 1795814230.7108328,
+ "test_id": "3f2adb76-d503-425e-8137-1335086f6cf1",
+ "title": "Second failover while the successor is adopting",
+ "tooling_commit": "41b623254",
+ "tooling_dirty": true,
+ "tooling_sha256": "9b236c92ce0b9976"
+}

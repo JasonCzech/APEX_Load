@@ -1,0 +1,299 @@
+{
+ "expect": {
+  "convergence_bound": 180,
+  "runs_must_end": true,
+  "tolerate_stalls": true
+ },
+ "extra_tests": [
+  "26e95fcf-360a-40a6-ba22-22002a154506",
+  "6d527ff2-4362-4ea8-9adf-f89682e29062",
+  "b8932e2c-a5b5-49ab-8dac-7ad2bebc6b3a",
+  "8893563f-b863-4aac-8582-2ea626874f82",
+  "70a5b056-288f-4d64-b76c-d90b69c0ab1c",
+  "f1515b81-be63-4828-975e-543cb889f71b",
+  "73f37055-dc9c-46f2-84bd-e7e982fd62cb",
+  "804406e5-13a0-4080-ac37-d2f939292f5b",
+  "f6ebd1bb-70e4-47cf-a426-3ab9939dc004",
+  "789fecde-c9a1-4337-948e-511e626aea36",
+  "3cd97b9e-9096-4b7d-806a-5324f8e415ac",
+  "6c2ac199-7194-4f3e-9b20-0c64f6480014",
+  "3eb418a4-cd6c-4a8b-b4fb-96c57b48a411",
+  "4440c5fb-5a51-4cb4-a126-235b35ec7507",
+  "3ea30574-bf14-4cc6-8172-eee620c64b4a",
+  "bcab4876-03e2-40a4-b40b-2e96d3082eb6",
+  "330b83e8-a264-4384-8867-59e98460aee3",
+  "46134e36-8617-466a-8952-e2fbe39b423f",
+  "ffc1e9ba-3ab6-490c-84b9-6cfbf592a7e5",
+  "d05e8d82-a3d5-4473-aaba-71305958d49d",
+  "99c84b20-c9df-4929-ab2c-6195862f3ee2",
+  "80e2953f-078e-4b18-836e-ff7278e52bfa",
+  "b3e6541d-0ccf-4ed3-b3a3-e7185de083a4",
+  "a113d7f9-0196-42ea-a6f9-4f726e98fb8a",
+  "34f4aa6b-85d5-412e-8485-34580eeeb42f",
+  "1dfceeef-a039-4331-bb30-ea8de72c52d2"
+ ],
+ "finished_utc": "2026-11-27T20:26:06.509+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-27T14:50:27.732732586Z",
+   "id": "sha256:8682b44c9adf1c670680e30b3129310312f9930f253a5c0125471c192f9ebec8",
+   "tag": "apexload-halab-controller:3e7ff14eb"
+  },
+  "generator": {
+   "created": "2026-11-27T14:51:23.682042709Z",
+   "id": "sha256:41a93f38603e90ff30889f744bacad5132a5ff5fc38edf959a892508b7382ff8",
+   "tag": "apexload-halab-generator:3e7ff14eb"
+  }
+ },
+ "instance": 8,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "soak_seconds": 7200,
+  "vusers": 5
+ },
+ "notes": {
+  "soak_runs": [
+   {
+    "error": "",
+    "fault": "kill_follower",
+    "run": 1,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "pg_down_40",
+    "run": 2,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "pg_down_40",
+    "run": 3,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "pg_down_15",
+    "run": 4,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "kill_follower",
+    "run": 5,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "pg_down_40",
+    "run": 6,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "leader_pg_cut_40",
+    "run": 7,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "leader_gen_latency",
+    "run": 8,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "kill_leader",
+    "run": 9,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "pause_leader_10",
+    "run": 10,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "leader_gen_latency",
+    "run": 11,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "pause_leader_10",
+    "run": 12,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "kill_follower",
+    "run": 13,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "leader_pg_cut_40",
+    "run": 14,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "term_leader",
+    "run": 15,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "redis_down_30",
+    "run": 16,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "kill_leader",
+    "run": 17,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "kill_follower",
+    "run": 18,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "kill_follower",
+    "run": 19,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "pause_leader_10",
+    "run": 20,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "term_leader",
+    "run": 21,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "kill_follower",
+    "run": 22,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "pause_leader_35",
+    "run": 23,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "kill_leader",
+    "run": 24,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "",
+    "fault": "term_leader",
+    "run": 25,
+    "start_http": 200,
+    "status": "COMPLETE"
+   },
+   {
+    "error": "Generator halab-generator-1 (gen-1:9091; group g1) was lost 1m3s into the run: its metrics stream stopped: rpc error: code = FailedPrecondition desc = metrics s",
+    "fault": "pg_down_15",
+    "run": 26,
+    "start_http": 200,
+    "status": "FAILED"
+   },
+   {
+    "error": "create or start refused six times",
+    "fault": "none",
+    "run": 27,
+    "start_http": 400,
+    "status": "NOT_STARTED"
+   }
+  ],
+  "soak_summary": {
+   "kill_follower": {
+    "COMPLETE": 6
+   },
+   "kill_leader": {
+    "COMPLETE": 3
+   },
+   "leader_gen_latency": {
+    "COMPLETE": 2
+   },
+   "leader_pg_cut_40": {
+    "COMPLETE": 2
+   },
+   "none": {
+    "NOT_STARTED": 1
+   },
+   "pause_leader_10": {
+    "COMPLETE": 3
+   },
+   "pause_leader_35": {
+    "COMPLETE": 1
+   },
+   "pg_down_15": {
+    "COMPLETE": 1,
+    "FAILED": 1
+   },
+   "pg_down_40": {
+    "COMPLETE": 3
+   },
+   "redis_down_30": {
+    "COMPLETE": 1
+   },
+   "term_leader": {
+    "COMPLETE": 3
+   }
+  }
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "2 of 27 soak runs did not complete: run 26 after pg_down_15: FAILED; run 27 after none: NOT_STARTED",
+ "scenario": "L2",
+ "seed": 20261127,
+ "started_utc": "2026-11-27T19:18:02.896+00:00",
+ "t0": 1795807097.023135,
+ "test_id": "",
+ "title": "Soak: back-to-back continue-policy runs with one seeded random fault each",
+ "tooling_commit": "41b623254",
+ "tooling_dirty": true,
+ "tooling_sha256": "62a6084513eaf157"
+}

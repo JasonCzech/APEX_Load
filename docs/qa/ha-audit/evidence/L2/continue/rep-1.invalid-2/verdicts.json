@@ -1,0 +1,186 @@
+{
+ "expect": {
+  "convergence_bound": 180,
+  "runs_must_end": true,
+  "tolerate_stalls": true
+ },
+ "invariants": [
+  {
+   "detail": "the lab stalled for 9.7 s at 21:09:27, for 10.0 s at 21:12:07, for 9.3 s at 21:19:14, for 9.2 s at 21:22:00; lab clocks differ from the host by up to 18.7 s (target counts and marks use different clocks); 468 of 2929 ticks had no Docker reading",
+   "id": "ENV",
+   "metrics": {
+    "docker_api_max": 0.627,
+    "docker_api_p50": 0.044,
+    "docker_api_p95": 0.076,
+    "load_seconds_left_out": 529,
+    "stalls": 5,
+    "stalls_tolerated": 1,
+    "ticks": 2929,
+    "worst_clock_offset": 18.733
+   },
+   "status": "INVALID",
+   "title": "Lab health"
+  },
+  {
+   "detail": "LabError: timed out after 20s: docker inspect apexload-halab-8-controller-1-1",
+   "id": "RUN",
+   "metrics": {},
+   "status": "FAIL",
+   "title": "Scenario execution"
+  },
+  {
+   "detail": "not verified: heal controller-1",
+   "id": "FLT",
+   "metrics": {
+    "faults": 47
+   },
+   "status": "FAIL",
+   "title": "Faults took effect"
+  },
+  {
+   "detail": "scenario has no run outcome expectation",
+   "id": "OUT",
+   "metrics": {},
+   "status": "NA",
+   "title": "Run outcome"
+  },
+  {
+   "detail": "",
+   "id": "I1",
+   "metrics": {
+    "double_admitted_samples": 0,
+    "durable_problems": 0,
+    "generations_seen": [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     8,
+     9,
+     10,
+     12,
+     13
+    ]
+   },
+   "status": "PASS",
+   "title": "Single leader"
+  },
+  {
+   "detail": "",
+   "id": "I2",
+   "metrics": {
+    "generator_generations": {
+     "generator-1": 13,
+     "generator-2": 13,
+     "generator-3": 13,
+     "generator-4": 13
+    },
+    "max_generator_generation": 13
+   },
+   "status": "PASS",
+   "title": "Stale-generation rejection"
+  },
+  {
+   "detail": "",
+   "id": "I3",
+   "metrics": {
+    "follower_probes": 4444,
+    "violations": 0
+   },
+   "status": "PASS",
+   "title": "Follower write rejection"
+  },
+  {
+   "detail": "load is not expected to continue in this scenario",
+   "id": "I4",
+   "metrics": {},
+   "status": "NA",
+   "title": "Load continuity"
+  },
+  {
+   "detail": "load is not expected to stop in this scenario",
+   "id": "I5",
+   "metrics": {},
+   "status": "NA",
+   "title": "Load stop"
+  },
+  {
+   "detail": "no archive expected",
+   "id": "I6",
+   "metrics": {},
+   "status": "NA",
+   "title": "Result fidelity"
+  },
+  {
+   "detail": "no adopted failover expected",
+   "id": "I7",
+   "metrics": {},
+   "status": "NA",
+   "title": "Report truthfulness"
+  },
+  {
+   "detail": "no side-effect expectation in this scenario",
+   "id": "I8",
+   "metrics": {
+    "sink_calls": {}
+   },
+   "status": "NA",
+   "title": "Exactly-once side effects"
+  },
+  {
+   "detail": "no database snapshot",
+   "id": "I9",
+   "metrics": {},
+   "status": "INCONCLUSIVE",
+   "title": "Resource hygiene"
+  },
+  {
+   "detail": "",
+   "id": "I10",
+   "metrics": {
+    "slowest_follow_seconds": 3.0
+   },
+   "status": "PASS",
+   "title": "Routing"
+  },
+  {
+   "detail": "",
+   "id": "I11",
+   "metrics": {
+    "controller_restarts": {
+     "controller-1": 0,
+     "controller-2": 0,
+     "controller-3": 0
+    },
+    "longest_unhealthy_seconds": {},
+    "readiness_during_outage": {}
+   },
+   "status": "PASS",
+   "title": "Health semantics"
+  },
+  {
+   "detail": "the repetition did not reach its settle phase",
+   "id": "I12",
+   "metrics": {},
+   "status": "INCONCLUSIVE",
+   "title": "Convergence"
+  },
+  {
+   "detail": "",
+   "id": "I13",
+   "metrics": {
+    "demand_samples": 414
+   },
+   "status": "PASS",
+   "title": "Leader metrics"
+  }
+ ],
+ "measurements": {},
+ "policy": "continue",
+ "rep": 1,
+ "result": "INVALID",
+ "samples": 2929,
+ "scenario": "L2"
+}

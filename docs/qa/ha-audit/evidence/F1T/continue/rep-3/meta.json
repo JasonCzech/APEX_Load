@@ -1,0 +1,140 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": false,
+  "leader_stable": true,
+  "load": "continuous",
+  "skip": [
+   "I6"
+  ],
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "extra_tests": [
+  "2ab8a69f-31ea-4a98-872c-2f5ba0290fc7"
+ ],
+ "finished_utc": "2026-11-27T21:49:23.754+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-27T14:50:27.732732586Z",
+   "id": "sha256:8682b44c9adf1c670680e30b3129310312f9930f253a5c0125471c192f9ebec8",
+   "tag": "apexload-halab-controller:3e7ff14eb"
+  },
+  "generator": {
+   "created": "2026-11-27T14:51:23.682042709Z",
+   "id": "sha256:41a93f38603e90ff30889f744bacad5132a5ff5fc38edf959a892508b7382ff8",
+   "tag": "apexload-halab-generator:3e7ff14eb"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {
+  "first_run_ended_seconds_after_postgres_back": 7.6,
+  "first_run_error": "Generator halab-generator-4 (gen-4:9094; group g4) was lost 55s into the run: its metrics stream stopped: rpc error: code = FailedPrecondition desc = metrics stream execution generation was fenced",
+  "first_run_status": "FAILED",
+  "generation_at_end": 2,
+  "lease_renewed_ago_when_postgres_returned": 23.371,
+  "seconds_from_postgres_back_to_first_accepted_start": 129.1,
+  "start_attempts_after_outage": [
+   {
+    "answer": "{'error': 'internal server error', 'ref': '97357a91d622f62f'}",
+    "http": 500,
+    "seconds_after_postgres_back": 7.6,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '79c4dfef9877e7dc'}",
+    "http": 500,
+    "seconds_after_postgres_back": 17.7,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'a3612e9724bcd377'}",
+    "http": 500,
+    "seconds_after_postgres_back": 27.9,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '49f683ee0cddb943'}",
+    "http": 500,
+    "seconds_after_postgres_back": 38.0,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'a9bbe6b90f58c968'}",
+    "http": 500,
+    "seconds_after_postgres_back": 48.1,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'a4fd63cd83ffabf4'}",
+    "http": 500,
+    "seconds_after_postgres_back": 58.2,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '9bbd567f1bbd656c'}",
+    "http": 500,
+    "seconds_after_postgres_back": 68.3,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '77237b71850d7904'}",
+    "http": 500,
+    "seconds_after_postgres_back": 78.5,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'df512df49a43836a'}",
+    "http": 500,
+    "seconds_after_postgres_back": 88.6,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'b5395634c90ec659'}",
+    "http": 500,
+    "seconds_after_postgres_back": 98.7,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'cd20d7ec938a4878'}",
+    "http": 500,
+    "seconds_after_postgres_back": 108.9,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'e8f66f4998f4d434'}",
+    "http": 500,
+    "seconds_after_postgres_back": 119.0,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "",
+    "http": 200,
+    "seconds_after_postgres_back": 129.1,
+    "test_status_after": "started"
+   }
+  ]
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 3,
+ "runner_error": "12 start(s) were refused after the first run had ended (first accepted 129.1 s after PostgreSQL returned): HTTP 500 {'error': 'internal server error', 'ref': '97357a91d622f62f'}; the refused test was left FAILED",
+ "scenario": "F1T",
+ "seed": 20261127,
+ "started_utc": "2026-11-27T21:44:38.157+00:00",
+ "t0": 1795815890.608486,
+ "test_id": "468b783e-112b-43ec-a449-402b3980adb1",
+ "title": "PostgreSQL down for exactly two lease renewals (15 s), lease kept",
+ "tooling_commit": "41b623254",
+ "tooling_dirty": true,
+ "tooling_sha256": "9b236c92ce0b9976"
+}

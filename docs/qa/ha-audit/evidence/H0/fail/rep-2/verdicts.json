@@ -1,0 +1,202 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": false,
+  "load": "any",
+  "skip": [
+   "I6",
+   "I7"
+  ],
+  "terminal": [
+   "FAILED"
+  ]
+ },
+ "invariants": [
+  {
+   "detail": "",
+   "id": "ENV",
+   "metrics": {
+    "docker_api_max": 0.179,
+    "docker_api_p50": 0.049,
+    "docker_api_p95": 0.086,
+    "hiccups": 0,
+    "stalls": 0,
+    "stalls_tolerated": 0,
+    "ticks": 83,
+    "worst_clock_offset": 0.497
+   },
+   "status": "PASS",
+   "title": "Lab health"
+  },
+  {
+   "detail": "",
+   "id": "FLT",
+   "metrics": {
+    "faults": 2
+   },
+   "status": "PASS",
+   "title": "Faults took effect"
+  },
+  {
+   "detail": "final status FAILED; expected one of ['FAILED']",
+   "id": "OUT",
+   "metrics": {
+    "error": "Generator halab-generator-2 (gen-2:9092; group g2) was lost 28s into the run: its metrics stream stopped: rpc error: code = Unavailable desc = error reading from server: EOF",
+    "final_status": "FAILED"
+   },
+   "status": "PASS",
+   "title": "Run outcome"
+  },
+  {
+   "detail": "",
+   "id": "I1",
+   "metrics": {
+    "double_admitted_samples": 0,
+    "durable_problems": 0,
+    "generations_seen": [
+     1
+    ]
+   },
+   "status": "PASS",
+   "title": "Single leader"
+  },
+  {
+   "detail": "",
+   "id": "I2",
+   "metrics": {
+    "generator_generations": {
+     "generator-1": 1,
+     "generator-2": 1,
+     "generator-3": 1,
+     "generator-4": 1
+    },
+    "max_generator_generation": 1
+   },
+   "status": "PASS",
+   "title": "Stale-generation rejection"
+  },
+  {
+   "detail": "",
+   "id": "I3",
+   "metrics": {
+    "follower_probes": 162,
+    "violations": 0
+   },
+   "status": "PASS",
+   "title": "Follower write rejection"
+  },
+  {
+   "detail": "load is not expected to continue in this scenario",
+   "id": "I4",
+   "metrics": {},
+   "status": "NA",
+   "title": "Load continuity"
+  },
+  {
+   "detail": "load is not expected to stop in this scenario",
+   "id": "I5",
+   "metrics": {},
+   "status": "NA",
+   "title": "Load stop"
+  },
+  {
+   "detail": "no archive expected",
+   "id": "I6",
+   "metrics": {},
+   "status": "NA",
+   "title": "Result fidelity"
+  },
+  {
+   "detail": "no adopted failover expected",
+   "id": "I7",
+   "metrics": {},
+   "status": "NA",
+   "title": "Report truthfulness"
+  },
+  {
+   "detail": "no side-effect expectation in this scenario",
+   "id": "I8",
+   "metrics": {
+    "sink_calls": {}
+   },
+   "status": "NA",
+   "title": "Exactly-once side effects"
+  },
+  {
+   "detail": "",
+   "id": "I9",
+   "metrics": {
+    "leftovers": {
+     "archive_finalization_jobs": 0,
+     "deployment_leases": 0,
+     "pod_capacity_reservations": 0,
+     "replay_session_leases": 0
+    },
+    "terminal_runs_holding_a_checkpoint": 0,
+    "test_statuses": [
+     "FAILED"
+    ]
+   },
+   "status": "PASS",
+   "title": "Resource hygiene"
+  },
+  {
+   "detail": "",
+   "id": "I10",
+   "metrics": {
+    "slowest_follow_seconds": 0.0
+   },
+   "status": "PASS",
+   "title": "Routing"
+  },
+  {
+   "detail": "",
+   "id": "I11",
+   "metrics": {
+    "controller_restarts": {
+     "controller-1": 0,
+     "controller-2": 0,
+     "controller-3": 0
+    },
+    "longest_unhealthy_seconds": {},
+    "readiness_during_outage": {}
+   },
+   "status": "PASS",
+   "title": "Health semantics"
+  },
+  {
+   "detail": "",
+   "id": "I12",
+   "metrics": {
+    "convergence_seconds": 0.5,
+    "leadership_changes_after": 0,
+    "lease_terms": 1,
+    "quiet_seconds_watched": 49.0
+   },
+   "status": "PASS",
+   "title": "Convergence"
+  },
+  {
+   "detail": "",
+   "id": "I13",
+   "metrics": {
+    "demand_samples": 16
+   },
+   "status": "PASS",
+   "title": "Leader metrics"
+  }
+ ],
+ "measurements": {
+  "baseline_rps": 60.0,
+  "final_status": "FAILED",
+  "min_ratio": 1.0,
+  "stop_delay": 0.6,
+  "unobserved_seconds": 1.0,
+  "zero_seconds": 0
+ },
+ "policy": "fail",
+ "rep": 2,
+ "result": "PASS",
+ "samples": 83,
+ "scenario": "H0"
+}

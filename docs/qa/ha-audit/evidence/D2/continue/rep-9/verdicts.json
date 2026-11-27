@@ -1,0 +1,242 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": true,
+  "load": "continuous",
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "invariants": [
+  {
+   "detail": "",
+   "id": "ENV",
+   "metrics": {
+    "docker_api_max": 0.479,
+    "docker_api_p50": 0.06,
+    "docker_api_p95": 0.118,
+    "hiccups": 1,
+    "stalls": 0,
+    "stalls_tolerated": 0,
+    "ticks": 181,
+    "worst_clock_offset": 0.163
+   },
+   "status": "PASS",
+   "title": "Lab health"
+  },
+  {
+   "detail": "",
+   "id": "FLT",
+   "metrics": {
+    "faults": 3
+   },
+   "status": "PASS",
+   "title": "Faults took effect"
+  },
+  {
+   "detail": "final status COMPLETE; expected one of ['COMPLETE', 'COMPLETED']",
+   "id": "OUT",
+   "metrics": {
+    "error": "",
+    "final_status": "COMPLETE"
+   },
+   "status": "PASS",
+   "title": "Run outcome"
+  },
+  {
+   "detail": "",
+   "id": "I1",
+   "metrics": {
+    "double_admitted_samples": 0,
+    "durable_problems": 0,
+    "generations_seen": [
+     1,
+     2
+    ]
+   },
+   "status": "PASS",
+   "title": "Single leader"
+  },
+  {
+   "detail": "",
+   "id": "I2",
+   "metrics": {
+    "generator_generations": {
+     "generator-1": 2,
+     "generator-2": 2,
+     "generator-3": 2,
+     "generator-4": 2
+    },
+    "max_generator_generation": 2
+   },
+   "status": "PASS",
+   "title": "Stale-generation rejection"
+  },
+  {
+   "detail": "",
+   "id": "I3",
+   "metrics": {
+    "follower_probes": 352,
+    "violations": 0
+   },
+   "status": "PASS",
+   "title": "Follower write rejection"
+  },
+  {
+   "detail": "0 zero-load seconds; lowest second was 1% of baseline; longest stretch below the floor 3 s",
+   "id": "I4",
+   "metrics": {
+    "baseline_rps": 80.0,
+    "dip_seconds": 3,
+    "longest_dip_seconds": 3,
+    "loss_t": 1795799979.45,
+    "low_seconds_near_freeze": 3,
+    "min_ratio": 0.013,
+    "sources": {
+     "10.232.0.21": 105,
+     "10.232.0.22": 105,
+     "10.232.0.23": 106,
+     "10.232.0.24": 105
+    },
+    "sources_lost": [],
+    "stop_delay": 92.5,
+    "tail_ratio": 0.988,
+    "unobserved_seconds": 36.0,
+    "window_seconds": 106,
+    "zero_seconds": 0
+   },
+   "status": "PASS",
+   "title": "Load continuity"
+  },
+  {
+   "detail": "load is not expected to stop in this scenario",
+   "id": "I5",
+   "metrics": {},
+   "status": "NA",
+   "title": "Load stop"
+  },
+  {
+   "detail": "archive counts 9197 requests, the target received 9197 (0.0%); completeness needs_review 92",
+   "id": "I6",
+   "metrics": {
+    "archive_requests": 9197,
+    "completeness_score": "92",
+    "completeness_status": "needs_review",
+    "delta_pct": 0.0,
+    "errors": "0",
+    "p95_ms": "2.814949799999999",
+    "target_requests": 9197
+   },
+   "status": "PASS",
+   "title": "Result fidelity"
+  },
+  {
+   "detail": "",
+   "id": "I7",
+   "metrics": {
+    "failovers": [
+     {
+      "adopted_at": "2026-11-27T17:20:15.216182802Z",
+      "adopted_generators": 4,
+      "gap_seconds": 35.929182802,
+      "generation": 2,
+      "last_observed_at": "2026-11-27T17:19:39.287Z",
+      "prior_generation": 1
+     }
+    ],
+    "final_lease_generation": 2,
+    "observed_unobserved_seconds": 36.0,
+    "report_failover_rows": 8
+   },
+   "status": "PASS",
+   "title": "Report truthfulness"
+  },
+  {
+   "detail": "no side-effect expectation in this scenario",
+   "id": "I8",
+   "metrics": {
+    "sink_calls": {}
+   },
+   "status": "NA",
+   "title": "Exactly-once side effects"
+  },
+  {
+   "detail": "",
+   "id": "I9",
+   "metrics": {
+    "leftovers": {
+     "archive_finalization_jobs": 0,
+     "deployment_leases": 0,
+     "pod_capacity_reservations": 0,
+     "replay_session_leases": 0
+    },
+    "terminal_runs_holding_a_checkpoint": 1,
+    "test_statuses": [
+     "COMPLETE"
+    ]
+   },
+   "status": "PASS",
+   "title": "Resource hygiene"
+  },
+  {
+   "detail": "",
+   "id": "I10",
+   "metrics": {
+    "slowest_follow_seconds": 1.0
+   },
+   "status": "PASS",
+   "title": "Routing"
+  },
+  {
+   "detail": "",
+   "id": "I11",
+   "metrics": {
+    "controller_restarts": {
+     "controller-1": 0,
+     "controller-2": 0,
+     "controller-3": 0
+    },
+    "longest_unhealthy_seconds": {},
+    "readiness_during_outage": {}
+   },
+   "status": "PASS",
+   "title": "Health semantics"
+  },
+  {
+   "detail": "",
+   "id": "I12",
+   "metrics": {
+    "convergence_seconds": 0.9,
+    "leadership_changes_after": 0,
+    "lease_terms": 2,
+    "quiet_seconds_watched": 49.0
+   },
+   "status": "PASS",
+   "title": "Convergence"
+  },
+  {
+   "detail": "",
+   "id": "I13",
+   "metrics": {
+    "demand_samples": 28
+   },
+   "status": "PASS",
+   "title": "Leader metrics"
+  }
+ ],
+ "measurements": {
+  "baseline_rps": 80.0,
+  "final_status": "COMPLETE",
+  "lost_leader": "controller-3",
+  "min_ratio": 0.013,
+  "stop_delay": 92.5,
+  "unobserved_seconds": 36.0,
+  "zero_seconds": 0
+ },
+ "policy": "continue",
+ "rep": 9,
+ "result": "PASS",
+ "samples": 181,
+ "scenario": "D2"
+}
