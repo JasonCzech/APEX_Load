@@ -1,6 +1,6 @@
 # HA leadership and failover audit: working ledger
 
-Status: In progress
+Status: Complete (2026-11-27). Nothing was pushed and no pull request was opened.
 
 This ledger is the resume point for the audit described in
 `HA_FAILOVER_AUDIT_PROMPT.md` (kept untracked in the main checkout). A fresh
@@ -28,39 +28,53 @@ never touches those containers, their volumes or their ports.
 | Phase | Status | Notes |
 |---|---|---|
 | 0 Orientation | Done | Docs, existing harnesses and `execution_leadership.go` read; lease SQL is `pkg/storage/sqlite_schedules.go:1595-1670` (shared by both dialects). |
-| 1 Static audit | Done, lab cross-checks arriving | `STATIC_FINDINGS.md`. Raw reviewer reports are in `evidence/static/raw/` (untracked). Each finding is marked re-read, lab or lead only. |
-| 2 Lab build | Done | `deployments/docker/ha-lab/` and `scripts/ha-lab/`. Checker has 56 unit tests (`make ha-lab-test`). Three independent review rounds so far (`evidence/static/raw/review-round-1.md` to `-3.md`): round 1 found 4 High, 9 Medium, 11 Low; round 2 no High, 6 Medium; round 3 no High, 3 Medium; round 4 Low only (`-4.md`), which ends the review cycle. Everything was fixed except two items left open on purpose: I12 fails when a leader gives up its own term after a generator partition (kept as a product observation), and B8 accepts COMPLETE as well as FAILED and ABORTED. |
-| 3 Scenario matrix | Running since 16:12 UTC, 2026-11-27 | Ten lab instances; one line per repetition in `evidence/batch-<n>.log` (untracked). Two earlier starts were discarded (see "Discarded runs"). |
-| 4 Regression tests | Done for six defects | Build tag `ha_audit_regression`. HA-02, HA-03, HA-14 in `pkg/api/ha_audit_regression_test.go`; HA-04, HA-06 in `pkg/distributed/generatorrpc/ha_audit_regression_test.go`; HA-BUILD-1 in `deployments/docker/dockerignore_embed_regression_test.go`. All fail for the defect's own reason. |
-| 5 Report and deck corrections | Not started | Target file `docs/qa/reviews/ha-leadership-failover-audit-2026-11-27.md`. Results table comes from `python3 scripts/ha-lab/summarize.py --recheck`. |
-| 6 Teardown | Not started | `for n in $(seq 1 10); do HALAB_INSTANCE=$n python3 scripts/ha-lab/lab.py down; done`, then `lab.py leftovers`; `docker builder prune --all --force` and `go clean -cache -testcache` per AGENTS.md. |
+| 1 Static audit | Done | `STATIC_FINDINGS.md`: 14 items answered, defects HA-01 to HA-20 and HA-BUILD-1, risks R-01 to R-16. Raw reviewer reports are in `evidence/static/raw/` (untracked). |
+| 2 Lab build | Done | `deployments/docker/ha-lab/` and `scripts/ha-lab/`. The checker has 66 unit tests (`make ha-lab-test`). |
+| 3 Scenario matrix | Done | 433 valid repetitions of 79 scenarios on up to ten lab instances; 68 attempts set aside as INVALID; all but the last soak attempt were rerun. Results: the report, section 4. Scale runs are in `evidence/scale/`. |
+| 4 Regression tests | Done | Six failing Go tests under the build tag `ha_audit_regression` (HA-02, HA-03, HA-04, HA-06, HA-14, HA-BUILD-1); seven lab scenarios that fail today (HA-05 K3, HA-07 H1 and G5N, HA-08 F7, HA-17 H0T, HA-18 J5c, HA-19 E6-25s, HA-20 F1T). All six Go tests were run again at the end and fail; without the tag the packages build and run no audit test. The existing `TestHAControllerFailoverSoak` passes 100 iterations against a lab PostgreSQL. |
+| 5 Report and deck corrections | Done | `docs/qa/reviews/ha-leadership-failover-audit-2026-11-27.md`; deck corrections are its section 8. |
+| 6 Teardown | Done | `for n in $(seq 1 10); do HALAB_INSTANCE=$n python3 scripts/ha-lab/lab.py down; done`, then `python3 scripts/ha-lab/lab.py leftovers`. |
 
-Nothing is committed yet. When committing, stage paths explicitly: `git add docs/qa/ha-audit` would pick up
-repetitions that are still being written.
+### Reviews of the audit's own tooling
 
-### How to resume
+Independent reviewers (fresh agents working from a snapshot) reviewed the lab and checker before every commit, as `AGENTS.md` requires. Raw reports are in `evidence/static/raw/review-round-*.md` (untracked).
 
-1. `cd` into the worktree. `ps aux | grep run-matrix.sh` shows which batches are alive. For a dead one, remove its stack with `HALAB_INSTANCE=<n> python3 scripts/ha-lab/lab.py down`, delete any `rep-*.lock` directory it left under `evidence/`, and delete repetition directories that have no `verdicts.json`.
-2. Progress: `python3 scripts/ha-lab/summarize.py` (add `--failures` for one example per failing invariant).
-3. Restart an unfinished list with `scripts/ha-lab/run-matrix.sh <instance> "<scenario> [options]" …`. Finished repetitions are skipped; a repetition another instance is running is skipped through its lock.
+| Round | Scope | Result |
+|---|---|---|
+| 1 to 4 | Lab, checker, scenarios, regression tests (first commit) | 4 High, 9 Medium, 11 Low; then 6 Medium; then 3 Medium; then Low only. All fixed. The matrix was restarted from zero after round 1. |
+| 5 | Changes since the first commit (freeze handling, routing check, new expectations, soak retries) | 1 High (seconds left out around lab freezes could hide a real load gap), 1 Medium, 4 Low. All fixed. |
+| 6 | The round-5 fixes and the new scenarios F1T and E6F | 1 High (F1T compared the watched run's archive with a target count that included a second test), 4 Medium, 4 Low. All fixed. |
+| 7 to 12 | The rule for load dips beside a lab freeze (six successive designs), F1T's self-checks | Round 7: 4 Medium. Round 8: 1 High. Rounds 9 to 12: 3, 1, 1 and 1 Medium, each an edge case of setting a failure aside. The rule was then removed: a load failure always stands and only carries a note when low seconds lie beside a freeze. No counted repetition ever depended on it. |
+| 13 | The removal | Low only (4): a note worded too broadly, one test that exercised a stall where it meant a hiccup, one untested boundary, one redundant term. Fixed; no further round, per the review stop rule. |
+| 14 to 19 | Report, static findings, ledger | Round 14: 10 Medium, 3 Low (numbers and wording that went beyond the evidence; no wrong conclusion). Round 15: 6 Medium. Round 16: 3 Medium. Rounds 17 and 18: one Medium each, both about one timing sentence in the proposed deck wording, which was then reduced to what the code and the measurements agree on. Round 19: Low only. All fixed. |
+
+One commit (`41b623254`, the first freeze rule and this ledger) was made without its own review round. Its diff was included in round 5.
+
+### How to rerun anything
+
+1. `make ha-lab-build` once, then `make ha-lab-scenario SCENARIO=<id> ARGS="--policy continue --reps 3"`.
+2. `scripts/ha-lab/run-matrix.sh <instance 1-10> "<scenario> [options]" …` runs a list on one lab instance; finished repetitions are skipped, INVALID ones are redone and the invalid attempt is kept as `rep-N.invalid-K`.
+3. `python3 scripts/ha-lab/summarize.py --recheck` re-evaluates every stored repetition with the current checker and prints the matrix; `--failures` prints one example per failing invariant.
 4. H4 needs `HALAB_OLD_GENERATOR_IMAGE=apexload-generator:local` in the environment.
-5. Before writing the report run `python3 scripts/ha-lab/summarize.py --recheck` once, so every repetition is judged by the final checker.
+5. Do not run Go builds, tests or vets on the machine while scenarios are running: they freeze the Docker VM for 2 to 3 s.
 
-### Matrix plan (reduced profile: 120 s runs, 4 groups of 5 VUsers, fault at +30 s)
+### What was run
 
-| Instance | Scenarios, in order |
+Reduced profile unless stated: 120 s runs, 4 groups of 5 VUsers, fault 30 s after start; three repetitions per scenario and policy, ten for B3, D2, E2 and G1. Results: the report, section 4.
+
+| Group | Scenarios |
 |---|---|
-| 1 | B3 (10 reps per policy), B3L, C1, A3, B1, A1, K1, D1, B2, J5a |
-| 2 | D2 (10), E1, F2, F1, F7, E9, F8, J5c |
-| 3 | E2 (10), E6-5s, E6-9s, E6-11s, E6-25s, E6-31s, E8, K2, J2, C4, K5 |
-| 4 | G1 (10), G1m, G2, J5e, E7-5 |
-| 5 | G5, G5N, H1, H2, H0, H0T, E7-20 |
-| 6 | K3, D4, G3, G4, G7, G1b, E7-50 |
-| 7 | G1c, G8, F10, D3, C3, C2, H4 |
-| 8 | E3, E3T, A4, J8, F5, F3, F4, F6, A5, E5, B8 |
-| 9 | B7, B13, B4, B5, B6, B9, B10, J5 |
-| 10 | L2 (2 h soak), A2 (30 min idle), G6 (chaos loop) |
-| Not started | L1 (`--profile scale`, B3 and G1 alone on the machine), L3 (existing Go soak test against a lab PostgreSQL) |
+| A baseline | A1 cold start, A2 30 min idle, A3 no-failover baseline, A4 follower reads and writes, A5 follower restarts |
+| B leader crash | B1 idle, B2 just after start, B3 steady state, B3L late in the run, B4 during a stage ramp, B5 and B6 during start, B7 during a VUser adjustment, B8 during a stop, B9 and B10 during archive collection and finalization, B13 three concurrent runs |
+| C graceful | C1 SIGTERM, C2 rolling update, C3 forced recreate, C4 deployment lease |
+| D pause | D1 15 s, D2 35 s, D3 120 s, D4 successor paused mid-adoption |
+| E partition and latency | E1 leader loses PostgreSQL, E2 leader loses all generators, E3 and E3T one generator, E5 follower loses PostgreSQL, E6 series (latency on the leader's database link), E6F (on a follower's), E7 series (packet loss), E8 flapping link, E9 leader loses Redis |
+| F data services | F1 PostgreSQL down 15 s, F1T the same timed to cover two renewals, F2 down 45 s, F3 fast restart, F4 connection slots exhausted, F5 lease row locked, F6 backends terminated, F7 Redis down 60 s, F8 Redis flushed, F10 both down |
+| G compound | G1, G1m, G1b, G1c, G2 second failover around adoption, G3 and G4 all controllers down, G5 and G5N leader and generator together, G6 chaos loop, G7 old leader returns, G8 three failovers |
+| H generators | H0 and H0T generator killed under a live leader, H1 and H2 generator killed or restarted in the gap, H4 mixed generator images |
+| J side effects | J2 idempotent create and `apexctl` exit code, J5, J5a, J5c, J5e webhooks, J8 demand gauge |
+| K configuration | K1 SQLite refused, K2 no wrapping key, K3 mismatched keys, K5 shared controller ID |
+| L long and large | L1 scale profile (B3, G1 at 800 VUsers), L2 two-hour soak, L3 the existing Go soak test against a lab PostgreSQL |
 
 Not built as lab scenarios, with the reason, to be carried into the report as BLOCKED or static-only:
 
@@ -86,8 +100,14 @@ Both sets are in `docs/qa/ha-audit/.discarded-overload/` (untracked) and are not
 
 3. **Host builds stall the lab (found 17:13 UTC).** Any Go toolchain run on the host (`go vet`, `go test`, by the audit or by a reviewer) freezes the Docker VM for 2 to 3 s. It shows as zero-load seconds at the same wall-clock second on unrelated instances (16:44, 17:04, 17:10 UTC). The checker now marks a repetition INVALID when the once-a-second Docker poll falls more than 2 s behind or the observer skips more than 2.5 s; 21 of the first 106 repetitions were affected. They are rerun by starting each list again once it has finished (`--skip-existing` reruns INVALID results and keeps the invalid attempt as `rep-N.invalid-K`). Rule for the rest of the audit: no Go builds, tests or vets on this machine while a matrix list is running.
 
+4. **Versions of F1T (20:34 to 22:03 UTC).** The first version retried the start of a test that its own refused start had already left FAILED; its repetitions are discarded (`docs/qa/ha-audit/.discarded-overload/f1t-first-version/`). The second created a new test per attempt and is sound in what it recorded, but did not verify the outage against the lease row and worded its failure from the wrong starting time; its six repetitions are kept as `evidence/F1T/<policy>/rep-4` to `rep-6`, with a note in each `meta.json`. The third version produced `rep-1` to `rep-3` and, as a late check of the final code, `rep-7`.
+
+5. **Soak attempts.** Four. The first stopped after 54 minutes on an artefact of the lab's edge (DNS-based server state; the edge now uses fixed addresses) and is INVALID. The second stopped after 68 minutes at the first run that could not be started; it is kept as `evidence/L2/continue/rep-1.ended-early-68min/` and counted, because what stopped it is defect HA-20. The third was aborted after 54 minutes when the Docker daemon stalled and a call timed out (INVALID). The fourth ran the full two hours with 47 of 47 runs completed; one 8.3 s lab stall, just over the 8 s limit, makes it INVALID by rule, and its outcomes are reported for information.
+
 ### Lab facts worth knowing
 
+- The owner approved raising Docker Desktop from 8 to 10 CPUs for the scale run. It was not needed (a scale stack uses under 2 CPUs), so Docker Desktop was never changed or restarted, and the owner's own containers were not touched.
+- Late in the day the Docker VM froze for 8 to 10 s several times (21:07 to 21:52 UTC), with only a few lab instances running. Running two scale stacks at once made it worse. One scale stack at a time, and at most four reduced-profile instances beside it, was stable.
 - Stack start to one admitted leader: about 9 s. One repetition: about 200 s.
 - A run with N groups uses N generators (one group per generator at this size). Generator-loss tolerance needs a spare generator that is not in the run, so those scenarios use 3 groups.
 - Adoption itself takes about 20 ms after the lease is acquired. A kill cannot be timed into it; G1m slows the standbys' generator links to widen the window.
@@ -96,60 +116,48 @@ Both sets are in `docs/qa/ha-audit/.discarded-overload/` (untracked) and are not
 
 ## Claims under test
 
-Verdicts: Confirmed, Partially confirmed, Refuted, Unverified. "Static" is the
-code reading; "Lab" is the Docker evidence.
+Evidence and wording are in the report, section 3. Verdicts only here.
 
-| ID | Claim (short) | Static | Lab | Verdict |
-|---|---|---|---|---|
-| C1 | One leader; TTL 30 s, renew 10 s | pending | pending | |
-| C2 | HA refuses to start without `APEXLOAD_STORE=postgres` | pending | pending | |
-| C3 | Followers serve reads, execution writes get 503, scheduler idle | pending | pending | |
-| C4 | Recovery order, admission closed until recovered | pending | pending | |
-| C5 | Step down after 30 s of failed renewals or lease loss | pending | pending | |
-| C6 | Generation fencing on every generator call | pending | pending | |
-| C7 | Fail policy: load stops within 30 s, run FAILED | pending | pending | |
-| C8 | Continue policy: orphan up to 45 s, adopt in one claim | pending | pending | |
-| C9 | Measured: no load drop, 24–32 s unobserved, archive within 0.2% | n/a | pending | |
-| C10 | Adoption token saved before any generator sees it | pending | pending | |
-| C11 | Adoption needs Postgres and a wrapping key | pending | pending | |
-| C12 | SIGTERM hands off and releases the lease at once | pending | pending | |
-| C13 | Unadoptable runs end FAILED once generators prove stopped; admin attestation | pending | pending | |
-| C14 | Postgres down: readiness 503, liveness healthy, step-down, self-recovery | pending | pending | |
-| C15 | Redis-only outage: lease holds, runs continue | pending | pending | |
-| C16 | Controller–generator partition: generator stops and writes a durable fence | pending | pending | |
-| C17 | Tolerated generator loss, except while leaderless | pending | pending | |
-| C18 | Only the leader publishes KEDA demand; stale demand expires | pending | pending | |
-| C19 | Root-cause jobs: 2 per controller, 5-minute lease, takeover, late results rejected | pending | pending | |
-| C20 | Supervision deadman 30–60 s TTL, renewed every 10 s | pending | pending | |
-| C21 | Report has Controller-failover and Completeness sections | pending | pending | |
-| C22 | Archive finalization intent retried; orphan archives recovered | pending | pending | |
-| C23 | Deployment lease blocks starts except its own smoke run | pending | pending | |
-| C24 | CI idempotency key; exit code 3 for transport errors | pending | pending | |
+| ID | Claim (short) | Verdict |
+|---|---|---|
+| C1 | One leader; TTL 30 s, renew 10 s | Confirmed |
+| C2 | HA refuses to start without `APEXLOAD_STORE=postgres` | Confirmed |
+| C3 | Followers serve reads, execution writes get 503, scheduler idle | Confirmed for run mutations |
+| C4 | Recovery order, admission closed until recovered | Partially confirmed |
+| C5 | Step down after 30 s of failed renewals or lease loss | Partially confirmed |
+| C6 | Generation fencing on every generator call | Partially confirmed (HA-06, HA-12) |
+| C7 | Fail policy: load stops within 30 s, run FAILED | Confirmed |
+| C8 | Continue policy: orphan up to 45 s, adopt in one claim | Confirmed, with exceptions (HA-03, HA-05, HA-07, HA-20) |
+| C9 | Measured: no load drop, 24–32 s unobserved, archive within 0.2% | Confirmed, numbers restated |
+| C10 | Adoption token saved before any generator sees it | Confirmed |
+| C11 | Adoption needs Postgres and a wrapping key | Confirmed for a missing key (HA-05 for a wrong one) |
+| C12 | SIGTERM hands off and releases the lease at once | Confirmed, with a timing note |
+| C13 | Unadoptable runs end FAILED once generators prove stopped; admin attestation | Partially confirmed (false for continue-policy runs, HA-07) |
+| C14 | Postgres down: readiness 503, liveness healthy, step-down, self-recovery | Partially confirmed (HA-20) |
+| C15 | Redis-only outage: lease holds, runs continue | Partially confirmed (HA-08, HA-09) |
+| C16 | Controller–generator partition: generator stops and writes a durable fence | Confirmed |
+| C17 | Tolerated generator loss, except while leaderless | Partially confirmed (HA-17) |
+| C18 | Only the leader publishes KEDA demand; stale demand expires | Confirmed for the gauge |
+| C19 | Root-cause jobs: 2 per controller, 5-minute lease, takeover, late results rejected | Unverified |
+| C20 | Supervision deadman 30–60 s TTL, renewed every 10 s | Unverified in the lab |
+| C21 | Report has Controller-failover and Completeness sections | Partially confirmed (HA-02) |
+| C22 | Archive finalization intent retried; orphan archives recovered | Unverified |
+| C23 | Deployment lease blocks starts except its own smoke run | Partially confirmed |
+| C24 | CI idempotency key; exit code 3 for transport errors | Confirmed |
+| C25 | The lease generation only ever rises | Confirmed |
+| C26 | Controllers starting together do not race on the schema | Confirmed |
+| C27 | A leader frozen past the TTL cannot act when it wakes | Confirmed |
+| C28 | An idle installation keeps one leader | Confirmed |
 
-Extra claims found in code or docs are added as C25+ once the static audit is
-reconciled.
+## Closed and deferred
 
-## Scenario table
+Closed: every phase above; every claim has a verdict; every defect has a severity, evidence and a proposed fix in the report, section 5.
 
-Filled in after the static audit seeds the matrix.
+Deferred, each with its reason in the report (section 4 "Blocked or not built" and section 7):
 
-## Open questions
-
-- None blocking. Shared archive storage in the lab is one volume mounted in all three controllers (see the lab README).
-
-## Defect stubs
-
-See `STATIC_FINDINGS.md` section 2 for the full table. Lab status so far (validation repetitions, final tooling):
-
-| ID | Lab status |
-|---|---|
-| HA-01 | Old leader's Stop is sent and rejected; the run survives (E1). S3. |
-| HA-02 | Two forms seen. Overstated: record says about 57 s where observers saw 28 s (D2, G1m). Missing: the record has no `gap_seconds` and no `last_observed_at` at all (B3, B4). Which one depends on when the successor first loaded the run. |
-| HA-16 (new) | Every continue-policy run keeps its continuity checkpoint row after it ends, failover or not (A4 with no fault: 1 terminal run holding a checkpoint). |
-| HA-17 (new) | H0T at 120 s: a loss-tolerant run whose generator was killed under a live leader lost that generator's share for the rest of the run (target load 60 to 40 requests/s; the spare never sent a request, although the shard record names it) and then ended FAILED with "remote archive stage failed: fetch archive manifest from gen-2". E3T at 120 s (link cut, not kill) ended FAILED with "steady-state duration expired before replacement commit". A replacement commits only after the lost generator's fence, about 77 s (fail) to 92 s (continue) after the loss, so both scenarios now run 300 s and require the load to come back; the 120 s repetitions are deleted, not counted. |
-| HA-05 | Reproduced 3 of 3 (K3): with a different wrapping key on each controller, recovery fails with "run adoption key access failed" and is retried; controllers take the lease in turn (4 to 5 acquisitions each in 7 minutes), none is ever admitted, and the run stays RUNNING in the database after its generators stopped at about +47 s. |
-| HA-07 | Reproduced 2 of 2 (G5 continue): a generator killed while no controller leads leaves a continue-policy run STOPPING, and the attestation route answers 409 "test is not an interrupted distributed run awaiting generator stop proof". Fail policy, same fault, 3 of 3: attestation 200, run FAILED (claim C13 holds there). |
-| Two missed renewals | From the code (round-3 review): two consecutive failed lease renewals let the generators' epoch lapse at about +28 s, which stops fail-policy runs and orphans continue-policy runs even if leadership is kept. F1 (PostgreSQL down 15 s) and E8 will show how often. |
-| HA-BUILD-1 | Reproduced: both image builds fail on `main`; failing regression test added. |
-| C11 | K2 passes: with no wrapping key the launch preflight warns and a continue-policy run behaves as fail. |
-| C3 | A4 passes: followers answer reads 200 and stop, scale and create 503. |
+- Scenarios I1 and I2 (clock offsets), J3 (dashboard), J7 (object store), K4 (mixed controller builds): blocked in Docker.
+- Scenarios J1, J4, J6, B11, B12, H3, H5, H6: not built.
+- The smoke-run exception of the deployment lease (C23): needs a CI identity.
+- Everything in the report's section 7: needs AKS or several nodes.
+- Defects found by reading and not exercised (HA-09, HA-10, HA-12) and risks R-02, R-03, R-06, R-10, R-12 to R-14: no lab evidence either way.
+- No production code was changed. Fixes are proposals only.
