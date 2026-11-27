@@ -37,7 +37,8 @@ PROFILES = {
     # duration (s), groups, VUsers per group, fault offset (s after start), quiet seconds watched after convergence
     "reduced": {"duration": 120, "groups": 4, "vusers": 5, "fault_at": 30, "quiet": 45},
     "full": {"duration": 300, "groups": 4, "vusers": 25, "fault_at": 60, "quiet": 300},
-    "scale": {"duration": 240, "groups": 4, "vusers": 200, "fault_at": 60, "quiet": 60},
+    # A scale run's archive holds hundreds of thousands of requests: give its report four times as long.
+    "scale": {"duration": 240, "groups": 4, "vusers": 200, "fault_at": 60, "quiet": 60, "archive_patience": 4},
 }
 
 
@@ -240,7 +241,7 @@ class Run:
             for name, path in (("report.csv", "archive/report?profile=engineer&format=csv"), ("report.html", "report?profile=engineer")):
                 status, body = 0, b""
                 for base in bases:  # every replica reads the shared archive; take the first that has it
-                    status, _, body = halab.http("GET", f"{base}/api/v1/tests/{self.test_id}/{path}", timeout=30)
+                    status, _, body = halab.http("GET", f"{base}/api/v1/tests/{self.test_id}/{path}", timeout=30 * self.profile.get("archive_patience", 1))
                     if status == 200:
                         break
                 (raw / name).write_bytes(body if status == 200 else f"HTTP {status}\n".encode() + body[:2000])
@@ -388,7 +389,7 @@ def run_rep(scenario, policy: str, rep: int, seed: int, profile: str, out: Path,
         except LabError as err:
             run.mark("not_converged", detail=str(err))
         if scenario.needs_run and scenario.wait_archive:
-            deadline = time.time() + scenario.wait_archive
+            deadline = time.time() + scenario.wait_archive * run.profile.get("archive_patience", 1)
             while time.time() < deadline:
                 status, _, _ = halab.http("GET", f"http://127.0.0.1:{halab.port('edge')}/api/v1/tests/{run.test_id}/archive/report?profile=engineer&format=csv", timeout=10)
                 if status == 200:

@@ -31,11 +31,21 @@ collects evidence and runs `check_invariants.py` on it. Results land in
 instance; start several with different instance numbers to run side by side.
 
 Resources: one instance uses well under 1 CPU and about 0.3 GB at the reduced
-load profile. The limit on parallel instances is the Docker API, not CPU: the
-audit ran ten instances on Docker Desktop with 8 CPUs and 15.6 GiB. Every
-observer tick times one Docker API call, and the checker marks a repetition
-INVALID (rerun, never counted) when that latency exceeds 1 s at the 95th
-percentile.
+load profile, and under 2 CPUs at the scale profile (800 VUsers, about 3 200
+requests/s). The limit on parallel instances is the Docker API and the host,
+not CPU: the audit ran ten instances on Docker Desktop with 8 CPUs and
+15.6 GiB, and saw the Docker VM freeze for 2 to 3 s every few minutes. Do not
+run Go builds on the host while scenarios are running; they cause the same
+freeze.
+
+The checker guards against the lab's own noise. Every observer tick times one
+Docker API call. A repetition is INVALID (rerun, never counted) when that
+latency exceeds 1 s at the 95th percentile or when the once-a-second poll runs
+more than a second late. A shorter freeze does not invalidate and changes no
+verdict. When the load-continuity check fails and some of its low seconds lie
+within 2 s of such a freeze, the failure stands and its text says so: run the
+repetition again before holding the dip against the product.
+`check_invariants.py` (`environment_health`, `check`) has the exact rules.
 
 ## What is in the stack
 

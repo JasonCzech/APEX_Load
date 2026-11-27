@@ -272,6 +272,8 @@ services:
   edge:
     image: haproxy:3.0-alpine
     restart: unless-stopped
+    environment:
+      HALAB_NET: "${HALAB_NET:-231}"
     volumes:
       - ./edge/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
     ports: ["127.0.0.1:${HALAB_PORT_PREFIX:-28}080:8080", "127.0.0.1:${HALAB_PORT_PREFIX:-28}084:8404"]

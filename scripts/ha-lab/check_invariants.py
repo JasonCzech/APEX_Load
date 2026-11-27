@@ -329,6 +329,10 @@ def load_numbers(ev: Evidence) -> dict:
     window = [(s, totals.get(s, 0)) for s in range(start, end + 1)]
     out = {"baseline_rps": baseline, "window_seconds": len(window), "totals": totals, "loss_t": loss}
     if window and baseline:
+        near = freeze_seconds(ev)
+        low = float(ev.expect.get("load_floor", 0.5)) * baseline
+        out["low_seconds_near_freeze"] = sum(1 for sec, n in window if sec in near and n < low)
+    if window and baseline:
         floor = float(ev.expect.get("load_floor", 0.5)) * baseline
         out["zero_seconds"] = sum(1 for _, n in window if n == 0)
         out["dip_seconds"] = sum(1 for _, n in window if n < floor)
@@ -385,6 +389,13 @@ def unobserved_window(ev: Evidence) -> float | None:
     return round(longest, 1) if last_progress is not None else None
 
 
+def load_continuous(ev: Evidence, numbers: dict) -> bool:
+    """The I4 rule: no empty second, no five-second dip, no generator lost, and the load back where required."""
+    lost = [] if ev.expect.get("sources_may_change") else numbers["sources_lost"]
+    recovered = not ev.expect.get("load_recovers") or (numbers.get("tail_ratio") or 0) >= 0.9
+    return numbers["zero_seconds"] == 0 and numbers["longest_dip_seconds"] < 5 and not lost and recovered
+
+
 def i4_i5_load(ev: Evidence) -> list[dict]:
     mode = ev.expect.get("load")
     numbers = load_numbers(ev)
@@ -396,7 +407,7 @@ def i4_i5_load(ev: Evidence) -> list[dict]:
         else:
             lost = [] if ev.expect.get("sources_may_change") else numbers["sources_lost"]
             recovered = not ev.expect.get("load_recovers") or (numbers.get("tail_ratio") or 0) >= 0.9
-            ok = numbers["zero_seconds"] == 0 and numbers["longest_dip_seconds"] < 5 and not lost and recovered
+            ok = load_continuous(ev, numbers)
             out.append(verdict("I4", "Load continuity", "PASS" if ok else "FAIL",
                                f"{numbers['zero_seconds']} zero-load seconds; lowest second was {numbers['min_ratio']:.0%} of baseline; "
                                f"longest stretch below the floor {numbers['longest_dip_seconds']} s"
@@ -593,7 +604,11 @@ def i10_routing(ev: Evidence) -> dict:
                 pending_since = sample["t"]
         else:
             pending_since = None
-        if served and served not in leaders:
+        answer = ((sample.get("controllers") or {}).get(served) or {}) if served else {}
+        # Only a controller that itself answered "not the leader" counts. A probe that got no
+        # answer (the observer's own request failed) says nothing about who is admitted.
+        refused = isinstance(answer.get("execution"), int) and answer["execution"] >= 400 and fresh(sample, answer, "execution")
+        if served and served not in leaders and refused:
             wrong_run += 1
             if wrong_run == 3:
                 problems.append(f"{sample['utc']}: leader-only route served by {served}, which is not admitted")
@@ -655,7 +670,7 @@ def i11_health(ev: Evidence) -> dict:
         for begin, end in outage_windows(ev, service):
             seen = total = 0
             for sample in ev.timeline:
-                if begin + 15 <= sample["t"] <= end:
+                if begin + (15 if service == "postgres" else 3) <= sample["t"] <= end:
                     for name, c in (sample.get("controllers") or {}).items():
                         if name in touched or c.get("readiness") in (None, 0):
                             continue
@@ -665,6 +680,10 @@ def i11_health(ev: Evidence) -> dict:
                 readiness[service] = {"seconds": round(end - begin, 1), "not_ready_fraction": round(seen / total, 3), "samples": total}
                 if service == "postgres" and total >= 15 and seen / total < 0.9:
                     problems.append(f"readiness was 503 in only {seen / total:.0%} of samples during the PostgreSQL outage")
+                # Redis is not on the lease path: a scenario may require the controllers to stay ready without it.
+                if service == "redis" and ev.expect.get("ready_without_redis") and total >= 15 and seen / total > 0.1:
+                    problems.append(f"readiness was 503 in {seen / total:.0%} of samples during a Redis-only outage, "
+                                    "although the lease store was healthy and the run went on")
     return verdict("I11", "Health semantics", "FAIL" if problems else "PASS", "; ".join(problems), controller_restarts=restarts,
                    readiness_during_outage=readiness, longest_unhealthy_seconds=longest_unhealthy)
 
@@ -708,8 +727,30 @@ def i12_convergence(ev: Evidence) -> dict:
         problems.append(f"took {took} s to return to one admitted leader (bound {bound} s)")
     if changes:
         problems.append(f"leadership changed {changes} time(s) in the {watched} s watched after convergence")
+    # A fault confined to one replica may cost that replica the lease. A replica the fault never
+    # touched must keep a lease it holds: losing it to another replica means the fault spread.
+    generations = [s["lease"]["generation"] for s in ev.timeline if (s.get("lease") or {}).get("present")]
+    terms = max(generations) - min(generations) + 1 if generations else 0
+    if ev.expect.get("healthy_keeps_lease"):
+        touched = ev.touched_controllers()
+        held: list[tuple[int, str]] = []
+        for sample in ev.timeline:
+            lease = sample.get("lease") or {}
+            if lease.get("present") and lease.get("holder") and (not held or held[-1][0] != lease["generation"]):
+                held.append((lease["generation"], lease["holder"]))
+        # The generation rises only when a new owner token takes the row, and a token is minted only
+        # by a replica that is not leading: any change under an untouched holder is a lost term,
+        # even if the same replica gets the lease back.
+        for (generation, holder), (next_generation, successor) in zip(held, held[1:]):
+            if holder in touched and next_generation - generation > 1:
+                problems.append(f"generation(s) between {generation} and {next_generation} were never sampled; "
+                                "whether a healthy replica held and lost the lease in between cannot be told")
+            if holder not in touched:
+                unseen = f" (generation{'s' if next_generation - generation > 2 else ''} in between not sampled)" if next_generation - generation > 1 else ""
+                problems.append(f"{holder}, which the fault never touched, lost the lease it held at generation {generation}; "
+                                f"generation {next_generation} was held by {successor}{unseen}")
     return verdict("I12", "Convergence", "FAIL" if problems else "PASS", "; ".join(problems), convergence_seconds=took,
-                   quiet_seconds_watched=watched, leadership_changes_after=changes)
+                   quiet_seconds_watched=watched, leadership_changes_after=changes, lease_terms=terms)
 
 
 def i13_leader_metrics(ev: Evidence) -> dict:
@@ -736,6 +777,81 @@ def i13_leader_metrics(ev: Evidence) -> dict:
     return verdict("I13", "Leader metrics", "FAIL" if stale else "PASS", "; ".join(stale[:5]), demand_samples=seen)
 
 
+MAX_TOLERATED_STALL = 8.0  # seconds; a longer freeze threatens a 10 s lease renewal and always invalidates
+STALL_MARGIN = 2            # seconds on each side of a freeze in which a load dip may be the lab's
+
+
+def _freeze_ticks(ev: Evidence) -> list[tuple[float, str, float, float, float]]:
+    """Per observer tick: (host time, UTC text, seconds the Docker poll is late, seconds the observer skipped, Docker call seconds).
+
+    The once-a-second poll stamps its reading when the call *starts*, so a healthy reading is
+    already up to one second old; "late" is measured beyond that second.
+    """
+    out = []
+    previous_t = None
+    for index, sample in enumerate(ev.timeline):
+        containers = sample.get("containers") or {}
+        at = containers.get("at")
+        call = containers.get("_docker_seconds")
+        late = max(0.0, sample["t"] - at - 1.0) if isinstance(at, (int, float)) else 0.0
+        skipped = sample["t"] - previous_t if previous_t is not None else 0.0
+        previous_t = sample["t"]
+        if index >= 5:
+            out.append((sample["t"], sample.get("utc", ""), late, skipped, call if isinstance(call, (int, float)) else 0.0))
+    return out
+
+
+def lab_stalls(ev: Evidence) -> list[tuple[float, float, float, str]]:
+    """Moments at which the whole lab (or the host) froze: (begin, end, seconds, UTC text of the first tick).
+
+    A stall is the once-a-second Docker poll running more than 1 s late (its reading more than
+    2 s old), or the observer itself skipping more than 2.5 s. A frozen lab also freezes the
+    generators and the target, so the target shows a dip nobody under test caused. Ticks within
+    5 s of each other are one stall. Scenarios that are Docker-heavy by design opt out.
+    """
+    stalls: list[tuple[float, float, float, str]] = []
+    if ev.expect.get("docker_heavy"):
+        return stalls
+    for t, utc, late, skipped, _ in _freeze_ticks(ev):
+        if late > 1.0 or skipped > 2.5:
+            size = round(max(late + 1.0, skipped), 1)
+            begin = t - size
+            if stalls and t - stalls[-1][1] <= 5:
+                first_begin, _, seconds, first_utc = stalls[-1]
+                stalls[-1] = (min(first_begin, begin), t, max(seconds, size), first_utc)
+            else:
+                stalls.append((begin, t, size, utc))
+    return stalls
+
+
+def lab_hiccups(ev: Evidence) -> list[tuple[float, float]]:
+    """Freezes too short to invalidate a repetition: (begin, end) in host time.
+
+    One Docker call slower than 1 s (they normally take 50 ms), or the poll or the observer
+    running most of a second late. Unrelated lab instances show the same one-to-two-second dip
+    at these moments, so a dip of that size at that moment is the lab's.
+    """
+    hiccups: list[tuple[float, float]] = []
+    if ev.expect.get("docker_heavy"):
+        return hiccups
+    for t, _, late, skipped, call in _freeze_ticks(ev):
+        size = max(call if call > 1.0 else 0.0, late + 1.0 if late > 0.9 else 0.0, skipped if skipped > 1.8 else 0.0)
+        if size:
+            hiccups.append((t - size, t))
+    return hiccups
+
+
+def freeze_seconds(ev: Evidence) -> set[int]:
+    """Target seconds in which a load dip may be the lab's own doing: around every short hiccup
+    and every stall. They change no verdict; a failed load check that has low seconds among them
+    carries a note saying so (see `check`)."""
+    spans = lab_hiccups(ev)  # every tick of a stall is also a hiccup, so stalls are covered
+    out: set[int] = set()
+    for begin, end in spans:
+        out.update(range(int(begin) - STALL_MARGIN, int(end) + STALL_MARGIN + 1))
+    return out
+
+
 def environment_health(ev: Evidence) -> dict:
     """Was the lab itself healthy enough for this repetition to count?
 
@@ -760,22 +876,15 @@ def environment_health(ev: Evidence) -> dict:
     offsets = [abs(v) for s in ev.timeline for v in ((s.get("lease") or {}).get("clock_offset"), (s.get("target") or {}).get("clock_offset"))
                if isinstance(v, (int, float))]
     worst_offset = max(offsets) if offsets else None
-    # A stall: the once-a-second Docker poll fell more than 2 s behind, or the observer itself
-    # skipped more than 2.5 s. Either way the whole lab (or the host) froze for a moment, and a
-    # frozen lab also freezes the generators and the target.
-    stalls = []
-    previous_t = None
-    for index, sample in enumerate(ev.timeline):
-        at = (sample.get("containers") or {}).get("at")
-        behind = sample["t"] - at if isinstance(at, (int, float)) else 0.0
-        skipped = sample["t"] - previous_t if previous_t is not None else 0.0
-        previous_t = sample["t"]
-        if index >= 5 and (behind > 2.0 or skipped > 2.5) and not ev.expect.get("docker_heavy"):
-            if not stalls or sample["t"] - stalls[-1][0] > 5:
-                stalls.append((sample["t"], sample["utc"], round(max(behind, skipped), 1)))
+    stalls = lab_stalls(ev)
+    tolerated = [stall for stall in stalls if ev.expect.get("tolerate_stalls") and stall[2] <= MAX_TOLERATED_STALL]
+    stalls = [stall for stall in stalls if stall not in tolerated]
     problems = []
     if stalls:
-        problems.append("the lab stalled " + ", ".join(f"for {seconds} s at {utc[11:19]}" for _, utc, seconds in stalls[:4]))
+        problems.append("the lab stalled " + ", ".join(f"for {seconds} s at {utc[11:19]}" for _, _, seconds, utc in stalls[:4]))
+    void = ev.marks("fault_not_as_intended")
+    if void:
+        problems.append("the scenario could not inject its fault as intended: " + str(void[0].get("detail", ""))[:200])
     if p95 > 1.0:
         problems.append(f"Docker API p95 latency {p95:.2f} s")
     if ended and began and covered < 0.9 * (ended - began):
@@ -784,11 +893,15 @@ def environment_health(ev: Evidence) -> dict:
         problems.append("the observer never read the lease row")
     if worst_offset is not None and worst_offset > 2.0:
         problems.append(f"lab clocks differ from the host by up to {worst_offset:.1f} s (target counts and marks use different clocks)")
-    if missing / len(seconds) > 0.05:
+    # The first tick or two can precede the first Docker answer; that says nothing about lab health.
+    if missing > 2 and missing / len(seconds) > 0.05:
         problems.append(f"{missing} of {len(seconds)} ticks had no Docker reading")
-    return verdict("ENV", "Lab health", "INVALID" if problems else "PASS", "; ".join(problems),
+    note = (f"{len(tolerated)} lab stalls (longest {max(stall[2] for stall in tolerated)} s) tolerated in this long repetition"
+            if tolerated else "")
+    return verdict("ENV", "Lab health", "INVALID" if problems else "PASS", "; ".join(problems) or note,
                    docker_api_p50=seen[len(seen) // 2], docker_api_p95=p95, docker_api_max=seen[-1], ticks=len(ev.timeline),
-                   worst_clock_offset=worst_offset, stalls=len(stalls))
+                   worst_clock_offset=worst_offset, stalls=len(stalls) + len(tolerated), stalls_tolerated=len(tolerated),
+                   hiccups=len(lab_hiccups(ev)))
 
 
 def faults_in_effect(ev: Evidence) -> dict:
@@ -849,6 +962,13 @@ def check(ev: Evidence) -> dict:
     if ev.meta.get("runner_error"):
         invariants.insert(0, verdict("RUN", "Scenario execution", "FAIL", ev.meta["runner_error"]))
     health = environment_health(ev)
+    load = next((i for i in invariants if i["id"] == "I4"), None)
+    if load and load["status"] == "FAIL" and load["metrics"].get("low_seconds_near_freeze"):
+        # The verdict is not changed: a load failure stands. But some of its low seconds lie beside
+        # a lab freeze, which also pauses the generators and the target, so say so. The repetition
+        # should be run again before the dip is held against the product.
+        load["detail"] += (f"; note: {load['metrics']['low_seconds_near_freeze']} of the low-load seconds lie within {STALL_MARGIN} s of a lab freeze "
+                           "(a freeze pauses generators and target too): if the failure rests on those seconds, rerun before treating it as the product's")
     invariants.insert(0, health)
     failed = [i["id"] for i in invariants if i["status"] == "FAIL"]
     conclusive = set(MUST_BE_CONCLUSIVE)

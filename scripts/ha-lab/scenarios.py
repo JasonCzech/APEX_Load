@@ -57,7 +57,8 @@ class Scenario:
             self.prepare(run)
 
     def max_wait(self, run) -> float:
-        return run.profile["duration"] + self.extra_wait
+        # A scale run's finalization takes minutes: its profile stretches the wait for the terminal state too.
+        return run.profile["duration"] + self.extra_wait * run.profile.get("archive_patience", 1)
 
     def expectation(self, policy: str) -> dict:
         value = self.expect(policy) if callable(self.expect) else dict(self.expect)
@@ -80,6 +81,15 @@ def leader_loss(policy: str, **extra) -> dict:
     base = dict(SURVIVES if policy == "continue" else FAILS)
     base["leader_loss"] = True
     base.update(extra)
+    return base
+
+
+def graceful_loss(policy: str, **extra) -> dict:
+    """A leader stopped gracefully: continue-policy runs are handed off; the others are stopped
+    by the departing leader itself, which records them as ABORTED (a crash leaves FAILED)."""
+    base = leader_loss(policy, **extra)
+    if policy != "continue":
+        base["terminal"] = ["ABORTED", "FAILED"]
     return base
 
 
@@ -247,7 +257,7 @@ def c1_sigterm(run) -> None:
     run.wait_new_leader(leader)
 
 
-register(Scenario("C1", "Leader SIGTERM mid-run (graceful handoff)", c1_sigterm, expect=leader_loss))
+register(Scenario("C1", "Leader SIGTERM mid-run (graceful handoff)", c1_sigterm, expect=graceful_loss))
 
 
 def c2_rolling_update(run) -> None:
@@ -263,7 +273,7 @@ def c2_rolling_update(run) -> None:
 
 
 register(Scenario("C2", "Rolling update of all three controllers during one run", c2_rolling_update, load={"duration": 180},
-                  expect=lambda p: leader_loss(p, stable_after_failover=False)))
+                  expect=lambda p: graceful_loss(p, stable_after_failover=False)))
 
 
 # --- D. paused (zombie) leader -------------------------------------------------------------------
@@ -359,6 +369,108 @@ def postgres_outage(seconds: int) -> Callable:
 
 
 register(Scenario("F1", "PostgreSQL down 15 s (below the TTL)", postgres_outage(15), expect=unaffected))
+
+
+def f1t_two_missed_renewals(run) -> None:
+    """PostgreSQL away for exactly two renewal ticks, back before the third.
+
+    The leader renews every 10 s and keeps its lease until 30 s after the last renewal that
+    worked, so it survives this. The question is what its generators and its run do, and
+    whether the installation can start a test afterwards.
+    """
+    run.at(run.profile["fault_at"])
+    deadline = time.time() + 25
+    row = None
+    while time.time() < deadline:
+        row = lab.lease_row()
+        if row and 7.5 <= row["renewed_ago"] <= 8.5:
+            break
+        time.sleep(0.2)
+    else:
+        # The lease row could not be caught 8 s after a renewal: the lab's timing, not a finding.
+        run.mark("fault_not_as_intended", detail=f"could not time the outage against a renewal: {row}")
+        return
+    run.mark("fault_begin", how="postgres down 15 s, starting 8 s after a renewal (two ticks missed)", renewed_ago=row["renewed_ago"],
+             generation=row["generation"])
+    faults.pg_stop()
+    time.sleep(15)
+    faults.pg_start()
+    back = time.time()
+    after: dict = {}
+    for _ in range(25):  # the database answers a moment after its container is back
+        after = lab.lease_row() or {}
+        if after:
+            break
+        time.sleep(0.2)
+    run.mark("postgres_back", renewed_ago=after.get("renewed_ago"), generation=after.get("generation"))
+    run.notes["lease_renewed_ago_when_postgres_returned"] = after.get("renewed_ago")
+    renewed_before = row["db_now"] - row["renewed_ago"]
+    since_renewal = after["db_now"] - renewed_before if after else None
+    # A renewal that landed before the database went away defeats the timing. One that landed after it
+    # came back is the third renewal succeeding, which is what this scenario is about.
+    renewed_now = after["db_now"] - after["renewed_ago"] if after else None
+    # (The row was read about 8 s after a renewal, so the next tick is due about 2 s after that read;
+    # nothing can land during the 15 s outage, and the tick after it lands 15 s or more after the read.)
+    renewal_got_through = (bool(after) and after.get("generation") == row["generation"]
+                           and renewed_now - renewed_before > 0.5 and renewed_now < row["db_now"] + 10.0)
+    if since_renewal is None or since_renewal >= 28 or renewal_got_through:
+        # The fault did not do what this scenario is about: the row could not be read, the database
+        # was away so long that the third renewal had no time left, or a renewal got through. That
+        # is the lab's timing, not a finding: the repetition is marked so the checker sets it aside,
+        # and the run is left to finish. (A lease that changed hands inside the 28 s is the product's
+        # doing and is judged.)
+        run.mark("fault_not_as_intended", detail=f"the outage did not cover exactly two renewals: before {row}, after {after}")
+        return
+    final = run.wait_terminal(run.profile["duration"] + 120)
+    ended = time.time()
+    still_running = final not in ("COMPLETE", "COMPLETED", "FAILED", "ABORTED", "STOPPED", "CANCELLED")
+    if still_running:
+        run.failures.append(f"the first run was still {final or 'unknown'} {int(ended - back)} s after PostgreSQL returned")
+    run.notes["first_run_status"] = final
+    run.notes["first_run_error"] = (run.test().get("error") or "")[:200]
+    # Can the installation run a test now that the first run is over and its generators are free?
+    # A new short test every 10 s (a refused start can leave its test FAILED, so each attempt gets
+    # its own) until one is accepted, for up to 5 minutes. Times are counted from PostgreSQL's return.
+    run.notes["first_run_ended_seconds_after_postgres_back"] = round(ended - back, 1)
+    started_after = None
+    attempts: list[dict] = []
+    while time.time() - ended < 300:
+        since = round(time.time() - back, 1)
+        try:
+            run.wait_edge(10)
+            test_id = run.create_test(f"halab-after-outage-{len(attempts) + 1}", duration=30)
+            status, body = run.start_test(test_id)
+            after = (run.test(test_id).get("status") or "") if status not in (200, 202) else "started"
+        except LabError as err:
+            test_id, status, body, after = "", 0, str(err), ""
+        attempts.append({"seconds_after_postgres_back": since, "http": status, "test_status_after": after,
+                         "answer": "" if status in (200, 202) else str(body)[:160]})
+        if status in (200, 202):
+            started_after = since
+            run.extra_tests.append(test_id)
+            break
+        time.sleep(10)
+    run.notes["start_attempts_after_outage"] = attempts[:40]
+    run.notes["seconds_from_postgres_back_to_first_accepted_start"] = started_after
+    lease = lab.lease_row() or {}
+    run.notes["generation_at_end"] = lease.get("generation")
+    refused = [a for a in attempts if a["http"] not in (200, 202)]
+    run.mark("start_after_outage", accepted_after=started_after, refused=len(refused))
+    if started_after is None:
+        run.failures.append(f"no test could be started in the {int(time.time() - ended)} s after "
+                            + ("the wait for the first run was given up " if still_running else "the first run ended ")
+                            + f"({int(time.time() - back)} s after PostgreSQL returned): {refused[:3]}")
+    else:
+        run.wait_terminal(120, test_id)
+        if refused:
+            when = "while the first run was still not finished" if still_running else "after the first run had ended"
+            run.failures.append(f"{len(refused)} start(s) were refused {when} (first accepted {started_after} s after PostgreSQL returned): "
+                                f"HTTP {refused[0]['http']} {refused[0]['answer'][:80]}; the refused test was left {refused[0]['test_status_after'] or 'unknown'}")
+
+
+# I6 is skipped: the follow-up test sends to the same target, so the target's count is not the watched run's.
+register(Scenario("F1T", "PostgreSQL down for exactly two lease renewals (15 s), lease kept", f1t_two_missed_renewals,
+                  expect=lambda p: unaffected(p, skip=["I6"]), extra_wait=560))
 register(Scenario("F2", "PostgreSQL down 45 s (over the TTL)", postgres_outage(45),
                   expect=lambda p: leader_loss(p, stable_after_failover=False), converge_bound=120))
 
@@ -399,7 +511,7 @@ def redis_outage(seconds: int, flush: bool = False) -> Callable:
     return inject
 
 
-register(Scenario("F7", "Redis down 60 s", redis_outage(60), expect=unaffected))
+register(Scenario("F7", "Redis down 60 s", redis_outage(60), expect=lambda p: unaffected(p, ready_without_redis=True)))
 register(Scenario("F8", "Redis restarted with FLUSHALL", redis_outage(5, flush=True), policies=("continue",), expect=unaffected))
 
 
@@ -552,7 +664,7 @@ def c3_force_recreate(run) -> None:
 
 
 register(Scenario("C3", "compose up --force-recreate of the controllers mid-run", c3_force_recreate,
-                  expect=lambda p: leader_loss(p), converge_bound=120))
+                  expect=lambda p: graceful_loss(p, docker_heavy=True), converge_bound=120))
 
 
 def d4_pause_during_recovery(run) -> None:
@@ -607,7 +719,8 @@ def e6_pg_latency(renewal_seconds: int) -> Callable:
 for _seconds in (5, 9, 11, 25, 31):
     register(Scenario(f"E6-{_seconds}s", f"Lease renewal slowed to about {_seconds} s by latency on the leader's PostgreSQL link",
                       e6_pg_latency(_seconds), policies=("continue",), reps=2,
-                      expect=lambda p: {"terminal": ["COMPLETE", "FAILED"], "load": "any", "leader_loss": False,
+                      # The fault is on one replica only: a healthy replica that takes the lease must keep it.
+                      expect=lambda p: {"terminal": ["COMPLETE", "FAILED"], "load": "any", "leader_loss": False, "healthy_keeps_lease": True,
                                         "skip": ["I6", "I7"]}, load={"duration": 150}))
 
 
@@ -620,6 +733,21 @@ def e7_packet_loss(pct: int) -> Callable:
         time.sleep(60)
         faults.heal(leader)
     return inject
+
+
+def e6f_follower_pg_latency(run) -> None:
+    """A slow database link on a replica that is NOT the leader. The leader's own link is healthy,
+    so it must keep its lease; it loses it only if the slow replica can hold the lease row's lock."""
+    run.at(run.profile["fault_at"])
+    follower = run.followers()[0]
+    run.mark("fault_begin", controller=follower, how="2500 ms each way on one follower's postgres link")
+    faults.latency(f"{follower}:pg", 2500, 250)
+    time.sleep(70)
+    faults.heal(follower)
+
+
+register(Scenario("E6F", "PostgreSQL link of one follower slowed by 2.5 s each way (the leader must not notice)", e6f_follower_pg_latency,
+                  policies=("continue", "fail"), expect=unaffected))
 
 
 for _pct in (5, 20, 50):
@@ -892,7 +1020,7 @@ register(Scenario("J5a", "Run-completion webhook with no failover (control)", wi
 register(Scenario("J5", "Run-completion webhook across a leader SIGKILL", with_webhook(b3_steady_kill),
                   expect=lambda p: leader_loss(p, **ONE_EVENT)))
 register(Scenario("J5c", "Run-completion webhook across a graceful leader stop", with_webhook(c1_sigterm),
-                  expect=lambda p: leader_loss(p, **ONE_EVENT)))
+                  expect=lambda p: graceful_loss(p, **ONE_EVENT)))
 
 
 def j5e_kill_at_completion(run) -> None:
@@ -1079,6 +1207,8 @@ def l2_soak(run) -> None:
     run.script_id = run.seed_script()
     end = time.time() + run.profile.get("soak_seconds", 7200)
     outcomes = []
+    slow_starts: list[dict] = []
+    not_started = 0  # consecutive
     index = 0
     while time.time() < end:
         index += 1
@@ -1090,9 +1220,38 @@ def l2_soak(run) -> None:
         except LabError as err:
             outcomes.append({"run": index, "fault": "none", "status": "NO_LEADER", "detail": str(err)})
             break
-        test_id = run.create_test(f"halab-soak-{index}", duration=150)
+        # A controller was just restarted or healed: wait until the edge routes to the leader, and
+        # retry a create or start the edge still sent elsewhere, so a slow edge is not counted as a failed run.
+        test_id, status, refusals = "", 0, []
+        for _ in range(6):
+            run.wait_edge(30)
+            try:
+                test_id = test_id or run.create_test(f"halab-soak-{index}", duration=150)
+                status, _ = run.start_test(test_id)
+            except LabError as err:
+                status = -1
+                refusals.append(str(err)[:80])
+            if status in (200, 202):
+                break
+            if status != -1:
+                refusals.append(f"start HTTP {status}")
+            test_id = ""  # a refused start can leave its test FAILED: the next attempt creates a new one
+            time.sleep(3)
+        if refusals:
+            # Every refusal is kept: a leader that turns starts away after each fault must not soak clean.
+            run.mark("soak_start_refused", run=index, refusals=refusals)
+            slow_starts.append({"run": index, "refusals": refusals})
+        if status not in (200, 202):
+            # Recorded as a failed soak run, and the soak goes on: how long the installation stays
+            # unable to start a test is part of what the soak measures.
+            outcomes.append({"run": index, "fault": "none", "start_http": status, "status": "NOT_STARTED", "error": "create or start refused six times"})
+            not_started += 1
+            if not_started >= 8:
+                break
+            time.sleep(20)
+            continue
+        not_started = 0
         run.extra_tests.append(test_id)
-        status, _ = run.start_test(test_id)
         started = time.time()
         fault = run.rng.choice(SOAK_FAULTS)
         time.sleep(run.rng.uniform(25, 60))
@@ -1128,6 +1287,11 @@ def l2_soak(run) -> None:
         bucket = run.notes["soak_summary"].setdefault(outcome["fault"], {})
         bucket[outcome["status"]] = bucket.get(outcome["status"], 0) + 1
     run.mark("soak_done", runs=len(outcomes), summary=run.notes["soak_summary"])
+    run.notes["soak_start_refusals"] = slow_starts
+    stuck = [item for item in slow_starts if len(item["refusals"]) > 2]
+    if stuck:
+        run.failures.append(f"{len(stuck)} soak runs were refused more than twice before they started: "
+                            + "; ".join(f"run {item['run']}: {item['refusals'][-1]}" for item in stuck[:6]))
     bad = [o for o in outcomes if o["status"] not in ("COMPLETE", "COMPLETED")]
     if bad:
         run.failures.append(f"{len(bad)} of {len(outcomes)} soak runs did not complete: "
@@ -1136,5 +1300,5 @@ def l2_soak(run) -> None:
 
 register(Scenario("L2", "Soak: back-to-back continue-policy runs with one seeded random fault each", l2_soak, policies=("continue",),
                   needs_run=False, reps=1, load={"soak_seconds": 7200},
-                  expect={"runs_must_end": True},
+                  expect={"runs_must_end": True, "tolerate_stalls": True},
                   converge_bound=180))

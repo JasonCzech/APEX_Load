@@ -185,6 +185,40 @@ class CheckerTest(unittest.TestCase):
         verdicts, _ = self.verdicts(timeline=timeline, events=events)
         self.assertEqual(verdicts["I12"]["status"], "PASS")
 
+    def test_a_replica_the_fault_never_touched_must_keep_the_lease(self):
+        events = [mark("settle_begin", T0 + 70), {"kind": "fault", "fault": "latency", "link": "controller-1:pg", "t": T0 + 20}]
+        expect = {"healthy_keeps_lease": True}
+        once = steady(0, 30) + steady(30, 100, leader=2, generation=2)
+        verdicts, _ = self.verdicts(timeline=once, events=events, expect=expect)
+        self.assertEqual(verdicts["I12"]["status"], "PASS")
+        # The healthy successor loses the lease to the third replica; generation 3 is never sampled.
+        self.dir = self.dir.with_name("rep-2")
+        twice = steady(0, 30) + steady(30, 60, leader=2, generation=2) + steady(60, 100, leader=3, generation=4)
+        verdicts, _ = self.verdicts(timeline=twice, events=events, expect=expect)
+        self.assertEqual(verdicts["I12"]["status"], "FAIL")
+        self.assertIn("controller-2, which the fault never touched, lost the lease it held at generation 2", verdicts["I12"]["detail"])
+        self.assertIn("not sampled", verdicts["I12"]["detail"])
+        # The slowed replica losing its own lease twice is the fault's doing, not a failure.
+        self.dir = self.dir.with_name("rep-3")
+        own = steady(0, 30) + steady(30, 40, leader=1, generation=2) + steady(40, 100, leader=2, generation=3)
+        verdicts, _ = self.verdicts(timeline=own, events=events, expect=expect)
+        self.assertEqual(verdicts["I12"]["status"], "PASS")
+        # A healthy replica whose generation changes has lost a term, even if it holds the next one too.
+        self.dir = self.dir.with_name("rep-4")
+        again = steady(0, 30) + steady(30, 60, leader=2, generation=2) + steady(60, 100, leader=2, generation=3)
+        verdicts, _ = self.verdicts(timeline=again, events=events, expect=expect)
+        self.assertEqual(verdicts["I12"]["status"], "FAIL")
+        # A term nobody sampled, right after the slowed replica's: it may have been a healthy replica's. Not a pass.
+        self.dir = self.dir.with_name("rep-6")
+        unseen = steady(0, 30) + steady(30, 100, leader=2, generation=3)
+        verdicts, _ = self.verdicts(timeline=unseen, events=events, expect=expect)
+        self.assertEqual(verdicts["I12"]["status"], "FAIL")
+        self.assertIn("never sampled", verdicts["I12"]["detail"])
+        # Without the expectation the second case passes: the lease was stable after the heal.
+        self.dir = self.dir.with_name("rep-5")
+        verdicts, _ = self.verdicts(timeline=twice, events=events)
+        self.assertEqual(verdicts["I12"]["status"], "PASS")
+
     def test_leader_stable_expectation_fails_on_any_takeover(self):
         timeline = steady(0, 30) + steady(30, 60, leader=2, generation=2)
         verdicts, _ = self.verdicts(timeline=timeline, expect={"leader_stable": True})
@@ -234,7 +268,7 @@ class CheckerTest(unittest.TestCase):
 
     def test_continuous_load_passes_and_a_zero_second_fails(self):
         events = [mark("leader_loss", T0 + 30, controller="controller-1"), mark("terminal", T0 + 100, status="COMPLETE")]
-        timeline = steady(0, 30) + steady(60, 100, leader=2, generation=2)
+        timeline = steady(0, 30) + [sample(T0 + s, 1, 1, admitted=()) for s in range(30, 60)] + steady(60, 100, leader=2, generation=2)
         ok, _ = self.verdicts(timeline=timeline, events=events, expect=self.continue_expect(), target=load_series(80),
                               final_test={"status": "COMPLETE"})
         self.assertEqual(ok["I4"]["status"], "PASS")
@@ -487,6 +521,25 @@ class CheckerTest(unittest.TestCase):
         verdicts, _ = self.verdicts(timeline=timeline)
         self.assertEqual(verdicts["I10"]["status"], "FAIL")
 
+    def test_an_unanswered_probe_is_not_a_routing_violation(self):
+        # The observer's own probe of the leader gets no answer (status 0) while the edge still reaches it.
+        blind = []
+        for s in range(10, 20):
+            record = sample(T0 + s, 1, 1, admitted=(), execution={1: 0})
+            record["edge"] = {"status": 200, "served_by": "controller-1"}
+            blind.append(record)
+        verdicts, _ = self.verdicts(timeline=steady(0, 10) + blind + steady(20, 30))
+        self.assertEqual(verdicts["I10"]["status"], "PASS")
+        # A controller that itself answers 503 and is still served by the edge is a violation.
+        self.dir = self.dir.with_name("rep-2")
+        refused = []
+        for s in range(10, 20):
+            record = sample(T0 + s, 1, 1, admitted=())
+            record["edge"] = {"status": 200, "served_by": "controller-1"}
+            refused.append(record)
+        verdicts, _ = self.verdicts(timeline=steady(0, 10) + refused + steady(20, 30))
+        self.assertEqual(verdicts["I10"]["status"], "FAIL")
+
     def test_restart_and_liveness_failure_of_an_untouched_controller_fail(self):
         timeline = steady(0, 5) + [sample(T0 + s, 1, 1, health={3: 0}) for s in range(5, 20)] + [sample(T0 + 20, 1, 1, restarts={3: 1})]
         verdicts, _ = self.verdicts(timeline=timeline)
@@ -510,6 +563,27 @@ class CheckerTest(unittest.TestCase):
         down = steady(0, 20) + steady(20, 61, readiness=503) + steady(61, 70)
         verdicts, _ = self.verdicts(timeline=down, events=events)
         self.assertEqual(verdicts["I11"]["status"], "PASS")
+
+    def test_readiness_may_be_required_to_hold_during_a_redis_outage(self):
+        events = [{"kind": "fault", "fault": "kill", "service": "redis", "t": T0 + 10},
+                  {"kind": "fault", "fault": "start", "service": "redis", "t": T0 + 60}]
+        down = steady(0, 12) + steady(12, 61, readiness=503) + steady(61, 70)
+        verdicts, _ = self.verdicts(timeline=down, events=events, expect={"ready_without_redis": True})
+        self.assertEqual(verdicts["I11"]["status"], "FAIL")
+        self.assertIn("Redis-only outage", verdicts["I11"]["detail"])
+        self.dir = self.dir.with_name("rep-2")
+        verdicts, _ = self.verdicts(timeline=steady(0, 70), events=events, expect={"ready_without_redis": True})
+        self.assertEqual(verdicts["I11"]["status"], "PASS")
+        # Not-ready for only the first 15 s of the outage is still a failure.
+        self.dir = self.dir.with_name("rep-4")
+        early = steady(0, 10) + steady(10, 25, readiness=503) + steady(25, 70)
+        verdicts, _ = self.verdicts(timeline=early, events=events, expect={"ready_without_redis": True})
+        self.assertEqual(verdicts["I11"]["status"], "FAIL")
+        # Without the expectation the checker only records what readiness did.
+        self.dir = self.dir.with_name("rep-3")
+        verdicts, _ = self.verdicts(timeline=down, events=events)
+        self.assertEqual(verdicts["I11"]["status"], "PASS")
+        self.assertEqual(verdicts["I11"]["metrics"]["readiness_during_outage"]["redis"]["not_ready_fraction"], 1.0)
 
     def test_convergence_bound_and_flapping(self):
         events = [mark("settle_begin", T0 + 10)]
@@ -557,6 +631,132 @@ class CheckerTest(unittest.TestCase):
         self.dir = self.dir.with_name("rep-2")
         gap = steady(0, 30) + steady(34, 60)  # the observer itself skipped four seconds
         verdicts, _ = self.verdicts(timeline=gap)
+        self.assertEqual(verdicts["ENV"]["status"], "INVALID")
+
+    # Lab freezes, on a 200 s synthetic run with the leader lost at +30.
+    LONG = {"duration": 200}
+
+    def long_expect(self, **extra):
+        # The synthetic repetition has no archive and no failover record; without those two checks
+        # a clean one is a PASS, so each case below shows exactly what the freeze rule changes.
+        return {**self.continue_expect(), "skip": ["I6", "I7"], **extra}
+
+    def long_run(self, timeline, zero, expect=None, low=()):
+        events = [mark("leader_loss", T0 + 30, controller="controller-1"), mark("terminal", T0 + 200, status="COMPLETE")]
+        target = load_series(80, 0, 200, zero=set(zero))
+        for second in low:  # a second with a little load: below the floor, not empty
+            target[str(int(T0) + second)] = {"10.0.0.21": 10, "10.0.0.22": 10}
+        return self.verdicts(timeline=timeline, events=events, expect=expect or self.long_expect(), load=self.LONG,
+                             target=target, final_test={"status": "COMPLETE"})
+
+    @staticmethod
+    def hiccup_at(second, call=1.5, lag=0.9, end=200):
+        return steady(0, second) + [sample(T0 + second, 1, 1, docker_seconds=call, docker_lag=lag)] + steady(second + 1, end)
+
+    @staticmethod
+    def stall_at(second, length, end=200):
+        """The Docker poll stops answering at `second` for `length` seconds."""
+        return (steady(0, second + 1) + [sample(T0 + s, 1, 1, docker_lag=s - second) for s in range(second + 1, second + length + 1)]
+                + steady(second + length + 1, end))
+
+    def test_a_load_failure_beside_a_lab_freeze_stands_and_says_so(self):
+        # One Docker call took 1.5 s at +150 and the target has an empty second beside it. The failure
+        # stands; the detail tells the reader to rerun before blaming the product.
+        verdicts, result = self.long_run(self.hiccup_at(150), {149})
+        self.assertEqual(verdicts["ENV"]["status"], "PASS")
+        self.assertEqual(verdicts["I4"]["status"], "FAIL")
+        self.assertEqual(verdicts["I4"]["metrics"]["zero_seconds"], 1)
+        self.assertEqual(verdicts["I4"]["metrics"]["low_seconds_near_freeze"], 1)
+        self.assertIn("lab freeze", verdicts["I4"]["detail"])
+        self.assertEqual(result["result"], "FAIL")
+        # The same empty second with no freeze anywhere fails without the note.
+        self.dir = self.dir.with_name("rep-2")
+        verdicts, result = self.long_run(steady(0, 200), {149})
+        self.assertEqual(verdicts["I4"]["status"], "FAIL")
+        self.assertNotIn("lab freeze", verdicts["I4"]["detail"])
+        self.assertEqual(result["result"], "FAIL")
+        # The note covers two seconds either side of the freeze (it began at +148.5): +146 and +152 are
+        # inside, +145 and +153 are not.
+        for index, (second, noted) in enumerate(((146, True), (145, False), (152, True), (153, False))):
+            self.dir = self.dir.with_name(f"rep-1{index}")
+            verdicts, result = self.long_run(self.hiccup_at(150), {second})
+            self.assertEqual(result["result"], "FAIL")
+            self.assertEqual("lab freeze" in verdicts["I4"]["detail"], noted, second)
+        # Each sign of a freeze counts: a poll a full second late, an observer that skipped two seconds, a stall.
+        self.dir = self.dir.with_name("rep-3")
+        late_poll = steady(0, 150) + [sample(T0 + 150, 1, 1, docker_lag=2.0)] + steady(151, 200)
+        verdicts, _ = self.long_run(late_poll, {149})
+        self.assertIn("lab freeze", verdicts["I4"]["detail"])
+        self.dir = self.dir.with_name("rep-4")
+        verdicts, _ = self.long_run(steady(0, 150) + steady(151, 200), {149})  # the tick at +150 is missing
+        self.assertEqual(verdicts["ENV"]["status"], "PASS")
+        self.assertIn("lab freeze", verdicts["I4"]["detail"])
+        self.dir = self.dir.with_name("rep-5")
+        verdicts, result = self.long_run(self.stall_at(150, 3), {151}, self.long_expect(tolerate_stalls=True))
+        self.assertIn("lab freeze", verdicts["I4"]["detail"])
+        self.assertEqual(result["result"], "FAIL")
+        # A poll that is merely most of a second late is not a freeze, and a Docker-heavy scenario has no freeze detection.
+        self.dir = self.dir.with_name("rep-6")
+        late = [sample(T0 + s, 1, 1, docker_seconds=0.9, docker_lag=1.8 if s % 7 == 0 else 0.0) for s in range(0, 200)]
+        verdicts, _ = self.long_run(late, set(range(140, 170)))
+        self.assertEqual(verdicts["ENV"]["status"], "PASS")
+        self.assertNotIn("lab freeze", verdicts["I4"]["detail"])
+        self.dir = self.dir.with_name("rep-7")
+        verdicts, _ = self.long_run(self.hiccup_at(150), {149}, self.long_expect(docker_heavy=True))
+        self.assertNotIn("lab freeze", verdicts["I4"]["detail"])
+
+    def test_a_dip_must_last_five_seconds_to_fail(self):
+        verdicts, _ = self.long_run(steady(0, 200), set(), low=range(100, 104))
+        self.assertEqual(verdicts["I4"]["status"], "PASS")
+        self.assertEqual(verdicts["I4"]["metrics"]["longest_dip_seconds"], 4)
+        self.dir = self.dir.with_name("rep-2")
+        verdicts, _ = self.long_run(steady(0, 200), set(), low=range(100, 105))
+        self.assertEqual(verdicts["I4"]["status"], "FAIL")
+
+    def test_a_lab_freeze_without_a_load_failure_changes_nothing(self):
+        verdicts, _ = self.long_run(self.hiccup_at(150), set())
+        self.assertEqual(verdicts["ENV"]["status"], "PASS")
+        self.assertEqual(verdicts["I4"]["status"], "PASS")
+        # One low (not empty) second beside it: the load check passes on every second, and no note is added.
+        self.dir = self.dir.with_name("rep-2")
+        verdicts, _ = self.long_run(self.hiccup_at(150), set(), low={149})
+        self.assertEqual(verdicts["I4"]["status"], "PASS")
+        self.assertEqual(verdicts["I4"]["metrics"]["low_seconds_near_freeze"], 1)
+        self.assertNotIn("lab freeze", verdicts["I4"]["detail"])
+
+    def test_a_long_repetition_may_tolerate_short_stalls_but_not_long_ones(self):
+        expect = self.long_expect(tolerate_stalls=True)
+        # A three-second stall with full load around it: tolerated, and said so.
+        verdicts, _ = self.long_run(self.stall_at(150, 3), set(), expect)
+        self.assertEqual(verdicts["ENV"]["status"], "PASS")
+        self.assertIn("tolerated", verdicts["ENV"]["detail"])
+        self.assertEqual(verdicts["ENV"]["metrics"]["stalls_tolerated"], 1)
+        self.assertEqual(verdicts["I4"]["status"], "PASS")
+        # Without the flag the same evidence is invalid.
+        self.dir = self.dir.with_name("rep-2")
+        _, result = self.long_run(self.stall_at(150, 3), set())
+        self.assertEqual(result["result"], "INVALID")
+        # A freeze long enough to threaten a lease renewal is never tolerated.
+        self.dir = self.dir.with_name("rep-3")
+        verdicts, result = self.long_run(self.stall_at(150, 12), set(), expect)
+        self.assertEqual(verdicts["ENV"]["status"], "INVALID")
+        self.assertIn("stalled", verdicts["ENV"]["detail"])
+        self.assertEqual(result["result"], "INVALID")
+
+    def test_a_scenario_that_could_not_inject_its_fault_is_invalid(self):
+        events = [mark("fault_not_as_intended", T0 + 50, detail="a renewal got through")]
+        verdicts, result = self.verdicts(timeline=steady(0, 100), events=events)
+        self.assertEqual(verdicts["ENV"]["status"], "INVALID")
+        self.assertIn("a renewal got through", verdicts["ENV"]["detail"])
+        self.assertEqual(result["result"], "INVALID")
+
+    def test_one_missing_docker_reading_does_not_invalidate_a_short_repetition(self):
+        short = [sample(T0, 1, 1, docker_seconds=None)] + steady(1, 11)
+        verdicts, _ = self.verdicts(timeline=short)
+        self.assertEqual(verdicts["ENV"]["status"], "PASS")
+        self.dir = self.dir.with_name("rep-2")
+        blind = [sample(T0 + s, 1, 1, docker_seconds=None) for s in range(0, 4)] + steady(4, 11)
+        verdicts, _ = self.verdicts(timeline=blind)
         self.assertEqual(verdicts["ENV"]["status"], "INVALID")
 
     def test_runner_error_fails_the_repetition(self):
