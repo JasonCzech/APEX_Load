@@ -760,7 +760,22 @@ def environment_health(ev: Evidence) -> dict:
     offsets = [abs(v) for s in ev.timeline for v in ((s.get("lease") or {}).get("clock_offset"), (s.get("target") or {}).get("clock_offset"))
                if isinstance(v, (int, float))]
     worst_offset = max(offsets) if offsets else None
+    # A stall: the once-a-second Docker poll fell more than 2 s behind, or the observer itself
+    # skipped more than 2.5 s. Either way the whole lab (or the host) froze for a moment, and a
+    # frozen lab also freezes the generators and the target.
+    stalls = []
+    previous_t = None
+    for index, sample in enumerate(ev.timeline):
+        at = (sample.get("containers") or {}).get("at")
+        behind = sample["t"] - at if isinstance(at, (int, float)) else 0.0
+        skipped = sample["t"] - previous_t if previous_t is not None else 0.0
+        previous_t = sample["t"]
+        if index >= 5 and (behind > 2.0 or skipped > 2.5) and not ev.expect.get("docker_heavy"):
+            if not stalls or sample["t"] - stalls[-1][0] > 5:
+                stalls.append((sample["t"], sample["utc"], round(max(behind, skipped), 1)))
     problems = []
+    if stalls:
+        problems.append("the lab stalled " + ", ".join(f"for {seconds} s at {utc[11:19]}" for _, utc, seconds in stalls[:4]))
     if p95 > 1.0:
         problems.append(f"Docker API p95 latency {p95:.2f} s")
     if ended and began and covered < 0.9 * (ended - began):
@@ -773,7 +788,7 @@ def environment_health(ev: Evidence) -> dict:
         problems.append(f"{missing} of {len(seconds)} ticks had no Docker reading")
     return verdict("ENV", "Lab health", "INVALID" if problems else "PASS", "; ".join(problems),
                    docker_api_p50=seen[len(seen) // 2], docker_api_p95=p95, docker_api_max=seen[-1], ticks=len(ev.timeline),
-                   worst_clock_offset=worst_offset)
+                   worst_clock_offset=worst_offset, stalls=len(stalls))
 
 
 def faults_in_effect(ev: Evidence) -> dict:

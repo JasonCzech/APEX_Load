@@ -23,7 +23,7 @@ OWNER = {1: "controller-1/aaaa/n1/1", 2: "controller-2/bbbb/n2/1", 3: "controlle
 
 
 def sample(t, leader, generation, *, admitted=None, edge=None, generators=None, health=None, readiness=200,
-           restarts=None, probe=None, test=None, metrics=None, docker_seconds=0.05, execution=None, stale=None, lease_at=None):
+           restarts=None, probe=None, test=None, metrics=None, docker_seconds=0.05, execution=None, stale=None, lease_at=None, docker_lag=0.0):
     """One observer record. `leader` is the lease holder's index; `admitted` the set of admitted controllers."""
     admitted = {leader} if admitted is None else set(admitted)
     controllers = {}
@@ -41,7 +41,7 @@ def sample(t, leader, generation, *, admitted=None, edge=None, generators=None, 
         "lease": {"present": True, "owner": OWNER[leader], "holder": f"controller-{leader}", "generation": generation,
                   "expires_in": 25.0, "renewed_ago": 5.0, "at": t if lease_at is None else lease_at},
         "controllers": controllers,
-        "containers": {"_docker_seconds": docker_seconds,
+        "containers": {"_docker_seconds": docker_seconds, "at": t - docker_lag,
                        **{f"controller-{i}": {"status": "running", "paused": False, "restarts": (restarts or {}).get(i, 0), "exit_code": 0}
                           for i in (1, 2, 3)}},
         "sample_seconds": 0.2,
@@ -547,6 +547,17 @@ class CheckerTest(unittest.TestCase):
         blind = steady(0, 30) + steady(30, 60, docker_seconds=None)
         unread, result = self.verdicts(timeline=blind)
         self.assertEqual(unread["ENV"]["status"], "INVALID")
+
+    def test_a_frozen_lab_makes_the_repetition_invalid(self):
+        frozen = steady(0, 30) + [sample(T0 + s, 1, 1, docker_lag=s - 29) for s in range(30, 35)] + steady(35, 60)
+        verdicts, result = self.verdicts(timeline=frozen)
+        self.assertEqual(verdicts["ENV"]["status"], "INVALID")
+        self.assertIn("stalled", verdicts["ENV"]["detail"])
+        self.assertEqual(result["result"], "INVALID")
+        self.dir = self.dir.with_name("rep-2")
+        gap = steady(0, 30) + steady(34, 60)  # the observer itself skipped four seconds
+        verdicts, _ = self.verdicts(timeline=gap)
+        self.assertEqual(verdicts["ENV"]["status"], "INVALID")
 
     def test_runner_error_fails_the_repetition(self):
         rep = write_rep(self.dir, timeline=steady(0, 5))

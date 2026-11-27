@@ -84,6 +84,8 @@ Not built as lab scenarios, with the reason, to be carried into the report as BL
 
 Both sets are in `docs/qa/ha-audit/.discarded-overload/` (untracked) and are not counted anywhere.
 
+3. **Host builds stall the lab (found 17:13 UTC).** Any Go toolchain run on the host (`go vet`, `go test`, by the audit or by a reviewer) freezes the Docker VM for 2 to 3 s. It shows as zero-load seconds at the same wall-clock second on unrelated instances (16:44, 17:04, 17:10 UTC). The checker now marks a repetition INVALID when the once-a-second Docker poll falls more than 2 s behind or the observer skips more than 2.5 s; 21 of the first 106 repetitions were affected. They are rerun by starting each list again once it has finished (`--skip-existing` reruns INVALID results and keeps the invalid attempt as `rep-N.invalid-K`). Rule for the rest of the audit: no Go builds, tests or vets on this machine while a matrix list is running.
+
 ### Lab facts worth knowing
 
 - Stack start to one admitted leader: about 9 s. One repetition: about 200 s.
@@ -145,6 +147,9 @@ See `STATIC_FINDINGS.md` section 2 for the full table. Lab status so far (valida
 | HA-02 | Two forms seen. Overstated: record says about 57 s where observers saw 28 s (D2, G1m). Missing: the record has no `gap_seconds` and no `last_observed_at` at all (B3, B4). Which one depends on when the successor first loaded the run. |
 | HA-16 (new) | Every continue-policy run keeps its continuity checkpoint row after it ends, failover or not (A4 with no fault: 1 terminal run holding a checkpoint). |
 | HA-17 (new) | H0T at 120 s: a loss-tolerant run whose generator was killed under a live leader lost that generator's share for the rest of the run (target load 60 to 40 requests/s; the spare never sent a request, although the shard record names it) and then ended FAILED with "remote archive stage failed: fetch archive manifest from gen-2". E3T at 120 s (link cut, not kill) ended FAILED with "steady-state duration expired before replacement commit". A replacement commits only after the lost generator's fence, about 77 s (fail) to 92 s (continue) after the loss, so both scenarios now run 300 s and require the load to come back; the 120 s repetitions are deleted, not counted. |
+| HA-05 | Reproduced 3 of 3 (K3): with a different wrapping key on each controller, recovery fails with "run adoption key access failed" and is retried; controllers take the lease in turn (4 to 5 acquisitions each in 7 minutes), none is ever admitted, and the run stays RUNNING in the database after its generators stopped at about +47 s. |
+| HA-07 | Reproduced 2 of 2 (G5 continue): a generator killed while no controller leads leaves a continue-policy run STOPPING, and the attestation route answers 409 "test is not an interrupted distributed run awaiting generator stop proof". Fail policy, same fault, 3 of 3: attestation 200, run FAILED (claim C13 holds there). |
+| Two missed renewals | From the code (round-3 review): two consecutive failed lease renewals let the generators' epoch lapse at about +28 s, which stops fail-policy runs and orphans continue-policy runs even if leadership is kept. F1 (PostgreSQL down 15 s) and E8 will show how often. |
 | HA-BUILD-1 | Reproduced: both image builds fail on `main`; failing regression test added. |
 | C11 | K2 passes: with no wrapping key the launch preflight warns and a continue-policy run behaves as fail. |
 | C3 | A4 passes: followers answer reads 200 and stop, scale and create 503. |
