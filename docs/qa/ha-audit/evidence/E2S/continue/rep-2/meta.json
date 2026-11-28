@@ -1,0 +1,262 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": true,
+  "load": "stops",
+  "skip": [
+   "I6",
+   "I7"
+  ],
+  "stop_bound": 87,
+  "terminal": [
+   "FAILED"
+  ]
+ },
+ "extra_tests": [
+  "464c686b-c38e-4a9f-b1ff-eca7b1b24d2d"
+ ],
+ "finished_utc": "2026-11-28T02:31:26.636+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-27T14:50:27.732732586Z",
+   "id": "sha256:8682b44c9adf1c670680e30b3129310312f9930f253a5c0125471c192f9ebec8",
+   "tag": "apexload-halab-controller:3e7ff14eb"
+  },
+  "generator": {
+   "created": "2026-11-27T14:51:23.682042709Z",
+   "id": "sha256:41a93f38603e90ff30889f744bacad5132a5ff5fc38edf959a892508b7382ff8",
+   "tag": "apexload-halab-generator:3e7ff14eb"
+  }
+ },
+ "instance": 2,
+ "load": {
+  "duration": 110,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {
+  "archive_and_lease_states": [
+   {
+    "finalization_rows": 0,
+    "generation": 1,
+    "open_collection_intents": 1,
+    "owner": "",
+    "seconds_after_links_restored": 0.1
+   },
+   {
+    "finalization_rows": 1,
+    "generation": 1,
+    "open_collection_intents": 0,
+    "owner": "",
+    "seconds_after_links_restored": 102.1
+   },
+   {
+    "finalization_rows": 0,
+    "generation": 1,
+    "open_collection_intents": 0,
+    "owner": "",
+    "seconds_after_links_restored": 163.3
+   },
+   {
+    "finalization_rows": 0,
+    "generation": 2,
+    "open_collection_intents": 1,
+    "owner": "",
+    "seconds_after_links_restored": 164.5
+   }
+  ],
+  "first_run_error": "Generator halab-generator-1 (gen-1:9091; group g1) was lost 1m8s into the run: its metrics stream stopped: rpc error: code = Unavailable desc = keepalive ping failed to receive ACK within timeout",
+  "first_run_status": "FAILED",
+  "follow_up_status": "COMPLETE",
+  "generation_before_cut": 1,
+  "seconds_from_links_restored_to_first_accepted_start": 163.2,
+  "seconds_from_links_restored_to_term_change": 164.5,
+  "start_attempts_after_links_restored": [
+   {
+    "answer": "{'error': 'internal server error', 'ref': '851d00ad8bbdefa1'}",
+    "finalization_rows": 0,
+    "generation": 1,
+    "http": 500,
+    "open_collection_intents": 1,
+    "owner": "",
+    "seconds_after_links_restored": 0.0,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '3eada5969d15a948'}",
+    "finalization_rows": 0,
+    "generation": 1,
+    "http": 500,
+    "open_collection_intents": 1,
+    "owner": "",
+    "seconds_after_links_restored": 10.2,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '5ce8ab0658e8b28b'}",
+    "finalization_rows": 0,
+    "generation": 1,
+    "http": 500,
+    "open_collection_intents": 1,
+    "owner": "",
+    "seconds_after_links_restored": 20.4,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '2ab2c82f91e24909'}",
+    "finalization_rows": 0,
+    "generation": 1,
+    "http": 500,
+    "open_collection_intents": 1,
+    "owner": "",
+    "seconds_after_links_restored": 30.6,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '82d1e2d520007b95'}",
+    "finalization_rows": 0,
+    "generation": 1,
+    "http": 500,
+    "open_collection_intents": 1,
+    "owner": "",
+    "seconds_after_links_restored": 40.8,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '4deec50c08f2db58'}",
+    "finalization_rows": 0,
+    "generation": 1,
+    "http": 500,
+    "open_collection_intents": 1,
+    "owner": "",
+    "seconds_after_links_restored": 51.0,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '9fc8e757919ac05f'}",
+    "finalization_rows": 0,
+    "generation": 1,
+    "http": 500,
+    "open_collection_intents": 1,
+    "owner": "",
+    "seconds_after_links_restored": 61.2,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '05e8b0c84f9042ee'}",
+    "finalization_rows": 0,
+    "generation": 1,
+    "http": 500,
+    "open_collection_intents": 1,
+    "owner": "",
+    "seconds_after_links_restored": 71.4,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': 'f40fd57aeffa7c22'}",
+    "finalization_rows": 0,
+    "generation": 1,
+    "http": 500,
+    "open_collection_intents": 1,
+    "owner": "",
+    "seconds_after_links_restored": 81.6,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '020b06410e4e95a5'}",
+    "finalization_rows": 0,
+    "generation": 1,
+    "http": 500,
+    "open_collection_intents": 1,
+    "owner": "",
+    "seconds_after_links_restored": 91.8,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '3c70ffa303c7d71f'}",
+    "finalization_rows": 1,
+    "generation": 1,
+    "http": 500,
+    "open_collection_intents": 0,
+    "owner": "",
+    "seconds_after_links_restored": 102.0,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '46a89be377864b9d'}",
+    "finalization_rows": 1,
+    "generation": 1,
+    "http": 500,
+    "open_collection_intents": 0,
+    "owner": "",
+    "seconds_after_links_restored": 112.2,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '32c203fbaa2f6f3a'}",
+    "finalization_rows": 1,
+    "generation": 1,
+    "http": 500,
+    "open_collection_intents": 0,
+    "owner": "",
+    "seconds_after_links_restored": 122.4,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '1b0e0595461ed9fa'}",
+    "finalization_rows": 1,
+    "generation": 1,
+    "http": 500,
+    "open_collection_intents": 0,
+    "owner": "",
+    "seconds_after_links_restored": 132.6,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '789a209b5708cd52'}",
+    "finalization_rows": 1,
+    "generation": 1,
+    "http": 500,
+    "open_collection_intents": 0,
+    "owner": "",
+    "seconds_after_links_restored": 142.8,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "{'error': 'internal server error', 'ref': '6d6038895fb9b345'}",
+    "finalization_rows": 1,
+    "generation": 1,
+    "http": 500,
+    "open_collection_intents": 0,
+    "owner": "",
+    "seconds_after_links_restored": 153.0,
+    "test_status_after": "FAILED"
+   },
+   {
+    "answer": "",
+    "finalization_rows": 0,
+    "generation": 1,
+    "http": 200,
+    "open_collection_intents": 0,
+    "owner": "",
+    "seconds_after_links_restored": 163.2,
+    "test_status_after": "started"
+   }
+  ]
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 2,
+ "runner_error": "16 start(s) were refused after the generator links were restored (first accepted 163.2 s after): HTTP 500 {'error': 'internal server error', 'ref': '851d00ad8bbdefa1'}; the refused test was left FAILED",
+ "scenario": "E2S",
+ "seed": 20261127,
+ "started_utc": "2026-11-28T02:24:41.906+00:00",
+ "t0": 1795832694.165586,
+ "test_id": "3d02cc9c-88c1-476c-96b1-a3fd41caf107",
+ "title": "Leader loses every generator but keeps PostgreSQL, then a start request every 10 s after the links are restored",
+ "tooling_commit": "d292292f4",
+ "tooling_dirty": true,
+ "tooling_sha256": "11c9a2a0d52cdb77"
+}

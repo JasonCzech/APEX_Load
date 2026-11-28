@@ -1,0 +1,109 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": true,
+  "load": "stops",
+  "skip": [
+   "I6",
+   "I7"
+  ],
+  "stop_bound": 87,
+  "terminal": [
+   "FAILED"
+  ]
+ },
+ "extra_tests": [
+  "3f627d75-9e7d-46f4-900f-bd581aa78f15"
+ ],
+ "finished_utc": "2026-11-28T02:32:06.732+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-27T14:50:27.732732586Z",
+   "id": "sha256:8682b44c9adf1c670680e30b3129310312f9930f253a5c0125471c192f9ebec8",
+   "tag": "apexload-halab-controller:3e7ff14eb"
+  },
+  "generator": {
+   "created": "2026-11-27T14:51:23.682042709Z",
+   "id": "sha256:41a93f38603e90ff30889f744bacad5132a5ff5fc38edf959a892508b7382ff8",
+   "tag": "apexload-halab-generator:3e7ff14eb"
+  }
+ },
+ "instance": 4,
+ "load": {
+  "duration": 110,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {
+  "archive_and_lease_states": [
+   {
+    "finalization_rows": 0,
+    "generation": 1,
+    "open_collection_intents": 1,
+    "owner": "",
+    "seconds_after_links_restored": 0.1
+   },
+   {
+    "finalization_rows": 1,
+    "generation": 1,
+    "open_collection_intents": 0,
+    "owner": "",
+    "seconds_after_links_restored": 96.3
+   },
+   {
+    "finalization_rows": 0,
+    "generation": 1,
+    "open_collection_intents": 0,
+    "owner": "",
+    "seconds_after_links_restored": 157.0
+   },
+   {
+    "finalization_rows": 0,
+    "generation": 2,
+    "open_collection_intents": 0,
+    "owner": "",
+    "seconds_after_links_restored": 165.3
+   },
+   {
+    "finalization_rows": 0,
+    "generation": 2,
+    "open_collection_intents": 1,
+    "owner": "",
+    "seconds_after_links_restored": 167.7
+   }
+  ],
+  "first_run_error": "Generator halab-generator-1 (gen-1:9091; group g1) was lost 1m8s into the run: its metrics stream stopped: rpc error: code = Unavailable desc = keepalive ping failed to receive ACK within timeout",
+  "first_run_status": "FAILED",
+  "follow_up_status": "COMPLETE",
+  "generation_before_cut": 1,
+  "seconds_from_links_restored_to_first_accepted_start": 167.3,
+  "seconds_from_links_restored_to_term_change": 165.3,
+  "start_attempts_after_links_restored": [
+   {
+    "answer": "",
+    "finalization_rows": 0,
+    "generation": 2,
+    "http": 200,
+    "open_collection_intents": 0,
+    "owner": "",
+    "seconds_after_links_restored": 167.3,
+    "test_status_after": "started"
+   }
+  ]
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 2,
+ "runner_error": "",
+ "scenario": "E2W",
+ "seed": 20261127,
+ "started_utc": "2026-11-28T02:25:19.822+00:00",
+ "t0": 1795832730.698689,
+ "test_id": "898a6462-199c-42e6-b786-0ce1ed715010",
+ "title": "Leader loses every generator but keeps PostgreSQL, then one start request once the leader's term has changed",
+ "tooling_commit": "d292292f4",
+ "tooling_dirty": true,
+ "tooling_sha256": "11c9a2a0d52cdb77"
+}
