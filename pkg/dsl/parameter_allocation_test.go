@@ -14,6 +14,11 @@ func TestUniqueRowAllocation(t *testing.T) {
 		{"explicit block size", Parameter{Type: "list", Selection: "unique", BlockSize: 3}, false, true},
 		{"one value per VUser", Parameter{Type: "list", Selection: "unique", ValueForEachVUser: true}, false, false},
 		{"unique counter", Parameter{Type: "counter", Selection: "unique", BlockSize: 5}, false, true},
+		{"unique counter missing block size", Parameter{Type: "counter", Selection: "unique"}, false, true},
+		{"omitted type unique", Parameter{Type: "", DataSource: "users", Column: "id", Selection: "unique"}, true, true},
+		{"uuid with residual unique block_size", Parameter{Type: "uuid", Selection: "unique", BlockSize: 2}, false, false},
+		{"random_string with residual auto_allocate", Parameter{Type: "random_string", Selection: "unique", AutoAllocate: true}, false, false},
+		{"host with residual unique block_size", Parameter{Type: "host", Values: []string{"edge.example.test"}, Selection: "unique", BlockSize: 2}, false, false},
 		{"sequential list", Parameter{Type: "list", Selection: "sequential"}, false, false},
 		{"default selection", Parameter{Type: "file"}, false, false},
 	} {

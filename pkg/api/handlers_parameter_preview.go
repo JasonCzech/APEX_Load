@@ -82,8 +82,15 @@ func (s *Server) handlePreviewParameter(w http.ResponseWriter, r *http.Request) 
 				return
 			}
 			parameter.Type = dsl.CanonicalParameterType(parameter.Type)
+			if parameter.Type == "" {
+				if len(parameter.Values) == 0 && strings.TrimSpace(parameter.DataSource) != "" {
+					parameter.Type = "file"
+				} else {
+					parameter.Type = "list"
+				}
+			}
 			parameters = append(parameters, parameter)
-			if parameter.DataSource != "" {
+			if len(parameter.Values) == 0 && (parameter.Type == "file" || parameter.Type == "list") && strings.TrimSpace(parameter.DataSource) != "" {
 				sourceNames[strings.ToLower(strings.TrimSpace(parameter.DataSource))] = true
 			}
 		}
@@ -102,7 +109,9 @@ func (s *Server) handlePreviewParameter(w http.ResponseWriter, r *http.Request) 
 			writeJSON(w, http.StatusOK, parameterPreviewResponse{Note: "External dataset is not loaded. Attach an inline copy to preview; generator availability remains an execution preflight check."})
 			return
 		}
-		if source.Type != "csv" && source.Type != "dat" {
+		switch strings.ToLower(strings.TrimSpace(source.Type)) {
+		case "", "csv", "dat":
+		default:
 			writeError(w, http.StatusBadRequest, "Only inline CSV and DAT sources can be previewed.")
 			return
 		}
@@ -163,8 +172,9 @@ func (s *Server) handlePreviewParameterAllocation(w http.ResponseWriter, r *http
 	}
 	sourceNames := make(map[string]bool)
 	for i := range req.Parameters {
-		req.Parameters[i].Type = dsl.CanonicalParameterType(req.Parameters[i].Type)
-		if dsl.AllocatesUniqueRows(req.Parameters[i]) && len(req.Parameters[i].Values) == 0 {
+		typ := dsl.CanonicalParameterType(req.Parameters[i].Type)
+		req.Parameters[i].Type = typ
+		if dsl.AllocatesUniqueRows(req.Parameters[i]) && len(req.Parameters[i].Values) == 0 && (typ == "" || typ == "file" || typ == "list") {
 			if name := strings.ToLower(strings.TrimSpace(req.Parameters[i].DataSource)); name != "" {
 				sourceNames[name] = true
 			}

@@ -3528,6 +3528,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -5874,6 +5879,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -27193,6 +27203,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -29430,6 +29445,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -31481,6 +31501,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -72727,6 +72752,11 @@ paths:
                   items:
                     type: object
                     properties:
+                      column_row_counts:
+                        type: object
+                        additionalProperties:
+                          type: integer
+                          format: int64
                       columns:
                         type: array
                         items:
@@ -73063,6 +73093,11 @@ paths:
                   items:
                     type: object
                     properties:
+                      column_row_counts:
+                        type: object
+                        additionalProperties:
+                          type: integer
+                          format: int64
                       columns:
                         type: array
                         items:
@@ -273654,6 +273689,11 @@ paths:
                                   items:
                                     type: object
                                     properties:
+                                      column_row_counts:
+                                        type: object
+                                        additionalProperties:
+                                          type: integer
+                                          format: int64
                                       columns:
                                         type: array
                                         items:
@@ -275443,6 +275483,11 @@ paths:
                               items:
                                 type: object
                                 properties:
+                                  column_row_counts:
+                                    type: object
+                                    additionalProperties:
+                                      type: integer
+                                      format: int64
                                   columns:
                                     type: array
                                     items:
@@ -277876,6 +277921,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -279164,6 +279214,11 @@ paths:
                                 items:
                                   type: object
                                   properties:
+                                    column_row_counts:
+                                      type: object
+                                      additionalProperties:
+                                        type: integer
+                                        format: int64
                                     columns:
                                       type: array
                                       items:
@@ -280953,6 +281008,11 @@ paths:
                             items:
                               type: object
                               properties:
+                                column_row_counts:
+                                  type: object
+                                  additionalProperties:
+                                    type: integer
+                                    format: int64
                                 columns:
                                   type: array
                                   items:
@@ -282412,6 +282472,11 @@ paths:
                                 items:
                                   type: object
                                   properties:
+                                    column_row_counts:
+                                      type: object
+                                      additionalProperties:
+                                        type: integer
+                                        format: int64
                                     columns:
                                       type: array
                                       items:
@@ -284201,6 +284266,11 @@ paths:
                             items:
                               type: object
                               properties:
+                                column_row_counts:
+                                  type: object
+                                  additionalProperties:
+                                    type: integer
+                                    format: int64
                                 columns:
                                   type: array
                                   items:
@@ -286244,6 +286314,11 @@ paths:
                             items:
                               type: object
                               properties:
+                                column_row_counts:
+                                  type: object
+                                  additionalProperties:
+                                    type: integer
+                                    format: int64
                                 columns:
                                   type: array
                                   items:
@@ -288648,6 +288723,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -289933,6 +290013,11 @@ paths:
                             items:
                               type: object
                               properties:
+                                column_row_counts:
+                                  type: object
+                                  additionalProperties:
+                                    type: integer
+                                    format: int64
                                 columns:
                                   type: array
                                   items:
@@ -291722,6 +291807,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -293086,6 +293176,11 @@ paths:
                             items:
                               type: object
                               properties:
+                                column_row_counts:
+                                  type: object
+                                  additionalProperties:
+                                    type: integer
+                                    format: int64
                                 columns:
                                   type: array
                                   items:
@@ -294875,6 +294970,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -298444,6 +298544,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -304552,6 +304657,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -308873,6 +308983,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -315243,6 +315358,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -317272,6 +317392,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -318721,6 +318846,11 @@ paths:
                             items:
                               type: object
                               properties:
+                                column_row_counts:
+                                  type: object
+                                  additionalProperties:
+                                    type: integer
+                                    format: int64
                                 columns:
                                   type: array
                                   items:
@@ -321011,6 +321141,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -323040,6 +323175,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -324489,6 +324629,11 @@ paths:
                             items:
                               type: object
                               properties:
+                                column_row_counts:
+                                  type: object
+                                  additionalProperties:
+                                    type: integer
+                                    format: int64
                                 columns:
                                   type: array
                                   items:
@@ -327889,6 +328034,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -331514,6 +331664,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -335883,6 +336038,11 @@ paths:
                             items:
                               type: object
                               properties:
+                                column_row_counts:
+                                  type: object
+                                  additionalProperties:
+                                    type: integer
+                                    format: int64
                                 columns:
                                   type: array
                                   items:
@@ -337672,6 +337832,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -339581,6 +339746,11 @@ paths:
                   items:
                     type: object
                     properties:
+                      column_row_counts:
+                        type: object
+                        additionalProperties:
+                          type: integer
+                          format: int64
                       columns:
                         type: array
                         items:
@@ -341668,6 +341838,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -343730,6 +343905,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -345891,6 +346071,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -347953,6 +348138,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -349963,6 +350153,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -351475,6 +351670,11 @@ paths:
                             items:
                               type: object
                               properties:
+                                column_row_counts:
+                                  type: object
+                                  additionalProperties:
+                                    type: integer
+                                    format: int64
                                 columns:
                                   type: array
                                   items:
@@ -352188,6 +352388,11 @@ paths:
                             items:
                               type: object
                               properties:
+                                column_row_counts:
+                                  type: object
+                                  additionalProperties:
+                                    type: integer
+                                    format: int64
                                 columns:
                                   type: array
                                   items:
@@ -354098,6 +354303,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -357855,6 +358065,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -362412,6 +362627,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -364434,6 +364654,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -366694,6 +366919,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -370362,6 +370592,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -374174,6 +374409,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -379296,6 +379536,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -380116,6 +380361,11 @@ paths:
                   data_source:
                     type: object
                     properties:
+                      column_row_counts:
+                        type: object
+                        additionalProperties:
+                          type: integer
+                          format: int64
                       columns:
                         type: array
                         items:
@@ -380861,6 +381111,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -382492,6 +382747,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -384924,6 +385184,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -387289,6 +387554,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -389709,6 +389979,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -392262,6 +392537,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -394359,6 +394639,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -397069,6 +397354,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -401275,6 +401565,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -403085,6 +403380,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -405617,6 +405917,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -406761,6 +407066,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -409373,6 +409683,11 @@ paths:
                             items:
                               type: object
                               properties:
+                                column_row_counts:
+                                  type: object
+                                  additionalProperties:
+                                    type: integer
+                                    format: int64
                                 columns:
                                   type: array
                                   items:
@@ -411406,6 +411721,11 @@ paths:
                             items:
                               type: object
                               properties:
+                                column_row_counts:
+                                  type: object
+                                  additionalProperties:
+                                    type: integer
+                                    format: int64
                                 columns:
                                   type: array
                                   items:
@@ -413371,6 +413691,11 @@ paths:
                               items:
                                 type: object
                                 properties:
+                                  column_row_counts:
+                                    type: object
+                                    additionalProperties:
+                                      type: integer
+                                      format: int64
                                   columns:
                                     type: array
                                     items:
@@ -415130,6 +415455,11 @@ paths:
                               items:
                                 type: object
                                 properties:
+                                  column_row_counts:
+                                    type: object
+                                    additionalProperties:
+                                      type: integer
+                                      format: int64
                                   columns:
                                     type: array
                                     items:
@@ -417275,6 +417605,11 @@ paths:
                             items:
                               type: object
                               properties:
+                                column_row_counts:
+                                  type: object
+                                  additionalProperties:
+                                    type: integer
+                                    format: int64
                                 columns:
                                   type: array
                                   items:
@@ -419308,6 +419643,11 @@ paths:
                             items:
                               type: object
                               properties:
+                                column_row_counts:
+                                  type: object
+                                  additionalProperties:
+                                    type: integer
+                                    format: int64
                                 columns:
                                   type: array
                                   items:
@@ -421273,6 +421613,11 @@ paths:
                               items:
                                 type: object
                                 properties:
+                                  column_row_counts:
+                                    type: object
+                                    additionalProperties:
+                                      type: integer
+                                      format: int64
                                   columns:
                                     type: array
                                     items:
@@ -423032,6 +423377,11 @@ paths:
                               items:
                                 type: object
                                 properties:
+                                  column_row_counts:
+                                    type: object
+                                    additionalProperties:
+                                      type: integer
+                                      format: int64
                                   columns:
                                     type: array
                                     items:
@@ -425650,6 +426000,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -427656,6 +428011,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -429894,6 +430254,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -431727,6 +432092,11 @@ paths:
                         items:
                           type: object
                           properties:
+                            column_row_counts:
+                              type: object
+                              additionalProperties:
+                                type: integer
+                                format: int64
                             columns:
                               type: array
                               items:
@@ -433469,6 +433839,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -436881,6 +437256,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -440501,6 +440881,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -445627,6 +446012,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -447641,6 +448031,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -449629,6 +450024,11 @@ paths:
                             items:
                               type: object
                               properties:
+                                column_row_counts:
+                                  type: object
+                                  additionalProperties:
+                                    type: integer
+                                    format: int64
                                 columns:
                                   type: array
                                   items:
@@ -451657,6 +452057,11 @@ paths:
                             items:
                               type: object
                               properties:
+                                column_row_counts:
+                                  type: object
+                                  additionalProperties:
+                                    type: integer
+                                    format: int64
                                 columns:
                                   type: array
                                   items:
@@ -454093,6 +454498,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -456822,6 +457232,11 @@ paths:
                       items:
                         type: object
                         properties:
+                          column_row_counts:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
                           columns:
                             type: array
                             items:
@@ -626171,6 +626586,11 @@ paths:
                     items:
                       type: object
                       properties:
+                        column_row_counts:
+                          type: object
+                          additionalProperties:
+                            type: integer
+                            format: int64
                         columns:
                           type: array
                           items:

@@ -293,9 +293,13 @@ func evaluateScriptDebugConcurrencyPreflight(
 					}
 				}
 				if !(autoEachOccErr || (isEachIteration && blockTooSmall && exhaustionPolicy == "error")) {
+					reqDataSource := strings.TrimSpace(p.DataSource)
+					if len(p.Values) > 0 {
+						reqDataSource = ""
+					}
 					resp.DataRequirements = append(resp.DataRequirements, ScriptDebugConcurrencyDataRequirement{
 						Parameter:        p.Name,
-						DataSource:       strings.TrimSpace(p.DataSource),
+						DataSource:       reqDataSource,
 						RowsNeeded:       rowsNeededField,
 						RowsAvailable:    rowsAvail,
 						ExhaustionPolicy: exhaustionPolicy,

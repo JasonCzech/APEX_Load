@@ -1162,22 +1162,23 @@ type PacingConfig struct {
 const DataSourceTypeDataPool = "data_pool"
 
 type DataSource struct {
-	Name           string            `json:"name"`
-	Type           string            `json:"type"`                // "csv", "dat", "file", "jsonl", "data_pool"
-	PoolID         string            `json:"pool_id,omitempty"`   // data_pool: the linked project data pool
-	PoolName       string            `json:"pool_name,omitempty"` // data_pool: the pool's name when the link was last saved
-	Path           string            `json:"path,omitempty"`
-	InlineData     string            `json:"inline_data,omitempty"` // optional inline CSV/DAT/JSONL content
-	Encoding       string            `json:"encoding,omitempty"`    // for file inline_data: "text" (default) or "base64"
-	FileName       string            `json:"file_name,omitempty"`   // original asset filename for file data sources
-	ContentType    string            `json:"content_type,omitempty"`
-	StorageRef     string            `json:"storage_ref,omitempty"`  // governed asset reference, e.g. file://...
-	StagedAsset    string            `json:"staged_asset,omitempty"` // controller-staged distributed asset (internal execution boundary)
-	Strategy       string            `json:"strategy"`               // "sequential", "random", "unique", "pop"
-	Delimiter      string            `json:"delimiter,omitempty"`    // default ","; accepts "auto", "comma", "tab"
-	FirstRowHeader bool              `json:"first_row_header"`
-	Columns        []string          `json:"columns,omitempty"` // explicit column names if no header
-	Fields         map[string]string `json:"fields,omitempty"`  // for jsonl: column name -> JSON path or top-level key
+	Name            string            `json:"name"`
+	Type            string            `json:"type"`                // "csv", "dat", "file", "jsonl", "data_pool"
+	PoolID          string            `json:"pool_id,omitempty"`   // data_pool: the linked project data pool
+	PoolName        string            `json:"pool_name,omitempty"` // data_pool: the pool's name when the link was last saved
+	Path            string            `json:"path,omitempty"`
+	InlineData      string            `json:"inline_data,omitempty"` // optional inline CSV/DAT/JSONL content
+	Encoding        string            `json:"encoding,omitempty"`    // for file inline_data: "text" (default) or "base64"
+	FileName        string            `json:"file_name,omitempty"`   // original asset filename for file data sources
+	ContentType     string            `json:"content_type,omitempty"`
+	StorageRef      string            `json:"storage_ref,omitempty"`  // governed asset reference, e.g. file://...
+	StagedAsset     string            `json:"staged_asset,omitempty"` // controller-staged distributed asset (internal execution boundary)
+	Strategy        string            `json:"strategy"`               // "sequential", "random", "unique", "pop"
+	Delimiter       string            `json:"delimiter,omitempty"`    // default ","; accepts "auto", "comma", "tab"
+	FirstRowHeader  bool              `json:"first_row_header"`
+	Columns         []string          `json:"columns,omitempty"`           // explicit column names if no header
+	ColumnRowCounts map[string]int    `json:"column_row_counts,omitempty"` // optional per-column row counts for jagged csv/dat tables
+	Fields          map[string]string `json:"fields,omitempty"`            // for jsonl: column name -> JSON path or top-level key
 }
 
 // IsDataPoolLink reports whether the source links a project data pool.

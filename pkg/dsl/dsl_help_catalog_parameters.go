@@ -299,7 +299,7 @@ var parameterDSLKeywordHelp = []DSLKeywordHelp{
 		},
 	},
 
-	// --- data_source fields (16 fields matching parameter_catalog.go) ---
+	// --- data_source fields (17 fields matching parameter_catalog.go) ---
 	{
 		Scope:      "data_source",
 		Key:        "name",
@@ -432,6 +432,15 @@ var parameterDSLKeywordHelp = []DSLKeywordHelp{
 		Type:       "array",
 		Summary:    "Explicit column names when `first_row_header` is false, exposed `jsonl` columns, or saved `data_pool` column names.",
 		WhatItDoes: "Lets headerless files still use meaningful names like `email` instead of `col_1`, and preserves advisory column names on `data_pool` links.",
+	},
+	{
+		Scope:      "data_source",
+		Key:        "column_row_counts",
+		Label:      "Per-Column Row Counts",
+		Type:       "map",
+		Summary:    "Optional per-column row counts (`{ \"column\": count }`) for `csv` and `dat` datasets whose columns have different lengths.",
+		WhatItDoes: "Bounds `file` parameter iteration, unique allocation, and previews for each column to its own row count without truncating longer columns in the shared file; row-wide `{{data.*}}` and `for_each` reads yield empty strings past a shorter column's count.",
+		Example:    `"column_row_counts": {"username": 100, "region": 5}`,
 	},
 	{
 		Scope:      "data_source",

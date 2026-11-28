@@ -2,6 +2,7 @@ package sharedvalue
 
 import (
 	"encoding/csv"
+	"sort"
 	"strings"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
@@ -29,16 +30,20 @@ type constantBinding struct {
 }
 
 func constantParameterBinding(script *dsl.Script, param dsl.Parameter) (constantBinding, bool) {
-	if !strings.EqualFold(strings.TrimSpace(param.Type), "list") &&
-		!strings.EqualFold(strings.TrimSpace(param.Type), "file") {
+	switch dsl.CanonicalParameterType(param.Type) {
+	case "", "list", "file":
+	default:
 		return constantBinding{}, false
 	}
-	source := strings.TrimSpace(param.DataSource)
-	if source == "" {
+	if len(param.Values) > 0 {
 		if len(param.Values) != 1 {
 			return constantBinding{}, false
 		}
 		return constantBinding{value: param.Values[0], inline: true}, true
+	}
+	source := strings.TrimSpace(param.DataSource)
+	if source == "" {
+		return constantBinding{}, false
 	}
 	column := strings.TrimSpace(param.Column)
 	if column == "" {
@@ -48,12 +53,16 @@ func constantParameterBinding(script *dsl.Script, param dsl.Parameter) (constant
 	if index < 0 {
 		return constantBinding{}, false
 	}
-	header, rows, ok := parseInlineCSV(script.DataSources[index])
-	if !ok || len(rows) != 1 {
+	src := script.DataSources[index]
+	header, rows, ok := parseInlineCSV(src)
+	if !ok || len(rows) < 1 {
 		return constantBinding{}, false
 	}
 	columnIndex := columnPosition(header, column)
 	if columnIndex < 0 || columnIndex >= len(rows[0]) {
+		return constantBinding{}, false
+	}
+	if effectiveCSVColumnRowCount(src, header[columnIndex], len(rows)) != 1 {
 		return constantBinding{}, false
 	}
 	return constantBinding{value: rows[0][columnIndex], dataSourceName: source, column: column}, true
@@ -76,12 +85,16 @@ func writeConstantBinding(script *dsl.Script, param *dsl.Parameter, binding cons
 	if index < 0 {
 		return "", false
 	}
-	header, rows, ok := parseInlineCSV(script.DataSources[index])
-	if !ok || len(rows) != 1 {
+	src := script.DataSources[index]
+	header, rows, ok := parseInlineCSV(src)
+	if !ok || len(rows) < 1 {
 		return "", false
 	}
 	columnIndex := columnPosition(header, binding.column)
 	if columnIndex < 0 || columnIndex >= len(rows[0]) {
+		return "", false
+	}
+	if effectiveCSVColumnRowCount(src, header[columnIndex], len(rows)) != 1 {
 		return "", false
 	}
 	before = rows[0][columnIndex]
@@ -117,6 +130,27 @@ func columnPosition(header []string, column string) int {
 		}
 	}
 	return -1
+}
+
+func effectiveCSVColumnRowCount(source dsl.DataSource, headerCol string, rowCount int) int {
+	if len(source.ColumnRowCounts) == 0 {
+		return rowCount
+	}
+	trimmed := strings.TrimSpace(headerCol)
+	if count, ok := source.ColumnRowCounts[trimmed]; ok {
+		return min(max(0, count), rowCount)
+	}
+	keys := make([]string, 0, len(source.ColumnRowCounts))
+	for key := range source.ColumnRowCounts {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if strings.TrimSpace(key) == trimmed {
+			return min(max(0, source.ColumnRowCounts[key]), rowCount)
+		}
+	}
+	return rowCount
 }
 
 // inlineCSVDelimiter resolves the stored delimiter spelling. An ambiguous or

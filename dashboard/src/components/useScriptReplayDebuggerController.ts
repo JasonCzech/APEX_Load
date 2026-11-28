@@ -6,6 +6,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type SetStateAction,
 } from 'react'
 import type {
   BrowserReplayEvent,
@@ -193,7 +194,14 @@ export function useScriptReplayDebuggerController({
   replaying,
   scriptId,
 }: UseScriptReplayDebuggerControllerOptions) {
-  const [debugBreakpoints, setDebugBreakpoints] = useState<ScriptDebugBreakpoint[]>([])
+  const [debugBreakpoints, rawSetDebugBreakpoints] = useState<ScriptDebugBreakpoint[]>([])
+  const debugBreakpointsRef = useRef<ScriptDebugBreakpoint[]>(debugBreakpoints)
+  debugBreakpointsRef.current = debugBreakpoints
+  const setDebugBreakpoints = useCallback((update: SetStateAction<ScriptDebugBreakpoint[]>) => {
+    const next = typeof update === 'function' ? update(debugBreakpointsRef.current) : update
+    debugBreakpointsRef.current = next
+    rawSetDebugBreakpoints(next)
+  }, [])
   const [debuggerTab, setDebuggerTab] = useState<DebuggerTab>('variables')
   const [debuggerSettingsOpen, setDebuggerSettingsOpen] = useState(false)
   const [debuggerReadinessOpen, setDebuggerReadinessOpen] = useState(false)
@@ -338,8 +346,13 @@ export function useScriptReplayDebuggerController({
   if (loadedBreakpointKey !== breakpointStorageKey) {
     setLoadedBreakpointKey(breakpointStorageKey)
     const stored = breakpointStorageKey ? readStoredBreakpoints(breakpointStorageKey) : null
-    if (stored) setDebugBreakpoints(stored)
-    else if (loadedBreakpointKey !== null) setDebugBreakpoints([])
+    if (stored) {
+      debugBreakpointsRef.current = stored
+      rawSetDebugBreakpoints(stored)
+    } else if (loadedBreakpointKey !== null) {
+      debugBreakpointsRef.current = []
+      rawSetDebugBreakpoints([])
+    }
   }
   useEffect(() => {
     if (!breakpointStorageKey || loadedBreakpointKey !== breakpointStorageKey) return
@@ -461,6 +474,7 @@ export function useScriptReplayDebuggerController({
     currentDebugActionKey,
     currentDebugStepKey,
     debugBreakpoints,
+    debugBreakpointsRef,
     debugDetailCollapsed,
     narrowPane,
     debugEvents,

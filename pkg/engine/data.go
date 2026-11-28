@@ -276,11 +276,21 @@ func loadDataSource(src dsl.DataSource, assets map[string][]byte) (*dataSource, 
 	ds.columnValues = make(map[string][]string, len(ds.columns))
 	for columnIndex, column := range ds.columns {
 		column = strings.TrimSpace(column)
+		limit := len(ds.rows)
+		if explicit, ok := lookupColumnRowCount(src.ColumnRowCounts, column); ok {
+			limit = min(max(0, explicit), len(ds.rows))
+			for rowIndex := limit; rowIndex < len(ds.rows); rowIndex++ {
+				if columnIndex < len(ds.rows[rowIndex]) {
+					ds.rows[rowIndex][columnIndex] = ""
+				}
+			}
+		}
 		if _, duplicate := ds.columnValues[column]; duplicate {
 			continue
 		}
-		values := make([]string, len(ds.rows))
-		for rowIndex, row := range ds.rows {
+		values := make([]string, limit)
+		for rowIndex := 0; rowIndex < limit; rowIndex++ {
+			row := ds.rows[rowIndex]
 			if columnIndex < len(row) {
 				values[rowIndex] = strings.TrimSpace(row[columnIndex])
 			}
@@ -298,6 +308,27 @@ func loadDataSource(src dsl.DataSource, assets map[string][]byte) (*dataSource, 
 	}
 
 	return ds, nil
+}
+
+func lookupColumnRowCount(counts map[string]int, column string) (int, bool) {
+	column = strings.TrimSpace(column)
+	if column == "" || len(counts) == 0 {
+		return 0, false
+	}
+	if count, ok := counts[column]; ok {
+		return count, true
+	}
+	keys := make([]string, 0, len(counts))
+	for key := range counts {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if strings.TrimSpace(key) == column {
+			return counts[key], true
+		}
+	}
+	return 0, false
 }
 
 func loadJSONLDataSource(src dsl.DataSource, assets map[string][]byte) (*dataSource, error) {

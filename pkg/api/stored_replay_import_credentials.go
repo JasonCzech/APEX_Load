@@ -195,15 +195,18 @@ func prepareUnmaskedStoredImportCandidateForExecution(candidate, prior *dsl.Scri
 	if restored.Metadata != nil && restored.Metadata.Import != nil && sourceProfile != "" {
 		restored.Metadata.Import.Source = sourceProfile
 	}
+	if err := syncServerOwnedPreservedMetadataKeys(restored, prior, sourceProfile); err != nil {
+		return nil, err
+	}
 	if aligned := cloneScriptDefinition(restored); aligned != nil {
 		if alignErr := restoreServerOwnedImportSecurityMetadata(aligned, prior); alignErr == nil {
 			restored = aligned
-		} else if uidErr := restoreUIDAlignedStepCredentialTargets(restored, prior); uidErr != nil {
-			return nil, uidErr
+		} else {
+			if uidErr := restoreUIDAlignedStepCredentialTargets(restored, prior); uidErr != nil {
+				return nil, uidErr
+			}
+			importreview.AlignPersistentImportDataSourceMetadata(restored, prior)
 		}
-	}
-	if err := syncServerOwnedPreservedMetadataKeys(restored, prior, sourceProfile); err != nil {
-		return nil, err
 	}
 	if err := sanitizePersistentImportReviewSurfaces(restored); err != nil {
 		return nil, err
@@ -241,10 +244,10 @@ func restoreDurableImportCredentialsForExecution(candidate, prior *dsl.Script, o
 	if err := reconcileMaskedScriptSecretsWithTrust(restored, prior, false); err != nil {
 		return nil, err
 	}
-	if err := restoreServerOwnedImportSecurityMetadata(restored, prior); err != nil {
+	if err := syncServerOwnedPreservedMetadataKeys(restored, prior, sourceProfile); err != nil {
 		return nil, err
 	}
-	if err := syncServerOwnedPreservedMetadataKeys(restored, prior, sourceProfile); err != nil {
+	if err := restoreServerOwnedImportSecurityMetadata(restored, prior); err != nil {
 		return nil, err
 	}
 	if err := sanitizePersistentImportReviewSurfaces(restored); err != nil {

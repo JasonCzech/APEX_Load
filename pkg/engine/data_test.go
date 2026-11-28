@@ -802,3 +802,123 @@ func TestMeasureInlineDataSource(t *testing.T) {
 		}
 	}
 }
+
+func TestDataProvider_ColumnRowCountsJaggedColumnsAndShards(t *testing.T) {
+	source := dsl.DataSource{
+		Name:           "merged_parameters",
+		Type:           "csv",
+		FirstRowHeader: true,
+		InlineData:     "username,region,empty_col\nalice,US,\nbob,CA,\ncarol,,\ndave,,\n",
+		ColumnRowCounts: map[string]int{
+			"username":  4,
+			"region":    2,
+			"empty_col": 0,
+		},
+	}
+
+	dp, err := NewDataProvider([]dsl.DataSource{source})
+	if err != nil {
+		t.Fatalf("NewDataProvider: %v", err)
+	}
+	if users, ok := dp.GetColumnValues("merged_parameters", "username"); !ok || !reflect.DeepEqual(users, []string{"alice", "bob", "carol", "dave"}) {
+		t.Fatalf("username values = %#v (%v), want 4 values", users, ok)
+	}
+	if regions, ok := dp.GetColumnValues("merged_parameters", "region"); !ok || !reflect.DeepEqual(regions, []string{"US", "CA"}) {
+		t.Fatalf("region values = %#v (%v), want [US CA]", regions, ok)
+	}
+	if empty, ok := dp.GetColumnValues("merged_parameters", "empty_col"); !ok || len(empty) != 0 {
+		t.Fatalf("empty_col values = %#v (%v), want empty slice", empty, ok)
+	}
+
+	// Oversized explicit counts clamp safely to actual parsed rows.
+	clamped, err := NewDataProvider([]dsl.DataSource{{
+		Name:            "clamped",
+		Type:            "csv",
+		FirstRowHeader:  true,
+		InlineData:      "username\nalice\nbob\n",
+		ColumnRowCounts: map[string]int{"username": 99},
+	}})
+	if err != nil {
+		t.Fatalf("NewDataProvider clamped: %v", err)
+	}
+	if vals, ok := clamped.GetColumnValues("clamped", "username"); !ok || !reflect.DeepEqual(vals, []string{"alice", "bob"}) {
+		t.Fatalf("clamped values = %#v (%v), want [alice bob]", vals, ok)
+	}
+
+	// Distributed shards partition each column over its own row count rather than padding.
+	shard0, err := NewShardedDataProvider([]dsl.DataSource{source}, DataShardConfig{Ordinal: 0, Count: 2})
+	if err != nil {
+		t.Fatalf("shard0: %v", err)
+	}
+	shard1, err := NewShardedDataProvider([]dsl.DataSource{source}, DataShardConfig{Ordinal: 1, Count: 2})
+	if err != nil {
+		t.Fatalf("shard1: %v", err)
+	}
+	r0, _ := shard0.GetColumnValues("merged_parameters", "region")
+	r1, _ := shard1.GetColumnValues("merged_parameters", "region")
+	if !reflect.DeepEqual(r0, []string{"US"}) || !reflect.DeepEqual(r1, []string{"CA"}) {
+		t.Fatalf("sharded region values = %#v / %#v, want [US] / [CA]", r0, r1)
+	}
+
+	// Row-wide GetRow/GetAllRows and imported credential locators never expose
+	// cells past an explicit per-column row count even if raw inline_data holds text there.
+	staleTail := dsl.DataSource{
+		Name:            "jagged_tail",
+		Type:            "csv",
+		FirstRowHeader:  true,
+		Strategy:        "sequential",
+		InlineData:      "username,region\nalice,US\nbob,CA\ncarol,STALE_REGION\n",
+		ColumnRowCounts: map[string]int{"username": 3, "region": 2},
+	}
+	tailDP, err := NewDataProvider([]dsl.DataSource{staleTail})
+	if err != nil {
+		t.Fatalf("tailDP: %v", err)
+	}
+	_ = tailDP.GetRow("jagged_tail", 0)
+	_ = tailDP.GetRow("jagged_tail", 0)
+	row3 := tailDP.GetRow("jagged_tail", 0)
+	if row3["jagged_tail.username"] != "carol" || row3["jagged_tail.region"] != "" {
+		t.Fatalf("row 3 GetRow = %#v, want username=carol region=\"\"", row3)
+	}
+	allRows := tailDP.GetAllRows("jagged_tail")
+	if len(allRows) != 3 || allRows[2]["region"] != "" {
+		t.Fatalf("GetAllRows = %#v, want row 3 region blanked", allRows)
+	}
+	if locVals := importedDataSourceColumnValues(staleTail, "region"); !reflect.DeepEqual(locVals, []string{"US", "CA"}) {
+		t.Fatalf("importedDataSourceColumnValues = %#v, want [US CA]", locVals)
+	}
+	if count, ok := lookupColumnRowCount(map[string]int{" ": 2}, ""); ok || count != 0 {
+		t.Fatalf("lookupColumnRowCount empty column = %d/%v, want 0/false", count, ok)
+	}
+
+	// Pop strategy and zero-row columns on GetRow/GetAllRows (used by for_each loops)
+	// blank exhausted/zero-row columns without leaking physical tail rows.
+	popJagged := dsl.DataSource{
+		Name:            "jagged_pop",
+		Type:            "csv",
+		FirstRowHeader:  true,
+		Strategy:        "pop",
+		InlineData:      "username,empty_col\nalice,STALE_1\nbob,STALE_2\n",
+		ColumnRowCounts: map[string]int{"username": 2, "empty_col": 0},
+	}
+	popDP, err := NewDataProvider([]dsl.DataSource{popJagged})
+	if err != nil {
+		t.Fatalf("popDP: %v", err)
+	}
+	forEachRows := popDP.GetAllRows("jagged_pop")
+	if len(forEachRows) != 2 || forEachRows[0]["empty_col"] != "" || forEachRows[1]["empty_col"] != "" {
+		t.Fatalf("GetAllRows jagged_pop = %#v, want 2 rows with empty_col blanked", forEachRows)
+	}
+	firstPop := popDP.GetRow("jagged_pop", 0)
+	secondPop := popDP.GetRow("jagged_pop", 0)
+	thirdPop := popDP.GetRow("jagged_pop", 0)
+	if firstPop["jagged_pop.username"] != "alice" || firstPop["jagged_pop.empty_col"] != "" {
+		t.Fatalf("firstPop = %#v, want alice with blank empty_col", firstPop)
+	}
+	if secondPop["jagged_pop.username"] != "bob" || secondPop["jagged_pop.empty_col"] != "" {
+		t.Fatalf("secondPop = %#v, want bob with blank empty_col", secondPop)
+	}
+	if len(thirdPop) != 0 {
+		t.Fatalf("thirdPop after pop exhaustion = %#v, want empty map", thirdPop)
+	}
+}

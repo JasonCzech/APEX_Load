@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"strings"
 	"testing"
 	"time"
 )
@@ -166,5 +167,37 @@ func TestExplicitAllocationReportsIterationExhaustionBeforeLaunch(t *testing.T) 
 	p.OnExhaustion = "last"
 	if _, _, err := CompileParameterAllocation([]dsl.Parameter{p}, nil, ParameterAllocation{Population: 2, Iterations: 3}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCompileParameterAllocationUsesJaggedColumnRowCounts(t *testing.T) {
+	provider, err := NewDataProvider([]dsl.DataSource{{
+		Name:           "merged_parameters",
+		Type:           "csv",
+		FirstRowHeader: true,
+		InlineData:     "username,region\nu1,US\nu2,CA\nu3,\nu4,\nu5,\n",
+		ColumnRowCounts: map[string]int{
+			"username": 5,
+			"region":   2,
+		},
+	}})
+	if err != nil {
+		t.Fatalf("NewDataProvider: %v", err)
+	}
+
+	params := []dsl.Parameter{
+		{Name: "username", Type: "file", DataSource: "merged_parameters", Column: "username", Selection: "unique", AutoAllocate: true, Update: "once"},
+		{Name: "region", Type: "file", DataSource: "merged_parameters", Column: "region", Selection: "unique", AutoAllocate: true, Update: "once"},
+	}
+	_, preview, err := CompileParameterAllocation(params, provider, ParameterAllocation{Population: 2, Iterations: 1})
+	if err != nil {
+		t.Fatalf("2 VUsers should fit both columns: %v", err)
+	}
+	if len(preview) != 2 || preview[0].Rows != 5 || preview[1].Rows != 2 {
+		t.Fatalf("preview = %#v, want username=5 rows and region=2 rows", preview)
+	}
+
+	if _, _, err := CompileParameterAllocation(params, provider, ParameterAllocation{Population: 3, Iterations: 1}); err == nil || !strings.Contains(err.Error(), `parameter "region" has insufficient unique rows for 3 VUsers`) {
+		t.Fatalf("3 VUsers error = %v, want insufficient unique rows on shorter region column", err)
 	}
 }

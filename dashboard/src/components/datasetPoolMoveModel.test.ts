@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ScriptDefinition } from '../types/scripts'
+import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
 import { datasetHasForEachConsumer, datasetPoolCSV, datasetPoolMoveBlocker } from './datasetPoolMoveModel'
 
 function baseScript(dataSources: ScriptDefinition['data_sources'], parameters: ScriptDefinition['parameters'] = []): ScriptDefinition {
@@ -57,6 +57,15 @@ describe('datasetPoolMoveModel', () => {
     expect(datasetPoolMoveBlocker(table, 0)).toContain('as a live table')
     const encoded = baseScript([{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, encoding: 'base64', inline_data: 'aWQKMQo=' }])
     expect(datasetPoolMoveBlocker(encoded, 0)).toMatch(/stored encoded \(base64\)/)
+    const jagged = baseScript([{
+      name: 'merged_parameters',
+      type: 'csv',
+      strategy: 'sequential',
+      first_row_header: true,
+      inline_data: 'username,region\nu1,US\nu2,',
+      column_row_counts: { username: 2, region: 1 },
+    }])
+    expect(datasetPoolMoveBlocker(jagged, 0)).toMatch(/different row counts/)
   })
 
   it('writes a comma CSV with a header whatever the dataset delimiter', () => {
@@ -138,5 +147,26 @@ describe('datasetPoolMoveModel', () => {
       ],
     }
     expect(datasetHasForEachConsumer(elseBranchScript, 'teardownrows')).toBe(true)
+
+    const uniformCapped: ScriptDataSource = {
+      name: 'capped',
+      type: 'csv',
+      strategy: 'sequential',
+      first_row_header: true,
+      inline_data: 'username,region\nalice,US\nbob,CA\n,\n,',
+      column_row_counts: { username: 2, region: 2 },
+    }
+    expect(datasetPoolMoveBlocker(baseScript([uniformCapped]), 0)).toBe('')
+    expect(datasetPoolCSV(uniformCapped)).toEqual({
+      columns: ['username', 'region'],
+      csv: 'username,region\r\nalice,US\r\nbob,CA\r\n',
+      rows: 2,
+    })
+
+    const zeroCapped: ScriptDataSource = {
+      ...uniformCapped,
+      column_row_counts: { username: 0, region: 0 },
+    }
+    expect(datasetPoolMoveBlocker(baseScript([zeroCapped]), 0)).toBe('Add at least one row before moving this dataset.')
   })
 })

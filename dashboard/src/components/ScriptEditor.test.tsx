@@ -127,6 +127,7 @@ const apiMock = {
   createDataPool: vi.fn(),
   createDataPoolRow: vi.fn(),
   previewParameterAllocation: vi.fn(),
+  suggestParameterization: vi.fn(),
 }
 
 // A compatible controller echoes the binding it validated: the draft
@@ -4444,6 +4445,64 @@ describe('ScriptEditor', () => {
     expect(payload.actions[0].body).toContain('aura.token={{var.aura_token}}')
   })
 
+  it('admits validation and saves cleanly without laterEdits when valid unapplied Aura edits coexist with dirty Script JSON', async () => {
+    const message = JSON.stringify({ actions: [{ id: '1;a', descriptor: 'aura://RecordUiController/ACTION$getRecord', params: { recordId: '001OLD' } }] })
+    const auraBody = `message=${encodeURIComponent(message)}&aura.token={{var.aura_token}}`
+    const auraScript: ScriptDefinition = { ...initialScript, actions: [{ name: 'Aura_Record', type: 'request', method: 'POST', target: '/aura', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: auraBody }] }
+    window.localStorage.setItem('scriptEditorCenterTabs:draft', JSON.stringify({ tabs: ['script-json', 'request-body'], activeTabId: 'request-body' }))
+    apiMock.validateDraftScript.mockImplementation((_script, _projectId, _folderId, _vars, options) => Promise.resolve({
+      script_id: '',
+      valid: true,
+      issues: [],
+      warnings: [],
+      validated_fingerprint: (options as { fingerprint?: string } | undefined)?.fingerprint,
+    }) as never)
+    const onSaveSpy = vi.fn()
+    await act(async () => { root.render(<ScriptEditor initialScript={auraScript} projectId="project-1" onSave={onSaveSpy} />) })
+    const params = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Parameters (JSON) for RecordUiController.getRecord"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(params, '{"recordId":"001DIRTYJSON"}')
+      params.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const jsonArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    const parsedEnv = JSON.parse(jsonArea.value) as { script?: ScriptDefinition } & ScriptDefinition
+    const base = parsedEnv.script ?? parsedEnv
+    await act(async () => {
+      changeTextareaValue(jsonArea, JSON.stringify({ script: { ...base, name: 'Aura + Dirty JSON' } }, null, 2))
+      await Promise.resolve()
+    })
+    await act(async () => {
+      findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('Script validation passed.')
+
+    // Stage another valid unapplied Aura edit + dirty JSON and click Save script directly: laterEdits must remain absent.
+    await act(async () => { findCenterTab(container, 'Request body')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const paramsAgain = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Parameters (JSON) for RecordUiController.getRecord"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(paramsAgain, '{"recordId":"002SAVE"}')
+      paramsAgain.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const jsonArea2 = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    const parsedEnv2 = JSON.parse(jsonArea2.value) as { script?: ScriptDefinition } & ScriptDefinition
+    const base2 = parsedEnv2.script ?? parsedEnv2
+    await act(async () => {
+      changeTextareaValue(jsonArea2, JSON.stringify({ script: { ...base2, name: 'Aura + Dirty JSON Saved' } }, null, 2))
+      await Promise.resolve()
+    })
+    const save = container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')!
+    await act(async () => { save.click(); await Promise.resolve() })
+    expect(onSaveSpy).toHaveBeenCalledTimes(1)
+    expect(onSaveSpy.mock.calls[0]?.[1]?.laterEdits).toBeUndefined()
+  })
+
   it('returns unapplied Aura edits to their step when a delete above it is undone', async () => {
     const message = JSON.stringify({ actions: [{ id: '1;a', descriptor: 'aura://RecordUiController/ACTION$getRecord', params: { recordId: '001OLD' } }] })
     const auraBody = `message=${encodeURIComponent(message)}&aura.token={{var.aura_token}}`
@@ -6849,6 +6908,2050 @@ describe('ScriptEditor', () => {
       'bob',
       'b-pass',
     ])
+  })
+
+  it('merges parameter source files of different row counts without truncating longer files', async () => {
+    const unequalSourceMergeScript: ScriptDefinition = {
+      ...initialScript,
+      parameters: [
+        {
+          name: 'username',
+          type: 'file',
+          data_source: 'Users.csv',
+          column: 'UserName',
+          selection: 'sequential',
+          update: 'each_iteration',
+        },
+        {
+          name: 'region',
+          type: 'file',
+          data_source: 'Regions.dat',
+          column: 'Region',
+          selection: 'sequential',
+          update: 'each_iteration',
+        },
+      ],
+      data_sources: [
+        {
+          name: 'Users.csv',
+          type: 'csv',
+          path: 'Users.csv',
+          strategy: 'sequential',
+          delimiter: 'comma',
+          first_row_header: true,
+          inline_data: 'UserName\nalice\nbob\ncarol\ndave',
+        },
+        {
+          name: 'Regions.dat',
+          type: 'dat',
+          path: 'Regions.dat',
+          strategy: 'sequential',
+          delimiter: 'comma',
+          first_row_header: true,
+          inline_data: 'Region\nUS\nCA',
+        },
+      ],
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={unequalSourceMergeScript} initialFocusedSection="parameter-data" />)
+    })
+
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const parameterDialog = container.querySelector('.parameter-data-dialog') as HTMLDivElement | null
+    const mergeButton = Array.from(parameterDialog?.querySelectorAll('button') || []).find(button =>
+      button.textContent?.trim() === 'Merge compatible sources',
+    ) as HTMLButtonElement | undefined
+    expect(mergeButton?.disabled).toBe(false)
+
+    await act(async () => {
+      mergeButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    expect(container.textContent).toContain('Merged 2 parameter source files into merged_parameters.')
+    expect(parameterDialog?.textContent).toContain('2–4 rows · 2 cols · 2 parameters')
+    const gridInputs = Array.from(parameterDialog?.querySelectorAll<HTMLInputElement>('.data-grid-table tbody tr[data-grid-row] input') || [])
+    expect(gridInputs.map(input => input.value)).toEqual([
+      'alice', 'US',
+      'bob', 'CA',
+      'carol', '',
+      'dave', '',
+    ])
+    expect(gridInputs[5]?.placeholder).toBe('—')
+    expect(gridInputs[7]?.placeholder).toBe('—')
+
+    // Undo structural edit restores the two original sources cleanly.
+    const undoBtn = Array.from(parameterDialog?.querySelectorAll('button') || []).find(button =>
+      button.textContent?.trim() === 'Undo structural edit',
+    ) as HTMLButtonElement | undefined
+    await act(async () => {
+      undoBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(parameterDialog?.textContent).toContain('Datasets (2)')
+
+    // Unreviewed raw edits block merging until applied or discarded.
+    const rawModeBtn = Array.from(parameterDialog?.querySelectorAll('button') || []).find(button =>
+      button.textContent?.trim() === 'Raw mode',
+    ) as HTMLButtonElement | undefined
+    await act(async () => {
+      rawModeBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const rawArea = parameterDialog?.querySelector<HTMLTextAreaElement>('.parameter-raw-editor textarea')
+    expect(rawArea).toBeTruthy()
+    await act(async () => {
+      changeTextareaValue(rawArea!, 'UserName\nalice\nbob\ncarol\ndave\neve')
+    })
+    const mergeAgainBtn = Array.from(parameterDialog?.querySelectorAll('button') || []).find(button =>
+      button.textContent?.trim() === 'Merge compatible sources',
+    ) as HTMLButtonElement | undefined
+    await act(async () => {
+      mergeAgainBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('Apply or discard the data edits not applied yet before merging datasets.')
+    expect(parameterDialog?.textContent).toContain('Datasets (2)')
+
+    const discardRawBtn = Array.from(parameterDialog?.querySelectorAll('button') || []).find(button =>
+      button.textContent?.trim() === 'Discard raw changes',
+    ) as HTMLButtonElement | undefined
+    await act(async () => {
+      discardRawBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    // Unapplied Source JSON edits also block merging instead of silently reverting on Save.
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const codeArea = container.querySelector('.script-code-pane textarea') as HTMLTextAreaElement | null
+    expect(codeArea).toBeTruthy()
+    await act(async () => {
+      changeTextareaValue(codeArea!, JSON.stringify({ script: { ...unequalSourceMergeScript, name: 'Dirty Source Draft' } }, null, 2))
+      await Promise.resolve()
+    })
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const mergeWhenDirtyBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button')).find(button =>
+      button.textContent?.trim() === 'Merge compatible sources',
+    ) as HTMLButtonElement | undefined
+    await act(async () => {
+      mergeWhenDirtyBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('Apply or reset your Source changes first')
+    expect(container.querySelector('.parameter-data-dialog')?.textContent).toContain('Datasets (2)')
+  })
+
+  it('drops stale positional grid cell drafts when DSL JSON modifies data_sources before Apply or Save', async () => {
+    const jsonSyncScript: ScriptDefinition = {
+      ...initialScript,
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users', column: 'username', selection: 'sequential', update: 'each_iteration' },
+      ],
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'username\nalice\nbob' },
+      ],
+    }
+
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={jsonSyncScript} initialFocusedSection="parameter-data" />)
+    })
+
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    // Stage an unblurred positional cell draft on Row 2 ("bob" -> "STALE_CELL_DRAFT").
+    const row2Input = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for users"]')
+    expect(row2Input).toBeTruthy()
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(row2Input!, 'STALE_CELL_DRAFT')
+      row2Input!.dispatchEvent(new Event('input', { bubbles: true }))
+      row2Input!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(row2Input?.value).toBe('STALE_CELL_DRAFT')
+
+    // Switch to DSL while RetainedPortalContent keeps DataRowGrid mounted, edit data_sources[0] in JSON, and Apply changes.
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const codeArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')
+    expect(codeArea).toBeTruthy()
+    const updatedScript: ScriptDefinition = {
+      ...jsonSyncScript,
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'username\ncharlie\ndave' },
+      ],
+    }
+    await act(async () => {
+      changeTextareaValue(codeArea!, JSON.stringify({ script: updatedScript }, null, 2))
+      await Promise.resolve()
+    })
+    await act(async () => {
+      findButtonByText(container, 'Apply changes')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+
+    // Returning to Datasets shows "dave" on Row 2 (not "STALE_CELL_DRAFT"), and Save Script persists "charlie\ndave".
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const refreshedRow2 = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for users"]')
+    expect(refreshedRow2?.value).toBe('dave')
+
+    const saveButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Save Script'))
+    await act(async () => {
+      saveButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    const createCalls = apiMock.createScript.mock.calls
+    const savedScript = createCalls[createCalls.length - 1]?.[0] as ScriptDefinition
+    expect(savedScript.data_sources?.[0]?.inline_data).toBe('username\ncharlie\ndave')
+
+    // Direct Save Script while jsonDirty (without clicking Apply changes first) also drops stale cell drafts,
+    // per-dataset undo history, and unreviewed raw drafts on JSON-modified data_sources.
+    await act(async () => {
+      root.render(<ScriptEditor key="direct-save" initialScript={jsonSyncScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const addRowDirectBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === '+ Row') as HTMLButtonElement
+    await act(async () => {
+      addRowDirectBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const undoBeforeJson = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === 'Undo') as HTMLButtonElement
+    expect(undoBeforeJson.disabled).toBe(false)
+
+    const row1Direct = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(row1Direct, 'STALE_ROW1_DRAFT')
+      row1Direct.dispatchEvent(new Event('input', { bubbles: true }))
+      row1Direct.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const directSaveScript: ScriptDefinition = {
+      ...jsonSyncScript,
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'username\nerin\nfrank' },
+      ],
+    }
+    const directCodeArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(directCodeArea, JSON.stringify({ script: directSaveScript }, null, 2))
+      await Promise.resolve()
+    })
+    const directSaveBtn = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Save Script'))
+    await act(async () => {
+      directSaveBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    const directCreateCalls = apiMock.createScript.mock.calls
+    const directSaved = directCreateCalls[directCreateCalls.length - 1]?.[0] as ScriptDefinition
+    expect(directSaved.data_sources?.[0]?.inline_data).toBe('username\nerin\nfrank')
+
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const undoAfterJsonSave = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === 'Undo') as HTMLButtonElement
+    expect(undoAfterJsonSave.disabled).toBe(true)
+
+    // Non-committing resolveDraft() callers while jsonDirty preserve dataset undo history;
+    // deleting an earlier dataset in JSON shifts untouched datasets' history and editor mode;
+    // and Undo/Redo clear orphaned unreviewed raw drafts.
+    const twoSourcesScript: ScriptDefinition = {
+      ...jsonSyncScript,
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users', column: 'username' },
+        { name: 'region', type: 'file', data_source: 'regions', column: 'region' },
+      ],
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'username\nalice\nbob' },
+        { name: 'regions', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'region\nUS\nCA' },
+      ],
+    }
+    apiMock.validateDraftScript.mockResolvedValueOnce({ script_id: '', valid: true, issues: [], warnings: [] })
+    await act(async () => {
+      root.render(<ScriptEditor key="json-reindex-and-undo-raw" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const selectShiftRegionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.parameter-workspace-nav button'))
+      .find(button => button.textContent?.includes('regions'))!
+    await act(async () => { selectShiftRegionsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+
+    const addRowRegionsBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === '+ Row') as HTMLButtonElement
+    await act(async () => { addRowRegionsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const undoRegionsBeforeDsl = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === 'Undo') as HTMLButtonElement
+    expect(undoRegionsBeforeDsl.disabled).toBe(false)
+    const rawModeRegionsBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === 'Raw mode') as HTMLButtonElement
+    await act(async () => { rawModeRegionsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(container.querySelector('textarea[aria-label="Raw data for regions"]')).not.toBeNull()
+
+    // Enter Full Script JSON, edit datasets (dirty JSON), click Download (non-committing resolveDraft),
+    // then Discard JSON edits: regions' Undo history must remain intact.
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const reindexArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    const tempDirtyJson: ScriptDefinition = {
+      ...twoSourcesScript,
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'username\ntemp' },
+        { name: 'regions', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'region\ntemp_region' },
+      ],
+    }
+    await act(async () => { changeTextareaValue(reindexArea, JSON.stringify({ script: tempDirtyJson }, null, 2)); await Promise.resolve() })
+    const codePane = container.querySelector('.script-code-pane')!
+    await act(async () => { findButtonByText(codePane, 'Download')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    await act(async () => { findButtonByText(container, 'Discard JSON edits')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+
+    // Now delete data_sources[0] ('users') in JSON so untouched 'regions' shifts from index 1 to index 0, and Apply changes.
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const shiftedArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    const currentEnvelope = JSON.parse(shiftedArea.value) as { script?: ScriptDefinition } & ScriptDefinition
+    const baseForShift = currentEnvelope.script ?? currentEnvelope
+    const shiftedScript: ScriptDefinition = {
+      ...baseForShift,
+      parameters: [{ name: 'region', type: 'file', data_source: 'regions', column: 'region' }],
+      data_sources: baseForShift.data_sources ? [baseForShift.data_sources[1]] : [],
+    }
+    await act(async () => { changeTextareaValue(shiftedArea, JSON.stringify({ script: shiftedScript }, null, 2)); await Promise.resolve() })
+    await act(async () => { findButtonByText(container, 'Apply changes')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    // Shifted 'regions' at index 0 kept Raw mode AND its Undo history!
+    const regionsRawArea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Raw data for regions"]')!
+    expect(regionsRawArea).not.toBeNull()
+    const shiftedUndoBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === 'Undo') as HTMLButtonElement
+    expect(shiftedUndoBtn.disabled).toBe(false)
+
+    // Type an unreviewed raw draft, click Undo -> raw draft is cleared; click Redo -> unreviewed draft does NOT reappear.
+    await act(async () => {
+      const textareaSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+      textareaSetter?.call(regionsRawArea, 'region\nORPHAN_UNREVIEWED')
+      regionsRawArea.dispatchEvent(new Event('input', { bubbles: true }))
+      regionsRawArea.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(regionsRawArea.value).toBe('region\nORPHAN_UNREVIEWED')
+    await act(async () => { shiftedUndoBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Raw data for regions"]')?.value).toBe('region\nUS\nCA')
+    const shiftedRedoBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === 'Redo') as HTMLButtonElement
+    await act(async () => { shiftedRedoBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Raw data for regions"]')?.value).not.toContain('ORPHAN_UNREVIEWED')
+
+    // Grid unmount cleanup must NOT overwrite a newly prepended/renamed dataset at index 0 after JSON Apply changes,
+    // and Validate committing a jsonDirty draft with a pending cell edit must preserve dataset Undo history.
+    apiMock.validateDraftScript.mockResolvedValueOnce({ script_id: '', valid: true, issues: [], warnings: [] })
+    await act(async () => {
+      root.render(<ScriptEditor key="grid-unmount-and-validate-history" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    // 1. Type an unblurred cell draft in Grid mode on index 0 ('users'), prepend 'tokens' at index 0 in JSON, and Apply changes.
+    const usersRow1Input = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(usersRow1Input, 'STALE_UNMOUNT_EDIT')
+      usersRow1Input.dispatchEvent(new Event('input', { bubbles: true }))
+      usersRow1Input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const prependArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    const prependedScript: ScriptDefinition = {
+      ...twoSourcesScript,
+      data_sources: [
+        { name: 'tokens', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'token\ntok_1\ntok_2' },
+        ...twoSourcesScript.data_sources!,
+      ],
+    }
+    await act(async () => { changeTextareaValue(prependArea, JSON.stringify({ script: prependedScript }, null, 2)); await Promise.resolve() })
+    await act(async () => { findButtonByText(container, 'Apply changes')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+
+    // Select 'tokens' at index 0 and verify its Row 1 is 'tok_1' (not overwritten with 'STALE_UNMOUNT_EDIT').
+    const selectTokensBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.parameter-workspace-nav button'))
+      .find(button => button.textContent?.includes('tokens'))!
+    await act(async () => { selectTokensBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, token for tokens"]')?.value).toBe('tok_1')
+
+    // 2. Add a row on 'tokens' (populating Undo history), stage an unblurred cell edit on 'tokens', edit script.name in JSON,
+    // and run Recheck script readiness: Undo history on 'tokens' must remain enabled after validation commits.
+    const addRowTokensBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === '+ Row') as HTMLButtonElement
+    await act(async () => { addRowTokensBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const tokensRow1Input = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, token for tokens"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(tokensRow1Input, 'tok_1_validated')
+      tokensRow1Input.dispatchEvent(new Event('input', { bubbles: true }))
+      tokensRow1Input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const validateArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    const currentValidateEnv = JSON.parse(validateArea.value) as { script?: ScriptDefinition } & ScriptDefinition
+    const baseValidate = currentValidateEnv.script ?? currentValidateEnv
+    await act(async () => {
+      changeTextareaValue(validateArea, JSON.stringify({ script: { ...baseValidate, name: 'Renamed During Dirty JSON' } }, null, 2))
+      await Promise.resolve()
+    })
+    await act(async () => { findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, token for tokens"]')?.value).toBe('tok_1_validated')
+    const tokensUndoBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === 'Undo') as HTMLButtonElement
+    expect(tokensUndoBtn.disabled).toBe(false)
+
+    // 3. Clean-JSON (jsonDirty === false) validation on an imported script with a staged cell edit
+    // also preserves dataset Undo history even when validation attaches runtime_settings_parity metadata.
+    const importedCleanJsonScript: ScriptDefinition = {
+      ...twoSourcesScript,
+      metadata: { import: { source: 'har' } },
+    }
+    apiMock.validateDraftScript.mockResolvedValueOnce({
+      script_id: '',
+      valid: true,
+      issues: [],
+      warnings: [],
+      runtime_settings_parity: { source_format: 'har', honored: ['http.request_timeout_ms'], ignored: [], unsupported: [] },
+    } as never)
+    await act(async () => {
+      root.render(<ScriptEditor key="clean-json-import-validate-history" initialScript={importedCleanJsonScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const addRowImportedBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === '+ Row') as HTMLButtonElement
+    await act(async () => { addRowImportedBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const importedRow1Input = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(importedRow1Input, 'alice_clean_json_validated')
+      importedRow1Input.dispatchEvent(new Event('input', { bubbles: true }))
+      importedRow1Input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => { findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('alice_clean_json_validated')
+    const importedUndoBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === 'Undo') as HTMLButtonElement
+    expect(importedUndoBtn.disabled).toBe(false)
+
+    // 4. Mid-flight cell edit E2 during Recheck script readiness on dirty JSON must NOT be dropped
+    // when the stale validation resolves, and unblurred cell edits mark a passed validation stale.
+    apiMock.validateDraftScript.mockReset()
+    let resolveInFlightValidation!: (res: unknown) => void
+    let capturedFingerprint: string | undefined
+    apiMock.validateDraftScript.mockImplementationOnce((_script, _projectId, _folderId, _vars, options) => {
+      capturedFingerprint = (options as { fingerprint?: string } | undefined)?.fingerprint
+      return new Promise(resolve => {
+        resolveInFlightValidation = resolve
+      })
+    })
+    await act(async () => {
+      root.render(<ScriptEditor key="midflight-validate-and-paste" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const midflightRow1 = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(midflightRow1, 'alice_E1')
+      midflightRow1.dispatchEvent(new Event('input', { bubbles: true }))
+      midflightRow1.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const midflightArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    const midflightEnv = JSON.parse(midflightArea.value) as { script?: ScriptDefinition } & ScriptDefinition
+    const midflightBase = midflightEnv.script ?? midflightEnv
+    await act(async () => {
+      changeTextareaValue(midflightArea, JSON.stringify({ script: { ...midflightBase, name: 'Midflight Dirty JSON' } }, null, 2))
+      await Promise.resolve()
+    })
+    await act(async () => {
+      findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+
+    // While validateDraftScript is in flight, stage E2 on Row 2 ('bob' -> 'bob_E2').
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const midflightRow2 = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(midflightRow2, 'bob_E2')
+      midflightRow2.dispatchEvent(new Event('input', { bubbles: true }))
+      midflightRow2.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    // Resolve the superseded validation response (echoing the older D0+E1 fingerprint): E2 must remain intact.
+    await act(async () => {
+      resolveInFlightValidation({
+        script_id: '',
+        valid: true,
+        issues: [],
+        warnings: [],
+        validated_fingerprint: capturedFingerprint,
+      })
+      await Promise.resolve()
+    })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('alice_E1')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for users"]')?.value).toBe('bob_E2')
+
+    // 5. Pasting into one cell of a dataset preserves an unrelated unblurred cell draft on another row/column.
+    const multiColScript: ScriptDefinition = {
+      ...initialScript,
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users', column: 'username', selection: 'sequential', update: 'each_iteration' },
+      ],
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'username,region\nalice,US\nbob,CA' },
+      ],
+    }
+    apiMock.validateDraftScript.mockImplementation((_script, _projectId, _folderId, _vars, options) => Promise.resolve({
+      script_id: '',
+      valid: true,
+      issues: [],
+      warnings: [],
+      validated_fingerprint: (options as { fingerprint?: string } | undefined)?.fingerprint,
+    }) as never)
+    await act(async () => {
+      root.render(<ScriptEditor key="paste-preserves-unrelated-draft" initialScript={multiColScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('Script validation passed.')
+
+    // Stage an unblurred edit on Row 2, username ('bob' -> 'bob_unblurred'): validation immediately becomes stale,
+    // and pasting 'UK' into Row 1, region must preserve 'bob_unblurred' on Row 2, username.
+    const pasteRow2User = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(pasteRow2User, 'bob_unblurred')
+      pasteRow2User.dispatchEvent(new Event('input', { bubbles: true }))
+      pasteRow2User.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.textContent).not.toContain('Script validation passed.')
+
+    const pasteRow1Region = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for users"]')!
+    await act(async () => {
+      const pasteEvent = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent
+      Object.defineProperty(pasteEvent, 'clipboardData', {
+        value: { getData: (type: string) => (type === 'text/plain' ? 'UK\nAU' : '') },
+      })
+      pasteRow1Region.dispatchEvent(pasteEvent)
+      await Promise.resolve()
+    })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for users"]')?.value).toBe('UK')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 2, region for users"]')?.value).toBe('AU')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for users"]')?.value).toBe('bob_unblurred')
+
+    // 6. Staging a cell edit and reverting via Escape while validation is in flight admits the valid result;
+    // rejecting in the microtask immediately after an unreverted cell edit ignores the superseded error.
+    let resolveEscapeValidation!: (res: unknown) => void
+    let escapeValidationFingerprint: string | undefined
+    apiMock.validateDraftScript.mockImplementationOnce((_script, _projectId, _folderId, _vars, options) => {
+      escapeValidationFingerprint = (options as { fingerprint?: string } | undefined)?.fingerprint
+      return new Promise(resolve => {
+        resolveEscapeValidation = resolve
+      })
+    })
+    await act(async () => {
+      root.render(<ScriptEditor key="escape-revert-and-sync-catch" initialScript={multiColScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    const escapeCell = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(escapeCell, 'temp_during_validate')
+      escapeCell.dispatchEvent(new Event('input', { bubbles: true }))
+      escapeCell.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    await act(async () => {
+      resolveEscapeValidation({
+        script_id: '',
+        valid: true,
+        issues: [],
+        warnings: [],
+        validated_fingerprint: escapeValidationFingerprint,
+      })
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('Script validation passed.')
+
+    let rejectSupersededValidation!: (err: Error) => void
+    apiMock.validateDraftScript.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      rejectSupersededValidation = reject
+    }))
+    await act(async () => {
+      findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(escapeCell, 'unreverted_sync_edit')
+      escapeCell.dispatchEvent(new Event('input', { bubbles: true }))
+      rejectSupersededValidation(new Error('Stale superseded validation error'))
+      await Promise.resolve()
+    })
+    expect(container.textContent).not.toContain('Stale superseded validation error')
+
+    // 7. Escape-reverting a cell edit while a failing validation is in flight preserves the error banner after finally.
+    await act(async () => {
+      escapeCell.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    let rejectRevertedValidation!: (err: Error) => void
+    apiMock.validateDraftScript.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      rejectRevertedValidation = reject
+    }))
+    await act(async () => {
+      findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(escapeCell, 'reverted_during_reject')
+      escapeCell.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      escapeCell.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      rejectRevertedValidation(new Error('Persistent reverted validation error'))
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('Persistent reverted validation error')
+
+    // 8. Escape-reverting a cell edit in the same microtask before an in-flight Save settles adopts the saved document without laterEdits.
+    let resolveInFlightSave!: (res: unknown) => void
+    apiMock.createScript.mockReset()
+    apiMock.createScript.mockImplementationOnce((payload: unknown) => new Promise(resolve => {
+      resolveInFlightSave = () => resolve({
+        id: 'saved-after-escape',
+        name: (payload as ScriptDefinition).name,
+        script: payload,
+        content_revision: 'rev-escape-1',
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+      })
+    }))
+    const onSaveSpy = vi.fn()
+    await act(async () => {
+      root.render(<ScriptEditor key="save-escape-microtask" initialScript={multiColScript} initialFocusedSection="parameter-data" onSave={onSaveSpy} />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const saveEscapeCell = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(saveEscapeCell, 'alice_saved')
+      saveEscapeCell.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      findButtonByText(container, 'Save Script')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    // Stage a temporary edit so validationDocumentKeyRef renders stale, then press Escape and resolve Save in the same act turn.
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(saveEscapeCell, 'temp_after_save_start')
+      saveEscapeCell.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      saveEscapeCell.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      resolveInFlightSave(undefined)
+      await Promise.resolve()
+    })
+    expect(onSaveSpy).toHaveBeenCalledTimes(1)
+    expect(onSaveSpy.mock.calls[0]?.[1]?.laterEdits).toBeUndefined()
+
+    // 9. Multi-cell unmount flush into Raw mode preserves ALL unblurred cell drafts via latestCommittedScriptRef,
+    // and canceling a Remove column review preserves in-progress cell drafts without orphaning state.
+    await act(async () => {
+      root.render(<ScriptEditor key="multi-cell-unmount-and-cancel-col-remove" initialScript={multiColScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const cellA = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    const cellB = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, region for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(cellA, 'alice_multi_1')
+      cellA.dispatchEvent(new Event('input', { bubbles: true }))
+      setter?.call(cellB, 'JP_multi_2')
+      cellB.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    // Click Remove column 2 ('region') and cancel the review: neither cellA nor cellB is visually reset!
+    const removeCol2 = container.querySelector<HTMLButtonElement>('button[aria-label="Remove column region"]')!
+    await act(async () => { removeCol2.click() })
+    await act(async () => { findButtonByText(document.body, 'Cancel')?.click() })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('alice_multi_1')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 2, region for users"]')?.value).toBe('JP_multi_2')
+
+    // Unmount DataRowGrid by switching to Raw mode: BOTH cellA and cellB must be committed into raw CSV!
+    await act(async () => {
+      findButtonByText(container, 'Raw mode')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const rawTextareaAfterMulti = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Raw data for users"]')!
+    expect(rawTextareaAfterMulti.value).toContain('alice_multi_1,US')
+    expect(rawTextareaAfterMulti.value).toContain('bob,JP_multi_2')
+
+    // 10. Mid-flight cell edit while dirty-JSON validation is running aborts the stale validation response
+    // (!pendingEditsMatchValidationSnapshot()), and subsequent Save Script aligns and flushes the 1 -> 0 shifted edit.
+    let resolveShiftValidation!: (res: unknown) => void
+    let shiftValidationFingerprint: string | undefined
+    apiMock.validateDraftScript.mockImplementationOnce((_script, _projectId, _folderId, _vars, options) => {
+      shiftValidationFingerprint = (options as { fingerprint?: string } | undefined)?.fingerprint
+      return new Promise(resolve => {
+        resolveShiftValidation = resolve
+      })
+    })
+    await act(async () => {
+      root.render(<ScriptEditor key="dataset-shift-owner-and-visible-draft" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    // Exercise slot-0 ('users') staging + paste so owners.delete runs on paste.
+    const slot0Input = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(slot0Input, 'alice_before_paste')
+      slot0Input.dispatchEvent(new Event('input', { bubbles: true }))
+      const pasteEv = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(pasteEv, 'clipboardData', {
+        value: { getData: (type: string) => (type === 'text/plain' ? 'alice_pasted\nbob_pasted' : '') },
+      })
+      slot0Input.dispatchEvent(pasteEv)
+      await Promise.resolve()
+    })
+    // Edit JSON to remove 'users' ([users, regions] -> [regions]) and start Recheck script readiness.
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const shiftArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    const shiftedOnlyRegions: ScriptDefinition = {
+      ...twoSourcesScript,
+      parameters: [twoSourcesScript.parameters![1]],
+      data_sources: [twoSourcesScript.data_sources![1]],
+      actions: [{ name: 'Get Region', type: 'request', method: 'GET', target: '/items?region={{param.region}}' }],
+    }
+    await act(async () => {
+      changeTextareaValue(shiftArea, JSON.stringify({ script: shiftedOnlyRegions }, null, 2))
+      await Promise.resolve()
+    })
+    await act(async () => {
+      findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    // While validation is in flight (slot-0 'users' still exists), select 'regions' at slot 1 and stage 'EU_shifted'.
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const selectShiftedRegionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.parameter-workspace-nav button'))
+      .find(button => button.textContent?.includes('regions'))!
+    await act(async () => { selectShiftedRegionsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const regionsRow1 = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for regions"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(regionsRow1, 'EU_shifted')
+      regionsRow1.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    // Stale validation response is ignored while 'EU_shifted' remains staged on slot 1; Save Script then flushes it onto shifted slot 0.
+    await act(async () => {
+      resolveShiftValidation({
+        script_id: '',
+        valid: true,
+        issues: [],
+        warnings: [],
+        validated_fingerprint: shiftValidationFingerprint,
+      })
+      await Promise.resolve()
+    })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for regions"]')?.value).toBe('EU_shifted')
+    apiMock.createScript.mockResolvedValueOnce({
+      id: 'saved-shifted-regions',
+      name: shiftedOnlyRegions.name,
+      script: shiftedOnlyRegions,
+      content_revision: 'rev-shifted-1',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    })
+    await act(async () => {
+      findButtonByText(container, 'Save Script')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    const savedShiftedPayload = apiMock.createScript.mock.calls[apiMock.createScript.mock.calls.length - 1]?.[0] as ScriptDefinition
+    expect(savedShiftedPayload.data_sources?.[0]?.inline_data).toBe('region\nEU_shifted\nCA')
+
+    // 10b. Real live dataset shift ([users, regions] -> [regions]) via replaceScriptWithHistory (Add Assertions repair on dirty JSON)
+    // while 'EU_repair_shifted' stays unblurred: transfers ownerToken 1 -> 0 and seeds initialDrafts into the remounted slot-0 DataRowGrid!
+    await act(async () => {
+      root.render(<ScriptEditor key="live-shift-unblurred-draft-remount" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const repairShiftArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(repairShiftArea, JSON.stringify({ script: shiftedOnlyRegions }, null, 2))
+      await Promise.resolve()
+    })
+    // Stage unblurred 'EU_repair_shifted' on 'regions' (still at slot 1 while jsonDirty === true).
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const selectRepairRegionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Dataset selection"] button'))
+      .find(button => button.textContent?.includes('regions'))!
+    await act(async () => { selectRepairRegionsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const repairRegionsRow1 = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for regions"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(repairRegionsRow1, 'EU_repair_shifted')
+      repairRegionsRow1.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    // Apply 'Add Assertions' repair from DSL Insights -> replaceScriptWithHistory shifts 'regions' from index 1 to index 0!
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { container.querySelector<HTMLButtonElement>('#script-json-companion-tab-insights')?.click() })
+    await flushReact()
+    const repairDetails = Array.from(container.querySelectorAll<HTMLDetailsElement>('.editor-utility-sidebar details.utility-optional'))
+      .find(el => el.querySelector('summary')?.textContent?.includes('Repair and import review'))!
+    repairDetails.open = true
+    const addAssertionsBtn = Array.from(repairDetails.querySelectorAll('button'))
+      .find(button => button.textContent?.trim() === 'Add Assertions')!
+    await act(async () => { addAssertionsBtn.click() })
+    await flushReact()
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    // Verify dataset nav now has only 1 dataset ('regions' at slot 0) AND the remounted DataRowGrid displays 'EU_repair_shifted'!
+    expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(1)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for regions"]')?.value).toBe('EU_repair_shifted')
+
+    // 11. Same-tick cell blur + column rename (and same-tick cell blur + Merge source files) read latestCommittedScriptRef
+    // so neither replaceScriptWithHistory nor mergeParameterSourceFiles clobbers the synchronous cell commit.
+    await act(async () => {
+      root.render(<ScriptEditor key="same-tick-commit-and-structural-ops" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const sameTickCell = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    const sameTickColHeader = container.querySelector<HTMLInputElement>('input[aria-label="Column 1 name for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(sameTickCell, 'alice_same_tick')
+      sameTickCell.dispatchEvent(new Event('input', { bubbles: true }))
+      setter?.call(sameTickColHeader, 'user_login')
+      sameTickColHeader.dispatchEvent(new Event('input', { bubbles: true }))
+      // Blur cell (mutates latestCommittedScriptRef synchronously) and immediately blur column rename (calls replaceScriptWithHistory) in the same tick!
+      sameTickCell.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      sameTickColHeader.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, user_login for users"]')?.value).toBe('alice_same_tick')
+    // Undo document change reverts ONLY the column rename ('user_login' -> 'username') without clobbering 'alice_same_tick'!
+    await act(async () => {
+      findButtonByTitle(container, 'Undo document change')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('alice_same_tick')
+
+    // Blur a cell edit and click Merge source files in the same tick: merged dataset includes the same-tick cell value.
+    const preMergeCell = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for users"]')!
+    const mergeSidebarBtn = findButtonByText(container, 'Merge source files')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(preMergeCell, 'bob_merged_same_tick')
+      preMergeCell.dispatchEvent(new Event('input', { bubbles: true }))
+      preMergeCell.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      mergeSidebarBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for merged_parameters"]')?.value).toBe('bob_merged_same_tick')
+
+    // 12. Mid-save cell edit on JSON-reordered datasets ([users, regions] -> [regions, users]) aligns sourceIndex
+    // in retainedDraft without cross-dataset corruption, and same-tick cell blur + Undo/Redo preserves the cell edit on Redo.
+    let resolveReorderedSave!: (res: unknown) => void
+    const reorderedSourcesScript: ScriptDefinition = {
+      ...twoSourcesScript,
+      data_sources: [twoSourcesScript.data_sources![1], twoSourcesScript.data_sources![0]],
+    }
+    apiMock.createScript.mockReset()
+    apiMock.createScript.mockImplementationOnce((payload: unknown) => new Promise(resolve => {
+      resolveReorderedSave = () => resolve({
+        id: 'saved-reordered',
+        name: (payload as ScriptDefinition).name,
+        script: payload,
+        content_revision: 'rev-reordered-1',
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+      })
+    }))
+    const onReorderedSave = vi.fn()
+    await act(async () => {
+      root.render(<ScriptEditor key="mid-save-retained-draft-align" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" onSave={onReorderedSave} />)
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const reorderSaveArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(reorderSaveArea, JSON.stringify({ script: reorderedSourcesScript }, null, 2))
+      await Promise.resolve()
+    })
+    await act(async () => {
+      findButtonByText(container, 'Save Script')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    // While Save is in flight (committed UI still has [users, regions]), edit 'regions' at slot 1 to 'EU_mid_save'.
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const selectMidSaveRegionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Dataset selection"] button'))
+      .find(button => button.textContent?.includes('regions'))!
+    await act(async () => { selectMidSaveRegionsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const midSaveRegionsCell = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for regions"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(midSaveRegionsCell, 'EU_mid_save')
+      midSaveRegionsCell.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      resolveReorderedSave(undefined)
+      await Promise.resolve()
+    })
+    expect(onReorderedSave).toHaveBeenCalledTimes(1)
+    const saveMeta = onReorderedSave.mock.calls[0]?.[1] as { laterEdits?: boolean; retainedDraft?: ScriptDefinition; retainedJsonText?: string } | undefined
+    expect(saveMeta?.laterEdits).toBe(true)
+    expect(saveMeta?.retainedJsonText).toBeUndefined()
+    expect(saveMeta?.retainedDraft?.data_sources?.[0]).toMatchObject({ name: 'regions', inline_data: 'region\nEU_mid_save\nCA' })
+    expect(saveMeta?.retainedDraft?.data_sources?.[1]).toMatchObject({ name: 'users', inline_data: 'username\nalice\nbob' })
+
+    // Remounting ScriptEditor with the create-to-edit retained handoff preserves 'EU_mid_save' in both Datasets and Save!
+    apiMock.updateScript.mockResolvedValueOnce({
+      id: 'saved-reordered',
+      name: reorderedSourcesScript.name,
+      script: saveMeta!.retainedDraft!,
+      content_revision: 'rev-reordered-2',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:01Z',
+    })
+    await act(async () => {
+      root.render(
+        <ScriptEditor
+          key="remounted-from-retained-handoff"
+          scriptId="saved-reordered"
+          initialScript={reorderedSourcesScript}
+          initialRetainedDraft={saveMeta?.retainedDraft}
+          initialRetainedJsonText={saveMeta?.retainedJsonText}
+          initialFocusedSection="parameter-data"
+        />,
+      )
+    })
+    await act(async () => {
+      findButtonByText(container, 'Save Script')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    const remountSavedPayload = apiMock.updateScript.mock.calls[apiMock.updateScript.mock.calls.length - 1]?.[1] as ScriptDefinition
+    expect(remountSavedPayload.data_sources?.[0]).toMatchObject({ name: 'regions', inline_data: 'region\nEU_mid_save\nCA' })
+    expect(remountSavedPayload.data_sources?.[1]).toMatchObject({ name: 'users', inline_data: 'username\nalice\nbob' })
+
+    // 13. Same-tick cell blur + Undo document change reverts ONLY the cell edit (preserving S1's 3 datasets),
+    // Redo restores the cell edit, and same-tick blur + Undo from an empty initial history also works cleanly.
+    await act(async () => {
+      root.render(<ScriptEditor key="same-tick-blur-undo-redo" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    // Push one structural edit onto editorHistory.past via Add dataset (S1 has 3 datasets).
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      findButtonByText(container, 'Add dataset')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(3)
+    const selectUsersBeforeUndoBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Dataset selection"] button'))
+      .find(button => button.textContent?.includes('users'))!
+    await act(async () => { selectUsersBeforeUndoBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const undoRedoCell = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(undoRedoCell, 'alice_redo_preserved')
+      undoRedoCell.dispatchEvent(new Event('input', { bubbles: true }))
+      undoRedoCell.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      findButtonByTitle(container, 'Undo document change')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    // Undo reverted ONLY the cell edit back to S1 (keeping all 3 datasets, NOT jumping back 2 steps to S0!).
+    expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(3)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('alice')
+    await act(async () => {
+      findButtonByTitle(container, 'Redo document change')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(3)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('alice_redo_preserved')
+
+    // Same-tick cell blur + Undo when initial editorHistory.past is empty ([]):
+    await act(async () => {
+      root.render(<ScriptEditor key="empty-past-same-tick-undo" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const emptyPastCell = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(emptyPastCell, 'alice_empty_past')
+      emptyPastCell.dispatchEvent(new Event('input', { bubbles: true }))
+      emptyPastCell.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      container.querySelector('.script-editor')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))
+    })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('alice')
+    await act(async () => {
+      findButtonByTitle(container, 'Redo document change')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('alice_empty_past')
+
+    // 14. Committed dataset edits (blurred cell edit + '+ Row') while jsonDirty === true propagate into dirty JSON
+    // both sequentially before Save AND during an in-flight Save race without silent data loss.
+    let resolveDirtyBlurSave!: (res: unknown) => void
+    apiMock.createScript.mockReset()
+    apiMock.createScript.mockImplementationOnce((payload: unknown) => Promise.resolve({
+      id: 'saved-dirty-blurred-seq',
+      name: (payload as ScriptDefinition).name,
+      script: payload,
+      content_revision: 'rev-dirty-seq-1',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    }))
+    await act(async () => {
+      root.render(<ScriptEditor key="dirty-json-committed-dataset-edits" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const dirtyCommitArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(dirtyCommitArea, JSON.stringify({ script: { ...reorderedSourcesScript, name: 'Dirty JSON + Blurred Dataset' } }, null, 2))
+      await Promise.resolve()
+    })
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const selectDirtyRegionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Dataset selection"] button'))
+      .find(button => button.textContent?.includes('regions'))!
+    await act(async () => { selectDirtyRegionsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const dirtyBlurredRegionsCell = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for regions"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(dirtyBlurredRegionsCell, 'EU_blurred_dirty')
+      dirtyBlurredRegionsCell.dispatchEvent(new Event('input', { bubbles: true }))
+      dirtyBlurredRegionsCell.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    const addRowDirtyBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === '+ Row') as HTMLButtonElement
+    await act(async () => { addRowDirtyBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => {
+      findButtonByText(container, 'Save Script')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    const seqSavedPayload = apiMock.createScript.mock.calls[0]?.[0] as ScriptDefinition
+    expect(seqSavedPayload.name).toBe('Dirty JSON + Blurred Dataset')
+    expect(seqSavedPayload.data_sources?.[0]).toMatchObject({ name: 'regions', inline_data: 'region\nEU_blurred_dirty\nCA\n""' })
+    expect(seqSavedPayload.data_sources?.[1]).toMatchObject({ name: 'users', inline_data: 'username\nalice\nbob' })
+
+    // Mid-flight Save race with blurred cell commit while jsonDirty === true:
+    apiMock.createScript.mockReset()
+    apiMock.createScript.mockImplementationOnce((payload: unknown) => new Promise(resolve => {
+      resolveDirtyBlurSave = () => resolve({
+        id: 'saved-dirty-blurred-race',
+        name: (payload as ScriptDefinition).name,
+        script: payload,
+        content_revision: 'rev-dirty-race-1',
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+      })
+    }))
+    const onDirtyBlurRaceSave = vi.fn()
+    await act(async () => {
+      root.render(<ScriptEditor key="dirty-json-midflight-blur-save" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" onSave={onDirtyBlurRaceSave} />)
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const raceArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(raceArea, JSON.stringify({ script: reorderedSourcesScript }, null, 2))
+      await Promise.resolve()
+    })
+    await act(async () => {
+      findButtonByText(container, 'Save Script')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const selectRaceRegionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Dataset selection"] button'))
+      .find(button => button.textContent?.includes('regions'))!
+    await act(async () => { selectRaceRegionsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const raceRegionsRow2 = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, region for regions"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(raceRegionsRow2, 'CA_mid_save_blurred')
+      raceRegionsRow2.dispatchEvent(new Event('input', { bubbles: true }))
+      raceRegionsRow2.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    await act(async () => {
+      resolveDirtyBlurSave(undefined)
+      await Promise.resolve()
+    })
+    expect(onDirtyBlurRaceSave).toHaveBeenCalledTimes(1)
+    const raceMeta = onDirtyBlurRaceSave.mock.calls[0]?.[1] as { laterEdits?: boolean; retainedDraft?: ScriptDefinition; retainedJsonText?: string } | undefined
+    expect(raceMeta?.laterEdits).toBe(true)
+    expect(raceMeta?.retainedJsonText).toBeUndefined()
+    expect(raceMeta?.retainedDraft?.data_sources?.[0]).toMatchObject({ name: 'regions', inline_data: 'region\nUS\nCA_mid_save_blurred' })
+    expect(raceMeta?.retainedDraft?.data_sources?.[1]).toMatchObject({ name: 'users', inline_data: 'username\nalice\nbob' })
+
+    // 15. Round 18 regressions:
+    // (a) Dirty JSON + blurred cell edit keeps 'Undo structural edit' disabled, blocks Ctrl+Z, and blocks Data-and-parameters structural actions from wiping dirty JSON.
+    // (b) Same-tick changeJsonDraft + Save and same-tick 'Discard JSON edits' + Save read live JSON draft refs synchronously.
+    // (c) Dirty JSON + dataset history + same-tick cell focusout + Validate preserves dataSourceHistory.
+    // (d) Refused Remove row / Undo on a JSON-modified dataset keeps staged unblurred grid cell edits intact.
+    await act(async () => {
+      root.render(<ScriptEditor key="round18-guards-and-live-refs" initialScript={twoSourcesScript} initialFocusedSection="parameter-data" />)
+    })
+    // Record a dataset history entry on 'users' first (+ Row), then dirty Script JSON by changing script.name and modifying 'regions' only.
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const addRowUsersInitialBtn = Array.from(container.querySelectorAll('.parameter-data-dialog button'))
+      .find(button => button.textContent?.trim() === '+ Row') as HTMLButtonElement
+    await act(async () => { addRowUsersInitialBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const r18JsonArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    const r18ModifiedRegionsScript: ScriptDefinition = {
+      ...twoSourcesScript,
+      name: 'Dirty JSON Guarded Name',
+      data_sources: [
+        { ...twoSourcesScript.data_sources![0]!, inline_data: 'username\nalice\nbob\n""' },
+        { ...twoSourcesScript.data_sources![1]!, inline_data: 'region\nAPAC_json_only\nCA' },
+      ],
+    }
+    await act(async () => {
+      changeTextareaValue(r18JsonArea, JSON.stringify({ script: r18ModifiedRegionsScript }, null, 2))
+      await Promise.resolve()
+    })
+
+    // Switch back to Data and parameters -> Datasets -> 'users' (unchanged in dirty JSON) and blur a cell edit so editorHistory.past becomes non-empty while jsonDirty === true.
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const selectR18UsersBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Dataset selection"] button'))
+      .find(button => button.textContent?.includes('users'))!
+    await act(async () => { selectR18UsersBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const r18UsersRow1 = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(r18UsersRow1, 'alice_dirty_guarded')
+      r18UsersRow1.dispatchEvent(new Event('input', { bubbles: true }))
+      r18UsersRow1.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    // (15a) 'Undo structural edit' must remain disabled while jsonDirty === true, and Ctrl+Z + 'Add dataset' must be blocked without wiping dirty JSON!
+    const undoStructuralBtn = findButtonByText(container, 'Undo structural edit')!
+    expect(undoStructuralBtn.disabled).toBe(true)
+    await act(async () => {
+      container.querySelector('.script-editor')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))
+      findButtonByText(container, 'Add dataset')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('Apply or reset your Source changes first')
+    expect(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).toHaveLength(2)
+
+    // (15d) Switch to 'regions' (which was modified in unapplied Script JSON), stage an unblurred cell draft, and click Remove row 1:
+    // mutateDataSource refuses because 'regions' has unapplied JSON edits, AND the staged cell draft stays intact!
+    const selectR18RegionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Dataset selection"] button'))
+      .find(button => button.textContent?.includes('regions'))!
+    await act(async () => { selectR18RegionsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const r18RegionsRow1 = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for regions"]')!
+    await act(async () => {
+      r18RegionsRow1.focus()
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(r18RegionsRow1, 'US_staged_preserved')
+      r18RegionsRow1.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const removeR18RegionsRow1 = container.querySelector<HTMLButtonElement>('button[aria-label="Remove row 1"]')!
+    await act(async () => {
+      removeR18RegionsRow1.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('Apply or discard your Script JSON dataset edits before editing this dataset.')
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for regions"]')?.value).toBe('US_staged_preserved')
+    // Clear the staged draft on regions before testing validation on users:
+    await act(async () => {
+      const currentInput = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, region for regions"]')!
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(currentInput, 'US')
+      currentInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    // (15c) Select 'users' again (which has dataSourceHistory entries), blur a cell edit AND click 'Recheck script readiness' in the SAME tick while jsonDirty === true:
+    // validation commits the resolved draft AND preserves dataSourceHistory on 'users' so dataset Undo remains enabled!
+    await act(async () => { selectR18UsersBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    apiMock.validateDraftScript.mockImplementationOnce(async (_draft: unknown, _projectId?: unknown, _folderId?: unknown, _vars?: unknown, opts?: { fingerprint?: string }) => ({
+      valid: true,
+      issues: [],
+      warnings: [],
+      validated_draft_fingerprint: opts?.fingerprint,
+    }))
+    const r18UsersRow2 = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for users"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(r18UsersRow2, 'bob_same_tick_validate')
+      r18UsersRow2.dispatchEvent(new Event('input', { bubbles: true }))
+      r18UsersRow2.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      findButtonByTitle(container, 'Recheck script readiness')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    const usersUndoBtnAfterValidate = Array.from(container.querySelectorAll('.parameter-editor button'))
+      .find(button => button.textContent?.trim() === 'Undo') as HTMLButtonElement
+    expect(usersUndoBtnAfterValidate).toBeTruthy()
+    expect(usersUndoBtnAfterValidate.disabled).toBe(false)
+
+    // (15b) Same-tick changeJsonDraft + Save Script AND same-tick 'Discard JSON edits' + Save Script:
+    apiMock.createScript.mockReset()
+    apiMock.createScript.mockImplementation((payload: unknown) => Promise.resolve({
+      id: 'saved-r18-sync-json',
+      name: (payload as ScriptDefinition).name,
+      script: payload,
+      content_revision: 'rev-r18-sync-1',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    }))
+    await act(async () => {
+      root.render(<ScriptEditor key="round18-same-tick-json-change-and-reset" initialScript={twoSourcesScript} />)
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const syncJsonArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(syncJsonArea, JSON.stringify({ script: { ...twoSourcesScript, name: 'Discarded Same Tick Name' } }, null, 2))
+      await Promise.resolve()
+    })
+    // Click 'Discard JSON edits' and 'Save Script' in the SAME tick: must save 'Combine Two Sources' (NOT 'Discarded Same Tick Name')!
+    await act(async () => {
+      findButtonByText(container, 'Discard JSON edits')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      findButtonByText(container, 'Save Script')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    expect((apiMock.createScript.mock.calls[0]?.[0] as ScriptDefinition)?.name).toBe(twoSourcesScript.name)
+
+    // Same-tick changeJsonDraft + Save Script on a fresh editor: must save 'Same Tick Edited JSON Name'!
+    apiMock.createScript.mockClear()
+    await act(async () => {
+      root.render(<ScriptEditor key="round18-same-tick-json-change-only" initialScript={twoSourcesScript} />)
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const sameTickEditArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(sameTickEditArea, JSON.stringify({ script: { ...twoSourcesScript, name: 'Same Tick Edited JSON Name' } }, null, 2))
+      findButtonByText(container, 'Save Script')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    expect((apiMock.createScript.mock.calls[0]?.[0] as ScriptDefinition)?.name).toBe('Same Tick Edited JSON Name')
+
+    // 16. Round 19 & Round 20 regressions:
+    // (a) Same-tick JSON edit + Download on a stored script exports the live modified draft rather than calling api.downloadScript(scriptId),
+    //     and same-tick 'Discard JSON edits' + Download transitions isLiveScriptEditorDirty back to false and calls api.downloadScript(scriptId).
+    // (b) Structural/field mutators (+ Add Action, Deep scan, Script name input) are blocked/disabled while jsonDirty === true.
+    // (c) Same-tick JSON edit + F5 Debug Run on a stored script sends the live modified script body, while same-tick invalid->valid JSON
+    //     introducing an unprobed secret waits on the secret probe instead of falling through replayStartGate.
+    apiMock.downloadScript.mockClear()
+    apiMock.suggestParameterization.mockClear()
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor
+            key="round19-stored-live-dirty-and-guards"
+            initialWorkspace="author"
+            scriptId="saved-r19-stored"
+            initialScript={twoSourcesScript}
+            projectId="project-1"
+          />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const r19StoredArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(r19StoredArea, JSON.stringify({ script: { ...twoSourcesScript, name: 'Same Tick Stored Download Name' } }, null, 2))
+      findButtonByText(container, 'Download')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(apiMock.downloadScript).not.toHaveBeenCalled()
+
+    // While jsonDirty === true, Script name input and Author Runtime settings controls are disabled, and '+ Add Action' + 'Deep scan' are blocked unconditionally:
+    const sideScriptNameInput = container.querySelector<HTMLInputElement>('.side-panel-script-name input')!
+    expect(sideScriptNameInput).toBeTruthy()
+    expect(sideScriptNameInput.disabled).toBe(true)
+    await act(async () => { findCenterTab(container, 'Runtime settings')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    await flushReact()
+    expect(container.textContent).toContain('Apply or discard your DSL JSON edits before changing runtime settings here.')
+    expect(container.querySelector('fieldset.runtime-readonly-fieldset[disabled]')).toBeTruthy()
+    await act(async () => {
+      findButtonByText(container, '+ Add Action')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('Apply or reset your Source changes first, then change the steps.')
+    await act(async () => { findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, '+ Add parameter')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const deepScanBtn = Array.from(document.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Deep scan')!
+    expect(deepScanBtn).toBeTruthy()
+    await act(async () => { deepScanBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(apiMock.suggestParameterization).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Apply or reset your Source changes first, then change the steps.')
+
+    // Same-tick 'Discard JSON edits' + Download on the stored script transitions live dirty state back to false and calls api.downloadScript:
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    apiMock.downloadScript.mockClear()
+    await act(async () => {
+      findButtonByText(container, 'Discard JSON edits')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      findButtonByText(container, 'Download')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(apiMock.downloadScript).toHaveBeenCalledWith('saved-r19-stored')
+
+    // (16c) Same-tick JSON edit + F5 Debug Run on a stored script sends the live modified script body unconditionally:
+    apiMock.startScriptDebugSession.mockClear()
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor
+            key="round19-stored-same-tick-debug-run"
+            initialWorkspace="author"
+            scriptId="saved-r19-debug"
+            initialScript={twoSourcesScript}
+            projectId="project-1"
+          />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const r19DebugArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(r19DebugArea, JSON.stringify({ script: { ...twoSourcesScript, name: 'Same Tick Stored Debug Name' } }, null, 2))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(apiMock.startScriptDebugSession).toHaveBeenCalledTimes(1)
+    const [debugScriptId, debugReq] = apiMock.startScriptDebugSession.mock.calls[0] as [string, { script?: ScriptDefinition }]
+    expect(debugScriptId).toBe('saved-r19-debug')
+    expect(debugReq.script?.name).toBe('Same Tick Stored Debug Name')
+
+    // (16d) Non-vacuous waiting -> ready vs waiting -> checking-secrets F5 transitions:
+    // First prove '{broken-json' -> valid non-secret JSON + same-tick F5 DOES invoke startScriptDebugSession (proving F5 is NOT dropped by stale shortcut.disabled):
+    apiMock.startScriptDebugSession.mockClear()
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor
+            key="round21-invalid-to-valid-ready-f5"
+            initialWorkspace="author"
+            scriptId="saved-r21-ready"
+            initialScript={twoSourcesScript}
+            projectId="project-1"
+          />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const r21ReadyArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(r21ReadyArea, '{broken-json')
+      await Promise.resolve()
+    })
+    await flushReact()
+    await act(async () => {
+      changeTextareaValue(r21ReadyArea, JSON.stringify({ script: { ...twoSourcesScript, name: 'Recovered From Broken JSON' } }, null, 2))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(apiMock.startScriptDebugSession).toHaveBeenCalledTimes(1)
+    expect((apiMock.startScriptDebugSession.mock.calls[0]?.[1] as { script?: ScriptDefinition })?.script?.name).toBe('Recovered From Broken JSON')
+
+    // Now prove '{broken-json' -> valid JSON introducing an unprobed secret + same-tick F5 blocks on live secret checking (without JSON parse error) and probes the secret on flush:
+    apiMock.startScriptDebugSession.mockClear()
+    apiMock.getProjectSecretStatuses.mockClear()
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor
+            key="round20-invalid-to-valid-secret-gate"
+            initialWorkspace="author"
+            scriptId="saved-r20-gate"
+            initialScript={twoSourcesScript}
+            projectId="project-1"
+          />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const r20GateArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(r20GateArea, '{broken-json')
+      await Promise.resolve()
+    })
+    await flushReact()
+    const scriptWithUnprobedSecret: ScriptDefinition = {
+      ...twoSourcesScript,
+      actions: [{
+        ...twoSourcesScript.actions[0]!,
+        headers: { Authorization: 'Bearer {{secret.UNPROBED_SAME_TICK_SECRET}}' },
+      }],
+    }
+    await act(async () => {
+      changeTextareaValue(r20GateArea, JSON.stringify({ script: scriptWithUnprobedSecret }, null, 2))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(apiMock.startScriptDebugSession).not.toHaveBeenCalled()
+    await flushReact()
+    expect(apiMock.getProjectSecretStatuses).toHaveBeenCalledWith('project-1', ['UNPROBED_SAME_TICK_SECRET'])
+
+    // Also prove '{broken-json' -> 'Discard JSON edits' + same-tick F5 recomputes the clean stored script's secret gate (does NOT reuse stale jsonDirty/jsonParseMessage state):
+    apiMock.startScriptDebugSession.mockClear()
+    apiMock.getScriptSecretStatus.mockResolvedValueOnce({
+      script_id: 'saved-r21-discard-secret',
+      project_id: 'project-1',
+      required: ['STORED_ONLY_SECRET'],
+      configured: [],
+      missing: ['STORED_ONLY_SECRET'],
+      secrets: [{ name: 'STORED_ONLY_SECRET', configured: false }],
+      capabilities: { provider: 'encrypted_database', writable: true, create_supported: true, replace_supported: true },
+    })
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor
+            key="round21-discard-broken-json-restores-stored-secret-gate"
+            initialWorkspace="author"
+            scriptId="saved-r21-discard-secret"
+            initialScript={twoSourcesScript}
+            projectId="project-1"
+          />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    await act(async () => { findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await act(async () => { findButtonByText(container, 'Edit JSON')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve() })
+    const r21DiscardArea = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+    await act(async () => {
+      changeTextareaValue(r21DiscardArea, '{broken-json')
+      await Promise.resolve()
+    })
+    await flushReact()
+    await act(async () => {
+      findButtonByText(container, 'Discard JSON edits')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(apiMock.startScriptDebugSession).not.toHaveBeenCalled()
+  })
+
+  it('guards same-tick Cmd/Ctrl+S on live catalog field draft problems', async () => {
+    setCachedDslActionCatalog({
+      protocols: ['http'],
+      common_fields: [],
+      actions: [{ type: 'catalog_test', protocols: ['http'], summary: 'An action with JSON options.', fields: [{ name: 'params.options', kind: 'object' }] }],
+    })
+    try {
+      const catalogScript: ScriptDefinition = {
+        ...initialScript,
+        actions: [{ name: 'Options', type: 'catalog_test', target: '', params: { options: { old: 'value' } } }],
+      }
+      apiMock.updateScript.mockClear()
+      await act(async () => {
+        root.render(
+          <KeyboardShortcutProvider>
+            <ScriptEditor
+              key="round23-live-catalog-field-save"
+              scriptId="saved-r23-catalog"
+              initialScript={catalogScript}
+              projectId="project-1"
+            />
+          </KeyboardShortcutProvider>,
+        )
+      })
+      await flushReact()
+      const fieldInput = () => container.querySelector<HTMLTextAreaElement>('.catalog-action-form textarea')!
+      const blockedSaveKeydown = new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true, cancelable: true })
+      await act(async () => {
+        changeTextareaValue(fieldInput(), '{"next":')
+        fieldInput().dispatchEvent(blockedSaveKeydown)
+        await Promise.resolve()
+      })
+      expect(blockedSaveKeydown.defaultPrevented).toBe(false)
+      await flushReact()
+      expect(apiMock.updateScript).not.toHaveBeenCalled()
+
+      // Now fix the invalid catalog field draft and press Cmd/Ctrl+S in the same tick -> saves cleanly:
+      const allowedSaveKeydown = new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true, cancelable: true })
+      await act(async () => {
+        changeTextareaValue(fieldInput(), '{"next":"saved-same-tick"}')
+        fieldInput().dispatchEvent(allowedSaveKeydown)
+        await Promise.resolve()
+      })
+      expect(allowedSaveKeydown.defaultPrevented).toBe(true)
+      await flushReact()
+      expect(apiMock.updateScript).toHaveBeenCalledTimes(1)
+      expect((apiMock.updateScript.mock.calls[0]?.[1] as ScriptDefinition)?.actions?.[0]?.params).toEqual({
+        options: { next: 'saved-same-tick' },
+      })
+    } finally {
+      setCachedDslActionCatalog(null)
+    }
+  })
+
+  it.each(['Step over block', 'Finish loop', 'Stop debugger'])('cancels CommandPalette %s trigger and same-tick debug shortcuts before React commits a WebSocket state change', async commandLabel => {
+    apiMock.stepScriptDebugSession.mockClear()
+    apiMock.stopScriptDebugSession.mockClear()
+    apiMock.resumeScriptDebugSession.mockClear()
+    apiMock.pauseScriptDebugSession.mockClear()
+    apiMock.startScriptDebugSession.mockResolvedValueOnce({
+      replay_session_id: 'debug-session-1',
+      debug_session_id: 'debug-session-1',
+      session: heldDebugSession('10'),
+    })
+    apiMock.getScriptDebugSession.mockReturnValue(new Promise(() => {}))
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor
+            scriptId="script-1"
+            initialScript={initialScript}
+            projectId="project-1"
+          />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    await act(async () => {
+      findDebuggerRunButton(container)!.click()
+      await Promise.resolve()
+    })
+    await flushReact()
+
+    const socket = () => (useWebSocketMock.mock.calls[useWebSocketMock.mock.calls.length - 1]?.[0] as { onMessage: (message: unknown) => void }).onMessage
+
+    // First verify same-tick WebSocket resumed -> F5 / F10 / F11 / Shift+F11 BEFORE React commits a re-render:
+    const resumedSession = {
+      ...heldDebugSession('11'),
+      status: 'running',
+      runtime_state: { ...heldDebugSession('11').runtime_state, state: 'unavailable', reason: 'not_paused', snapshot: null },
+    }
+    const sameTickF5 = new KeyboardEvent('keydown', { key: 'F5', bubbles: true, cancelable: true })
+    const sameTickF10 = new KeyboardEvent('keydown', { key: 'F10', bubbles: true, cancelable: true })
+    const sameTickF11 = new KeyboardEvent('keydown', { key: 'F11', bubbles: true, cancelable: true })
+    const sameTickShiftF11 = new KeyboardEvent('keydown', { key: 'F11', shiftKey: true, bubbles: true, cancelable: true })
+    await act(async () => {
+      socket()({ type: 'script_debug_resumed', debug_session_id: 'debug-session-1', session: resumedSession })
+      window.dispatchEvent(sameTickF5)
+      window.dispatchEvent(sameTickF10)
+      window.dispatchEvent(sameTickF11)
+      window.dispatchEvent(sameTickShiftF11)
+    })
+    expect(sameTickF10.defaultPrevented).toBe(false)
+    expect(sameTickF11.defaultPrevented).toBe(false)
+    expect(sameTickShiftF11.defaultPrevented).toBe(false)
+    expect(apiMock.resumeScriptDebugSession).not.toHaveBeenCalled()
+    expect(apiMock.pauseScriptDebugSession).not.toHaveBeenCalled()
+    expect(apiMock.stepScriptDebugSession).not.toHaveBeenCalled()
+
+    // Re-pause the session, open CommandPalette, and fire socket(completed) inside an earlier FIFO setTimeout(0)
+    // so CommandPalette's setTimeout(0) callback executes BEFORE act() flushes React's re-render:
+    await act(async () => {
+      socket()({ type: 'script_debug_paused', debug_session_id: 'debug-session-1', session: heldDebugSession('12') })
+    })
+    await flushReact()
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true }))
+    })
+    const palette = document.body.querySelector('[role="dialog"][aria-label="Command palette"]')!
+    expect(palette).toBeTruthy()
+    const option = Array.from(palette.querySelectorAll<HTMLElement>('[role="option"]'))
+      .find(el => el.querySelector('.command-palette-item-label')?.textContent === commandLabel)!
+    expect(option).toBeTruthy()
+
+    const ended = {
+      ...heldDebugSession('13'),
+      status: 'completed',
+      completed_at: '2026-10-04T00:00:02Z',
+      runtime_state: { ...heldDebugSession('13').runtime_state, state: 'unavailable', reason: 'session_terminal', snapshot: null },
+    }
+    const sameTickShiftF5 = new KeyboardEvent('keydown', { key: 'F5', shiftKey: true, bubbles: true, cancelable: true })
+    await act(async () => {
+      window.setTimeout(() => {
+        socket()({ type: 'script_debug_completed', debug_session_id: 'debug-session-1', session: ended })
+      }, 0)
+      option.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      await new Promise(resolve => window.setTimeout(resolve, 0))
+      window.dispatchEvent(sameTickShiftF5)
+    })
+    expect(sameTickShiftF5.defaultPrevented).toBe(false)
+    await flushReact()
+    expect(apiMock.stepScriptDebugSession).not.toHaveBeenCalled()
+    expect(apiMock.stopScriptDebugSession).not.toHaveBeenCalled()
+  })
+
+  it('resolves same-tick structural edits + Cmd/Ctrl+S with unapplied Aura envelope drafts and disables Shift+F5 immediately on native replay dismiss', async () => {
+    await import('./ActionBodyWorkspace')
+    const message = JSON.stringify({ actions: [{ id: '1;a', descriptor: 'aura://RecordUiController/ACTION$getRecord', params: { recordId: '001OLD' } }] })
+    const auraBody = `message=${encodeURIComponent(message)}&aura.token={{var.aura_token}}`
+    const auraScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [
+        { ...initialScript.actions[0], name: 'Open Cart', target: '/cart' },
+        { name: 'Aura_Record', type: 'request', method: 'POST', target: '/aura', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: auraBody },
+      ],
+    }
+    window.localStorage.setItem('scriptEditorCenterTabs:saved-r24-aura', JSON.stringify({ tabs: ['script-json', 'request-body'], activeTabId: 'request-body' }))
+    apiMock.updateScript.mockClear()
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor
+            key="round24-aura-live-placed-on"
+            scriptId="saved-r24-aura"
+            initialScript={auraScript}
+            projectId="project-1"
+          />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    const actionRow = (name: string) => Array.from(container.querySelectorAll<HTMLElement>('.action-item')).find(row => row.textContent?.includes(name))
+    await act(async () => {
+      actionRow('Aura_Record')?.querySelector<HTMLElement>('.action-row-select-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+    const params = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Parameters (JSON) for RecordUiController.getRecord"]')!
+    expect(params).toBeTruthy()
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(params, '{"recordId":"001MOVED_SAME_TICK"}')
+      params.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await flushReact()
+
+    // Delete 'Open Cart' (remapping Aura_Record from action:1 -> action:0) AND dispatch Cmd/Ctrl+S in the SAME synchronous turn before React commits:
+    const saveKeydown = new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true, cancelable: true })
+    await act(async () => {
+      actionRow('Open Cart')?.querySelector<HTMLButtonElement>('[aria-label="Delete action"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      window.dispatchEvent(saveKeydown)
+      await Promise.resolve()
+    })
+    expect(saveKeydown.defaultPrevented).toBe(true)
+    await flushReact()
+    expect(apiMock.updateScript).toHaveBeenCalledTimes(1)
+    const savedPayload = apiMock.updateScript.mock.calls[0]?.[1] as ScriptDefinition
+    expect(savedPayload.actions).toHaveLength(1)
+    expect(savedPayload.actions[0].name).toBe('Aura_Record')
+    const decodedMessage = decodeURIComponent(savedPayload.actions[0].body!.split('&')[0].slice('message='.length))
+    expect(JSON.parse(decodedMessage).actions[0].params).toEqual({ recordId: '001MOVED_SAME_TICK' })
+
+    // Also verify native browser replay Close (onDismissNativeReplay) + same-tick Shift+F5 disables Stop immediately without render-closure OR-fallback:
+    apiMock.stopBrowserReplaySession.mockClear()
+    apiMock.startDraftBrowserReplaySession.mockResolvedValueOnce({
+      replay_session_id: 'native-r24-1',
+      session: {
+        id: 'native-r24-1',
+        group: 'Native Flow-browser-replay',
+        protocol: 'browser',
+        status: 'running',
+        current_event_index: 0,
+        started_at: '2026-05-14T20:00:00Z',
+        events: [],
+      },
+    })
+    apiMock.getBrowserReplaySession.mockResolvedValue({
+      session: {
+        id: 'native-r24-1',
+        group: 'Native Flow-browser-replay',
+        protocol: 'browser',
+        status: 'running',
+        current_event_index: 0,
+        started_at: '2026-05-14T20:00:00Z',
+        events: [],
+      },
+    })
+    const browserDraft: ScriptDefinition = {
+      name: 'Native Flow',
+      version: '1.0',
+      protocol: 'browser',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Open storefront', type: 'navigate', target: 'https://shop.example.test' }],
+    }
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider key="round24-native-dismiss-stop">
+          <ScriptEditor initialScript={browserDraft} projectId="project-1" initialWorkspace="debug" />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    const runNativeBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Native browser replay"] button'))
+      .find(btn => btn.textContent?.trim() === 'Run native browser replay')!
+    expect(runNativeBtn).toBeTruthy()
+    await act(async () => {
+      runNativeBtn.click()
+      await Promise.resolve()
+    })
+    await flushReact()
+    const closeBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="replay-progress"] button'))
+      .find(btn => btn.textContent?.trim() === 'Close')!
+    expect(closeBtn).toBeTruthy()
+    const shiftF5AfterDismiss = new KeyboardEvent('keydown', { key: 'F5', shiftKey: true, bubbles: true, cancelable: true })
+    await act(async () => {
+      closeBtn.click()
+      window.dispatchEvent(shiftF5AfterDismiss)
+    })
+    expect(shiftF5AfterDismiss.defaultPrevented).toBe(false)
+    expect(apiMock.stopBrowserReplaySession).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps debugBreakpoints, authorCodeFocus, and workspaceTab Escape synchronous across same-tick mutations', async () => {
+    // (1) Structural delete + same-tick F9 + same-tick F5 preserves remapped breakpoints and targets the remapped authorCodeFocus:
+    const threeStepScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [
+        { ...initialScript.actions[0], name: 'Step_A', target: '/a' },
+        { ...initialScript.actions[0], name: 'Step_B', target: '/b' },
+        { ...initialScript.actions[0], name: 'Step_C', target: '/c' },
+      ],
+    }
+    apiMock.startScriptDebugSession.mockClear()
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider key="round25-sync-bp-focus-esc">
+          <ScriptEditor scriptId="saved-r25" initialScript={threeStepScript} projectId="project-1" />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    const actionRow = (name: string) => Array.from(container.querySelectorAll<HTMLElement>('.action-item')).find(row => row.textContent?.includes(name))
+
+    // Select Step_C (index 2) and press F9 to set a breakpoint on Step_C, then select Step_B (index 1):
+    await act(async () => {
+      actionRow('Step_C')?.querySelector<HTMLElement>('.action-row-select-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true, cancelable: true }))
+      actionRow('Step_B')?.querySelector<HTMLElement>('.action-row-select-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushReact()
+
+    // In one synchronous turn before React commits:
+    // - Delete Step_A (index 0) -> Step_B shifts 1->0, Step_C's breakpoint shifts 2->1
+    // - Press F9 -> toggles breakpoint on selected Step_B (now index 0, NOT Step_C at index 1!)
+    // - Press F5 -> starts debug session with BOTH breakpoints [{ action_index: 1 }, { action_index: 0 }]
+    await act(async () => {
+      actionRow('Step_A')?.querySelector<HTMLButtonElement>('[aria-label="Delete action"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true, cancelable: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true, cancelable: true }))
+      await Promise.resolve()
+    })
+    await flushReact()
+    expect(apiMock.startScriptDebugSession).toHaveBeenCalledTimes(1)
+    const sentBps = (apiMock.startScriptDebugSession.mock.calls[0]?.[1] as { breakpoints?: Array<{ phase: string; action_index: number }> })?.breakpoints
+    expect(sentBps).toEqual([
+      { phase: 'action', action_index: 1 },
+      { phase: 'action', action_index: 0 },
+    ])
+
+    // (2) Switching Author -> Debug + same-tick Escape returns to Author immediately via workspaceTabRef.current:
+    await act(async () => {
+      findWorkspaceTab(container, 'Author')!.click()
+    })
+    await flushReact()
+    expect(findWorkspaceTab(container, 'Author')?.getAttribute('aria-pressed')).toBe('true')
+    await act(async () => {
+      findWorkspaceTab(container, 'Debug')!.click()
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(findWorkspaceTab(container, 'Author')?.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('keeps + Add Action phase, .script-editor Cmd/Ctrl+Z workspace guard, and inspectedUsageFocus focusKey synchronous across same-tick transitions', async () => {
+    const scriptWithInit: ScriptDefinition = {
+      ...initialScript,
+      config: { ...initialScript.config, base_url: 'https://api.example.com/{{param.session_id}}' },
+      init: [{ ...initialScript.actions[0], name: 'Init_Step_0', target: '/init0' }],
+      actions: [
+        {
+          type: 'http_sequence',
+          name: 'Seq_0',
+          target: '',
+          params: { requests: [{ type: 'request', name: 'Child_Req_0', method: 'GET', target: '/child0' }] },
+        } as unknown as ScriptDefinition['actions'][number],
+      ],
+    }
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor scriptId="saved-r27" initialScript={scriptWithInit} projectId="project-1" initialFocusedSection="parameter-data" />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    await act(async () => { findCenterTab(container, 'Action editor')!.click() })
+    await flushReact()
+
+    // Select actions[0] first, then in ONE synchronous tick select Init_Step_0 and click '+ Add Action':
+    const selectRow = (label: string) => (
+      Array.from(container.querySelectorAll<HTMLElement>('nav[aria-label="Script outline"] [role="treeitem"]')).find(el => el.textContent?.includes(label))
+      || Array.from(container.querySelectorAll<HTMLElement>('.action-item')).find(row => row.textContent?.includes(label))?.querySelector<HTMLElement>('.action-row-select-btn')
+    )
+    await act(async () => {
+      selectRow('Seq_0')!.click()
+    })
+    await flushReact()
+    const addActionBtn = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.author-edit-toolbar button')).find(btn => btn.textContent?.includes('+ Add Action'))!
+    await act(async () => {
+      selectRow('Init_Step_0')!.click()
+      addActionBtn().click()
+      await Promise.resolve()
+    })
+    await flushReact()
+    const insertDialog = document.body.querySelector<HTMLElement>('.author-insert-dialog')!
+    expect(insertDialog).toBeTruthy()
+    expect((insertDialog.querySelector('select[aria-label="Phase"]') as HTMLSelectElement).value).toBe('init')
+    expect((insertDialog.querySelector('select[aria-label="Placement"]') as HTMLSelectElement).value).toBe('after')
+    const nameInput = Array.from(insertDialog.querySelectorAll<HTMLInputElement>('label input')).find(inp => inp.type !== 'search' && inp.name !== 'target')!
+    const targetInput = insertDialog.querySelector<HTMLInputElement>('input[name="target"]')!
+    await act(async () => {
+      changeInputValue(nameInput, 'Init_Step_1')
+      changeInputValue(targetInput, '/init1')
+    })
+    await act(async () => {
+      Array.from(insertDialog.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === 'Insert action')!.click()
+    })
+    await flushReact()
+
+    // Verify + Add Action inserted into init (init has 2 steps, actions still has 1):
+    await act(async () => { findCenterTab(container, 'DSL')!.click() })
+    await flushReact()
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await flushReact()
+    const dslPanel = () => container.querySelector<HTMLElement>(`#${findCenterTab(container, 'DSL')!.getAttribute('aria-controls')}`)!
+    const readDslScript = () => (JSON.parse(dslPanel().querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!.value) as { script: ScriptDefinition }).script
+    expect(readDslScript().init).toHaveLength(2)
+    expect(readDslScript().actions).toHaveLength(1)
+    await act(async () => { findCenterTab(container, 'Action editor')!.click() })
+    await flushReact()
+
+    // Author -> Debug + same-tick Meta+Z on .script-editor must NOT undo while entering Debug:
+    const editorRoot = container.querySelector<HTMLElement>('.script-editor')!
+    let blockedUndo!: KeyboardEvent
+    await act(async () => {
+      findWorkspaceTab(container, 'Debug')!.click()
+      blockedUndo = new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true })
+      editorRoot.dispatchEvent(blockedUndo)
+    })
+    await flushReact()
+    expect(blockedUndo.defaultPrevented).toBe(false)
+    expect(readDslScript().init).toHaveLength(2)
+
+    // Debug -> Author + same-tick Meta+Z on .script-editor MUST undo immediately upon returning to Author:
+    let allowedUndo!: KeyboardEvent
+    await act(async () => {
+      findWorkspaceTab(container, 'Author')!.click()
+      allowedUndo = new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true })
+      editorRoot.dispatchEvent(allowedUndo)
+    })
+    await flushReact()
+    expect(allowedUndo.defaultPrevented).toBe(true)
+    await act(async () => { findCenterTab(container, 'DSL')!.click() })
+    await flushReact()
+    await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+    await flushReact()
+    expect(readDslScript().init).toHaveLength(1)
+
+    // Expand Seq_0 so Child_Req_0 has a non-empty authorCodeFocus.key, select Child_Req_0, open Data & Parameters -> Usage,
+    // then in ONE synchronous tick select Init_Step_0 (key -> undefined) AND click the config.base_url usage jump:
+    const expandSeqBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.action-name-toggle')).find(btn => btn.textContent?.trim() === 'Seq_0')
+    expect(expandSeqBtn).toBeTruthy()
+    await act(async () => { expandSeqBtn!.click() })
+    await flushReact()
+    const childRowBtn = Array.from(container.querySelectorAll<HTMLElement>('.action-item-nested'))
+      .find(row => row.textContent?.includes('Child_Req_0'))
+      ?.querySelector<HTMLElement>('.action-row-select-btn')
+    expect(childRowBtn).toBeTruthy()
+    await act(async () => { childRowBtn!.click() })
+    await flushReact()
+    await act(async () => { container.querySelector<HTMLButtonElement>('[role="tab"][aria-controls*="parameter-data"]')!.click() })
+    await flushReact()
+    const usageTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Parameter detail tabs"] [role="tab"]')).find(tab => tab.textContent?.trim() === 'Usage')!
+    expect(usageTab).toBeTruthy()
+    await act(async () => { usageTab.click() })
+    await flushReact()
+    const configUsageBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button.parameter-usage-cell-btn')).find(btn => btn.textContent?.trim() === 'config.base_url')!
+    expect(configUsageBtn).toBeTruthy()
+    await act(async () => {
+      selectRow('Init_Step_0')!.click()
+      configUsageBtn.click()
+    })
+    await flushReact()
+    expect(container.querySelector('.editor-toast.success')?.textContent).toContain('Parameter reference: config.base_url')
+    expect(dslPanel().querySelector('.script-code-title > span')?.textContent).toBe('Parameter: session_id (1 occurrence) · config.base_url')
+  })
+
+  it('blocks Run to selected action immediately when a same-tick socket message resumes the paused debugger', async () => {
+    const script = { ...initialScript, actions: [...initialScript.actions, { name: 'Run To target', type: 'GET', target: '/target' }] }
+    apiMock.startScriptDebugSession.mockResolvedValueOnce({ session: heldDebugSession('10') })
+    apiMock.getScriptDebugSession.mockReturnValue(new Promise(() => {}))
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor scriptId="script-1" initialScript={script} projectId="project-1" />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await act(async () => {
+      findDebuggerRunButton(container)!.click()
+      await Promise.resolve()
+    })
+    await flushReact()
+    await act(async () => {
+      debugOutlineRow(container, 'Run To target')!.click()
+    })
+    await flushReact()
+    const runToBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.trim() === 'Run to selected action')!
+    expect(runToBtn).toBeTruthy()
+    expect(runToBtn.disabled).toBe(false)
+
+    const socket = () => (useWebSocketMock.mock.calls[useWebSocketMock.mock.calls.length - 1]?.[0] as { onMessage: (message: unknown) => void }).onMessage
+    const resumed = {
+      ...heldDebugSession('11'),
+      status: 'running',
+      runtime_state: { ...heldDebugSession('11').runtime_state, state: 'unavailable', reason: 'not_paused', snapshot: null },
+    }
+    // Fire socket(resumed) and click 'Run to selected action' in the SAME tick before React commits:
+    await act(async () => {
+      socket()({ type: 'script_debug_resumed', debug_session_id: 'debug-session-1', session: resumed })
+      runToBtn.click()
+      await Promise.resolve()
+    })
+    await flushReact()
+    expect(apiMock.updateScriptDebugBreakpoints).not.toHaveBeenCalled()
+    expect(apiMock.resumeScriptDebugSession).not.toHaveBeenCalled()
+  })
+
+  it('blocks concurrent Run native browser replay immediately when F5 starts a replay in the same tick', async () => {
+    const browserTwoStep: ScriptDefinition = {
+      name: 'Browser Native Guard',
+      version: '1.0',
+      protocol: 'browser',
+      config: { base_url: 'https://shop.example.test' },
+      actions: [{ name: 'Open home', type: 'navigate', target: 'https://shop.example.test' }],
+    }
+    apiMock.startDraftScriptDebugSession.mockResolvedValueOnce({
+      replay_session_id: 'debug-session-2',
+      debug_session_id: 'debug-session-2',
+      session: { ...heldDebugSession('20'), protocol: 'browser' },
+    })
+    await act(async () => {
+      root.render(
+        <KeyboardShortcutProvider>
+          <ScriptEditor initialScript={browserTwoStep} projectId="project-1" initialWorkspace="debug" />
+        </KeyboardShortcutProvider>,
+      )
+    })
+    await flushReact()
+    const runNativeBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Native browser replay"] button'))
+      .find(btn => btn.textContent?.trim() === 'Run native browser replay')!
+    expect(runNativeBtn).toBeTruthy()
+    expect(runNativeBtn.disabled).toBe(false)
+    // Press F5 (synchronously sets latestStateRef.current.replayDebug.replaying = true) AND click Run native browser replay in the SAME tick before React disables the button:
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true, cancelable: true }))
+      runNativeBtn.click()
+      await Promise.resolve()
+    })
+    await flushReact()
+    expect(apiMock.startDraftScriptDebugSession).toHaveBeenCalledTimes(1)
+    expect(apiMock.startDraftBrowserReplaySession).not.toHaveBeenCalled()
   })
 
   it('omits the center remove row from the selected parameter detail', async () => {

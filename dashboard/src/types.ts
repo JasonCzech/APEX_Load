@@ -1309,6 +1309,7 @@ export interface TestGroupParameterDataSource {
   type?: string
   columns?: string[]
   row_count?: number
+  column_row_counts?: Record<string, number>
 }
 
 export interface TestGroupRuntimeSettingsView {

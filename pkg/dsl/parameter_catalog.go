@@ -16,8 +16,9 @@ const (
 	ParameterFieldKindStringList    = "string_list"
 	ParameterFieldKindOptionalInt64 = "optional_int64"
 	ParameterFieldKindReference     = "reference"
-	// Data source fields only (DataSource.Fields is a map[string]string).
+	// Data source fields only (DataSource.Fields is a map[string]string; DataSource.ColumnRowCounts is a map[string]int).
 	ParameterFieldKindStringMap = "string_map"
+	ParameterFieldKindIntMap    = "int_map"
 )
 
 // Parameter field groups.
@@ -174,6 +175,7 @@ var dataSourceFieldCatalog = []DataSourceFieldMeta{
 	{Name: "delimiter", Label: "Delimiter", Description: "Column separator: auto, comma, tab, or a single character. Unset detects it from the data.", Kind: ParameterFieldKindString, Types: dataSourceTabular, Group: DataSourceGroupParsing},
 	{Name: "first_row_header", Label: "First row is a header", Description: "The first row holds the column names. When off, the names come from Columns, or are col_1, col_2 and so on.", Kind: ParameterFieldKindBool, Types: dataSourceTabular, Group: DataSourceGroupParsing},
 	{Name: "columns", Label: "Columns", Description: "Column names when the first row is not a header. For jsonl, the columns to expose. For data_pool, the data pool's columns when the link was last saved.", Kind: ParameterFieldKindStringList, Types: dataSourceRowTypes, Group: DataSourceGroupParsing},
+	{Name: "column_row_counts", Label: "Column row counts", Description: "For csv and dat: optional row count for each column when columns in one file have different lengths. File parameters iterate each column up to its count; row-wide {{data.*}} and for_each reads return empty strings past a shorter column's count.", Kind: ParameterFieldKindIntMap, Types: dataSourceTabular, Group: DataSourceGroupParsing},
 	{Name: "fields", Label: "Fields", Description: "For jsonl: maps a column name to a JSON path or top-level key.", Kind: ParameterFieldKindStringMap, Types: []string{"jsonl"}, Group: DataSourceGroupParsing},
 	{Name: "staged_asset", Label: "Staged asset", Description: "Internal. Set by the controller when it stages data for distributed generators. Never authored.", Kind: ParameterFieldKindString, Types: dataSourceContentTypes, Group: DataSourceGroupSourceOwned},
 }

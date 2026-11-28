@@ -1,5 +1,6 @@
 import { useId, useMemo, useState } from 'react'
 import type { ScriptDefinition, ScriptParameterDefinition } from '../types/scripts'
+import { parameterReadsDataset, parameterUsesInlineValues } from './dslParameterCatalog'
 
 type ParameterSortField = 'name' | 'source' | 'refresh' | 'allocation'
 type ParameterSortDirection = 'asc' | 'desc'
@@ -7,14 +8,14 @@ type ParameterRefreshFilter = 'all' | 'each_iteration' | 'once' | 'each_occurren
 type ParameterSourceFilter = 'all' | 'data_source' | 'inline' | 'generator'
 
 function parameterSourceLabel(parameter: ScriptParameterDefinition): string {
-  if (parameter.values?.length) return 'Inline values'
-  if (parameter.data_source) return `${parameter.data_source}.${parameter.column || ''}`
+  if (parameterUsesInlineValues(parameter)) return 'Inline values'
+  if (parameterReadsDataset(parameter) && parameter.data_source) return `${parameter.data_source}.${parameter.column || ''}`
   return `${parameter.type || 'list'} generator`
 }
 
 function parameterSourceKind(parameter: ScriptParameterDefinition): Exclude<ParameterSourceFilter, 'all'> {
-  if (parameter.values?.length) return 'inline'
-  if (parameter.data_source) return 'data_source'
+  if (parameterUsesInlineValues(parameter)) return 'inline'
+  if (parameterReadsDataset(parameter) && parameter.data_source) return 'data_source'
   return 'generator'
 }
 
@@ -156,7 +157,7 @@ export function ParameterDefinitionGuide({ script }: { script: ScriptDefinition 
             {matches.map((parameter, index) => (
               <tr key={parameter.name || `param-${index}`}>
                 <th scope="row"><code>{parameter.name}</code></th>
-                <td>{parameter.values?.length ? 'Inline values' : parameter.data_source ? <code>{parameter.data_source}.{parameter.column}</code> : `${parameter.type} generator`}</td>
+                <td>{parameterUsesInlineValues(parameter) ? 'Inline values' : parameterReadsDataset(parameter) && parameter.data_source ? <code>{parameter.data_source}.{parameter.column}</code> : `${parameter.type} generator`}</td>
                 <td>{parameterRefreshLabel(parameter)}</td>
                 <td>{parameterAllocationLabel(parameter)}</td>
               </tr>

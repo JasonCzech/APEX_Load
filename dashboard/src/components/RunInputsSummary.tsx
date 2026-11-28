@@ -1,5 +1,6 @@
 import type { ScriptParameterDefinition } from '../types/scripts'
 import { formatDataSelectionStrategy } from './dataSelectionStrategy'
+import { canonicalParameterType, parameterReadsDataset, parameterUsesInlineValues } from './dslParameterCatalog'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
 import './parityPanels.css'
@@ -66,9 +67,14 @@ function sourceText(need: RunInputsDataNeed): string {
 
 // Counts, never values: a manifest is shared more widely than the data it describes.
 function parameterSource(definition?: Partial<ScriptParameterDefinition>): string {
-  if (definition?.data_source) return definition.column ? `${definition.data_source} → ${definition.column}` : definition.data_source
-  const values = definition?.values?.length ?? 0
-  return values > 0 ? `${values} inline ${values === 1 ? 'value' : 'values'}` : 'Generated at runtime'
+  if (parameterUsesInlineValues(definition)) {
+    const count = canonicalParameterType(definition?.type) === 'host' ? 1 : (definition?.values?.length ?? 0)
+    return `${count} inline ${count === 1 ? 'value' : 'values'}`
+  }
+  if (parameterReadsDataset(definition) && definition?.data_source) {
+    return definition.column ? `${definition.data_source} → ${definition.column}` : definition.data_source
+  }
+  return 'Generated at runtime'
 }
 
 function overridesText(overrides?: Record<string, string>): string {

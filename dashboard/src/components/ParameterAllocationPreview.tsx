@@ -76,8 +76,8 @@ export default function ParameterAllocationPreview({
     [allocated, catalog, parameter, script],
   )
   const slice = useMemo(
-    () => (allocated && !preflightBlocker ? allocationPreviewSlice(script, parameter) : null),
-    [allocated, parameter, preflightBlocker, script],
+    () => (allocated && !preflightBlocker ? allocationPreviewSlice(script, parameter, catalog) : null),
+    [allocated, catalog, parameter, preflightBlocker, script],
   )
 
   const canQueryServer = Boolean(

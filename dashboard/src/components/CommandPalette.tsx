@@ -1,7 +1,7 @@
 import DialogLayer from './ux/DialogLayer'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useModalDialog } from '../hooks/useModalDialog'
-import { formatShortcutDisplay, type RegisteredKeyboardShortcut } from '../hooks/KeyboardShortcutProvider'
+import { formatShortcutDisplay, isShortcutDisabled, type RegisteredKeyboardShortcut } from '../hooks/KeyboardShortcutProvider'
 import { dialogBackdropProps } from './dialogBackdropProps'
 import './CommandPalette.css'
 
@@ -21,40 +21,40 @@ export function CommandPalette({ shortcuts, onClose }: CommandPaletteProps) {
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
 
-  const commands = useMemo(() => {
-    const available = shortcuts
-      .filter(shortcut => !shortcut.hidden && !shortcut.disabled && shortcut.id !== 'global.command-palette')
-      .sort((left, right) => left.label.localeCompare(right.label))
-    const needle = query.trim().toLowerCase()
-    if (!needle) return available
-    return available.filter(shortcut =>
-      shortcut.label.toLowerCase().includes(needle)
-      || (shortcut.group || '').toLowerCase().includes(needle)
-      || (shortcut.description || '').toLowerCase().includes(needle),
-    )
-  }, [shortcuts, query])
+  const needle = query.trim().toLowerCase()
+  const available = shortcuts
+    .filter(shortcut => !shortcut.hidden && !isShortcutDisabled(shortcut) && shortcut.id !== 'global.command-palette')
+    .sort((left, right) => left.label.localeCompare(right.label))
+  const commands = needle
+    ? available.filter(shortcut => [shortcut.label, shortcut.group, shortcut.description].some(text => text?.toLowerCase().includes(needle)))
+    : available
+  const selectedIndex = commands[activeIndex] ? activeIndex : 0
 
   useEffect(() => { setActiveIndex(0) }, [query])
   useEffect(() => { inputRef.current?.focus() }, [])
+  const triggeredRef = useRef(false)
 
   const runCommand = (command?: RegisteredKeyboardShortcut) => {
-    if (!command) return
+    if (triggeredRef.current || !command || isShortcutDisabled(command)) return
+    triggeredRef.current = true
     onClose()
     // Defer so the palette unmounts before the action runs — the action may open
     // another dialog or move focus, which should not fight the closing palette.
-    window.setTimeout(() => command.onTrigger(), 0)
+    window.setTimeout(() => {
+      if (!isShortcutDisabled(command)) command.onTrigger()
+    }, 0)
   }
 
   const handleKeyDown = (event: ReactKeyboardEvent) => {
     if (event.key === 'ArrowDown') {
       event.preventDefault()
-      setActiveIndex(index => commands.length === 0 ? 0 : Math.min(index + 1, commands.length - 1))
+      setActiveIndex(commands.length === 0 ? 0 : Math.min(selectedIndex + 1, commands.length - 1))
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
-      setActiveIndex(index => Math.max(index - 1, 0))
+      setActiveIndex(Math.max(selectedIndex - 1, 0))
     } else if (event.key === 'Enter') {
       event.preventDefault()
-      runCommand(commands[activeIndex])
+      runCommand(commands[selectedIndex])
     }
   }
 
@@ -80,7 +80,7 @@ export function CommandPalette({ shortcuts, onClose }: CommandPaletteProps) {
           aria-expanded="true"
           aria-label="Command search"
           aria-controls="command-palette-list"
-          aria-activedescendant={commands[activeIndex] ? `command-palette-option-${activeIndex}` : undefined}
+          aria-activedescendant={commands[selectedIndex] ? `command-palette-option-${selectedIndex}` : undefined}
         />
         <ul className="command-palette-list" id="command-palette-list" role="listbox">
           {commands.length === 0 ? (
@@ -91,8 +91,8 @@ export function CommandPalette({ shortcuts, onClose }: CommandPaletteProps) {
                 key={`${command.id}-${command.sequence}`}
                 id={`command-palette-option-${index}`}
                 role="option"
-                aria-selected={index === activeIndex}
-                className={`command-palette-item ${index === activeIndex ? 'active' : ''}`}
+                aria-selected={index === selectedIndex}
+                className={`command-palette-item ${index === selectedIndex ? 'active' : ''}`}
                 onMouseEnter={() => setActiveIndex(index)}
                 onMouseDown={event => { event.preventDefault(); runCommand(command) }}
               >

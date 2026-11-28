@@ -494,8 +494,11 @@ func validateBoundParameterColumns(parameters []dsl.Parameter, bindings []storag
 	}
 
 	for _, param := range parameters {
+		if len(param.Values) > 0 {
+			continue
+		}
 		canonicalType := dsl.CanonicalParameterType(param.Type)
-		if canonicalType != "file" && canonicalType != "list" {
+		if canonicalType != "" && canonicalType != "file" && canonicalType != "list" {
 			continue
 		}
 		ds := strings.TrimSpace(param.DataSource)
@@ -515,9 +518,13 @@ func validateBoundParameterColumns(parameters []dsl.Parameter, bindings []storag
 			alias = strings.TrimSpace(sharedSource.Name)
 		}
 		if isBound && binding.AccessMode == "live" {
+			displayType := canonicalType
+			if displayType == "" {
+				displayType = "list"
+			}
 			return fmt.Errorf(
 				"parameter %q reads %q as a %s parameter, but the data binding %q is a live table; bind a read-only data pool or read the table with {{data.%s.<column>}}",
-				param.Name, param.DataSource, canonicalType, alias, alias,
+				param.Name, param.DataSource, displayType, alias, alias,
 			)
 		}
 		if inShared && len(sharedSource.Columns) > 0 && strings.TrimSpace(param.Column) != "" && !containsColumnExact(sharedSource.Columns, param.Column) {

@@ -111,8 +111,11 @@ func ScriptDataReferences(script *Script) []DataAliasReference {
 	}
 
 	for _, p := range script.Parameters {
+		if len(p.Values) > 0 {
+			continue
+		}
 		ct := CanonicalParameterType(p.Type)
-		if ct != "file" && ct != "list" {
+		if ct != "" && ct != "file" && ct != "list" {
 			continue
 		}
 		ref, lower := ensureEntry(p.DataSource)

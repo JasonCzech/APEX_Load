@@ -35,6 +35,21 @@ describe('parameterAllocationModel', () => {
     expect(allocationValueCount(script, { name: 'u', type: 'file', data_source: 'users', column: 'email' })).toBe(2)
     expect(allocationValueCount(script, { name: 'missing_col', type: 'file', data_source: 'users', column: 'nope' })).toBeNull()
     expect(allocationValueCount(script, { name: 'missing_src', type: 'file', data_source: 'ext', column: 'email' })).toBeNull()
+
+    const jaggedScript: ScriptDefinition = {
+      ...script,
+      data_sources: [{
+        name: 'merged_parameters',
+        type: 'csv',
+        strategy: 'unique',
+        first_row_header: true,
+        inline_data: 'username,region\nu1,US\nu2,CA\nu3,\nu4,',
+        column_row_counts: { username: 4, region: 2 },
+      }],
+    }
+    expect(allocationValueCount(jaggedScript, { name: 'u', type: 'file', data_source: 'merged_parameters', column: 'username' })).toBe(4)
+    expect(allocationValueCount(jaggedScript, { name: 'r', type: 'file', data_source: 'merged_parameters', column: 'region' })).toBe(2)
+    expect(allocationValueCount(jaggedScript, { name: 'blank_type', type: '   ', data_source: 'merged_parameters', column: 'region' })).toBe(2)
   })
 
   it('gives each VUser a row or counter range with counter defaulting to 0', () => {
@@ -89,5 +104,7 @@ describe('parameterAllocationModel', () => {
       .toBe('Dataset "missing" is missing from this script.')
     expect(allocationPreviewBlocker(script, { name: 'ok', type: 'file', data_source: 'users', column: 'id' }))
       .toBe('')
+    expect(allocationPreviewBlocker(script, { name: 'blank_missing', type: '   ', data_source: 'missing', column: 'id' }))
+      .toBe('Dataset "missing" is missing from this script.')
   })
 })

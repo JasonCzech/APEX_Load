@@ -1,11 +1,16 @@
 package importreview
 
 import (
+	"bytes"
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"io"
+	"slices"
+	"sort"
 	"strings"
+	"unicode"
 )
 
 type DataSourceFitReport struct {
@@ -25,9 +30,21 @@ type DataSourceFitItem struct {
 }
 
 type ParsedDataSourceShape struct {
-	columns []string
-	rows    int
-	known   bool
+	columns    []string
+	columnRows map[string]int
+	rows       int
+	known      bool
+}
+
+func (shape ParsedDataSourceShape) rowsForColumn(column string) int {
+	column = strings.TrimSpace(column)
+	if column == "" || len(shape.columnRows) == 0 {
+		return shape.rows
+	}
+	if count, ok := shape.columnRows[column]; ok {
+		return count
+	}
+	return shape.rows
 }
 
 func BuildDataSourceFitReport(script *dsl.Script) *DataSourceFitReport {
@@ -44,9 +61,10 @@ func BuildDataSourceFitReport(script *dsl.Script) *DataSourceFitReport {
 			items = append(items, DataSourceFitItem{Status: "blocked", Summary: "Data source name is required."})
 			continue
 		}
-		sources[name] = source
+		key := strings.ToLower(name)
+		sources[key] = source
 		shape := ParseDataSourceShape(source)
-		shapes[name] = shape
+		shapes[key] = shape
 		if source.IsDataPoolLink() {
 			// The script does not hold the rows, so their fit is checked where
 			// they are read: at test creation and when a replay starts. Only a
@@ -72,6 +90,14 @@ func BuildDataSourceFitReport(script *dsl.Script) *DataSourceFitReport {
 	}
 
 	for _, param := range script.Parameters {
+		if len(param.Values) > 0 {
+			continue
+		}
+		switch dsl.CanonicalParameterType(param.Type) {
+		case "", "file", "list":
+		default:
+			continue
+		}
 		if strings.TrimSpace(param.DataSource) == "" {
 			continue
 		}
@@ -95,10 +121,22 @@ func BuildDataSourceFitReport(script *dsl.Script) *DataSourceFitReport {
 }
 
 func EvaluateParameterDataSourceFit(script *dsl.Script, param dsl.Parameter, sources map[string]dsl.DataSource, shapes map[string]ParsedDataSourceShape) []DataSourceFitItem {
+	if len(param.Values) > 0 {
+		return nil
+	}
+	switch dsl.CanonicalParameterType(param.Type) {
+	case "", "file", "list":
+	default:
+		return nil
+	}
 	sourceName := strings.TrimSpace(param.DataSource)
+	sourceKey := strings.ToLower(sourceName)
 	column := strings.TrimSpace(param.Column)
 	items := make([]DataSourceFitItem, 0, 2)
-	source, ok := sources[sourceName]
+	source, ok := sources[sourceKey]
+	if !ok {
+		source, ok = sources[sourceName]
+	}
 	if !ok {
 		return []DataSourceFitItem{{
 			DataSource: sourceName,
@@ -109,22 +147,37 @@ func EvaluateParameterDataSourceFit(script *dsl.Script, param dsl.Parameter, sou
 		}}
 	}
 
-	shape := shapes[sourceName]
-	if column != "" && shape.known && !StringSliceContainsFold(shape.columns, column) {
-		items = append(items, DataSourceFitItem{
-			DataSource: sourceName,
-			Parameter:  strings.TrimSpace(param.Name),
-			Column:     column,
-			Status:     "blocked",
-			Summary:    "Referenced column is not present in the data source.",
-		})
+	shape, shapeOK := shapes[sourceKey]
+	if !shapeOK {
+		shape = shapes[sourceName]
 	}
-
 	requiredRows := RequiredRowsForParameter(script, param, source)
+	if column == "" {
+		return []DataSourceFitItem{{
+			DataSource:    sourceName,
+			Parameter:     strings.TrimSpace(param.Name),
+			Status:        "blocked",
+			RequiredRows:  requiredRows,
+			AvailableRows: 0,
+			Summary:       "Parameter column is required for data-source-backed parameters.",
+		}}
+	}
+	if shape.known && !slices.Contains(shape.columns, column) {
+		return []DataSourceFitItem{{
+			DataSource:    sourceName,
+			Parameter:     strings.TrimSpace(param.Name),
+			Column:        column,
+			Status:        "blocked",
+			RequiredRows:  requiredRows,
+			AvailableRows: 0,
+			Summary:       "Referenced column is not present in the data source.",
+		}}
+	}
 	if shape.known {
+		availableRows := shape.rowsForColumn(column)
 		status := "ready"
 		summary := "Data source has enough rows for the modeled parameter usage."
-		if RequiresUniqueRows(param, source) && shape.rows < requiredRows {
+		if RequiresUniqueRows(param, source) && availableRows < requiredRows {
 			status = "blocked"
 			summary = "Unique data usage requires more rows than the data source provides."
 		} else if RequiresUniqueRows(param, source) && strings.EqualFold(param.OnExhaustion, "wrap") {
@@ -137,7 +190,7 @@ func EvaluateParameterDataSourceFit(script *dsl.Script, param dsl.Parameter, sou
 			Column:        column,
 			Status:        status,
 			RequiredRows:  requiredRows,
-			AvailableRows: shape.rows,
+			AvailableRows: availableRows,
 			Summary:       summary,
 		})
 	} else {
@@ -183,15 +236,21 @@ func dataPoolLinkFitSummary(source dsl.DataSource) string {
 }
 
 func ParseDataSourceShape(source dsl.DataSource) ParsedDataSourceShape {
-	inline := strings.TrimSpace(source.InlineData)
-	if inline == "" {
-		return ParsedDataSourceShape{columns: append([]string(nil), source.Columns...)}
+	if source.IsDataPoolLink() ||
+		strings.EqualFold(strings.TrimSpace(source.Type), "file") ||
+		strings.EqualFold(strings.TrimSpace(source.Encoding), "base64") ||
+		strings.TrimSpace(source.InlineData) == "" {
+		return ParsedDataSourceShape{columns: TrimStringSlice(source.Columns)}
 	}
-	reader := csv.NewReader(strings.NewReader(inline))
+	if strings.EqualFold(strings.TrimSpace(source.Type), "jsonl") {
+		return parseJSONLDataSourceShape(source)
+	}
+	rawInline := source.InlineData
+	reader := csv.NewReader(strings.NewReader(rawInline))
 	reader.FieldsPerRecord = -1
-	if source.Delimiter != "" {
-		reader.Comma = AuthoringDataSourceDelimiter(source.Delimiter, source.Type, inline)
-	}
+	reader.Comma = dsl.ResolveDataSourceDelimiter(source, rawInline)
+	reader.LazyQuotes = true
+	reader.TrimLeadingSpace = !unicode.IsSpace(reader.Comma)
 	records, err := reader.ReadAll()
 	if err != nil && err != io.EOF {
 		return ParsedDataSourceShape{known: true}
@@ -207,11 +266,138 @@ func ParseDataSourceShape(source dsl.DataSource) ParsedDataSourceShape {
 	}
 	if len(columns) == 0 {
 		for index := range records[0] {
-			columns = append(columns, fmt.Sprintf("col%d", index+1))
+			columns = append(columns, fmt.Sprintf("col_%d", index+1))
 		}
+	} else {
+		columns = TrimStringSlice(columns)
 	}
 	if rowCount < 0 {
 		rowCount = 0
+	}
+	var columnRows map[string]int
+	if len(source.ColumnRowCounts) > 0 {
+		keys := make([]string, 0, len(source.ColumnRowCounts))
+		for key := range source.ColumnRowCounts {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		columnRows = make(map[string]int, len(source.ColumnRowCounts))
+		for _, key := range keys {
+			trimmed := strings.TrimSpace(key)
+			if trimmed == "" {
+				continue
+			}
+			if _, hasExact := source.ColumnRowCounts[trimmed]; hasExact && key != trimmed {
+				continue
+			}
+			if _, exists := columnRows[trimmed]; exists {
+				continue
+			}
+			columnRows[trimmed] = min(max(0, source.ColumnRowCounts[key]), rowCount)
+		}
+	}
+	return ParsedDataSourceShape{columns: columns, columnRows: columnRows, rows: rowCount, known: true}
+}
+
+func activeInlineDataSourceColumnValues(source dsl.DataSource, wantCol string) map[string]struct{} {
+	trimmedWant := strings.TrimSpace(wantCol)
+	if trimmedWant == "" || source.IsDataPoolLink() ||
+		strings.EqualFold(strings.TrimSpace(source.Type), "file") ||
+		strings.EqualFold(strings.TrimSpace(source.Type), "jsonl") ||
+		strings.EqualFold(strings.TrimSpace(source.Encoding), "base64") ||
+		strings.TrimSpace(source.InlineData) == "" ||
+		len(source.InlineData) > MaxScriptProjectionDataSourceBytes {
+		return nil
+	}
+	reader := csv.NewReader(strings.NewReader(source.InlineData))
+	reader.FieldsPerRecord = -1
+	reader.Comma = dsl.ResolveDataSourceDelimiter(source, source.InlineData)
+	reader.LazyQuotes = true
+	reader.TrimLeadingSpace = !unicode.IsSpace(reader.Comma)
+	records, err := reader.ReadAll()
+	if (err != nil && err != io.EOF) || len(records) == 0 {
+		return nil
+	}
+	shape := ParseDataSourceShape(source)
+	colIdx := -1
+	for i, col := range shape.columns {
+		if strings.TrimSpace(col) == trimmedWant {
+			colIdx = i
+			break
+		}
+	}
+	if colIdx < 0 {
+		for i, col := range shape.columns {
+			if strings.EqualFold(strings.TrimSpace(col), trimmedWant) {
+				if colIdx >= 0 {
+					return nil
+				}
+				colIdx = i
+			}
+		}
+	}
+	if colIdx < 0 {
+		return nil
+	}
+	rows := records
+	if source.FirstRowHeader {
+		rows = records[1:]
+	}
+	limit := len(rows)
+	resolvedCol := strings.TrimSpace(shape.columns[colIdx])
+	if explicit, ok := shape.columnRows[resolvedCol]; ok {
+		limit = min(max(0, explicit), len(rows))
+	}
+	values := make(map[string]struct{})
+	for i := 0; i < limit; i++ {
+		if colIdx >= len(rows[i]) {
+			continue
+		}
+		if v := strings.TrimSpace(rows[i][colIdx]); v != "" {
+			values[v] = struct{}{}
+		}
+	}
+	return values
+}
+
+func parseJSONLDataSourceShape(source dsl.DataSource) ParsedDataSourceShape {
+	discoveredKeys := make(map[string]struct{})
+	rowCount := 0
+	for _, rawLine := range strings.Split(source.InlineData, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		var obj map[string]any
+		dec := json.NewDecoder(bytes.NewReader([]byte(line)))
+		dec.UseNumber()
+		if err := dec.Decode(&obj); err != nil || obj == nil {
+			return ParsedDataSourceShape{known: true}
+		}
+		for key := range obj {
+			discoveredKeys[key] = struct{}{}
+		}
+		rowCount++
+	}
+	var columns []string
+	if len(source.Fields) > 0 {
+		for col := range source.Fields {
+			if trimmed := strings.TrimSpace(col); trimmed != "" {
+				columns = append(columns, trimmed)
+			}
+		}
+		sort.Strings(columns)
+	} else if len(source.Columns) > 0 {
+		for _, col := range source.Columns {
+			if trimmed := strings.TrimSpace(col); trimmed != "" {
+				columns = append(columns, trimmed)
+			}
+		}
+	} else {
+		for key := range discoveredKeys {
+			columns = append(columns, key)
+		}
+		sort.Strings(columns)
 	}
 	return ParsedDataSourceShape{columns: columns, rows: rowCount, known: true}
 }

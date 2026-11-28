@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { dataSourceColumns, summarizeInlineData } from './inlineDataCodec'
+import { dataSourceColumns, summarizeColumnRowRange } from './inlineDataCodec'
 import {
   runtimeConfigField,
   runtimeConfigFieldDisplayLabel,
@@ -23,7 +23,7 @@ import {
   useDslHelpCatalog,
   type DslHelpCatalogDoc,
 } from './dslHelpCatalog'
-import { canonicalParameterType, useDslParameterCatalog, type DslParameterCatalog } from './dslParameterCatalog'
+import { canonicalParameterType, parameterReadsDataset, parameterUsesInlineValues, useDslParameterCatalog, type DslParameterCatalog } from './dslParameterCatalog'
 import {
   cursorOwnsOuterSelectedAction,
   isSensitiveFieldKey,
@@ -204,8 +204,11 @@ function pickKeyFields(spec: DslCatalogAction | null, variant: DslCatalogVariant
 }
 
 function parameterSourceSummary(parameter: ScriptParameterDefinition): string {
-  if (parameter.values?.length) return `Inline list (${parameter.values.length} value${parameter.values.length === 1 ? '' : 's'})`
-  if (parameter.data_source) {
+  if (parameterUsesInlineValues(parameter)) {
+    const count = canonicalParameterType(parameter.type) === 'host' ? 1 : parameter.values!.length
+    return `Inline list (${count} value${count === 1 ? '' : 's'})`
+  }
+  if (parameterReadsDataset(parameter) && parameter.data_source) {
     const col = parameter.column?.trim()
     return col ? `${parameter.data_source}.${col}` : parameter.data_source
   }
@@ -248,7 +251,8 @@ function datasetRowDisplayValue(source: ScriptDataSource): ReactNode {
     const isExternal = sourceType === 'file' || Boolean(source.path || source.storage_ref || source.staged_asset)
     return isExternal ? 'External file' : 0
   }
-  return summarizeInlineData(source).rows
+  const range = summarizeColumnRowRange(source)
+  return range.jagged ? `${range.min}–${range.max}` : range.max
 }
 
 function AskAgentCta({

@@ -1471,3 +1471,96 @@ func TestSOAPWSSecurityUsernameTokenPasswordRedaction(t *testing.T) {
 		t.Fatal("expected collectScriptConfigTarget on empty SOAP config to fail closed")
 	}
 }
+
+func TestImportedCredentialValues_DottedDataSourceTemplates(t *testing.T) {
+	t.Parallel()
+
+	script := &dsl.Script{
+		Name:     "dotted-datasource-redaction",
+		Version:  "1.0",
+		Protocol: "http",
+		Config:   dsl.ScriptConfig{BaseURL: "https://api.example.test"},
+		DataSources: []dsl.DataSource{{
+			Name:           "auth.csv",
+			Type:           "csv",
+			FirstRowHeader: true,
+			InlineData:     "tok_a,tok_b,region\nsecret-dotted-a-123,secret-dotted-b-456,US\n",
+		}},
+		Actions: []dsl.Action{{
+			Name:   "CallAPI",
+			Type:   "request",
+			Method: "GET",
+			Target: "/v1/me",
+			Headers: map[string]string{
+				"Authorization": "Bearer {{data.auth.csv.tok_a}}",
+				"X-Api-Key":     "{{var.auth.csv.tok_b}}",
+			},
+		}},
+		Metadata: &dsl.ScriptMetadata{
+			Import: &dsl.ImportMetadata{
+				Source: "har",
+				Preserved: map[string]any{
+					dsl.ImportPreservedCredentialPolicyKey: dsl.ImportPreservedCredentialPolicyPreserve,
+				},
+			},
+		},
+	}
+
+	values, err := ImportedCredentialValues(script)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues: %v", err)
+	}
+	if !containsExactString(values, "secret-dotted-a-123") || !containsExactString(values, "secret-dotted-b-456") || containsExactString(values, "US") {
+		t.Fatalf("ImportedCredentialValues = %#v, want dotted secrets without US", values)
+	}
+
+	disclosureValues, err := ImportedCredentialValuesForDisclosure(script)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValuesForDisclosure: %v", err)
+	}
+	if !containsExactString(disclosureValues, "secret-dotted-a-123") || !containsExactString(disclosureValues, "secret-dotted-b-456") || containsExactString(disclosureValues, "US") {
+		t.Fatalf("ImportedCredentialValuesForDisclosure = %#v, want dotted secrets without US", disclosureValues)
+	}
+
+	// Prefix collision: "auth" (CSV with column "csv.tok") coexisting with "auth.csv" (type "file" and CSV lacking "tok")
+	// must still collect "secret-from-auth-col-123" rather than shadowing onto "auth.csv".
+	collisionScript := &dsl.Script{
+		Name:     "dotted-prefix-collision-redaction",
+		Version:  "1.0",
+		Protocol: "http",
+		Config:   dsl.ScriptConfig{BaseURL: "https://api.example.test"},
+		DataSources: []dsl.DataSource{
+			{Name: "auth", Type: "csv", FirstRowHeader: true, InlineData: "csv.tok\nsecret-from-auth-col-123\n"},
+			{Name: "auth.csv", Type: "file", InlineData: "binary-blob"},
+			{Name: "other.csv", Type: "csv", FirstRowHeader: true, InlineData: "public\nvisible\n"},
+			{Name: "other", Type: "csv", FirstRowHeader: true, InlineData: "csv.tok\nsecret-from-other-col-456\n"},
+		},
+		Actions: []dsl.Action{{
+			Name:   "CallAPI",
+			Type:   "request",
+			Method: "GET",
+			Target: "/v1/me",
+			Headers: map[string]string{
+				"Authorization": "Bearer {{data.auth.csv.tok}}",
+				"X-Api-Key":     "{{var.other.csv.tok}}",
+			},
+		}},
+		Metadata: &dsl.ScriptMetadata{
+			Import: &dsl.ImportMetadata{
+				Source: "har",
+				Preserved: map[string]any{
+					dsl.ImportPreservedCredentialPolicyKey: dsl.ImportPreservedCredentialPolicyPreserve,
+				},
+			},
+		},
+	}
+	collisionVals, err := ImportedCredentialValuesForDisclosure(collisionScript)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValuesForDisclosure(collisionScript): %v", err)
+	}
+	if !containsExactString(collisionVals, "secret-from-auth-col-123") ||
+		!containsExactString(collisionVals, "secret-from-other-col-456") ||
+		containsExactString(collisionVals, "visible") {
+		t.Fatalf("collisionScript disclosure values = %#v", collisionVals)
+	}
+}

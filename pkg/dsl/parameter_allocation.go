@@ -7,22 +7,30 @@ package dsl
 // "automatically allocate block size" is: without an allocation every VUser
 // would walk the same rows, which unique selection must never do.
 func AutoAllocatesUniqueRows(p Parameter) bool {
+	switch CanonicalParameterType(p.Type) {
+	case "", "file", "list":
+	default:
+		return false
+	}
 	if p.AutoAllocate {
 		return true
 	}
 	if p.Selection != "unique" || p.BlockSize > 0 || p.ValueForEachVUser {
 		return false
 	}
-	switch CanonicalParameterType(p.Type) {
-	case "file", "list":
-		return true
-	}
-	return false
+	return true
 }
 
 // AllocatesUniqueRows reports whether a unique parameter reserves a block of
 // rows (or numbers) for each VUser for the whole run, sized by block_size or
 // automatically.
 func AllocatesUniqueRows(p Parameter) bool {
-	return p.Selection == "unique" && (p.BlockSize > 0 || AutoAllocatesUniqueRows(p))
+	switch CanonicalParameterType(p.Type) {
+	case "counter":
+		return p.Selection == "unique"
+	case "", "file", "list":
+		return p.Selection == "unique" && (p.BlockSize > 0 || AutoAllocatesUniqueRows(p))
+	default:
+		return false
+	}
 }

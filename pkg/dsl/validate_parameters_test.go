@@ -353,3 +353,165 @@ func TestValidateDataSourceStrategy(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateScriptIssues_DataSourceColumnRowCounts(t *testing.T) {
+	cases := []struct {
+		name      string
+		source    DataSource
+		wantIssue string
+	}{
+		{
+			name: "valid csv jagged column row counts",
+			source: DataSource{
+				Name:            "merged_parameters",
+				Type:            "csv",
+				FirstRowHeader:  true,
+				InlineData:      "username,region\nalice,US\nbob,CA\ncarol,\n",
+				ColumnRowCounts: map[string]int{"username": 3, "region": 2},
+			},
+		},
+		{
+			name: "valid dat zero-row column allowed",
+			source: DataSource{
+				Name:            "merged_parameters",
+				Type:            "dat",
+				FirstRowHeader:  true,
+				InlineData:      "username\tregion\nalice\t\n",
+				ColumnRowCounts: map[string]int{"username": 1, "region": 0},
+			},
+		},
+		{
+			name: "negative count rejected",
+			source: DataSource{
+				Name:            "merged_parameters",
+				Type:            "csv",
+				FirstRowHeader:  true,
+				InlineData:      "username\nalice\n",
+				ColumnRowCounts: map[string]int{"username": -1},
+			},
+			wantIssue: `data_sources[0] "merged_parameters": column_row_counts["username"] must be between 0 and 1000000000`,
+		},
+		{
+			name: "count above max rejected",
+			source: DataSource{
+				Name:            "merged_parameters",
+				Type:            "csv",
+				FirstRowHeader:  true,
+				InlineData:      "username\nalice\n",
+				ColumnRowCounts: map[string]int{"username": MaxParameterRowIndex + 1},
+			},
+			wantIssue: `data_sources[0] "merged_parameters": column_row_counts["username"] must be between 0 and 1000000000`,
+		},
+		{
+			name: "padded column key rejected",
+			source: DataSource{
+				Name:            "merged_parameters",
+				Type:            "csv",
+				FirstRowHeader:  true,
+				InlineData:      "username\nalice\n",
+				ColumnRowCounts: map[string]int{" username ": 1},
+			},
+			wantIssue: `data_sources[0] "merged_parameters": column_row_counts keys must be non-empty column names without surrounding spaces`,
+		},
+		{
+			name: "jsonl rejects column_row_counts",
+			source: DataSource{
+				Name:            "events",
+				Type:            "jsonl",
+				InlineData:      "{\"id\":1}\n",
+				ColumnRowCounts: map[string]int{"id": 1},
+			},
+			wantIssue: `data_sources[0] "events": column_row_counts is only used by csv and dat sources`,
+		},
+		{
+			name: "file rejects column_row_counts",
+			source: DataSource{
+				Name:            "upload",
+				Type:            "file",
+				InlineData:      "abc",
+				ColumnRowCounts: map[string]int{"id": 1},
+			},
+			wantIssue: `data_sources[0] "upload": column_row_counts is only used by csv and dat sources`,
+		},
+		{
+			name: "data_pool rejects column_row_counts",
+			source: DataSource{
+				Name:            "accounts",
+				Type:            DataSourceTypeDataPool,
+				PoolID:          "pool-1",
+				ColumnRowCounts: map[string]int{"id": 1},
+			},
+			wantIssue: `data_sources[0] "accounts": a data_pool source holds no data of its own and cannot set column_row_counts`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			issues := ValidateScriptIssues(&Script{
+				Name:        "column-row-counts",
+				Version:     "1.0.0",
+				Protocol:    "http",
+				Config:      ScriptConfig{BaseURL: "https://example.com"},
+				DataSources: []DataSource{tc.source},
+				Actions:     []Action{{Name: "call", Type: "request", Method: "GET", Target: "/ping"}},
+			})
+			if tc.wantIssue == "" {
+				if len(issues) != 0 {
+					t.Fatalf("ValidateScriptIssues = %v, want none", issues)
+				}
+				return
+			}
+			assertIssue(t, issues, tc.wantIssue)
+		})
+	}
+}
+
+func TestScriptDataReferencesSkipsValuesOverriddenParameters(t *testing.T) {
+	script := &Script{
+		Name:     "values-override-refs",
+		Version:  "1.0.0",
+		Protocol: "http",
+		Config:   ScriptConfig{BaseURL: "https://example.com"},
+		Parameters: []Parameter{
+			{Name: "overridden_file", Type: "file", Values: []string{"inline-a"}, DataSource: "unused_pool", Column: "missing_col"},
+			{Name: "overridden_list", Type: "list", Values: []string{"inline-b"}, DataSource: "unused_pool", Column: "missing_col"},
+			{Name: "backed_file", Type: "file", DataSource: "active_pool", Column: "username"},
+		},
+		Actions: []Action{{Name: "call", Type: "request", Method: "GET", Target: "/ping"}},
+	}
+	refs := ScriptDataReferences(script)
+	if len(refs) != 1 || refs[0].Alias != "active_pool" {
+		t.Fatalf("ScriptDataReferences = %#v, want only [active_pool]", refs)
+	}
+}
+
+func TestValidateScriptIssuesAllowsValuesOverriddenParametersWithResidualDataSource(t *testing.T) {
+	script := &Script{
+		Name:     "values-override-residual-binding",
+		Version:  "1.0.0",
+		Protocol: "http",
+		Config:   ScriptConfig{BaseURL: "https://example.com"},
+		DataSources: []DataSource{{
+			Name:           "merged_parameters",
+			Type:           "csv",
+			FirstRowHeader: true,
+			InlineData:     "username\nalice\nbob\n",
+		}},
+		Parameters: []Parameter{
+			{Name: "username", Type: "file", DataSource: "merged_parameters", Column: "username"},
+			{Name: "alt_file_override", Type: "file", Values: []string{"override-1", "override-2"}, DataSource: "deleted_users", Column: ""},
+			{Name: "alt_list_override", Type: "list", Values: []string{"list-1"}, DataSource: "deleted_regions", Column: ""},
+			{Name: "paired_override", Type: "file", Values: []string{"p1", "p2"}, DataSource: "deleted_users", Column: "", SameLineAs: "username"},
+		},
+		Actions: []Action{{Name: "call", Type: "request", Method: "GET", Target: "/ping"}},
+	}
+	if issues := ValidateScriptIssues(script); len(issues) != 0 {
+		t.Fatalf("ValidateScriptIssues = %v, want none when Values overrides residual DataSource", issues)
+	}
+
+	// same_line_as validation must still apply even when Values is non-empty.
+	brokenSameLine := *script
+	brokenSameLine.Parameters = append([]Parameter{}, script.Parameters...)
+	brokenSameLine.Parameters[3].SameLineAs = "nonexistent_leader"
+	assertIssue(t, ValidateScriptIssues(&brokenSameLine), `parameters[3] "paired_override": same_line_as references unknown parameter "nonexistent_leader"`)
+}

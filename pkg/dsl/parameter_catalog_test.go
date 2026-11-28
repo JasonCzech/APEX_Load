@@ -162,8 +162,8 @@ func TestParameterCatalogReflectionCoverageAndInvariants(t *testing.T) {
 
 	// DataSource reflection coverage
 	dsFields := parameterJSONFields(t, reflect.TypeOf(DataSource{}))
-	if len(dsFields) != 16 {
-		t.Errorf("len(parameterJSONFields(DataSource)) = %d, want 16", len(dsFields))
+	if len(dsFields) != 17 {
+		t.Errorf("len(parameterJSONFields(DataSource)) = %d, want 17", len(dsFields))
 	}
 	validDSKinds := map[string]bool{
 		ParameterFieldKindString:     true,
@@ -171,6 +171,7 @@ func TestParameterCatalogReflectionCoverageAndInvariants(t *testing.T) {
 		ParameterFieldKindBool:       true,
 		ParameterFieldKindStringList: true,
 		ParameterFieldKindStringMap:  true,
+		ParameterFieldKindIntMap:     true,
 	}
 	validDSGroups := map[string]bool{
 		DataSourceGroupIdentity:    true,
@@ -226,6 +227,10 @@ func TestParameterCatalogReflectionCoverageAndInvariants(t *testing.T) {
 		case goType.Kind() == reflect.Map && goType.Key().Kind() == reflect.String && goType.Elem().Kind() == reflect.String:
 			if entry.Kind != ParameterFieldKindStringMap {
 				t.Errorf("map[string]string data source field %q has kind %q", entry.Name, entry.Kind)
+			}
+		case goType.Kind() == reflect.Map && goType.Key().Kind() == reflect.String && goType.Elem().Kind() == reflect.Int:
+			if entry.Kind != ParameterFieldKindIntMap {
+				t.Errorf("map[string]int data source field %q has kind %q", entry.Name, entry.Kind)
 			}
 		default:
 			t.Errorf("unexpected Go type %s on DataSource.%s", goType, entry.Name)

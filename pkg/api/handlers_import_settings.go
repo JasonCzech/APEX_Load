@@ -458,12 +458,16 @@ func applyImportSettingsWithContext(ctx context.Context, source *dsl.Script, cat
 		if change.Parameter != "" {
 			key = change.Parameter + "." + change.Path
 			for i, p := range source.Parameters {
-				if p.Name == change.Parameter && category == "parameters:"+p.Type {
+				effectiveType := dsl.CanonicalParameterType(p.Type)
+				if effectiveType == "" {
+					effectiveType = "list"
+				}
+				if p.Name == change.Parameter && (category == "parameters:"+p.Type || category == "parameters:"+effectiveType) {
 					if f, ok := importParameterSettingFields[change.Path]; ok {
 						copy := f
 						field = &copy
 						path = []string{"parameters", fmt.Sprint(i), change.Path}
-						parameterType = p.Type
+						parameterType = effectiveType
 					}
 					break
 				}

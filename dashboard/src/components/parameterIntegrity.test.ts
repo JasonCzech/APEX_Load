@@ -79,6 +79,28 @@ describe('reference-safe parameter edits', () => {
     expect(next.data_sources?.[0].inline_data).toBe('id,email,name\n1,a,Alice')
     expect(next.actions?.[0].target).toBe('/?id={{data.users.id}}&n={{data.users.name}}')
   })
+
+  it('preserves per-column row counts when renaming a column in a jagged dataset', () => {
+    const script: ScriptDefinition = {
+      name: 'Jagged rename',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      data_sources: [{
+        name: 'merged_parameters',
+        type: 'csv',
+        strategy: 'sequential',
+        first_row_header: true,
+        inline_data: 'username,region\nu1,US\nu2,CA\nu3,',
+        column_row_counts: { username: 3, region: 2 },
+      }],
+      parameters: [{ name: 'region', type: 'file', data_source: 'merged_parameters', column: 'region' }],
+      actions: [{ name: 'Use', type: 'GET', target: '/?r={{param.region}}' }],
+    }
+    const next = renameDatasetColumn(script, 0, 1, 'country')
+    expect(next.data_sources?.[0].column_row_counts).toEqual({ username: 3, country: 2 })
+    expect(next.parameters?.[0].column).toBe('country')
+  })
 })
 
 describe('removing parameters and datasets', () => {
@@ -198,5 +220,31 @@ describe('allParameterUsagesByCanonicalName', () => {
     ])
     expect(secondMap.get('user')).toEqual(firstMap.get('user'))
     expect(parameterUsages(updated, 'session_id')).toEqual(secondMap.get('session_id'))
+  })
+
+  it('ignores residual data_source bindings on Values-overridden parameters when renaming or removing datasets', () => {
+    const script: ScriptDefinition = {
+      name: 'Overridden dataset refs',
+      version: '1',
+      protocol: 'http',
+      config: { base_url: 'https://example.test' },
+      parameters: [
+        { name: 'overridden_file', type: 'file', values: ['inline-1'], data_source: 'users', column: 'id' },
+        { name: 'overridden_list', type: 'list', values: ['inline-2'], data_source: 'users', column: 'other' },
+      ],
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'id,other\na,b\n' },
+      ],
+      actions: [{ name: 'Call', type: 'GET', target: '/{{param.overridden_file}}/{{param.overridden_list}}' }],
+    }
+    expect(datasetColumnDependencies(script, script.data_sources![0], 'id')).toEqual([])
+    expect(datasetRemovalImpact(script, 'users')).toEqual({ parameters: [], stepPaths: [] })
+    expect(() =>
+      validateDatasetReplacement(script, 0, {
+        ...script.data_sources![0],
+        name: 'accounts',
+        inline_data: 'id\na\n',
+      }),
+    ).not.toThrow()
   })
 })
