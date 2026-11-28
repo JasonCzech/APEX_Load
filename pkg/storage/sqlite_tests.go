@@ -1594,23 +1594,11 @@ func (s *SQLiteStore) updateTestContinuityCheckpointIfLeaseHeld(id string, expec
 }
 
 func schedulerLeaseHeldInTransaction(tx *storeTx, dialect storeDialect, leaseName, leaseOwnerID string) (bool, error) {
-	leaseQuery := `SELECT owner_id, expires_at FROM scheduler_leases WHERE name = ?`
-	if dialect == storeDialectPostgres {
-		leaseQuery += ` FOR UPDATE`
-	}
-	var owner string
-	var expiresAt time.Time
-	if err := tx.QueryRow(leaseQuery, leaseName).Scan(&owner, &expiresAt); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
-		}
+	row, found, err := lockSchedulerLeaseRowForFence(context.Background(), tx, dialect, leaseName, leaseOwnerID)
+	if err != nil || !found {
 		return false, err
 	}
-	databaseNow, err := preciseDatabaseTime(tx, dialect)
-	if err != nil {
-		return false, fmt.Errorf("read scheduler-lease database clock: %w", err)
-	}
-	return owner == leaseOwnerID && expiresAt.After(databaseNow), nil
+	return row.ownerID == leaseOwnerID && row.expiresAt.After(row.databaseNow), nil
 }
 
 // schedulerLeaseTermHeldInTransaction validates the complete durable fencing
@@ -1626,29 +1614,82 @@ func schedulerLeaseTermHeldInTransactionContext(ctx context.Context, tx *storeTx
 	if leaseGeneration == 0 {
 		return false, fmt.Errorf("scheduler lease generation must be positive")
 	}
-	leaseQuery := `SELECT owner_id, generation, expires_at FROM scheduler_leases WHERE name = ?`
-	if dialect == storeDialectPostgres {
-		leaseQuery += ` FOR UPDATE`
-	}
-	var (
-		owner      string
-		generation int64
-		expiresAt  time.Time
-	)
-	if err := tx.QueryRowContext(ctx, leaseQuery, leaseName).Scan(&owner, &generation, &expiresAt); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
-		}
+	row, found, err := lockSchedulerLeaseRowForFence(ctx, tx, dialect, leaseName, leaseOwnerID)
+	if err != nil || !found {
 		return false, err
 	}
-	if generation <= 0 {
-		return false, fmt.Errorf("scheduler lease %q has invalid generation %d", leaseName, generation)
+	if row.generation <= 0 {
+		return false, fmt.Errorf("scheduler lease %q has invalid generation %d", leaseName, row.generation)
 	}
-	databaseNow, err := preciseDatabaseTimeContext(ctx, tx, dialect)
+	return row.ownerID == leaseOwnerID && uint64(row.generation) == leaseGeneration && row.expiresAt.After(row.databaseNow), nil
+}
+
+type schedulerLeaseFenceRow struct {
+	ownerID     string
+	generation  int64
+	expiresAt   time.Time
+	databaseNow time.Time
+}
+
+// postgresSchedulerLeaseFenceQuery locks the lease row and reads the database
+// clock in one round trip. The clock must be read after the lock is granted:
+// a row that was only locked (not updated) by the transaction we waited for
+// is returned from the scan without a re-check, so clock_timestamp() in the
+// locking SELECT's own target list could predate the wait. The materialized
+// CTE hands the row out only once LockRows has locked it, and the outer
+// projection evaluates the clock then.
+const postgresSchedulerLeaseFenceQuery = `WITH locked AS MATERIALIZED (
+	SELECT owner_id, generation, expires_at FROM scheduler_leases WHERE name = ? FOR UPDATE
+)
+SELECT owner_id, generation, expires_at, clock_timestamp() FROM locked`
+
+// lockSchedulerLeaseRowForFence reads the lease row for a fenced write,
+// locking it on PostgreSQL until the transaction ends, together with the
+// database clock. found is false when there is no row, and also when the
+// writer's own local lease deadline has already passed: such a writer is
+// refused before the row is locked (HA-19). A writer before its local
+// deadline has the rest of the transaction bounded by it.
+func lockSchedulerLeaseRowForFence(ctx context.Context, tx *storeTx, dialect storeDialect, leaseName, leaseOwnerID string) (schedulerLeaseFenceRow, bool, error) {
+	var row schedulerLeaseFenceRow
+	if remaining, known := tx.localSchedulerLeaseRemaining(leaseName, leaseOwnerID); known {
+		if remaining <= 0 {
+			return row, false, nil
+		}
+		tx.bindLeaseDeadline(remaining)
+	}
+	if dialect == storeDialectPostgres {
+		err := tx.QueryRowContext(ctx, postgresSchedulerLeaseFenceQuery, leaseName).Scan(&row.ownerID, &row.generation, &row.expiresAt, &row.databaseNow)
+		if errors.Is(err, sql.ErrNoRows) {
+			return row, false, nil
+		}
+		if err != nil && tx.fenceDeadlineExceeded() {
+			// The writer's own deadline ended the lock wait: the lease is
+			// lost to this writer, which callers report as fenced.
+			return row, false, nil
+		}
+		if err != nil {
+			return row, false, err
+		}
+		row.databaseNow = row.databaseNow.UTC()
+		return row, true, nil
+	}
+	err := tx.QueryRowContext(ctx, `SELECT owner_id, generation, expires_at FROM scheduler_leases WHERE name = ?`, leaseName).Scan(&row.ownerID, &row.generation, &row.expiresAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return row, false, nil
+	}
+	if err == nil {
+		row.databaseNow, err = preciseDatabaseTimeContext(ctx, tx, dialect)
+		if err != nil {
+			err = fmt.Errorf("read scheduler-lease database clock: %w", err)
+		}
+	}
+	if err != nil && tx.fenceDeadlineExceeded() {
+		return row, false, nil
+	}
 	if err != nil {
-		return false, fmt.Errorf("read scheduler-lease database clock: %w", err)
+		return row, false, err
 	}
-	return owner == leaseOwnerID && uint64(generation) == leaseGeneration && expiresAt.After(databaseNow), nil
+	return row, true, nil
 }
 
 // UpdateTestBaselines atomically updates only baseline-owned columns. A nil
