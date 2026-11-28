@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
-  "version": 101,
-  "fingerprint": "b3669e3f778daa2d0e824184ecdfffecc809abb8b6ca6a35bc4bdc9bac134c6e",
+  "version": 102,
+  "fingerprint": "ec4ee518d6a9ca5879e120d889ae1ace852750fcc569aec204907386224f994b",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3144,6 +3144,7 @@
         {"name":"exhausted","type":"INTEGER","not_null":true,"default":"0"},
         {"name":"intent_token","type":"TEXT","not_null":true},
         {"name":"project_id","type":"TEXT","not_null":true},
+        {"name":"replaced_sources_json","type":"TEXT"},
         {"name":"resolved","type":"INTEGER","not_null":true,"default":"0"},
         {"name":"sources_json","type":"TEXT","not_null":true},
         {"name":"test_id","type":"TEXT"},

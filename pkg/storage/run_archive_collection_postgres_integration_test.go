@@ -54,6 +54,7 @@ func TestPostgresRunArchiveCollectionDurability(t *testing.T) {
 	checkRunArchiveCollectionCache(t, store.SQLiteStore)
 	checkRunArchiveCollectionDurability(t, store.SQLiteStore)
 	checkRunArchiveCollectionPublicationPrecedence(t, store.SQLiteStore)
+	checkRunArchiveCollectionReplacedSources(t, store.SQLiteStore)
 }
 
 // The completion transaction locks the lease before the run row. Waiting for a
