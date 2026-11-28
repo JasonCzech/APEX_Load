@@ -788,3 +788,69 @@ func TestReplayRuntimeSnapshotValidationCloneOwnershipAndExactSize(t *testing.T)
 		t.Fatal("invalid clone lost sticky privacy signal")
 	}
 }
+
+func TestReplayRuntimeSnapshotEmptyExhaustionPreservesSnapshot(t *testing.T) {
+	provider, err := NewDataProvider([]dsl.DataSource{{
+		Name:           "merged_parameters",
+		Type:           "csv",
+		FirstRowHeader: true,
+		InlineData:     "username,region,empty_col\nalice,US,\nbob,CA,\ncarol,,\n",
+		ColumnRowCounts: map[string]int{
+			"username":  3,
+			"region":    2,
+			"empty_col": 0,
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vu := runtimeTestVUser([]dsl.Parameter{
+		{Name: "username", Type: "file", DataSource: "merged_parameters", Column: "username", Selection: "sequential", Update: "each_iteration"},
+		{Name: "omitted_region", Type: "", DataSource: "merged_parameters", Column: "region", Selection: "sequential", StartRow: 2, Update: "each_iteration", OnExhaustion: "empty"},
+		{Name: "omitted_abort", Type: "", DataSource: "merged_parameters", Column: "empty_col", Selection: "sequential", Update: "each_iteration", OnExhaustion: "abort"},
+		{Name: "empty_zero", Type: "file", DataSource: "merged_parameters", Column: "empty_col", Selection: "sequential", Update: "each_iteration", OnExhaustion: "empty"},
+		{Name: "past_start", Type: "file", DataSource: "merged_parameters", Column: "region", Selection: "sequential", StartRow: 5, Update: "each_iteration", OnExhaustion: "empty"},
+		{Name: "region_empty", Type: "file", DataSource: "merged_parameters", Column: "region", Selection: "sequential", StartRow: 2, Update: "each_iteration", OnExhaustion: "empty"},
+		{Name: "same_line_empty", Type: "file", DataSource: "merged_parameters", Column: "region", SameLineAs: "username", Update: "each_iteration", OnExhaustion: "empty"},
+	}, provider)
+
+	vu.Parameters.Prime()
+	// Iteration 1: empty_zero and past_start are already exhausted ("empty"); region_empty and omitted_region select row 2 ("CA").
+	snap1 := vu.captureReplayRuntimeSnapshot("before_action", runtimeTestLocation())
+	if snap1.State == "unavailable" || !ValidateReplayRuntimeSnapshotBounds(snap1) {
+		t.Fatalf("iter 1 snapshot wiped by empty exhaustion: %+v", snap1)
+	}
+	if r := runtimeRow(t, snap1, "parameter", "omitted_region"); r.State != "selected" || r.RowOrdinal == nil || *r.RowOrdinal != 2 {
+		t.Fatalf("iter 1 omitted_region row = %+v, want selected ordinal 2", r)
+	}
+	if p := runtimeParameter(t, snap1, "omitted_abort"); p.State != "exhausted" {
+		t.Fatalf("iter 1 omitted_abort parameter = %+v, want exhausted state", p)
+	}
+	if r := runtimeRow(t, snap1, "parameter", "empty_zero"); r.State != "exhausted" || r.RowOrdinal != nil {
+		t.Fatalf("empty_zero row = %+v, want exhausted with nil RowOrdinal", r)
+	}
+	if r := runtimeRow(t, snap1, "parameter", "past_start"); r.State != "exhausted" || r.RowOrdinal != nil {
+		t.Fatalf("past_start row = %+v, want exhausted with nil RowOrdinal (no fabricated StartRow ordinal)", r)
+	}
+	if r := runtimeRow(t, snap1, "parameter", "region_empty"); r.State != "selected" || r.RowOrdinal == nil || *r.RowOrdinal != 2 {
+		t.Fatalf("iter 1 region_empty row = %+v, want selected ordinal 2", r)
+	}
+
+	// Iteration 2: region_empty exhausts after row 2; Iteration 3: same_line_empty exhausts (username row 3 > region 2 rows).
+	vu.Parameters.RefreshIteration()
+	vu.Parameters.RefreshIteration()
+	snap3 := vu.captureReplayRuntimeSnapshot("before_action", runtimeTestLocation())
+	if snap3.State == "unavailable" || !ValidateReplayRuntimeSnapshotBounds(snap3) {
+		t.Fatalf("iter 3 snapshot wiped by sequential/same_line empty exhaustion: %+v", snap3)
+	}
+	for _, exhaustedName := range []string{"omitted_region", "empty_zero", "past_start", "region_empty", "same_line_empty"} {
+		r := runtimeRow(t, snap3, "parameter", exhaustedName)
+		if r.State != "exhausted" || r.RowOrdinal != nil {
+			t.Fatalf("iter 3 %s row = %+v, want exhausted with nil RowOrdinal", exhaustedName, r)
+		}
+		p := runtimeParameter(t, snap3, exhaustedName)
+		if runtimeValue(t, p.Value) != "" {
+			t.Fatalf("iter 3 %s value = %q, want empty string", exhaustedName, runtimeValue(t, p.Value))
+		}
+	}
+}

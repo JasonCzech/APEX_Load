@@ -119,9 +119,13 @@ func (pr *ParameterRuntime) recordRuntimeObservation(name, state, value string, 
 	}
 	p := pr.params[name]
 	s := pr.states[name]
-	if row && runtimeEnum(dsl.CanonicalParameterType(p.Type), "file", "list") {
-		selected := s != nil && s.hasRowPick
-		r := ReplayRuntimeRow{Kind: "parameter", Source: p.DataSource, Name: name, Selection: runtimeRowSelection(effectiveParameterSelection(p)), State: "exhausted", ObservedEventID: observation.eventID}
+	if row && runtimeEnum(dsl.CanonicalParameterType(p.Type), "", "file", "list") {
+		selected := s != nil && s.hasRowPick && s.lastIndex >= 0
+		rowSource := p.DataSource
+		if len(p.Values) > 0 {
+			rowSource = ""
+		}
+		r := ReplayRuntimeRow{Kind: "parameter", Source: rowSource, Name: name, Selection: runtimeRowSelection(effectiveParameterSelection(p)), State: "exhausted", ObservedEventID: observation.eventID}
 		if hasSameLineReference(p) {
 			r.Selection = "same_line"
 		}
@@ -196,7 +200,7 @@ func (view dataRowView) rowWithReceipt(index int) (map[string]string, dataRowRec
 	return row, receipt
 }
 func runtimeObservationState(paramType string) string {
-	if runtimeEnum(dsl.CanonicalParameterType(paramType), "file", "list", "counter", "current_iteration") {
+	if runtimeEnum(dsl.CanonicalParameterType(paramType), "", "file", "list", "counter", "current_iteration") {
 		return "exhausted"
 	}
 	return "unavailable"

@@ -1950,6 +1950,10 @@ func replaySampleWarnings(script *dsl.Script, link dsl.DataSource, sample replay
 		}
 	}
 	for _, param := range script.Parameters {
+		ct := dsl.CanonicalParameterType(param.Type)
+		if len(param.Values) > 0 || (ct != "" && ct != "file" && ct != "list") {
+			continue
+		}
 		if !strings.EqualFold(strings.TrimSpace(param.DataSource), strings.TrimSpace(link.Name)) || param.StartRow <= sample.rows {
 			continue
 		}

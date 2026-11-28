@@ -1106,7 +1106,7 @@ func (c *secretCollector) sorted() []string {
 	return sortedSecrets(c.values)
 }
 
-func credentialParameterNames(script *dsl.Script) map[string]struct{} {
+func explicitCredentialParameterNames(script *dsl.Script) map[string]struct{} {
 	result := make(map[string]struct{})
 	if script == nil || script.Metadata == nil || script.Metadata.Import == nil {
 		return result
@@ -1131,22 +1131,43 @@ func credentialParameterNames(script *dsl.Script) map[string]struct{} {
 	return result
 }
 
+func credentialParameterNames(script *dsl.Script) map[string]struct{} {
+	result := explicitCredentialParameterNames(script)
+	for _, target := range scriptPreservedCredentialTargetRefs(script) {
+		if idx, ok := disclosureSuffixedBracketIndex(target.Field, "parameters[", "].values"); ok && idx < len(script.Parameters) {
+			if name := canonicalName(script.Parameters[idx].Name); name != "" {
+				result[name] = struct{}{}
+			}
+		}
+	}
+	return result
+}
+
 func sensitiveDataSourceColumns(script *dsl.Script) map[string][]string {
 	result := make(map[string][]string)
 	if script == nil {
 		return result
 	}
-	proven := credentialParameterNames(script)
+	proven := explicitCredentialParameterNames(script)
 	for _, parameter := range script.Parameters {
+		if len(parameter.Values) > 0 {
+			continue
+		}
+		switch dsl.CanonicalParameterType(parameter.Type) {
+		case "", "file", "list":
+		default:
+			continue
+		}
 		_, provenCredential := proven[canonicalName(parameter.Name)]
 		if !provenCredential && !isSensitiveKey(parameter.Name) && !isSensitiveKey(parameter.Column) {
 			continue
 		}
 		source := canonicalName(parameter.DataSource)
-		if source == "" {
+		column := strings.TrimSpace(parameter.Column)
+		if source == "" || column == "" {
 			continue
 		}
-		result[source] = append(result[source], strings.TrimSpace(parameter.Column))
+		result[source] = append(result[source], column)
 	}
 	if script.Metadata != nil && script.Metadata.Import != nil {
 		value := script.Metadata.Import.Preserved["recorded_input_secret_columns"]
@@ -1160,6 +1181,55 @@ func sensitiveDataSourceColumns(script *dsl.Script) map[string][]string {
 				}
 			}
 		}
+		for _, target := range scriptPreservedCredentialTargetRefs(script) {
+			if idx, ok := disclosureSuffixedBracketIndex(target.Field, "data_sources[", "].inline_data"); ok && idx < len(script.DataSources) {
+				col := strings.TrimSpace(target.Pointer)
+				source := canonicalName(script.DataSources[idx].Name)
+				if col != "" && source != "" {
+					result[source] = append(result[source], col)
+				}
+			}
+		}
 	}
 	return result
+}
+
+func scriptPreservedCredentialTargetRefs(script *dsl.Script) []credentialpolicy.TargetRef {
+	if script == nil || script.Metadata == nil || script.Metadata.Import == nil {
+		return nil
+	}
+	raw := script.Metadata.Import.Preserved[dsl.ImportPreservedCredentialTargetsMetadataKey]
+	if raw == nil || !validCredentialTargetLocators(raw) {
+		return nil
+	}
+	payload, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var targets []credentialpolicy.TargetRef
+	if json.Unmarshal(payload, &targets) != nil {
+		return nil
+	}
+	return targets
+}
+
+func disclosureSuffixedBracketIndex(field, prefix, suffix string) (int, bool) {
+	normalized := strings.ToLower(strings.TrimSpace(field))
+	if !strings.HasPrefix(normalized, prefix) || !strings.HasSuffix(normalized, suffix) {
+		return 0, false
+	}
+	raw := strings.TrimSuffix(strings.TrimPrefix(normalized, prefix), suffix)
+	if raw == "" {
+		return 0, false
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return 0, false
+		}
+	}
+	idx, err := strconv.Atoi(raw)
+	if err != nil || idx < 0 {
+		return 0, false
+	}
+	return idx, true
 }

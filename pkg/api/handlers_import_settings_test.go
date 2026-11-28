@@ -809,6 +809,36 @@ func TestApplyImportSettingsParameterApplicability(t *testing.T) {
 	if len(errs) > 0 || draft == nil {
 		t.Fatalf("counter selection=unique with block_size failed: errs=%v", errs)
 	}
+
+	// Omitted/whitespace and non-canonical parameter types accept canonical category keys and default empty types to list.
+	nonCanon := newScript()
+	nonCanon.DataSources = []dsl.DataSource{{
+		Name:           "users",
+		Type:           "csv",
+		FirstRowHeader: true,
+		InlineData:     "id\nu1\nu2\n",
+	}}
+	nonCanon.Parameters = append(nonCanon.Parameters,
+		dsl.Parameter{Name: "omitted_param", Type: "   ", DataSource: "users", Column: "id"},
+		dsl.Parameter{Name: "aliased_file", Type: " File ", DataSource: "users", Column: "id"},
+	)
+	draftOmitted, errsOmitted := applyImportSettings(nonCanon, "parameters:list", []ImportSettingsChange{
+		{Parameter: "omitted_param", Path: "selection", Value: json.RawMessage(`"random"`)},
+	})
+	if len(errsOmitted) > 0 || draftOmitted == nil {
+		t.Fatalf("omitted_param selection=random under parameters:list failed: errs=%v", errsOmitted)
+	}
+	if _, errsInapplicable := applyImportSettings(nonCanon, "parameters:list", []ImportSettingsChange{
+		{Parameter: "omitted_param", Path: "min", Value: json.RawMessage(`5`)},
+	}); errsInapplicable["omitted_param.min"] != "Minimum is not used by list parameters" {
+		t.Fatalf("omitted_param inapplicable min errs = %v, want 'Minimum is not used by list parameters'", errsInapplicable)
+	}
+	draftAliased, errsAliased := applyImportSettings(nonCanon, "parameters:file", []ImportSettingsChange{
+		{Parameter: "aliased_file", Path: "selection", Value: json.RawMessage(`"random"`)},
+	})
+	if len(errsAliased) > 0 || draftAliased == nil {
+		t.Fatalf("aliased_file selection=random under parameters:file failed: errs=%v", errsAliased)
+	}
 }
 
 // The editor files Java over HTTP settings under "Java HTTP" and the messaging

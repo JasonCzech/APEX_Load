@@ -11,6 +11,7 @@ export type DslParameterFieldKind =
   | 'optional_int64'
   | 'reference'
   | 'string_map'
+  | 'int_map'
 
 export type DslParameterFieldGroup =
   | 'identity'
@@ -159,7 +160,7 @@ function normalizeParameterToken(raw: string): string {
 
 export function canonicalParameterType(
   type: string | undefined | null,
-  catalog: DslParameterCatalog,
+  catalog: DslParameterCatalog = cachedCatalog ?? FALLBACK_DSL_PARAMETER_CATALOG,
 ): string {
   const trimmed = (type ?? '').trim()
   if (!trimmed) return ''
@@ -174,6 +175,27 @@ export function canonicalParameterType(
     }
   }
   return trimmed
+}
+
+export function parameterReadsDataset(
+  parameter: { type?: string | null; values?: readonly string[] | null } | null | undefined,
+  catalog: DslParameterCatalog = cachedCatalog ?? FALLBACK_DSL_PARAMETER_CATALOG,
+): boolean {
+  if (!parameter) return false
+  if ((parameter.values?.length ?? 0) > 0) return false
+  const canonical = canonicalParameterType(parameter.type, catalog)
+  return canonical === '' || canonical === 'file' || canonical === 'list'
+}
+
+export function parameterUsesInlineValues(
+  parameter: { type?: string | null; values?: readonly string[] | null } | null | undefined,
+  catalog: DslParameterCatalog = cachedCatalog ?? FALLBACK_DSL_PARAMETER_CATALOG,
+): boolean {
+  if (!parameter || !parameter.values?.length) return false
+  const canonical = canonicalParameterType(parameter.type, catalog)
+  if (canonical === '' || canonical === 'file' || canonical === 'list') return true
+  if (canonical === 'host') return parameter.values.some(value => value.trim() !== '')
+  return false
 }
 
 export function parameterTypeMeta(

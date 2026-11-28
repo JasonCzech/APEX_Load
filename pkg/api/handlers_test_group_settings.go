@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -40,6 +41,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
+	"github.com/jasonczech/apexload/pkg/internal/importreview"
 	"github.com/jasonczech/apexload/pkg/scrub"
 )
 
@@ -203,10 +205,11 @@ type TestGroupRuntimeSettingsUpdateResult struct {
 // TestGroupParameterDataSource summarizes a data source a parameter may bind
 // to. Rows are intentionally not exposed here; the dialog only needs shape.
 type TestGroupParameterDataSource struct {
-	Name     string   `json:"name"`
-	Type     string   `json:"type,omitempty"`
-	Columns  []string `json:"columns,omitempty"`
-	RowCount int      `json:"row_count,omitempty"`
+	Name            string         `json:"name"`
+	Type            string         `json:"type,omitempty"`
+	Columns         []string       `json:"columns,omitempty"`
+	RowCount        int            `json:"row_count,omitempty"`
+	ColumnRowCounts map[string]int `json:"column_row_counts,omitempty"`
 }
 
 type TestGroupParametersView struct {
@@ -1048,6 +1051,7 @@ func (tr *TestRunner) UpdateTestGroupParameters(id string, groupName string, exp
 		return nil, fmt.Errorf("reconcile projected parameters: %w", err)
 	}
 	newScript.Parameters = reconciledParameters
+	importreview.AlignPersistentImportDataSourceMetadata(newScript, group.script)
 	next = cloneScriptParameters(reconciledParameters)
 	if err := rejectCredentialShapedParameterEdits(group.script.Parameters, next); err != nil {
 		return nil, err
@@ -1086,6 +1090,7 @@ func (tr *TestRunner) UpdateTestGroupParameters(id string, groupName string, exp
 			// so only genuinely edited or added parameters take the literal values
 			// the user saw in the compiled view.
 			newBase.Parameters = baseParametersAfterEdit(newBase.Parameters, group.script.Parameters, next)
+			importreview.AlignPersistentImportDataSourceMetadata(newBase, group.baseScript)
 		}
 	}
 
@@ -1686,16 +1691,22 @@ func testGroupParameterProjectionSnapshot(script *dsl.Script) *dsl.Script {
 	if script.Metadata == nil || script.Metadata.Import == nil {
 		return snapshot
 	}
-	names := importPreservedStringSlice(
+	preserved := make(map[string]any)
+	if names := importPreservedStringSlice(
 		script.Metadata.Import.Preserved[dsl.ImportPreservedCredentialParameterNamesKey],
-	)
-	if len(names) == 0 {
+	); len(names) > 0 {
+		preserved[dsl.ImportPreservedCredentialParameterNamesKey] = names
+	}
+	if rawTargets, hasTargets := script.Metadata.Import.Preserved[dsl.ImportPreservedCredentialTargetsMetadataKey]; hasTargets {
+		if cloned, err := importreview.CloneImportSecurityMetadata(rawTargets); err == nil && cloned != nil {
+			preserved[dsl.ImportPreservedCredentialTargetsMetadataKey] = cloned
+		}
+	}
+	if len(preserved) == 0 {
 		return snapshot
 	}
 	snapshot.Metadata = &dsl.ScriptMetadata{Import: &dsl.ImportMetadata{
-		Preserved: map[string]any{
-			dsl.ImportPreservedCredentialParameterNamesKey: names,
-		},
+		Preserved: preserved,
 	}}
 	return snapshot
 }
@@ -1707,13 +1718,15 @@ func cloneParameterSummaryDataSources(sources []dsl.DataSource) []dsl.DataSource
 	out := make([]dsl.DataSource, len(sources))
 	for index, source := range sources {
 		out[index] = dsl.DataSource{
-			Name:           source.Name,
-			Type:           source.Type,
-			InlineData:     source.InlineData,
-			Encoding:       source.Encoding,
-			Delimiter:      source.Delimiter,
-			FirstRowHeader: source.FirstRowHeader,
-			Columns:        append([]string(nil), source.Columns...),
+			Name:            source.Name,
+			Type:            source.Type,
+			InlineData:      source.InlineData,
+			Encoding:        source.Encoding,
+			Delimiter:       source.Delimiter,
+			FirstRowHeader:  source.FirstRowHeader,
+			Columns:         append([]string(nil), source.Columns...),
+			ColumnRowCounts: maps.Clone(source.ColumnRowCounts),
+			Fields:          maps.Clone(source.Fields),
 		}
 	}
 	return out
@@ -1755,22 +1768,140 @@ func summarizeParameterDataSources(sources []dsl.DataSource) []TestGroupParamete
 	}
 	out := make([]TestGroupParameterDataSource, 0, len(sources))
 	for _, source := range sources {
+		sourceType := strings.TrimSpace(source.Type)
+		isDelimited := !source.IsDataPoolLink() &&
+			(sourceType == "" || strings.EqualFold(sourceType, "csv") || strings.EqualFold(sourceType, "dat"))
+		var columnRowCounts map[string]int
+		if isDelimited {
+			columnRowCounts = maps.Clone(source.ColumnRowCounts)
+		}
 		out = append(out, TestGroupParameterDataSource{
-			Name:     source.Name,
-			Type:     source.Type,
-			Columns:  append([]string(nil), source.Columns...),
-			RowCount: inlineDataRowCount(source),
+			Name:            source.Name,
+			Type:            source.Type,
+			Columns:         summarizeParameterDataSourceColumns(source),
+			RowCount:        inlineDataRowCount(source),
+			ColumnRowCounts: columnRowCounts,
 		})
 	}
 	return out
 }
 
-// inlineDataRowCount counts data rows in an inline CSV/DAT source (excluding a
+func summarizeParameterDataSourceColumns(source dsl.DataSource) []string {
+	if source.IsDataPoolLink() || strings.EqualFold(strings.TrimSpace(source.Type), "file") {
+		return append([]string(nil), source.Columns...)
+	}
+	if strings.EqualFold(strings.TrimSpace(source.Type), "jsonl") {
+		if len(source.Fields) > 0 {
+			seen := make(map[string]struct{}, len(source.Fields))
+			cols := make([]string, 0, len(source.Fields))
+			for col := range source.Fields {
+				trimmed := strings.TrimSpace(col)
+				if trimmed == "" {
+					continue
+				}
+				if _, dup := seen[trimmed]; dup {
+					continue
+				}
+				seen[trimmed] = struct{}{}
+				cols = append(cols, trimmed)
+			}
+			sort.Strings(cols)
+			return cols
+		}
+		if len(source.Columns) > 0 {
+			seen := make(map[string]struct{}, len(source.Columns))
+			cols := make([]string, 0, len(source.Columns))
+			for _, col := range source.Columns {
+				trimmed := strings.TrimSpace(col)
+				if trimmed == "" {
+					continue
+				}
+				if _, dup := seen[trimmed]; dup {
+					continue
+				}
+				seen[trimmed] = struct{}{}
+				cols = append(cols, trimmed)
+			}
+			return cols
+		}
+		if strings.TrimSpace(source.InlineData) == "" || strings.EqualFold(strings.TrimSpace(source.Encoding), "base64") {
+			return nil
+		}
+		discovered := make(map[string]struct{})
+		for _, rawLine := range strings.Split(source.InlineData, "\n") {
+			line := strings.TrimSpace(rawLine)
+			if line == "" {
+				continue
+			}
+			var obj map[string]any
+			dec := json.NewDecoder(strings.NewReader(line))
+			dec.UseNumber()
+			if err := dec.Decode(&obj); err != nil || obj == nil {
+				return nil
+			}
+			for key := range obj {
+				if trimmed := strings.TrimSpace(key); trimmed != "" {
+					discovered[trimmed] = struct{}{}
+				}
+			}
+		}
+		if len(discovered) == 0 {
+			return nil
+		}
+		cols := make([]string, 0, len(discovered))
+		for key := range discovered {
+			cols = append(cols, key)
+		}
+		sort.Strings(cols)
+		return cols
+	}
+	if source.FirstRowHeader || len(source.Columns) > 0 {
+		return scriptDataSourceColumns(source)
+	}
+	if strings.TrimSpace(source.InlineData) != "" &&
+		!strings.EqualFold(strings.TrimSpace(source.Encoding), "base64") {
+		reader := csv.NewReader(strings.NewReader(source.InlineData))
+		delimiter := dsl.ResolveDataSourceDelimiter(source, source.InlineData)
+		reader.Comma = delimiter
+		reader.LazyQuotes = true
+		reader.TrimLeadingSpace = !unicode.IsSpace(delimiter)
+		if record, err := reader.Read(); err == nil && len(record) > 0 {
+			cols := make([]string, len(record))
+			for i := range record {
+				cols[i] = fmt.Sprintf("col_%d", i+1)
+			}
+			return cols
+		}
+	}
+	return nil
+}
+
+// inlineDataRowCount counts data rows in an inline CSV/DAT/JSONL source (excluding a
 // declared header row). Path- or asset-backed sources report zero: the dialog
 // only needs shape, not a storage read.
 func inlineDataRowCount(source dsl.DataSource) int {
-	if strings.TrimSpace(source.InlineData) == "" || strings.EqualFold(strings.TrimSpace(source.Encoding), "base64") {
+	if source.IsDataPoolLink() ||
+		strings.EqualFold(strings.TrimSpace(source.Type), "file") ||
+		strings.TrimSpace(source.InlineData) == "" ||
+		strings.EqualFold(strings.TrimSpace(source.Encoding), "base64") {
 		return 0
+	}
+	if strings.EqualFold(strings.TrimSpace(source.Type), "jsonl") {
+		rows := 0
+		for _, rawLine := range strings.Split(source.InlineData, "\n") {
+			line := strings.TrimSpace(rawLine)
+			if line == "" {
+				continue
+			}
+			var obj map[string]any
+			dec := json.NewDecoder(strings.NewReader(line))
+			dec.UseNumber()
+			if err := dec.Decode(&obj); err != nil || obj == nil {
+				return 0
+			}
+			rows++
+		}
+		return rows
 	}
 
 	reader := csv.NewReader(strings.NewReader(source.InlineData))

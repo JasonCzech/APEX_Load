@@ -516,3 +516,165 @@ func TestParameterRuntime_VUserIDUsesDenseOrdinalAndPadding(t *testing.T) {
 		})
 	}
 }
+
+func TestParameterRuntime_JaggedMergedColumnsKeepIndependentRowCounts(t *testing.T) {
+	seed := int64(42)
+	provider, err := NewDataProvider([]dsl.DataSource{{
+		Name:           "merged_parameters",
+		Type:           "csv",
+		FirstRowHeader: true,
+		InlineData:     "username,region,empty_col\nalice,US,\nbob,CA,\ncarol,,\ndave,,\n",
+		ColumnRowCounts: map[string]int{
+			"username":  4,
+			"region":    2,
+			"empty_col": 0,
+		},
+	}})
+	if err != nil {
+		t.Fatalf("NewDataProvider: %v", err)
+	}
+
+	runtime := NewParameterRuntime([]dsl.Parameter{
+		{Name: "username", Type: "file", DataSource: "merged_parameters", Column: "username", Selection: "sequential", Update: "each_iteration"},
+		{Name: "region_wrap", Type: "file", DataSource: "merged_parameters", Column: "region", Selection: "sequential", Update: "each_iteration", OnExhaustion: "wrap"},
+		{Name: "region_last", Type: "file", DataSource: "merged_parameters", Column: "region", Selection: "sequential", Update: "each_iteration", OnExhaustion: "last"},
+		{Name: "region_same_wrap", Type: "file", DataSource: "merged_parameters", Column: "region", SameLineAs: "username", Update: "each_iteration", OnExhaustion: "wrap"},
+		{Name: "region_same_last", Type: "file", DataSource: "merged_parameters", Column: "region", SameLineAs: "username", Update: "each_iteration", OnExhaustion: "last"},
+		{Name: "region_random", Type: "file", DataSource: "merged_parameters", Column: "region", Selection: "random", Update: "each_occurrence", Seed: &seed},
+		{Name: "empty_param", Type: "file", DataSource: "merged_parameters", Column: "empty_col", Selection: "sequential", Update: "each_iteration"},
+	}, provider, 0)
+	runtime.Prime()
+
+	wantIterations := []struct {
+		user     string
+		wrap     string
+		last     string
+		sameWrap string
+		sameLast string
+	}{
+		{"alice", "US", "US", "US", "US"},
+		{"bob", "CA", "CA", "CA", "CA"},
+		{"carol", "US", "CA", "US", "CA"},
+		{"dave", "CA", "CA", "CA", "CA"},
+	}
+
+	for iter, want := range wantIterations {
+		if iter > 0 {
+			runtime.RefreshIteration()
+		}
+		if got, ok := runtime.ResolveNamed("username"); !ok || got != want.user {
+			t.Fatalf("iter %d username = %q (%v), want %q", iter+1, got, ok, want.user)
+		}
+		if got, ok := runtime.ResolveNamed("region_wrap"); !ok || got != want.wrap {
+			t.Fatalf("iter %d region_wrap = %q (%v), want %q", iter+1, got, ok, want.wrap)
+		}
+		if got, ok := runtime.ResolveNamed("region_last"); !ok || got != want.last {
+			t.Fatalf("iter %d region_last = %q (%v), want %q", iter+1, got, ok, want.last)
+		}
+		if got, ok := runtime.ResolveNamed("region_same_wrap"); !ok || got != want.sameWrap {
+			t.Fatalf("iter %d region_same_wrap = %q (%v), want %q", iter+1, got, ok, want.sameWrap)
+		}
+		if got, ok := runtime.ResolveNamed("region_same_last"); !ok || got != want.sameLast {
+			t.Fatalf("iter %d region_same_last = %q (%v), want %q", iter+1, got, ok, want.sameLast)
+		}
+	}
+
+	for draw := 0; draw < 20; draw++ {
+		got, ok := runtime.ResolveNamed("region_random")
+		if !ok || (got != "US" && got != "CA") {
+			t.Fatalf("draw %d region_random = %q (%v), want US or CA (never empty padding)", draw, got, ok)
+		}
+	}
+
+	if got, ok := runtime.ResolveNamed("empty_param"); ok || got != "" {
+		t.Fatalf("empty_param = %q (%v), want unresolved", got, ok)
+	}
+
+	emptyPolicyRuntime := NewParameterRuntime([]dsl.Parameter{
+		{Name: "username", Type: "file", DataSource: "merged_parameters", Column: "username", Selection: "sequential", Update: "each_iteration"},
+		{Name: "empty_allowed", Type: "file", DataSource: "merged_parameters", Column: "empty_col", Selection: "sequential", Update: "each_iteration", OnExhaustion: "empty"},
+		{Name: "empty_same_line", Type: "file", DataSource: "merged_parameters", Column: "empty_col", SameLineAs: "username", Update: "each_iteration", OnExhaustion: "empty"},
+		{Name: "chained_empty_same_line", Type: "file", DataSource: "merged_parameters", Column: "region", SameLineAs: "empty_same_line", Update: "each_iteration", OnExhaustion: "empty"},
+		{Name: "region_empty_leader", Type: "file", DataSource: "merged_parameters", Column: "region", Selection: "sequential", Update: "each_iteration", OnExhaustion: "empty"},
+		{Name: "region_empty_follower", Type: "file", DataSource: "merged_parameters", Column: "username", SameLineAs: "region_empty_leader", Update: "each_iteration", OnExhaustion: "empty"},
+		{Name: "past_end_empty", Type: "file", DataSource: "merged_parameters", Column: "region", Selection: "sequential", StartRow: 5, Update: "each_iteration", OnExhaustion: "empty"},
+		{Name: "missing_col_empty", Type: "file", DataSource: "merged_parameters", Column: "no_such_col", Selection: "sequential", Update: "each_iteration", OnExhaustion: "empty"},
+	}, provider, 0)
+	emptyPolicyRuntime.Prime()
+	if got, ok := emptyPolicyRuntime.ResolveNamed("empty_allowed"); !ok || got != "" {
+		t.Fatalf("empty_allowed = %q (%v), want \"\"/true", got, ok)
+	}
+	if got, ok := emptyPolicyRuntime.ResolveNamed("empty_same_line"); !ok || got != "" {
+		t.Fatalf("empty_same_line = %q (%v), want \"\"/true", got, ok)
+	}
+	if got, ok := emptyPolicyRuntime.ResolveNamed("chained_empty_same_line"); !ok || got != "" {
+		t.Fatalf("chained_empty_same_line = %q (%v), want \"\"/true", got, ok)
+	}
+	if got, ok := emptyPolicyRuntime.ResolveNamed("past_end_empty"); !ok || got != "" {
+		t.Fatalf("past_end_empty = %q (%v), want \"\"/true", got, ok)
+	}
+	if got, ok := emptyPolicyRuntime.ResolveNamed("missing_col_empty"); ok || got != "" {
+		t.Fatalf("missing_col_empty = %q (%v), want unresolved for nonexistent column", got, ok)
+	}
+	// Advance region_empty_leader past its 2 rows (iter 1 -> US/alice, iter 2 -> CA/bob, iter 3 -> ""/"").
+	emptyPolicyRuntime.RefreshIteration()
+	emptyPolicyRuntime.RefreshIteration()
+	if got, ok := emptyPolicyRuntime.ResolveNamed("region_empty_leader"); !ok || got != "" {
+		t.Fatalf("iter 3 region_empty_leader = %q (%v), want \"\"/true", got, ok)
+	}
+	if got, ok := emptyPolicyRuntime.ResolveNamed("region_empty_follower"); !ok || got != "" {
+		t.Fatalf("iter 3 region_empty_follower = %q (%v), want \"\"/true", got, ok)
+	}
+
+	// Multi-column same_line_as across jagged columns (4, 2, 0 rows) under wrap/last/empty,
+	// plus unique+random+block_size allocation respecting column_row_counts.
+	multiSameLine := NewParameterRuntime([]dsl.Parameter{
+		{Name: "leader_user", Type: "file", DataSource: "merged_parameters", Column: "username", Selection: "sequential", Update: "each_iteration"},
+		{Name: "wrap_region", Type: "file", DataSource: "merged_parameters", Column: "region", SameLineAs: "leader_user", Update: "each_iteration", OnExhaustion: "wrap"},
+		{Name: "last_region", Type: "file", DataSource: "merged_parameters", Column: "region", SameLineAs: "leader_user", Update: "each_iteration", OnExhaustion: "last"},
+	}, provider, 0)
+	multiSameLine.Prime()            // iter 1: row 0 -> alice, US, US
+	multiSameLine.RefreshIteration() // iter 2: row 1 -> bob, CA, CA
+	multiSameLine.RefreshIteration() // iter 3: row 2 -> carol, wrap->US, last->CA
+	if u, _ := multiSameLine.ResolveNamed("leader_user"); u != "carol" {
+		t.Fatalf("iter 3 leader_user = %q, want carol", u)
+	}
+	if wr, ok := multiSameLine.ResolveNamed("wrap_region"); !ok || wr != "US" {
+		t.Fatalf("iter 3 wrap_region = %q (%v), want US/true", wr, ok)
+	}
+	if lr, ok := multiSameLine.ResolveNamed("last_region"); !ok || lr != "CA" {
+		t.Fatalf("iter 3 last_region = %q (%v), want CA/true", lr, ok)
+	}
+
+	allocSeed := int64(42)
+	allocParams := []dsl.Parameter{
+		{Name: "uniq_user", Type: "file", DataSource: "merged_parameters", Column: "username", Selection: "unique", BlockSize: 2, Update: "each_iteration", Seed: &allocSeed},
+	}
+	allocCfg := ParameterAllocation{Population: 2, Iterations: 2}
+	if _, _, err := CompileParameterAllocation(allocParams, provider, allocCfg); err != nil {
+		t.Fatalf("CompileParameterAllocation jagged block_size=2: %v", err)
+	}
+	seenUsers := map[string]struct{}{}
+	for ordinal := 0; ordinal < 2; ordinal++ {
+		vuserAlloc := ParameterAllocation{Population: 2, Offset: ordinal, Iterations: 2}
+		rt, err := newAllocatedParameterRuntime(allocParams, provider, ordinal, vuserAlloc)
+		if err != nil {
+			t.Fatalf("newAllocatedParameterRuntime ordinal %d: %v", ordinal, err)
+		}
+		rt.Prime()
+		firstVal, ok := rt.ResolveNamed("uniq_user")
+		if !ok || firstVal == "" {
+			t.Fatalf("ordinal %d iter 1 uniq_user = %q (%v)", ordinal, firstVal, ok)
+		}
+		seenUsers[firstVal] = struct{}{}
+		rt.RefreshIteration()
+		secondVal, ok := rt.ResolveNamed("uniq_user")
+		if !ok || secondVal == "" || secondVal == firstVal {
+			t.Fatalf("ordinal %d iter 2 uniq_user = %q (%v), first=%q", ordinal, secondVal, ok, firstVal)
+		}
+		seenUsers[secondVal] = struct{}{}
+	}
+	if len(seenUsers) != 4 {
+		t.Fatalf("unique jagged block allocation covered %d distinct users (%#v), want all 4", len(seenUsers), seenUsers)
+	}
+}

@@ -392,6 +392,84 @@ describe('ScriptReplayDebuggerView', () => {
     expect(statusSpan.getAttribute('title')).toContain(zeroSpaceUszName)
   })
 
+  it('prefers inline values and generator types over residual data_source in DebugParameterInspector and Effective parameter inputs', async () => {
+    const scriptWithResidualDataSources: ScriptDefinition = {
+      ...SAMPLE_SCRIPT,
+      parameters: [
+        { name: 'inline_file_param', type: 'file', data_source: 'stale_users', column: 'email', values: ['a@example.test'] },
+        { name: 'gen_param', type: 'random_string', data_source: 'stale_users', column: 'token', values: ['ignored_stale_val'], length: 8 },
+        { name: 'blank_host_param', type: 'host', values: ['', '   '] },
+        { name: 'override_host_param', type: 'host', values: ['  ', 'edge.example.test'] },
+        { name: 'dataset_param', type: 'file', data_source: 'active_users', column: 'email' },
+      ],
+      data_sources: [
+        { name: 'active_users', type: 'csv', path: '', strategy: 'sequential', inline_data: 'email\nb@example.test\n', first_row_header: true },
+      ],
+    }
+
+    await act(async () => {
+      root.render(
+        <Harness
+          detailHost={portalHost}
+          report={null}
+          session={null}
+          script={scriptWithResidualDataSources}
+          selectedOutlineParameterName="inline_file_param"
+        />,
+      )
+    })
+
+    expect(host.querySelector('[aria-label="Debug parameter inline_file_param"]')?.textContent).toContain('Source: Inline values')
+    expect(host.querySelector('[aria-label="Debug parameter inline_file_param"]')?.textContent).not.toContain('stale_users')
+
+    await act(async () => {
+      root.render(
+        <Harness
+          detailHost={portalHost}
+          report={null}
+          session={null}
+          script={scriptWithResidualDataSources}
+          selectedOutlineParameterName="gen_param"
+        />,
+      )
+    })
+    expect(host.querySelector('[aria-label="Debug parameter gen_param"]')?.textContent).toContain('Source: Generated')
+    expect(host.querySelector('[aria-label="Debug parameter gen_param"]')?.textContent).not.toContain('stale_users')
+    expect(host.querySelector('[aria-label="Debug parameter gen_param"]')?.textContent).not.toContain('Inline values')
+    expect(host.querySelector('[aria-label="Variable watches"]')?.textContent).not.toContain('ignored_stale_val')
+    expect(host.querySelector('[aria-label="Variable watches"]')?.textContent).toContain('edge.example.test')
+
+    await act(async () => {
+      root.render(
+        <Harness
+          detailHost={portalHost}
+          report={null}
+          session={null}
+          script={scriptWithResidualDataSources}
+          selectedOutlineParameterName="blank_host_param"
+        />,
+      )
+    })
+    expect(host.querySelector('[aria-label="Debug parameter blank_host_param"]')?.textContent).toContain('Source: Generated')
+
+    const runConfigTab = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(tab => tab.textContent === 'Run configuration')!
+    expect(runConfigTab).toBeTruthy()
+    await act(async () => { runConfigTab.click() })
+    const inputsTable = host.querySelector<HTMLTableElement>('[aria-label="Effective parameter inputs"]')
+    expect(inputsTable).not.toBeNull()
+    const rows = Array.from(inputsTable!.querySelectorAll('tbody tr')).map(tr => ({
+      name: tr.querySelector('th')?.textContent?.trim(),
+      source: tr.querySelector('td')?.textContent?.trim(),
+    }))
+    expect(rows).toEqual([
+      { name: 'inline_file_param', source: 'Inline values' },
+      { name: 'gen_param', source: 'random_string' },
+      { name: 'blank_host_param', source: 'host' },
+      { name: 'override_host_param', source: 'Inline values' },
+      { name: 'dataset_param', source: 'active_users' },
+    ])
+  })
+
   it('forwards canEditAction and onEditAction into the dock Timeline waterfall drawer', async () => {
     const event: BrowserReplayEvent = {
       phase: 'action',

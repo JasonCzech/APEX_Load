@@ -40,6 +40,8 @@ describe('RunInputsSummary', () => {
         parameters: [
           { name: 'region', effective: { name: 'region', type: 'list', values: ['east', 'west'], selection: 'random' }, overridden_fields: { selection: 'plan_entry', start_row: 'run' } },
           { name: 'user', effective: { name: 'user', type: 'file', data_source: 'users', column: 'email' } },
+          { name: 'lg_alias', effective: { name: 'lg_alias', type: 'hostname', values: ['  ', 'lg-01.example.test'] } },
+          { name: 'gen_stale', effective: { name: 'gen_stale', type: 'random_string', values: ['stale'], data_source: 'users' } },
         ],
       }],
     }
@@ -55,6 +57,8 @@ describe('RunInputsSummary', () => {
     expect(text).toContain('Unique rows')
     expect(text).toContain('Not supplied')
     expect(text).toContain('2 inline values')
+    expect(text).toContain('1 inline value')
+    expect(text).toContain('Generated at runtime')
     expect(text).toContain('selection (execution plan), start row (this run)')
     expect(text).toContain('users → email')
     expect(text).toContain('None')

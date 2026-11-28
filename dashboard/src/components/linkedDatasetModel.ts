@@ -1,6 +1,7 @@
 import type { SharedDataPool } from '../types/dataPools'
 import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
 import { isActiveDataPoolRowStatus } from './dataPoolRowStatus'
+import { parameterReadsDataset } from './dslParameterCatalog'
 import { scriptDataUsage, usesTableSteps } from './scriptDataUsageModel'
 import { groupThousands } from '../utils/numberFormat'
 
@@ -95,7 +96,7 @@ export function datasetReadColumns(script: ScriptDefinition, name: string): stri
     if (usage.alias.trim().toLowerCase() === key) usage.columns.forEach(add)
   }
   for (const parameter of script.parameters || []) {
-    if ((parameter.data_source || '').trim().toLowerCase() === key) add(parameter.column)
+    if (parameterReadsDataset(parameter) && (parameter.data_source || '').trim().toLowerCase() === key) add(parameter.column)
   }
   return columns
 }
@@ -322,16 +323,12 @@ export function linkPickerVerdict(read: string[], pool: Pick<SharedDataPool, 'co
 // Go's \s and \w spelled out.
 const RUN_DATA_REFERENCE = /\{\{[ \t\n\f\r]*data\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)[ \t\n\f\r]*\}\}/g
 
-/** The controller's parameter type for file and list parameters (dsl.CanonicalParameterType). */
-function runParameterType(type: string | undefined): string {
-  return (type || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '')
-}
-
 /**
  * The columns a run checks for a dataset name, exactly as the controller
  * reads them (dsl.ScriptDataReferences ColumnSpellings): {{data.<name>.<col>}}
  * in the config, steps and parameters (never in datasets' own content), and
- * the column of each file or list parameter that reads the name.
+ * the column of each dataset-backed parameter (file, list, or omitted type
+ * without inline values) that reads the name.
  */
 export function linkRunReadColumns(script: ScriptDefinition, name: string): string[] {
   const key = name.trim().toLowerCase()
@@ -345,8 +342,7 @@ export function linkRunReadColumns(script: ScriptDefinition, name: string): stri
     if (match[1].toLowerCase() === key) add(match[2])
   }
   for (const parameter of script.parameters || []) {
-    const type = runParameterType(parameter.type)
-    if ((type === 'file' || type === 'list') && (parameter.data_source || '').trim().toLowerCase() === key) add(parameter.column)
+    if (parameterReadsDataset(parameter) && (parameter.data_source || '').trim().toLowerCase() === key) add(parameter.column)
   }
   return columns
 }

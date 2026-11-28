@@ -1,3 +1,4 @@
+import { parameterReadsDataset } from './dslParameterCatalog'
 import { sourceReviewForImport, sourceReviewIsSourceOnly } from './sourceReviewDomain'
 import type {
   ScriptActionDefinition,
@@ -637,7 +638,8 @@ export function findFirstParameterIndexByDataSource(
   const normalizedSourceName = normalizeParameterDataLookup(sourceName)
   if (!normalizedSourceName) return null
   const parameterIndex = (parameters || []).findIndex(parameter => (
-    normalizeParameterDataLookup(parameter.data_source) === normalizedSourceName
+    parameterReadsDataset(parameter)
+    && normalizeParameterDataLookup(parameter.data_source) === normalizedSourceName
   ))
   return parameterIndex >= 0 ? parameterIndex : null
 }

@@ -1,5 +1,6 @@
 import type { ScriptDefinition } from '../types/scripts'
-import { isDelimitedDataSource } from './inlineDataCodec'
+import { parameterReadsDataset } from './dslParameterCatalog'
+import { isDelimitedDataSource, summarizeColumnRowRange } from './inlineDataCodec'
 import { isLinkedDataset, linkedDatasetSubtitle } from './linkedDatasetModel'
 import { allParameterUsagesByCanonicalName } from './parameterIntegrity'
 import { referenceColumns, type LinkedColumns } from './referenceScopeModel'
@@ -61,7 +62,7 @@ function datasetSubtitle(script: ScriptDefinition, index: number): string {
   const source = script.data_sources?.[index]
   if (!source) return ''
   const mappedCount = (script.parameters || []).filter(
-    parameter => normalizeParameterDataLookup(parameter.data_source) === normalizeParameterDataLookup(source.name),
+    parameter => parameterReadsDataset(parameter) && normalizeParameterDataLookup(parameter.data_source) === normalizeParameterDataLookup(source.name),
   ).length
   const mappedSuffix = mappedCount > 0 ? ` · ${mappedCount} parameter${mappedCount === 1 ? '' : 's'}` : ''
   if (isLinkedDataset(source)) return linkedDatasetSubtitle(source, mappedCount)
@@ -77,7 +78,11 @@ function datasetSubtitle(script: ScriptDefinition, index: number): string {
     return `External ${sourceType.toUpperCase()} file${mappedSuffix}`
   }
   const summary = summarizeInlineData(source)
-  return `${groupThousands(summary.rows)} row${summary.rows === 1 ? '' : 's'} · ${summary.columns} col${summary.columns === 1 ? '' : 's'}${mappedSuffix}`
+  const range = summarizeColumnRowRange(source)
+  const rowsPart = range.jagged
+    ? `${groupThousands(range.min)}–${groupThousands(range.max)} rows`
+    : `${groupThousands(range.max)} row${range.max === 1 ? '' : 's'}`
+  return `${rowsPart} · ${summary.columns} col${summary.columns === 1 ? '' : 's'}${mappedSuffix}`
 }
 
 export function buildDataWorkspaceNav({
@@ -100,7 +105,7 @@ export function buildDataWorkspaceNav({
       ? '0 refs'
       : `${usages.length} ref${usages.length === 1 ? '' : 's'} · ${actionKeys.size} action${actionKeys.size === 1 ? '' : 's'}`
     const legacyRefSearch = `${usages.length} reference${usages.length === 1 ? '' : 's'}`
-    const sourceName = parameter.data_source?.trim() || ''
+    const sourceName = parameterReadsDataset(parameter) ? (parameter.data_source?.trim() || '') : ''
     const hasMissingDataset = Boolean(
       sourceName && findDataSourceIndexByName(script.data_sources, sourceName) === null,
     )

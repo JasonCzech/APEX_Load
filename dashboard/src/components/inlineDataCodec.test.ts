@@ -2,16 +2,25 @@ import { describe, expect, it } from 'vitest'
 import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
 import { validateDatasetReplacement } from './parameterIntegrity'
 import {
+  addInlineDataRow,
   applyInlineDataCellEdits,
   dataSourceColumns,
   detectInlineDataDelimiter,
+  effectiveColumnRowCount,
   hasHeaderRow,
+  hasUnequalColumnRowCounts,
+  normalizeColumnRowCounts,
   parseDatasetPaste,
   parseInlineData,
   parseInlineRecords,
+  pasteInlineDataCells,
+  reconcileDatasetPropertyEdit,
+  reconcileRawInlineDataEdit,
+  removeInlineDataRow,
   resolveInlineDataDelimiter,
   stringifyInlineData,
   stringifyInlineRecords,
+  summarizeColumnRowRange,
   summarizeInlineData,
   withInlineDataRows,
   trimGoSpace,
@@ -424,5 +433,205 @@ describe('grid writes keep how a dataset parses', () => {
     const none = applyInlineDataCellEdits(script, edits.slice(1), () => { throw new Error('refused') })
     expect(none.script).toBe(script)
     expect(none.refused).toEqual([edits[1]])
+
+    // Out-of-bounds cell edit indices (negative, non-integer, or past columns.length) are safely ignored.
+    const outOfBounds = applyInlineDataCellEdits(
+      script,
+      [
+        { sourceIndex: 0, rowIndex: -1, columnIndex: 0, value: 'bad-row' },
+        { sourceIndex: 0, rowIndex: 0, columnIndex: -1, value: 'bad-col' },
+        { sourceIndex: 0, rowIndex: 0, columnIndex: 2, value: 'overflow-col' },
+        { sourceIndex: 0, rowIndex: 1.5, columnIndex: 0, value: 'non-int' },
+      ],
+      () => {},
+    )
+    expect(outOfBounds.script).toBe(script)
+    expect(outOfBounds.refused).toEqual([])
+  })
+
+  it('tracks, normalizes, and reconciles independent per-column row counts on jagged datasets', () => {
+    const jagged: ScriptDataSource = {
+      name: 'merged_parameters',
+      type: 'csv',
+      strategy: 'sequential',
+      delimiter: 'comma',
+      first_row_header: true,
+      inline_data: 'username,region\nu1,US\nu2,CA\nu3,\nu4,',
+      column_row_counts: { username: 4, region: 2 },
+    }
+    const parsed = parseInlineData(jagged)
+    expect(effectiveColumnRowCount(jagged, parsed, 0)).toBe(4)
+    expect(effectiveColumnRowCount(jagged, parsed, 1)).toBe(2)
+    expect(hasUnequalColumnRowCounts(jagged)).toBe(true)
+    expect(summarizeColumnRowRange(jagged)).toEqual({ min: 2, max: 4, jagged: true })
+    expect(normalizeColumnRowCounts(['username', 'region'], 4, [4, 4])).toBeUndefined()
+
+    const script = {
+      name: 'jagged-demo',
+      version: '1',
+      protocol: 'http',
+      config: {},
+      actions: [],
+      data_sources: [jagged],
+    } as unknown as ScriptDefinition
+    const edited = applyInlineDataCellEdits(script, [{ sourceIndex: 0, rowIndex: 2, columnIndex: 1, value: 'EU' }], () => {})
+    expect(edited.script.data_sources![0].column_row_counts).toEqual({ username: 4, region: 3 })
+
+    const reconciled = reconcileRawInlineDataEdit(jagged, 'username,region\nu1,US\nu2,CA\nu3,EU\nu4,APAC')
+    expect(reconciled.column_row_counts).toBeUndefined()
+    const stillJagged = reconcileRawInlineDataEdit(jagged, 'username,region\nu1,US\nu2,\nu3,\nu4,')
+    expect(stillJagged.column_row_counts).toEqual({ username: 4, region: 1 })
+
+    // Intentional trailing blank on region (count=3 with 2 non-empty values):
+    // editing username or clearing CA in place preserves region=3, deleting active row 2
+    // or intentional blank tail row 3 shrinks region to 2, deleting inactive row 4/5 keeps
+    // region=3, and clearing CA while deleting an inactive row also keeps region=3.
+    const withBlankTail: ScriptDataSource = { ...jagged, column_row_counts: { username: 4, region: 3 } }
+    expect(reconcileRawInlineDataEdit(withBlankTail, 'username,region\nu1_mod,US\nu2,CA\nu3,\nu4,').column_row_counts).toEqual({ username: 4, region: 3 })
+    expect(reconcileRawInlineDataEdit(withBlankTail, 'username,region\nu1,US\nu2,\nu3,\nu4,').column_row_counts).toEqual({ username: 4, region: 3 })
+    expect(reconcileRawInlineDataEdit(withBlankTail, 'username,region\nu1,US\nu3,\nu4,').column_row_counts).toEqual({ username: 3, region: 2 })
+    expect(reconcileRawInlineDataEdit(withBlankTail, 'username,region\nu1,US\nu2,CA\nu4,').column_row_counts).toEqual({ username: 3, region: 2 })
+    expect(reconcileRawInlineDataEdit(withBlankTail, 'username,region\nu1,US\nu2,CA\nu3,').column_row_counts).toBeUndefined()
+    expect(reconcileRawInlineDataEdit(withBlankTail, 'username,region\nu1,US\nu2,\nu3,').column_row_counts).toBeUndefined()
+    const fiveRowBlankTail: ScriptDataSource = {
+      ...jagged,
+      inline_data: 'username,region\nu1,US\nu2,CA\nu3,\nu4,\nu5,',
+      column_row_counts: { username: 5, region: 3 },
+    }
+    expect(reconcileRawInlineDataEdit(fiveRowBlankTail, 'username,region\nu1,US\nu2,\nu3,\nu4,').column_row_counts).toEqual({ username: 4, region: 3 })
+
+    // Omitted uniform-length column whose last row is blank retains its full row count across Raw and property edits.
+    const omittedLongestWithBlank: ScriptDataSource = {
+      ...jagged,
+      inline_data: 'username,region\nu1,US\nu2,CA\nu3,\nu4,',
+      column_row_counts: { region: 2 },
+    }
+    expect(reconcileRawInlineDataEdit(omittedLongestWithBlank, 'username,region\nu1,UK\nu2,CA\nu3,\nu4,').column_row_counts).toEqual({ username: 4, region: 2 })
+    expect(reconcileDatasetPropertyEdit(omittedLongestWithBlank, 'type', 'dat').column_row_counts).toEqual({ username: 4, region: 2 })
+    expect(reconcileDatasetPropertyEdit(omittedLongestWithBlank, 'delimiter', 'auto').column_row_counts).toEqual({ username: 4, region: 2 })
+
+    // Uniform capped counts ({ username: 2, region: 2 } over 4 CSV lines) are not jagged,
+    // and editing a cell trims trailing inactive CSV lines.
+    const uniformCapped: ScriptDataSource = { ...jagged, column_row_counts: { username: 2, region: 2 } }
+    expect(summarizeColumnRowRange(uniformCapped)).toEqual({ min: 2, max: 2, jagged: false })
+    expect(hasUnequalColumnRowCounts(uniformCapped)).toBe(false)
+    const editedUniformCapped = applyInlineDataCellEdits(
+      { ...script, data_sources: [uniformCapped] },
+      [{ sourceIndex: 0, rowIndex: 0, columnIndex: 0, value: 'u1_edited' }],
+      () => {},
+    )
+    expect(editedUniformCapped.script.data_sources![0].column_row_counts).toBeUndefined()
+    expect(parseInlineData(editedUniformCapped.script.data_sources![0]).rows).toEqual([
+      ['u1_edited', 'US'],
+      ['u2', 'CA'],
+    ])
+    const addedUniform = addInlineDataRow(uniformCapped)
+    expect(parseInlineData(addedUniform).rows).toHaveLength(3)
+    expect(addedUniform.column_row_counts).toBeUndefined()
+  })
+
+  it('handles focused-column row add, remove, paste, and dataset property edits without corrupting counts', () => {
+    const jagged: ScriptDataSource = {
+      name: 'merged_parameters',
+      type: 'csv',
+      strategy: 'sequential',
+      delimiter: 'comma',
+      first_row_header: true,
+      inline_data: 'username,region\nu1,US\nu2,CA\nu3,\nu4,',
+      column_row_counts: { username: 4, region: 2 },
+    }
+
+    const focusedAdded = addInlineDataRow(jagged, [1])
+    expect(focusedAdded.column_row_counts).toEqual({ username: 4, region: 3 })
+    expect(parseInlineData(focusedAdded).rows).toHaveLength(4)
+
+    const focusedRemoved = removeInlineDataRow(jagged, 0, [1])
+    expect(focusedRemoved.column_row_counts).toEqual({ username: 4, region: 1 })
+    expect(parseInlineData(focusedRemoved).rows).toEqual([
+      ['u1', 'CA'],
+      ['u2', ''],
+      ['u3', ''],
+      ['u4', ''],
+    ])
+
+    const focusedPasted = pasteInlineDataCells(
+      jagged,
+      {
+        changes: [
+          { row: { id: '0' }, column: '1', rowIndex: 0, columnIndex: 1, value: 'UK' },
+          { row: { id: '1' }, column: '1', rowIndex: 1, columnIndex: 1, value: 'DE' },
+        ],
+        added: [{ '1': 'FR' }],
+      },
+      [1],
+    )
+    expect(focusedPasted.column_row_counts).toEqual({ username: 4, region: 3 })
+    expect(parseInlineData(focusedPasted).rows).toEqual([
+      ['u1', 'UK'],
+      ['u2', 'DE'],
+      ['u3', 'FR'],
+      ['u4', ''],
+    ])
+
+    const toggledOff = reconcileDatasetPropertyEdit(jagged, 'first_row_header', false)
+    expect(toggledOff.column_row_counts).toEqual({ col_1: 5, col_2: 3 })
+    const renamedCols = reconcileDatasetPropertyEdit(toggledOff, 'columns', ['acct', 'geo'])
+    expect(renamedCols.column_row_counts).toEqual({ acct: 5, geo: 3 })
+    const toggledBackOn = reconcileDatasetPropertyEdit(renamedCols, 'first_row_header', true)
+    expect(toggledBackOn.columns).toEqual([])
+    expect(toggledBackOn.column_row_counts).toEqual({ username: 4, region: 2 })
+    const switchedJsonl = reconcileDatasetPropertyEdit(jagged, 'type', 'jsonl')
+    expect(switchedJsonl.column_row_counts).toBeUndefined()
+
+    // Expanding a shorter column via cell edit or paste clears hidden stale tail cells at skipped intermediate rows.
+    const withStaleTail: ScriptDataSource = {
+      ...jagged,
+      inline_data: 'username,region\nu1,US\nu2,CA\nu3,STALE_ROW_3\nu4,',
+      column_row_counts: { username: 4, region: 2 },
+    }
+    const staleScript = {
+      name: 'stale-tail',
+      version: '1',
+      protocol: 'http',
+      config: {},
+      actions: [],
+      data_sources: [withStaleTail],
+    } as unknown as ScriptDefinition
+    const expandedEdit = applyInlineDataCellEdits(staleScript, [{ sourceIndex: 0, rowIndex: 3, columnIndex: 1, value: 'JP' }], () => {})
+    expect(parseInlineData(expandedEdit.script.data_sources![0]).rows).toEqual([
+      ['u1', 'US'],
+      ['u2', 'CA'],
+      ['u3', ''],
+      ['u4', 'JP'],
+    ])
+    const expandedPaste = pasteInlineDataCells(withStaleTail, {
+      changes: [{ row: { id: '3' }, column: '1', rowIndex: 3, columnIndex: 1, value: 'AU' }],
+      added: [],
+    })
+    expect(parseInlineData(expandedPaste).rows).toEqual([
+      ['u1', 'US'],
+      ['u2', 'CA'],
+      ['u3', ''],
+      ['u4', 'AU'],
+    ])
+
+    // Out-of-bounds removeInlineDataRow is a no-op, and deleting row 0 scrubs stale tail values.
+    expect(removeInlineDataRow(withStaleTail, -1)).toBe(withStaleTail)
+    expect(removeInlineDataRow(withStaleTail, 99)).toBe(withStaleTail)
+    const removedUnfocused = removeInlineDataRow(withStaleTail, 0)
+    expect(removedUnfocused.column_row_counts).toEqual({ username: 3, region: 1 })
+    expect(parseInlineData(removedUnfocused).rows).toEqual([
+      ['u2', 'CA'],
+      ['u3', ''],
+      ['u4', ''],
+    ])
+    const removedFocused = removeInlineDataRow(withStaleTail, 0, [1])
+    expect(removedFocused.column_row_counts).toEqual({ username: 4, region: 1 })
+    expect(parseInlineData(removedFocused).rows).toEqual([
+      ['u1', 'CA'],
+      ['u2', ''],
+      ['u3', ''],
+      ['u4', ''],
+    ])
   })
 })

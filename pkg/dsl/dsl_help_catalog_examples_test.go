@@ -51,6 +51,11 @@ func helpExampleScript(t *testing.T, scope, example string) (script string, ok b
 		return wrap("", config, action+", "+example, ""), true
 	case "extractor":
 		return wrap("", config, action, extractor+", "+example), true
+	case "data_source":
+		if key != "name" {
+			ds := `{"name": "merged_parameters", "type": "csv", "first_row_header": true, "inline_data": "username,region\na,US\n", ` + example + `}`
+			return `{"name": "Help example", "version": "1.0", "protocol": "http", ` + config + `, "data_sources": [` + ds + `], "actions": [{` + action + `}]}`, true
+		}
 	case "template":
 		switch key {
 		case "target", "headers", "body", "body_multipart", "body_file":

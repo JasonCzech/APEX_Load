@@ -69,6 +69,7 @@ import {
 } from './scriptAuthoringAssist'
 import {
   debugBreakpointKey,
+  debugParameterInputSource,
   formatDebugLeafSuffix,
   formatReplayDiagnosisCategory,
   highlightDebugLogRaw,
@@ -1550,7 +1551,7 @@ export function ScriptReplayDebuggerView({
                           </table>
                         </div>
                         {(() => {
-                          const inputRows = runRecord?.inputs || (script.parameters || []).map(p => ({ name: p.name, source: p.data_source || p.type, selection: p.selection || 'default', update: p.update, startRow: p.start_row, seed: p.seed }))
+                          const inputRows = runRecord?.inputs || (script.parameters || []).map(p => ({ name: p.name, source: debugParameterInputSource(p), selection: p.selection || 'default', update: p.update, startRow: p.start_row, seed: p.seed }))
                           if (inputRows.length === 0) return null
                           return (
                             <div className="debug-watch-table-scroll">

@@ -386,4 +386,328 @@ describe('ParameterDataEditor', () => {
     expect(container.textContent).toContain('Raw view of the dataset. Editing is off while debugging.')
     expect(Array.from(container.querySelectorAll('button')).map(b => b.textContent?.trim())).not.toContain('Review raw changes')
   })
+
+  it('renders absent placeholders beyond shorter columns and slices focused parameter views to that column row count', () => {
+    const jaggedSource = {
+      name: 'merged_parameters',
+      type: 'csv',
+      strategy: 'sequential',
+      delimiter: 'comma',
+      first_row_header: true,
+      inline_data: 'username,region\nalice,US\nbob,CA\ncarol,\ndave,',
+      column_row_counts: { username: 4, region: 2 },
+    }
+    const parsed = {
+      columns: ['username', 'region'],
+      rows: [['alice', 'US'], ['bob', 'CA'], ['carol', ''], ['dave', '']],
+    }
+    act(() => root.render(
+      <ParameterDataEditor
+        {...editorProps({
+          source: jaggedSource,
+          parsed,
+          summary: { rows: 4, columns: 2 },
+        })}
+      />,
+    ))
+
+    expect(container.querySelector('.parameter-editor-meta')?.textContent).toContain('2–4 rows · 2 columns')
+    const row2Region = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, region for merged_parameters"]')
+    const row3Region = container.querySelector<HTMLInputElement>('input[aria-label="Row 3, region for merged_parameters"]')
+    const row4User = container.querySelector<HTMLInputElement>('input[aria-label="Row 4, username for merged_parameters"]')
+    expect(row2Region?.value).toBe('CA')
+    expect(row2Region?.placeholder).toBe('')
+    expect(row3Region?.value).toBe('')
+    expect(row3Region?.placeholder).toBe('—')
+    expect(row4User?.value).toBe('dave')
+
+    // Focused parameter view for region shows only its 2 rows and forwards focused column indexes on row edits.
+    const onAddDataRow = vi.fn()
+    const onRemoveDataRow = vi.fn()
+    const onReplaceDataSource = vi.fn()
+    act(() => root.render(
+      <ParameterDataEditor
+        {...editorProps({
+          source: jaggedSource,
+          parsed,
+          focusedColumnIndexes: [1],
+          selectedParameterName: 'region',
+          summary: { rows: 4, columns: 2 },
+          onAddDataRow,
+          onRemoveDataRow,
+          onReplaceDataSource,
+        })}
+      />,
+    ))
+    expect(container.querySelector('.parameter-editor-meta')?.textContent).toContain('2 rows · 1 selected column')
+    expect(container.querySelectorAll('tbody tr[data-grid-row]')).toHaveLength(2)
+
+    const addRowBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '+ Row')
+    act(() => { addRowBtn?.click() })
+    expect(onAddDataRow).toHaveBeenCalledWith(0, [1])
+
+    const removeRowBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Remove row 1"]')
+    act(() => { removeRowBtn?.click() })
+    expect(onRemoveDataRow).toHaveBeenCalledWith(0, 0, [1])
+
+    // Focused Raw mode warns and passes validationError when a line contains unquoted extra columns.
+    act(() => root.render(
+      <ParameterDataEditor
+        {...editorProps({
+          source: jaggedSource,
+          parsed,
+          dataEditorMode: 'raw',
+          focusedColumnIndexes: [1],
+          selectedParameterName: 'region',
+          summary: { rows: 4, columns: 2 },
+          rawDraft: { base: 'region\nUS\nCA', value: 'region\nUS,EAST\nCA' },
+          onRawDraftChange: vi.fn(),
+          onReplaceDataSource,
+        })}
+      />,
+    ))
+    expect(container.querySelector('.parameter-validation')?.textContent).toContain('Focused raw view edits 1 column, but line 2 has 2 values.')
+    const applyRawBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Review raw changes')
+    act(() => { applyRawBtn?.click() })
+    expect(onReplaceDataSource).toHaveBeenCalledWith(
+      0,
+      expect.objectContaining({ name: 'merged_parameters' }),
+      true,
+      expect.stringContaining('Focused raw view edits 1 column'),
+    )
+
+    onReplaceDataSource.mockClear()
+    act(() => root.render(
+      <ParameterDataEditor
+        {...editorProps({
+          source: jaggedSource,
+          parsed,
+          dataEditorMode: 'raw',
+          focusedColumnIndexes: [1],
+          selectedParameterName: 'region',
+          summary: { rows: 4, columns: 2 },
+          rawDraft: { base: 'region\nUS\nCA', value: 'region\nUS\nCA\nEU' },
+          onRawDraftChange: vi.fn(),
+          onReplaceDataSource,
+        })}
+      />,
+    ))
+    const applyValidRawBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Review raw changes')
+    act(() => { applyValidRawBtn?.click() })
+    expect(onReplaceDataSource).toHaveBeenCalledWith(
+      0,
+      expect.objectContaining({ name: 'merged_parameters', column_row_counts: { username: 4, region: 3 } }),
+      true,
+    )
+  })
+
+  it('clears failed positional cell drafts when an earlier row is removed', async () => {
+    const onUpdateDataCell = vi.fn().mockResolvedValue(false)
+    const onRemoveDataRow = vi.fn()
+    const baseSource = {
+      name: 'users',
+      type: 'csv',
+      strategy: 'sequential',
+      delimiter: 'comma',
+      first_row_header: true,
+      inline_data: 'username\nalice\nbob\ndave',
+    }
+    act(() => root.render(
+      <ParameterDataEditor
+        {...editorProps({
+          source: baseSource,
+          parsed: { columns: ['username'], rows: [['alice'], ['bob'], ['dave']] },
+          summary: { rows: 3, columns: 1 },
+          onUpdateDataCell,
+          onRemoveDataRow,
+        })}
+      />,
+    ))
+
+    // Fail saving row 2 ("bob" -> "bad_edit") so DataRowGrid holds a failed positional draft at row index 1.
+    const row2Input = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for users"]')!
+    act(() => {
+      setInputValue(row2Input, 'bad_edit')
+    })
+    await act(async () => {
+      row2Input.dispatchEvent(new FocusEvent('blur', { bubbles: true }))
+    })
+    expect(row2Input.value).toBe('bad_edit')
+
+    // Removing row 1 shifts "bob" -> row 1 and "dave" -> row 2; row 2 must display "dave", not "bad_edit".
+    const removeRow1 = container.querySelector<HTMLButtonElement>('button[aria-label="Remove row 1"]')!
+    act(() => {
+      removeRow1.click()
+      root.render(
+        <ParameterDataEditor
+          {...editorProps({
+            source: { ...baseSource, inline_data: 'username\nbob\ndave' },
+            parsed: { columns: ['username'], rows: [['bob'], ['dave']] },
+            summary: { rows: 2, columns: 1 },
+            onUpdateDataCell,
+            onRemoveDataRow,
+          })}
+        />,
+      )
+    })
+    expect(onRemoveDataRow).toHaveBeenCalledWith(0, 0)
+    const shiftedRow2 = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for users"]')!
+    expect(shiftedRow2.value).toBe('dave')
+  })
+
+  it('clears failed column header rename drafts and notices when undo or dataset reset fires', async () => {
+    const onUpdateDataColumnName = vi.fn().mockResolvedValue('Duplicate column name')
+    const onUndoDataSource = vi.fn()
+    const baseSource = {
+      name: 'users',
+      type: 'csv',
+      strategy: 'sequential',
+      delimiter: 'comma',
+      first_row_header: true,
+      inline_data: 'username,region\nalice,US',
+    }
+    act(() => root.render(
+      <ParameterDataEditor
+        {...editorProps({
+          source: baseSource,
+          parsed: { columns: ['username', 'region'], rows: [['alice', 'US']] },
+          summary: { rows: 1, columns: 2 },
+          history: { past: [baseSource], future: [] },
+          onUpdateDataColumnName,
+          onUndoDataSource,
+        })}
+      />,
+    ))
+
+    const col1Header = container.querySelector<HTMLInputElement>('input[aria-label="Column 1 name for users"]')!
+    act(() => {
+      col1Header.focus()
+      setInputValue(col1Header, 'region')
+    })
+    await act(async () => {
+      col1Header.blur()
+      await Promise.resolve()
+    })
+    expect(col1Header.value).toBe('region')
+    expect(col1Header.getAttribute('aria-invalid')).toBe('true')
+    expect(container.textContent).toContain('Duplicate column name')
+
+    const undoBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Undo')!
+    act(() => {
+      undoBtn.click()
+      root.render(
+        <ParameterDataEditor
+          {...editorProps({
+            source: { ...baseSource, inline_data: 'region,tier\nUS,gold' },
+            parsed: { columns: ['region', 'tier'], rows: [['US', 'gold']] },
+            summary: { rows: 1, columns: 2 },
+            history: { past: [], future: [] },
+            onUpdateDataColumnName,
+            onUndoDataSource,
+          })}
+        />,
+      )
+    })
+    expect(onUndoDataSource).toHaveBeenCalledWith(0)
+    const resetCol1Header = container.querySelector<HTMLInputElement>('input[aria-label="Column 1 name for users"]')!
+    expect(resetCol1Header.value).toBe('region')
+    expect(resetCol1Header.getAttribute('aria-invalid')).toBeNull()
+    expect(container.textContent).not.toContain('Duplicate column name')
+  })
+
+  it('flags blank and duplicate sibling column headers in focused raw mode', () => {
+    const onReplaceDataSource = vi.fn()
+    const baseSource = {
+      name: 'merged_parameters',
+      type: 'csv',
+      strategy: 'sequential',
+      delimiter: 'comma',
+      first_row_header: true,
+      inline_data: 'username,region\nalice,US\nbob,CA',
+    }
+    act(() => root.render(
+      <ParameterDataEditor
+        {...editorProps({
+          dataEditorMode: 'raw',
+          focusedColumnIndexes: [0],
+          selectedParameterName: 'username',
+          source: baseSource,
+          parsed: { columns: ['username', 'region'], rows: [['alice', 'US'], ['bob', 'CA']] },
+          summary: { rows: 2, columns: 2 },
+          onReplaceDataSource,
+        })}
+      />,
+    ))
+
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Raw data for merged_parameters"]')!
+    act(() => {
+      setInputValue(textarea, 'Region\nalice\nbob')
+    })
+    expect(container.textContent).toContain('Focused raw header "Region" duplicates an existing column in this dataset.')
+
+    const reviewBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Review raw changes')!
+    act(() => {
+      reviewBtn.click()
+    })
+    expect(onReplaceDataSource).toHaveBeenLastCalledWith(
+      0,
+      expect.objectContaining({ inline_data: expect.stringContaining('Region,region') }),
+      true,
+      'Focused raw header "Region" duplicates an existing column in this dataset.',
+    )
+
+    act(() => {
+      setInputValue(textarea, '""\nalice\nbob')
+    })
+    expect(container.textContent).toContain('Focused raw header cannot be blank.')
+  })
+
+  it('preserves staged cell drafts when remove row, undo, or redo is refused', () => {
+    const onRemoveDataRow = vi.fn().mockReturnValue(false)
+    const onUndoDataSource = vi.fn().mockReturnValue(false)
+    const onRedoDataSource = vi.fn().mockReturnValue(false)
+    const baseSource = {
+      name: 'users',
+      type: 'csv',
+      strategy: 'sequential',
+      delimiter: 'comma',
+      first_row_header: true,
+      inline_data: 'username\nalice\nbob',
+    }
+    act(() => root.render(
+      <ParameterDataEditor
+        {...editorProps({
+          source: baseSource,
+          parsed: { columns: ['username'], rows: [['alice'], ['bob']] },
+          summary: { rows: 2, columns: 1 },
+          history: { past: [baseSource], future: [baseSource] },
+          onRemoveDataRow,
+          onUndoDataSource,
+          onRedoDataSource,
+        })}
+      />,
+    ))
+
+    const row1Input = container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')!
+    act(() => {
+      row1Input.focus()
+      setInputValue(row1Input, 'alice_unblurred')
+    })
+    expect(row1Input.value).toBe('alice_unblurred')
+
+    const removeRow1 = container.querySelector<HTMLButtonElement>('button[aria-label="Remove row 1"]')!
+    const undoBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Undo')!
+    const redoBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Redo')!
+
+    act(() => {
+      removeRow1.click()
+      undoBtn.click()
+      redoBtn.click()
+    })
+
+    expect(onRemoveDataRow).toHaveBeenCalledWith(0, 0)
+    expect(onUndoDataSource).toHaveBeenCalledWith(0)
+    expect(onRedoDataSource).toHaveBeenCalledWith(0)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('alice_unblurred')
+  })
 })

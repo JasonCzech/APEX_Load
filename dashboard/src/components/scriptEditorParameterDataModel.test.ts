@@ -1,19 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import type { ScriptDefinition, ScriptDataSource } from '../types/scripts'
-import { EMPTY_SCRIPT } from './scriptEditorUtils'
+import { EMPTY_SCRIPT, parseInlineData } from './scriptEditorUtils'
 import { linkedDatasetFor } from './linkedDatasetModel'
 import {
+  applyFocusedParameterDataEdit,
   autoParamsSourceName,
   buildMergedParameterSourceScript,
   customDelimiterError,
   dataSourceRowMatchesFilter,
+  focusedRawWidthWarning,
   formatDataSourceColumnLabel,
   formatDataSourceDelimiterLabel,
   getDataSourceDelimiterChoice,
   getDataSourceDelimiterValue,
+  getExactParameterDataColumnIndexes,
   getParameterDataColumnIndexes,
   getSameLineParameterOptions,
   mergeFocusedParameterData,
+  parseFirstDataSourceValue,
   resolveBuiltinParameterRequest,
   stringifyFocusedParameterData,
   summarizeParameterSourceMerge,
@@ -60,10 +64,62 @@ describe('script editor parameter data model', () => {
     const focusedColumns = getParameterDataColumnIndexes({ name: 'credential', type: 'file', column: 'PASSWORD' }, parsed.columns)
 
     expect(focusedColumns).toEqual([1])
+    expect(getParameterDataColumnIndexes({ name: 'x', type: 'file', column: 'wrong_col' }, ['username'])).toEqual([])
+    expect(getParameterDataColumnIndexes({ name: 'x', type: 'file', column: '' }, ['username'])).toEqual([])
+    expect(getExactParameterDataColumnIndexes({ name: 'x', type: 'file', column: 'USERNAME' }, ['username'])).toEqual([])
+    expect(getExactParameterDataColumnIndexes({ name: 'x', type: 'file', column: ' username ' }, ['username'])).toEqual([0])
     expect(stringifyFocusedParameterData(dataSource, parsed, focusedColumns)).toBe('password\nold\nsecret')
     expect(mergeFocusedParameterData(dataSource, parsed, focusedColumns, 'credential\nnew\nchanged\nextra')).toBe(
       'username,credential,role\nalice,new,admin\nbob,changed,viewer\n,extra,',
     )
+    const updatedSource = applyFocusedParameterDataEdit(dataSource, parsed, focusedColumns, 'credential\nnew\nchanged\nextra')
+    expect(updatedSource.column_row_counts).toEqual({ username: 2, credential: 3, role: 2 })
+    expect(stringifyFocusedParameterData(updatedSource, {
+      columns: ['username', 'credential', 'role'],
+      rows: [['alice', 'new', 'admin'], ['bob', 'changed', 'viewer'], ['', 'extra', '']],
+    }, [0])).toBe('username\nalice\nbob')
+
+    // Auto-delimited CSV and headerless multi-column .dat keep the parent delimiter
+    // when focused Raw text introduces tabs rather than re-sniffing and truncating.
+    const autoCsv = source({ delimiter: 'auto', inline_data: 'username,region\nalice,US\nbob,CA' })
+    const autoEdited = applyFocusedParameterDataEdit(
+      autoCsv,
+      { columns: ['username', 'region'], rows: [['alice', 'US'], ['bob', 'CA']] },
+      [1],
+      'region\nUS\tEAST\nCA\tWEST',
+    )
+    expect(parseInlineData(autoEdited).rows).toEqual([
+      ['alice', 'US\tEAST'],
+      ['bob', 'CA\tWEST'],
+    ])
+
+    const headerlessDat = source({
+      type: 'dat',
+      delimiter: '',
+      first_row_header: false,
+      columns: ['user', 'region'],
+      inline_data: 'u1,US\nu2,CA',
+    })
+    const datEdited = applyFocusedParameterDataEdit(
+      headerlessDat,
+      { columns: ['user', 'region'], rows: [['u1', 'US'], ['u2', 'CA']] },
+      [1],
+      'US\t1\nCA\t2',
+    )
+    expect(parseInlineData(datEdited).rows).toEqual([
+      ['u1', 'US\t1'],
+      ['u2', 'CA\t2'],
+    ])
+
+    // Clearing the focused Raw textarea on a headered dataset preserves the existing header name and sets count to 0.
+    const clearedFocused = applyFocusedParameterDataEdit(
+      autoCsv,
+      { columns: ['username', 'region'], rows: [['alice', 'US'], ['bob', 'CA']] },
+      [1],
+      '',
+    )
+    expect(parseInlineData(clearedFocused).columns).toEqual(['username', 'region'])
+    expect(clearedFocused.column_row_counts).toEqual({ username: 2, region: 0 })
   })
 
   it('offers same-row synchronization only for named data-backed parameters on the same source', () => {
@@ -135,6 +191,8 @@ describe('script editor parameter data model', () => {
     })
     expect(result?.script.data_sources?.map(item => item.name)).toEqual(['accounts', 'merged_parameters'])
     expect(result?.script.data_sources?.[1].inline_data).toBe('username,password\nalice,secret\nbob,hunter2')
+    expect(result?.script.data_sources?.[1].column_row_counts).toBeUndefined()
+    expect(result?.script.data_sources?.[1].path).toBe('')
     expect(result?.script.parameters).toEqual([
       expect.objectContaining({ name: 'username', data_source: 'merged_parameters', column: 'username' }),
       expect.objectContaining({ name: 'password', data_source: 'merged_parameters', column: 'password' }),
@@ -142,31 +200,245 @@ describe('script editor parameter data model', () => {
     ])
   })
 
-  it('refuses merges that would pad rows or orphan direct data-source references', () => {
-    const base: ScriptDefinition = {
+  it('combines sources of different row counts without truncating longer files and preserves per-column row counts', () => {
+    const unequal: ScriptDefinition = {
       ...EMPTY_SCRIPT,
       data_sources: [
-        source({ name: 'users', inline_data: 'username\nalice\nbob' }),
-        source({ name: 'regions', inline_data: 'region\nUS' }),
+        source({ name: 'users', inline_data: 'username\nalice\nbob\ncarol\ndave' }),
+        source({ name: 'regions', inline_data: 'region\nUS\nCA' }),
       ],
       parameters: [
         { name: 'username', type: 'file', data_source: 'users', column: 'username' },
         { name: 'region', type: 'file', data_source: 'regions', column: 'region' },
       ],
     }
-    expect(summarizeParameterSourceMerge(base).canMerge).toBe(false)
-    expect(buildMergedParameterSourceScript(base)).toBeNull()
+    expect(summarizeParameterSourceMerge(unequal)).toEqual({ canMerge: true, parameterCount: 2, sourceCount: 2 })
+    const merged = buildMergedParameterSourceScript(unequal)
+    expect(merged).toMatchObject({
+      canMerge: true,
+      columnRowCounts: { username: 4, region: 2 },
+      mergedSourceName: 'merged_parameters',
+      parameterCount: 2,
+      rowCount: 4,
+      sourceCount: 2,
+    })
+    expect(merged?.script.data_sources?.[0].inline_data).toBe('username,region\nalice,US\nbob,CA\ncarol,\ndave,')
+    expect(merged?.script.data_sources?.[0].column_row_counts).toEqual({ username: 4, region: 2 })
 
-    const directReference = {
+    // Re-merging an already-jagged merged dataset with a third file preserves every column's exact row count.
+    const withThird: ScriptDefinition = {
+      ...merged!.script,
+      data_sources: [
+        ...(merged!.script.data_sources || []),
+        source({ name: 'tiers', inline_data: 'tier\ngold\nsilver\nbronze\nplatinum\ndiamond' }),
+      ],
+      parameters: [
+        ...(merged!.script.parameters || []),
+        { name: 'tier', type: 'file', data_source: 'tiers', column: 'tier' },
+      ],
+    }
+    const mergedAgain = buildMergedParameterSourceScript(withThird)
+    expect(mergedAgain?.rowCount).toBe(5)
+    expect(mergedAgain?.script.data_sources?.[0].column_row_counts).toEqual({
+      username: 4,
+      region: 2,
+      tier: 5,
+    })
+    expect(mergedAgain?.script.data_sources?.[0].inline_data).toBe(
+      'username,region,tier\nalice,US,gold\nbob,CA,silver\ncarol,,bronze\ndave,,platinum\n,,diamond',
+    )
+  })
+
+  it('refuses merges that would orphan direct data-source, var, for_each, or external file references', () => {
+    const base: ScriptDefinition = {
+      ...EMPTY_SCRIPT,
+      data_sources: [
+        source({ name: 'users', inline_data: 'username\nalice\nbob' }),
+        source({ name: 'regions', inline_data: 'region\nUS\nCA' }),
+      ],
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users', column: 'username' },
+        { name: 'region', type: 'file', data_source: 'regions', column: 'region' },
+      ],
+    }
+
+    const directReference: ScriptDefinition = {
       ...base,
-      data_sources: base.data_sources?.map(source => ({
-        ...source,
-        inline_data: source.name === 'regions' ? 'region\nUS\nCA' : source.inline_data,
-      })),
       actions: [{ name: 'lookup', type: 'GET', target: '/{{data.regions.region}}' }],
     }
     expect(summarizeParameterSourceMerge(directReference).canMerge).toBe(false)
     expect(buildMergedParameterSourceScript(directReference)).toBeNull()
+
+    const parameterTemplateReference: ScriptDefinition = {
+      ...base,
+      parameters: [
+        ...(base.parameters || []),
+        { name: 'inline', type: 'list', values: ['{{data.users.username}}'] },
+      ],
+    }
+    expect(summarizeParameterSourceMerge(parameterTemplateReference).canMerge).toBe(false)
+    expect(buildMergedParameterSourceScript(parameterTemplateReference)).toBeNull()
+
+    const parameterVarReference: ScriptDefinition = {
+      ...base,
+      parameters: [
+        ...(base.parameters || []),
+        { name: 'prefixed', type: 'list', values: ['{{var.regions.region}}'] },
+      ],
+    }
+    expect(summarizeParameterSourceMerge(parameterVarReference).canMerge).toBe(false)
+    expect(buildMergedParameterSourceScript(parameterVarReference)).toBeNull()
+
+    const paddedSourceReference: ScriptDefinition = {
+      ...base,
+      data_sources: [
+        source({ name: ' users ', inline_data: 'username\nalice\nbob' }),
+        source({ name: 'regions', inline_data: 'region\nUS\nCA' }),
+      ],
+      actions: [{ name: 'lookup', type: 'GET', target: '/{{data.users.username}}' }],
+    }
+    expect(summarizeParameterSourceMerge(paddedSourceReference).canMerge).toBe(false)
+    expect(buildMergedParameterSourceScript(paddedSourceReference)).toBeNull()
+
+    for (const spacedTemplate of ['/{{data. users.username}}', '/{{var. regions.region}}']) {
+      const postDotWhitespaceReference: ScriptDefinition = {
+        ...base,
+        actions: [{ name: 'lookup', type: 'GET', target: spacedTemplate }],
+      }
+      expect(summarizeParameterSourceMerge(postDotWhitespaceReference).canMerge).toBe(false)
+      expect(buildMergedParameterSourceScript(postDotWhitespaceReference)).toBeNull()
+    }
+
+    for (const celExpr of [
+      'data.regions.region == "US"',
+      'var.regions.region == "US"',
+      'vars.users.username == "alice"',
+      'data["regions"]["region"] == "US"',
+      "var['users']['username'] == 'alice'",
+      '"regions" in data',
+      'data.exists(k, k == "regions")',
+      'var.exists_one(k, k == "users")',
+      'data.size() > 1',
+      "// don't merge\ndata.regions.region == 'US'",
+    ]) {
+      const celIfReference: ScriptDefinition = {
+        ...base,
+        actions: [{ name: 'branch', type: 'control_if', target: '', control: { condition: { expr: celExpr }, steps: [] } }],
+      }
+      expect(summarizeParameterSourceMerge(celIfReference).canMerge).toBe(false)
+      expect(buildMergedParameterSourceScript(celIfReference)).toBeNull()
+    }
+
+    const dottedSourceCelReference: ScriptDefinition = {
+      ...EMPTY_SCRIPT,
+      data_sources: [
+        source({ name: 'users.dat', inline_data: 'username\nalice\nbob' }),
+        source({ name: 'Regions.dat', inline_data: 'Region\nUS\nCA' }),
+      ],
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users.dat', column: 'username' },
+        { name: 'region', type: 'file', data_source: 'Regions.dat', column: 'Region' },
+      ],
+      actions: [{
+        name: 'dotted-check',
+        type: 'control_if',
+        target: '',
+        control: { condition: { expr: 'data.Regions["dat.Region"] == "US"' }, steps: [] },
+      }],
+    }
+    expect(summarizeParameterSourceMerge(dottedSourceCelReference).canMerge).toBe(false)
+    expect(buildMergedParameterSourceScript(dottedSourceCelReference)).toBeNull()
+
+    const nestedSwitchAndLoopCelReference: ScriptDefinition = {
+      ...base,
+      data_sources: [
+        ...(base.data_sources || []),
+        source({ name: 'items', inline_data: 'sku\nA1' }),
+      ],
+      actions: [{
+        name: 'outer',
+        type: 'control_if',
+        target: '',
+        control: {
+          condition: { expr: 'var.status == "200" && data.items.data == "ok"' },
+          steps: [],
+          else: [{
+            name: 'switch',
+            type: 'control_switch',
+            target: '',
+            control: {
+              cases: [{ condition: { expr: 'data["regions"]["region"] == "CA"' }, steps: [] }],
+              default: [],
+            },
+          }],
+        },
+      }],
+    }
+    expect(summarizeParameterSourceMerge(nestedSwitchAndLoopCelReference).canMerge).toBe(false)
+    expect(buildMergedParameterSourceScript(nestedSwitchAndLoopCelReference)).toBeNull()
+
+    const unrelatedCelCondition: ScriptDefinition = {
+      ...base,
+      data_sources: [
+        ...(base.data_sources || []),
+        source({ name: 'items', inline_data: 'data\nok' }),
+      ],
+      actions: [{
+        name: 'guard',
+        type: 'control_if',
+        target: '',
+        control: {
+          condition: { expr: 'var.status == "200" && var.url != "https://example.test/a" && data.items.data == "ok" && env.STAGE != "data.regions.region"' },
+          steps: [],
+        },
+      }],
+    }
+    expect(summarizeParameterSourceMerge(unrelatedCelCondition)).toEqual({ canMerge: true, parameterCount: 2, sourceCount: 2 })
+
+    const base64BodyReference: ScriptDefinition = {
+      ...base,
+      actions: [{ name: 'post', type: 'POST', target: '/submit', body_encoding: 'base64', body: btoa('{"region":"{{data.regions.region}}"}') }],
+    }
+    expect(summarizeParameterSourceMerge(base64BodyReference).canMerge).toBe(false)
+    expect(buildMergedParameterSourceScript(base64BodyReference)).toBeNull()
+
+    const utf8Base64BodyReference: ScriptDefinition = {
+      ...EMPTY_SCRIPT,
+      data_sources: [
+        source({ name: 'café', inline_data: 'user\nada\ngrace' }),
+        source({ name: 'regions', inline_data: 'region\nUS\nCA' }),
+      ],
+      parameters: [
+        { name: 'user', type: 'file', data_source: 'café', column: 'user' },
+        { name: 'region', type: 'file', data_source: 'regions', column: 'region' },
+      ],
+      actions: [{
+        name: 'post-utf8',
+        type: 'POST',
+        target: '/submit',
+        body_encoding: 'base64',
+        body: 'eyJ1Ijoie3tkYXRhLmNhZsOpLnVzZXJ9fSJ9',
+      }],
+    }
+    expect(summarizeParameterSourceMerge(utf8Base64BodyReference).canMerge).toBe(false)
+    expect(buildMergedParameterSourceScript(utf8Base64BodyReference)).toBeNull()
+
+    const forEachReference: ScriptDefinition = {
+      ...base,
+      actions: [{ name: 'loop', type: 'control_loop', target: '', control: { for_each: { source: 'regions', var: 'r' }, steps: [] } }],
+    }
+    expect(summarizeParameterSourceMerge(forEachReference).canMerge).toBe(false)
+    expect(buildMergedParameterSourceScript(forEachReference)).toBeNull()
+
+    const externalWithoutInline: ScriptDefinition = {
+      ...base,
+      data_sources: [
+        source({ name: 'users', path: '/data/users.csv', inline_data: '' }),
+        source({ name: 'regions', inline_data: 'region\nUS' }),
+      ],
+    }
+    expect(summarizeParameterSourceMerge(externalWithoutInline).canMerge).toBe(false)
+    expect(buildMergedParameterSourceScript(externalWithoutInline)).toBeNull()
   })
 
   it('refuses merges that would discard unbound columns or combine incompatible source strategies', () => {
@@ -194,9 +466,90 @@ describe('script editor parameter data model', () => {
     }
     expect(summarizeParameterSourceMerge(incompatibleStrategies).canMerge).toBe(false)
     expect(buildMergedParameterSourceScript(incompatibleStrategies)).toBeNull()
+
+    // Non-matching, empty, or case-mismatched columns on 1-column sources must not be treated as lossless merges.
+    for (const badCol of ['wrong_col', '', 'USERNAME']) {
+      const brokenSingleCol: ScriptDefinition = {
+        ...EMPTY_SCRIPT,
+        data_sources: [
+          source({ name: 'users', inline_data: 'username\nalice\nbob' }),
+          source({ name: 'regions', inline_data: 'region\nUS\nCA' }),
+        ],
+        parameters: [
+          { name: 'username', type: 'file', data_source: 'users', column: badCol },
+          { name: 'region', type: 'file', data_source: 'regions', column: 'region' },
+        ],
+      }
+      expect(summarizeParameterSourceMerge(brokenSingleCol).canMerge).toBe(false)
+      expect(buildMergedParameterSourceScript(brokenSingleCol)).toBeNull()
+    }
+
+    // Non-delimited types (jsonl, file) whose name or path ends in .csv/.dat must not be merged as CSVs.
+    for (const nonDelimitedType of ['jsonl', 'file'] as const) {
+      const nonDelimitedNamedCsv: ScriptDefinition = {
+        ...EMPTY_SCRIPT,
+        data_sources: [
+          source({ name: 'users', inline_data: 'username\nalice\nbob' }),
+          source({ name: 'events.csv', path: 'events.csv', type: nonDelimitedType, columns: ['id'], inline_data: '{"id":"e1"}\n{"id":"e2"}' }),
+        ],
+        parameters: [
+          { name: 'username', type: 'file', data_source: 'users', column: 'username' },
+          { name: 'event_id', type: 'file', data_source: 'events.csv', column: 'id' },
+        ],
+      }
+      expect(summarizeParameterSourceMerge(nonDelimitedNamedCsv).canMerge).toBe(false)
+      expect(buildMergedParameterSourceScript(nonDelimitedNamedCsv)).toBeNull()
+    }
+
+    // Inline delimited sources with omitted/empty type and suffix-free names remain merge-eligible.
+    const defaultTypeInline: ScriptDefinition = {
+      ...EMPTY_SCRIPT,
+      data_sources: [
+        source({ name: 'users', type: '', inline_data: 'username\nalice\nbob\ncarol' }),
+        source({ name: 'regions', type: '', inline_data: 'region\nUS' }),
+      ],
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users', column: 'username' },
+        { name: 'region', type: 'file', data_source: 'regions', column: 'region' },
+      ],
+    }
+    expect(summarizeParameterSourceMerge(defaultTypeInline)).toEqual({ canMerge: true, parameterCount: 2, sourceCount: 2 })
+    const mergedDefaultType = buildMergedParameterSourceScript(defaultTypeInline)
+    expect(mergedDefaultType?.script.data_sources?.[0]?.column_row_counts).toEqual({ username: 3, region: 1 })
   })
 
-  it('declines source merging until at least two eligible files are represented', () => {
+  it('rejects blank and duplicate sibling column headers in focused raw mode', () => {
+    const ds = source({
+      name: 'merged_parameters',
+      inline_data: 'username,region\nu1,US\nu2,CA',
+    })
+    expect(focusedRawWidthWarning(ds, 1, '', ['username', 'region'], [0])).toBe('')
+    expect(focusedRawWidthWarning(ds, 1, '\n', ['username', 'region'], [0])).toBe('')
+    expect(focusedRawWidthWarning(ds, 1, '   ', ['username', 'region'], [0])).toBe('Focused raw header cannot be blank.')
+    expect(focusedRawWidthWarning(ds, 1, ' \n', ['username', 'region'], [0])).toBe('Focused raw header cannot be blank.')
+    expect(focusedRawWidthWarning(ds, 1, '   \nu1\n', ['username', 'region'], [0])).toBe('Focused raw header cannot be blank.')
+    expect(focusedRawWidthWarning(ds, 1, '""\nu1\n', ['username', 'region'], [0])).toBe('Focused raw header cannot be blank.')
+    const tabDs = source({ name: 'tab_params', type: 'dat', delimiter: 'tab', inline_data: 'username\tregion\nu1\tUS' })
+    expect(focusedRawWidthWarning(tabDs, 1, ' \t ', ['username', 'region'], [0])).toContain('Focused raw view edits 1 column, but line 1 has 2 values.')
+    expect(focusedRawWidthWarning(ds, 2, 'username,\nu1,US\n', ['username', 'region'], [0, 1])).toBe('Focused raw header cannot be blank.')
+    expect(focusedRawWidthWarning(ds, 1, 'Region\nu1\n', ['username', 'region'], [0])).toBe('Focused raw header "Region" duplicates an existing column in this dataset.')
+    expect(focusedRawWidthWarning(ds, 1, 'login_id\nu1\n', ['username', 'region'], [0])).toBe('')
+
+    // Headerless datasets allow whitespace-only data cells while still enforcing column width and preserving configured columns.
+    const headerlessDs = source({
+      name: 'headerless_params',
+      first_row_header: false,
+      columns: ['username', 'region'],
+      inline_data: 'u1,US\nu2,CA',
+    })
+    expect(focusedRawWidthWarning(headerlessDs, 1, '   ', ['username', 'region'], [0])).toBe('')
+    expect(focusedRawWidthWarning(headerlessDs, 1, 'u1,extra\n', ['username', 'region'], [0])).toContain('Focused raw view edits 1 column, but line 1 has 2 values.')
+    const headerlessEdited = applyFocusedParameterDataEdit(headerlessDs, parseInlineData(headerlessDs), [0], 'u1\nu2\nu3')
+    expect(headerlessEdited.columns).toEqual(['username', 'region'])
+    expect(headerlessEdited.column_row_counts).toEqual({ username: 3, region: 2 })
+  })
+
+  it('declines source merging until at least two eligible files are represented and skips values-overridden parameters', () => {
     const script: ScriptDefinition = {
       ...EMPTY_SCRIPT,
       data_sources: [source()],
@@ -205,6 +558,20 @@ describe('script editor parameter data model', () => {
 
     expect(summarizeParameterSourceMerge(script)).toEqual({ canMerge: false, parameterCount: 1, sourceCount: 1 })
     expect(buildMergedParameterSourceScript(script)).toBeNull()
+
+    const overriddenByInlineValues: ScriptDefinition = {
+      ...EMPTY_SCRIPT,
+      data_sources: [
+        source({ name: 'users', inline_data: 'username\nalice\nbob' }),
+        source({ name: 'regions', inline_data: 'region\nUS\nCA' }),
+      ],
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users', column: 'username' },
+        { name: 'region', type: 'file', values: ['OVERRIDE_REGION'], data_source: 'regions', column: 'region' },
+      ],
+    }
+    expect(summarizeParameterSourceMerge(overriddenByInlineValues)).toEqual({ canMerge: false, parameterCount: 1, sourceCount: 1 })
+    expect(buildMergedParameterSourceScript(overriddenByInlineValues)).toBeNull()
   })
 })
 
@@ -257,5 +624,101 @@ describe('custom delimiter helpers', () => {
     expect(customDelimiterError('\\t')).toBe('Use Comma or Tab for that separator.')
     expect(customDelimiterError('"')).toBe('Quotes and line breaks cannot be used as a delimiter.')
     expect(customDelimiterError('\n')).toBe('Quotes and line breaks cannot be used as a delimiter.')
+  })
+
+  it('normalizes parameter types and excludes Values-overridden parameters in getSameLineParameterOptions', () => {
+    const parameters = [
+      { name: 'user', type: ' File ', data_source: 'users', column: 'username' },
+      { name: 'role', type: '', data_source: 'USERS', column: 'role' },
+      { name: 'overridden', type: 'file', values: ['inline'], data_source: 'users', column: 'username' },
+      { name: 'seq', type: 'counter', data_source: 'users', column: 'username' },
+    ]
+    expect(getSameLineParameterOptions(parameters, 0)).toEqual([
+      { label: 'role (role)', value: 'role' },
+    ])
+    expect(getSameLineParameterOptions(parameters, 2)).toEqual([])
+  })
+
+  it('normalizes padded or mixed-case source strategy when merging parameter sources', () => {
+    const paddedStrategyScript: ScriptDefinition = {
+      ...EMPTY_SCRIPT,
+      data_sources: [
+        source({ name: 'users', strategy: ' Sequential ', inline_data: 'username\nalice\nbob' }),
+        source({ name: 'regions', strategy: 'sequential', inline_data: 'region\nUS' }),
+      ],
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users', column: 'username' },
+        { name: 'region', type: 'file', data_source: 'regions', column: 'region' },
+      ],
+    }
+    const merged = buildMergedParameterSourceScript(paddedStrategyScript)
+    expect(merged?.script.data_sources?.[0].strategy).toBe('sequential')
+    expect(merged?.script.data_sources?.[0].column_row_counts).toEqual({ username: 2, region: 1 })
+  })
+
+  it('resolves parseFirstDataSourceValue accurately when start_row exceeds 512 rows', () => {
+    const bodyLines = Array.from({ length: 600 }, (_, i) => `row_${i + 1}`).join('\n')
+    const largeScript: ScriptDefinition = {
+      ...EMPTY_SCRIPT,
+      data_sources: [
+        source({
+          name: 'large_ds',
+          first_row_header: true,
+          inline_data: `val\n${bodyLines}`,
+        }),
+      ],
+      parameters: [],
+    }
+    expect(parseFirstDataSourceValue(largeScript, {
+      name: 'p',
+      type: 'file',
+      data_source: 'large_ds',
+      column: 'val',
+      start_row: 550,
+    })).toBe('row_550')
+
+    const jaggedLargeScript: ScriptDefinition = {
+      ...largeScript,
+      data_sources: [
+        source({
+          name: 'large_ds',
+          first_row_header: true,
+          inline_data: `val\n${bodyLines}`,
+          column_row_counts: { val: 520 },
+        }),
+      ],
+    }
+    expect(parseFirstDataSourceValue(jaggedLargeScript, {
+      name: 'p',
+      type: 'file',
+      data_source: 'large_ds',
+      column: 'val',
+      start_row: 550,
+      on_exhaustion: 'wrap',
+    })).toBe('row_30')
+    expect(parseFirstDataSourceValue(jaggedLargeScript, {
+      name: 'p',
+      type: 'file',
+      data_source: 'large_ds',
+      column: 'val',
+      start_row: 550,
+      on_exhaustion: 'last',
+    })).toBe('row_520')
+    expect(parseFirstDataSourceValue(jaggedLargeScript, {
+      name: 'p',
+      type: 'file',
+      data_source: 'large_ds',
+      column: 'val',
+      start_row: 550,
+      on_exhaustion: 'empty',
+    })).toBe('')
+    expect(parseFirstDataSourceValue(jaggedLargeScript, {
+      name: 'p',
+      type: 'file',
+      data_source: 'large_ds',
+      column: 'val',
+      start_row: 550,
+      on_exhaustion: 'error',
+    })).toBeUndefined()
   })
 })

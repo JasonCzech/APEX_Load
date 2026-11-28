@@ -1162,6 +1162,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -2058,6 +2059,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -9979,6 +9981,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -10846,6 +10849,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -11615,6 +11619,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -18006,6 +18011,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -18936,6 +18942,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -19682,6 +19689,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -20391,6 +20399,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -21003,6 +21012,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -21680,6 +21690,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -22362,6 +22373,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -23038,6 +23050,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -24892,6 +24905,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -25636,6 +25650,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -26127,6 +26142,7 @@ export interface operations {
                 };
                 "created_at"?: string;
                 "data_sources"?: Array<{
+                  "column_row_counts"?: Record<string, number>;
                   "columns"?: Array<string>;
                   "content_type"?: string;
                   "delimiter"?: string;
@@ -26898,6 +26914,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -27422,6 +27439,7 @@ export interface operations {
                 };
                 "created_at"?: string;
                 "data_sources"?: Array<{
+                  "column_row_counts"?: Record<string, number>;
                   "columns"?: Array<string>;
                   "content_type"?: string;
                   "delimiter"?: string;
@@ -27639,6 +27657,7 @@ export interface operations {
                 };
                 "created_at"?: string;
                 "data_sources"?: Array<{
+                  "column_row_counts"?: Record<string, number>;
                   "columns"?: Array<string>;
                   "content_type"?: string;
                   "delimiter"?: string;
@@ -31215,6 +31234,7 @@ export interface operations {
                   "websocket"?: Record<string, unknown>;
                 };
                 "data_sources"?: Array<{
+                  "column_row_counts"?: Record<string, number>;
                   "columns"?: Array<string>;
                   "content_type"?: string;
                   "delimiter"?: string;
@@ -31855,6 +31875,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -32333,6 +32354,7 @@ export interface operations {
                   "websocket"?: Record<string, unknown>;
                 };
                 "data_sources"?: Array<{
+                  "column_row_counts"?: Record<string, number>;
                   "columns"?: Array<string>;
                   "content_type"?: string;
                   "delimiter"?: string;
@@ -32973,6 +32995,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -33840,6 +33863,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -35722,6 +35746,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -36344,6 +36369,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -37167,6 +37193,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -37665,6 +37692,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -39801,6 +39829,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -40559,6 +40588,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -50371,6 +50401,7 @@ export interface operations {
           }>;
           "config"?: Record<string, unknown>;
           "data_sources"?: Array<{
+            "column_row_counts"?: Record<string, number>;
             "columns"?: Array<string>;
             "content_type"?: string;
             "delimiter"?: string;
@@ -54364,6 +54395,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -54838,6 +54870,7 @@ export interface operations {
                   "websocket"?: Record<string, unknown>;
                 };
                 "data_sources"?: Array<{
+                  "column_row_counts"?: Record<string, number>;
                   "columns"?: Array<string>;
                   "content_type"?: string;
                   "delimiter"?: string;
@@ -55478,6 +55511,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -75120,6 +75154,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -75899,6 +75934,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -76994,6 +77030,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -80007,6 +80044,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -111383,6 +111421,7 @@ export interface operations {
                   "websocket"?: Record<string, unknown>;
                 };
                 "data_sources"?: Array<{
+                  "column_row_counts"?: Record<string, number>;
                   "columns"?: Array<string>;
                   "content_type"?: string;
                   "delimiter"?: string;
@@ -112023,6 +112062,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -112772,6 +112812,7 @@ export interface operations {
                 };
               };
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -123079,6 +123120,7 @@ export interface operations {
         content: {
           "application/json": ({
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "name": string;
               "row_count"?: number;
@@ -133506,6 +133548,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -134259,6 +134302,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -139465,6 +139509,7 @@ export interface operations {
                     "websocket"?: Record<string, unknown>;
                   };
                   "data_sources"?: Array<{
+                    "column_row_counts"?: Record<string, number>;
                     "columns"?: Array<string>;
                     "content_type"?: string;
                     "delimiter"?: string;
@@ -140105,6 +140150,7 @@ export interface operations {
                 };
                 "created_at"?: string;
                 "data_sources"?: Array<{
+                  "column_row_counts"?: Record<string, number>;
                   "columns"?: Array<string>;
                   "content_type"?: string;
                   "delimiter"?: string;
@@ -158861,6 +158907,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -159913,6 +159960,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -160672,6 +160720,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -161500,6 +161549,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -162578,6 +162628,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -163324,6 +163375,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -164033,6 +164085,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -164645,6 +164698,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -164852,6 +164906,7 @@ export interface operations {
       content: {
         "application/json": {
           "data_sources"?: Array<{
+            "column_row_counts"?: Record<string, number>;
             "columns"?: Array<string>;
             "content_type"?: string;
             "delimiter"?: string;
@@ -164950,6 +165005,7 @@ export interface operations {
       content: {
         "application/json": {
           "data_sources"?: Array<{
+            "column_row_counts"?: Record<string, number>;
             "columns"?: Array<string>;
             "content_type"?: string;
             "delimiter"?: string;
@@ -165842,6 +165898,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -166586,6 +166643,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -167077,6 +167135,7 @@ export interface operations {
                 };
                 "created_at"?: string;
                 "data_sources"?: Array<{
+                  "column_row_counts"?: Record<string, number>;
                   "columns"?: Array<string>;
                   "content_type"?: string;
                   "delimiter"?: string;
@@ -169189,6 +169248,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -169938,6 +169998,7 @@ export interface operations {
                 };
               };
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -170682,6 +170743,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -187038,6 +187100,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -188400,6 +188463,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -199822,6 +199886,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -202063,6 +202128,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -202888,6 +202954,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -204221,6 +204288,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -206214,6 +206282,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -207711,6 +207780,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -210560,6 +210630,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -212700,6 +212771,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -214991,6 +215063,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -217447,6 +217520,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -219899,6 +219973,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -222355,6 +222430,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -237857,6 +237933,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -238614,6 +238691,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -245947,6 +246025,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -246418,6 +246497,7 @@ export interface operations {
                   "websocket"?: Record<string, unknown>;
                 };
                 "data_sources"?: Array<{
+                  "column_row_counts"?: Record<string, number>;
                   "columns"?: Array<string>;
                   "content_type"?: string;
                   "delimiter"?: string;
@@ -247058,6 +247138,7 @@ export interface operations {
               };
               "created_at"?: string;
               "data_sources"?: Array<{
+                "column_row_counts"?: Record<string, number>;
                 "columns"?: Array<string>;
                 "content_type"?: string;
                 "delimiter"?: string;
@@ -253518,6 +253599,7 @@ export interface operations {
           "application/json": {
             "content_type"?: string;
             "data_source": {
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -254273,6 +254355,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;
@@ -257034,6 +257117,7 @@ export interface operations {
             };
             "created_at"?: string;
             "data_sources"?: Array<{
+              "column_row_counts"?: Record<string, number>;
               "columns"?: Array<string>;
               "content_type"?: string;
               "delimiter"?: string;

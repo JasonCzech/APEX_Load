@@ -95,6 +95,11 @@ func (collector *importedCredentialCollector) collectScriptDataSourceTarget(
 	for _, value := range importedDataSourceColumnValues(collector.script.DataSources[index], column) {
 		collector.add(value)
 	}
+	if collector.templatePlan != nil {
+		if dsName := strings.TrimSpace(collector.script.DataSources[index].Name); dsName != "" {
+			collector.templatePlan.expressions["data."+dsName+"."+strings.TrimSpace(column)] = struct{}{}
+		}
+	}
 	return nil
 }
 
@@ -164,6 +169,12 @@ func importedDataSourceColumnValuesWithOptions(source dsl.DataSource, column str
 	columnIndex := importedDataSourceColumnIndex(columns, column)
 	if columnIndex < 0 {
 		return nil
+	}
+	resolvedColumn := strings.TrimSpace(columns[columnIndex])
+	if explicit, ok := lookupColumnRowCount(source.ColumnRowCounts, resolvedColumn); ok {
+		rows = rows[:min(max(0, explicit), len(rows))]
+	} else if explicit, ok := lookupColumnRowCount(source.ColumnRowCounts, strings.TrimSpace(column)); ok {
+		rows = rows[:min(max(0, explicit), len(rows))]
 	}
 	values := make([]string, 0, len(rows))
 	for _, row := range rows {

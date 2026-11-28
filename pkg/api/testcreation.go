@@ -4040,7 +4040,12 @@ func cloneDataSources(sources []dsl.DataSource) []dsl.DataSource {
 		return nil
 	}
 	out := make([]dsl.DataSource, len(sources))
-	copy(out, sources)
+	for i, source := range sources {
+		source.Columns = slices.Clone(source.Columns)
+		source.ColumnRowCounts = maps.Clone(source.ColumnRowCounts)
+		source.Fields = maps.Clone(source.Fields)
+		out[i] = source
+	}
 	return out
 }
 

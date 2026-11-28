@@ -8712,6 +8712,12 @@
     "DataSource": {
       "additionalProperties": false,
       "properties": {
+        "column_row_counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "type": "object"
+        },
         "columns": {
           "items": {
             "type": "string"

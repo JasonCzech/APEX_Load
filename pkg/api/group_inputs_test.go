@@ -1071,4 +1071,41 @@ func TestValidateBoundParameterColumnsMatchesTheEngineExactly(t *testing.T) {
 	if _, ok := dp.GetColumnValues("users", "username"); !ok {
 		t.Fatal("the engine should read the column the check accepted")
 	}
+
+	omittedCased := []dsl.Parameter{{Name: "login", Type: "", DataSource: "users", Column: "Username"}}
+	err = validateBoundParameterColumns(omittedCased, bindings, shared)
+	if err == nil || !strings.Contains(err.Error(), `but the data pool spells it "username"`) {
+		t.Fatalf("validateBoundParameterColumns(Type=\"\", Username) = %v, want spelling refusal", err)
+	}
+
+	liveBindings := []storage.ScenarioDataPoolBinding{{PoolID: "p1", Alias: "users", AccessMode: "live"}}
+	err = validateBoundParameterColumns([]dsl.Parameter{{Name: "login", Type: "", DataSource: "users", Column: "username"}}, liveBindings, nil)
+	if err == nil || !strings.Contains(err.Error(), "as a list parameter") {
+		t.Fatalf("validateBoundParameterColumns(Type=\"\", live) = %v, want 'as a list parameter'", err)
+	}
+
+	omittedParams := []dsl.Parameter{{Name: "login", Type: "", DataSource: "users", Column: "username"}}
+	needs, issues := evaluateBindingDataNeeds(
+		nil,
+		storage.DefaultProjectID,
+		"Buyers",
+		&dsl.Script{
+			Name:       "OmittedTypeNeed",
+			Protocol:   "http",
+			Parameters: omittedParams,
+		},
+		omittedParams,
+		[]layeredDataBinding{{layer: parameterPatchLayerScenario, binding: storage.ScenarioDataPoolBinding{PoolID: "p1", Alias: "users", AccessMode: "live"}}},
+		nil,
+		nil,
+		false,
+		true,
+		dataPoolLinkMode{},
+	)
+	if len(needs) != 1 || needs[0].Alias != "users" || !reflect.DeepEqual(needs[0].Columns, []string{"username"}) {
+		t.Fatalf("evaluateBindingDataNeeds(Type=\"\") needs = %+v, want users[username]", needs)
+	}
+	if len(issues) != 1 || !strings.Contains(issues[0].Message, "as a list parameter") {
+		t.Fatalf("evaluateBindingDataNeeds(Type=\"\") issues = %+v, want 'as a list parameter'", issues)
+	}
 }

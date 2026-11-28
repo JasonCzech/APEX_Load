@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -1275,6 +1276,35 @@ func validateDataSourceIssues(script *Script) []string {
 		if sourceType != DataSourceTypeDataPool && (strings.TrimSpace(source.PoolID) != "" || strings.TrimSpace(source.PoolName) != "") {
 			issues = append(issues, fmt.Sprintf("%s %q: pool_id and pool_name are only used by data_pool sources", label, name))
 		}
+		if len(source.ColumnRowCounts) > 0 {
+			switch sourceType {
+			case "", "csv", "dat":
+				keys := make([]string, 0, len(source.ColumnRowCounts))
+				for column := range source.ColumnRowCounts {
+					keys = append(keys, column)
+				}
+				sort.Strings(keys)
+				badKeyReported := false
+				for _, column := range keys {
+					trimmed := strings.TrimSpace(column)
+					if trimmed == "" || trimmed != column {
+						if !badKeyReported {
+							issues = append(issues, fmt.Sprintf("%s %q: column_row_counts keys must be non-empty column names without surrounding spaces", label, name))
+							badKeyReported = true
+						}
+						continue
+					}
+					count := source.ColumnRowCounts[column]
+					if count < 0 || count > MaxParameterRowIndex {
+						issues = append(issues, fmt.Sprintf("%s %q: column_row_counts[%q] must be between 0 and %d", label, name, column, MaxParameterRowIndex))
+					}
+				}
+			case DataSourceTypeDataPool:
+				// Reported by validateDataPoolLinkIssues alongside any other disallowed content/parsing fields.
+			default:
+				issues = append(issues, fmt.Sprintf("%s %q: column_row_counts is only used by csv and dat sources", label, name))
+			}
+		}
 		switch sourceType {
 		case "", "csv", "dat", "jsonl":
 			continue
@@ -1334,6 +1364,7 @@ func validateDataPoolLinkIssues(label, name string, source DataSource) []string 
 		{"content_type", strings.TrimSpace(source.ContentType) != ""},
 		{"delimiter", strings.TrimSpace(source.Delimiter) != ""},
 		{"first_row_header", source.FirstRowHeader},
+		{"column_row_counts", len(source.ColumnRowCounts) > 0},
 		{"fields", len(source.Fields) > 0},
 	} {
 		if field.set {
@@ -2292,22 +2323,25 @@ func validateParameterIssues(script *Script) []string {
 
 		switch paramType {
 		case "file":
-			if strings.TrimSpace(param.DataSource) == "" {
-				issues = append(issues, fmt.Sprintf("%s %q: data_source is required for file parameters", label, name))
-			}
-			if strings.TrimSpace(param.Column) == "" {
-				issues = append(issues, fmt.Sprintf("%s %q: column is required for file parameters", label, name))
-			}
-			issues = append(issues, validateParameterDataSourceBinding(label, name, param, dataSourcesByName)...)
-		case "list":
-			if len(param.Values) == 0 && strings.TrimSpace(param.DataSource) == "" {
-				issues = append(issues, fmt.Sprintf("%s %q: values or data_source is required for list parameters", label, name))
-			}
-			if strings.TrimSpace(param.DataSource) != "" && strings.TrimSpace(param.Column) == "" {
-				issues = append(issues, fmt.Sprintf("%s %q: column is required when data_source is set", label, name))
-			}
-			if strings.TrimSpace(param.DataSource) != "" {
+			if len(param.Values) == 0 {
+				if strings.TrimSpace(param.DataSource) == "" {
+					issues = append(issues, fmt.Sprintf("%s %q: data_source is required for file parameters", label, name))
+				}
+				if strings.TrimSpace(param.Column) == "" {
+					issues = append(issues, fmt.Sprintf("%s %q: column is required for file parameters", label, name))
+				}
 				issues = append(issues, validateParameterDataSourceBinding(label, name, param, dataSourcesByName)...)
+			}
+		case "list":
+			if len(param.Values) == 0 {
+				if strings.TrimSpace(param.DataSource) == "" {
+					issues = append(issues, fmt.Sprintf("%s %q: values or data_source is required for list parameters", label, name))
+				} else {
+					if strings.TrimSpace(param.Column) == "" {
+						issues = append(issues, fmt.Sprintf("%s %q: column is required when data_source is set", label, name))
+					}
+					issues = append(issues, validateParameterDataSourceBinding(label, name, param, dataSourcesByName)...)
+				}
 			}
 		case "random_number":
 			if param.Min > param.Max {

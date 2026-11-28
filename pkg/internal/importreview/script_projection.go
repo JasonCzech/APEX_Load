@@ -19,6 +19,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/scrub"
 	"io"
 	"maps"
+	"math"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -286,6 +287,8 @@ func MaskScriptDataSourceCredentials(script *dsl.Script) {
 		return
 	}
 	credentialParameterNames := make(map[string]struct{})
+	parameterValuesLocatorIndexes := make(map[int]struct{})
+	sensitiveColumnsByIndex := make(map[int][]string)
 	if script.Metadata != nil && script.Metadata.Import != nil {
 		for _, name := range ImportPreservedStringSlice(
 			script.Metadata.Import.Preserved[dsl.ImportPreservedCredentialParameterNamesKey],
@@ -294,15 +297,40 @@ func MaskScriptDataSourceCredentials(script *dsl.Script) {
 				credentialParameterNames[name] = struct{}{}
 			}
 		}
+		if items, ok := credentialTargetItems(
+			script.Metadata.Import.Preserved[dsl.ImportPreservedCredentialTargetsMetadataKey],
+		); ok {
+			for _, item := range items {
+				m, isMap := item.(map[string]any)
+				if !isMap {
+					continue
+				}
+				field, _ := m["field"].(string)
+				if paramIdx, isParam := parseTopLevelBracketIndex(field, topLevelParameterTargetPrefix, topLevelParameterTargetSuffix); isParam {
+					if paramIdx < len(script.Parameters) {
+						parameterValuesLocatorIndexes[paramIdx] = struct{}{}
+					}
+					continue
+				}
+				if dsIdx, isDS := parseTopLevelBracketIndex(field, topLevelDataSourceTargetPrefix, topLevelDataSourceTargetSuffix); isDS {
+					pointer, _ := m["pointer"].(string)
+					if col := strings.TrimSpace(pointer); col != "" && dsIdx < len(script.DataSources) {
+						sensitiveColumnsByIndex[dsIdx] = append(sensitiveColumnsByIndex[dsIdx], col)
+					}
+				}
+			}
+		}
 	}
 	sensitiveColumns := make(map[string][]string)
 	for index := range script.Parameters {
 		parameter := &script.Parameters[index]
 		_, provenCredentialSource := credentialParameterNames[CanonicalCredentialParameterName(parameter.Name)]
+		_, hasValuesLocator := parameterValuesLocatorIndexes[index]
+		readsDataSource := parameterReadsDataSourceColumn(*parameter)
 		sensitive := provenCredentialSource ||
 			IsSensitiveScriptKey(parameter.Name) ||
-			IsSensitiveScriptKey(parameter.Column)
-		if sensitive {
+			(readsDataSource && IsSensitiveScriptKey(parameter.Column))
+		if sensitive || hasValuesLocator {
 			for valueIndex, value := range parameter.Values {
 				if value == "" || IsPortableTemplateBinding(value) ||
 					strings.Contains(value, MaskedScriptSecret) {
@@ -312,7 +340,7 @@ func MaskScriptDataSourceCredentials(script *dsl.Script) {
 			}
 		}
 		sourceName := strings.ToLower(strings.TrimSpace(parameter.DataSource))
-		if sourceName == "" || !sensitive {
+		if !sensitive || !readsDataSource {
 			continue
 		}
 		sensitiveColumns[sourceName] = append(
@@ -340,6 +368,12 @@ func MaskScriptDataSourceCredentials(script *dsl.Script) {
 	for index := range script.DataSources {
 		source := &script.DataSources[index]
 		requiredColumns := sensitiveColumns[strings.ToLower(strings.TrimSpace(source.Name))]
+		if indexedCols := sensitiveColumnsByIndex[index]; len(indexedCols) > 0 {
+			combined := make([]string, 0, len(requiredColumns)+len(indexedCols))
+			combined = append(combined, requiredColumns...)
+			combined = append(combined, indexedCols...)
+			requiredColumns = combined
+		}
 		sourceSensitive := IsSensitiveScriptKey(source.Name)
 		if strings.TrimSpace(source.InlineData) == "" {
 			continue
@@ -505,6 +539,7 @@ func ProjectScriptDataSourceTable(
 	reader.Comma = delimiter
 	reader.FieldsPerRecord = -1
 	reader.LazyQuotes = true
+	reader.TrimLeadingSpace = !unicode.IsSpace(delimiter)
 
 	records := make([][]string, 0, 16)
 	cellCount := 0
@@ -588,7 +623,7 @@ func ProjectScriptDataSourceTable(
 	writer.Comma = delimiter
 	writer.UseCRLF = strings.Contains(source.InlineData, "\r\n")
 	for _, record := range records {
-		if err := writer.Write(record); err != nil {
+		if err := writeProjectedScriptDataSourceRecord(&output, writer, delimiter, writer.UseCRLF, record); err != nil {
 			return "", false, false
 		}
 	}
@@ -604,6 +639,59 @@ func ProjectScriptDataSourceTable(
 		}
 	}
 	return projected, true, true
+}
+
+func writeProjectedScriptDataSourceRecord(
+	output *bytes.Buffer,
+	writer *csv.Writer,
+	delimiter rune,
+	useCRLF bool,
+	record []string,
+) error {
+	lineEnding := "\n"
+	if useCRLF {
+		lineEnding = "\r\n"
+	}
+	if len(record) == 1 && record[0] == "" {
+		writer.Flush()
+		if err := writer.Error(); err != nil {
+			return err
+		}
+		output.WriteString("\"\"" + lineEnding)
+		return nil
+	}
+	if unicode.IsSpace(delimiter) {
+		hasEmpty := false
+		for _, cell := range record {
+			if cell == "" {
+				hasEmpty = true
+				break
+			}
+		}
+		if hasEmpty {
+			writer.Flush()
+			if err := writer.Error(); err != nil {
+				return err
+			}
+			for i, cell := range record {
+				if i > 0 {
+					output.WriteRune(delimiter)
+				}
+				if cell == "" {
+					output.WriteString("\"\"")
+				} else if strings.ContainsRune(cell, delimiter) || strings.ContainsAny(cell, "\"\r\n\t,") {
+					output.WriteByte('"')
+					output.WriteString(strings.ReplaceAll(cell, "\"", "\"\""))
+					output.WriteByte('"')
+				} else {
+					output.WriteString(cell)
+				}
+			}
+			output.WriteString(lineEnding)
+			return nil
+		}
+	}
+	return writer.Write(record)
 }
 
 func ScriptDataSourceRecordLooksLikeCredentialHeader(record, requiredColumns []string) bool {
@@ -847,6 +935,7 @@ func ProjectedMessageIDsAsRecorded(raw, projected string) string {
 
 type ScriptProjectionContext struct {
 	TextMemo            *ImportProjectionTextMemo
+	depth               int
 	transactionParams   bool
 	transactionFunction string
 	label               bool
@@ -859,7 +948,10 @@ type ScriptProjectionContext struct {
 	// actionMetadata is set on the metadata map of an action-shaped object
 	// (one with a string type), not on a map merely named metadata inside
 	// configuration or parameters.
-	actionMetadata bool
+	actionMetadata  bool
+	dataSourceList  bool
+	dataSource      bool
+	columnRowCounts bool
 }
 
 func ProjectScriptNode(value any, ctx ScriptProjectionContext) any {
@@ -881,6 +973,10 @@ func ProjectScriptNode(value any, ctx ScriptProjectionContext) any {
 		credentialValue := ScriptMapHasCredentialValue(typed)
 		out := make(map[string]any, len(typed))
 		for key, child := range typed {
+			if ctx.columnRowCounts && isNumericScriptProjectionValue(child) {
+				out[key] = child
+				continue
+			}
 			if ctx.metadata &&
 				key == dsl.ImportPreservedCredentialTargetsMetadataKey {
 				// These are server-authored structural locators, not source
@@ -1040,6 +1136,7 @@ func ProjectScriptNode(value any, ctx ScriptProjectionContext) any {
 			}
 			childCtx := ScriptProjectionContext{
 				TextMemo:          ctx.TextMemo,
+				depth:             ctx.depth + 1,
 				transactionParams: key == "params" && typed["type"] == "source_transaction",
 				label:             ctx.label && (key == "value" || key == "raw"),
 				key:               key,
@@ -1048,6 +1145,8 @@ func ProjectScriptNode(value any, ctx ScriptProjectionContext) any {
 				headerList:        IsScriptHeaderList(key),
 				secretBindings:    IsScriptSecretBindingsMap(key),
 				metadata:          ctx.metadata || NormalizeScriptFieldName(key) == "metadata",
+				dataSourceList:    ctx.depth == 0 && !ctx.metadata && !ctx.opaqueMap && NormalizeScriptFieldName(key) == "datasources",
+				columnRowCounts:   ctx.dataSource && !ctx.metadata && !ctx.opaqueMap && key == "column_row_counts",
 			}
 			if !ctx.metadata && !ctx.opaqueMap && NormalizeScriptFieldName(key) == "metadata" {
 				_, actionShaped := typed["type"].(string)
@@ -1067,6 +1166,14 @@ func ProjectScriptNode(value any, ctx ScriptProjectionContext) any {
 		out := make([]any, len(typed))
 		for i, child := range typed {
 			childCtx := ctx
+			childCtx.depth = ctx.depth + 1
+			if ctx.dataSourceList && ctx.depth == 1 {
+				childCtx = ScriptProjectionContext{
+					TextMemo:   ctx.TextMemo,
+					depth:      ctx.depth + 1,
+					dataSource: true,
+				}
+			}
 			childCtx.label = credential.TransactionLabelArgument(ctx.transactionFunction, i)
 			out[i] = ProjectScriptNode(child, childCtx)
 		}
@@ -1093,17 +1200,25 @@ func ProjectScriptNode(value any, ctx ScriptProjectionContext) any {
 // a credential-preserving import. Any other value under that key, text above
 // all, is masked like every secret-named value.
 func isSecretGatedCount(key string, value any) bool {
-	if NormalizeScriptFieldName(key) != "secretgated" || value == nil {
+	return NormalizeScriptFieldName(key) == "secretgated" && isNumericScriptProjectionValue(value)
+}
+
+func isNumericScriptProjectionValue(value any) bool {
+	if value == nil {
 		return false
 	}
-	if _, number := value.(json.Number); number {
-		return true
+	if num, ok := value.(json.Number); ok {
+		parsed, err := strconv.ParseFloat(string(num), 64)
+		return err == nil && !math.IsNaN(parsed) && !math.IsInf(parsed, 0)
 	}
-	switch reflect.ValueOf(value).Kind() {
+	rv := reflect.ValueOf(value)
+	switch rv.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
-		reflect.Float32, reflect.Float64:
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		return true
+	case reflect.Float32, reflect.Float64:
+		f := rv.Float()
+		return !math.IsNaN(f) && !math.IsInf(f, 0)
 	default:
 		return false
 	}

@@ -10,6 +10,7 @@ import { analyzeVariableReadiness } from './variableFlow'
 import { unsupportedDatabaseDriverIssue } from './protocolRuntimeOptions'
 import { proxyCredentialBlockerText, withoutProxyCredentials } from './proxyCredentialSecrets'
 import { activeProxyOnlySecretRefs, inactiveProxySecretCheckDetail, withoutInactiveProxySecretNames } from './scriptSecretReferenceModel'
+import { parameterReadsDataset } from './dslParameterCatalog'
 
 type ScriptWithPhases = ScriptDefinition & {
   init?: ScriptActionDefinition[]
@@ -583,6 +584,7 @@ function buildDataWarnings(script: ScriptDefinition): string[] {
   })
 
   ;(script.parameters || []).forEach(parameter => {
+    if (!parameterReadsDataset(parameter)) return
     const sourceName = parameter.data_source?.trim()
     if (sourceName && !sourceNames.has(sourceName)) {
       warnings.push(`Parameter ${parameter.name || 'unnamed'} references missing data source ${sourceName}.`)

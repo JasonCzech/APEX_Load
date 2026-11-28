@@ -91,6 +91,24 @@ describe('dataWorkspaceModel', () => {
     }
     const nav = buildDataWorkspaceNav({ script, sharedUsage: [], unreviewedRawDatasets: new Set(), unboundAliases: new Set() })
     expect(nav.datasets[0].subtitle).toBe('1,204 rows · 1 col')
+
+    const jaggedScript: ScriptDefinition = {
+      ...baseScript,
+      parameters: [
+        { name: 'user', type: 'file', data_source: 'merged_parameters', column: 'username' },
+        { name: 'region', type: 'file', data_source: 'merged_parameters', column: 'region' },
+      ],
+      data_sources: [{
+        name: 'merged_parameters',
+        type: 'csv',
+        strategy: 'sequential',
+        first_row_header: true,
+        inline_data: 'username,region\nu1,US\nu2,CA\nu3,\nu4,',
+        column_row_counts: { username: 4, region: 2 },
+      }],
+    }
+    const jaggedNav = buildDataWorkspaceNav({ script: jaggedScript, sharedUsage: [], unreviewedRawDatasets: new Set(), unboundAliases: new Set() })
+    expect(jaggedNav.datasets[0].subtitle).toBe('2–4 rows · 2 cols · 2 parameters')
   })
 
   it('includes reference count on parameters and binding mismatch + also-a-dataset badges case-insensitively', () => {
@@ -217,5 +235,23 @@ describe('dataWorkspaceModel', () => {
     const usage = scriptDataUsage(linkedScript)
     expect(forEachSourceOptions(linkedScript, usage)[0].columns).toEqual(['id', 'old'])
     expect(forEachSourceOptions(linkedScript, usage, { customers: { columns: ['id', 'newcol'], poolName: 'Customer accounts' } })[0].columns).toEqual(['id', 'newcol'])
+  })
+
+  it('ignores residual data_source on values-overridden file and list parameters in nav badges and mapped counts', () => {
+    const overriddenScript: ScriptDefinition = {
+      ...baseScript,
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'username\nalice\nbob' },
+      ],
+      parameters: [
+        { name: 'backed_user', type: 'file', data_source: 'users', column: 'username' },
+        { name: 'overridden_file', type: 'file', values: ['override_a'], data_source: 'missing_ds', column: '' },
+        { name: 'overridden_list', type: 'list', values: ['override_b'], data_source: 'users', column: 'username' },
+      ],
+    }
+    const nav = buildDataWorkspaceNav({ script: overriddenScript, sharedUsage: [] })
+    expect(nav.parameters.find(item => item.label === 'overridden_file')?.badge).toBeUndefined()
+    expect(nav.parameters.find(item => item.label === 'overridden_list')?.subtitle).not.toContain('users')
+    expect(nav.datasets[0].subtitle).toContain('1 parameter')
   })
 })

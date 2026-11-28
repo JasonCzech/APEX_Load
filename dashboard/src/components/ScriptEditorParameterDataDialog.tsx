@@ -52,6 +52,8 @@ import {
 import ParameterForm, { type ParameterPatch } from './ParameterForm'
 import type { DataGridPaste } from './ux/DataRowGrid'
 import {
+  canonicalParameterType,
+  parameterReadsDataset,
   parameterTypeMeta,
   pruneParameterForType,
   useDslParameterCatalog,
@@ -67,7 +69,7 @@ import {
   normalizeParameterDataLookup,
 } from './scriptEditorImportModel'
 import {
-  getParameterDataColumnIndexes,
+  getExactParameterDataColumnIndexes,
   getSameLineParameterOptions,
   hasUnreviewedRawDraft,
   type ParameterSourceMergeSummary,
@@ -130,7 +132,7 @@ export interface ParameterDataDialogProps {
   dataEditorMode: Record<number, 'grid' | 'raw'>
   dataSourceHistory: Record<number, DataSourceHistory>
   onAddDataColumn: (idx: number) => void
-  onAddDataRow: (idx: number) => void
+  onAddDataRow: (idx: number, focusedColumnIndexes?: number[]) => void
   onAddParameter: (type?: string) => void
   onApplyDedupeHeaders: (idx: number) => void
   onApplyFillHeaders: (idx: number) => void
@@ -141,15 +143,16 @@ export interface ParameterDataDialogProps {
   onClose?: () => void
   onExportDataSourceFile: (source: DataSourceConfig, idx: number) => void
   onImportDataSourceFile: (idx: number, file: File | null) => void
-  onRedoDataSource: (idx: number) => void
+  onRedoDataSource: (idx: number) => boolean | void
   onRemoveDataColumn: (idx: number, colIdx: number) => void
-  onRemoveDataRow: (idx: number, rowIdx: number) => void
+  onRemoveDataRow: (idx: number, rowIdx: number, focusedColumnIndexes?: number[]) => boolean | void
   onToggleDataEditorMode: (idx: number) => void
-  onUndoDataSource: (idx: number) => void
+  onUndoDataSource: (idx: number) => boolean | void
   onUpdateDataCell: (idx: number, rowIdx: number, colIdx: number, value: string) => Promise<boolean | string | void> | boolean | string | void
   onUpdateDataColumnName: (idx: number, colIdx: number, value: string) => Promise<boolean | string | void> | boolean | string | void
-  onPasteDataCells?: (idx: number, paste: DataGridPaste) => Promise<boolean | string | void> | boolean | string | void
+  onPasteDataCells?: (idx: number, paste: DataGridPaste, focusedColumnIndexes?: number[]) => Promise<boolean | string | void> | boolean | string | void
   onUpdateDataSource: (idx: number, field: keyof DataSourceConfig, value: unknown, trackHistory?: boolean) => void
+  onReplaceDataSource?: (idx: number, next: DataSourceConfig, trackHistory?: boolean, validationError?: string) => void
   onUpdateParameter: (idx: number, field: keyof ParameterConfig, value: unknown) => void
   onUpdateParameterDraftName: (value: string) => void
   onUpdateParameterDraftValue: (value: string) => void
@@ -306,7 +309,8 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
     if (openDataEditor === null) return
     const sourceName = script.data_sources?.[openDataEditor]?.name
     const currentParameter = selectedParameterIdx !== null ? script.parameters?.[selectedParameterIdx] : null
-    const currentSource = normalizeParameterDataLookup(currentParameter?.data_source)
+    const currentReadsDataset = parameterReadsDataset(currentParameter)
+    const currentSource = currentReadsDataset ? normalizeParameterDataLookup(currentParameter?.data_source) : ''
     const previousSource = previousSelectedSourceRef.current
     previousSelectedSourceRef.current = selectedParameterIdx === null
       ? null
@@ -316,14 +320,14 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
     // selection and move the open data editor with it; otherwise the old source
     // effect selects that source's first parameter and appears to undo the edit.
     if (currentParameter && previousSource?.index === selectedParameterIdx && previousSource.source !== currentSource) {
-      const nextSourceIndex = findDataSourceIndexByName(script.data_sources, currentParameter.data_source)
+      const nextSourceIndex = currentReadsDataset ? findDataSourceIndexByName(script.data_sources, currentParameter.data_source) : null
       if (nextSourceIndex !== null && nextSourceIndex !== openDataEditor) onSelectDataSource(nextSourceIndex)
       return
     }
 
     const parameterIndex = findFirstParameterIndexByDataSource(script.parameters, sourceName)
     if (parameterIndex === null) return
-    if (currentParameter && normalizeParameterDataLookup(currentParameter.data_source) === normalizeParameterDataLookup(sourceName)) {
+    if (currentParameter && currentReadsDataset && normalizeParameterDataLookup(currentParameter.data_source) === normalizeParameterDataLookup(sourceName)) {
       return
     }
     onSelectParameter(parameterIndex)
@@ -392,7 +396,9 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
     ),
     [activeSection, activeSharedAlias, effectiveUserChoseSection, nav, openDataEditor, selectedParameterIdx],
   )
-  const selectedSourceIndexForParameter = findDataSourceIndexByName(script.data_sources, selectedParameter?.data_source)
+  const selectedSourceIndexForParameter = parameterReadsDataset(selectedParameter)
+    ? findDataSourceIndexByName(script.data_sources, selectedParameter?.data_source)
+    : null
 
   const dialog = (
       <div
@@ -452,7 +458,17 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                   onLink={props.dataPoolLinking?.onLinkNew ? () => props.dataPoolLinking?.onLinkNew?.() : undefined}
                 />
                 {selection.section === 'datasets' && props.onMergeSources && (
-                  <button type="button" className="btn btn-sm btn-secondary" disabled={!props.mergeSummary?.canMerge} onClick={props.onMergeSources}>Merge compatible sources</button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-secondary"
+                    disabled={!props.mergeSummary?.canMerge}
+                    onClick={props.onMergeSources}
+                    title={props.mergeSummary?.canMerge
+                      ? `Merge ${props.mergeSummary.sourceCount} source files for ${props.mergeSummary.parameterCount} parameters`
+                      : 'Requires at least two compatible inline .dat or .csv sources with matching strategies and no unbound or directly referenced columns'}
+                  >
+                    Merge compatible sources
+                  </button>
                 )}
                 {props.toolbarActions}
               </>
@@ -482,7 +498,8 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                   onClick={() => {
                     setActiveSection('parameters')
                     onSelectParameter(item.index!)
-                    onSelectDataSource(findDataSourceIndexByName(script.data_sources, script.parameters?.[item.index!]?.data_source))
+                    const clickedParam = script.parameters?.[item.index!]
+                    onSelectDataSource(parameterReadsDataset(clickedParam) ? findDataSourceIndexByName(script.data_sources, clickedParam?.data_source) : null)
                   }}
                 />
               ))}
@@ -563,6 +580,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             onUpdateDataColumnName={onUpdateDataColumnName}
             onPasteDataCells={onPasteDataCells}
             onUpdateDataSource={onUpdateDataSource}
+            onReplaceDataSource={props.onReplaceDataSource}
             rawDrafts={rawDrafts}
             onRawDraftChange={updateRawDraftForSource}
             onUpdateParameter={(field, value) => {
@@ -605,7 +623,8 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                     onShowParameter={index => {
                       setActiveSection('parameters')
                       onSelectParameter(index)
-                      onSelectDataSource(findDataSourceIndexByName(script.data_sources, script.parameters?.[index]?.data_source))
+                      const targetParam = script.parameters?.[index]
+                      onSelectDataSource(parameterReadsDataset(targetParam) ? findDataSourceIndexByName(script.data_sources, targetParam?.data_source) : null)
                     }}
                   />
                 )
@@ -696,7 +715,7 @@ function AddParameterDialog({
   const [fileError, setFileError] = useState('')
   const [linkRefusal, setLinkRefusal] = useState('')
 
-  const parameterType = draft.type || 'list'
+  const parameterType = canonicalParameterType(draft.type, catalog) || 'list'
   const isDataBacked = parameterType === 'file' || parameterType === 'list'
   const typeSummary = parameterTypeMeta(parameterType, catalog)?.summary
 
@@ -715,11 +734,12 @@ function AddParameterDialog({
 
   const handleTypeChange = (nextType: string) => {
     setDraft(prev => {
-      const rowType = nextType === 'file' || nextType === 'list'
+      const canonicalNext = canonicalParameterType(nextType, catalog) || 'list'
+      const rowType = canonicalNext === 'file' || canonicalNext === 'list'
       const importedColumns = importedSource ? dataSourceColumns(importedSource).filter(Boolean) : []
       const base = {
         name: prev.name,
-        type: nextType,
+        type: canonicalNext,
         update: prev.update,
         ...(rowType
           ? {
@@ -728,7 +748,7 @@ function AddParameterDialog({
           }
           : {}),
       } as ParameterConfig
-      return pruneParameterForType(applyParameterTypeDefaults(base, nextType), catalog)
+      return pruneParameterForType(applyParameterTypeDefaults(base, canonicalNext), catalog)
     })
   }
 
@@ -774,7 +794,8 @@ function AddParameterDialog({
       setImportedSource(nextSource)
       setFileError('')
       setDraft(prev => {
-        const nextType = prev.type === 'file' || prev.type === 'list' ? prev.type : 'file'
+        const prevCanonical = canonicalParameterType(prev.type, catalog) || 'list'
+        const nextType = prevCanonical === 'file' || prevCanonical === 'list' ? prevCanonical : 'file'
         return pruneParameterForType({
           ...applyParameterTypeDefaults({ ...prev, type: nextType }, nextType),
           type: nextType,
@@ -1032,7 +1053,7 @@ interface ParameterDataDetailProps {
   dataEditorMode: Record<number, 'grid' | 'raw'>
   dataSourceHistory: Record<number, DataSourceHistory>
   onAddDataColumn: (idx: number) => void
-  onAddDataRow: (idx: number) => void
+  onAddDataRow: (idx: number, focusedColumnIndexes?: number[]) => void
   onAddParameter: () => void
   onApplyDedupeHeaders: (idx: number) => void
   onApplyFillHeaders: (idx: number) => void
@@ -1040,17 +1061,18 @@ interface ParameterDataDetailProps {
   onAutoFixDataSource: (idx: number) => void
   onExportDataSourceFile: (source: DataSourceConfig, idx: number) => void
   onImportDataSourceFile: (idx: number, file: File | null) => void
-  onRedoDataSource: (idx: number) => void
+  onRedoDataSource: (idx: number) => boolean | void
   onRemoveDataColumn: (idx: number, colIdx: number) => void
-  onRemoveDataRow: (idx: number, rowIdx: number) => void
+  onRemoveDataRow: (idx: number, rowIdx: number, focusedColumnIndexes?: number[]) => boolean | void
   onToggleDataEditorMode: (idx: number) => void
-  onUndoDataSource: (idx: number) => void
+  onUndoDataSource: (idx: number) => boolean | void
   onUpdateDataCell: (idx: number, rowIdx: number, colIdx: number, value: string) => Promise<boolean | string | void> | boolean | string | void
   onUpdateDataColumnName: (idx: number, colIdx: number, value: string) => Promise<boolean | string | void> | boolean | string | void
-  onPasteDataCells?: (idx: number, paste: DataGridPaste) => Promise<boolean | string | void> | boolean | string | void
+  onPasteDataCells?: (idx: number, paste: DataGridPaste, focusedColumnIndexes?: number[]) => Promise<boolean | string | void> | boolean | string | void
   rawDrafts?: Record<string, DatasetRawDraft>
   onRawDraftChange?: (sourceName: string, draft: DatasetRawDraft | null) => void
   onUpdateDataSource: (idx: number, field: keyof DataSourceConfig, value: unknown, trackHistory?: boolean) => void
+  onReplaceDataSource?: (idx: number, next: DataSourceConfig, trackHistory?: boolean, validationError?: string) => void
   onUpdateParameter: (field: keyof ParameterConfig, value: unknown) => void
   script: ScriptData
   selectedParameter: ParameterConfig | null
@@ -1089,6 +1111,7 @@ function ParameterDataDetail({
   rawDrafts,
   onRawDraftChange,
   onUpdateDataSource,
+  onReplaceDataSource,
   onUpdateParameter,
   script,
   selectedParameter,
@@ -1098,6 +1121,7 @@ function ParameterDataDetail({
   onDetailTabChange,
   linkedColumns,
 }: ParameterDataDetailProps) {
+  const { catalog } = useDslParameterCatalog()
   const [internalDetailTab, setInternalDetailTab] = useState<ParameterDetailTab>(() => (readOnly ? 'data' : 'info'))
   const [userChoseDetailTab, setUserChoseDetailTab] = useState(false)
   const detailTab = controlledDetailTab ?? internalDetailTab
@@ -1117,75 +1141,60 @@ function ParameterDataDetail({
     )
   }
 
-  const parameterType = selectedParameter.type || 'list'
+  const parameterType = canonicalParameterType(selectedParameter.type, catalog) || 'list'
   const parameterName = selectedParameter.name || `Parameter ${selectedParameterIdx + 1}`
   const isDataBacked = parameterType === 'file' || parameterType === 'list'
-  const selectedSourceIndex = isDataBacked
+  const hasInlineListValues = isDataBacked && (selectedParameter.values?.length || 0) > 0
+  const selectedSourceIndex = parameterReadsDataset(selectedParameter, catalog)
     ? findDataSourceIndexByName(script.data_sources, selectedParameter.data_source)
     : null
   const selectedSource = selectedSourceIndex !== null ? script.data_sources?.[selectedSourceIndex] || null : null
   const selectedParsed = selectedSource ? parseInlineData(selectedSource) : null
   const selectedSourceSummary = selectedSource ? summarizeInlineData(selectedSource) : null
   const selectedSourceWarnings = selectedSource ? validateInlineData(selectedSource) : []
-  const selectedColumnIndexes = selectedParsed ? getParameterDataColumnIndexes(selectedParameter, selectedParsed.columns) : []
+  const selectedColumnIndexes = selectedParsed ? getExactParameterDataColumnIndexes(selectedParameter, selectedParsed.columns) : []
   const externalSourceReference = getExternalDataSourceReference(selectedSource)
-  const hasInlineListValues = parameterType === 'list' && (selectedParameter.values?.length || 0) > 0 && !selectedParameter.data_source?.trim()
 
+  const emptyState = (children: ReactNode) => <div className="parameter-empty-state">{children}</div>
   const renderDataSourceDetail = () => {
     if (!isDataBacked) return null
     if (hasInlineListValues) {
-      return (
-        <div className="parameter-empty-state">
-          {parameterName} uses inline list values. Edit those values in the Data mapping section above.
-        </div>
-      )
+      return emptyState(`${parameterName} uses inline list values. Edit those values in the Data mapping section above.`)
     }
     if (!selectedParameter.data_source?.trim()) {
-      return (
-        <div className="parameter-empty-state">
-          {parameterName} is not mapped to a data source yet. Set Data source and Column above to display file data.
-        </div>
-      )
+      return emptyState(`${parameterName} is not mapped to a data source yet. Set Data source and Column above to display file data.`)
     }
     if (selectedSource && isLinkedDataset(selectedSource)) {
-      return <div className="parameter-empty-state">
+      return emptyState(<>
         Rows come from the data pool {selectedSource.pool_name || 'this dataset links'}.{' '}
         {onOpenDataset && <button type="button" className="link-button" onClick={onOpenDataset}>Open the dataset</button>}
-      </div>
+      </>)
     }
     if (selectedSource && !isDelimitedDataSource(selectedSource)) {
-      return <div className="parameter-empty-state">{selectedSource.type.toUpperCase()} data is read-only here. Edit this data source in the DSL tab.</div>
+      return emptyState(`${selectedSource.type.toUpperCase()} data is read-only here. Edit this data source in the DSL tab.`)
     }
     if (!selectedSource || selectedSourceIndex === null || !selectedParsed || !selectedSourceSummary) {
-      return (
-        <div className="parameter-empty-state">
-          The mapped data source for {parameterName} could not be found. Update the Data source field above.
-        </div>
-      )
+      return emptyState(`The mapped data source for ${parameterName} could not be found. Update the Data source field above.`)
     }
     if (externalSourceReference) {
-      return (
-        <div className="parameter-empty-state">
-          Data lives in <span className="cell-mono">{externalSourceReference}</span>; contents are not available for preview.
-        </div>
-      )
+      return emptyState(<>Data lives in <span className="cell-mono">{externalSourceReference}</span>; contents are not available for preview.</>)
     }
     if (selectedColumnIndexes.length === 0) {
-      return (
-        <div className="parameter-empty-state">
-          {parameterName} is mapped to {selectedParameter.data_source}, but its Column does not match this file. Update the Column field above.
-        </div>
-      )
+      return emptyState(`${parameterName} is mapped to ${selectedParameter.data_source}, but its Column does not match this file. Update the Column field above.`)
     }
 
     return (
       <div className="parameter-data-selected-view">
         <p className="parameter-scope-note">
-          Shared dataset: {selectedSource.name}. Edits affect {(script.parameters || []).filter(parameter => normalizeParameterDataLookup(parameter.data_source) === normalizeParameterDataLookup(selectedSource.name)).length} parameters. Selected column: <strong>{selectedParameter.column}</strong>.{' '}
+          Shared dataset: {selectedSource.name}. Edits affect {(script.parameters || []).filter(parameter => (
+            parameterReadsDataset(parameter, catalog) && normalizeParameterDataLookup(parameter.data_source) === normalizeParameterDataLookup(selectedSource.name)
+          )).length} parameters. Selected column: <strong>{selectedParameter.column}</strong>.{' '}
           {onOpenDataset && (
             <button type="button" className="link-button" onClick={onOpenDataset}>Open the dataset</button>
           )}
         </p>
+        {/* Parameters -> Data renders the shared dataset in full with highlightedColumnIndexes
+            so same-row sibling columns stay visible and rawDrafts stay keyed per dataset. */}
         <ParameterDataEditor
           readOnly={readOnly}
           dataEditorMode={dataEditorMode[selectedSourceIndex] || 'grid'}
@@ -1209,6 +1218,7 @@ function ParameterDataDetail({
           onUpdateDataColumnName={onUpdateDataColumnName}
           onPasteDataCells={onPasteDataCells}
           onUpdateDataSource={onUpdateDataSource}
+          onReplaceDataSource={onReplaceDataSource}
           rawDraft={rawDrafts?.[rawDraftKey(selectedSource.name)] ?? null}
           onRawDraftChange={next => onRawDraftChange?.(selectedSource.name, next)}
           parsed={selectedParsed}
@@ -1390,8 +1400,9 @@ function ParameterInfoPanel({
   linkedColumns,
 }: ParameterInfoPanelProps) {
   const { catalog } = useDslParameterCatalog()
-  const parameterType = parameter.type || 'list'
+  const parameterType = canonicalParameterType(parameter.type, catalog) || 'list'
   const isDataBacked = parameterType === 'file' || parameterType === 'list'
+  const readsDataset = parameterReadsDataset(parameter, catalog)
   const sameLineOptions = getSameLineParameterOptions(parameters, selectedParameterIdx)
   const sameRowAs = parameter.same_line_as?.trim()
     ? findParameterByName(parameters, parameter.same_line_as)?.name || parameter.same_line_as.trim()
@@ -1409,11 +1420,11 @@ function ParameterInfoPanel({
             <>
               <div>
                 <dt>Data source</dt>
-                <dd>{selectedSource?.name || parameter.data_source || '—'}</dd>
+                <dd>{readsDataset ? (selectedSource?.name || parameter.data_source || '—') : '—'}</dd>
               </div>
               <div>
                 <dt>Column</dt>
-                <dd>{parameter.column || '—'}</dd>
+                <dd>{readsDataset ? (parameter.column || '—') : '—'}</dd>
               </div>
               <div>
                 <dt>Selection</dt>

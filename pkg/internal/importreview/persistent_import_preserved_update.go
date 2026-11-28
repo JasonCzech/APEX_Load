@@ -190,8 +190,1247 @@ func RestoreServerOwnedImportSecurityMetadata(candidate, prior *dsl.Script) erro
 	}); err != nil {
 		return fmt.Errorf("restore durable import credential locators: %w", err)
 	}
-	pruneStaleImportedCredentialTargets(candidate)
+	AlignPersistentImportDataSourceMetadata(candidate, prior)
 	return nil
+}
+
+// AlignPersistentImportDataSourceMetadata aligns server-owned data-source and
+// parameter credential locators against candidate's current data_sources and
+// parameters layout and prunes any locators that no longer address executable
+// script fields.
+func AlignPersistentImportDataSourceMetadata(candidate, prior *dsl.Script) {
+	prepareRecordedInputSecretColumnsForAlignment(candidate, prior)
+	alignTopLevelScriptCredentialTargets(candidate, prior)
+	pruneStaleImportedCredentialTargets(candidate)
+}
+
+const (
+	topLevelDataSourceTargetPrefix = "data_sources["
+	topLevelDataSourceTargetSuffix = "].inline_data"
+	topLevelParameterTargetPrefix  = "parameters["
+	topLevelParameterTargetSuffix  = "].values"
+)
+
+func parseTopLevelBracketIndex(field, prefix, suffix string) (int, bool) {
+	normalized := strings.ToLower(strings.TrimSpace(field))
+	if !strings.HasPrefix(normalized, prefix) || !strings.HasSuffix(normalized, suffix) {
+		return 0, false
+	}
+	raw := strings.TrimSuffix(strings.TrimPrefix(normalized, prefix), suffix)
+	if raw == "" {
+		return 0, false
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return 0, false
+		}
+	}
+	idx, err := strconv.Atoi(raw)
+	if err != nil || idx < 0 {
+		return 0, false
+	}
+	return idx, true
+}
+
+func resolveAlignedDataSourceColumn(source dsl.DataSource, want string) (string, bool) {
+	trimmed := strings.TrimSpace(want)
+	if trimmed == "" {
+		return "", false
+	}
+	cols := ParseDataSourceShape(source).columns
+	for _, col := range cols {
+		if strings.TrimSpace(col) == trimmed {
+			return strings.TrimSpace(col), true
+		}
+	}
+	matched := ""
+	for _, col := range cols {
+		if strings.EqualFold(strings.TrimSpace(col), trimmed) {
+			if matched != "" && matched != strings.TrimSpace(col) {
+				return "", false
+			}
+			matched = strings.TrimSpace(col)
+		}
+	}
+	return matched, matched != ""
+}
+
+func parameterReadsDataSourceColumn(param dsl.Parameter) bool {
+	if len(param.Values) > 0 || strings.TrimSpace(param.DataSource) == "" || strings.TrimSpace(param.Column) == "" {
+		return false
+	}
+	switch dsl.CanonicalParameterType(param.Type) {
+	case "", "file", "list":
+		return true
+	default:
+		return false
+	}
+}
+
+func priorHasDataSourceNamed(priorSources []dsl.DataSource, dsName string) bool {
+	trimmed := strings.TrimSpace(dsName)
+	if trimmed == "" {
+		return false
+	}
+	for _, src := range priorSources {
+		if !src.IsDataPoolLink() && strings.EqualFold(strings.TrimSpace(src.Name), trimmed) {
+			return true
+		}
+	}
+	return false
+}
+
+type tabularSourceColumnIndex struct {
+	name    string
+	lower   string
+	columns []string
+}
+
+func buildTabularSourceColumnIndex(sources []dsl.DataSource) []tabularSourceColumnIndex {
+	out := make([]tabularSourceColumnIndex, 0, len(sources))
+	for _, src := range sources {
+		if src.IsDataPoolLink() || strings.EqualFold(strings.TrimSpace(src.Type), "file") {
+			continue
+		}
+		name := strings.TrimSpace(src.Name)
+		lower := strings.ToLower(name)
+		if lower == "" {
+			continue
+		}
+		out = append(out, tabularSourceColumnIndex{
+			name:    name,
+			lower:   lower,
+			columns: ParseDataSourceShape(src).columns,
+		})
+	}
+	return out
+}
+
+func (entry tabularSourceColumnIndex) hasColumn(want string) bool {
+	trimmed := strings.TrimSpace(want)
+	if trimmed == "" {
+		return false
+	}
+	for _, col := range entry.columns {
+		if strings.EqualFold(strings.TrimSpace(col), trimmed) {
+			return true
+		}
+	}
+	return false
+}
+
+func activeInlineDataSourceColumnValuesByName(sources []dsl.DataSource, srcName, colName string) map[string]struct{} {
+	trimmedSrc := strings.TrimSpace(srcName)
+	trimmedCol := strings.TrimSpace(colName)
+	if trimmedSrc == "" || trimmedCol == "" {
+		return nil
+	}
+	for _, src := range sources {
+		if src.IsDataPoolLink() || !strings.EqualFold(strings.TrimSpace(src.Name), trimmedSrc) {
+			continue
+		}
+		return activeInlineDataSourceColumnValues(src, trimmedCol)
+	}
+	return nil
+}
+
+func stringSetsOverlap(a, b map[string]struct{}) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	for k := range a {
+		if _, ok := b[k]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func stringSetsEqual(a, b map[string]struct{}) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k := range a {
+		if _, ok := b[k]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func extractStringDataColumnRefs(text string, sources []tabularSourceColumnIndex) [][2]string {
+	var refs [][2]string
+	seen := make(map[[2]string]struct{})
+	rest := text
+	for {
+		openIdx := strings.Index(rest, "{{")
+		if openIdx < 0 {
+			break
+		}
+		rest = rest[openIdx+2:]
+		closeIdx := strings.Index(rest, "}}")
+		if closeIdx < 0 {
+			break
+		}
+		token := strings.TrimSpace(rest[:closeIdx])
+		rest = rest[closeIdx+2:]
+		var body string
+		switch {
+		case len(token) > 5 && strings.EqualFold(token[:5], "data."):
+			body = strings.TrimSpace(token[5:])
+		case len(token) > 4 && strings.EqualFold(token[:4], "var."):
+			body = strings.TrimSpace(token[4:])
+		default:
+			continue
+		}
+		if strings.ContainsAny(body, "\r\n") {
+			continue
+		}
+		bestSrc := ""
+		bestCol := ""
+		bestHasCol := false
+		for i := 0; i < len(body); i++ {
+			if body[i] != '.' || i == 0 || i == len(body)-1 {
+				continue
+			}
+			candSrc := strings.TrimSpace(body[:i])
+			candCol := strings.TrimSpace(body[i+1:])
+			if candSrc == "" || candCol == "" {
+				continue
+			}
+			candLower := strings.ToLower(candSrc)
+			matchedAny := false
+			candHasCol := false
+			for _, entry := range sources {
+				if entry.lower != candLower {
+					continue
+				}
+				matchedAny = true
+				if entry.hasColumn(candCol) {
+					candHasCol = true
+					break
+				}
+			}
+			if !matchedAny {
+				continue
+			}
+			if (candHasCol && !bestHasCol) || (candHasCol == bestHasCol && len(candSrc) > len(bestSrc)) {
+				bestSrc = candSrc
+				bestCol = candCol
+				bestHasCol = candHasCol
+			}
+		}
+		if bestSrc == "" {
+			continue
+		}
+		folded := [2]string{strings.ToLower(bestSrc), strings.ToLower(bestCol)}
+		if _, dup := seen[folded]; !dup {
+			seen[folded] = struct{}{}
+			refs = append(refs, [2]string{bestSrc, bestCol})
+		}
+	}
+	return refs
+}
+
+func collectAlignedDataColumnTransitions(candidate, prior *dsl.Script) map[[2]string][][2]string {
+	candRaw, err := ScriptAsJSONValue(candidate)
+	if err != nil {
+		return nil
+	}
+	priorRaw, err := ScriptAsJSONValue(prior)
+	if err != nil {
+		return nil
+	}
+	candRoot, ok1 := candRaw.(map[string]any)
+	priorRoot, ok2 := priorRaw.(map[string]any)
+	if !ok1 || !ok2 {
+		return nil
+	}
+	knownPriorSources := buildTabularSourceColumnIndex(prior.DataSources)
+	knownCandSources := buildTabularSourceColumnIndex(candidate.DataSources)
+	transitions := make(map[[2]string][][2]string)
+	seen := make(map[[4]string]struct{})
+	recordTransition := func(from, to [2]string) {
+		if strings.EqualFold(from[0], to[0]) && strings.EqualFold(from[1], to[1]) {
+			return
+		}
+		fromKey := [2]string{strings.ToLower(from[0]), strings.ToLower(from[1])}
+		dedupKey := [4]string{fromKey[0], fromKey[1], strings.ToLower(to[0]), strings.ToLower(to[1])}
+		if _, exists := seen[dedupKey]; exists {
+			return
+		}
+		seen[dedupKey] = struct{}{}
+		transitions[fromKey] = append(transitions[fromKey], to)
+	}
+	var walk func(candVal, priorVal any, candPath string)
+	walk = func(candVal, priorVal any, candPath string) {
+		if priorVal == nil {
+			return
+		}
+		switch typed := candVal.(type) {
+		case map[string]any:
+			pMap, ok := priorVal.(map[string]any)
+			if !ok {
+				return
+			}
+			keys := make([]string, 0, len(typed))
+			for k := range typed {
+				if candPath == "" && (k == "metadata" || k == "data_sources" || k == "parameters") {
+					continue
+				}
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				walk(typed[k], pMap[k], AppendImportContextPath(candPath, k))
+			}
+		case []any:
+			pSlice, ok := priorVal.([]any)
+			if !ok {
+				return
+			}
+			if IsActionCollectionContextPath(candPath) {
+				for i, priorIdx := range matchActionsForDataColumnTransitions(typed, pSlice) {
+					if priorIdx >= 0 && priorIdx < len(pSlice) {
+						walk(typed[i], pSlice[priorIdx], AppendImportContextPath(candPath, strconv.Itoa(i)))
+					}
+				}
+				return
+			}
+			for i := 0; i < len(typed) && i < len(pSlice); i++ {
+				walk(typed[i], pSlice[i], AppendImportContextPath(candPath, strconv.Itoa(i)))
+			}
+		case string:
+			pStr, ok := priorVal.(string)
+			if !ok || typed == pStr {
+				return
+			}
+			priorRefs := extractStringDataColumnRefs(pStr, knownPriorSources)
+			candRefs := extractStringDataColumnRefs(typed, knownCandSources)
+			if len(priorRefs) == 0 || len(candRefs) == 0 {
+				return
+			}
+			candFoldedSet := make(map[[2]string]struct{}, len(candRefs))
+			for _, ref := range candRefs {
+				candFoldedSet[[2]string{strings.ToLower(ref[0]), strings.ToLower(ref[1])}] = struct{}{}
+			}
+			priorFoldedSet := make(map[[2]string]struct{}, len(priorRefs))
+			for _, ref := range priorRefs {
+				priorFoldedSet[[2]string{strings.ToLower(ref[0]), strings.ToLower(ref[1])}] = struct{}{}
+			}
+			var removedPrior [][2]string
+			seenRemoved := make(map[[2]string]struct{})
+			for _, ref := range priorRefs {
+				folded := [2]string{strings.ToLower(ref[0]), strings.ToLower(ref[1])}
+				if _, stillPresent := candFoldedSet[folded]; !stillPresent {
+					if _, dup := seenRemoved[folded]; !dup {
+						seenRemoved[folded] = struct{}{}
+						removedPrior = append(removedPrior, ref)
+					}
+				}
+			}
+			var addedCand [][2]string
+			seenAdded := make(map[[2]string]struct{})
+			for _, ref := range candRefs {
+				folded := [2]string{strings.ToLower(ref[0]), strings.ToLower(ref[1])}
+				if _, existed := priorFoldedSet[folded]; !existed {
+					if _, dup := seenAdded[folded]; !dup {
+						seenAdded[folded] = struct{}{}
+						addedCand = append(addedCand, ref)
+					}
+				}
+			}
+			if len(removedPrior) == 0 || len(addedCand) == 0 {
+				return
+			}
+			if len(removedPrior) == 1 && len(addedCand) == 1 {
+				pVals := activeInlineDataSourceColumnValuesByName(prior.DataSources, removedPrior[0][0], removedPrior[0][1])
+				cVals := activeInlineDataSourceColumnValuesByName(candidate.DataSources, addedCand[0][0], addedCand[0][1])
+				if (len(pVals) > 0 && len(cVals) > 0 && stringSetsOverlap(pVals, cVals)) ||
+					(len(pVals) == 0 && len(cVals) == 0 && strings.EqualFold(removedPrior[0][1], addedCand[0][1])) {
+					recordTransition(removedPrior[0], addedCand[0])
+				}
+				return
+			}
+			priorColCounts := make(map[string]int, len(removedPrior))
+			priorValsByRef := make([]map[string]struct{}, len(removedPrior))
+			for idx, pRef := range removedPrior {
+				priorColCounts[strings.ToLower(pRef[1])]++
+				priorValsByRef[idx] = activeInlineDataSourceColumnValuesByName(prior.DataSources, pRef[0], pRef[1])
+			}
+			for pIdx, pRef := range removedPrior {
+				pVals := priorValsByRef[pIdx]
+				if len(pVals) > 0 {
+					var valueMatches [][2]string
+					for _, cRef := range addedCand {
+						cVals := activeInlineDataSourceColumnValuesByName(candidate.DataSources, cRef[0], cRef[1])
+						if stringSetsOverlap(pVals, cVals) {
+							valueMatches = append(valueMatches, cRef)
+						}
+					}
+					if len(valueMatches) > 1 {
+						distinctVals := make(map[string]struct{}, len(pVals))
+						for val := range pVals {
+							sharedWithOtherPrior := false
+							for otherIdx, otherVals := range priorValsByRef {
+								if otherIdx == pIdx {
+									continue
+								}
+								if _, exists := otherVals[val]; exists {
+									sharedWithOtherPrior = true
+									break
+								}
+							}
+							if !sharedWithOtherPrior {
+								distinctVals[val] = struct{}{}
+							}
+						}
+						if len(distinctVals) > 0 {
+							var distinctMatches [][2]string
+							for _, cRef := range valueMatches {
+								cVals := activeInlineDataSourceColumnValuesByName(candidate.DataSources, cRef[0], cRef[1])
+								if stringSetsOverlap(distinctVals, cVals) {
+									distinctMatches = append(distinctMatches, cRef)
+								}
+							}
+							if len(distinctMatches) > 0 {
+								valueMatches = distinctMatches
+							}
+						}
+					}
+					if len(valueMatches) > 1 {
+						var exactMatches [][2]string
+						for _, cRef := range valueMatches {
+							cVals := activeInlineDataSourceColumnValuesByName(candidate.DataSources, cRef[0], cRef[1])
+							if stringSetsEqual(pVals, cVals) {
+								exactMatches = append(exactMatches, cRef)
+							}
+						}
+						if len(exactMatches) > 0 {
+							valueMatches = exactMatches
+						}
+					}
+					if len(valueMatches) > 1 {
+						var sameColMatches [][2]string
+						for _, cRef := range valueMatches {
+							if strings.EqualFold(pRef[1], cRef[1]) {
+								sameColMatches = append(sameColMatches, cRef)
+							}
+						}
+						if len(sameColMatches) == 1 {
+							valueMatches = sameColMatches
+						}
+					}
+					if len(valueMatches) == 1 {
+						recordTransition(pRef, valueMatches[0])
+					}
+					continue
+				}
+				if priorColCounts[strings.ToLower(pRef[1])] == 1 {
+					var nameMatches [][2]string
+					for _, cRef := range addedCand {
+						cVals := activeInlineDataSourceColumnValuesByName(candidate.DataSources, cRef[0], cRef[1])
+						if len(cVals) == 0 && strings.EqualFold(pRef[1], cRef[1]) {
+							nameMatches = append(nameMatches, cRef)
+						}
+					}
+					if len(nameMatches) == 1 {
+						recordTransition(pRef, nameMatches[0])
+					}
+				}
+			}
+		}
+	}
+	walk(candRoot, priorRoot, "")
+	return transitions
+}
+
+func matchActionsForDataColumnTransitions(typed, pSlice []any) []int {
+	matches := make([]int, len(typed))
+	for i := range matches {
+		matches[i] = -1
+	}
+	usedPrior := make([]bool, len(pSlice))
+	if strictMatches, matched := MatchCredentialPreservingActionCollection(typed, pSlice); matched {
+		for i, priorIdx := range strictMatches {
+			if priorIdx >= 0 && priorIdx < len(pSlice) {
+				matches[i] = priorIdx
+				usedPrior[priorIdx] = true
+			}
+		}
+	}
+	actionTypeAndMethod := func(raw any) (string, string, map[string]any, bool) {
+		m, ok := raw.(map[string]any)
+		if !ok || m == nil {
+			return "", "", nil, false
+		}
+		typ := strings.ToLower(strings.TrimSpace(StringJSONValue(m["type"])))
+		method := strings.ToUpper(strings.TrimSpace(StringJSONValue(m["method"])))
+		return typ, method, m, true
+	}
+
+	// Pair steps that kept a unique valid import_action_uid and action type even when target/selector changed.
+	candUIDCounts := make(map[string]int)
+	for i, item := range typed {
+		if matches[i] >= 0 {
+			continue
+		}
+		if _, _, m, ok := actionTypeAndMethod(item); ok {
+			if uid, hasUID := extractValidImportActionUIDFromMap(m); hasUID {
+				candUIDCounts[uid]++
+			}
+		}
+	}
+	priorUIDIndex := make(map[string]int)
+	priorUIDCounts := make(map[string]int)
+	for j, item := range pSlice {
+		if usedPrior[j] {
+			continue
+		}
+		if _, _, m, ok := actionTypeAndMethod(item); ok {
+			if uid, hasUID := extractValidImportActionUIDFromMap(m); hasUID {
+				priorUIDCounts[uid]++
+				priorUIDIndex[uid] = j
+			}
+		}
+	}
+	for i, item := range typed {
+		if matches[i] >= 0 {
+			continue
+		}
+		cType, _, cMap, cOK := actionTypeAndMethod(item)
+		if !cOK {
+			continue
+		}
+		uid, hasUID := extractValidImportActionUIDFromMap(cMap)
+		if !hasUID || candUIDCounts[uid] != 1 || priorUIDCounts[uid] != 1 {
+			continue
+		}
+		j := priorUIDIndex[uid]
+		if pType, _, _, pOK := actionTypeAndMethod(pSlice[j]); pOK && cType == pType {
+			matches[i] = j
+			usedPrior[j] = true
+		}
+	}
+
+	// Same-length positional fallback when type and method match (e.g. {{data.*}} edited inside target).
+	if len(typed) == len(pSlice) {
+		for i := range typed {
+			if matches[i] >= 0 || usedPrior[i] {
+				continue
+			}
+			cType, cMethod, _, cOK := actionTypeAndMethod(typed[i])
+			pType, pMethod, _, pOK := actionTypeAndMethod(pSlice[i])
+			if cOK && pOK && cType == pType && cMethod == pMethod {
+				matches[i] = i
+				usedPrior[i] = true
+			}
+		}
+	}
+
+	// Unique (type, method, secondary identity) fallback when step counts differ.
+	candSecCounts := make(map[string]int)
+	for i, item := range typed {
+		if matches[i] >= 0 {
+			continue
+		}
+		if cType, cMethod, cMap, ok := actionTypeAndMethod(item); ok {
+			if sec, secOK := CredentialPreservingActionSecondaryIdentity(cMap); secOK {
+				candSecCounts[cType+"\x00"+cMethod+"\x00"+sec]++
+			}
+		}
+	}
+	priorSecIndex := make(map[string]int)
+	priorSecCounts := make(map[string]int)
+	for j, item := range pSlice {
+		if usedPrior[j] {
+			continue
+		}
+		if pType, pMethod, pMap, ok := actionTypeAndMethod(item); ok {
+			if sec, secOK := CredentialPreservingActionSecondaryIdentity(pMap); secOK {
+				k := pType + "\x00" + pMethod + "\x00" + sec
+				priorSecCounts[k]++
+				priorSecIndex[k] = j
+			}
+		}
+	}
+	for i, item := range typed {
+		if matches[i] >= 0 {
+			continue
+		}
+		cType, cMethod, cMap, ok := actionTypeAndMethod(item)
+		if !ok {
+			continue
+		}
+		sec, secOK := CredentialPreservingActionSecondaryIdentity(cMap)
+		if !secOK {
+			continue
+		}
+		k := cType + "\x00" + cMethod + "\x00" + sec
+		if candSecCounts[k] == 1 && priorSecCounts[k] == 1 {
+			j := priorSecIndex[k]
+			matches[i] = j
+			usedPrior[j] = true
+		}
+	}
+	return matches
+}
+
+func parameterHasNonEmptyInlineValues(param dsl.Parameter) bool {
+	for _, v := range param.Values {
+		if strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func priorDataSourceAlreadyHadColumn(priorSources []dsl.DataSource, dsName, colName string) bool {
+	trimmedDS := strings.TrimSpace(dsName)
+	trimmedCol := strings.TrimSpace(colName)
+	if trimmedDS == "" || trimmedCol == "" {
+		return false
+	}
+	for _, src := range priorSources {
+		if src.IsDataPoolLink() || !strings.EqualFold(strings.TrimSpace(src.Name), trimmedDS) {
+			continue
+		}
+		if _, hasCol := resolveAlignedDataSourceColumn(src, trimmedCol); hasCol {
+			return true
+		}
+	}
+	return false
+}
+
+const splitCrossDatasetMarkerKey = "_split_cross_dataset"
+
+func sameDatasetRenamedColumnCarriesPriorCredentials(
+	priorSrc dsl.DataSource,
+	oldCol string,
+	candSrc dsl.DataSource,
+	newCol string,
+) bool {
+	if priorDataSourceAlreadyHadColumn([]dsl.DataSource{priorSrc}, priorSrc.Name, newCol) {
+		return false
+	}
+	priorVals := activeInlineDataSourceColumnValues(priorSrc, oldCol)
+	candVals := activeInlineDataSourceColumnValues(candSrc, newCol)
+	if len(priorVals) > 0 {
+		return len(candVals) > 0 && stringSetsOverlap(priorVals, candVals)
+	}
+	return len(candVals) == 0
+}
+
+func crossDatasetColumnCarriesPriorCredentials(
+	priorSources []dsl.DataSource,
+	priorSrc dsl.DataSource,
+	oldCol string,
+	dstSrc dsl.DataSource,
+	dstCol string,
+	stillAnchoredInPlace bool,
+) bool {
+	if priorDataSourceAlreadyHadColumn(priorSources, dstSrc.Name, dstCol) {
+		return false
+	}
+	priorVals := activeInlineDataSourceColumnValues(priorSrc, oldCol)
+	dstVals := activeInlineDataSourceColumnValues(dstSrc, dstCol)
+	if len(priorVals) > 0 {
+		return len(dstVals) > 0 && stringSetsOverlap(priorVals, dstVals)
+	}
+	return len(dstVals) == 0 && !stillAnchoredInPlace && strings.EqualFold(strings.TrimSpace(oldCol), strings.TrimSpace(dstCol))
+}
+
+func hasVerifiedCrossDatasetParameterMove(
+	candidate, prior *dsl.Script,
+	priorSrc dsl.DataSource,
+	priorSrcName, trimmedOldCol string,
+	stillAnchoredInPlace bool,
+) bool {
+	for _, priorParam := range prior.Parameters {
+		if !parameterReadsDataSourceColumn(priorParam) ||
+			!strings.EqualFold(strings.TrimSpace(priorParam.DataSource), priorSrcName) ||
+			!strings.EqualFold(strings.TrimSpace(priorParam.Column), trimmedOldCol) {
+			continue
+		}
+		paramKey := CanonicalCredentialParameterName(priorParam.Name)
+		if paramKey == "" {
+			continue
+		}
+		for _, candParam := range candidate.Parameters {
+			if CanonicalCredentialParameterName(candParam.Name) != paramKey ||
+				!parameterReadsDataSourceColumn(candParam) {
+				continue
+			}
+			otherSrcName := strings.TrimSpace(candParam.DataSource)
+			if strings.EqualFold(otherSrcName, priorSrcName) {
+				continue
+			}
+			for otherIdx := range candidate.DataSources {
+				otherSrc := candidate.DataSources[otherIdx]
+				if otherSrc.IsDataPoolLink() || !strings.EqualFold(strings.TrimSpace(otherSrc.Name), otherSrcName) {
+					continue
+				}
+				if otherCol, ok := resolveAlignedDataSourceColumn(otherSrc, candParam.Column); ok &&
+					crossDatasetColumnCarriesPriorCredentials(prior.DataSources, priorSrc, trimmedOldCol, otherSrc, otherCol, stillAnchoredInPlace) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func hasVerifiedCrossDatasetTemplateMove(
+	candidate, prior *dsl.Script,
+	priorSrc dsl.DataSource,
+	priorSrcName, trimmedOldCol string,
+	stillAnchoredInPlace bool,
+	transitions map[[2]string][][2]string,
+) bool {
+	fromKey := [2]string{strings.ToLower(priorSrcName), strings.ToLower(trimmedOldCol)}
+	for _, candRef := range transitions[fromKey] {
+		otherSrcName := strings.TrimSpace(candRef[0])
+		if strings.EqualFold(otherSrcName, priorSrcName) {
+			continue
+		}
+		for otherIdx := range candidate.DataSources {
+			otherSrc := candidate.DataSources[otherIdx]
+			if otherSrc.IsDataPoolLink() || !strings.EqualFold(strings.TrimSpace(otherSrc.Name), otherSrcName) {
+				continue
+			}
+			if otherCol, ok := resolveAlignedDataSourceColumn(otherSrc, candRef[1]); ok &&
+				crossDatasetColumnCarriesPriorCredentials(prior.DataSources, priorSrc, trimmedOldCol, otherSrc, otherCol, stillAnchoredInPlace) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// alignTopLevelScriptCredentialTargets remaps positional data_sources[N].inline_data
+// and parameters[N].values locators across dataset merges, dataset reorders/removals,
+// and column renames so retained-credential redaction neither drops merged/renamed
+// credential columns nor misbinds onto an unrelated or non-credential dataset.
+func alignTopLevelScriptCredentialTargets(candidate, prior *dsl.Script) {
+	if candidate == nil || prior == nil ||
+		candidate.Metadata == nil || candidate.Metadata.Import == nil || candidate.Metadata.Import.Preserved == nil {
+		return
+	}
+	const key = dsl.ImportPreservedCredentialTargetsMetadataKey
+	rawTargets, exists := candidate.Metadata.Import.Preserved[key]
+	if !exists {
+		return
+	}
+	items, ok := credentialTargetItems(rawTargets)
+	if !ok || len(items) == 0 {
+		return
+	}
+	aligned := make([]any, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
+	changed := false
+	appendUnique := func(entry map[string]any) {
+		dedupBytes, err := json.Marshal(entry)
+		if err == nil {
+			dedupKey := string(dedupBytes)
+			if _, dup := seen[dedupKey]; dup {
+				changed = true
+				return
+			}
+			seen[dedupKey] = struct{}{}
+		}
+		aligned = append(aligned, entry)
+	}
+	cloneTargetMap := func(src map[string]any) map[string]any {
+		out := make(map[string]any, len(src))
+		for k, v := range src {
+			out[k] = v
+		}
+		return out
+	}
+	setPositionalIndex := func(next map[string]any, idx int) {
+		if idx > 0 {
+			next["index"] = idx
+		} else {
+			delete(next, "index")
+		}
+	}
+
+	for _, item := range items {
+		m, isMap := item.(map[string]any)
+		if !isMap {
+			aligned = append(aligned, item)
+			continue
+		}
+		field, hasField := m["field"].(string)
+		if !hasField {
+			aligned = append(aligned, item)
+			continue
+		}
+		if priorIdx, isDS := parseTopLevelBracketIndex(field, topLevelDataSourceTargetPrefix, topLevelDataSourceTargetSuffix); isDS {
+			splitCrossDataset, _ := m[splitCrossDatasetMarkerKey].(bool)
+			if splitCrossDataset {
+				changed = true
+			}
+			if priorIdx >= len(prior.DataSources) {
+				changed = true
+				continue
+			}
+			priorSrc := prior.DataSources[priorIdx]
+			priorSrcName := strings.TrimSpace(priorSrc.Name)
+			oldCol, _ := m["pointer"].(string)
+			trimmedOldCol := strings.TrimSpace(oldCol)
+			emitted := 0
+			emitDS := func(candIdx int, candCol string) {
+				next := cloneTargetMap(m)
+				delete(next, splitCrossDatasetMarkerKey)
+				nextField := fmt.Sprintf("%s%d%s", topLevelDataSourceTargetPrefix, candIdx, topLevelDataSourceTargetSuffix)
+				if nextField != field || candIdx != priorIdx || candCol != oldCol {
+					changed = true
+				}
+				next["field"] = nextField
+				setPositionalIndex(next, candIdx)
+				if candCol != "" {
+					next["pointer"] = candCol
+				} else {
+					delete(next, "pointer")
+				}
+				appendUnique(next)
+				emitted++
+			}
+
+			// 1. Follow the dataset itself by name first. While the named dataset still
+			// exists in candidate.DataSources with its target column intact, keep the
+			// locator anchored to that dataset (never cross-tainting another dataset if
+			// a parameter was rebound away).
+			foundSameNameDataset := false
+			stillAnchoredInPlace := false
+			movedElsewhere := false
+			if splitCrossDataset && priorSrcName != "" && trimmedOldCol != "" {
+				for candIdx := range candidate.DataSources {
+					candSrc := candidate.DataSources[candIdx]
+					if candSrc.IsDataPoolLink() || !strings.EqualFold(strings.TrimSpace(candSrc.Name), priorSrcName) {
+						continue
+					}
+					foundSameNameDataset = true
+					if _, hasCol := resolveAlignedDataSourceColumn(candSrc, trimmedOldCol); hasCol {
+						stillAnchoredInPlace = true
+					}
+				}
+			}
+			if !splitCrossDataset && priorSrcName != "" {
+				for candIdx := range candidate.DataSources {
+					candSrc := candidate.DataSources[candIdx]
+					if candSrc.IsDataPoolLink() || !strings.EqualFold(strings.TrimSpace(candSrc.Name), priorSrcName) {
+						continue
+					}
+					foundSameNameDataset = true
+					if trimmedOldCol == "" {
+						stillAnchoredInPlace = true
+						emitDS(candIdx, "")
+						continue
+					}
+					if resolvedCol, hasCol := resolveAlignedDataSourceColumn(candSrc, trimmedOldCol); hasCol {
+						stillAnchoredInPlace = true
+						emitDS(candIdx, resolvedCol)
+						if hasVerifiedCrossDatasetParameterMove(candidate, prior, priorSrc, priorSrcName, trimmedOldCol, true) ||
+							hasVerifiedCrossDatasetTemplateMove(candidate, prior, priorSrc, priorSrcName, trimmedOldCol, true, collectAlignedDataColumnTransitions(candidate, prior)) {
+							movedElsewhere = true
+						}
+						continue
+					}
+					// Same dataset still exists, but trimmedOldCol was renamed, extracted, or dropped.
+					// Check same-dataset parameter bindings and verified cross-dataset moves.
+					for _, priorParam := range prior.Parameters {
+						if !parameterReadsDataSourceColumn(priorParam) ||
+							!strings.EqualFold(strings.TrimSpace(priorParam.DataSource), priorSrcName) ||
+							!strings.EqualFold(strings.TrimSpace(priorParam.Column), trimmedOldCol) {
+							continue
+						}
+						paramKey := CanonicalCredentialParameterName(priorParam.Name)
+						if paramKey == "" {
+							continue
+						}
+						for _, candParam := range candidate.Parameters {
+							if CanonicalCredentialParameterName(candParam.Name) != paramKey ||
+								!parameterReadsDataSourceColumn(candParam) ||
+								!strings.EqualFold(strings.TrimSpace(candParam.DataSource), priorSrcName) {
+								continue
+							}
+							if resolvedCol, hasCol := resolveAlignedDataSourceColumn(candSrc, candParam.Column); hasCol &&
+								sameDatasetRenamedColumnCarriesPriorCredentials(priorSrc, trimmedOldCol, candSrc, resolvedCol) {
+								emitDS(candIdx, resolvedCol)
+							}
+						}
+					}
+					transitions := collectAlignedDataColumnTransitions(candidate, prior)
+					if hasVerifiedCrossDatasetParameterMove(candidate, prior, priorSrc, priorSrcName, trimmedOldCol, false) ||
+						hasVerifiedCrossDatasetTemplateMove(candidate, prior, priorSrc, priorSrcName, trimmedOldCol, false, transitions) {
+						movedElsewhere = true
+					}
+					fromKey := [2]string{strings.ToLower(priorSrcName), strings.ToLower(trimmedOldCol)}
+					for _, candRef := range transitions[fromKey] {
+						if !strings.EqualFold(strings.TrimSpace(candRef[0]), priorSrcName) {
+							continue
+						}
+						if resolvedCol, hasCol := resolveAlignedDataSourceColumn(candSrc, candRef[1]); hasCol &&
+							sameDatasetRenamedColumnCarriesPriorCredentials(priorSrc, trimmedOldCol, candSrc, resolvedCol) {
+							emitDS(candIdx, resolvedCol)
+						}
+					}
+					if emitted == 0 && !movedElsewhere {
+						priorCols := ParseDataSourceShape(priorSrc).columns
+						candCols := ParseDataSourceShape(candSrc).columns
+						if len(priorCols) > 0 && len(priorCols) == len(candCols) {
+							diffIdx := -1
+							diffCount := 0
+							for colIdx := range priorCols {
+								if !strings.EqualFold(priorCols[colIdx], candCols[colIdx]) {
+									diffIdx = colIdx
+									diffCount++
+								}
+							}
+							if diffCount == 1 && strings.EqualFold(priorCols[diffIdx], trimmedOldCol) {
+								renamedCol := strings.TrimSpace(candCols[diffIdx])
+								if renamedCol != "" &&
+									sameDatasetRenamedColumnCarriesPriorCredentials(priorSrc, trimmedOldCol, candSrc, renamedCol) {
+									emitDS(candIdx, renamedCol)
+								}
+							}
+						}
+					}
+				}
+			}
+
+			// 2. When priorSrc no longer exists by name (merged/renamed) OR when trimmedOldCol
+			// was extracted/split out of a surviving dataset, follow cross-dataset parameter
+			// bindings, template {{data.<src>.<col>}}/{{var.<src>.<col>}} transitions, or shared
+			// secret values onto destination columns that were not pre-existing in prior.
+			if !splitCrossDataset && !foundSameNameDataset && trimmedOldCol == "" && priorSrcName != "" && strings.TrimSpace(priorSrc.InlineData) != "" {
+				for candIdx := range candidate.DataSources {
+					candSrc := candidate.DataSources[candIdx]
+					if candSrc.IsDataPoolLink() || priorHasDataSourceNamed(prior.DataSources, candSrc.Name) {
+						continue
+					}
+					if candSrc.InlineData == priorSrc.InlineData {
+						emitDS(candIdx, "")
+					}
+				}
+			}
+			if ((!stillAnchoredInPlace && (!foundSameNameDataset || splitCrossDataset || emitted == 0 || movedElsewhere)) ||
+				(stillAnchoredInPlace && (splitCrossDataset || movedElsewhere))) && trimmedOldCol != "" && priorSrcName != "" {
+				step2Emitted := 0
+				emitCrossDS := func(candIdx int, candCol string) {
+					emitDS(candIdx, candCol)
+					step2Emitted++
+				}
+				for _, priorParam := range prior.Parameters {
+					if !parameterReadsDataSourceColumn(priorParam) ||
+						!strings.EqualFold(strings.TrimSpace(priorParam.DataSource), priorSrcName) ||
+						!strings.EqualFold(strings.TrimSpace(priorParam.Column), trimmedOldCol) {
+						continue
+					}
+					paramKey := CanonicalCredentialParameterName(priorParam.Name)
+					if paramKey == "" {
+						continue
+					}
+					for _, candParam := range candidate.Parameters {
+						if CanonicalCredentialParameterName(candParam.Name) != paramKey ||
+							!parameterReadsDataSourceColumn(candParam) {
+							continue
+						}
+						candSrcName := strings.TrimSpace(candParam.DataSource)
+						if strings.EqualFold(candSrcName, priorSrcName) {
+							continue
+						}
+						candColName := strings.TrimSpace(candParam.Column)
+						for candIdx := range candidate.DataSources {
+							candSrc := candidate.DataSources[candIdx]
+							if candSrc.IsDataPoolLink() || !strings.EqualFold(strings.TrimSpace(candSrc.Name), candSrcName) {
+								continue
+							}
+							if resolvedCol, hasCol := resolveAlignedDataSourceColumn(candSrc, candColName); hasCol &&
+								crossDatasetColumnCarriesPriorCredentials(prior.DataSources, priorSrc, trimmedOldCol, candSrc, resolvedCol, stillAnchoredInPlace) {
+								emitCrossDS(candIdx, resolvedCol)
+							}
+						}
+					}
+				}
+				transitions := collectAlignedDataColumnTransitions(candidate, prior)
+				fromKey := [2]string{strings.ToLower(priorSrcName), strings.ToLower(trimmedOldCol)}
+				for _, candRef := range transitions[fromKey] {
+					if strings.EqualFold(strings.TrimSpace(candRef[0]), priorSrcName) {
+						continue
+					}
+					for candIdx := range candidate.DataSources {
+						candSrc := candidate.DataSources[candIdx]
+						if candSrc.IsDataPoolLink() || !strings.EqualFold(strings.TrimSpace(candSrc.Name), candRef[0]) {
+							continue
+						}
+						if resolvedCol, hasCol := resolveAlignedDataSourceColumn(candSrc, candRef[1]); hasCol &&
+							crossDatasetColumnCarriesPriorCredentials(prior.DataSources, priorSrc, trimmedOldCol, candSrc, resolvedCol, stillAnchoredInPlace) {
+							emitCrossDS(candIdx, resolvedCol)
+						}
+					}
+				}
+				if emitted == 0 && step2Emitted == 0 && !splitCrossDataset {
+					priorVals := activeInlineDataSourceColumnValues(priorSrc, trimmedOldCol)
+					if len(priorVals) > 0 {
+						for candIdx := range candidate.DataSources {
+							candSrc := candidate.DataSources[candIdx]
+							if candSrc.IsDataPoolLink() || priorHasDataSourceNamed(prior.DataSources, candSrc.Name) {
+								continue
+							}
+							resolvedCol, hasCol := resolveAlignedDataSourceColumn(candSrc, trimmedOldCol)
+							if !hasCol {
+								continue
+							}
+							for val := range activeInlineDataSourceColumnValues(candSrc, resolvedCol) {
+								if _, shared := priorVals[val]; shared {
+									emitCrossDS(candIdx, resolvedCol)
+									break
+								}
+							}
+						}
+					}
+				}
+			}
+			if emitted == 0 {
+				changed = true
+			}
+			continue
+		}
+		if priorIdx, isParam := parseTopLevelBracketIndex(field, topLevelParameterTargetPrefix, topLevelParameterTargetSuffix); isParam {
+			if priorIdx >= len(prior.Parameters) {
+				changed = true
+				continue
+			}
+			paramKey := CanonicalCredentialParameterName(prior.Parameters[priorIdx].Name)
+			if paramKey == "" {
+				changed = true
+				continue
+			}
+			matchedParam := false
+			for candIdx := range candidate.Parameters {
+				if CanonicalCredentialParameterName(candidate.Parameters[candIdx].Name) == paramKey {
+					if !parameterHasNonEmptyInlineValues(candidate.Parameters[candIdx]) {
+						changed = true
+						break
+					}
+					next := cloneTargetMap(m)
+					nextField := fmt.Sprintf("%s%d%s", topLevelParameterTargetPrefix, candIdx, topLevelParameterTargetSuffix)
+					if nextField != field || candIdx != priorIdx {
+						changed = true
+					}
+					next["field"] = nextField
+					setPositionalIndex(next, candIdx)
+					appendUnique(next)
+					matchedParam = true
+					break
+				}
+			}
+			if !matchedParam {
+				changed = true
+			}
+			continue
+		}
+		appendUnique(m)
+	}
+
+	if !changed && len(aligned) == len(items) {
+		return
+	}
+	if len(aligned) == 0 {
+		delete(candidate.Metadata.Import.Preserved, key)
+	} else {
+		candidate.Metadata.Import.Preserved[key] = aligned
+	}
+}
+
+// prepareRecordedInputSecretColumnsForAlignment aligns column renames inside
+// "recorded_inputs" and promotes secret columns whose dataset was renamed,
+// merged, or deleted into positional data_sources[priorIdx].inline_data
+// locators so alignTopLevelScriptCredentialTargets maps them onto the new
+// dataset (or prunes them if removed).
+func prepareRecordedInputSecretColumnsForAlignment(candidate, prior *dsl.Script) {
+	if candidate == nil || prior == nil ||
+		candidate.Metadata == nil || candidate.Metadata.Import == nil || candidate.Metadata.Import.Preserved == nil {
+		return
+	}
+	secretCols := ImportPreservedStringSlice(candidate.Metadata.Import.Preserved["recorded_input_secret_columns"])
+	if len(secretCols) == 0 {
+		return
+	}
+	findRecordedInputs := func(script *dsl.Script) (int, dsl.DataSource, bool) {
+		for idx, src := range script.DataSources {
+			if !src.IsDataPoolLink() && strings.EqualFold(strings.TrimSpace(src.Name), "recorded_inputs") {
+				return idx, src, true
+			}
+		}
+		return -1, dsl.DataSource{}, false
+	}
+	priorIdx, priorSrc, hasPrior := findRecordedInputs(prior)
+	if !hasPrior {
+		return
+	}
+	_, candSrc, hasCand := findRecordedInputs(candidate)
+	var transitions map[[2]string][][2]string
+	transitionsLoaded := false
+	getTransitions := func() map[[2]string][][2]string {
+		if !transitionsLoaded {
+			transitions = collectAlignedDataColumnTransitions(candidate, prior)
+			transitionsLoaded = true
+		}
+		return transitions
+	}
+	priorCols := ParseDataSourceShape(priorSrc).columns
+	var candCols []string
+	if hasCand {
+		candCols = ParseDataSourceShape(candSrc).columns
+	}
+
+	changed := false
+	remaining := make([]any, 0, len(secretCols))
+	seenRemaining := make(map[string]struct{}, len(secretCols))
+	appendRemaining := func(col string) {
+		trimmed := strings.TrimSpace(col)
+		if trimmed == "" {
+			return
+		}
+		folded := strings.ToLower(trimmed)
+		if _, dup := seenRemaining[folded]; dup {
+			changed = true
+			return
+		}
+		seenRemaining[folded] = struct{}{}
+		remaining = append(remaining, trimmed)
+	}
+	var promotedTargets []any
+	promoteColumn := func(oldCol string, splitCrossDataset bool) {
+		trimmed := strings.TrimSpace(oldCol)
+		if trimmed == "" {
+			return
+		}
+		entry := map[string]any{
+			"field":   fmt.Sprintf("%s%d%s", topLevelDataSourceTargetPrefix, priorIdx, topLevelDataSourceTargetSuffix),
+			"pointer": trimmed,
+		}
+		if priorIdx > 0 {
+			entry["index"] = priorIdx
+		}
+		if splitCrossDataset {
+			entry[splitCrossDatasetMarkerKey] = true
+		}
+		promotedTargets = append(promotedTargets, entry)
+		changed = true
+	}
+
+	for _, secretCol := range secretCols {
+		trimmedSecretCol := strings.TrimSpace(secretCol)
+		if trimmedSecretCol == "" {
+			changed = true
+			continue
+		}
+		if !hasCand {
+			promoteColumn(trimmedSecretCol, false)
+			continue
+		}
+		if resolvedCol, stillExists := resolveAlignedDataSourceColumn(candSrc, trimmedSecretCol); stillExists {
+			if resolvedCol != secretCol {
+				changed = true
+			}
+			appendRemaining(resolvedCol)
+			if hasVerifiedCrossDatasetParameterMove(candidate, prior, priorSrc, "recorded_inputs", trimmedSecretCol, true) ||
+				hasVerifiedCrossDatasetTemplateMove(candidate, prior, priorSrc, "recorded_inputs", trimmedSecretCol, true, getTransitions()) {
+				promoteColumn(trimmedSecretCol, true)
+			}
+			continue
+		}
+		var inPlaceCols []string
+		movedElsewhere := hasVerifiedCrossDatasetParameterMove(candidate, prior, priorSrc, "recorded_inputs", trimmedSecretCol, false) ||
+			hasVerifiedCrossDatasetTemplateMove(candidate, prior, priorSrc, "recorded_inputs", trimmedSecretCol, false, getTransitions())
+		for pIdx := range prior.Parameters {
+			pParam := prior.Parameters[pIdx]
+			if !parameterReadsDataSourceColumn(pParam) ||
+				!strings.EqualFold(strings.TrimSpace(pParam.DataSource), "recorded_inputs") ||
+				!strings.EqualFold(strings.TrimSpace(pParam.Column), trimmedSecretCol) {
+				continue
+			}
+			paramKey := CanonicalCredentialParameterName(pParam.Name)
+			if paramKey == "" {
+				continue
+			}
+			for cIdx := range candidate.Parameters {
+				cParam := candidate.Parameters[cIdx]
+				if CanonicalCredentialParameterName(cParam.Name) != paramKey ||
+					!parameterReadsDataSourceColumn(cParam) ||
+					!strings.EqualFold(strings.TrimSpace(cParam.DataSource), "recorded_inputs") {
+					continue
+				}
+				if resolvedCol, ok := resolveAlignedDataSourceColumn(candSrc, cParam.Column); ok &&
+					sameDatasetRenamedColumnCarriesPriorCredentials(priorSrc, trimmedSecretCol, candSrc, resolvedCol) {
+					inPlaceCols = append(inPlaceCols, resolvedCol)
+				}
+			}
+		}
+		fromKey := [2]string{"recorded_inputs", strings.ToLower(trimmedSecretCol)}
+		for _, candRef := range getTransitions()[fromKey] {
+			if !strings.EqualFold(strings.TrimSpace(candRef[0]), "recorded_inputs") {
+				continue
+			}
+			if resolvedCol, ok := resolveAlignedDataSourceColumn(candSrc, candRef[1]); ok &&
+				sameDatasetRenamedColumnCarriesPriorCredentials(priorSrc, trimmedSecretCol, candSrc, resolvedCol) {
+				inPlaceCols = append(inPlaceCols, resolvedCol)
+			}
+		}
+		if len(inPlaceCols) > 0 {
+			changed = true
+			for _, col := range inPlaceCols {
+				appendRemaining(col)
+			}
+			if movedElsewhere {
+				promoteColumn(trimmedSecretCol, true)
+			}
+			continue
+		}
+		if !movedElsewhere && len(priorCols) > 0 && len(priorCols) == len(candCols) {
+			diffIdx := -1
+			diffCount := 0
+			for idx := range priorCols {
+				if !strings.EqualFold(strings.TrimSpace(priorCols[idx]), strings.TrimSpace(candCols[idx])) {
+					diffIdx = idx
+					diffCount++
+				}
+			}
+			if diffCount == 1 && strings.EqualFold(strings.TrimSpace(priorCols[diffIdx]), trimmedSecretCol) {
+				candCol := strings.TrimSpace(candCols[diffIdx])
+				if candCol != "" &&
+					sameDatasetRenamedColumnCarriesPriorCredentials(priorSrc, trimmedSecretCol, candSrc, candCol) {
+					changed = true
+					appendRemaining(candCol)
+					continue
+				}
+			}
+		}
+		promoteColumn(trimmedSecretCol, false)
+	}
+
+	if len(promotedTargets) > 0 {
+		const targetKey = dsl.ImportPreservedCredentialTargetsMetadataKey
+		existing, _ := credentialTargetItems(candidate.Metadata.Import.Preserved[targetKey])
+		combined := make([]any, 0, len(existing)+len(promotedTargets))
+		combined = append(combined, existing...)
+		combined = append(combined, promotedTargets...)
+		candidate.Metadata.Import.Preserved[targetKey] = combined
+	}
+
+	if !changed && len(remaining) == len(secretCols) {
+		return
+	}
+	if len(remaining) == 0 {
+		delete(candidate.Metadata.Import.Preserved, "recorded_input_secret_columns")
+	} else {
+		candidate.Metadata.Import.Preserved["recorded_input_secret_columns"] = remaining
+	}
 }
 
 func credentialTargetItems(raw any) ([]any, bool) {

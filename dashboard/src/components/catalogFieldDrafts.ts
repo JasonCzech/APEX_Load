@@ -67,6 +67,10 @@ export function useCatalogFieldDrafts(script: ScriptDefinition, onEdit: () => vo
   const current = Object.values(entries)
   const error = current.find(entry => entryProblem(entry, script))
   const problem = error ? `${error.actionName || 'Action'} · ${error.field}: ${entryProblem(error, script)}` : ''
+  const getProblem = useCallback((target: ScriptDefinition): string => {
+    const invalid = Object.values(entriesRef.current).find(entry => entryProblem(entry, target))
+    return invalid ? `${invalid.actionName || 'Action'} · ${invalid.field}: ${entryProblem(invalid, target)}` : ''
+  }, [])
   const forAction = (actionKey: string, action: ScriptActionDefinition, { disabled = false, sourcePending = false }: { disabled?: boolean; sourcePending?: boolean } = {}): FieldDraftContext => ({
     drafts: Object.fromEntries(current.filter(entry => entry.actionKey === actionKey && entry.action === action).map(entry => [entry.field, entry])),
     disabled,
@@ -101,5 +105,5 @@ export function useCatalogFieldDrafts(script: ScriptDefinition, onEdit: () => vo
     }
     return result
   }
-  return { count: current.length, problem, clear, forAction, resolve, hasPending: () => Object.keys(entriesRef.current).length > 0 }
+  return { count: current.length, problem, getProblem, clear, forAction, resolve, hasPending: () => Object.keys(entriesRef.current).length > 0 }
 }

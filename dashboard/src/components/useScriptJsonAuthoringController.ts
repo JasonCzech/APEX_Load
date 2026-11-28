@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react'
 
 import type { ScriptDefinition, ScriptParameterDefinition } from '../types/scripts'
 import {
@@ -26,9 +26,11 @@ import type {
   ParameterCandidate,
   ScriptEditorStateSetter,
 } from './scriptEditorState'
-import { countUniqueColumnValues, parseInlineData } from './scriptEditorUtils'
+import { countUniqueColumnValues, effectiveColumnRowCount, parseInlineData } from './scriptEditorUtils'
+import { parameterReadsDataset } from './dslParameterCatalog'
 import { findDataSourceIndexByName } from './scriptEditorImportModel'
 import {
+  getExactParameterDataColumnIndexes,
   getSameLineParameterOptions,
   getSameLineParameterSelectOptions,
 } from './scriptEditorParameterDataModel'
@@ -45,6 +47,7 @@ export function useScriptJsonDraftController({
   setScript,
   setSuccess,
   onInvalidDraft,
+  onSyncLiveDraft,
 }: {
   dslTabActive?: boolean
   formattedForScript?: ScriptDefinition
@@ -57,7 +60,49 @@ export function useScriptJsonDraftController({
   setScript: ScriptEditorStateSetter<ScriptDefinition>
   setSuccess: ScriptEditorStateSetter<string>
   onInvalidDraft: () => void
+  onSyncLiveDraft?: (live: { script: ScriptDefinition; jsonText: string; jsonDirty: boolean; invalid: boolean }) => void
 }) {
+  const onSyncLiveDraftRef = useRef(onSyncLiveDraft)
+  onSyncLiveDraftRef.current = onSyncLiveDraft
+  const parsedDraftCacheRef = useRef<{
+    text: string
+    dirty: boolean
+    structuredScript: ScriptDefinition
+    state: ReturnType<typeof deriveScriptJsonDraftState>
+  } | null>(null)
+  const getCachedDraftState = useCallback((
+    text: string,
+    dirty: boolean,
+    structuredScript: ScriptDefinition,
+    preparsedDirtyScript?: ScriptDefinition,
+  ) => {
+    if (!dirty) {
+      return deriveScriptJsonDraftState(text, false, structuredScript)
+    }
+    const cached = parsedDraftCacheRef.current
+    if (cached && cached.dirty && cached.text === text && !preparsedDirtyScript) {
+      if (cached.structuredScript === structuredScript || cached.state.parseResult.ok) {
+        return cached.state
+      }
+      const nextFallbackState = {
+        ...cached.state,
+        currentScript: structuredScript,
+      }
+      parsedDraftCacheRef.current = { text, dirty: true, structuredScript, state: nextFallbackState }
+      return nextFallbackState
+    }
+    const computed = preparsedDirtyScript
+      ? {
+          currentScript: preparsedDirtyScript,
+          parseMessage: '',
+          parseResult: { ok: true as const, script: preparsedDirtyScript },
+          status: 'dirty' as const,
+          statusMessage: 'Unsaved JSON edits',
+        }
+      : deriveScriptJsonDraftState(text, true, structuredScript)
+    parsedDraftCacheRef.current = { text, dirty: true, structuredScript, state: computed }
+    return computed
+  }, [])
   const formattedCacheRef = useRef<{ script: ScriptDefinition; text: string } | null>(null)
   const dslTabActiveRef = useRef(dslTabActive)
   dslTabActiveRef.current = dslTabActive
@@ -111,8 +156,8 @@ export function useScriptJsonDraftController({
   latestDraftInputsRef.current = { jsonDirty, jsonText, script }
 
   const draftState = useMemo(
-    () => deriveScriptJsonDraftState(jsonText, jsonDirty, script),
-    [jsonDirty, jsonText, script],
+    () => getCachedDraftState(jsonText, jsonDirty, script),
+    [getCachedDraftState, jsonDirty, jsonText, script],
   )
 
   useEffect(() => {
@@ -130,11 +175,48 @@ export function useScriptJsonDraftController({
     // Same source-of-truth rule as deriveScriptJsonDraftState: a clean JSON pane
     // is only a projection of the structured script, so save/validate/replay do
     // not need to re-parse the whole document to learn what they already hold.
-    if (!jsonDirty) return script
-    const parsed = parseScriptJsonDraft(jsonText)
+    const latest = latestDraftInputsRef.current
+    if (!latest.jsonDirty) return latest.script
+    const cached = parsedDraftCacheRef.current
+    if (cached && cached.dirty && cached.text === latest.jsonText) {
+      if (!cached.state.parseResult.ok) throw new Error(cached.state.parseResult.message)
+      return cached.state.parseResult.script
+    }
+    const parsed = parseScriptJsonDraft(latest.jsonText)
     if (!parsed.ok) throw new Error(parsed.message)
     return parsed.script
-  }, [jsonDirty, jsonText, script])
+  }, [])
+
+  const syncLiveJsonInputs = useCallback((next: {
+    script?: ScriptDefinition
+    jsonText?: string
+    jsonDirty?: boolean
+    parsedScript?: ScriptDefinition
+  }) => {
+    const prevInputs = latestDraftInputsRef.current
+    const updatedScript = next.script ?? prevInputs.script
+    const updatedText = next.jsonText ?? prevInputs.jsonText
+    const updatedDirty = next.jsonDirty ?? prevInputs.jsonDirty
+    latestDraftInputsRef.current = { script: updatedScript, jsonText: updatedText, jsonDirty: updatedDirty }
+    latestDraftSourceRef.current = {
+      ...latestDraftSourceRef.current,
+      script: updatedScript,
+      jsonText: updatedText,
+      jsonDirty: updatedDirty,
+    }
+    const liveState = getCachedDraftState(
+      updatedText,
+      updatedDirty,
+      updatedScript,
+      updatedDirty ? next.parsedScript : undefined,
+    )
+    onSyncLiveDraftRef.current?.({
+      script: liveState.currentScript,
+      jsonText: updatedText,
+      jsonDirty: updatedDirty,
+      invalid: Boolean(liveState.parseMessage),
+    })
+  }, [getCachedDraftState])
 
   const commitJsonDraft = useCallback((nextScript: ScriptDefinition, message?: string) => {
     setScript(nextScript)
@@ -142,19 +224,25 @@ export function useScriptJsonDraftController({
       const formatted = formatScriptJson(nextScript)
       formattedCacheRef.current = { script: nextScript, text: formatted }
       lastSyncedJsonRef.current = { script: nextScript, text: formatted }
+      syncLiveJsonInputs({ script: nextScript, jsonText: formatted, jsonDirty: false })
       setJsonText(formatted)
     } else {
       formattedCacheRef.current = null
       lastSyncedJsonRef.current = null
+      syncLiveJsonInputs({ script: nextScript, jsonDirty: false })
     }
     setJsonDirty(false)
     setError('')
     if (message) setSuccess(message)
-  }, [setError, setJsonDirty, setJsonText, setScript, setSuccess])
+  }, [setError, setJsonDirty, setJsonText, setScript, setSuccess, syncLiveJsonInputs])
 
   const applyJsonDraft = useCallback(() => {
     setSuccess('')
-    const parsed = parseScriptJsonDraft(latestDraftInputsRef.current.jsonText)
+    const latestText = latestDraftInputsRef.current.jsonText
+    const cached = parsedDraftCacheRef.current
+    const parsed = cached && cached.dirty && cached.text === latestText
+      ? cached.state.parseResult
+      : parseScriptJsonDraft(latestText)
     if (!parsed.ok) {
       setError(parsed.message)
       onInvalidDraft()
@@ -172,28 +260,36 @@ export function useScriptJsonDraftController({
       onInvalidDraft()
       return
     }
+    syncLiveJsonInputs({
+      jsonText: formatted.text,
+      jsonDirty: formatted.dirty,
+      parsedScript: formatted.dirty ? formatted.script : undefined,
+    })
     setJsonText(formatted.text)
     setJsonDirty(formatted.dirty)
     setError('')
-  }, [onInvalidDraft, setError, setJsonDirty, setJsonText, setSuccess])
+  }, [onInvalidDraft, setError, setJsonDirty, setJsonText, setSuccess, syncLiveJsonInputs])
 
   const resetJsonDraft = useCallback(() => {
     const formatted = getLatestFormattedJson()
     lastSyncedJsonRef.current = { script: latestDraftInputsRef.current.script, text: formatted }
+    syncLiveJsonInputs({ jsonText: formatted, jsonDirty: false })
     setJsonText(formatted)
     setJsonDirty(false)
     setError('')
     setSuccess('Reset script JSON from the structured editor.')
-  }, [getLatestFormattedJson, setError, setJsonDirty, setJsonText, setSuccess])
+  }, [getLatestFormattedJson, setError, setJsonDirty, setJsonText, setSuccess, syncLiveJsonInputs])
 
   const changeJsonDraft = useCallback((value: string) => {
     // Same dirty rule as updateScriptJsonText, but compared against the live
     // memoized projection ref: re-serializing the whole script on every keystroke
     // is an O(script) cost, and reading via ref avoids stale comparisons if a
     // retained hidden editor invokes onChange before re-rendering.
+    const dirty = value !== getLatestFormattedJson()
+    syncLiveJsonInputs({ jsonText: value, jsonDirty: dirty })
     setJsonText(value)
-    setJsonDirty(value !== getLatestFormattedJson())
-  }, [getLatestFormattedJson, setJsonDirty, setJsonText])
+    setJsonDirty(dirty)
+  }, [getLatestFormattedJson, setJsonDirty, setJsonText, syncLiveJsonInputs])
 
   return {
     ...draftState,
@@ -205,6 +301,7 @@ export function useScriptJsonDraftController({
     getLatestFormattedJson,
     resetJsonDraft,
     resolveCurrentScript,
+    syncLiveJsonInputs,
   }
 }
 
@@ -221,7 +318,14 @@ export function useScriptJsonNavigationController({
   resolveLiveJsonText?: () => string
   script: ScriptDefinition
 }) {
-  const [authorCodeFocus, setAuthorCodeFocus] = useState<AuthorCodeFocus | null>(null)
+  const [authorCodeFocus, rawSetAuthorCodeFocus] = useState<AuthorCodeFocus | null>(null)
+  const authorCodeFocusRef = useRef<AuthorCodeFocus | null>(authorCodeFocus)
+  authorCodeFocusRef.current = authorCodeFocus
+  const setAuthorCodeFocus = useCallback((update: SetStateAction<AuthorCodeFocus | null>) => {
+    const next = typeof update === 'function' ? update(authorCodeFocusRef.current) : update
+    authorCodeFocusRef.current = next
+    rawSetAuthorCodeFocus(next)
+  }, [])
   const [showFullScriptJson, setShowFullScriptJson] = useState(false)
   const [outlineActionListCollapsed, setOutlineActionListCollapsed] = useState(false)
   const [outlineActionFilter, setOutlineActionFilter] = useState('')
@@ -282,16 +386,18 @@ export function useScriptJsonNavigationController({
   )
   const selectedParameterDataInfo = useMemo((): { fileName: string; rows: number | null; unique: number | null } | null => {
     const parameter = selectedOutlineParameter
-    if (!parameter?.data_source) return null
+    if (!parameter?.data_source || !parameterReadsDataset(parameter)) return null
     const sourceIndex = findDataSourceIndexByName(script.data_sources, parameter.data_source)
     const source = sourceIndex !== null ? script.data_sources?.[sourceIndex] : null
     const fileName = source?.path || source?.name || parameter.data_source || ''
     if (!source) return { fileName, rows: null, unique: null }
     const parsed = parseInlineData(source)
     if (parsed.rows.length === 0) return { fileName, rows: null, unique: null }
-    const columnIndex = parameter.column ? parsed.columns.findIndex(column => column === parameter.column) : -1
-    const unique = countUniqueColumnValues(parsed, columnIndex >= 0 ? [columnIndex] : [])
-    return { fileName, rows: parsed.rows.length, unique }
+    const columnIndexes = getExactParameterDataColumnIndexes(parameter, parsed.columns)
+    if (columnIndexes.length === 0) return { fileName, rows: null, unique: null }
+    const rows = columnIndexes.reduce((max, colIdx) => Math.max(max, effectiveColumnRowCount(source, parsed, colIdx)), 0)
+    const unique = countUniqueColumnValues(parsed, columnIndexes, source)
+    return { fileName, rows, unique }
   }, [selectedOutlineParameter, script.data_sources])
   const selectedParameterSameLineOptions = useMemo(() => {
     const options = getSameLineParameterOptions(script.parameters || [], selectedOutlineParameterIndex)
@@ -361,6 +467,7 @@ export function useScriptJsonNavigationController({
     activeAutoParameterOccurrenceIndex,
     activeAutoParameterPath,
     authorCodeFocus,
+    authorCodeFocusRef,
     autoParameterSidebarActive,
     jsonLineJumpRequest,
     normalizedAutoParameterOccurrenceIndex,
