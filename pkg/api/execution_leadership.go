@@ -137,6 +137,9 @@ type executionLeadership struct {
 	// localDeadlineRevoked is set when a renewal of that token was refused
 	// because the database row names another owner.
 	localDeadlineRevoked bool
+	// refusedLeaseAttemptsThrough refuses this process's tokens up to that
+	// attempt that never became current (refuseOwnLeaseTokenLocked).
+	refusedLeaseAttemptsThrough uint64
 	// unregisterLocalDeadline removes this replica's local-deadline provider
 	// from the store; nil while none is registered (guarded by mu).
 	unregisterLocalDeadline func()
@@ -437,6 +440,23 @@ func (l *executionLeadership) tick() {
 		return
 	}
 	l.mu.Lock()
+	acquiredLeadership := l.installLeaseTermLocked(leaseOwnerID, leaseTerm, localLeaseDeadline)
+	l.mu.Unlock()
+	if acquiredLeadership {
+		slog.Info("execution leadership acquired", "owner", leaseOwnerID)
+	}
+}
+
+// installLeaseTermLocked records a term the database confirmed for
+// leaseOwnerID (an acquisition, a renewal, or a same-process term rotation)
+// and, when this replica was not leading, opens a new leadership epoch: a
+// fresh operation context, the leader bit, and the ordered acquire callback
+// that clears reconciling and calls onAdmit. It makes leaseOwnerID the token
+// the store's local-deadline provider treats as current, with the
+// request-anchored localLeaseDeadline, so every older token of this process is
+// refused locally from now on. It reports whether leadership was acquired.
+// l.mu must be held.
+func (l *executionLeadership) installLeaseTermLocked(leaseOwnerID string, leaseTerm *storage.SchedulerLease, localLeaseDeadline time.Time) bool {
 	// Never derive freshness from response arrival. The returned term was read in
 	// the acquisition transaction, but its database-clock timestamps are metadata
 	// only; delayed delivery cannot extend the request-anchored local deadline.
@@ -447,46 +467,42 @@ func (l *executionLeadership) tick() {
 	l.localDeadlineAttempt, _ = l.ownLeaseAttemptLocked(leaseOwnerID)
 	l.localDeadlineRevoked = false
 	l.durableGeneration = leaseTerm.Generation
+	if l.leader.Load() {
+		return false
+	}
 	onAcquire := l.onAcquire
-	acquiredLeadership := false
-	if !l.leader.Load() {
-		if l.operationCancel != nil {
-			l.operationCancel()
-		}
-		l.operationCtx, l.operationCancel = context.WithCancel(context.Background())
-		l.reconciling.Store(onAcquire != nil)
-		l.leader.Store(true)
-		l.generation++
-		acquireGeneration := l.generation
-		acquiredLeadership = true
-		if onAcquire != nil {
-			acquireCallback := onAcquire
-			onAcquire = func() {
-				acquireCallback()
-				var onAdmit func()
-				l.mu.Lock()
-				if l.generation == acquireGeneration && l.leader.Load() {
-					l.reconciling.Store(false)
-					onAdmit = l.onAdmit
-				}
-				l.mu.Unlock()
-				if onAdmit != nil {
-					onAdmit()
-				}
+	if l.operationCancel != nil {
+		l.operationCancel()
+	}
+	l.operationCtx, l.operationCancel = context.WithCancel(context.Background())
+	l.reconciling.Store(onAcquire != nil)
+	l.leader.Store(true)
+	l.generation++
+	acquireGeneration := l.generation
+	if onAcquire != nil {
+		acquireCallback := onAcquire
+		onAcquire = func() {
+			acquireCallback()
+			var onAdmit func()
+			l.mu.Lock()
+			if l.generation == acquireGeneration && l.leader.Load() {
+				l.reconciling.Store(false)
+				onAdmit = l.onAdmit
+			}
+			l.mu.Unlock()
+			if onAdmit != nil {
+				onAdmit()
 			}
 		}
-		// The ordered worker keeps the potentially long reconcile off the lease
-		// renewal goroutine while preserving transition order.
-		l.enqueueLeadershipCallback(leadershipCallbackEvent{
-			kind:       leadershipCallbackAcquire,
-			generation: l.generation,
-			fn:         onAcquire,
-		})
 	}
-	l.mu.Unlock()
-	if acquiredLeadership {
-		slog.Info("execution leadership acquired", "owner", leaseOwnerID)
-	}
+	// The ordered worker keeps the potentially long reconcile off the lease
+	// renewal goroutine while preserving transition order.
+	l.enqueueLeadershipCallback(leadershipCallbackEvent{
+		kind:       leadershipCallbackAcquire,
+		generation: l.generation,
+		fn:         onAcquire,
+	})
+	return true
 }
 
 func (l *executionLeadership) relinquish() {
@@ -560,10 +576,26 @@ func (l *executionLeadership) localLeaseDeadlineRemaining(leaseName, ownerID str
 		// renewal queued behind it to land before the deadline (R-01).
 		return l.localLeaseDeadline.Sub(now) - l.fenceHeadroomLocked(), true
 	}
-	if attempt, ok := l.ownLeaseAttemptLocked(ownerID); ok && attempt < l.localDeadlineAttempt {
+	if attempt, ok := l.ownLeaseAttemptLocked(ownerID); ok && (attempt < l.localDeadlineAttempt || attempt <= l.refusedLeaseAttemptsThrough) {
 		return 0, true
 	}
 	return 0, false
+}
+
+// refuseOwnLeaseTokenLocked makes the store refuse one of this process's
+// tokens that never became the current term (a rotated token whose commit
+// was ambiguous or whose answer came too late), and keeps nextLeaseOwnerIDLocked
+// from minting it again. l.mu must be held.
+func (l *executionLeadership) refuseOwnLeaseTokenLocked(ownerID string) {
+	if ownerID == "" || ownerID == l.localDeadlineOwnerID {
+		return
+	}
+	attempt, ok := l.ownLeaseAttemptLocked(ownerID)
+	if !ok {
+		return
+	}
+	l.refusedLeaseAttemptsThrough = max(l.refusedLeaseAttemptsThrough, attempt)
+	l.leaseAttempt = max(l.leaseAttempt, attempt)
 }
 
 // fenceHeadroomLocked is how long before the local deadline this replica's

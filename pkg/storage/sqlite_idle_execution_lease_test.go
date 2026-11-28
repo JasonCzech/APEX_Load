@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"testing"
@@ -35,12 +36,12 @@ func checkIdleExecutionLeaseRelease(t *testing.T, s *SQLiteStore) {
 				owner      string
 				generation uint64
 			}{{"stale", term.Generation}, {owner, term.Generation + 1}} {
-				ok, err := s.ReleaseSchedulerLeaseTermIfTestsIdle(name, stale.owner, stale.generation)
+				ok, err := s.ReleaseSchedulerLeaseTermIfTestsIdle(context.Background(), name, stale.owner, stale.generation)
 				if err != nil || ok {
 					t.Fatalf("stale release: %v %v", ok, err)
 				}
 			}
-			released, err := s.ReleaseSchedulerLeaseTermIfTestsIdle(" "+name+" ", " "+owner+" ", term.Generation)
+			released, err := s.ReleaseSchedulerLeaseTermIfTestsIdle(context.Background(), " "+name+" ", " "+owner+" ", term.Generation)
 			want := i >= 8
 			if err != nil || released != want {
 				t.Fatalf("release %s: %v %v, want %v", status, released, err, want)
@@ -57,7 +58,7 @@ func checkIdleExecutionLeaseRelease(t *testing.T, s *SQLiteStore) {
 			}
 		})
 	}
-	if ok, err := s.ReleaseSchedulerLeaseTermIfTestsIdle(name, "invalid", 0); err == nil || ok {
+	if ok, err := s.ReleaseSchedulerLeaseTermIfTestsIdle(context.Background(), name, "invalid", 0); err == nil || ok {
 		t.Fatalf("zero generation: %v %v", ok, err)
 	}
 	if err := s.DeleteTest("idle-test"); err != nil {
@@ -81,7 +82,7 @@ func checkIdleExecutionLeaseRelease(t *testing.T, s *SQLiteStore) {
 		go func() {
 			defer wg.Done()
 			<-gate
-			released, releaseErr = s.ReleaseSchedulerLeaseTermIfTestsIdle(name, owner, term.Generation)
+			released, releaseErr = s.ReleaseSchedulerLeaseTermIfTestsIdle(context.Background(), name, owner, term.Generation)
 		}()
 		close(gate)
 		wg.Wait()
@@ -103,7 +104,7 @@ func checkIdleExecutionLeaseRelease(t *testing.T, s *SQLiteStore) {
 	if newTerm.Generation <= old.Generation {
 		t.Fatal("generation did not advance")
 	}
-	if ok, err := s.ReleaseSchedulerLeaseTermIfTestsIdle(name, "old", old.Generation); ok || err != nil {
+	if ok, err := s.ReleaseSchedulerLeaseTermIfTestsIdle(context.Background(), name, "old", old.Generation); ok || err != nil {
 		t.Fatalf("stale successor release: %v %v", ok, err)
 	}
 }
@@ -156,7 +157,7 @@ func checkIdleExecutionLeaseArchiveGuards(t *testing.T, s *SQLiteStore) {
 					t.Fatal(err)
 				}
 			}
-			released, err := s.ReleaseSchedulerLeaseTermIfTestsIdle(id, owner, term.Generation)
+			released, err := s.ReleaseSchedulerLeaseTermIfTestsIdle(context.Background(), id, owner, term.Generation)
 			want := mode != "collection" && mode != "publication"
 			if err != nil || released != want {
 				t.Fatalf("release=%v %v, want %v", released, err, want)
@@ -169,7 +170,7 @@ func checkIdleExecutionLeaseArchiveGuards(t *testing.T, s *SQLiteStore) {
 				if _, err := s.db.Exec(`UPDATE run_archive_collection_intents SET resolved=1 WHERE test_id=?`, id); err != nil {
 					t.Fatal(err)
 				}
-				if released, err := s.ReleaseSchedulerLeaseTermIfTestsIdle(id, owner, term.Generation); err != nil || !released {
+				if released, err := s.ReleaseSchedulerLeaseTermIfTestsIdle(context.Background(), id, owner, term.Generation); err != nil || !released {
 					t.Fatalf("finished archive blocked release: %v %v", released, err)
 				}
 			}

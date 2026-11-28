@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -91,12 +93,102 @@ func checkExecutionLeaseTermRotation(t *testing.T, s *SQLiteStore) {
 		}
 	})
 
+	t.Run("commit refused at the writer's local deadline", func(t *testing.T) {
+		// HA-19's fence refuses the COMMIT of a writer past its own local
+		// deadline and rolls back without sending it: that is not an ambiguous
+		// commit, so both term changes report it as not committed.
+		for _, change := range []string{"rotation", "idle release"} {
+			t.Run(change, func(t *testing.T) {
+				name := "rotation-local-deadline-" + strings.ReplaceAll(change, " ", "-")
+				const owner = "deadline-owner/1"
+				term := acquire(name, owner, time.Minute)
+				unregister := s.RegisterSchedulerLeaseLocalDeadline(func(leaseName, ownerID string) (time.Duration, bool) {
+					if leaseName == name && ownerID == owner {
+						return 300 * time.Millisecond, true
+					}
+					return 0, false
+				})
+				defer unregister()
+				// Stall the transaction after its last statement, past the
+				// writer's deadline, so the COMMIT is the step that meets it.
+				var armed atomic.Bool
+				armed.Store(true)
+				previous := SetQueryObserver(func(event QueryEvent) {
+					if !armed.Load() || event.Operation == QueryOperationBegin || event.Operation == QueryOperationCommit || event.Operation == QueryOperationRollback {
+						return
+					}
+					// The term-changing UPDATE: the idle release's last statement,
+					// so its COMMIT is the step that meets the deadline. The
+					// rotation still reads its new row back, and that read is
+					// what the deadline ends (a query_row result is scanned after
+					// the statement event, so a stall there cannot reach COMMIT;
+					// commitLeaseTermChange itself is pinned below).
+					last := strings.HasPrefix(strings.TrimSpace(event.Statement), "UPDATE scheduler_leases SET owner_id")
+					if change == "idle release" {
+						last = strings.HasPrefix(strings.TrimSpace(event.Statement), "UPDATE scheduler_leases SET expires_at = updated_at")
+					}
+					if last {
+						armed.Store(false)
+						time.Sleep(500 * time.Millisecond)
+					}
+				})
+				defer SetQueryObserver(previous)
+				var err error
+				var changed bool
+				if change == "rotation" {
+					changed, _, err = s.RotateSchedulerLeaseTerm(context.Background(), name, owner, term.Generation, "deadline-owner/2", time.Minute, nil)
+				} else {
+					changed, err = s.ReleaseSchedulerLeaseTermIfTestsIdle(context.Background(), name, owner, term.Generation)
+				}
+				if armed.Load() {
+					t.Fatal("test setup: the stall was never reached")
+				}
+				if changed || !errors.Is(err, ErrLeaseTermChangeNotCommitted) {
+					t.Fatalf("%s past the local deadline = %v, %v; want not committed", change, changed, err)
+				}
+				if change == "idle release" && !errors.Is(err, ErrSchedulerLeaseLocalDeadline) {
+					// The COMMIT itself was refused (commitLeaseTermChange).
+					t.Fatalf("%s error %v, want the refused COMMIT", change, err)
+				}
+				stored, getErr := s.GetSchedulerLease(name)
+				if getErr != nil || stored.OwnerID != owner || stored.Generation != term.Generation || !stored.ExpiresAt.After(stored.UpdatedAt) {
+					t.Fatalf("lease after a refused commit = %#v %v, want unchanged", stored, getErr)
+				}
+			})
+		}
+	})
+
+	t.Run("term-change commit past the writer's local deadline", func(t *testing.T) {
+		// commitLeaseTermChange, shared by both term changes: a COMMIT the
+		// fence refuses is reported as not committed, not as ambiguous.
+		const name = "rotation-commit-helper"
+		const owner = "commit-helper/1"
+		term := acquire(name, owner, time.Minute)
+		unregister := s.RegisterSchedulerLeaseLocalDeadline(func(leaseName, ownerID string) (time.Duration, bool) {
+			if leaseName == name && ownerID == owner {
+				return 150 * time.Millisecond, true
+			}
+			return 0, false
+		})
+		defer unregister()
+		tx, err := s.beginExecutionLeaseTermTransactionContext(context.Background(), name, owner, term.Generation)
+		if err != nil || tx == nil {
+			t.Fatalf("begin fenced transaction: %v %v", tx, err)
+		}
+		defer tx.Rollback()
+		time.Sleep(250 * time.Millisecond)
+		err = commitLeaseTermChange(tx)
+		if !errors.Is(err, ErrLeaseTermChangeNotCommitted) || !errors.Is(err, ErrSchedulerLeaseLocalDeadline) {
+			t.Fatalf("commit past the local deadline = %v, want not committed", err)
+		}
+	})
+
 	t.Run("cancelled context", func(t *testing.T) {
 		const name = "rotation-cancelled"
 		term := acquire(name, "owner/1", time.Minute)
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		if ok, _, err := s.RotateSchedulerLeaseTerm(ctx, name, "owner/1", term.Generation, "owner/2", time.Minute, nil); ok || !errors.Is(err, ErrLeaseRotationNotCommitted) {
+		if ok, _, err := s.RotateSchedulerLeaseTerm(ctx, name, "owner/1", term.Generation, "owner/2", time.Minute, nil); ok || !errors.Is(err, ErrLeaseTermChangeNotCommitted) {
 			t.Fatalf("cancelled rotation: %v %v", ok, err)
 		}
 		stored, err := s.GetSchedulerLease(name)
@@ -174,7 +266,7 @@ func checkExecutionLeaseTermRotation(t *testing.T, s *SQLiteStore) {
 		}
 		defer func() { _ = s.DeleteArchiveFinalizationJob(row.ID) }()
 		// The idle release refuses: the archive staging must not change hands.
-		if released, err := s.ReleaseSchedulerLeaseTermIfTestsIdle(name, "owner/1", term.Generation); released || err != nil {
+		if released, err := s.ReleaseSchedulerLeaseTermIfTestsIdle(context.Background(), name, "owner/1", term.Generation); released || err != nil {
 			t.Fatalf("idle release with archive work: %v %v", released, err)
 		}
 		// The same controller keeps it, so the rotation goes ahead.

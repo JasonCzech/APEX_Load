@@ -14,7 +14,7 @@ import (
 )
 
 type idleExecutionLeaseReleaseStore interface {
-	ReleaseSchedulerLeaseTermIfTestsIdle(name, owner string, generation uint64) (bool, error)
+	ReleaseSchedulerLeaseTermIfTestsIdle(ctx context.Context, name, owner string, generation uint64) (bool, error)
 }
 
 // executionLeaseTermRotationStore moves this controller's exact, unexpired
@@ -307,17 +307,19 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 	// local state only after the durable rotation succeeds.
 	nextAttempt := l.leaseAttempt + 1
 	newOwner := fmt.Sprintf("%s/%s/%d", l.ownerID, l.processNonce, nextAttempt)
-	oldDeadline := l.localLeaseDeadline
 	l.mu.Unlock()
 	if !current {
 		return false
 	}
-	// The old term is useless past its local deadline, and the caller holds the
-	// runner lock: never wait on the database longer than that.
-	rotationCtx, cancel := context.WithTimeout(ctx, time.Until(oldDeadline))
+	rotationCtx, cancel, ok := l.ownTermChangeContext(ctx, owner)
+	if !ok {
+		// Within the last tenth of the TTL: leave it to the next renewal, which
+		// gives the term a fresh deadline (the caller retries).
+		return false
+	}
 	rotated, lease, err := store.RotateSchedulerLeaseTerm(rotationCtx, executionLeaseName, owner, generation, newOwner, l.ttl, permitted)
 	cancel()
-	if errors.Is(err, storage.ErrLeaseRotationNotCommitted) {
+	if errors.Is(err, storage.ErrLeaseTermChangeNotCommitted) {
 		// Rolled back before the commit: the old term is intact and stays in
 		// use. Stepping down would hand this controller's archive staging to
 		// another replica for nothing. The caller retries.
@@ -363,18 +365,38 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 	// End the old term exactly as a loss does: its operation epoch is cancelled
 	// now and its cleanup queued (teardown detaches handed-off runs and stops
 	// the rest). Admission stays closed until that cleanup and the new term's
-	// acquisition reconcile have both finished.
+	// acquisition reconcile have both finished. Installing the new term makes
+	// its token the one the store's local-deadline provider treats as current
+	// (with the request-anchored deadline); the old token, an earlier attempt,
+	// is refused locally from then on, as the database refuses it.
 	l.transitionToFollowerLocked()
 	l.leaseAttempt = nextAttempt
 	l.leaseOwnerID = newOwner
-	l.lastConfirmed = lease.UpdatedAt
-	l.leaseExpiresAt = lease.ExpiresAt
-	l.localLeaseDeadline = localLeaseDeadline
-	l.durableGeneration = lease.Generation
-	l.admitAcquiredTermLocked()
+	l.installLeaseTermLocked(newOwner, lease, localLeaseDeadline)
 	l.mu.Unlock()
 	slog.Info("execution generation rotated to rebind generators whose epoch lapsed", "previous_generation", generation, "generation", lease.Generation, "handed_over_runs", len(permitted))
 	return true
+}
+
+// ownTermChangeContext bounds a term change of this replica's current token
+// (rotation, idle release). Such a change is a fenced transaction of that
+// token, so the store's HA-19 fence ends it at the token's local deadline less
+// the fence headroom: refused before it locks the lease row once that has
+// passed, its statements cancelled and its COMMIT refused at it. It is not
+// attempted at all inside the headroom (false). The returned context bounds
+// the rest, connection setup included, at the local deadline itself, so it
+// always fires after the fence and a COMMIT refused at the fence is reported
+// as such (not committed) rather than as a client-side cancellation.
+func (l *executionLeadership) ownTermChangeContext(parent context.Context, owner string) (context.Context, context.CancelFunc, bool) {
+	remaining, known := l.localLeaseDeadlineRemaining(executionLeaseName, owner)
+	if !known || remaining <= 0 {
+		return nil, func() {}, false
+	}
+	l.mu.Lock()
+	headroom := l.fenceHeadroomLocked()
+	l.mu.Unlock()
+	ctx, cancel := context.WithTimeout(parent, remaining+headroom)
+	return ctx, cancel, true
 }
 
 // releaseUnusedTokenAfterLossLocked releases the exact owner token of a term
@@ -383,60 +405,27 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 // replica may take the lease before the old term's runtimes are torn down.
 // The owner predicate makes it a no-op when the token never committed. l.mu
 // must be held.
+//
+// A rotated token that never became current is refused locally and burned at
+// once (refuseOwnLeaseTokenLocked), so no write carrying it reaches the lease
+// row and no later acquisition mints it again. The current token keeps its
+// local deadline until the release runs (loss cleanup may write under it);
+// releaseLeaseToken then revokes it.
 func (l *executionLeadership) releaseUnusedTokenAfterLossLocked(token string) {
-	store, ok := l.store.(executionLeaseReleaseStore)
-	if !ok || token == "" {
+	if token == "" {
 		return
 	}
-	// Burn the token: a later acquisition must never mint this same token, or
-	// the queued release could expire that live term.
-	if l.leaseOwnerID != token && fmt.Sprintf("%s/%s/%d", l.ownerID, l.processNonce, l.leaseAttempt+1) == token {
-		l.leaseAttempt++
+	l.refuseOwnLeaseTokenLocked(token)
+	if _, ok := l.store.(executionLeaseReleaseStore); !ok {
+		return
 	}
 	l.enqueueLeadershipCallback(leadershipCallbackEvent{
 		kind: leadershipCallbackRelease,
 		fn: func() {
-			if err := store.ReleaseSchedulerLease(executionLeaseName, token); err != nil {
-				slog.Warn("failed to release unused rotated execution lease", "owner", token, "err", err)
+			if err := l.releaseLeaseToken(token); err != nil {
+				slog.Warn("failed to release unused execution lease token", "owner", token, "err", err)
 			}
 		},
-	})
-}
-
-// admitAcquiredTermLocked starts a new leadership epoch for the term already
-// installed in l, the way tick does on acquisition: a fresh operation context,
-// the leader bit, and the ordered acquire callback that clears reconciling and
-// calls onAdmit. Keep it in step with tick. l.mu must be held.
-func (l *executionLeadership) admitAcquiredTermLocked() {
-	onAcquire := l.onAcquire
-	if l.operationCancel != nil {
-		l.operationCancel()
-	}
-	l.operationCtx, l.operationCancel = context.WithCancel(context.Background())
-	l.reconciling.Store(onAcquire != nil)
-	l.leader.Store(true)
-	l.generation++
-	acquireGeneration := l.generation
-	if onAcquire != nil {
-		acquireCallback := onAcquire
-		onAcquire = func() {
-			acquireCallback()
-			var onAdmit func()
-			l.mu.Lock()
-			if l.generation == acquireGeneration && l.leader.Load() {
-				l.reconciling.Store(false)
-				onAdmit = l.onAdmit
-			}
-			l.mu.Unlock()
-			if onAdmit != nil {
-				onAdmit()
-			}
-		}
-	}
-	l.enqueueLeadershipCallback(leadershipCallbackEvent{
-		kind:       leadershipCallbackAcquire,
-		generation: l.generation,
-		fn:         onAcquire,
 	})
 }
 
@@ -456,20 +445,46 @@ func (l *executionLeadership) releaseIdleExecutionTerm(ctx context.Context, gene
 	}
 	l.mu.Lock()
 	current := l.leader.Load() && l.pendingLoss == 0 && !l.reconciling.Load() &&
-		l.durableGeneration == generation && l.leaseOwnerID == owner && !l.leaseExpiredLocked(l.now().UTC())
+		l.durableGeneration == generation && l.leaseOwnerID == owner && !l.leaseExpiredLocked(l.now())
 	l.mu.Unlock()
 	if !current {
 		return false
 	}
-	released, err := store.ReleaseSchedulerLeaseTermIfTestsIdle(executionLeaseName, owner, generation)
-	if !released && err == nil {
+	releaseCtx, cancel, ok := l.ownTermChangeContext(ctx, owner)
+	if !ok {
+		// Inside the fence headroom; the next renewal gives the term room again.
+		return false
+	}
+	released, err := store.ReleaseSchedulerLeaseTermIfTestsIdle(releaseCtx, executionLeaseName, owner, generation)
+	cancel()
+	if !released && (err == nil || errors.Is(err, storage.ErrLeaseTermChangeNotCommitted)) {
+		// Refused, or rolled back before the commit: the term is intact. Keep
+		// it: stepping down (and releasing) would let another controller take
+		// the lease with archive work still on this controller's staging, which
+		// is exactly what the refusal guards.
+		if err != nil {
+			slog.Warn("idle execution generation release did not commit; keeping the current term", "generation", generation, "error", err)
+		}
 		return false
 	}
 	// A commit error may be an ambiguous success. In that case stop using the
 	// term too; reacquisition still goes through the durable lease authority.
 	l.mu.Lock()
+	steppedDown := false
 	if l.durableGeneration == generation && l.leaseOwnerID == owner {
-		l.transitionToFollowerLocked()
+		steppedDown = l.transitionToFollowerLocked()
+	}
+	if err == nil {
+		// The database no longer holds the term: refuse the token locally at
+		// once, as releaseLeaseToken does, so a write still carrying it cannot
+		// lock the lease row a successor may acquire now.
+		if l.localDeadlineOwnerID == owner {
+			l.localDeadlineRevoked = true
+		}
+	} else if steppedDown {
+		// It may still hold the row: release it through releaseLeaseToken
+		// (which also revokes it locally) once the loss cleanup has run.
+		l.releaseUnusedTokenAfterLossLocked(owner)
 	}
 	l.mu.Unlock()
 	if err != nil {

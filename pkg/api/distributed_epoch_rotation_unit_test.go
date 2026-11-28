@@ -703,7 +703,7 @@ type notCommittedRotationStore struct {
 }
 
 func (s *notCommittedRotationStore) RotateSchedulerLeaseTerm(context.Context, string, string, uint64, string, time.Duration, []string) (bool, *storage.SchedulerLease, error) {
-	return false, nil, fmt.Errorf("%w: connection reset", storage.ErrLeaseRotationNotCommitted)
+	return false, nil, fmt.Errorf("%w: connection reset", storage.ErrLeaseTermChangeNotCommitted)
 }
 
 func TestLapsedEpochRotationKeepsTheTermWhenNothingCommitted(t *testing.T) {

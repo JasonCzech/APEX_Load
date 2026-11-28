@@ -6666,6 +6666,15 @@ func (o *sqliteStoreOverlay) RecoverEntraAuth(a0 context.Context, a1 string, a2 
 	return o.base().RecoverEntraAuth(a0, a1, a2, a3, a4, a5)
 }
 
+func (o *sqliteStoreOverlay) RegisterSchedulerLeaseLocalDeadline(a0 storage.SchedulerLeaseLocalDeadline) func() {
+	if fake, ok := o.fake.(interface {
+		RegisterSchedulerLeaseLocalDeadline(storage.SchedulerLeaseLocalDeadline) func()
+	}); ok {
+		return fake.RegisterSchedulerLeaseLocalDeadline(a0)
+	}
+	return o.base().RegisterSchedulerLeaseLocalDeadline(a0)
+}
+
 func (o *sqliteStoreOverlay) ReleaseAuthoringMutationReceiptLease(a0 string, a1 string) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		ReleaseAuthoringMutationReceiptLease(string, string) (bool, error)
@@ -6752,13 +6761,22 @@ func (o *sqliteStoreOverlay) ReleaseSchedulerLease(a0 string, a1 string) error {
 	return o.base().ReleaseSchedulerLease(a0, a1)
 }
 
-func (o *sqliteStoreOverlay) ReleaseSchedulerLeaseTermIfTestsIdle(a0 string, a1 string, a2 uint64) (bool, error) {
+func (o *sqliteStoreOverlay) ReleaseSchedulerLeaseContext(a0 context.Context, a1 string, a2 string) error {
 	if fake, ok := o.fake.(interface {
-		ReleaseSchedulerLeaseTermIfTestsIdle(string, string, uint64) (bool, error)
+		ReleaseSchedulerLeaseContext(context.Context, string, string) error
 	}); ok {
-		return fake.ReleaseSchedulerLeaseTermIfTestsIdle(a0, a1, a2)
+		return fake.ReleaseSchedulerLeaseContext(a0, a1, a2)
 	}
-	return o.base().ReleaseSchedulerLeaseTermIfTestsIdle(a0, a1, a2)
+	return o.base().ReleaseSchedulerLeaseContext(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) ReleaseSchedulerLeaseTermIfTestsIdle(a0 context.Context, a1 string, a2 string, a3 uint64) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		ReleaseSchedulerLeaseTermIfTestsIdle(context.Context, string, string, uint64) (bool, error)
+	}); ok {
+		return fake.ReleaseSchedulerLeaseTermIfTestsIdle(a0, a1, a2, a3)
+	}
+	return o.base().ReleaseSchedulerLeaseTermIfTestsIdle(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) RenewAnalysisImportAttempt(a0 context.Context, a1 string, a2 string, a3 string, a4 int64, a5 time.Duration) (time.Time, error) {
@@ -8417,6 +8435,15 @@ func (o *sqliteStoreOverlay) TryAcquireSchedulerLeaseTerm(a0 string, a1 string, 
 		return fake.TryAcquireSchedulerLeaseTerm(a0, a1, a2, a3)
 	}
 	return o.base().TryAcquireSchedulerLeaseTerm(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) TryAcquireSchedulerLeaseTermContext(a0 context.Context, a1 string, a2 string, a3 time.Time, a4 time.Duration) (bool, *storage.SchedulerLease, error) {
+	if fake, ok := o.fake.(interface {
+		TryAcquireSchedulerLeaseTermContext(context.Context, string, string, time.Time, time.Duration) (bool, *storage.SchedulerLease, error)
+	}); ok {
+		return fake.TryAcquireSchedulerLeaseTermContext(a0, a1, a2, a3, a4)
+	}
+	return o.base().TryAcquireSchedulerLeaseTermContext(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) TryAcquireSchedulerLeaseWithGeneration(a0 string, a1 string, a2 time.Time, a3 time.Duration) (bool, uint64, error) {
