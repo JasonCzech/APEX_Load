@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -116,6 +117,9 @@ type storeDB struct {
 	// database (schema_baseline.go): every statement then runs in its one
 	// transaction, and BeginTx opens a savepoint inside it.
 	schemaBuild *schemaBuildTx
+	// localFences holds the lease holders' local-deadline providers that
+	// bound fenced transactions (scheduler_lease_local_fence.go).
+	localFences *schedulerLeaseLocalFences
 }
 
 // storeTxHandle is what a storeTx runs on: a *sql.Tx, or a savepoint inside
@@ -132,6 +136,18 @@ type storeTx struct {
 	// ended is set by the first Commit or Rollback, so only that one is
 	// reported to the query observer (observedTxEnd).
 	ended atomic.Bool
+	// localFences, cancel and the fence fields bound a fenced transaction by
+	// its writer's local lease deadline (scheduler_lease_local_fence.go).
+	// cancel ends the BeginTx context, which makes database/sql roll the
+	// transaction back; it is nil for a schema-build savepoint.
+	localFences        *schedulerLeaseLocalFences
+	cancel             context.CancelFunc
+	fenceMu            sync.Mutex
+	fence              *storeTxLeaseFence
+	fenceCancels       []context.CancelFunc
+	fenceRollbackStops []func() bool
+	statementParent    context.Context
+	statementCtx       context.Context
 }
 
 const (
@@ -518,8 +534,9 @@ func applyConnectionOptions(db *sql.DB, options StoreConnectionOptions) {
 func newSQLStore(db *sql.DB, dialect storeDialect, info StoreBackendInfo) *SQLiteStore {
 	return &SQLiteStore{
 		db: &storeDB{
-			db:      db,
-			dialect: dialect,
+			db:          db,
+			dialect:     dialect,
+			localFences: &schedulerLeaseLocalFences{},
 		},
 		backend:     info,
 		timescaleDB: info.TimescaleDBEnabled,
@@ -599,11 +616,16 @@ func (db *storeDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*storeTx, 
 	if db.initializationConn != nil {
 		beginner = db.initializationConn
 	}
-	tx, err := observedBeginTx(ctx, beginner, db.dialect, opts)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	txCtx, cancel := context.WithCancel(ctx)
+	tx, err := observedBeginTx(txCtx, beginner, db.dialect, opts)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
-	return &storeTx{tx: tx, dialect: db.dialect}, nil
+	return &storeTx{tx: tx, dialect: db.dialect, localFences: db.localFences, cancel: cancel}, nil
 }
 
 func (db *storeDB) Close() error {
@@ -621,7 +643,8 @@ func (tx *storeTx) Exec(query string, args ...any) (sql.Result, error) {
 }
 
 func (tx *storeTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	return observedExecContext(ctx, tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
+	result, err := observedExecContext(tx.statementContext(ctx), tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
+	return result, tx.leaseDeadlineError(err)
 }
 
 func (tx *storeTx) Query(query string, args ...any) (*sql.Rows, error) {
@@ -629,7 +652,8 @@ func (tx *storeTx) Query(query string, args ...any) (*sql.Rows, error) {
 }
 
 func (tx *storeTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	return observedQueryContext(ctx, tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
+	rows, err := observedQueryContext(tx.statementContext(ctx), tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
+	return rows, tx.leaseDeadlineError(err)
 }
 
 func (tx *storeTx) QueryRow(query string, args ...any) *sql.Row {
@@ -637,14 +661,28 @@ func (tx *storeTx) QueryRow(query string, args ...any) *sql.Row {
 }
 
 func (tx *storeTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	return observedQueryRowContext(ctx, tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
+	return observedQueryRowContext(tx.statementContext(ctx), tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
 }
 
+// Commit refuses a fenced transaction whose writer's local lease deadline has
+// passed: it rolls it back and returns ErrSchedulerLeaseLocalDeadline, so a
+// deposed writer never sends a COMMIT after its own lease has ended. A COMMIT
+// sent before the deadline is not cancelled when the deadline passes while
+// it is in flight, so its reported outcome is the database's. The rollback is
+// disarmed first and the deadline checked after, so no COMMIT leaves once the
+// deadline has passed.
 func (tx *storeTx) Commit() error {
+	defer tx.releaseLeaseFence()
+	disarmed := tx.disarmLeaseRollback()
+	if !disarmed || tx.leaseDeadlinePassed() {
+		_ = observedTxEnd(tx, tx.tx.Rollback, QueryOperationRollback, "ROLLBACK")
+		return ErrSchedulerLeaseLocalDeadline
+	}
 	return observedTxEnd(tx, tx.tx.Commit, QueryOperationCommit, "COMMIT")
 }
 
 func (tx *storeTx) Rollback() error {
+	defer tx.releaseLeaseFence()
 	return observedTxEnd(tx, tx.tx.Rollback, QueryOperationRollback, "ROLLBACK")
 }
 
