@@ -744,6 +744,16 @@ sourceFenced:
 		}
 		evacuationGuard = fencedGuard
 	}
+	// From here the source never runs the run again: the evacuation commits
+	// its replacement or fails closed. Record it as a replaced archive source
+	// now, so a collection retry owned by another controller after a crash
+	// later in this evacuation does not require it (HA-17). Before the fence
+	// above was durable, a successor treats the source as a participant, so
+	// requiring it then matches the durable state. A failure only costs a
+	// retry that knowledge; the commit below records the set again.
+	if err := tr.recordReplacedArchiveSources(test, target); err != nil {
+		slog.Warn("could not record the fenced source as a replaced archive source", "test_id", testID, "target", target, "error", err)
+	}
 	if len(podClaims) > 0 {
 		if store, ok := tr.testStore.(podCapacityStore); ok {
 			if rows, err := store.ListPodCapacityReservations(); err == nil {
@@ -1063,6 +1073,13 @@ sourceFenced:
 
 	if stream := streamsByTarget[target]; stream != nil {
 		_ = stream.CloseSend()
+	}
+	// Record the replaced source with the collection intent at once, so a
+	// collection retry after this controller is gone does not require it
+	// (HA-17). The archive stage records the set again; a failure here only
+	// costs a retry that knowledge until then.
+	if err := tr.recordReplacedArchiveSources(test); err != nil {
+		slog.Warn("could not record the evacuated source as a replaced archive source", "test_id", testID, "target", target, "error", err)
 	}
 	return impacts, nil
 }

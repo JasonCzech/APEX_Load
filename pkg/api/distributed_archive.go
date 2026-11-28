@@ -143,6 +143,14 @@ func (b *distributedExecutionBackend) stageRemoteArchiveUnderSourceFence(sourceC
 		return nil, statErr
 	}
 
+	if !recovered {
+		// This stage decides which generators were replaced; a later
+		// collection retry reads the same decision from the intent. A write
+		// failure only costs the retry that knowledge.
+		if err := tr.recordReplacedArchiveSources(test); err != nil {
+			slog.Warn("could not record the run's replaced archive sources", "test_id", test.ID, "error", err)
+		}
+	}
 	cache, err := tr.openCollectionSourceCache(sourceCtx, test)
 	if err != nil {
 		return nil, err
@@ -187,15 +195,21 @@ func (b *distributedExecutionBackend) stageRemoteArchiveUnderSourceFence(sourceC
 
 	if !requireAll {
 		manifest.CSVExportIncomplete = "not all generator archives were required; complete export cannot be verified"
-	} else if missing := replacedSourcesNotCollected(coverage); missing > 0 {
-		// Source coverage names the generators; this text is copied into
-		// every export status and is not scrubbed, so it names none.
-		manifest.CSVExportIncomplete = fmt.Sprintf("%d replaced generator archive(s) were not collected; complete export cannot be verified", missing)
+	}
+	// Source coverage names the generators; this text is copied into every
+	// export status and is not scrubbed, so it names none.
+	replacedNotCollected := ""
+	if missing := replacedSourcesNotCollected(coverage); requireAll && missing > 0 {
+		replacedNotCollected = fmt.Sprintf("%d replaced generator archive(s) were not collected; complete export cannot be verified", missing)
+		manifest.CSVExportIncomplete = replacedNotCollected
 	}
 	if recovered {
 		// Generator receipts cannot reconstruct volatile controller-only evidence.
 		manifest.SourceCoverage.Mode = "best_effort"
 		manifest.CSVExportIncomplete = "archive recovered from retained generator sources; controller-only timeline and telemetry evidence may be unavailable"
+		if replacedNotCollected != "" {
+			manifest.CSVExportIncomplete += "; " + replacedNotCollected
+		}
 	}
 	workingDir, err := createArchiveTemporaryDirectory(archiveParent, filepath.Base(archiveDir)+"-staging", 0o755)
 	if err != nil {
@@ -529,6 +543,14 @@ type remoteArchiveTransferBudget struct {
 	// it charged there, so the charge can be handed back (sourceShare).
 	parent  *remoteArchiveTransferBudget
 	charged int64
+}
+
+// transferLease is the disk lease this budget's files are staged in, if any.
+func (b *remoteArchiveTransferBudget) transferLease() *archiveTransferLease {
+	if b == nil {
+		return nil
+	}
+	return b.lease
 }
 
 // sourceShare returns a budget that charges b and counts its own charges, so
@@ -1221,7 +1243,7 @@ func fetchRemoteArchiveArtifactFileForSource(ctx context.Context, client archive
 			err = closeErr
 		}
 		if !keep {
-			_ = os.Remove(destinationPath)
+			_ = removeArchiveTransferFile(totalBudget.transferLease(), destinationPath)
 		}
 	}()
 	var destination io.Writer = file

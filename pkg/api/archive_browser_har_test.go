@@ -620,7 +620,7 @@ func TestStagedHARCrossFilesystemCopyStaysWithinTheMergeBudget(t *testing.T) {
 	renameStagedHAR = func(string, string) error { return &os.LinkError{Op: "rename", Err: os.ErrInvalid} }
 
 	tight := &archiveOutputBudget{root: working, remaining: 4}
-	if err := copyStagedHAR(staged, working, tight); err == nil || err != errHARArchiveQuota {
+	if err := copyStagedHAR(staged, working, tight, nil); err == nil || err != errHARArchiveQuota {
 		t.Fatalf("a HAR past the merge budget: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(working, name)); !os.IsNotExist(err) {
@@ -630,7 +630,7 @@ func TestStagedHARCrossFilesystemCopyStaysWithinTheMergeBudget(t *testing.T) {
 		t.Fatal("an optional refusal latched the merge budget")
 	}
 	roomy := &archiveOutputBudget{root: working, remaining: 1 << 20}
-	if err := copyStagedHAR(staged, working, roomy); err != nil {
+	if err := copyStagedHAR(staged, working, roomy, nil); err != nil {
 		t.Fatal(err)
 	}
 	if copied, err := os.ReadFile(filepath.Join(working, name)); err != nil || string(copied) != string(content) || roomy.remaining != 1<<20-int64(len(content)) {

@@ -269,6 +269,101 @@ func (l *archiveTransferLease) removeStagedSource(dir string) error {
 	return removeArchiveSubdirectory(l.path, dir)
 }
 
+// removeArchiveTransferFile removes one staged file. A file inside a live
+// lease is removed under the capacity lock, so another run's inventory walk
+// never sees it vanish part way; a file outside any lease is simply removed.
+// A file already gone is not an error.
+func removeArchiveTransferFile(lease *archiveTransferLease, path string) error {
+	if lease != nil {
+		if inside, err := lease.contains(path); err != nil || inside {
+			if err != nil {
+				return err
+			}
+			return lease.removeStagedFile(path)
+		}
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// moveArchiveTransferFile renames a staged file to to with rename. A file
+// inside a live lease leaves it under the capacity lock, as removal does, so
+// another run's inventory walk never sees it vanish part way; a file outside
+// any lease is renamed directly. On an error the file stays where it was.
+func moveArchiveTransferFile(lease *archiveTransferLease, from, to string, rename func(string, string) error) error {
+	if lease != nil {
+		inside, err := lease.contains(from)
+		if err != nil {
+			return err
+		}
+		if inside {
+			return lease.moveStagedFile(from, to, rename)
+		}
+	}
+	return rename(from, to)
+}
+
+func (l *archiveTransferLease) moveStagedFile(from, to string, rename func(string, string) error) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return errors.New("archive transfer lease is closed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	release, err := lockArchiveNamespaceAt(ctx, l.root, "_transfer_locks", "capacity.lock")
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := l.unchanged(); err != nil {
+		return err
+	}
+	return rename(from, to)
+}
+
+// contains reports whether path lies strictly inside the lease directory.
+func (l *archiveTransferLease) contains(path string) (bool, error) {
+	absRoot, err := filepath.Abs(l.path)
+	if err != nil {
+		return false, err
+	}
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return false, err
+	}
+	relative, err := filepath.Rel(absRoot, absPath)
+	if err != nil {
+		return false, nil
+	}
+	return relative != "." && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)), nil
+}
+
+func (l *archiveTransferLease) removeStagedFile(path string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		// Closing removed the whole lease directory.
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	release, err := lockArchiveNamespaceAt(ctx, l.root, "_transfer_locks", "capacity.lock")
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := l.unchanged(); err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
 type archiveTransferFileWriter struct {
 	ctx   context.Context
 	lease *archiveTransferLease
