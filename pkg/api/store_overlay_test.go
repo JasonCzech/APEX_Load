@@ -2639,6 +2639,15 @@ func (o *sqliteStoreOverlay) DeleteRunArchive(a0 string) error {
 	return o.base().DeleteRunArchive(a0)
 }
 
+func (o *sqliteStoreOverlay) DeleteRunArchiveCollectionSource(a0 string, a1 string, a2 string, a3 storage.RunArchiveCollectionSource, a4 string, a5 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteRunArchiveCollectionSource(string, string, string, storage.RunArchiveCollectionSource, string, string) (bool, error)
+	}); ok {
+		return fake.DeleteRunArchiveCollectionSource(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().DeleteRunArchiveCollectionSource(a0, a1, a2, a3, a4, a5)
+}
+
 func (o *sqliteStoreOverlay) DeleteRunArchiveIfUnchanged(a0 *storage.RunArchiveRecord) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		DeleteRunArchiveIfUnchanged(*storage.RunArchiveRecord) (bool, error)

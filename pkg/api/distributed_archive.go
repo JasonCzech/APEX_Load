@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
@@ -829,6 +830,9 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	targets := orderedGeneratorTargets(clients, b.configuredTargets())
+	if cache != nil {
+		cache.setReplaced(replaced)
+	}
 	results := make(chan remoteArchiveFetchResult, len(targets))
 	semaphore := make(chan struct{}, remoteArchiveFetchConcurrency)
 	budget := &remoteArchiveTransferBudget{remaining: limit, lease: lease}
@@ -845,6 +849,9 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 	// so its bytes can never take the shared transfer allowance that a
 	// required source needs, whatever order the fetches would finish in.
 	var requiredFetches sync.WaitGroup
+	// requiredFailed is set before a failed required worker leaves the
+	// required phase, so every replaced worker sees it once that phase ends.
+	var requiredFailed atomic.Bool
 	for _, target := range targets {
 		if !replaced[strings.TrimSpace(target)] {
 			requiredFetches.Add(1)
@@ -868,12 +875,26 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 		go func(index int, target string) {
 			defer workers.Done()
 			isReplaced := replaced[strings.TrimSpace(target)]
+			// send reports a result; a required source that fails, or is
+			// missing where every source is required, fails the attempt.
+			send := func(result remoteArchiveFetchResult) {
+				if !isReplaced && (result.err != nil || result.missing && requireAll) {
+					requiredFailed.Store(true)
+				}
+				results <- result
+			}
 			fetchCtx := ctx
 			if isReplaced {
 				select {
 				case <-requiredDone:
 				case <-ctx.Done():
-					results <- remoteArchiveFetchResult{index: index, err: ctx.Err()}
+					send(remoteArchiveFetchResult{index: index, err: ctx.Err()})
+					return
+				}
+				if requiredFailed.Load() {
+					// The attempt fails anyway: a replaced source fetched now would
+					// only take cache room a required source needs next time.
+					send(remoteArchiveFetchResult{index: index, missing: true})
 					return
 				}
 				if !replacedDeadline.IsZero() {
@@ -913,10 +934,10 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 				defer func() { <-semaphore }()
 			case <-fetchCtx.Done():
 				if dropReplaced("waiting for a transfer slot", fetchCtx.Err()) {
-					results <- remoteArchiveFetchResult{index: index, missing: true}
+					send(remoteArchiveFetchResult{index: index, missing: true})
 					return
 				}
-				results <- remoteArchiveFetchResult{index: index, err: fetchCtx.Err()}
+				send(remoteArchiveFetchResult{index: index, err: fetchCtx.Err()})
 				return
 			}
 			var client archiveArtifactClient = clients[target]
@@ -926,10 +947,10 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 				cached, err = cache.load(fetchCtx, target)
 				if err != nil {
 					if dropReplaced("collection cache load", err) {
-						results <- remoteArchiveFetchResult{index: index, missing: true}
+						send(remoteArchiveFetchResult{index: index, missing: true})
 						return
 					}
-					results <- remoteArchiveFetchResult{index: index, err: err}
+					send(remoteArchiveFetchResult{index: index, err: err})
 					return
 				}
 				if cached != nil {
@@ -966,7 +987,7 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 			if provider, ok := clients[target].(browserClockBracketProvider); ok {
 				test.recordBrowserClockBrackets(provider.BrowserClockBrackets(test.ID))
 			}
-			results <- remoteArchiveFetchResult{index: index, bundle: bundle, missing: missing, err: err}
+			send(remoteArchiveFetchResult{index: index, bundle: bundle, missing: missing, err: err})
 		}(index, target)
 	}
 	go func() {

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -17,7 +18,9 @@ import (
 // whose archive was never published (for example, output admission failed),
 // so the collection retry owns it. gen-2 is dead: dialing it fails. When
 // recordReplaced, the live stage recorded gen-2 as replaced with the intent.
-func replacedRetryFixture(t *testing.T, recordReplaced bool) (*TestRunner, *storage.SQLiteStore, *ManagedTest) {
+// checkpointShards, when set, are the shards of the run's last durable
+// continuity checkpoint.
+func replacedRetryFixture(t *testing.T, recordReplaced bool, checkpointShards ...string) (*TestRunner, *storage.SQLiteStore, *ManagedTest) {
 	t.Helper()
 	tr, store, run, _ := collectionCacheFixture(t, "gen-1", "gen-2", "gen-spare")
 	sources := run.remoteClientsByTarget
@@ -34,6 +37,23 @@ func replacedRetryFixture(t *testing.T, recordReplaced bool) (*TestRunner, *stor
 		intent, err := store.GetRunArchiveCollection(run.ID)
 		if err != nil || !slices.Equal(intent.ReplacedSources, []string{"gen-2"}) {
 			t.Fatalf("recorded replaced sources = %+v, %v", intent, err)
+		}
+	}
+	if len(checkpointShards) > 0 {
+		const lease, owner = "replaced-retry-continuity", "replaced-retry-owner"
+		if held, err := store.TryAcquireSchedulerLease(lease, owner, time.Now(), time.Minute); err != nil || !held {
+			t.Fatalf("lease = %v, %v", held, err)
+		}
+		checkpoint := runContinuityCheckpoint{Version: runContinuityCheckpointVersion, Shards: map[string][]GeneratorShardSummary{}}
+		for _, target := range checkpointShards {
+			checkpoint.Shards["checkout"] = append(checkpoint.Shards["checkout"], GeneratorShardSummary{Group: "checkout", Target: target, VUsers: 1})
+		}
+		raw, err := json.Marshal(checkpoint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result, err := store.UpdateTestContinuityCheckpointIfLeaseHeld(run.ID, string(raw), lease, owner); err != nil || result != storage.TestStatusTransitionUpdated {
+			t.Fatalf("continuity checkpoint = %v, %v", result, err)
 		}
 	}
 	now := time.Now().UTC()

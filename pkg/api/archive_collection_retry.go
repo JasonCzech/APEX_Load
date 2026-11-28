@@ -3,12 +3,14 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,9 +30,9 @@ func (tr *TestRunner) runArchiveCollectionRetry(ctx context.Context) {
 	ticker := time.NewTicker(archiveFinalizationRetryInterval)
 	defer ticker.Stop()
 	for {
-		attempt, cancel := context.WithTimeout(ctx, archiveFinalizationAttemptTimeout)
-		err := tr.retryRunArchiveCollections(attempt, time.Now().UTC())
-		cancel()
+		// Each collection has its own attempt deadline (archiveCollectionJobTimeout),
+		// so one slow collection never shortens the next one's time.
+		err := tr.retryRunArchiveCollections(ctx, time.Now().UTC())
 		if err != nil && ctx.Err() == nil && !errors.Is(err, errNotExecutionLeader) {
 			slog.Warn("archive collection retry incomplete", "error", err)
 		}
@@ -84,12 +86,20 @@ func (tr *TestRunner) retryRunArchiveCollections(ctx context.Context, now time.T
 		if err := ctx.Err(); err != nil {
 			return errors.Join(append(failures, err)...)
 		}
-		if err := tr.retryRunArchiveCollection(ctx, backend, job, now); err != nil {
+		jobCtx, cancelJob := context.WithTimeout(ctx, archiveCollectionJobTimeout)
+		err := tr.retryRunArchiveCollection(jobCtx, backend, job, now)
+		cancelJob()
+		if err != nil {
 			failures = append(failures, fmt.Errorf("collection %s: %w", job.TestID, err))
 		}
 	}
 	return errors.Join(failures...)
 }
+
+// archiveCollectionJobTimeout bounds one retried collection, as one live
+// archive stage is bounded. Every collection of a retry pass gets its own, so
+// a slow source in one never takes time from the next (a variable for tests).
+var archiveCollectionJobTimeout = archiveFinalizationAttemptTimeout
 
 func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distributedExecutionBackend, listed *storage.RunArchiveCollectionIntent, now time.Time) (attemptErr error) {
 	if listed == nil {
@@ -222,7 +232,15 @@ func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distr
 	// and its absence is recorded as a source that was not collected instead
 	// of failing the attempt. An intent written before migration 102 lists
 	// none, and every source stays required.
+	// A target the run's last durable topology assigns is a participant, even
+	// if a stored replaced entry for it was never cleared (a fenced generator
+	// later reused as a replacement, then a crash before the set was
+	// rewritten): it stays required.
+	assigned := continuityAssignedTargets(row.ContinuityCheckpoint)
 	for _, target := range intent.ReplacedSources {
+		if assigned[target] {
+			continue
+		}
 		if client, expected := test.remoteClientsByTarget[target]; expected {
 			if test.remoteArchiveClientsByTarget == nil {
 				test.remoteArchiveClientsByTarget = make(map[string]generatorClient, len(intent.ReplacedSources))
@@ -251,6 +269,47 @@ func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distr
 		return nil
 	}
 	return collectionErr
+}
+
+// continuityAssignedTargets lists the targets that hold an assignment in a
+// run's last durable continuity record: an armed checkpoint's shards or,
+// for an interrupted evacuation's journal, every topology it names (prior,
+// next, roll-forward and restart) except a source it had positively fenced.
+// A run without continuity has none.
+func continuityAssignedTargets(raw string) map[string]bool {
+	assigned := map[string]bool{}
+	add := func(shards map[string][]GeneratorShardSummary) {
+		for _, group := range shards {
+			for _, shard := range group {
+				if target := strings.TrimSpace(shard.Target); target != "" {
+					assigned[target] = true
+				}
+			}
+		}
+	}
+	if checkpoint, present, err := decodeRunContinuityCheckpoint(raw); err == nil {
+		if present {
+			add(checkpoint.Shards)
+		}
+		return assigned
+	}
+	var guard runEvacuationCheckpoint
+	if json.Unmarshal([]byte(raw), &guard) != nil || strings.TrimSpace(guard.Source) == "" {
+		return assigned
+	}
+	add(guard.BeforeShards)
+	add(guard.Prior.Shards)
+	add(guard.NextShards)
+	if guard.RollForwardCheckpoint != nil {
+		add(guard.RollForwardCheckpoint.Shards)
+	}
+	if guard.RestartCheckpoint != nil {
+		add(guard.RestartCheckpoint.Shards)
+	}
+	if !guard.SourceFencedAt.IsZero() {
+		delete(assigned, strings.TrimSpace(guard.Source))
+	}
+	return assigned
 }
 
 func dialCollectionTargets(ctx context.Context, backend *distributedExecutionBackend, targets []string) map[string]generatorClient {

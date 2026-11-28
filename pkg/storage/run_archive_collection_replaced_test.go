@@ -11,6 +11,69 @@ func TestRunArchiveCollectionReplacedSources(t *testing.T) {
 	checkRunArchiveCollectionReplacedSources(t, newHAFencingStore(t))
 }
 
+func TestDeleteRunArchiveCollectionSource(t *testing.T) {
+	checkDeleteRunArchiveCollectionSource(t, newHAFencingStore(t))
+}
+
+// checkDeleteRunArchiveCollectionSource: a cache anchor is removed only with
+// the lease and the intent token, and only while it is the anchor the caller
+// saw; other anchors stay.
+func checkDeleteRunArchiveCollectionSource(t *testing.T, s *SQLiteStore) {
+	t.Helper()
+	const lease, owner = "collection-cache-delete", "delete-owner"
+	if ok, err := s.TryAcquireSchedulerLease(lease, owner, time.Now(), time.Minute); err != nil || !ok {
+		t.Fatal(err)
+	}
+	row := &TestRecord{ID: "cache-delete-run", ProjectID: DefaultProjectID, Name: "cache delete", Status: "RUNNING", StartTime: time.Now().UTC()}
+	if err := s.SaveTest(row); err != nil {
+		t.Fatal(err)
+	}
+	digest := strings.Repeat("a", 64)
+	job, ok, err := s.PrepareRunArchiveCollection(row.ID, row.ProjectID, row.StartTime, map[string]string{"a": digest, "b": digest}, lease, owner)
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.ConfigureRunArchiveCollectionCache(row.ID, job.IntentToken, 1000, lease, owner); err != nil || !ok {
+		t.Fatalf("configure = %v, %v", ok, err)
+	}
+	sourceA := RunArchiveCollectionSource{ReceiptSHA256: strings.Repeat("1", 64), Bytes: 60}
+	sourceB := RunArchiveCollectionSource{ReceiptSHA256: strings.Repeat("2", 64), Bytes: 70}
+	for target, source := range map[string]RunArchiveCollectionSource{"a": sourceA, "b": sourceB} {
+		if ok, err := s.SaveRunArchiveCollectionSource(row.ID, job.IntentToken, target, source, lease, owner); err != nil || !ok {
+			t.Fatalf("save %s = %v, %v", target, ok, err)
+		}
+	}
+	for _, tc := range []struct {
+		name, token, who string
+		source           RunArchiveCollectionSource
+	}{
+		{"stale owner", job.IntentToken, "stale", sourceB},
+		{"stale token", "00000000-0000-0000-0000-000000000000", owner, sourceB},
+		{"different anchor", job.IntentToken, owner, sourceA},
+	} {
+		if ok, err := s.DeleteRunArchiveCollectionSource(row.ID, tc.token, "b", tc.source, lease, tc.who); err != nil || ok {
+			t.Fatalf("%s: delete = %v, %v; want refused", tc.name, ok, err)
+		}
+	}
+	if ok, err := s.DeleteRunArchiveCollectionSource(row.ID, job.IntentToken, "b", sourceB, lease, owner); err != nil || !ok {
+		t.Fatalf("delete = %v, %v", ok, err)
+	}
+	got, err := s.GetRunArchiveCollection(row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, kept := got.CachedSources["b"]; kept || got.CachedSources["a"] != sourceA {
+		t.Fatalf("cached sources after delete = %v, want a only", got.CachedSources)
+	}
+	if ok, err := s.DeleteRunArchiveCollectionSource(row.ID, job.IntentToken, "b", sourceB, lease, owner); err != nil || ok {
+		t.Fatalf("second delete = %v, %v; want nothing to delete", ok, err)
+	}
+	// The source can be cached again with another receipt after its eviction.
+	if ok, err := s.SaveRunArchiveCollectionSource(row.ID, job.IntentToken, "b", sourceA, lease, owner); err != nil || !ok {
+		t.Fatalf("save after eviction = %v, %v", ok, err)
+	}
+}
+
 // checkRunArchiveCollectionReplacedSources: an intent written before
 // migration 102 (NULL column) has no replaced source; a recorded set is
 // sorted, deduplicated, limited to the intent's sources, fenced by the intent
