@@ -161,3 +161,23 @@ Deferred, each with its reason in the report (section 4 "Blocked or not built" a
 - Everything in the report's section 7: needs AKS or several nodes.
 - Defects found by reading and not exercised (HA-09, HA-10, HA-12) and risks R-02, R-03, R-06, R-10, R-12 to R-14: no lab evidence either way.
 - No production code was changed. Fixes are proposals only.
+
+## Follow-up after the merge (2026-11-27)
+
+Two steps, both on branch `audit/ha-failover-followup-2026-11-27`.
+
+**1. From the stored evidence** (no lab run). R-20 and an E2 note under HA-20 were added. One review round found three wrong timings and a wrong cause in the first draft (measured from the `terminal` mark); fixed and re-checked.
+
+**2. Follow-up lab run** (2026-11-28, 02:17 to 02:39 UTC). Two new scenarios, three repetitions per policy each, four lab instances side by side, all twelve valid, lab taken down afterwards:
+
+| Scenario | What it adds to E2 | Result |
+|---|---|---|
+| E2S | A start request every 10 s from the moment the links are restored | FAIL 6 of 6 (it fails today): 93 starts refused (91 with 500, test left FAILED; 2 with 409, test left QUEUED), first accepted 164.4 to 166.3 s after the links were restored |
+| E2W | No start request until the leader's term has changed | PASS 6 of 6: the leader releases its term by itself; lease taken again one generation higher 163.2 to 164.1 s after the links were restored |
+
+- Outcome: HA-20 has a second, confirmed trigger (a cut between the leader and its generators). R-20 is answered for E2: the finalization row is published and removed about 155 to 162 s after the links are restored; it is not leaked. Report sections 4 ("Follow-up run after the merge"), 5 (HA-20), 6 (R-20) and 9.
+- These twelve repetitions are not in the report's counts of 433 repetitions and 79 scenarios.
+- They were recorded with tooling `11c9a2a0`. Afterwards one line of `scenarios.py` was corrected: the `owner` field of the scenario's notes read the wrong key and is empty in these twelve `meta.json` files. Nothing is judged from it; the lease owner is in the timeline.
+- By the code, the store refuses the idle-term release while there is a finalization row, or a collection intent that is neither resolved nor exhausted (`pkg/storage/sqlite_idle_execution_lease.go:21-30`).
+- Lab fact: the `terminal` mark is the moment the runner first saw a terminal state, after the scenario's fault function has returned. It lags the run's `ended_at` by 10 s or more in at least one policy of E2, E3, B5, B6, D3, C2 and G6 (up to 81 s; in E2 because the fault function sleeps 100 s before it returns) and by about 140 s in the scale run of B3 under the continue policy. Use `raw/final_test.json` `ended_at` for when a run ended. `leader_loss` is a good time for the start of a cut, but `leader_loss` plus the scenario's sleep is not the restoration: in E2 the cut command takes 14 to 21 s to return. Use the `"fault":"heal"` event.
+- Still open: a cut shorter than the generators' epoch, other points of the one-minute archive cadence, and why B6 under the fail policy ended with a finalization row.

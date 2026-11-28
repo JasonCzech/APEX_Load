@@ -328,6 +328,113 @@ register(Scenario("E2", "Leader loses every generator but keeps PostgreSQL", e2_
                                     "stop_bound": 30 + 12 + (ORPHAN_GRACE if p == "continue" else 0)}))
 
 
+def archive_work() -> dict:
+    """Pending archive rows, read straight from PostgreSQL: the leader may not release a term while either is non-zero."""
+    try:
+        raw = halab.psql("SELECT (SELECT count(*) FROM archive_finalization_jobs), "
+                         "(SELECT count(*) FROM run_archive_collection_intents WHERE resolved::int = 0 AND exhausted::int = 0)")
+        finalization, intents = (int(value) for value in raw.split("\t")[:2])
+        return {"finalization_rows": finalization, "open_collection_intents": intents}
+    except (LabError, ValueError) as err:
+        return {"error": str(err)[-120:]}
+
+
+def e2_then_start(probe: bool) -> Callable:
+    """E2, then the question E2 never asked: can this installation start a test once the links are back?
+
+    The leader keeps its lease through the cut, so no other controller takes over. Its generators'
+    epoch has lapsed, and it gets them back only by releasing its term and taking the lease again.
+    With `probe` a new short test is started every 10 s from the moment the links are restored (what
+    an operator retrying would do); without it the lab only watches until the term changes and then
+    starts one test, so the two variants separate "how long does it last" from "what do retries do".
+    Times are counted from the heal call's return.
+    """
+    def inject(run) -> None:
+        run.at(run.profile["fault_at"])
+        leader = run.leader()
+        before = lab.lease_row() or {}
+        run.mark("leader_loss", controller=leader, how="all generator links cut; the leader keeps its lease")
+        cut(f"{leader}:all-gen")
+        time.sleep(100)
+        faults.heal(leader)
+        restored = time.time()
+        run.mark("links_restored", controller=leader, generation=before.get("generation"))
+        run.notes["first_run_status"] = run.wait_terminal(60)
+        run.notes["first_run_error"] = (run.test().get("error") or "")[:200]
+        run.notes["generation_before_cut"] = before.get("generation")
+        states: list[dict] = []
+        attempts: list[dict] = []
+        released_after = None
+        started_after = None
+        test_id = ""
+
+        def observe() -> dict:
+            nonlocal released_after
+            lease = lab.lease_row() or {}
+            state = dict(archive_work(), generation=lease.get("generation"), owner=str(lease.get("owner", "")).split("/")[0])
+            if released_after is None and lease.get("generation") not in (None, before.get("generation")):
+                released_after = round(time.time() - restored, 1)
+            if not states or any(states[-1].get(key) != value for key, value in state.items()):
+                states.append(dict(state, seconds_after_links_restored=round(time.time() - restored, 1)))
+            return state
+
+        def attempt() -> bool:
+            nonlocal started_after, test_id
+            since = round(time.time() - restored, 1)
+            state = observe()
+            try:
+                run.wait_edge(10)
+                test_id = run.create_test(f"halab-after-partition-{len(attempts) + 1}", duration=30)
+                status, body = run.start_test(test_id)
+                after = (run.test(test_id).get("status") or "") if status not in (200, 202) else "started"
+            except LabError as err:
+                status, body, after = 0, str(err), ""
+            attempts.append(dict(state, seconds_after_links_restored=since, http=status, test_status_after=after,
+                                 answer="" if status in (200, 202) else str(body)[:160]))
+            if status in (200, 202):
+                started_after = since
+                run.extra_tests.append(test_id)
+            return status in (200, 202)
+
+        if probe:
+            while time.time() - restored < 600 and not attempt():
+                time.sleep(10)
+        else:
+            while time.time() - restored < 600 and released_after is None:
+                observe()
+                time.sleep(2)
+            # The term has changed (or the wait ran out): the leader needs a few seconds to be admitted again.
+            deadline = time.time() + 90
+            while time.time() < deadline and not attempt():
+                time.sleep(5)
+        observe()
+        refused = [a for a in attempts if a["http"] not in (200, 202)]
+        run.notes.update({"archive_and_lease_states": states[:80], "start_attempts_after_links_restored": attempts[:70],
+                          "seconds_from_links_restored_to_term_change": released_after,
+                          "seconds_from_links_restored_to_first_accepted_start": started_after})
+        run.mark("start_after_partition", accepted_after=started_after, refused=len(refused), term_changed_after=released_after)
+        if started_after is not None:
+            run.notes["follow_up_status"] = run.wait_terminal(120, test_id)
+        if started_after is None:
+            run.failures.append(f"no test could be started in the {int(time.time() - restored)} s after the generator links were restored: {refused[:2]}")
+        elif probe and refused:
+            run.failures.append(f"{len(refused)} start(s) were refused after the generator links were restored (first accepted {started_after} s after): "
+                                f"HTTP {refused[0]['http']} {refused[0]['answer'][:80]}; the refused test was left {refused[0]['test_status_after'] or 'unknown'}")
+        elif not probe and released_after is None:
+            run.failures.append("the leader's term did not change in the 600 s after the generator links were restored")
+    return inject
+
+
+# The run is 110 s so that its load window is closed before the links are restored: the follow-up
+# test sends to the same target (hence no I6 either), and its requests must not be read as the watched run's.
+for _id, _probe, _what in (("E2S", True, "a start request every 10 s after the links are restored"),
+                           ("E2W", False, "one start request once the leader's term has changed")):
+    register(Scenario(_id, f"Leader loses every generator but keeps PostgreSQL, then {_what}", e2_then_start(_probe),
+                      load={"duration": 110},
+                      expect=lambda p: {"terminal": ["FAILED"], "load": "stops", "leader_loss": True, "skip": ["I6", "I7"],
+                                        "stop_bound": 30 + 12 + (ORPHAN_GRACE if p == "continue" else 0)}))
+
+
 def e5_follower_pg_cut(run) -> None:
     run.at(run.profile["fault_at"])
     follower = run.followers()[0]
