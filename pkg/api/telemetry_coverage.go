@@ -144,6 +144,10 @@ func subtractSpans(a, b [][2]int64) [][2]int64 {
 type telemetrySourceRequirement struct {
 	assignedAtMs int64
 	retiredAtMs  int64
+	// evacuated says the retirement was an evacuation that replaced the
+	// source, not its own terminal publication or a completion before an
+	// adoption: only such a source is a replaced archive source (HA-17).
+	evacuated bool
 }
 
 // coverageCursor keeps the current epoch's publication and collection high
@@ -353,6 +357,18 @@ func (l *telemetrySourceLedger) retire(source string, at time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.retireLocked(source, at)
+}
+
+// retireEvacuated retires source at at because an evacuation replaced it, and
+// records that it was replaced.
+func (l *telemetrySourceLedger) retireEvacuated(source string, at time.Time) {
+	if l == nil || source == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.retireLocked(source, at)
+	l.requirementLocked(source).evacuated = true
 }
 
 // retireAtAdoption retires a source that completed during a takeover gap. A

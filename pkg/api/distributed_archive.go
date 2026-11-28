@@ -669,11 +669,12 @@ func replacedArchiveSourcesLocked(test *ManagedTest) map[string]bool {
 	// continuity checkpoint's archive targets (an undialable one is marked
 	// remoteTargetStateArchiveUnreachable). A target the checkpoint never
 	// listed, because the leader died before writing it, is still known from
-	// the telemetry ledger's retirement, restored from the telemetry checkpoint.
-	// A source is also retired by its terminal publication, but such a
-	// generator keeps its client and its shards, so the exclusions below
-	// leave it required.
-	for _, target := range telemetryRetiredSources(test.telemetrySources) {
+	// the telemetry ledger's record of the evacuation, restored from the
+	// telemetry checkpoint. Only an evacuation's retirement counts: a source
+	// retired by its own terminal publication, or by completing before an
+	// adoption, was never replaced, even where a failed adoption left it with
+	// neither a client nor its shards.
+	for _, target := range telemetryEvacuatedSources(test.telemetrySources) {
 		if target = strings.TrimSpace(target); target != "" {
 			replaced[target] = true
 		}
@@ -689,21 +690,22 @@ func replacedArchiveSourcesLocked(test *ManagedTest) map[string]bool {
 	return replaced
 }
 
-// telemetryRetiredSources lists the sources the ledger records as retired. It
-// never creates the ledger, so it is safe under a read lock.
-func telemetryRetiredSources(ledger *telemetrySourceLedger) []string {
+// telemetryEvacuatedSources lists the sources the ledger records as retired
+// by an evacuation. It never creates the ledger, so it is safe under a read
+// lock.
+func telemetryEvacuatedSources(ledger *telemetrySourceLedger) []string {
 	if ledger == nil {
 		return nil
 	}
 	ledger.mu.Lock()
 	defer ledger.mu.Unlock()
-	var retired []string
+	var evacuated []string
 	for source, requirement := range ledger.requirements {
-		if requirement != nil && requirement.retiredAtMs > 0 {
-			retired = append(retired, source)
+		if requirement != nil && requirement.evacuated {
+			evacuated = append(evacuated, source)
 		}
 	}
-	return retired
+	return evacuated
 }
 
 // replacedSourcesNotCollected counts the coverage sources that were not
@@ -849,8 +851,16 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 		}
 	}
 	requiredDone := make(chan struct{})
+	// replacedDeadline is written before requiredDone is closed and read only
+	// after it: the replaced phase may use at most half of what the attempt
+	// has left once the required sources are done, so the merge and the
+	// archive's publication keep the other half.
+	var replacedDeadline time.Time
 	go func() {
 		requiredFetches.Wait()
+		if deadline, ok := ctx.Deadline(); ok {
+			replacedDeadline = time.Now().Add(time.Until(deadline) / 2)
+		}
 		close(requiredDone)
 	}()
 	for index, target := range targets {
@@ -858,6 +868,7 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 		go func(index int, target string) {
 			defer workers.Done()
 			isReplaced := replaced[strings.TrimSpace(target)]
+			fetchCtx := ctx
 			if isReplaced {
 				select {
 				case <-requiredDone:
@@ -865,22 +876,59 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 					results <- remoteArchiveFetchResult{index: index, err: ctx.Err()}
 					return
 				}
+				if !replacedDeadline.IsZero() {
+					var cancelReplaced context.CancelFunc
+					fetchCtx, cancelReplaced = context.WithDeadline(ctx, replacedDeadline)
+					defer cancelReplaced()
+				}
 			} else {
 				defer requiredFetches.Done()
+			}
+			sourceBudget := budget
+			if isReplaced {
+				sourceBudget = budget.sourceShare()
+			}
+			// dropReplaced decides a replaced source's failure while the
+			// collection itself goes on. The run fenced this generator and
+			// moved its share to a replacement, so its archive is evidence from
+			// before the loss, not a condition of the outcome: whether its
+			// fetch, its cache entry or its time ran out, it is recorded as a
+			// source that was not collected. Its staged files are never merged;
+			// once they are removed their bytes go back to the sources that are
+			// still required.
+			dropReplaced := func(stage string, cause error) bool {
+				if !isReplaced || ctx.Err() != nil {
+					return false
+				}
+				slog.Warn("archive of a replaced generator was not collected", "test_id", test.ID, "target", target, "stage", stage, "error", cause)
+				if removeErr := lease.removeStagedSource(filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index))); removeErr == nil {
+					sourceBudget.refund()
+				} else {
+					slog.Warn("partial archive of a replaced generator stays charged until collection ends", "test_id", test.ID, "target", target, "error", removeErr)
+				}
+				return true
 			}
 			select {
 			case semaphore <- struct{}{}:
 				defer func() { <-semaphore }()
-			case <-ctx.Done():
-				results <- remoteArchiveFetchResult{index: index, err: ctx.Err()}
+			case <-fetchCtx.Done():
+				if dropReplaced("waiting for a transfer slot", fetchCtx.Err()) {
+					results <- remoteArchiveFetchResult{index: index, missing: true}
+					return
+				}
+				results <- remoteArchiveFetchResult{index: index, err: fetchCtx.Err()}
 				return
 			}
 			var client archiveArtifactClient = clients[target]
 			var cached *cachedArchiveSource
 			var err error
 			if cache != nil {
-				cached, err = cache.load(ctx, target)
+				cached, err = cache.load(fetchCtx, target)
 				if err != nil {
+					if dropReplaced("collection cache load", err) {
+						results <- remoteArchiveFetchResult{index: index, missing: true}
+						return
+					}
 					results <- remoteArchiveFetchResult{index: index, err: err}
 					return
 				}
@@ -889,24 +937,8 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 					client = cached
 				}
 			}
-			sourceBudget := budget
-			if isReplaced {
-				sourceBudget = budget.sourceShare()
-			}
-			bundle, missing, err := b.fetchRemoteArchiveBundleTargetForSource(ctx, client, test.ID, target, sourceIdentities[target], index, transferStageRoot, requireAll && !isReplaced, sourceBudget)
-			if err != nil && isReplaced && ctx.Err() == nil {
-				// The run fenced this generator and moved its share to a
-				// replacement, so its archive is evidence from before the loss,
-				// not a condition of the outcome. It is recorded as a source
-				// that was not collected; its partial files are never merged,
-				// and once they are removed their bytes go back to the sources
-				// that are still required.
-				slog.Warn("archive of a replaced generator was not collected", "test_id", test.ID, "target", target, "error", err)
-				if removeErr := lease.removeStagedSource(filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index))); removeErr == nil {
-					sourceBudget.refund()
-				} else {
-					slog.Warn("partial archive of a replaced generator stays charged until collection ends", "test_id", test.ID, "target", target, "error", removeErr)
-				}
+			bundle, missing, err := b.fetchRemoteArchiveBundleTargetForSource(fetchCtx, client, test.ID, target, sourceIdentities[target], index, transferStageRoot, requireAll && !isReplaced, sourceBudget)
+			if err != nil && dropReplaced("fetch", err) {
 				bundle, missing, err = remoteArchiveBundle{}, true, nil
 			}
 			// Optional evidence uses cached optional files when present and
@@ -917,13 +949,19 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 				cached: cached,
 			}
 			if err == nil && !missing && len(bundle.manifest.BrowserHARArtifacts) > 0 {
-				bundle.hars, bundle.harOmitted = fetchRemoteHARArtifacts(ctx, live, test.ID, sourceIdentities[target], filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index)), bundle.manifest.BrowserHARArtifacts, harBudget, harTransfer)
+				bundle.hars, bundle.harOmitted = fetchRemoteHARArtifacts(fetchCtx, live, test.ID, sourceIdentities[target], filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index)), bundle.manifest.BrowserHARArtifacts, harBudget, harTransfer)
 			}
 			if err == nil && !missing && bundle.manifest.BrowserInteractionsArtifact != nil {
-				bundle.interactions, bundle.interactionsUnavailable = fetchRemoteInteractions(ctx, live, test.ID, sourceIdentities[target], filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index)), bundle.manifest.BrowserInteractionsArtifact, bundle.manifest.BrowserInteractionRecordCount, interactionsTransfer)
+				bundle.interactions, bundle.interactionsUnavailable = fetchRemoteInteractions(fetchCtx, live, test.ID, sourceIdentities[target], filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index)), bundle.manifest.BrowserInteractionsArtifact, bundle.manifest.BrowserInteractionRecordCount, interactionsTransfer)
 			}
 			if cache != nil && cached == nil && err == nil && !missing {
-				err = cache.save(ctx, bundle)
+				// A replaced source that cannot be cached is dropped rather than
+				// merged uncached: the cache is the durable record of what this
+				// collection holds, so every attempt's archive stays the one a
+				// later attempt can rebuild.
+				if err = cache.save(fetchCtx, bundle); err != nil && dropReplaced("collection cache save", err) {
+					bundle, missing, err = remoteArchiveBundle{}, true, nil
+				}
 			}
 			if provider, ok := clients[target].(browserClockBracketProvider); ok {
 				test.recordBrowserClockBrackets(provider.BrowserClockBrackets(test.ID))

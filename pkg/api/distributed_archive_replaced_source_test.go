@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -259,13 +260,101 @@ func TestReplacedArchiveSourcesExcludeAssignedTargets(t *testing.T) {
 	}
 	ledger := telemetrySourceLedgerLocked(test)
 	ledger.assign("ledger-retired", time.Now())
-	ledger.retire("ledger-retired", time.Now())
+	ledger.retireEvacuated("ledger-retired", time.Now())
+	ledger.retireEvacuated("reused", time.Now()) // a target that holds an assignment again
 	ledger.retire("active", time.Now())          // a terminal publication of an active generator
-	ledger.retire("reused", time.Now())          // a target that holds an assignment again
 	ledger.assign("ledger-assigned", time.Now()) // assigned, never retired
+	// Retired by its own terminal publication, and left with neither a client
+	// nor its shards (as a failed adoption leaves it): never replaced.
+	ledger.assign("terminal-only", time.Now())
+	ledger.retire("terminal-only", time.Now())
+	ledger.retireAtAdoption("completed-in-gap", time.Now())
 	got := replacedArchiveSourcesLocked(test)
 	if len(got) != 3 || !got["retired"] || !got["evacuated-no-client"] || !got["ledger-retired"] {
 		t.Fatalf("replaced = %v, want retired, evacuated-no-client and ledger-retired", got)
+	}
+}
+
+// stalledArchiveClient never answers before its context ends, as a replaced
+// generator still transferring a very large archive.
+type stalledArchiveClient struct{ startupLifecycleFakeClient }
+
+func (c *stalledArchiveClient) GetArchiveArtifact(ctx context.Context, _ generatorrpc.ArchiveArtifactRequest) ([]byte, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A replaced source has its own deadline inside the collection attempt: when
+// it runs out, the source is recorded as not collected and the attempt goes
+// on with time left for the merge, instead of running into the attempt's
+// deadline and failing the stage.
+func TestReplacedArchiveSourceHasItsOwnDeadline(t *testing.T) {
+	runner, test, _, backend := replacedSourceRun(t, "replaced-source-stalled", &stalledArchiveClient{}, true)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	bundles, coverage, err := backend.fetchRemoteArchiveBundlesWithCoverage(ctx, runner, test, true)
+	defer cleanupRemoteArchiveBundles(bundles)
+	if err != nil || len(bundles) != 3 || coverage == nil {
+		t.Fatalf("collection with a stalled replaced source = %d bundles, %+v, %v", len(bundles), coverage, err)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("the replaced source used the attempt's whole time")
+	}
+	for _, source := range coverage.Sources {
+		if source.Collected != (source.Target != "gen-2") {
+			t.Fatalf("coverage: %+v", coverage)
+		}
+	}
+}
+
+// The telemetry checkpoint carries which retirements were evacuations, so a
+// successor knows a replaced source but not a source that finished on its
+// own; a checkpoint written before the field knows none, and an invalid list
+// is refused.
+func TestTelemetryCheckpointKeepsEvacuatedSources(t *testing.T) {
+	run := &ManagedTest{ID: "evacuated-checkpoint", executionGeneration: 3, initialArchiveProvenance: &RunArchiveProvenance{RunIncarnation: "incarnation-1"}}
+	ledger := telemetrySourceLedgerLocked(run)
+	for _, source := range []string{"gen-1", "gen-2", "gen-3"} {
+		ledger.assign(source, time.Now().Add(-time.Minute))
+	}
+	ledger.retireEvacuated("gen-2", time.Now())
+	ledger.retire("gen-3", time.Now()) // its own terminal publication
+	cp := captureTelemetryCheckpointLocked(run)
+	if !slices.Equal(cp.Evacuated, []string{"gen-2"}) {
+		t.Fatalf("captured evacuated = %v, want [gen-2]", cp.Evacuated)
+	}
+	decode := func(t *testing.T, cp telemetryCheckpoint) (*telemetrySourceLedger, error) {
+		t.Helper()
+		raw, err := json.Marshal(cp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		restored, _, err := decodeTelemetryCheckpoint(string(raw), cp.Revision, run, 0)
+		return restored, err
+	}
+	restored, err := decode(t, cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := telemetryEvacuatedSources(restored); !slices.Equal(got, []string{"gen-2"}) {
+		t.Fatalf("restored evacuated = %v, want [gen-2]", got)
+	}
+	older := cp
+	older.Evacuated = nil
+	if restored, err = decode(t, older); err != nil || len(telemetryEvacuatedSources(restored)) != 0 {
+		t.Fatalf("checkpoint without the field = %v, %v; want no evacuated source", telemetryEvacuatedSources(restored), err)
+	}
+	for name, evacuated := range map[string][]string{
+		"unknown source": {"gen-9"},
+		"never retired":  {"gen-1"},
+		"unsorted":       {"gen-3", "gen-2"},
+		"duplicated":     {"gen-2", "gen-2"},
+	} {
+		invalid := cp
+		invalid.Evacuated = evacuated
+		if _, err := decode(t, invalid); err == nil {
+			t.Fatalf("%s: checkpoint evacuated list %v accepted", name, evacuated)
+		}
 	}
 }
 
@@ -331,7 +420,7 @@ func TestReplacedArchiveSourceAfterAdoptionKeepsRunComplete(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		retired bool
-	}{{"evacuation recorded in the ledger", true}, {"no record of a replacement", false}} {
+	}{{"evacuation recorded in the ledger", true}, {"retired only by its terminal publication", false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			tr, _, run, backend := collectionCacheFixture(t, "gen-1", "gen-2", "gen-spare")
 			delete(run.remoteClientsByTarget, "gen-2")
@@ -343,6 +432,11 @@ func TestReplacedArchiveSourceAfterAdoptionKeepsRunComplete(t *testing.T) {
 				ledger.assign(target, time.Now().Add(-time.Minute))
 			}
 			if tc.retired {
+				ledger.retireEvacuated("gen-2", time.Now().Add(-30*time.Second))
+			} else {
+				// gen-2 finished on its own and then died; a failed adoption
+				// left it with neither a client nor its shards. It was never
+				// replaced, so it stays required.
 				ledger.retire("gen-2", time.Now().Add(-30*time.Second))
 			}
 			// The surviving generators' terminal publications retire them too;
