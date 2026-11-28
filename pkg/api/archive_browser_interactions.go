@@ -74,7 +74,7 @@ func fetchRemoteInteractions(ctx context.Context, source *optionalEvidenceSource
 		}
 	}
 	if err != nil {
-		_ = os.Remove(path)
+		_ = removeArchiveTransferFile(transfer.transferLease(), path)
 		transfer.release(declared.Bytes)
 		if errors.Is(err, errOptionalEvidenceSourceUnavailable) {
 			return nil, interactionsUnavailableSource

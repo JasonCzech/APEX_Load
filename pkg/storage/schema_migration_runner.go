@@ -103,6 +103,7 @@ func (tx migrationTx) Dialect() storeDialect { return tx.dialect }
 // schema change is appended here.
 var schemaMigrations = []schemaMigration{
 	scriptDebugRunsMigration(),
+	archiveCollectionReplacedSourcesMigration(),
 }
 
 // scriptDebugRunsMigration (101) adds saved debug runs (single-user and
@@ -180,6 +181,23 @@ func scriptDebugRunsMigration() schemaMigration {
 			`CREATE UNIQUE INDEX idx_script_debug_runs_source_session_id ON script_debug_runs(source_session_id)`,
 			`CREATE INDEX idx_script_debug_runs_script_id_created_at ON script_debug_runs(script_id, created_at)`,
 			`CREATE INDEX idx_script_debug_runs_expires_at ON script_debug_runs(expires_at)`,
+		},
+	}
+}
+
+// archiveCollectionReplacedSourcesMigration (102) records, with a run's
+// archive collection intent, the generators the run fenced and replaced
+// (HA-17), so a collection retry does not require them either. NULL (every
+// row written before it) means no replaced generator is known.
+func archiveCollectionReplacedSourcesMigration() schemaMigration {
+	return schemaMigration{
+		version: 102,
+		name:    "archive-collection-replaced-sources",
+		sqlite: []string{
+			`ALTER TABLE run_archive_collection_intents ADD COLUMN replaced_sources_json TEXT`,
+		},
+		postgres: []string{
+			`ALTER TABLE run_archive_collection_intents ADD COLUMN replaced_sources_json TEXT`,
 		},
 	}
 }

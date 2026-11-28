@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -316,6 +317,10 @@ func TestReplacedArchiveSourceWithDurableCollectionIntent(t *testing.T) {
 	if _, cachedDead := intent.CachedSources["gen-2"]; cachedDead || len(intent.CachedSources) != 2 {
 		t.Fatalf("cached sources: %+v", intent.CachedSources)
 	}
+	// The stage records its decision with the intent for a later retry.
+	if !slices.Equal(intent.ReplacedSources, []string{"gen-2"}) {
+		t.Fatalf("live stage recorded replaced sources %v, want [gen-2]", intent.ReplacedSources)
+	}
 }
 
 // After a controller failover, adoption drops an archive target it cannot
@@ -456,6 +461,135 @@ func TestArchiveTransferLeaseRemoveStagedSource(t *testing.T) {
 	lease.mu.Unlock()
 	if err := lease.removeStagedSource(dir); err == nil || !exists(dir) {
 		t.Fatalf("remove on a closed lease = %v, source left=%v; want refusal", err, exists(dir))
+	}
+}
+
+// removeArchiveTransferFile removes a staged file of a live lease under the
+// capacity lock, never once its reservation was replaced, treats a closed
+// lease (whose directory is gone) and a missing file as done, and removes a
+// file outside any lease directly.
+func TestRemoveArchiveTransferFile(t *testing.T) {
+	transferCapacitySandbox(t, 1<<20)
+	exists := func(path string) bool { _, err := os.Lstat(path); return err == nil }
+	stage := func(t *testing.T) (*archiveTransferLease, string) {
+		t.Helper()
+		lease, err := reserveArchiveTransfer(context.Background(), 1024)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(lease.path, "target-000", "transactions.jsonl")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return lease, path
+	}
+
+	lease, path := stage(t)
+	if err := removeArchiveTransferFile(lease, path); err != nil || exists(path) {
+		t.Fatalf("remove inside the lease = %v, left=%v", err, exists(path))
+	}
+	if err := removeArchiveTransferFile(lease, path); err != nil {
+		t.Fatalf("removing a missing file = %v", err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.jsonl")
+	if err := os.WriteFile(outside, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeArchiveTransferFile(lease, outside); err != nil || exists(outside) {
+		t.Fatalf("remove outside the lease = %v, left=%v", err, exists(outside))
+	}
+	if err := removeArchiveTransferFile(nil, filepath.Join(t.TempDir(), "missing")); err != nil {
+		t.Fatalf("remove without a lease = %v", err)
+	}
+	_ = lease.close()
+
+	lease, path = stage(t)
+	marker := filepath.Join(lease.path, archiveTransferReservation)
+	content, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeArchiveTransferFile(lease, path); err == nil || !exists(path) {
+		t.Fatalf("remove after the reservation was replaced = %v, left=%v; want refusal", err, exists(path))
+	}
+
+	lease, path = stage(t)
+	if err := lease.close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeArchiveTransferFile(lease, path); err != nil {
+		t.Fatalf("remove after the lease closed = %v, want nil", err)
+	}
+}
+
+// moveArchiveTransferFile moves a staged file out of a live lease under the
+// capacity lock, refuses (leaving it) once the reservation was replaced or the
+// lease closed, and renames a file outside any lease directly.
+func TestMoveArchiveTransferFile(t *testing.T) {
+	transferCapacitySandbox(t, 1<<20)
+	exists := func(path string) bool { _, err := os.Lstat(path); return err == nil }
+	stage := func(t *testing.T) (*archiveTransferLease, string) {
+		t.Helper()
+		lease, err := reserveArchiveTransfer(context.Background(), 1024)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(lease.path, "target-000", "page.har")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return lease, path
+	}
+	archive := t.TempDir()
+
+	lease, path := stage(t)
+	to := filepath.Join(archive, "moved.har")
+	if err := moveArchiveTransferFile(lease, path, to, os.Rename); err != nil || exists(path) || !exists(to) {
+		t.Fatalf("move out of the lease = %v, source left=%v, moved=%v", err, exists(path), exists(to))
+	}
+	outside := filepath.Join(t.TempDir(), "outside.har")
+	if err := os.WriteFile(outside, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := moveArchiveTransferFile(lease, outside, filepath.Join(archive, "outside.har"), os.Rename); err != nil || exists(outside) {
+		t.Fatalf("move from outside the lease = %v, left=%v", err, exists(outside))
+	}
+	_ = lease.close()
+
+	lease, path = stage(t)
+	marker := filepath.Join(lease.path, archiveTransferReservation)
+	content, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := moveArchiveTransferFile(lease, path, filepath.Join(archive, "refused.har"), os.Rename); err == nil || !exists(path) {
+		t.Fatalf("move after the reservation was replaced = %v, left=%v; want refusal", err, exists(path))
+	}
+
+	lease, path = stage(t)
+	lease.mu.Lock()
+	lease.closed = true
+	lease.mu.Unlock()
+	if err := moveArchiveTransferFile(lease, path, filepath.Join(archive, "closed.har"), os.Rename); err == nil || !exists(path) {
+		t.Fatalf("move on a closed lease = %v, left=%v; want refusal", err, exists(path))
 	}
 }
 

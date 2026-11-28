@@ -175,7 +175,7 @@ func fetchRemoteHARArtifacts(ctx context.Context, source *optionalEvidenceSource
 			err = verifyHARFile(path, entry)
 		}
 		if err != nil {
-			_ = os.Remove(path)
+			_ = removeArchiveTransferFile(transfer.transferLease(), path)
 			transfer.release(entry.Bytes)
 			budget.release(entry.Bytes)
 			if errors.Is(err, errOptionalEvidenceSourceUnavailable) {
@@ -236,7 +236,7 @@ func (s *optionalEvidenceSource) fetch(ctx context.Context, testID, name, source
 		if copied > 0 && budget != nil {
 			budget.release(copied)
 		}
-		_ = os.Remove(path)
+		_ = removeArchiveTransferFile(budget.transferLease(), path)
 	}
 	if s.client == nil {
 		return 0, errOptionalEvidenceSourceUnavailable
@@ -300,7 +300,7 @@ func mergeRemoteHARArtifacts(workingDir string, manifest *RunArchiveManifest, bu
 				continue
 			}
 			seen[staged.entry.Name] = true
-			if err := copyStagedHAR(staged, workingDir, budget); err != nil {
+			if err := copyStagedHAR(staged, workingDir, budget, bundle.transferLease); err != nil {
 				if errors.Is(err, errHARArchiveQuota) {
 					omitted[harOmittedArchiveQuota]++
 				} else {
@@ -358,15 +358,17 @@ func (w *runArchiveWriter) retireArchivedHARSourcesLocked() {
 	w.harSources = nil
 }
 
-// copyStagedHAR durably copies a verified staged HAR into the archive.
-func copyStagedHAR(staged stagedRemoteHAR, workingDir string, budget *archiveOutputBudget) (err error) {
+// copyStagedHAR durably copies a verified staged HAR into the archive. lease
+// is the transfer lease the HAR was staged in, if any.
+func copyStagedHAR(staged stagedRemoteHAR, workingDir string, budget *archiveOutputBudget, lease *archiveTransferLease) (err error) {
 	// The staged file was verified as fetched and is private to this
 	// staging attempt: move it rather than hold two copies on disk. Only
 	// across filesystems (the shipped layouts keep transfers on another
 	// volume) is it copied, within the merge budget, and verified again.
+	// The move leaves the transfer lease under its capacity lock.
 	destination := filepath.Join(workingDir, staged.entry.Name)
 	if _, statErr := os.Lstat(destination); errors.Is(statErr, os.ErrNotExist) {
-		if renameStagedHAR(staged.path, destination) == nil {
+		if moveArchiveTransferFile(lease, staged.path, destination, renameStagedHAR) == nil {
 			if err := syncArchiveDirectory(workingDir); err != nil {
 				// Not durably in the archive: keep it out of it.
 				_ = os.Remove(destination)

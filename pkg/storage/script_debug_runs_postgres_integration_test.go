@@ -195,9 +195,12 @@ func TestScriptDebugRunsMigrationUpgradesSealedBaselinePostgres(t *testing.T) {
 		closePostgresStore(t, migrated)
 		t.Fatalf("migrated SchemaStatus: %v", err)
 	}
-	if status.AppliedVersion != 101 || len(status.Applied) != 2 || len(status.Drift) != 0 {
+	// The baseline is upgraded to the head, which includes 101 and every
+	// migration appended after it.
+	head := prevMigrations[len(prevMigrations)-1].version
+	if status.AppliedVersion != head || len(status.Applied) != 1+len(prevMigrations) || status.Applied[1].Version != 101 || len(status.Drift) != 0 {
 		closePostgresStore(t, migrated)
-		t.Fatalf("migrated status = %#v, want version 101 with 2 ledger rows and 0 drift", status)
+		t.Fatalf("migrated status = %#v, want version %d with %d ledger rows (101 second) and 0 drift", status, head, 1+len(prevMigrations))
 	}
 
 	ctx := context.Background()

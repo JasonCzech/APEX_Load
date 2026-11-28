@@ -6648,6 +6648,15 @@ func (o *sqliteStoreOverlay) RecordDynatraceRunTraceIDsFencedContext(a0 context.
 	return o.base().RecordDynatraceRunTraceIDsFencedContext(a0, a1, a2, a3, a4, a5, a6, a7)
 }
 
+func (o *sqliteStoreOverlay) RecordRunArchiveCollectionReplacedSources(a0 string, a1 string, a2 []string, a3 string, a4 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		RecordRunArchiveCollectionReplacedSources(string, string, []string, string, string) (bool, error)
+	}); ok {
+		return fake.RecordRunArchiveCollectionReplacedSources(a0, a1, a2, a3, a4)
+	}
+	return o.base().RecordRunArchiveCollectionReplacedSources(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) RecordThresholdEvaluation(a0 string, a1 string, a2 string, a3 time.Time, a4 bool, a5 []storage.ThresholdIncident) error {
 	if fake, ok := o.fake.(interface {
 		RecordThresholdEvaluation(string, string, string, time.Time, bool, []storage.ThresholdIncident) error

@@ -282,6 +282,12 @@ var pinnedSchemaMigrationFingerprints = map[int][2]string{
 		"b3669e3f778daa2d0e824184ecdfffecc809abb8b6ca6a35bc4bdc9bac134c6e",
 		"4f2f1d636e84eb4dc0a7b608469457ae8cdb4486361587102c151870386971c0",
 	},
+	// 102 adds one column with the same statement on both dialects, so its
+	// two fingerprints are equal.
+	102: {
+		"ec4ee518d6a9ca5879e120d889ae1ace852750fcc569aec204907386224f994b",
+		"ec4ee518d6a9ca5879e120d889ae1ace852750fcc569aec204907386224f994b",
+	},
 }
 
 // TestSchemaMigrationFingerprintsMatch: every registry migration has its

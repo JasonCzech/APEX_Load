@@ -100,7 +100,14 @@ func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distr
 	lockCtx, lockCancel := context.WithTimeout(ctx, time.Second)
 	release, err := lockArchivePublicationSource(lockCtx, listed.TestID)
 	lockCancel()
+	// A busy source waits a second, then this collection is left for the next
+	// pass. The lock wait reports its deadline from the clock, so it can expire
+	// just before the caller's own timer fires: an elapsed caller deadline is
+	// the caller's expiry, not a busy source.
 	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		if deadline, ok := ctx.Deadline(); ok && !deadline.After(time.Now()) {
+			return context.DeadlineExceeded
+		}
 		return nil
 	}
 	if err != nil {
@@ -156,7 +163,13 @@ func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distr
 	// leaves it recoverable by the next owner. A successful outbox insert resolves
 	// the intent atomically, so this CAS cannot mark it exhausted afterwards.
 	defer func() {
-		if final && ctx.Err() == nil {
+		// A lock inside the stage can report the attempt's deadline from the
+		// clock just before its timer fires; that is cancellation too.
+		deadlineElapsed := false
+		if deadline, ok := ctx.Deadline(); ok && !deadline.After(time.Now()) {
+			deadlineElapsed = true
+		}
+		if final && ctx.Err() == nil && !deadlineElapsed {
 			_, err := store.ExhaustRunArchiveCollection(intent.TestID, intent.IntentToken, intent.Attempts, lease, owner)
 			attemptErr = errors.Join(attemptErr, err)
 		}
@@ -203,6 +216,20 @@ func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distr
 				}
 			}
 		}()
+	}
+	// A source the run fenced and replaced (HA-17) is an archive-only source,
+	// as it is in the live stage: its evidence is collected when it answers,
+	// and its absence is recorded as a source that was not collected instead
+	// of failing the attempt. An intent written before migration 102 lists
+	// none, and every source stays required.
+	for _, target := range intent.ReplacedSources {
+		if client, expected := test.remoteClientsByTarget[target]; expected {
+			if test.remoteArchiveClientsByTarget == nil {
+				test.remoteArchiveClientsByTarget = make(map[string]generatorClient, len(intent.ReplacedSources))
+			}
+			test.remoteArchiveClientsByTarget[target] = client
+			delete(test.remoteClientsByTarget, target)
+		}
 	}
 	// Private helper requires the source fence held above; it must not reacquire it.
 	record, collectionErr := backend.stageRemoteArchiveUnderSourceFence(ctx, tr, test, row.Status, row.Error, *row.EndTime, !final, nil, true)

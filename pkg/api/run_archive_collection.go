@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,85 @@ type runArchiveCollectionStore interface {
 	ListRunArchiveCollections(int, time.Time) ([]*storage.RunArchiveCollectionIntent, error)
 	ClaimRunArchiveCollectionAttempt(string, string, int, string, string) (bool, error)
 	ExhaustRunArchiveCollection(string, string, int, string, string) (bool, error)
+}
+
+type runArchiveReplacedSourceStore interface {
+	RecordRunArchiveCollectionReplacedSources(string, string, []string, string, string) (bool, error)
+}
+
+// recordReplacedArchiveSources stores, with the run's collection intent, the
+// expected sources the run fenced and replaced (HA-17), so a collection retry
+// by any controller does not require them either. The stored set grows with
+// each call; a source that holds an assignment again leaves it. fenced names
+// sources an evacuation has just durably fenced: they are added although the
+// in-memory topology still lists them until the replacement commits, because
+// a fenced source never runs the run again (the evacuation commits or fails
+// closed). A run without a collection intent, or a store without the column,
+// records nothing.
+func (tr *TestRunner) recordReplacedArchiveSources(test *ManagedTest, fenced ...string) error {
+	if tr == nil || test == nil {
+		return nil
+	}
+	store, ok := tr.testStore.(runArchiveReplacedSourceStore)
+	if !ok {
+		return nil
+	}
+	intent, err := tr.runArchiveCollectionIntent(test)
+	if err != nil || intent == nil {
+		return err
+	}
+	tr.mu.RLock()
+	current := replacedArchiveSourcesLocked(test)
+	assigned := make(map[string]bool, len(test.remoteClientsByTarget)+len(test.GeneratorShards))
+	for target := range test.remoteClientsByTarget {
+		assigned[strings.TrimSpace(target)] = true
+	}
+	for _, shard := range test.GeneratorShards {
+		assigned[strings.TrimSpace(shard.Target)] = true
+	}
+	tr.mu.RUnlock()
+	for _, target := range fenced {
+		target = strings.TrimSpace(target)
+		current[target] = true
+		delete(assigned, target)
+	}
+	next := make([]string, 0, len(intent.ReplacedSources)+len(current))
+	for _, target := range intent.ReplacedSources {
+		if !assigned[target] {
+			next = append(next, target)
+		}
+	}
+	for target := range current {
+		if _, expected := intent.Sources[target]; expected && !assigned[target] {
+			next = append(next, target)
+		}
+	}
+	slices.Sort(next)
+	next = slices.Compact(next)
+	if slices.Equal(next, intent.ReplacedSources) {
+		return nil
+	}
+	lease, owner := "", ""
+	if tr.durableExecutionFence {
+		_, holder, _, err := tr.generatorExecutionClaim()
+		if err != nil {
+			return err
+		}
+		lease, owner = executionLeaseName, holder
+	}
+	var saved bool
+	err = tr.trackDurableWrite(func() error {
+		var err error
+		saved, err = store.RecordRunArchiveCollectionReplacedSources(intent.TestID, intent.IntentToken, next, lease, owner)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("persist replaced archive sources: %w", err)
+	}
+	if !saved {
+		return errors.New("replaced archive sources were fenced or the collection closed")
+	}
+	return nil
 }
 
 type runArchiveReplicaHoldStore interface {
