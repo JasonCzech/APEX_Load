@@ -4,6 +4,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,6 +41,27 @@ func TestPostgresFencedTransactionCarriesItsLocalDeadlineServerSide(t *testing.T
 			t.Fatalf("%s = %q, want the time left on the local deadline (at most 2s)", name, value)
 		}
 	}
+	// PostgreSQL 17 and later hold the whole transaction to the deadline with
+	// transaction_timeout; earlier servers have no such setting and keep the
+	// per-statement limits to the slice (one second here).
+	var versionNum int
+	var transactionTimeout sql.NullString
+	if err := tx.QueryRowContext(context.Background(), `SELECT CAST(current_setting('server_version_num') AS INTEGER), current_setting('transaction_timeout', true)`).Scan(&versionNum, &transactionTimeout); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("server_version_num %d, transaction_timeout %q", versionNum, transactionTimeout.String)
+	if versionNum >= 170000 {
+		if ms, ok := postgresSettingMilliseconds(transactionTimeout.String); !ok || ms <= 0 || ms > 2000 {
+			t.Fatalf("transaction_timeout = %q on PostgreSQL %d, want the time left", transactionTimeout.String, versionNum)
+		}
+	} else {
+		if transactionTimeout.Valid && transactionTimeout.String != "" {
+			t.Fatalf("transaction_timeout = %q on PostgreSQL %d, which has no such setting", transactionTimeout.String, versionNum)
+		}
+		if ms, _ := postgresSettingMilliseconds(statementTimeout); ms > postgresTimeoutMilliseconds(postgresFenceSlice(2*time.Second)) {
+			t.Fatalf("statement_timeout = %q on PostgreSQL %d, want at most the slice", statementTimeout, versionNum)
+		}
+	}
 	// The limits are transaction-local.
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
@@ -66,12 +88,10 @@ func TestPostgresFencedTransactionCarriesItsLocalDeadlineServerSide(t *testing.T
 		t.Fatal(err)
 	}
 	defer rawTx.Rollback()
-	limit := postgresTimeoutMilliseconds(400 * time.Millisecond)
-	text := strconv.FormatInt(limit, 10)
 	var owner string
 	var generation int64
 	var expiresAt, now time.Time
-	if err := rawTx.QueryRowContext(context.Background(), rewriteSQL(postgresSchedulerLeaseBoundFenceQuery, storeDialectPostgres), limit, text, limit, text, limit, text, leaseName).Scan(&owner, &generation, &expiresAt, &now); err != nil {
+	if err := rawTx.QueryRowContext(context.Background(), rewriteSQL(postgresSchedulerLeaseBoundFenceQuery, storeDialectPostgres), postgresBoundFenceArgs(400*time.Millisecond, leaseName)...).Scan(&owner, &generation, &expiresAt, &now); err != nil {
 		t.Fatal(err)
 	}
 	if owner != "owner-a" || uint64(generation) != term.Generation {
@@ -123,6 +143,130 @@ func TestPostgresSchedulerLeaseRenewalDoesNotWaitForTheMainPool(t *testing.T) {
 	}
 	if err := f.a.ReleaseSchedulerLeaseContext(ctx, leaseName, "owner-a"); err != nil {
 		t.Fatalf("release with the main pool exhausted: %v", err)
+	}
+}
+
+// The server-side limits restart with every statement and idle gap, so they
+// are kept to a slice of the time left: a transaction whose client stops
+// issuing statements (frozen or partitioned) after a statement that crosses
+// the deadline releases the lease row within a slice of the deadline, not
+// the time left again (review round 2, M-a). The raw connection here is
+// never cancelled client side.
+func TestPostgresBoundFenceEndsAStoppedTransactionNearTheDeadline(t *testing.T) {
+	f := newSlowLeaseHolderFixture(t)
+	const leaseName = testExecutionLeaseName
+	acquired, term, err := f.a.TryAcquireSchedulerLeaseTerm(leaseName, "owner-a", time.Time{}, 30*time.Second)
+	if err != nil || !acquired {
+		t.Fatalf("acquire = (%v, %v)", acquired, err)
+	}
+	conn, err := f.a.db.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	rawTx, err := conn.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawTx.Rollback()
+	const bound = 2 * time.Second
+	// The slice for two seconds left is one second (the floor).
+	const slice = time.Second
+	var owner string
+	var generation int64
+	var expiresAt, now time.Time
+	boundAt := time.Now()
+	if err := rawTx.QueryRowContext(context.Background(), rewriteSQL(postgresSchedulerLeaseBoundFenceQuery, storeDialectPostgres), postgresBoundFenceArgs(bound, leaseName)...).Scan(&owner, &generation, &expiresAt, &now); err != nil {
+		t.Fatal(err)
+	}
+	if uint64(generation) != term.Generation {
+		t.Fatalf("generation %d, want %d", generation, term.Generation)
+	}
+	// The writer stays active until just before its deadline, then starts a
+	// statement that would run far past it, and stops.
+	for time.Since(boundAt) < bound-300*time.Millisecond {
+		if _, err := rawTx.ExecContext(context.Background(), `SELECT 1`); err != nil {
+			t.Fatalf("statement before the deadline: %v", err)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	sleepDone := make(chan error, 1)
+	go func() {
+		_, err := rawTx.ExecContext(context.Background(), `SELECT pg_sleep(30)`)
+		sleepDone <- err
+	}()
+	defer func() { <-sleepDone }()
+	// The server ends that statement a slice after it began, which aborts
+	// the transaction and releases its locks. The row is probed while the
+	// client is still waiting for it.
+	limit := bound + slice + 300*time.Millisecond
+	time.Sleep(time.Until(boundAt.Add(limit)))
+	lockCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	probe, err := f.raw.BeginTx(lockCtx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probe.Rollback()
+	if _, err := probe.ExecContext(lockCtx, `SELECT 1 FROM scheduler_leases WHERE name = $1 FOR UPDATE NOWAIT`, leaseName); err != nil {
+		t.Fatalf("lease row still locked %v after bind with a %v bound (slice %v): %v", time.Since(boundAt).Round(time.Millisecond), bound, slice, err)
+	}
+}
+
+// The review's variant: the statement that crosses the deadline completes,
+// and the transaction then sits idle holding the row. The idle limit is the
+// slice too, so the row is released within two slices of the deadline (the
+// statement's run, then the idle gap), not the time left again.
+func TestPostgresBoundFenceEndsAnIdleTransactionAfterACrossingStatement(t *testing.T) {
+	f := newSlowLeaseHolderFixture(t)
+	const leaseName = testExecutionLeaseName
+	acquired, term, err := f.a.TryAcquireSchedulerLeaseTerm(leaseName, "owner-a", time.Time{}, 30*time.Second)
+	if err != nil || !acquired {
+		t.Fatalf("acquire = (%v, %v)", acquired, err)
+	}
+	conn, err := f.a.db.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	rawTx, err := conn.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawTx.Rollback()
+	const bound = 3 * time.Second
+	// The slice for three seconds left is one second (the floor).
+	const slice = time.Second
+	var owner string
+	var generation int64
+	var expiresAt, now time.Time
+	boundAt := time.Now()
+	if err := rawTx.QueryRowContext(context.Background(), rewriteSQL(postgresSchedulerLeaseBoundFenceQuery, storeDialectPostgres), postgresBoundFenceArgs(bound, leaseName)...).Scan(&owner, &generation, &expiresAt, &now); err != nil {
+		t.Fatal(err)
+	}
+	if uint64(generation) != term.Generation {
+		t.Fatalf("generation %d, want %d", generation, term.Generation)
+	}
+	for time.Since(boundAt) < bound-300*time.Millisecond {
+		if _, err := rawTx.ExecContext(context.Background(), `SELECT 1`); err != nil {
+			t.Fatalf("statement before the deadline: %v", err)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	// Crosses the deadline but finishes inside the slice.
+	if _, err := rawTx.ExecContext(context.Background(), `SELECT pg_sleep(0.8)`); err != nil {
+		t.Fatalf("statement crossing the deadline: %v", err)
+	}
+	time.Sleep(time.Until(boundAt.Add(bound + 2*slice + 300*time.Millisecond)))
+	lockCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	probe, err := f.raw.BeginTx(lockCtx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probe.Rollback()
+	if _, err := probe.ExecContext(lockCtx, `SELECT 1 FROM scheduler_leases WHERE name = $1 FOR UPDATE NOWAIT`, leaseName); err != nil {
+		t.Fatalf("lease row still locked %v after bind with a %v bound (slice %v): %v", time.Since(boundAt).Round(time.Millisecond), bound, slice, err)
 	}
 }
 

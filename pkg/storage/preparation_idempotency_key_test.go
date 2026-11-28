@@ -41,3 +41,35 @@ func TestPreparationIdempotencyKeyUsedRecognizesReplaysPerTest(t *testing.T) {
 		}
 	}
 }
+
+// DiscardPreparation deletes only an exact, still-preparing row; the key is
+// free again afterwards.
+func TestDiscardPreparationDeletesOnlyAnExactPreparingRow(t *testing.T) {
+	s, err := NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if err := s.SaveTest(&TestRecord{ID: "discard-test", Name: "discard", ProjectID: DefaultProjectID, Status: "QUEUED"}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	p, err := s.CreatePreparation(Preparation{ID: "discard-prep", ProjectID: DefaultProjectID, TestID: "discard-test", ExecutionRevision: strings.Repeat("d", 64), IdempotencyKey: "discard-key", CreatedAt: now, ExpiresAt: now.Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		revision int64
+		owner    string
+	}{{p.Revision + 1, p.OwnerFence}, {p.Revision, "another-owner"}} {
+		if discarded, err := s.DiscardPreparation(p.ID, tc.revision, tc.owner); err != nil || discarded {
+			t.Fatalf("discard at revision %d owner %q = (%v, %v), want refused", tc.revision, tc.owner, discarded, err)
+		}
+	}
+	if discarded, err := s.DiscardPreparation(p.ID, p.Revision, p.OwnerFence); err != nil || !discarded {
+		t.Fatalf("exact discard = (%v, %v), want deleted", discarded, err)
+	}
+	if used, err := s.PreparationIdempotencyKeyUsed("discard-test", "discard-key"); err != nil || used {
+		t.Fatalf("key after the discard = (%v, %v), want free", used, err)
+	}
+}

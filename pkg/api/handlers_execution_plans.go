@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jasonczech/apexload/pkg/api/testexec"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -663,7 +664,9 @@ func (tr *TestRunner) resumeParallelExecutionPlanRunsAwaitingGenerator(leaseTerm
 			}
 			continue
 		}
-		if run == nil || run.RunMode != "parallel" || run.Status == "running" {
+		if run == nil || run.RunMode != "parallel" || run.Status == "running" || run.Status == "failed" {
+			// A failed run admits nothing more: no deferred entry of it may
+			// run later.
 			continue
 		}
 		for _, entry := range run.Entries {
@@ -723,16 +726,15 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 	markersChanged := false // waiting markers set or cleared
 	hasPending := false
 	var notLoaded error
-	// A pass over a run with entries waiting for admission follows passes
-	// that already admitted others: an entry that is no longer QUEUED was
-	// admitted then, and its outcome is its own.
-	deferralPass := false
-	for _, entry := range run.Entries {
-		if entry.Status == "created" && !entry.Stopped && entry.Detail == executionPlanEntryAwaitingGenerator {
-			deferralPass = true
-			break
-		}
+	// waitingNotLoaded: waiting entries whose test is not loaded but whose
+	// row still waits to start; neverRan: entries whose test failed before
+	// it ran, judged once no entry waits.
+	type neverRanEntry struct {
+		index  int
+		detail string
 	}
+	var waitingNotLoaded []int
+	var neverRan []neverRanEntry
 	failEntry := func(index int, detail string) {
 		reconciled.Entries[index].Status = "failed"
 		reconciled.Entries[index].Detail = detail
@@ -764,24 +766,28 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 			status, detail, ran = test.Status, strings.TrimSpace(test.Error), test.StartedAt != nil
 		}
 		tr.mu.RUnlock()
-		var awaitsErr error
-		awaits := false
+		row := executionPlanTestRowAwaitsStart
+		var rowErr error
 		if test == nil {
-			awaits, awaitsErr = tr.executionPlanTestRowAwaitsStart(testID)
+			row, rowErr = tr.executionPlanTestRow(testID)
 		}
 		switch {
-		case test == nil && waiting && awaitsErr == nil && !awaits:
+		case test == nil && rowErr == nil && row == executionPlanTestRowDeleted && waiting:
 			// Deleted while it waited for admission: it can never run. Only
 			// this entry fails; its siblings still start.
 			failEntry(i, "the test was deleted while it waited for a usable load generator")
-		case test == nil:
-			// An entry admitted earlier whose test was deleted since, or
-			// dropped from memory after it ended, is done. One whose durable
-			// row still waits to start is not loaded yet: retried, without
-			// holding back the others.
-			if awaitsErr != nil || awaits {
-				notLoaded = errors.Join(notLoaded, firstNonNilError(awaitsErr, fmt.Errorf("materialized parallel execution-plan test %s is not loaded", testID)))
+		case test == nil && (rowErr != nil || row == executionPlanTestRowAwaitsStart):
+			// Not loaded yet, its durable row still waiting to start: retried,
+			// without holding back the others.
+			notLoaded = errors.Join(notLoaded, firstNonNilError(rowErr, fmt.Errorf("materialized parallel execution-plan test %s is not loaded", testID)))
+			if waiting {
+				waitingNotLoaded = append(waitingNotLoaded, i)
 			}
+		case test == nil:
+			// Deleted after it was admitted, or started or ended without
+			// being loaded here: nothing left to admit, and its outcome is
+			// its own.
+			clearWaiting(i, "")
 		case status == "QUEUED":
 			candidates = append(candidates, admissionCandidate{index: i, entry: entry, testID: testID, status: status, waiting: waiting})
 		case ran:
@@ -791,11 +797,13 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 			// Aborted (or otherwise ended) while it waited, without running:
 			// only this entry fails.
 			failEntry(i, firstNonEmpty(detail, "the test ended while it waited for a usable load generator"))
-		case (status == "FAILED" || status == "ABORTED") && !deferralPass:
-			// Failed before it ever ran, in a run no pass deferred: an
-			// admission failure an earlier pass could not record (its run
-			// write's reply was lost). Only this entry fails.
-			failEntry(i, firstNonEmpty(detail, "materialized test failed before execution admission"))
+		case status == "FAILED" || status == "ABORTED":
+			// Failed before it ever ran: an admission failure an earlier pass
+			// could not record (its run write's reply was lost), or a failure
+			// during initialization after an earlier pass admitted it. Only
+			// this entry fails, and only once no entry waits any more: while
+			// entries wait the run is not judged.
+			neverRan = append(neverRan, neverRanEntry{index: i, detail: detail})
 		default:
 			// Admitted by an earlier pass (or started elsewhere): not judged
 			// again here.
@@ -853,10 +861,10 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 					failEntry(outcome.index, "the test was deleted while it waited for a usable load generator")
 				}
 				continue
-			case outcome.status != "QUEUED" && outcome.status != "PENDING" && !isTerminalTestStatus(outcome.status):
+			case testexec.IsNotStartableError(outcome.err) && outcome.status != "QUEUED" && outcome.status != "PENDING" && !isTerminalTestStatus(outcome.status):
 				// Started elsewhere (by hand) between the classification
-				// and this start: not this pass's admission, and never
-				// terminalized here.
+				// and this start, which therefore found it not startable:
+				// not this pass's admission, and never terminalized here.
 				clearWaiting(outcome.index, outcome.status)
 				continue
 			}
@@ -870,8 +878,14 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 	}
 	retryAdmission := false
 	if changed {
-		// The run fails as a whole: a deferred entry must not run later.
+		// The run fails as a whole: a deferred entry must not run later, nor
+		// a waiting one whose test this pass could not load.
 		collected = append(collected, deferred...)
+		for _, index := range waitingNotLoaded {
+			reconciled.Entries[index].Status = "failed"
+			reconciled.Entries[index].Detail = "the execution-plan run failed before this entry was admitted"
+		}
+		waitingNotLoaded = nil
 	} else {
 		retryAdmission = len(deferred) > 0
 		// Mark deferred entries durably: the retry below is bound to this
@@ -889,9 +903,9 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 		if outcome.err != nil {
 			// Admission errors are terminal for this materialization. Otherwise a
 			// QUEUED/PENDING row could run later even though the plan snapshot was
-			// already returned as completed. Only a test this handoff holds
-			// (QUEUED or PENDING) is terminalized.
-			if outcome.status == "QUEUED" || outcome.status == "PENDING" {
+			// already returned as completed. (A test started elsewhere was set
+			// aside above.)
+			if !isTerminalTestStatus(outcome.status) && outcome.status != "SHAKEOUT_REVIEW" {
 				if failErr := tr.failExecutionPlanStagedTestWithTerm(outcome.testID, outcome.err.Error(), leaseTerm, outcome.entry.MaterializationKey); failErr != nil {
 					return errors.Join(fmt.Errorf("start materialized parallel execution-plan test %s: %w", outcome.testID, outcome.err), failErr)
 				}
@@ -921,6 +935,16 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 			markersChanged = true
 		}
 	}
+	// Nothing waits any more once no start was deferred and no waiting
+	// entry is left unloaded: only then are never-run failures judged and
+	// the run's outcome settled from all of its entries.
+	settled := changed || (!retryAdmission && len(waitingNotLoaded) == 0)
+	if settled {
+		for _, entry := range neverRan {
+			failEntry(entry.index, firstNonEmpty(entry.detail, "materialized test failed before execution admission"))
+		}
+	}
+	statusChanged := !changed && settled && reconciled.Status != "failed" && executionPlanRunHasFailedEntry(reconciled)
 	switch {
 	case changed:
 		now := atMicrosecond(time.Now().UTC())
@@ -932,11 +956,11 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 			return executionPlanPersistenceError("persist parallel execution-plan admission failure", err)
 		}
 		*run = *reconciled
-	case entryEnded || markersChanged:
+	case entryEnded || markersChanged || statusChanged:
 		now := atMicrosecond(time.Now().UTC())
 		// The run's outcome is settled once no entry waits any more: failed
 		// when an entry failed. While entries still wait it keeps its status.
-		if !retryAdmission && reconciled.Status != "failed" && executionPlanRunHasFailedEntry(reconciled) {
+		if statusChanged || (settled && reconciled.Status != "failed" && executionPlanRunHasFailedEntry(reconciled)) {
 			reconciled.Status = "failed"
 			reconciled.TransitionToken = ""
 			if reconciled.CompletedAt == nil {
@@ -970,22 +994,37 @@ func executionPlanRunHasFailedEntry(run *storage.ExecutionPlanRun) bool {
 	return false
 }
 
-// executionPlanTestRowAwaitsStart reports whether a plan test that is not
-// loaded still has a durable row waiting to start (QUEUED or PENDING). A
-// deleted test, or one that has started or ended, has nothing left to admit.
-// With no test store, it is assumed to wait (the caller retries).
-func (tr *TestRunner) executionPlanTestRowAwaitsStart(testID string) (bool, error) {
+// executionPlanTestRowState is the durable state of a plan test that is not
+// loaded in memory.
+type executionPlanTestRowState int
+
+const (
+	// executionPlanTestRowAwaitsStart: the row is QUEUED or PENDING (or could
+	// not be read): there may still be something to admit.
+	executionPlanTestRowAwaitsStart executionPlanTestRowState = iota
+	// executionPlanTestRowDeleted: there is no row.
+	executionPlanTestRowDeleted
+	// executionPlanTestRowStarted: the row has started or ended.
+	executionPlanTestRowStarted
+)
+
+// executionPlanTestRow reads the durable state of a plan test that is not
+// loaded. With no test store it is assumed to wait (the caller retries).
+func (tr *TestRunner) executionPlanTestRow(testID string) (executionPlanTestRowState, error) {
 	if tr == nil || tr.testStore == nil {
-		return true, nil
+		return executionPlanTestRowAwaitsStart, nil
 	}
 	record, err := tr.testStore.GetTest(testID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && record == nil) {
-		return false, nil
+		return executionPlanTestRowDeleted, nil
 	}
 	if err != nil {
-		return true, err
+		return executionPlanTestRowAwaitsStart, err
 	}
-	return record.Status == "QUEUED" || record.Status == "PENDING", nil
+	if record.Status == "QUEUED" || record.Status == "PENDING" {
+		return executionPlanTestRowAwaitsStart, nil
+	}
+	return executionPlanTestRowStarted, nil
 }
 
 func (tr *TestRunner) executionPlanApprovalRunIDAwaitingAnchor(plan *storage.ExecutionPlan) (string, error) {

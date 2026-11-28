@@ -1017,25 +1017,27 @@ func invokeLeadershipCallback(fn func()) (panicValue any) {
 }
 
 // failAcquireCallback keeps public admission closed after failed recovery,
-// cancels the epoch, and relinquishes the exact durable token so a later tick
-// can retry recovery under a new acquisition generation.
+// cancels the epoch, and relinquishes the exact durable token so another
+// replica (or a later tick here) can retry recovery under a new acquisition
+// generation. As in relinquishAfterRecoveryFailure, the loss cleanup the
+// step-down queues runs first and the token is released after it (HA-14): no
+// other replica may lead while this one's runtimes are still being torn down.
+// This replica then does not contend for executionRecoveryCooldown, so a
+// recovery that panics on its data does not bounce the lease between
+// replicas (R-04).
 func (l *executionLeadership) failAcquireCallback(event leadershipCallbackEvent) {
 	if l == nil {
 		return
 	}
 	l.mu.Lock()
-	leaseOwnerID := ""
-	if l.leader.Load() && (event.generation == 0 || l.generation == event.generation) {
-		leaseOwnerID = l.leaseOwnerID
-		l.transitionToFollowerLocked()
-	}
-	l.mu.Unlock()
-	if leaseOwnerID == "" {
+	defer l.mu.Unlock()
+	if !l.leader.Load() || (event.generation != 0 && l.generation != event.generation) {
 		return
 	}
-	if err := l.releaseLeaseToken(leaseOwnerID); err != nil {
-		slog.Warn("failed to release execution lease after recovery callback panic", "owner", leaseOwnerID, "err", err)
-	}
+	leaseOwnerID := l.leaseOwnerID
+	l.acquireNotBefore = l.now().Add(executionRecoveryCooldown)
+	l.transitionToFollowerLocked()
+	l.releaseTokenAfterLossLocked(leaseOwnerID)
 }
 
 // relinquishAfterRecoveryFailure steps down voluntarily when acquire-time

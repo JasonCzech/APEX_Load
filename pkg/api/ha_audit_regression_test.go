@@ -12,7 +12,7 @@
 // When a defect is fixed, move its test into the ordinary suite (drop the build
 // constraint) so it guards the fix from then on. HA-03's test moved to
 // run_adoption_failover_faults_test.go, with the helpers it shares with this
-// file (haAuditMarshalJSON).
+// file (haAuditMarshalJSON); HA-14's to execution_lease_acquire_panic_test.go.
 
 package api
 
@@ -20,7 +20,6 @@ import (
 	"bytes"
 	"context"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -28,119 +27,6 @@ import (
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
-
-// haAuditEventLog records events from several goroutines in the order they
-// happened.
-type haAuditEventLog struct {
-	mu     sync.Mutex
-	events []string
-}
-
-func (l *haAuditEventLog) add(event string) {
-	l.mu.Lock()
-	l.events = append(l.events, event)
-	l.mu.Unlock()
-}
-
-func (l *haAuditEventLog) snapshot() []string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return append([]string(nil), l.events...)
-}
-
-// haAuditOrderedLeaseStore always grants the lease and records each release in
-// the shared event log.
-type haAuditOrderedLeaseStore struct {
-	log      *haAuditEventLog
-	released chan string
-}
-
-func (s *haAuditOrderedLeaseStore) TryAcquireSchedulerLease(string, string, time.Time, time.Duration) (bool, error) {
-	return true, nil
-}
-
-func (s *haAuditOrderedLeaseStore) ReleaseSchedulerLease(_ string, ownerID string) error {
-	s.log.add("durable lease released")
-	select {
-	case s.released <- ownerID:
-	default:
-	}
-	return nil
-}
-
-// HA-14: a recovery-callback panic releases the durable lease before this
-// replica's loss cleanup has run.
-//
-// failAcquireCallback (execution_leadership.go:687-706) steps down, which only
-// queues the loss callback behind the worker iteration that is still running,
-// and then releases the durable lease on that same iteration. Another replica
-// can therefore acquire and start recovery while this replica's onLoss teardown
-// (the only code that can stop work it still holds live clients for) has not
-// begun. The neighbouring paths state and keep the opposite order: relinquish()
-// waits for pendingLoss == 0 before releasing (:427-446) and
-// relinquishAfterRecoveryFailure queues the release behind the loss callback
-// (:708-738, "Loss cleanup runs first ... then the exact durable token is
-// released").
-func TestHAAuditRecoveryPanicReleasesLeaseOnlyAfterLossCleanup(t *testing.T) {
-	log := &haAuditEventLog{}
-	store := &haAuditOrderedLeaseStore{log: log, released: make(chan string, 8)}
-	l := newExecutionLeadership(store, "ha-audit-recovery-panic")
-
-	lossStarted := make(chan struct{})
-	allowLoss := make(chan struct{})
-	lossReturned := make(chan struct{})
-	var releaseLoss, lossOnce sync.Once
-	finishLoss := func() { releaseLoss.Do(func() { close(allowLoss) }) }
-	t.Cleanup(finishLoss)
-
-	l.setOnAcquire(func() {
-		log.add("recovery callback panicked")
-		panic("ha-audit: recovery callback panic")
-	})
-	l.setOnLoss(func() {
-		lossOnce.Do(func() {
-			log.add("loss cleanup started")
-			close(lossStarted)
-			select {
-			case <-allowLoss:
-			case <-time.After(10 * time.Second):
-			}
-			log.add("loss cleanup returned")
-			close(lossReturned)
-		})
-	})
-
-	l.tick()
-	select {
-	case <-lossStarted:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("loss cleanup never started after the recovery callback panicked; events: %v", log.snapshot())
-	}
-
-	// Loss cleanup is running and has not returned. The durable lease must still
-	// be held, or a successor can lead while this replica has torn nothing down.
-	releasedDuringCleanup := false
-	select {
-	case <-store.released:
-		releasedDuringCleanup = true
-	case <-time.After(150 * time.Millisecond):
-	}
-
-	finishLoss()
-	select {
-	case <-lossReturned:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("loss cleanup did not return; events: %v", log.snapshot())
-	}
-	if releasedDuringCleanup {
-		t.Fatalf("HA-14: the durable execution lease was released before loss cleanup had returned, so another replica could lead while this one still held its runs; events in order: %v", log.snapshot())
-	}
-	select {
-	case <-store.released:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("the durable lease was never released after loss cleanup returned; a failed recovery must still relinquish it; events: %v", log.snapshot())
-	}
-}
 
 // HA-02: the Controller-failover record overstates the unobserved gap.
 //

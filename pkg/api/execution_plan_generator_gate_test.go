@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/api/testexec"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -363,6 +364,132 @@ func TestParallelExecutionPlanRetryDoesNotJudgeASiblingThatFailedBeforeRunning(t
 	if stored.Status != "completed" || stored.Entries[0].Status != "created" || stored.Entries[1].Status != "created" || f.storedStatus(t, waiting) != "QUEUED" {
 		t.Fatalf("after the retry: run %s %+v, waiting test %s; want completed, both entries created, waiting test QUEUED", stored.Status, stored.Entries, f.storedStatus(t, waiting))
 	}
+	// Once nothing waits any more, the never-run failure is judged and the
+	// run settled from all of its entries (review r4, R4-2b).
+	f.runner.generatorAvailabilityOverride = func() error { return nil }
+	if err := f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(stored, f.term); err != nil {
+		t.Fatalf("pass admitting the waiting entry: %v", err)
+	}
+	f.expectStarted(t, waiting)
+	stored, err = f.store.GetExecutionPlanRun(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range stored.Entries {
+		want := "created"
+		if entry.TestID == started {
+			want = "failed"
+		}
+		if entry.Status != want {
+			t.Fatalf("entry %s = %+v, want %s", entry.TestID, entry, want)
+		}
+	}
+	if stored.Status != "failed" || stored.CompletedAt == nil {
+		t.Fatalf("run once nothing waits = %s (completed at %v), want failed", stored.Status, stored.CompletedAt)
+	}
+}
+
+// An entry that failed while siblings waited is reflected in the run once
+// the last waiting entry leaves, even when it leaves through Stop plan
+// (review r4, R4-2a).
+func TestParallelExecutionPlanRunIsSettledWhenTheLastWaitingEntryIsStopped(t *testing.T) {
+	f := newPlanGateFixture(t)
+	run, ids := f.twoEntryParallelRun(t, "exec-plan-run-parallel-settle")
+	if err := f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(run, f.term); !errors.Is(err, errNoUsableGenerator) {
+		t.Fatalf("first handoff = %v, want a deferral", err)
+	}
+	// One waiting test is aborted while it waits: only its entry fails.
+	f.runner.mu.Lock()
+	f.runner.tests[ids[0]].Status = "ABORTED"
+	f.runner.mu.Unlock()
+	stored, _ := f.store.GetExecutionPlanRun(run.ID)
+	if err := f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(stored, f.term); !errors.Is(err, errNoUsableGenerator) {
+		t.Fatalf("retry = %v, want a deferral", err)
+	}
+	stored, _ = f.store.GetExecutionPlanRun(run.ID)
+	if stored.Status != "completed" || stored.Entries[0].Status != "failed" {
+		t.Fatalf("while an entry waits = %s %+v, want completed with entry 0 failed", stored.Status, stored.Entries)
+	}
+	// The other waiting entry is stopped: nothing waits any more.
+	f.runner.markParallelPlanRunStopped(stored, []string{ids[1]}, "execution plan stopped")
+	f.runner.mu.Lock()
+	f.runner.tests[ids[1]].Status = "ABORTED"
+	f.runner.mu.Unlock()
+	stored, _ = f.store.GetExecutionPlanRun(run.ID)
+	if err := f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(stored, f.term); err != nil {
+		t.Fatalf("pass after the stop: %v", err)
+	}
+	stored, _ = f.store.GetExecutionPlanRun(run.ID)
+	if stored.Status != "failed" {
+		t.Fatalf("run after the last waiting entry was stopped = %s %+v, want failed", stored.Status, stored.Entries)
+	}
+}
+
+// When the run fails as a whole, a waiting entry whose test was not loaded
+// in that pass fails too, and a failed run is never re-driven (review r4,
+// R4-2c).
+func TestParallelExecutionPlanCascadeFailsAWaitingEntryThatWasNotLoaded(t *testing.T) {
+	f := newPlanGateFixture(t)
+	run, ids := f.twoEntryParallelRun(t, "exec-plan-run-parallel-cascade")
+	if err := f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(run, f.term); !errors.Is(err, errNoUsableGenerator) {
+		t.Fatalf("first handoff = %v, want a deferral", err)
+	}
+	// Entry 1's test is not loaded (its row is still QUEUED); entry 0's start
+	// fails for a real reason.
+	f.runner.mu.Lock()
+	unloaded := f.runner.tests[ids[1]]
+	delete(f.runner.tests, ids[1])
+	f.runner.mu.Unlock()
+	f.runner.generatorAvailabilityOverride = func() error { return errors.New("admission rejected") }
+	stored, _ := f.store.GetExecutionPlanRun(run.ID)
+	_ = f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(stored, f.term)
+	stored, _ = f.store.GetExecutionPlanRun(run.ID)
+	if stored.Status != "failed" || stored.Entries[0].Status != "failed" || stored.Entries[1].Status != "failed" || stored.Entries[1].Detail == executionPlanEntryAwaitingGenerator {
+		t.Fatalf("run after the cascade = %s %+v, want failed with both entries failed", stored.Status, stored.Entries)
+	}
+	// Even with the test loaded again and a usable generator, nothing of the
+	// failed run is started.
+	f.runner.mu.Lock()
+	f.runner.tests[ids[1]] = unloaded
+	f.runner.mu.Unlock()
+	f.runner.generatorAvailabilityOverride = func() error { return nil }
+	if err := f.runner.resumeParallelExecutionPlanRunsAwaitingGenerator(f.term); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case id := <-f.backend.called:
+		t.Fatalf("a failed run's entry %s was started", id)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// A waiting entry whose test is not loaded but whose row has started is not
+// failed as deleted: its outcome is its own (review r4, R4-3).
+func TestParallelExecutionPlanWaitingEntryWithAStartedUnloadedRowIsNotFailed(t *testing.T) {
+	f := newPlanGateFixture(t)
+	run, testID := f.materializedParallelRun(t, "exec-plan-run-parallel-unloaded-started")
+	if err := f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(run, f.term); !errors.Is(err, errNoUsableGenerator) {
+		t.Fatalf("first handoff = %v, want a deferral", err)
+	}
+	record, err := f.store.GetTest(testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Status = "RUNNING"
+	if err := f.store.SaveTest(record); err != nil {
+		t.Fatal(err)
+	}
+	f.runner.mu.Lock()
+	delete(f.runner.tests, testID)
+	f.runner.mu.Unlock()
+	stored, _ := f.store.GetExecutionPlanRun(run.ID)
+	if err := f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(stored, f.term); err != nil {
+		t.Fatalf("pass with the started row: %v", err)
+	}
+	status, entry := f.storedEntry(t, run.ID)
+	if status != "completed" || entry.Status != "created" || entry.Detail != "" {
+		t.Fatalf("after the pass = %s %+v, want completed, created and unmarked", status, entry)
+	}
 }
 
 // Admits one entry and defers the other; returns (admitted, waiting).
@@ -493,6 +620,26 @@ func TestParallelExecutionPlanStoppedWaitingEntryIsNotJudged(t *testing.T) {
 	}
 }
 
+// Only a start found not startable (the test was started elsewhere) is set
+// aside; another start error that leaves the test past QUEUED (here a
+// shutdown that left it INITIALIZING) is this pass's admission failure, as
+// before (review r4, N2).
+func TestParallelExecutionPlanOwnFailedStartIsNotMistakenForAStartElsewhere(t *testing.T) {
+	f := newPlanGateFixture(t)
+	run, testID := f.materializedParallelRun(t, "exec-plan-run-parallel-own-failure")
+	f.runner.generatorAvailabilityOverride = func() error {
+		f.runner.mu.Lock()
+		f.runner.tests[testID].Status = "INITIALIZING"
+		f.runner.mu.Unlock()
+		return errors.New("runner is shutting down")
+	}
+	_ = f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(run, f.term)
+	status, entry := f.storedEntry(t, run.ID)
+	if status != "failed" || entry.Status != "failed" {
+		t.Fatalf("after the failed start = %s %+v, want the entry and run failed", status, entry)
+	}
+}
+
 // A retry error made only of deferred starts backs off quietly; any other
 // error among them keeps the ordinary cadence and warning (review r3, R3-5).
 func TestExecutionPlanOnlyDeferredStartsSeparatesRealErrors(t *testing.T) {
@@ -505,6 +652,21 @@ func TestExecutionPlanOnlyDeferredStartsSeparatesRealErrors(t *testing.T) {
 	}
 	if executionPlanOnlyDeferredStarts(nil) {
 		t.Fatal("nil is not a deferred start")
+	}
+	// A single wrapper around a mixed join is not all-deferred.
+	if executionPlanOnlyDeferredStarts(fmt.Errorf("recover: %w", errors.Join(deferredErr, errors.New("database is locked")))) {
+		t.Fatal("a wrapped mixed join counted as deferred")
+	}
+	// The start path's bare join around the headroom refusal, and the
+	// store's annotation of a statement the deadline ended, are deferred.
+	if !executionPlanOnlyDeferredStarts(errors.Join(errStartAdmissionEvidenceStale, storage.ErrSchedulerLeaseLocalDeadline)) {
+		t.Fatal("the start path's headroom refusal is not deferred")
+	}
+	if !executionPlanOnlyDeferredStarts(fmt.Errorf("%w: %w", storage.ErrSchedulerLeaseLocalDeadline, context.DeadlineExceeded)) {
+		t.Fatal("the store's deadline annotation is not deferred")
+	}
+	if !testexec.IsNotStartableError(fmt.Errorf("start: %w", testexec.StartableTestStatusError("INITIALIZING"))) || testexec.IsNotStartableError(errors.New("test is INITIALIZING")) {
+		t.Fatal("IsNotStartableError misclassifies")
 	}
 }
 
@@ -723,14 +885,145 @@ func TestPreparationReplayThatWouldStartTheRunHonoursTheGeneratorGate(t *testing
 	if reply.Code != http.StatusServiceUnavailable || reply.Header().Get("Retry-After") == "" {
 		t.Fatalf("unbound replay with no usable generator = %d %s, want 503 with Retry-After", reply.Code, reply.Body.String())
 	}
-	if stored, err := store.GetPreparation(existing.ID); err != nil || stored.State != "preparing" {
-		t.Fatalf("preparation after the refused replay = %+v (%v), want still preparing", stored, err)
+	// It never prepared anything: discarded, so it blocks no other
+	// preparation and holds no monitor references until its TTL.
+	if stored, err := store.GetPreparation(existing.ID); err == nil {
+		t.Fatalf("preparation after the refused replay = %+v, want discarded", stored)
 	}
 	server.runner.mu.RLock()
 	status, bound := server.runner.tests[run.ID].Status, server.runner.tests[run.ID].preparationID
 	server.runner.mu.RUnlock()
 	if status != "QUEUED" || bound != "" {
 		t.Fatalf("test after the refused replay = %s bound to %q, want QUEUED and unbound", status, bound)
+	}
+	// The client's same-key retry once a generator is usable creates a
+	// fresh preparation and starts it.
+	server.runner.generatorAvailabilityOverride = func() error { return nil }
+	retry := httptest.NewRecorder()
+	request = httptest.NewRequest(http.MethodPost, "/api/v1/tests/"+run.ID+"/preparation", strings.NewReader(`{}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", "prepare-unbound-key")
+	server.mux.ServeHTTP(retry, request)
+	if retry.Code != http.StatusAccepted || !strings.Contains(retry.Body.String(), `"state":"preparing"`) {
+		t.Fatalf("same-key retry with a usable generator = %d %s, want 202 preparing", retry.Code, retry.Body.String())
+	}
+}
+
+// A preparation created without an Idempotency-Key and refused by the second
+// gate check (the gate closed between the two checks) is discarded, not left
+// "preparing" under a server-minted key the client never learns: the client's
+// retry once generators are usable is accepted (review round 2, L-b).
+func TestPreparationWithoutAKeyRefusedAtTheSecondGateDoesNotBlockTheRetry(t *testing.T) {
+	t.Setenv("APEXLOAD_PREPARATION_PROJECTS", "proj-a")
+	server, _ := newTimeslotServer(t)
+	backend := &joinedLocalExecutionBackend{done: make(chan struct{})}
+	WithExecutionBackend(backend)(server.runner)
+	script, err := server.runner.StoreScriptDurable(&dsl.Script{ID: "prepare-nokey-script", Name: "prepare nokey", Version: "1", Protocol: "http", ProjectID: "proj-a", Config: dsl.ScriptConfig{BaseURL: "http://127.0.0.1:1"}, Actions: []dsl.Action{{Name: "load", Type: "request", Method: "GET", Target: "/"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := server.runner.CreateTest(CreateTestRequest{Name: "prepare nokey", ProjectID: "proj-a", ScriptID: script.ID, VUsers: 1, Duration: "1s", scriptShakeoutProvided: true, resourceBaselineProvided: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		server.runner.mu.Lock()
+		if current := server.runner.tests[run.ID]; current != nil && current.cancel != nil {
+			current.cancel()
+		}
+		server.runner.mu.Unlock()
+	})
+	var calls atomic.Int32
+	server.runner.generatorAvailabilityOverride = func() error {
+		if calls.Add(1) == 1 {
+			return nil
+		}
+		return &noUsableGeneratorError{targets: 1, generation: 1}
+	}
+	post := func() *httptest.ResponseRecorder {
+		reply := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/tests/"+run.ID+"/preparation", strings.NewReader(`{}`))
+		request.Header.Set("Content-Type", "application/json")
+		server.mux.ServeHTTP(reply, request)
+		return reply
+	}
+	if first := post(); first.Code != http.StatusServiceUnavailable {
+		t.Fatalf("first = %d %s, want 503", first.Code, first.Body.String())
+	}
+	server.runner.generatorAvailabilityOverride = nil
+	if second := post(); second.Code != http.StatusAccepted {
+		t.Fatalf("retry once generators are usable = %d %s, want 202", second.Code, second.Body.String())
+	}
+}
+
+// A replay of an unbound preparation an ended execution term left behind is
+// answered with a fresh preparation of the current term: the stale one is
+// fenced by its term and could neither prepare nor be cancelled (review r4,
+// R4-1).
+func TestPreparationReplayOfAnEndedTermsPreparationStartsAFreshOne(t *testing.T) {
+	t.Setenv("APEXLOAD_PREPARATION_PROJECTS", "proj-a")
+	server, rawStore := newTimeslotServer(t)
+	leaseStore, ok := rawStore.(*storage.SQLiteStore)
+	if !ok {
+		t.Fatal("timeslot server store is not a SQLiteStore")
+	}
+	leadership := newExecutionLeadership(leaseStore, "prepare-stale")
+	leadership.tick()
+	if !leadership.IsAdmitted() {
+		t.Fatal("leadership was not admitted")
+	}
+	// Not relinquished in cleanup: the server's shutdown, which runs after
+	// this test's cleanups, still writes as the leader.
+	WithExecutionLeadership(leadership)(server.runner)
+	backend := &joinedLocalExecutionBackend{done: make(chan struct{})}
+	WithExecutionBackend(backend)(server.runner)
+	script, err := server.runner.StoreScriptDurable(&dsl.Script{ID: "prepare-stale-script", Name: "prepare stale", Version: "1", Protocol: "http", ProjectID: "proj-a", Config: dsl.ScriptConfig{BaseURL: "http://127.0.0.1:1"}, Actions: []dsl.Action{{Name: "load", Type: "request", Method: "GET", Target: "/"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := server.runner.CreateTest(CreateTestRequest{Name: "prepare stale", ProjectID: "proj-a", ScriptID: script.ID, VUsers: 1, Duration: "1s", scriptShakeoutProvided: true, resourceBaselineProvided: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		server.runner.mu.Lock()
+		if current := server.runner.tests[run.ID]; current != nil && current.cancel != nil {
+			current.cancel()
+		}
+		server.runner.mu.Unlock()
+	})
+	revision, err := server.runner.preparationRevision(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	term, err := server.runner.captureExecutionLeaseTerm()
+	if err != nil || term.ownerID == "" || server.runner.leadership == nil {
+		t.Fatalf("server has no execution term (%+v, %v)", term, err)
+	}
+	store := server.store.(storage.PreparationStore)
+	now := time.Now().UTC()
+	stale, err := store.CreatePreparation(storage.Preparation{ID: "prepare-stale", TestID: run.ID, ProjectID: "proj-a", ExecutionRevision: revision, IdempotencyKey: "prepare-stale-key", OwnerFence: term.ownerID, CreatedAt: now, ExpiresAt: now.Add(30 * time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The term rotates (HA-20) before the client retries.
+	if !server.runner.leadership.rotateExecutionTerm(context.Background(), term.generation, term.ownerID, nil) {
+		t.Fatal("term rotation did not commit")
+	}
+	waitForCondition(t, 5*time.Second, func() bool {
+		next, err := server.runner.captureExecutionLeaseTerm()
+		return err == nil && next != term
+	}, "the rotated term to be admitted")
+	reply := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/tests/"+run.ID+"/preparation", strings.NewReader(`{}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", "prepare-stale-key")
+	server.mux.ServeHTTP(reply, request)
+	if reply.Code != http.StatusAccepted || strings.Contains(reply.Body.String(), `"id":"`+stale.ID+`"`) {
+		t.Fatalf("replay after the term rotated = %d %s, want 202 with a fresh preparation", reply.Code, reply.Body.String())
+	}
+	if old, err := store.GetPreparation(stale.ID); err == nil {
+		t.Fatalf("stale preparation = %+v, want discarded", old)
 	}
 }
 
