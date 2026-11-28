@@ -19,6 +19,22 @@ import (
 // prove a checkpoint is malformed or that a generator has stopped.
 var errRunAdoptionKeyAccess = errors.New("run adoption key access failed")
 
+// errRunAdoptionKeyMismatch means the configured wrapping key cannot open the
+// run's sealed key material (keywrap.ErrUnwrapAuthentication): it was sealed
+// under a different key. Retrying cannot help, so the run is held the way a
+// controller with no key holds it, and recovery goes on (HA-05).
+var errRunAdoptionKeyMismatch = errors.New("run adoption key material cannot be opened with the configured wrapping key")
+
+// runAdoptionUnwrapError classifies an unwrap failure of the run's key
+// material: an authentication failure is permanent for the run, anything else
+// (a key service that cannot be reached) is retried by acquisition.
+func runAdoptionUnwrapError(what string, err error) error {
+	if errors.Is(err, keywrap.ErrUnwrapAuthentication) {
+		return fmt.Errorf("%w: %s: %w", errRunAdoptionKeyMismatch, what, err)
+	}
+	return fmt.Errorf("%w: %s: %w", errRunAdoptionKeyAccess, what, err)
+}
+
 // An intent preserves a proposed token before any generator can accept it. A
 // successor can prove either the last fully checkpointed generation or one of
 // these interrupted rotations, without restarting an existing assignment.
@@ -88,7 +104,7 @@ func (tr *TestRunner) openRunAdoptionToken(ctx context.Context, testID string, g
 	}
 	token, err := tr.continuityKeyWrapper.UnwrapKey(ctx, wrapped, runSupervisionTokenAAD(testID, generation))
 	if err != nil {
-		return nil, fmt.Errorf("%w: unwrap prior token: %w", errRunAdoptionKeyAccess, err)
+		return nil, runAdoptionUnwrapError("unwrap prior token", err)
 	}
 	if len(token) != generatorrpc.RunSupervisionTokenSize {
 		return nil, fmt.Errorf("unsealed run supervision token has %d bytes, want %d", len(token), generatorrpc.RunSupervisionTokenSize)

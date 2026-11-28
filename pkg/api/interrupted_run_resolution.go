@@ -41,6 +41,79 @@ func withoutInterruptedDistributedStopReason(message string) string {
 	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(message), ";"))
 }
 
+// adoptedRunPendingFailedProofPrefix leads the error of a run whose failed
+// adoption awaits generator stop proof (adoptedRunStopUncertaintyMessage).
+const adoptedRunPendingFailedProofPrefix = "controller failover: pending FAILED cleanup proof: "
+
+// holdInterruptedDistributedRun puts an active run that this term cannot adopt
+// into the state acquisition reconcile gives a fail-policy run it cannot adopt:
+// STOPPING with interruptedDistributedStopReason and no local runtime, so
+// runInterruptedRunResolution finalizes it once its generators prove the load
+// stopped and the administrator attestation applies to it. detail, when set,
+// leads the recorded error. Any runtime and generator handles a failed
+// adoption bound to the run are released; a later proof of this term redials.
+func (tr *TestRunner) holdInterruptedDistributedRun(test *ManagedTest, detail string) error {
+	message := interruptedDistributedStopReason
+	if detail = strings.TrimSpace(withoutInterruptedDistributedStopReason(detail)); detail != "" {
+		message = boundedtext.TruncateUTF8(scrub.Value(detail, scrub.Policy{}), 1024) + "; " + interruptedDistributedStopReason
+	}
+	tr.mu.Lock()
+	if tr.tests[test.ID] != test || !runAdoptionStatus(test.Status) {
+		// Replaced, removed or already terminal: nothing is left to hold.
+		tr.mu.Unlock()
+		return nil
+	}
+	if err := tr.claimTestExecutionFence(test); err != nil {
+		tr.mu.Unlock()
+		return err
+	}
+	if test.Status != "STOPPING" || test.Error != message {
+		if err := tr.persistStoredTestStatus(test.ID, test.executionFence, "STOPPING", nil, message); err != nil {
+			tr.mu.Unlock()
+			return fmt.Errorf("persist interrupted run hold: %w", err)
+		}
+		test.Status, test.Error = "STOPPING", message
+	}
+	cancel := test.cancel
+	test.cancel, test.executionCtx = nil, nil
+	clients, archives := test.remoteClientsByTarget, test.remoteArchiveClientsByTarget
+	test.remoteClientsByTarget, test.remoteArchiveClientsByTarget = nil, nil
+	tr.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	for _, client := range clients {
+		_ = client.Close()
+	}
+	for _, client := range archives {
+		_ = client.Close()
+	}
+	return nil
+}
+
+// interruptedRunAdoptionProofLocked reports whether this term offered test's
+// adoption to its generators (its checkpoint holds this term's adoption
+// intent, or was armed by this term). An epoch claim of this term cannot then
+// prove a generator stopped the run, since the generator may hold it adopted
+// at this very generation; the proof replays the adoption instead and stops
+// what it finds (confirmAdoptedRunStopped). A run this term never offered,
+// such as one whose checkpoint it could not use, is proven by epoch claims.
+// The caller holds tr.mu.
+func interruptedRunAdoptionProofLocked(test *ManagedTest, generation uint64, owner string) (*adoptedRunResume, bool) {
+	checkpoint, present, err := decodeRunContinuityCheckpoint(test.continuityCheckpoint)
+	if err != nil || !present {
+		return nil, false
+	}
+	offered := checkpoint.ExecutionGeneration == generation && checkpoint.ExecutionLeaseOwnerID == owner
+	for _, intent := range checkpoint.PendingAdoptions {
+		offered = offered || (intent.Generation == generation && intent.OwnerID == owner)
+	}
+	if !offered {
+		return nil, false
+	}
+	return &adoptedRunResume{generation: generation, ownerID: owner, finishTargets: checkpointTargets(checkpoint), interruptedRunProof: true}, true
+}
+
 // errInterruptedRunNotEligible means the run is not (or no longer) an
 // interrupted distributed run awaiting generator stop proof.
 var errInterruptedRunNotEligible = errors.New("test is not an interrupted distributed run awaiting generator stop proof")
@@ -179,6 +252,21 @@ func (tr *TestRunner) resolveInterruptedDistributedRuns(ctx context.Context, gen
 // fence. A target that cannot be reached, or a run with no journal, stays
 // STOPPING; the operator override covers generators that are gone for good.
 func (tr *TestRunner) resolveInterruptedDistributedRun(ctx context.Context, backend *distributedExecutionBackend, test *ManagedTest, generation uint64, proven map[string]bool) (bool, error) {
+	current, owner, _, err := tr.generatorExecutionClaim()
+	if err != nil || current != generation {
+		return false, errNotExecutionLeader
+	}
+	tr.mu.RLock()
+	resume, offered := interruptedRunAdoptionProofLocked(test, generation, owner)
+	tr.mu.RUnlock()
+	if offered {
+		// A run this term failed to adopt (HA-07): its stop proof is the
+		// adoption replay, which records each generator's proof durably.
+		if err := tr.confirmAdoptedRunStopped(backend, test, resume); err != nil {
+			return false, err
+		}
+		return true, tr.finalizeInterruptedDistributedRun(ctx, test, "controller execution ownership was interrupted before the run completed; every generator it reached has confirmed the run's work stopped")
+	}
 	intent, err := tr.runArchiveCollectionIntent(test)
 	if err != nil {
 		return false, err
@@ -239,6 +327,12 @@ func (tr *TestRunner) finalizeInterruptedDistributedRun(ctx context.Context, tes
 	}
 	fenceErr := tr.claimTestExecutionFence(test)
 	prior := withoutInterruptedDistributedStopReason(withoutEvacuationIntervention(test.Error))
+	// A run held after its failed adoption records its reason in pending-proof
+	// form; the terminal error states the reason itself.
+	// (nested once per takeover that held it again).
+	for strings.HasPrefix(prior, adoptedRunPendingFailedProofPrefix) {
+		prior = strings.TrimPrefix(prior, adoptedRunPendingFailedProofPrefix)
+	}
 	tr.mu.Unlock()
 	if fenceErr != nil {
 		return fenceErr

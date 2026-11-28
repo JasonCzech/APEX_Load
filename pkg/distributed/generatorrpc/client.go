@@ -950,6 +950,15 @@ func (c *Client) Retain() (*Client, error) {
 	return &Client{conn: c.conn, rpc: c.rpc, connection: c.connection}, nil
 }
 
+// ResetConnectBackoff makes a channel waiting out its reconnect backoff try
+// again now, so a caller retrying on codes.Unavailable reaches a peer that has
+// just come back instead of waiting for the next backoff step.
+func (c *Client) ResetConnectBackoff() {
+	if c != nil && c.conn != nil {
+		c.conn.ResetConnectBackoff()
+	}
+}
+
 func (c *Client) Close() error {
 	if c == nil {
 		return nil
