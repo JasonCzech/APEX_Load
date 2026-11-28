@@ -1099,6 +1099,14 @@ func (tr *TestRunner) installAdoptedRun(b *distributedExecutionBackend, candidat
 		for target := range completed {
 			test.remoteTargetStates[target] = "complete"
 		}
+		// An archive target is a generator an evacuation fenced and replaced.
+		// One that could not be redialed has no transport above, but it is
+		// still replaced: mark it so the final archive does not require it
+		// (HA-17) and the next checkpoint keeps it (runtimeRetiredTargetsLocked).
+		// A target that holds an assignment again is a live participant.
+		for _, target := range unreachableRetiredArchiveTargets(candidate.checkpoint, all, archives) {
+			test.remoteTargetStates[target] = remoteTargetStateArchiveUnreachable
+		}
 		// This controller requires each generator from the adoption; one
 		// that completed during the gap is never required here.
 		ledger := telemetrySourceLedgerLocked(test)
@@ -1142,6 +1150,38 @@ func (tr *TestRunner) installAdoptedRun(b *distributedExecutionBackend, candidat
 	}
 	slog.Info("run adopted after controller failover", "test_id", test.ID, "execution_generation", generation,
 		"prior_generation", candidate.checkpoint.ExecutionGeneration, "adopted_generators", len(adopted), "completed_generators", len(completed))
+}
+
+// remoteTargetStateArchiveUnreachable marks a retired archive target (a
+// generator an evacuation fenced and replaced) that an adoption could not
+// redial. Like the other evacuation states it is intentionally removed from
+// the run (remoteTargetStateIntentionallyRemoved matches "evacuat"), and it is
+// kept as an archive target by runtimeRetiredTargetsLocked. It is distinct from
+// remoteTargetStateEvacuated, which also marks a restart's absent source that
+// must not become an archive target.
+const remoteTargetStateArchiveUnreachable = "evacuated_archive_unreachable"
+
+// unreachableRetiredArchiveTargets lists the checkpoint's archive targets that
+// adoption could not redial and that hold no assignment in the checkpoint's
+// topology and no participant transport.
+func unreachableRetiredArchiveTargets(checkpoint runContinuityCheckpoint, participants, archives map[string]generatorClient) []string {
+	assigned := make(map[string]bool)
+	for _, shards := range checkpoint.Shards {
+		for _, shard := range shards {
+			assigned[strings.TrimSpace(shard.Target)] = true
+		}
+	}
+	var targets []string
+	for _, target := range checkpoint.ArchiveTargets {
+		target = strings.TrimSpace(target)
+		_, participant := participants[target]
+		_, retained := archives[target]
+		if target == "" || assigned[target] || participant || retained || slices.Contains(targets, target) {
+			continue
+		}
+		targets = append(targets, target)
+	}
+	return targets
 }
 
 // failRunAdoption finalizes a run that cannot be adopted: it stops any
