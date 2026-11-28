@@ -224,3 +224,49 @@ func TestCanceledEpochClaimThatAdoptedNothingIsNotRevived(t *testing.T) {
 		t.Errorf("canceled higher generation that adopted nothing was revived after restart: %+v", ack)
 	}
 }
+
+// A canceled first claim whose only adoption found the run already stopping
+// must still be retryable, or the successor never learns the run's outcome
+// and the generation stays dead (HA-04, review round 2).
+func TestCanceledEpochClaimForAStoppingRunIsRetryable(t *testing.T) {
+	for _, cancelFirst := range []bool{false, true} {
+		t.Run(map[bool]string{false: "control", true: "canceled"}[cancelFirst], func(t *testing.T) {
+			service, token := startAdoptableRun(t, 30*time.Second, 5*time.Second)
+			service.mu.Lock()
+			service.lifecycleCoordinator.stoppingTests["run"] = struct{}{}
+			service.mu.Unlock()
+			t.Cleanup(func() {
+				service.mu.Lock()
+				delete(service.lifecycleCoordinator.stoppingTests, "run")
+				service.mu.Unlock()
+			})
+			claim := func() *pb.ExecutionEpochClaim {
+				return &pb.ExecutionEpochClaim{ExecutionGeneration: 2, LeaseTtlMilliseconds: 5_000, ExecutionLeaseOwnerId: "controller/2",
+					Adoptions: []*pb.RunAdoption{{TestId: "run", PriorGeneration: 1, PriorRunSupervisionToken: token, NewRunSupervisionToken: supervisionTestToken(31)}}}
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if cancelFirst {
+				service.mu.Lock()
+				original := service.executionEpochManager.persistState
+				service.executionEpochManager.persistState = func(state *executionEpochStateStore, generation uint64, owner string) error {
+					err := original(state, generation, owner)
+					cancel()
+					return err
+				}
+				service.mu.Unlock()
+				if _, err := service.ClaimExecutionEpoch(ctx, claim()); status.Code(err) != codes.Canceled {
+					t.Fatalf("setup: canceled claim error = %v", err)
+				}
+			}
+			ack, err := service.ClaimExecutionEpoch(context.Background(), claim())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("accepted=%v error=%q adoptions=%v", ack.GetAccepted(), ack.GetErrorMessage(), ack.GetAdoptions())
+			if !ack.GetAccepted() {
+				t.Errorf("retry refused: %q; the successor never learns the run is already stopping", ack.GetErrorMessage())
+			}
+		})
+	}
+}

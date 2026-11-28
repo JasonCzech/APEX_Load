@@ -356,8 +356,11 @@ def e2_then_start(probe: bool) -> Callable:
     Pass: a start is accepted within START_BOUND s of the restoration and that test ends COMPLETE;
     every refusal before it is a 503 (the documented "no usable generator" answer, a transient
     admission refusal, or a not-yet-admitted leader during the rotation) that leaves its test
-    startable. A 500, a 409, any other answer, or a refused test left FAILED or ABORTED is a
-    failure. Attempts the lab itself could not make (HTTP 0) are recorded, not judged.
+    startable. A 500, any other answer, a start request that got no answer, or a refused test that
+    is FAILED or ABORTED right after the answer or at the end of the watch is a failure. A 409 counts
+    as wrong on purpose: the start gate is meant to answer the no-usable-generator state with 503
+    before placement can report "0 available VUsers". Attempts the lab itself could not set up
+    (creating the test failed) are recorded, not judged.
     """
     def inject(run) -> None:
         run.at(run.profile["fault_at"])
@@ -392,16 +395,18 @@ def e2_then_start(probe: bool) -> Callable:
             nonlocal started_after, test_id
             since = round(time.time() - restored, 1)
             state = observe()
+            phase, attempt_test = "create", ""
             try:
                 run.wait_edge(10)
-                test_id = run.create_test(f"halab-after-partition-{len(attempts) + 1}", duration=30)
+                attempt_test = test_id = run.create_test(f"halab-after-partition-{len(attempts) + 1}", duration=30)
+                phase = "start"
                 status, body = run.start_test(test_id)
                 after = (run.test(test_id).get("status") or "") if status not in (200, 202) else "started"
             except LabError as err:
                 status, body, after = 0, str(err), ""
             code = body.get("code", "") if isinstance(body, dict) else ""
             attempts.append(dict(state, seconds_after_links_restored=since, http=status, test_status_after=after, code=code,
-                                 answer="" if status in (200, 202) else str(body)[:160]))
+                                 phase=phase, test_id=attempt_test, answer="" if status in (200, 202) else str(body)[:160]))
             if status in (200, 202):
                 started_after = since
                 run.extra_tests.append(test_id)
@@ -426,8 +431,16 @@ def e2_then_start(probe: bool) -> Callable:
         run.mark("start_after_partition", accepted_after=started_after, refused=len(refused), term_changed_after=released_after)
         if started_after is not None:
             run.notes["follow_up_status"] = run.wait_terminal(120, test_id)
-        # A refusal is acceptable only as the documented transient answer that leaves the test startable.
-        wrong = [a for a in refused if a["http"] != 0 and (a["http"] != 503 or a["test_status_after"] in ("FAILED", "ABORTED"))]
+        # A refused test must still be startable at the end of the watch, not only right after the answer.
+        for a in refused:
+            if a.get("test_id"):
+                a["test_status_at_end"] = run.status_anywhere(a["test_id"])
+        # A refusal is acceptable only as a 503 that leaves the test startable. A start request that got
+        # no answer at all (HTTP 0 in the start phase: hung or reset) is a failure too; only attempts the
+        # lab could not set up (HTTP 0 while creating the test) are left unjudged.
+        wrong = [a for a in refused if not (a["http"] == 0 and a.get("phase") == "create")
+                 and (a["http"] != 503 or a["test_status_after"] in ("FAILED", "ABORTED")
+                      or a.get("test_status_at_end") in ("FAILED", "ABORTED"))]
         if started_after is None:
             run.failures.append(f"no test could be started in the {int(time.time() - restored)} s after the generator links were restored: {refused[:2]}")
         elif started_after > START_BOUND:

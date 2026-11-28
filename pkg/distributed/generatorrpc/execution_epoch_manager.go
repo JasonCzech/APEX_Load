@@ -55,12 +55,14 @@ type executionEpochManager struct {
 	// never restores it, so an expired live session remains non-revivable.
 	executionRestartRevalidation bool
 	// canceledClaimRetryUntil/canceledClaimAdoptions are set when the caller of
-	// a higher-generation claim that adopted runs went away after the
+	// a higher-generation claim that adopted (or found stopped, completed or
+	// finalizing) runs went away after the
 	// generation became durable but before its lease was installed (HA-04).
 	// Until that instant (the expiry the canceled claim asked for) the same
 	// owner may retry the claim at the same generation, carrying the same
 	// adoptions, and install the lease so it can confirm and supervise the runs
-	// it adopted. A canceled claim that adopted nothing stays non-revivable.
+	// it adopted. A canceled claim whose runs were all unknown or rejected stays
+	// non-revivable.
 	canceledClaimRetryUntil time.Time
 	canceledClaimAdoptions  map[string][]byte
 	readinessChanged        chan struct{}
@@ -190,14 +192,17 @@ func (manager *executionEpochManager) planClaimLocked(service *Service, generati
 	return decision
 }
 
-// armCanceledClaimRetry opens the retry window for the runs the canceled claim
-// actually adopted. A claim whose adoptions all failed (the run is unknown
-// here, or the proof was wrong) adopted nothing and stays non-revivable.
+// armCanceledClaimRetry opens the retry window for the runs about which the
+// canceled claim learned something the successor must still be told: runs it
+// adopted, runs already stopped or completed here, and runs still finalizing.
+// A claim whose adoptions were all unknown here or rejected told the successor
+// nothing it could act on, and stays non-revivable (that is what a restarted
+// generator answers, see TestCanceledEpochClaimThatAdoptedNothingIsNotRevived).
 func (manager *executionEpochManager) armCanceledClaimRetry(persistence *executionEpochPersistence, results []*pb.RunAdoptionResult) {
 	manager.clearCanceledClaimRetry()
 	adopted := make(map[string]bool, len(results))
 	for _, result := range results {
-		if result.GetOutcome() == pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ADOPTED {
+		if canceledClaimResultNeedsRetry(result) {
 			adopted[strings.TrimSpace(result.GetTestId())] = true
 		}
 	}
@@ -212,6 +217,16 @@ func (manager *executionEpochManager) armCanceledClaimRetry(persistence *executi
 	}
 	manager.canceledClaimRetryUntil = persistence.expiresAt
 	manager.canceledClaimAdoptions = adoptions
+}
+
+func canceledClaimResultNeedsRetry(result *pb.RunAdoptionResult) bool {
+	switch result.GetOutcome() {
+	case pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ADOPTED,
+		pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ALREADY_STOPPED,
+		pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ALREADY_COMPLETED:
+		return true
+	}
+	return result.GetFinalizing()
 }
 
 func (manager *executionEpochManager) clearCanceledClaimRetry() {
