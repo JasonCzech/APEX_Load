@@ -187,6 +187,10 @@ func (b *distributedExecutionBackend) stageRemoteArchiveUnderSourceFence(sourceC
 
 	if !requireAll {
 		manifest.CSVExportIncomplete = "not all generator archives were required; complete export cannot be verified"
+	} else if missing := replacedSourcesNotCollected(coverage); missing > 0 {
+		// Source coverage names the generators; this text is copied into
+		// every export status and is not scrubbed, so it names none.
+		manifest.CSVExportIncomplete = fmt.Sprintf("%d replaced generator archive(s) were not collected; complete export cannot be verified", missing)
 	}
 	if recovered {
 		// Generator receipts cannot reconstruct volatile controller-only evidence.
@@ -521,11 +525,46 @@ type remoteArchiveTransferBudget struct {
 	lease     *archiveTransferLease
 	mu        sync.Mutex
 	remaining int64
+	// parent, when set, holds the allowance: this budget only counts what
+	// it charged there, so the charge can be handed back (sourceShare).
+	parent  *remoteArchiveTransferBudget
+	charged int64
+}
+
+// sourceShare returns a budget that charges b and counts its own charges, so
+// one source's bytes can be handed back if that source is dropped.
+func (b *remoteArchiveTransferBudget) sourceShare() *remoteArchiveTransferBudget {
+	if b == nil {
+		return nil
+	}
+	return &remoteArchiveTransferBudget{parent: b, lease: b.lease}
+}
+
+// refund hands everything this share charged back to its parent. The caller
+// must first remove the files those bytes were written to.
+func (b *remoteArchiveTransferBudget) refund() {
+	if b == nil || b.parent == nil {
+		return
+	}
+	b.mu.Lock()
+	charged := b.charged
+	b.charged = 0
+	b.mu.Unlock()
+	b.parent.release(charged)
 }
 
 func (b *remoteArchiveTransferBudget) reserve(size int64) error {
 	if size < 0 {
 		return fmt.Errorf("archive transfer size cannot be negative")
+	}
+	if b.parent != nil {
+		if err := b.parent.reserve(size); err != nil {
+			return err
+		}
+		b.mu.Lock()
+		b.charged += size
+		b.mu.Unlock()
+		return nil
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -555,6 +594,14 @@ func (b *remoteArchiveTransferBudget) release(size int64) {
 	if b == nil || size <= 0 {
 		return
 	}
+	if b.parent != nil {
+		b.mu.Lock()
+		size = min(size, b.charged)
+		b.charged -= size
+		b.mu.Unlock()
+		b.parent.release(size)
+		return
+	}
 	b.mu.Lock()
 	b.remaining += size
 	b.mu.Unlock()
@@ -576,6 +623,81 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCoverage(ctx 
 	return b.fetchRemoteArchiveBundlesWithCache(ctx, tr, test, requireAll, nil)
 }
 
+// replacedArchiveSourcesLocked names the generators this run fenced and
+// replaced: an evacuation committed their share to other generators and kept
+// them only as archive sources. Their archives hold evidence from before the
+// loss, which is merged when it can be collected; one that cannot is recorded
+// as a source that was not collected and never fails the run. A generator that
+// still holds an assignment is not replaced. "evacuating" is not enough either:
+// it is set before the source is fenced, and an evacuation that does not
+// commit leaves the source in the run. The caller holds tr.mu (read).
+func replacedArchiveSourcesLocked(test *ManagedTest) map[string]bool {
+	replaced := make(map[string]bool)
+	for target := range test.remoteArchiveClientsByTarget {
+		if target = strings.TrimSpace(target); target != "" {
+			replaced[target] = true
+		}
+	}
+	for target, state := range test.remoteTargetStates {
+		if target = strings.TrimSpace(target); target != "" && state == remoteTargetStateEvacuated {
+			replaced[target] = true
+		}
+	}
+	// After a controller failover the two records above can be gone: adoption
+	// drops an archive target it cannot redial and resets the target states.
+	// The telemetry ledger's retirement survives in the telemetry checkpoint.
+	// A source is also retired by its terminal publication, but such a
+	// generator keeps its client and its shards, so the exclusions below
+	// leave it required.
+	for _, target := range telemetryRetiredSources(test.telemetrySources) {
+		if target = strings.TrimSpace(target); target != "" {
+			replaced[target] = true
+		}
+	}
+	for target := range test.remoteClientsByTarget {
+		delete(replaced, strings.TrimSpace(target))
+	}
+	// remoteTarget is not consulted: it keeps naming the run's first target
+	// after that target is evacuated.
+	for _, shard := range test.GeneratorShards {
+		delete(replaced, strings.TrimSpace(shard.Target))
+	}
+	return replaced
+}
+
+// telemetryRetiredSources lists the sources the ledger records as retired. It
+// never creates the ledger, so it is safe under a read lock.
+func telemetryRetiredSources(ledger *telemetrySourceLedger) []string {
+	if ledger == nil {
+		return nil
+	}
+	ledger.mu.Lock()
+	defer ledger.mu.Unlock()
+	var retired []string
+	for source, requirement := range ledger.requirements {
+		if requirement != nil && requirement.retiredAtMs > 0 {
+			retired = append(retired, source)
+		}
+	}
+	return retired
+}
+
+// replacedSourcesNotCollected counts the coverage sources that were not
+// collected. Under required collection only replaced generators can be
+// missing, because any other missing source fails the collection.
+func replacedSourcesNotCollected(coverage *RunArchiveSourceCoverage) int {
+	if coverage == nil {
+		return 0
+	}
+	missing := 0
+	for _, source := range coverage.Sources {
+		if !source.Collected {
+			missing++
+		}
+	}
+	return missing
+}
+
 func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx context.Context, tr *TestRunner, test *ManagedTest, requireAll bool, cache *collectionSourceCache) ([]remoteArchiveBundle, *RunArchiveSourceCoverage, error) {
 	if test == nil {
 		return nil, nil, fmt.Errorf("test is required")
@@ -590,10 +712,12 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 		remoteTarget    string
 		shards          []GeneratorShardSummary
 		generatorIDs    map[string]string
+		replaced        map[string]bool
 	)
 	if tr != nil {
 		tr.mu.RLock()
 	}
+	replaced = replacedArchiveSourcesLocked(test)
 	clientsByTarget = cloneClientMap(test.remoteClientsByTarget)
 	archivedClients = cloneClientMap(test.remoteArchiveClientsByTarget)
 	singleClient = test.remoteClient
@@ -716,7 +840,27 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 					client = cached
 				}
 			}
-			bundle, missing, err := b.fetchRemoteArchiveBundleTargetForSource(ctx, client, test.ID, target, sourceIdentities[target], index, transferStageRoot, requireAll, budget)
+			isReplaced := replaced[strings.TrimSpace(target)]
+			sourceBudget := budget
+			if isReplaced {
+				sourceBudget = budget.sourceShare()
+			}
+			bundle, missing, err := b.fetchRemoteArchiveBundleTargetForSource(ctx, client, test.ID, target, sourceIdentities[target], index, transferStageRoot, requireAll && !isReplaced, sourceBudget)
+			if err != nil && isReplaced && ctx.Err() == nil {
+				// The run fenced this generator and moved its share to a
+				// replacement, so its archive is evidence from before the loss,
+				// not a condition of the outcome. It is recorded as a source
+				// that was not collected; its partial files are never merged,
+				// and once they are removed their bytes go back to the sources
+				// that are still required.
+				slog.Warn("archive of a replaced generator was not collected", "test_id", test.ID, "target", target, "error", err)
+				if removeErr := lease.removeStagedSource(filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index))); removeErr == nil {
+					sourceBudget.refund()
+				} else {
+					slog.Warn("partial archive of a replaced generator stays charged until collection ends", "test_id", test.ID, "target", target, "error", removeErr)
+				}
+				bundle, missing, err = remoteArchiveBundle{}, true, nil
+			}
 			// Optional evidence uses cached optional files when present and
 			// falls back to the live generator when reachable; a source that
 			// stalls one live fetch is not asked for more.
@@ -780,7 +924,11 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 			Region: strings.TrimSpace(b.regionForTarget(target)), Groups: groupsByTarget[target],
 		})
 		if result.missing {
-			missingTargets = append(missingTargets, targets[index])
+			// A replaced source's missing archive is reported by coverage
+			// only; every other source stays required.
+			if !replaced[strings.TrimSpace(target)] {
+				missingTargets = append(missingTargets, target)
+			}
 			continue
 		}
 		result.bundle.transferLease = lease
