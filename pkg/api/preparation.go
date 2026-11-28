@@ -337,13 +337,13 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 	if !already && p.State == "preparing" {
 		// This request starts the prepare-only run (a new preparation, or a
 		// replay of one no run is bound to, as after a restart): refuse it,
-		// test unchanged, while no generator accepts this term (HA-20). A
-		// replayed preparation stays "preparing" for the client's retry; a
-		// new one is failed like any start that did not happen.
+		// test unchanged, while no generator accepts this term (HA-20). The
+		// preparation stays "preparing", unbound: the client's retry with the
+		// same Idempotency-Key (Retry-After) replays it and starts the run
+		// once a generator is usable. A new preparation refused here (the
+		// gate closed after the check above) is kept the same way, so that
+		// retry does not get a failed one.
 		if err := s.runner.startGeneratorAvailabilityError(); err != nil {
-			if !replay {
-				_, _ = store.TransitionPreparation(p.ID, "preparing", "failed", p.Revision, p.OwnerFence, nil)
-			}
 			s.runner.mu.Lock()
 			if test != nil && test.preparationID == p.ID && (test.Status == "QUEUED" || test.Status == "PENDING") {
 				test.preparationID = ""

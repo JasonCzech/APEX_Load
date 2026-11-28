@@ -1148,7 +1148,7 @@ func (tr *TestRunner) enqueueParallelExecutionPlanPromotionRetryWithTerm(runID s
 					tr.broadcastExecutionPlanEvent("execution_plan_run_finished", run, nil)
 				}
 				return
-			} else if executionPlanStartDeferred(err) {
+			} else if executionPlanOnlyDeferredStarts(err) {
 				slog.Info("parallel execution-plan entries wait to be admitted", "run_id", runID, "error", err)
 				delay = min(delay*2, executionPlanDeferredRetryMaxDelay)
 				continue

@@ -48,6 +48,30 @@ func executionPlanStartDeferred(err error) bool {
 	return errors.Is(err, errNoUsableGenerator) || errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline)
 }
 
+// executionPlanOnlyDeferredStarts reports whether err, a plan retry's (often
+// joined) error, consists of deferred starts only: then the retry backs off
+// longer and logs quietly. Any other error among them keeps the ordinary
+// cadence and a warning.
+func executionPlanOnlyDeferredStarts(err error) bool {
+	if err == nil {
+		return false
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		parts := 0
+		for _, part := range joined.Unwrap() {
+			if part == nil {
+				continue
+			}
+			if !executionPlanOnlyDeferredStarts(part) {
+				return false
+			}
+			parts++
+		}
+		return parts > 0
+	}
+	return executionPlanStartDeferred(err)
+}
+
 // executionPlanDeferredRetryMaxDelay caps the backoff of a plan retry waiting
 // only for deferred starts: a generator outage can last minutes, and every
 // pass rescans the running plans.

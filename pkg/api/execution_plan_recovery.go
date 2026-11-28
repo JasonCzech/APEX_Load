@@ -819,7 +819,7 @@ func (tr *TestRunner) enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseT
 				}
 				delay = executionPlanRetryInitialDelay
 				continue
-			} else if executionPlanStartDeferred(err) {
+			} else if executionPlanOnlyDeferredStarts(err) {
 				// A start waiting for a usable generator: back off further,
 				// an outage can last minutes and each pass rescans the plans.
 				slog.Info("sequential execution-plan recovery waits for an entry start to be admitted", "error", err)
