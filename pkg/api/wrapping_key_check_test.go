@@ -53,7 +53,7 @@ func TestInstallationWrappingKeyCheck(t *testing.T) {
 	if err := verifyInstallationWrappingKey(ctx, store, installed, false); err != nil {
 		t.Fatalf("first check: %v", err)
 	}
-	recorded, err := store.GetSetting(installationWrappingKeyCanarySetting)
+	recorded, err := store.GetSetting(installationWrappingKeyCanariesSetting)
 	if err != nil || recorded == "" {
 		t.Fatalf("no canary recorded: %q %v", recorded, err)
 	}
@@ -71,8 +71,8 @@ func TestInstallationWrappingKeyCheck(t *testing.T) {
 	if err == nil || errors.Is(err, errInstallationWrappingKeyMismatch) {
 		t.Fatalf("key service outage = %v, want an error that is not a mismatch", err)
 	}
-	if after, _ := store.GetSetting(installationWrappingKeyCanarySetting); after != recorded {
-		t.Fatal("a refused or failed check changed the canary")
+	if after, _ := store.GetSetting(installationWrappingKeyCanariesSetting); after != recorded {
+		t.Fatal("a refused or failed check changed the canaries")
 	}
 
 	// An operator who replaced the key on purpose rebinds once.
@@ -87,48 +87,111 @@ func TestInstallationWrappingKeyCheck(t *testing.T) {
 	}
 }
 
-// A corrupt canary is a mismatch, never silently replaced.
+// A corrupt canary, of either format, is a mismatch, never silently replaced;
+// only a REBIND replaces it.
 func TestInstallationWrappingKeyCheckRefusesACorruptCanary(t *testing.T) {
-	store := testCanaryStore(t)
-	if ok, err := store.CompareAndSwapSetting(installationWrappingKeyCanarySetting, "", "not json"); err != nil || !ok {
-		t.Fatal(err)
-	}
-	if err := verifyInstallationWrappingKey(context.Background(), store, testWrappingKey(t, 1, "k"), false); !errors.Is(err, errInstallationWrappingKeyMismatch) {
-		t.Fatalf("corrupt canary = %v, want a mismatch", err)
+	for _, setting := range []string{installationWrappingKeyCanarySetting, installationWrappingKeyCanariesSetting} {
+		t.Run(setting, func(t *testing.T) {
+			store := testCanaryStore(t)
+			if ok, err := store.CompareAndSwapSetting(setting, "", "not json"); err != nil || !ok {
+				t.Fatal(err)
+			}
+			key := testWrappingKey(t, 1, "k")
+			if err := verifyInstallationWrappingKey(context.Background(), store, key, false); !errors.Is(err, errInstallationWrappingKeyMismatch) {
+				t.Fatalf("corrupt canary = %v, want a mismatch", err)
+			}
+			if err := verifyInstallationWrappingKey(context.Background(), store, key, true); err != nil {
+				t.Fatalf("rebind over a corrupt canary: %v", err)
+			}
+			if err := verifyInstallationWrappingKey(context.Background(), store, key, false); err != nil {
+				t.Fatalf("after the rebind: %v", err)
+			}
+		})
 	}
 }
 
-// Key rotation: a ring whose active key is new but whose previous key sealed
-// the canary is accepted, and the canary is sealed again under the new key,
-// so the previous key can then be retired.
-func TestInstallationWrappingKeyCheckAcceptsARotatedKeyRing(t *testing.T) {
+// A canary of the earlier single-canary format is migrated into the set.
+func TestInstallationWrappingKeyCheckMigratesTheSingleCanary(t *testing.T) {
 	ctx := context.Background()
 	store := testCanaryStore(t)
-	previous := testWrappingKey(t, 1, "previous")
-	if err := verifyInstallationWrappingKey(ctx, store, previous, false); err != nil {
-		t.Fatal(err)
-	}
-	current := testWrappingKey(t, 2, "current")
-	ring, err := keywrap.NewKeyRingWrapper(current, previous)
+	installed := testWrappingKey(t, 1, "installed")
+	wrapped, err := installed.WrapKey(ctx, bytes.Repeat([]byte{3}, 32), installationWrappingKeyCanaryAAD)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyInstallationWrappingKey(ctx, store, ring, false); err != nil {
-		t.Fatalf("rotated ring refused: %v", err)
+	if ok, err := store.CompareAndSwapSetting(installationWrappingKeyCanarySetting, "", haAuditMarshalJSON(t, wrapped)); err != nil || !ok {
+		t.Fatal(err)
 	}
-	raw, err := store.GetSetting(installationWrappingKeyCanarySetting)
+	if err := verifyInstallationWrappingKey(ctx, store, testWrappingKey(t, 2, "other"), false); !errors.Is(err, errInstallationWrappingKeyMismatch) {
+		t.Fatalf("another key over the migrated canary = %v, want a mismatch", err)
+	}
+	if err := verifyInstallationWrappingKey(ctx, store, installed, false); err != nil {
+		t.Fatalf("the key of the migrated canary: %v", err)
+	}
+	raw, err := store.GetSetting(installationWrappingKeyCanariesSetting)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var wrapped keywrap.WrappedKey
-	if err := json.Unmarshal([]byte(raw), &wrapped); err != nil {
+	var set installationKeyCanaries
+	if err := json.Unmarshal([]byte(raw), &set); err != nil || len(set.Canaries) != 1 || set.Canaries[0].Ciphertext != wrapped.Ciphertext {
+		t.Fatalf("migrated set = %q, %v", raw, err)
+	}
+}
+
+// Key rotation, two phases. Phase 1 rolls out the new key as the previous
+// key: it gets a canary of its own. Phase 2 makes it active with the old key
+// as previous. Canaries are never rewrapped, so an old-key controller that
+// restarts mid-rollout is still accepted, and a mistyped new key is refused
+// without locking anyone out.
+func TestInstallationWrappingKeyRotationIsTwoPhase(t *testing.T) {
+	ctx := context.Background()
+	store := testCanaryStore(t)
+	oldKey, newKey, typo := testWrappingKey(t, 1, "old"), testWrappingKey(t, 2, "new"), testWrappingKey(t, 3, "typo")
+	ring := func(active, previous keywrap.KeyWrapper) keywrap.KeyWrapper {
+		r, err := keywrap.NewKeyRingWrapper(active, previous)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if err := verifyInstallationWrappingKey(ctx, store, oldKey, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := current.UnwrapKey(ctx, wrapped, installationWrappingKeyCanaryAAD); err != nil {
-		t.Fatalf("the canary was not sealed again under the active key: %v", err)
+	// Skipping phase 1: the new key opens no canary yet.
+	if err := verifyInstallationWrappingKey(ctx, store, ring(newKey, oldKey), false); !errors.Is(err, errInstallationWrappingKeyMismatch) {
+		t.Fatalf("phase 2 before phase 1 = %v, want a mismatch", err)
 	}
-	if err := verifyInstallationWrappingKey(ctx, store, current, false); err != nil {
-		t.Fatalf("the previous key retired after rotation: %v", err)
+	// Phase 1.
+	if err := verifyInstallationWrappingKey(ctx, store, ring(oldKey, newKey), false); err != nil {
+		t.Fatalf("phase 1: %v", err)
+	}
+	// Phase 2, with an old-key controller restarting in the middle and one
+	// whose new key is mistyped.
+	for name, tc := range map[string]struct {
+		wrapper  keywrap.KeyWrapper
+		accepted bool
+	}{
+		"new key active":              {ring(newKey, oldKey), true},
+		"old key alone":               {oldKey, true},
+		"mistyped new key":            {ring(typo, oldKey), false},
+		"new key active again":        {ring(newKey, oldKey), true},
+		"new key alone, old retired?": {newKey, true},
+	} {
+		err := verifyInstallationWrappingKey(ctx, store, tc.wrapper, false)
+		if tc.accepted && err != nil {
+			t.Fatalf("%s refused: %v", name, err)
+		}
+		if !tc.accepted && !errors.Is(err, errInstallationWrappingKeyMismatch) {
+			t.Fatalf("%s = %v, want a mismatch", name, err)
+		}
+	}
+	raw, err := store.GetSetting(installationWrappingKeyCanariesSetting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var set installationKeyCanaries
+	if err := json.Unmarshal([]byte(raw), &set); err != nil || len(set.Canaries) != 2 {
+		t.Fatalf("canaries = %d (%v), want one for each accepted key", len(set.Canaries), err)
 	}
 }
 

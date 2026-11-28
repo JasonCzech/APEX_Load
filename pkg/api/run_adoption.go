@@ -446,263 +446,271 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 		}
 	}()
 	var secures sync.WaitGroup
-	var cancelSteps []context.CancelFunc
-	defer func() {
-		for _, cancel := range cancelSteps {
-			cancel()
-		}
-	}()
+	// Runs are independent: their steps after the claims run concurrently,
+	// bounded, so one run whose generator answered its claim and then hangs
+	// delays no other run's steps or its securing (HA-03).
+	var steps sync.WaitGroup
+	stepSlots := make(chan struct{}, max(1, min(maxGeneratorEpochKeeperWorkers, len(candidates))))
 	for _, candidate := range candidates {
-		// Each run's steps after the claims get a context of their own: a pass
-		// that gave up on a generator that did not answer, or an earlier run
-		// whose generator answered its claim and then hung, must not leave this
-		// run's generators an expired one (HA-03).
-		stepCtx, cancelStep := tr.runAdoptionStepContext(ctx, generation, ownerID)
-		cancelSteps = append(cancelSteps, cancelStep)
-		adopted := make(map[string]generatorClient)
-		completed := make(map[string]generatorClient)
-		// completions holds what each generator that reported a completed run
-		// said about it; prior completed targets were not asked.
-		completions := make(map[string]generatorrpc.RunAdoptionResult)
-		// refused holds a replacement's answer when its claim adopted nothing;
-		// replacementProblems holds what that means for a roll-forward unless
-		// the run restarts the replacement's share instead.
-		refused := make(map[string]generatorrpc.RunAdoptionResult)
-		var replacementProblems []string
-		reachable := make(map[string]generatorClient)
-		problems := make([]string, 0)
-		unreachableGenerator := false
-		for _, target := range candidate.targets {
-			priorStopped := candidate.stopping && slices.Contains(candidate.checkpoint.StoppedTargets, target)
-			if slices.Contains(candidate.checkpoint.CompletedTargets, target) || priorStopped {
-				client, dialErr := b.retainRunAdoptionTarget(stepCtx, results, target)
-				if dialErr != nil {
-					if !priorStopped {
-						problems = append(problems, fmt.Sprintf("%s: reconnect completed generator: %v", target, dialErr))
-					}
-					continue
-				}
-				completed[target], reachable[target] = client, client
-				continue
-			}
-			result := results[target]
-			// The restart judges its old replacement's answer itself.
-			missing := candidate.restart != nil && target == candidate.restart.missing
-			if result.err != nil {
-				unreachableGenerator = true
-				switch {
-				case missing:
-				case candidate.rollForward != nil && slices.Contains(candidate.rollForward.replacements, target):
-					replacementProblems = append(replacementProblems, fmt.Sprintf("%s: %v", target, result.err))
-				default:
-					problems = append(problems, fmt.Sprintf("%s: %v", target, result.err))
-				}
-				continue
-			}
-			// Each run owns its transport handle: completing one run must not
-			// disconnect other runs adopted in the same batched epoch claim.
-			client, clientErr := b.retainAdoptionClient(stepCtx, target, result.client)
-			if clientErr != nil {
-				problems = append(problems, fmt.Sprintf("%s: retain generator client: %v", target, clientErr))
-				continue
-			}
-			reachable[target] = client
-			outcome, reported := result.outcomes[candidate.test.ID]
-			switch {
-			case !reported && missing:
-			case !reported:
-				problems = append(problems, target+": generator did not report the run")
-			case outcome.Outcome == pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ADOPTED:
-				adopted[target] = client
-			case outcome.Outcome == pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ALREADY_COMPLETED:
-				completed[target], completions[target] = client, outcome
-				slog.Info("generator reports the run completed before adoption", "test_id", candidate.test.ID, "target", target,
-					"terminal_cause", outcome.TerminalCause.String(), "completed_logical_duration", outcome.CompletedDuration)
-			default:
-				detail := strings.TrimSpace(outcome.Detail)
-				if outcome.TerminalState != "" {
-					detail = strings.TrimSpace(detail + " (" + outcome.TerminalState + ")")
-				}
-				problem := fmt.Sprintf("%s: %s %s", target, strings.TrimPrefix(outcome.Outcome.String(), "RUN_ADOPTION_OUTCOME_"), detail)
-				switch {
-				case missing:
-					refused[target] = outcome
-				case candidate.rollForward != nil && slices.Contains(candidate.rollForward.replacements, target):
-					refused[target] = outcome
-					replacementProblems = append(replacementProblems, problem)
-				default:
-					problems = append(problems, problem)
-				}
-			}
-		}
-		archives := make(map[string]generatorClient, len(candidate.checkpoint.ArchiveTargets))
-		for _, target := range candidate.checkpoint.ArchiveTargets {
-			if reachable[target] != nil || archives[target] != nil {
-				continue
-			}
-			client, archiveErr := b.retainRunAdoptionTarget(stepCtx, results, target)
-			if archiveErr != nil {
-				slog.Warn("could not reconnect retired generator archive after failover", "test_id", candidate.test.ID, "target", target, "error", archiveErr)
-				continue
-			}
-			archives[target] = client
-		}
-		if candidate.stopping {
-			// Every reachable generator serves the final archive; any that
-			// never saw the stop was adopted above and is stopped now.
+		steps.Add(1)
+		stepSlots <- struct{}{}
+		go func() {
+			defer steps.Done()
+			defer func() { <-stepSlots }()
+			// Each run's steps get a context of their own: a pass that gave up
+			// on a generator that did not answer must not leave this run's
+			// generators an expired one.
+			stepCtx, cancelStep := tr.runAdoptionStepContext(ctx, generation, ownerID)
+			defer cancelStep()
+			// A panic outside the per-step isolation fails this run only.
 			tr.isolateRunAdoption(b, candidate.test, generation, ownerID, func() {
-				tr.finishStoppingRunAdoption(b, candidate.test, reachable, adopted, completed, archives, generation, candidate.checkpoint.ExecutionGeneration, ownerID, candidate.newToken, candidate.targets, problems)
+				adopted := make(map[string]generatorClient)
+				completed := make(map[string]generatorClient)
+				// completions holds what each generator that reported a completed run
+				// said about it; prior completed targets were not asked.
+				completions := make(map[string]generatorrpc.RunAdoptionResult)
+				// refused holds a replacement's answer when its claim adopted nothing;
+				// replacementProblems holds what that means for a roll-forward unless
+				// the run restarts the replacement's share instead.
+				refused := make(map[string]generatorrpc.RunAdoptionResult)
+				var replacementProblems []string
+				reachable := make(map[string]generatorClient)
+				problems := make([]string, 0)
+				unreachableGenerator := false
+				for _, target := range candidate.targets {
+					priorStopped := candidate.stopping && slices.Contains(candidate.checkpoint.StoppedTargets, target)
+					if slices.Contains(candidate.checkpoint.CompletedTargets, target) || priorStopped {
+						client, dialErr := b.retainRunAdoptionTarget(stepCtx, results, target)
+						if dialErr != nil {
+							if !priorStopped {
+								problems = append(problems, fmt.Sprintf("%s: reconnect completed generator: %v", target, dialErr))
+							}
+							continue
+						}
+						completed[target], reachable[target] = client, client
+						continue
+					}
+					result := results[target]
+					// The restart judges its old replacement's answer itself.
+					missing := candidate.restart != nil && target == candidate.restart.missing
+					if result.err != nil {
+						unreachableGenerator = true
+						switch {
+						case missing:
+						case candidate.rollForward != nil && slices.Contains(candidate.rollForward.replacements, target):
+							replacementProblems = append(replacementProblems, fmt.Sprintf("%s: %v", target, result.err))
+						default:
+							problems = append(problems, fmt.Sprintf("%s: %v", target, result.err))
+						}
+						continue
+					}
+					// Each run owns its transport handle: completing one run must not
+					// disconnect other runs adopted in the same batched epoch claim.
+					client, clientErr := b.retainAdoptionClient(stepCtx, target, result.client)
+					if clientErr != nil {
+						problems = append(problems, fmt.Sprintf("%s: retain generator client: %v", target, clientErr))
+						continue
+					}
+					reachable[target] = client
+					outcome, reported := result.outcomes[candidate.test.ID]
+					switch {
+					case !reported && missing:
+					case !reported:
+						problems = append(problems, target+": generator did not report the run")
+					case outcome.Outcome == pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ADOPTED:
+						adopted[target] = client
+					case outcome.Outcome == pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ALREADY_COMPLETED:
+						completed[target], completions[target] = client, outcome
+						slog.Info("generator reports the run completed before adoption", "test_id", candidate.test.ID, "target", target,
+							"terminal_cause", outcome.TerminalCause.String(), "completed_logical_duration", outcome.CompletedDuration)
+					default:
+						detail := strings.TrimSpace(outcome.Detail)
+						if outcome.TerminalState != "" {
+							detail = strings.TrimSpace(detail + " (" + outcome.TerminalState + ")")
+						}
+						problem := fmt.Sprintf("%s: %s %s", target, strings.TrimPrefix(outcome.Outcome.String(), "RUN_ADOPTION_OUTCOME_"), detail)
+						switch {
+						case missing:
+							refused[target] = outcome
+						case candidate.rollForward != nil && slices.Contains(candidate.rollForward.replacements, target):
+							refused[target] = outcome
+							replacementProblems = append(replacementProblems, problem)
+						default:
+							problems = append(problems, problem)
+						}
+					}
+				}
+				archives := make(map[string]generatorClient, len(candidate.checkpoint.ArchiveTargets))
+				for _, target := range candidate.checkpoint.ArchiveTargets {
+					if reachable[target] != nil || archives[target] != nil {
+						continue
+					}
+					client, archiveErr := b.retainRunAdoptionTarget(stepCtx, results, target)
+					if archiveErr != nil {
+						slog.Warn("could not reconnect retired generator archive after failover", "test_id", candidate.test.ID, "target", target, "error", archiveErr)
+						continue
+					}
+					archives[target] = client
+				}
+				if candidate.stopping {
+					// Every reachable generator serves the final archive; any that
+					// never saw the stop was adopted above and is stopped now.
+					tr.isolateRunAdoption(b, candidate.test, generation, ownerID, func() {
+						tr.finishStoppingRunAdoption(b, candidate.test, reachable, adopted, completed, archives, generation, candidate.checkpoint.ExecutionGeneration, ownerID, candidate.newToken, candidate.targets, problems)
+					})
+					return
+				}
+				tr.isolateRunAdoption(b, candidate.test, generation, ownerID, func() {
+					var restoredStandbys []string
+					if candidate.rollback != nil {
+						// Until the journal is replaced, a panic must keep the rollback's
+						// fail-closed handling rather than bind an ordinary adoption failure.
+						journalKept := true
+						defer func() {
+							if journalKept {
+								if recovered := recover(); recovered != nil {
+									slog.Error("evacuation rollback panicked", "test_id", candidate.test.ID, "panic", recovered)
+									tr.failRunEvacuationRollback(b, candidate, adopted, []map[string]generatorClient{reachable, archives}, generation, ownerID,
+										append(problems, fmt.Sprintf("internal error while rolling back the evacuation (%v)", recovered)))
+								}
+							}
+						}()
+						if len(problems) == 0 {
+							var rollbackProblems []string
+							restoredStandbys, rollbackProblems = tr.completeRunEvacuationRollback(stepCtx, candidate, results, completed, completions, generation, ownerID)
+							problems = append(problems, rollbackProblems...)
+							journalKept = len(rollbackProblems) > 0
+						}
+						if len(problems) > 0 {
+							// The journal is replaced only after a complete rollback, so a
+							// failed one stays on the fail-closed evacuation path.
+							journalKept = false
+							tr.failRunEvacuationRollback(b, candidate, adopted, []map[string]generatorClient{reachable, archives}, generation, ownerID, problems)
+							return
+						}
+					}
+					capacityClients := make(map[string]generatorClient, len(adopted))
+					for target, client := range adopted {
+						capacityClients[target] = client
+					}
+					for _, target := range restoredStandbys {
+						capacityClients[target] = results[target].client
+					}
+					for _, target := range candidate.standbyTargets {
+						result := results[target]
+						if slices.Contains(candidate.targets, target) || result.err != nil || result.client == nil {
+							problems = append(problems, fmt.Sprintf("standby %s could not be fenced for capacity transfer", target))
+							continue
+						}
+						capacityClients[target] = result.client
+					}
+					if candidate.rollForward != nil && len(problems) == 0 {
+						// A replacement the claim proved runs nothing of the run has its
+						// share restarted instead, when the setting allows it.
+						plan, refusal := tr.runEvacuationRestartFallback(candidate, results, adopted, completed, completions, refused)
+						if plan != nil {
+							planned := runEvacuationRestartCheckpoint(plan.guard, plan.missing)
+							guard, restarting, restartErr := tr.persistRunEvacuationRestartIntent(candidate.test, plan.raw, plan.guard, planned, generation, ownerID, plan.target)
+							if restartErr != nil {
+								problems = append(problems, "record evacuation restart intent: "+restartErr.Error())
+							} else {
+								plan.guard, plan.raw = guard, restarting
+								candidate.restart, candidate.rollForward, candidate.checkpoint = plan, nil, planned
+								replacementProblems = nil
+							}
+						} else if refusal != "" {
+							replacementProblems = append(replacementProblems, refusal)
+						}
+					}
+					if candidate.rollForward != nil {
+						problems = append(problems, replacementProblems...)
+						// Until the journal is replaced, a panic must keep the
+						// roll-forward's fail-closed handling, as for a rollback.
+						journalKept := true
+						defer func() {
+							if journalKept {
+								if recovered := recover(); recovered != nil {
+									slog.Error("evacuation roll-forward panicked", "test_id", candidate.test.ID, "panic", recovered)
+									tr.failRunEvacuationRollForward(b, candidate, adopted, []map[string]generatorClient{reachable, archives}, generation, ownerID,
+										append(problems, fmt.Sprintf("internal error while rolling the evacuation forward (%v)", recovered)))
+								}
+							}
+						}()
+						if len(problems) == 0 {
+							rollForwardProblems := tr.completeRunEvacuationRollForward(stepCtx, b, candidate, adopted, completed, completions, capacityClients, generation, ownerID)
+							problems = append(problems, rollForwardProblems...)
+							journalKept = len(rollForwardProblems) > 0
+						}
+						if len(problems) > 0 {
+							// The journal is replaced only after a complete roll-forward,
+							// which also transferred the run's capacity.
+							journalKept = false
+							tr.failRunEvacuationRollForward(b, candidate, adopted, []map[string]generatorClient{reachable, archives}, generation, ownerID, problems)
+							return
+						}
+					} else if candidate.restart != nil {
+						// Until the run is installed under its intent, a panic must keep
+						// the restart's fail-closed handling, as for a roll-forward.
+						intentKept := true
+						defer func() {
+							if intentKept {
+								if recovered := recover(); recovered != nil {
+									slog.Error("evacuation restart panicked", "test_id", candidate.test.ID, "panic", recovered)
+									tr.failRunEvacuationRecovery(b, candidate, adopted, []map[string]generatorClient{reachable, archives}, generation, ownerID, runEvacuationRestartAction,
+										append(problems, fmt.Sprintf("internal error while preparing the restart (%v)", recovered)))
+								}
+							}
+						}()
+						if len(problems) == 0 {
+							problems = append(problems, tr.prepareRunEvacuationRestart(stepCtx, candidate, results, reachable, adopted, completed, completions, refused, capacityClients, generation, ownerID)...)
+						}
+						if len(problems) > 0 {
+							intentKept = false
+							tr.failRunEvacuationRecovery(b, candidate, adopted, []map[string]generatorClient{reachable, archives}, generation, ownerID, runEvacuationRestartAction, problems)
+							return
+						}
+						// The old replacement takes no part in the run any more. It keeps
+						// an archive only when CommitWork may have reached it.
+						missing := candidate.restart.missing
+						delete(completed, missing)
+						if slices.Contains(candidate.checkpoint.ArchiveTargets, missing) {
+							archives[missing] = reachable[missing]
+						} else {
+							_ = reachable[missing].Close()
+						}
+						delete(reachable, missing)
+						tr.installAdoptedRun(b, candidate, adopted, completed, archives, generation, ownerID)
+						intentKept = false
+						return
+					} else if len(problems) == 0 {
+						if err := tr.adoptPodCapacity(stepCtx, candidate.test.ID, capacityClients, generation, ownerID); err != nil {
+							problems = append(problems, "capacity ownership transfer: "+err.Error())
+						}
+					}
+					if len(problems) > 0 {
+						message := "controller failover: the run could not be adopted by the new controller: " + strings.Join(problems, "; ")
+						tr.mu.RLock()
+						lossTolerant := assignmentToleratesGeneratorLoss(candidate.test.Assignment)
+						tr.mu.RUnlock()
+						if lossTolerant && unreachableGenerator {
+							// Decision: evacuation needs a leader that watched the loss;
+							// a generator lost while none was leading fails the run.
+							message += " (generator-loss tolerance does not evacuate a generator lost while no controller was leading)"
+						}
+						// Stop adopted assignments, but also retain completed participants
+						// for best-effort archive collection when another target was lost.
+						tr.bindRunAdoptionOutcome(b, candidate.test, reachable, adopted, completed, archives, generation, candidate.checkpoint.ExecutionGeneration, ownerID, candidate.newToken, candidate.targets, "FAILED", message)
+						return
+					}
+					tr.installAdoptedRun(b, candidate, adopted, completed, archives, generation, ownerID)
+				})
+				// Secure the run at once, while later runs' steps go on: the claim
+				// gave its generators one supervision TTL to hear from this term.
+				tr.startSecuringAdoptedRun(b, candidate.test, &secures)
 			})
-			continue
-		}
-		tr.isolateRunAdoption(b, candidate.test, generation, ownerID, func() {
-			var restoredStandbys []string
-			if candidate.rollback != nil {
-				// Until the journal is replaced, a panic must keep the rollback's
-				// fail-closed handling rather than bind an ordinary adoption failure.
-				journalKept := true
-				defer func() {
-					if journalKept {
-						if recovered := recover(); recovered != nil {
-							slog.Error("evacuation rollback panicked", "test_id", candidate.test.ID, "panic", recovered)
-							tr.failRunEvacuationRollback(b, candidate, adopted, []map[string]generatorClient{reachable, archives}, generation, ownerID,
-								append(problems, fmt.Sprintf("internal error while rolling back the evacuation (%v)", recovered)))
-						}
-					}
-				}()
-				if len(problems) == 0 {
-					var rollbackProblems []string
-					restoredStandbys, rollbackProblems = tr.completeRunEvacuationRollback(stepCtx, candidate, results, completed, completions, generation, ownerID)
-					problems = append(problems, rollbackProblems...)
-					journalKept = len(rollbackProblems) > 0
-				}
-				if len(problems) > 0 {
-					// The journal is replaced only after a complete rollback, so a
-					// failed one stays on the fail-closed evacuation path.
-					journalKept = false
-					tr.failRunEvacuationRollback(b, candidate, adopted, []map[string]generatorClient{reachable, archives}, generation, ownerID, problems)
-					return
-				}
-			}
-			capacityClients := make(map[string]generatorClient, len(adopted))
-			for target, client := range adopted {
-				capacityClients[target] = client
-			}
-			for _, target := range restoredStandbys {
-				capacityClients[target] = results[target].client
-			}
-			for _, target := range candidate.standbyTargets {
-				result := results[target]
-				if slices.Contains(candidate.targets, target) || result.err != nil || result.client == nil {
-					problems = append(problems, fmt.Sprintf("standby %s could not be fenced for capacity transfer", target))
-					continue
-				}
-				capacityClients[target] = result.client
-			}
-			if candidate.rollForward != nil && len(problems) == 0 {
-				// A replacement the claim proved runs nothing of the run has its
-				// share restarted instead, when the setting allows it.
-				plan, refusal := tr.runEvacuationRestartFallback(candidate, results, adopted, completed, completions, refused)
-				if plan != nil {
-					planned := runEvacuationRestartCheckpoint(plan.guard, plan.missing)
-					guard, restarting, restartErr := tr.persistRunEvacuationRestartIntent(candidate.test, plan.raw, plan.guard, planned, generation, ownerID, plan.target)
-					if restartErr != nil {
-						problems = append(problems, "record evacuation restart intent: "+restartErr.Error())
-					} else {
-						plan.guard, plan.raw = guard, restarting
-						candidate.restart, candidate.rollForward, candidate.checkpoint = plan, nil, planned
-						replacementProblems = nil
-					}
-				} else if refusal != "" {
-					replacementProblems = append(replacementProblems, refusal)
-				}
-			}
-			if candidate.rollForward != nil {
-				problems = append(problems, replacementProblems...)
-				// Until the journal is replaced, a panic must keep the
-				// roll-forward's fail-closed handling, as for a rollback.
-				journalKept := true
-				defer func() {
-					if journalKept {
-						if recovered := recover(); recovered != nil {
-							slog.Error("evacuation roll-forward panicked", "test_id", candidate.test.ID, "panic", recovered)
-							tr.failRunEvacuationRollForward(b, candidate, adopted, []map[string]generatorClient{reachable, archives}, generation, ownerID,
-								append(problems, fmt.Sprintf("internal error while rolling the evacuation forward (%v)", recovered)))
-						}
-					}
-				}()
-				if len(problems) == 0 {
-					rollForwardProblems := tr.completeRunEvacuationRollForward(stepCtx, b, candidate, adopted, completed, completions, capacityClients, generation, ownerID)
-					problems = append(problems, rollForwardProblems...)
-					journalKept = len(rollForwardProblems) > 0
-				}
-				if len(problems) > 0 {
-					// The journal is replaced only after a complete roll-forward,
-					// which also transferred the run's capacity.
-					journalKept = false
-					tr.failRunEvacuationRollForward(b, candidate, adopted, []map[string]generatorClient{reachable, archives}, generation, ownerID, problems)
-					return
-				}
-			} else if candidate.restart != nil {
-				// Until the run is installed under its intent, a panic must keep
-				// the restart's fail-closed handling, as for a roll-forward.
-				intentKept := true
-				defer func() {
-					if intentKept {
-						if recovered := recover(); recovered != nil {
-							slog.Error("evacuation restart panicked", "test_id", candidate.test.ID, "panic", recovered)
-							tr.failRunEvacuationRecovery(b, candidate, adopted, []map[string]generatorClient{reachable, archives}, generation, ownerID, runEvacuationRestartAction,
-								append(problems, fmt.Sprintf("internal error while preparing the restart (%v)", recovered)))
-						}
-					}
-				}()
-				if len(problems) == 0 {
-					problems = append(problems, tr.prepareRunEvacuationRestart(stepCtx, candidate, results, reachable, adopted, completed, completions, refused, capacityClients, generation, ownerID)...)
-				}
-				if len(problems) > 0 {
-					intentKept = false
-					tr.failRunEvacuationRecovery(b, candidate, adopted, []map[string]generatorClient{reachable, archives}, generation, ownerID, runEvacuationRestartAction, problems)
-					return
-				}
-				// The old replacement takes no part in the run any more. It keeps
-				// an archive only when CommitWork may have reached it.
-				missing := candidate.restart.missing
-				delete(completed, missing)
-				if slices.Contains(candidate.checkpoint.ArchiveTargets, missing) {
-					archives[missing] = reachable[missing]
-				} else {
-					_ = reachable[missing].Close()
-				}
-				delete(reachable, missing)
-				tr.installAdoptedRun(b, candidate, adopted, completed, archives, generation, ownerID)
-				intentKept = false
-				return
-			} else if len(problems) == 0 {
-				if err := tr.adoptPodCapacity(stepCtx, candidate.test.ID, capacityClients, generation, ownerID); err != nil {
-					problems = append(problems, "capacity ownership transfer: "+err.Error())
-				}
-			}
-			if len(problems) > 0 {
-				message := "controller failover: the run could not be adopted by the new controller: " + strings.Join(problems, "; ")
-				tr.mu.RLock()
-				lossTolerant := assignmentToleratesGeneratorLoss(candidate.test.Assignment)
-				tr.mu.RUnlock()
-				if lossTolerant && unreachableGenerator {
-					// Decision: evacuation needs a leader that watched the loss;
-					// a generator lost while none was leading fails the run.
-					message += " (generator-loss tolerance does not evacuate a generator lost while no controller was leading)"
-				}
-				// Stop adopted assignments, but also retain completed participants
-				// for best-effort archive collection when another target was lost.
-				tr.bindRunAdoptionOutcome(b, candidate.test, reachable, adopted, completed, archives, generation, candidate.checkpoint.ExecutionGeneration, ownerID, candidate.newToken, candidate.targets, "FAILED", message)
-				return
-			}
-			tr.installAdoptedRun(b, candidate, adopted, completed, archives, generation, ownerID)
-		})
-		// Secure the run at once, while later runs' steps go on: the claim
-		// gave its generators one supervision TTL to hear from this term.
-		tr.startSecuringAdoptedRun(b, candidate.test, &secures)
+		}()
 	}
+	steps.Wait()
 	secures.Wait()
 	tr.secureAdoptedRuns(b)
 	return nil
@@ -802,19 +810,37 @@ func (tr *TestRunner) secureAdoptedRunSupervision(b *distributedExecutionBackend
 }
 
 // Completed and retired participants still need archive access, but may share
-// their sole reverse tunnel with a different run's active assignment.
+// their sole reverse tunnel with a different run's active assignment. results
+// is only read: runs' steps call this concurrently. A target the claims did
+// not reach is dialled for this one handle.
 func (b *distributedExecutionBackend) retainRunAdoptionTarget(ctx context.Context, results map[string]runAdoptionTargetResult, target string) (generatorClient, error) {
 	result, present := results[target]
-	if !present {
-		dialCtx, cancel := context.WithTimeout(ctx, b.timeout)
-		result.client, result.err = b.dial(dialCtx, target)
-		cancel()
-		results[target] = result
+	if present {
+		if result.err != nil {
+			return nil, result.err
+		}
+		return b.retainAdoptionClient(ctx, target, result.client)
 	}
-	if result.err != nil {
-		return nil, result.err
+	dialCtx, cancel := context.WithTimeout(ctx, b.timeout)
+	client, err := b.dial(dialCtx, target)
+	cancel()
+	if err != nil {
+		return nil, err
 	}
-	return b.retainAdoptionClient(ctx, target, result.client)
+	shared, ok := client.(interface {
+		Retain() (*generatorrpc.Client, error)
+	})
+	if !ok {
+		// This dial's own handle is the run's.
+		return client, nil
+	}
+	retained, err := shared.Retain()
+	// The retained handle keeps the shared transport.
+	_ = client.Close()
+	if err != nil {
+		return nil, err
+	}
+	return retained, nil
 }
 
 func (b *distributedExecutionBackend) retainAdoptionClient(ctx context.Context, target string, client generatorClient) (generatorClient, error) {
@@ -938,10 +964,12 @@ func keyMismatchHoldReason(stopping bool, reason string, cause error) string {
 	if hasInterruptedDistributedStopReason(reason) {
 		return withoutInterruptedDistributedStopReason(reason)
 	}
-	resume := &adoptedRunResume{finishStatus: "FAILED"}
+	status := "RUNNING"
 	if stopping {
-		resume.finishStatus, resume.finishMessage = stoppingRunAdoptionOutcome(reason)
+		status = "STOPPING"
 	}
+	resume := &adoptedRunResume{}
+	resume.finishStatus, resume.finishMessage = interruptedRunDecidedOutcome(status, reason)
 	return adoptedRunStopUncertaintyMessage(resume, fmt.Errorf("controller failover: the run could not be adopted: %w", cause))
 }
 
@@ -954,6 +982,11 @@ func keyMismatchHoldReason(stopping bool, reason string, cause error) string {
 // on more than one), each keeps waiting, since they tend to return together.
 // Waiting never costs another run its adoption: each run's later steps have a
 // context of their own (runAdoptionStepContext).
+//
+// At most maxGeneratorEpochKeeperWorkers claims are in flight at once, and a
+// claim holds its slot only while it is in flight. A retry waits until every
+// generator's first claim has been sent and answered, so generators that do
+// not answer, however many, never delay another's first claim.
 func (b *distributedExecutionBackend) claimRunAdoptions(ctx context.Context, byTarget map[string][]generatorrpc.RunAdoption, generation uint64, ownerID string, leaseDeadline time.Time) map[string]runAdoptionTargetResult {
 	results := make(map[string]runAdoptionTargetResult, len(byTarget))
 	var mu sync.Mutex
@@ -962,26 +995,52 @@ func (b *distributedExecutionBackend) claimRunAdoptions(ctx context.Context, byT
 	// answered counts generators whose claim ended with an answer (accepted or
 	// a definitive refusal), as opposed to one that never answered.
 	var answered atomic.Int32
+	// firstPending counts generators whose first claim has not ended yet.
+	var firstPending atomic.Int32
+	firstPending.Store(int32(total))
 	// Same bound as the epoch keeper: a large fleet must not open hundreds of
 	// connections at once while the new leader takes over.
 	slots := make(chan struct{}, max(1, min(maxGeneratorEpochKeeperWorkers, len(byTarget))))
+	acquire := func() bool {
+		select {
+		case slots <- struct{}{}:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
+	release := func() { <-slots }
 	for target, adoptions := range byTarget {
 		workers.Add(1)
-		slots <- struct{}{}
 		go func() {
-			var releaseSlot sync.Once
-			defer releaseSlot.Do(func() { <-slots })
 			defer workers.Done()
+			var firstOnce sync.Once
+			firstEnded := func() { firstOnce.Do(func() { firstPending.Add(-1) }) }
+			defer firstEnded()
 			result := runAdoptionTargetResult{}
 			started := time.Now()
 			_, reverse := generatorrpc.ReverseGeneratorID(target)
-			dialCtx, dialCancel := context.WithTimeout(ctx, b.timeout)
-			client, err := b.dial(dialCtx, target)
-			dialCancel()
+			var client generatorClient
 			var claim generatorrpc.ExecutionEpochResult
-			if err == nil {
-				for {
+			err := ctx.Err()
+			if acquire() {
+				dialCtx, dialCancel := context.WithTimeout(ctx, b.timeout)
+				client, err = b.dial(dialCtx, target)
+				dialCancel()
+				if err != nil {
+					// The dial failed while holding the slot.
+					release()
+					if client != nil {
+						_ = client.Close()
+						client = nil
+					}
+				}
+				// Claims are retried until one of the breaks below; the
+				// loop runs only when the dial succeeded.
+				for dialed := err == nil; dialed; {
 					claim, err = claimGeneratorExecutionEpochWithAdoptions(ctx, client, generation, ownerID, leaseDeadline, b.generatorEpochKeeperTransit(), adoptions)
+					release()
+					firstEnded()
 					if err == nil || ctx.Err() != nil || !runAdoptionClaimUnanswered(err) {
 						break
 					}
@@ -992,9 +1051,12 @@ func (b *distributedExecutionBackend) claimRunAdoptions(ctx context.Context, byT
 						break
 					}
 					// The reconnect or acknowledgement may lag the first attempt.
-					// Retrying the same token rotation confirms an applied adoption.
+					// Retrying the same token rotation confirms an applied
+					// adoption. A retry waits for every first claim to be sent.
 					if !waitForGeneratorEpochKeeper(ctx, 100*time.Millisecond) {
 						break
+					}
+					for firstPending.Load() > 0 && waitForGeneratorEpochKeeper(ctx, 20*time.Millisecond) {
 					}
 					// A lazily dialled channel would otherwise wait out gRPC's
 					// reconnect backoff (about 1, 2.6, then 5 s) and reach a
@@ -1002,8 +1064,12 @@ func (b *distributedExecutionBackend) claimRunAdoptions(ctx context.Context, byT
 					if reconnecting, ok := client.(interface{ ResetConnectBackoff() }); ok {
 						reconnecting.ResetConnectBackoff()
 					}
+					if !acquire() {
+						break
+					}
 				}
 			}
+			firstEnded()
 			if err == nil || !runAdoptionClaimUnanswered(err) {
 				answered.Add(1)
 			}
@@ -1014,9 +1080,8 @@ func (b *distributedExecutionBackend) claimRunAdoptions(ctx context.Context, byT
 				if err == nil {
 					// A run whose outcome is still being finalized gets a
 					// bounded wait for it, so it is judged on what it was. The
-					// wait gives up its slot: other generators' first claims,
-					// which carry their adoptions, must not queue behind it.
-					releaseSlot.Do(func() { <-slots })
+					// wait holds no slot: other generators' claims, which carry
+					// their adoptions, must not queue behind it.
 					claim = b.awaitFinalizingRunAdoptions(ctx, client, claim, adoptions, generation, ownerID, leaseDeadline)
 					result.outcomes = make(map[string]generatorrpc.RunAdoptionResult, len(claim.Adoptions))
 					for _, outcome := range claim.Adoptions {
@@ -1314,32 +1379,56 @@ func (tr *TestRunner) finishStoppingRunAdoption(b *distributedExecutionBackend, 
 	tr.bindRunAdoptionOutcome(b, test, clients, adopted, completed, archives, generation, priorGeneration, ownerID, token, targets, status, message)
 }
 
+// failClosedStopReasonPrefixes lead the reasons the controller records when it
+// stops a run because the run's state became uncertain, so the run must end
+// FAILED. TestFailClosedStopReasonsClassifyAlikeOnEveryPath checks each
+// against the code that writes it.
+var failClosedStopReasonPrefixes = []string{
+	uncertainEvacuationReasonPrefix,
+	"controller failover: the run could not be adopted",
+	"remote VUser state is uncertain: ",
+	"remote duration state is uncertain: ",
+	"pause/resume state is uncertain: ",
+	"persist coordinated distributed start: ",
+	"commit distributed work: ",
+}
+
+// stoppingRunAdoptionOutcome is interruptedRunDecidedOutcome for a run that
+// is STOPPING.
 func stoppingRunAdoptionOutcome(reason string) (status, message string) {
+	return interruptedRunDecidedOutcome("STOPPING", reason)
+}
+
+// interruptedRunDecidedOutcome is the one classifier of the outcome a run
+// ends with when a controller finishes it without having run it to the end:
+// adoption of a stopping run, the hold of a run whose key material cannot be
+// opened, and acquisition reconcile's hold all use it.
+//   - An outcome an earlier successor recorded in pending-proof form stands.
+//   - A run that was not stopping (RUNNING, PAUSED) ends FAILED.
+//   - A stopping run ends FAILED when its reason is a fail-closed one
+//     (failClosedStopReasonPrefixes), ABORTED for a CI abort, and ABORTED with
+//     no reason otherwise: an operator stop keeps whatever the run recorded
+//     before, which is not the outcome's reason.
+func interruptedRunDecidedOutcome(status, reason string) (outcome, message string) {
 	// Adoption replaces the evacuation journal, so the resolve instruction
 	// recorded with an uncertain evacuation no longer applies.
 	// Nor does the interrupted-run guidance of a run an earlier term held
 	// after failing to adopt it: this term adopts it again.
 	reason = strings.TrimSpace(withoutInterruptedDistributedStopReason(withoutEvacuationIntervention(reason)))
-	if strings.HasPrefix(reason, "controller failover: pending ABORTED cleanup proof:") {
+	if strings.HasPrefix(reason, strings.TrimSpace(adoptedRunPendingAbortedProofPrefix)) {
 		return "ABORTED", reason
 	}
 	// The previous successor may have retained a FAILED outcome while waiting
 	// for a generator's stop proof. Keep that outcome across another takeover,
 	// even when the original failure reason precedes the cleanup marker.
-	if strings.Contains(reason, "controller failover: pending FAILED cleanup proof:") {
+	if strings.Contains(reason, strings.TrimSpace(adoptedRunPendingFailedProofPrefix)) {
 		return "FAILED", reason
 	}
-	for _, prefix := range []string{
-		"generator evacuation state is uncertain:",
-		"controller failover: the run could not be adopted",
-		"controller failover: pending FAILED cleanup proof:",
-		"remote VUser state is uncertain:",
-		"remote duration state is uncertain:",
-		"remote pause/resume state is uncertain:",
-		"persist coordinated distributed start:",
-		"commit distributed work:",
-	} {
-		if strings.HasPrefix(reason, prefix) {
+	if status != "STOPPING" {
+		return "FAILED", reason
+	}
+	for _, prefix := range failClosedStopReasonPrefixes {
+		if strings.HasPrefix(reason, strings.TrimSpace(prefix)) {
 			return "FAILED", reason
 		}
 	}

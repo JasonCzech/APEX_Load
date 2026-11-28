@@ -171,6 +171,11 @@ func (w *KeyRingWrapper) Active() KeyWrapper {
 	return w.active
 }
 
+// Previous lists the keys that only open envelopes.
+func (w *KeyRingWrapper) Previous() []KeyWrapper {
+	return append([]KeyWrapper(nil), w.previous...)
+}
+
 func (w *KeyRingWrapper) WrapKey(ctx context.Context, plaintext, aad []byte) (WrappedKey, error) {
 	return w.active.WrapKey(ctx, plaintext, aad)
 }
@@ -369,6 +374,42 @@ func ConfiguredWrappingProvider() (provider string, conflict bool) {
 	default:
 		return "local", false
 	}
+}
+
+// ConfiguredPreviousWrappingProvider reports which previous wrapping key the
+// environment selects for a rotation ("none" when there is none), and whether
+// more than one is set. It never reads key material.
+func ConfiguredPreviousWrappingProvider() (provider string, conflict bool) {
+	selected := make([]string, 0, 3)
+	for _, candidate := range []struct{ env, provider string }{
+		{PreviousMasterKeyEnvVar, "local"},
+		{PreviousKeyVaultKeyIDEnvVar, "azure_key_vault"},
+		{PreviousKMSKeyIDEnvVar, "aws_kms"},
+	} {
+		if strings.TrimSpace(os.Getenv(candidate.env)) != "" {
+			selected = append(selected, candidate.provider)
+		}
+	}
+	switch len(selected) {
+	case 0:
+		return "none", false
+	case 1:
+		return selected[0], false
+	default:
+		return "conflict", true
+	}
+}
+
+// WrappingKeyConfigured reports whether any wrapping key variable, active or
+// previous, is set: a wrapper that then fails to build is a configuration
+// error, not the absence of a key.
+func WrappingKeyConfigured() bool {
+	for _, env := range []string{MasterKeyEnvVar, KeyVaultKeyIDEnvVar, KMSKeyIDEnvVar, PreviousMasterKeyEnvVar, PreviousKeyVaultKeyIDEnvVar, PreviousKMSKeyIDEnvVar} {
+		if strings.TrimSpace(os.Getenv(env)) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // Azure Key Vault's RSA wrap API cannot authenticate AAD. Artifact and secret

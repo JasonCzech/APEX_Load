@@ -694,11 +694,18 @@ func NewServer(cfg ServerConfig) *Server {
 		records = candidate
 	}
 	wrapper := cfg.BrunoArtifactWrapper
+	// A wrapping key that is configured but cannot be built (a malformed or
+	// conflicting active or previous key) keeps this controller from leading
+	// and fails readiness; with no key configured at all it is only a warning.
+	var wrappingConfigErr error
 	if wrapper == nil && records != nil && projectSecretStore == nil {
 		if configured, wrapperErr := keywrap.NewConfiguredKeyWrapper(cfg.DesktopMode); wrapperErr == nil {
 			wrapper = configured
 		} else {
 			slog.Warn("encrypted project secret store is unavailable", "error", wrapperErr)
+			if keywrap.WrappingKeyConfigured() {
+				wrappingConfigErr = wrapperErr
+			}
 		}
 	}
 	if projectSecretStore == nil {
@@ -849,6 +856,7 @@ func NewServer(cfg ServerConfig) *Server {
 		semaphores:              newServerSemaphores(),
 	}
 	runner.latencyRouteProbeSlots = s.semaphores.latencyRouteProbeSlots
+	s.wrappingKey.configErr = wrappingConfigErr
 	s.configureReplaySessionReservations()
 	s.configureSavedScriptDebugRunPruner(cfg.Store)
 	runner.prometheusPrepare = s.verifyPreparedPrometheus
