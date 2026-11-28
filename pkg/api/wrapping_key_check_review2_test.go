@@ -56,16 +56,45 @@ func TestWrappingKeyMismatchThenOutageNeverContends(t *testing.T) {
 }
 
 // M3: before recording the first canary, a controller tries its key on what
-// the installation already sealed, and records nothing when that refuses it.
+// the installation already sealed: an active run's token that every
+// configured key refuses stops it; older data only warns.
 func TestFirstWrappingKeyCanaryIsNotRecordedOverSealedDataTheKeyCannotOpen(t *testing.T) {
 	ctx := context.Background()
 	newServer := func(t *testing.T, store *storage.SQLiteStore, wrapper keywrap.KeyWrapper) *Server {
 		t.Helper()
-		runner := NewTestRunner(10, NewHub(), store, WithRunContinuityKeyWrapper(wrapper))
+		// An HA controller that has not led yet: its runs stay as stored.
+		runner := NewTestRunner(10, NewHub(), store, WithRunContinuityKeyWrapper(wrapper), WithExecutionLeadership(newExecutionLeadership(store, "starting-controller")))
 		t.Cleanup(runner.beginShutdown)
 		return &Server{runner: runner, store: store}
 	}
 	installed, other := testWrappingKey(t, 1, "installed"), testWrappingKey(t, 2, "other")
+	recorded := func(store *storage.SQLiteStore) bool {
+		raw, _ := store.GetSetting(installationWrappingKeyCanariesSetting)
+		return raw != ""
+	}
+	// sealRuns stores continue-policy runs (ID -> status) the installed key
+	// armed, through one controller that then goes away.
+	sealRuns := func(t *testing.T, store *storage.SQLiteStore, runs map[string]string) {
+		t.Helper()
+		sealer := NewTestRunner(10, NewHub(), store, WithRunContinuityKeyWrapper(installed))
+		leadership := newExecutionLeadership(store, "sealer")
+		leadership.tick()
+		sealer.leadership, sealer.durableExecutionFence = leadership, true
+		for id, status := range runs {
+			storedContinueRun(t, sealer, store, id, "continue")
+			if status != "RUNNING" {
+				ended := time.Now().UTC()
+				if err := store.UpdateTestStatus(id, status, &ended, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		owner, _ := leadership.executionLeaseTerm()
+		sealer.beginShutdown()
+		if err := store.ReleaseSchedulerLease(executionLeaseName, owner); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	t.Run("no sealed data yet: the first key defines the installation", func(t *testing.T) {
 		store := testCanaryStore(t)
@@ -73,16 +102,41 @@ func TestFirstWrappingKeyCanaryIsNotRecordedOverSealedDataTheKeyCannotOpen(t *te
 		if err := verifyInstallationWrappingKeyWithProbe(ctx, store, other, false, server.installationSealedDataProbe); err != nil {
 			t.Fatal(err)
 		}
-		if raw, _ := store.GetSetting(installationWrappingKeyCanarySetting); raw == "" {
+		if !recorded(store) {
 			t.Fatal("no canary recorded")
 		}
 	})
 
-	for _, sealed := range []struct {
+	t.Run("an active run's token refuses the key: nothing is recorded", func(t *testing.T) {
+		store := testCanaryStore(t)
+		sealRuns(t, store, map[string]string{"active-run": "RUNNING", "ended-run": "COMPLETE"})
+		wrong := newServer(t, store, other)
+		err := verifyInstallationWrappingKeyWithProbe(ctx, store, other, false, wrong.installationSealedDataProbe)
+		if !errors.Is(err, errInstallationWrappingKeyMismatch) {
+			t.Fatalf("first check with a key no active run's token opens = %v, want a mismatch", err)
+		}
+		if recorded(store) {
+			t.Fatal("the wrong key recorded a canary")
+		}
+		right := newServer(t, store, installed)
+		if err := verifyInstallationWrappingKeyWithProbe(ctx, store, installed, false, right.installationSealedDataProbe); err != nil {
+			t.Fatalf("the installation's key: %v", err)
+		}
+		if err := verifyInstallationWrappingKeyWithProbe(ctx, store, other, false, wrong.installationSealedDataProbe); !errors.Is(err, errInstallationWrappingKeyMismatch) {
+			t.Fatalf("the wrong key after the canary = %v, want a mismatch", err)
+		}
+	})
+
+	// Stale data cannot refuse the correct key: older data may predate a
+	// deliberate key change, so it only warns.
+	for _, stale := range []struct {
 		name string
 		seal func(t *testing.T, store *storage.SQLiteStore)
 	}{
-		{"an authoring receipt credential key", func(t *testing.T, store *storage.SQLiteStore) {
+		{"an ended run's token", func(t *testing.T, store *storage.SQLiteStore) {
+			sealRuns(t, store, map[string]string{"ended-run": "COMPLETE"})
+		}},
+		{"the authoring receipt credential key", func(t *testing.T, store *storage.SQLiteStore) {
 			wrapped, err := installed.WrapKey(ctx, bytes.Repeat([]byte{9}, 32), []byte(authoringReceiptCredentialKeyAAD))
 			if err != nil {
 				t.Fatal(err)
@@ -91,35 +145,17 @@ func TestFirstWrappingKeyCanaryIsNotRecordedOverSealedDataTheKeyCannotOpen(t *te
 				t.Fatal(err)
 			}
 		}},
-		{"a stored run's adoption token", nil},
 	} {
-		t.Run("sealed "+sealed.name, func(t *testing.T) {
+		t.Run("only "+stale.name+" refuses the key: it is recorded, with a warning", func(t *testing.T) {
+			logs := captureLogs(t)
 			store := testCanaryStore(t)
-			if sealed.seal != nil {
-				sealed.seal(t, store)
-			} else {
-				// A continue-policy run the installed key armed, kept after it ended.
-				sealer := NewTestRunner(10, NewHub(), store, WithRunContinuityKeyWrapper(installed))
-				leadership := newExecutionLeadership(store, "sealer")
-				leadership.tick()
-				sealer.leadership, sealer.durableExecutionFence = leadership, true
-				storedContinueRun(t, sealer, store, "sealed-run", "continue")
-				sealer.beginShutdown()
+			stale.seal(t, store)
+			server := newServer(t, store, other)
+			if err := verifyInstallationWrappingKeyWithProbe(ctx, store, other, false, server.installationSealedDataProbe); err != nil {
+				t.Fatalf("stale data refused the key: %v", err)
 			}
-			wrong := newServer(t, store, other)
-			err := verifyInstallationWrappingKeyWithProbe(ctx, store, other, false, wrong.installationSealedDataProbe)
-			if !errors.Is(err, errInstallationWrappingKeyMismatch) {
-				t.Fatalf("first check with a key that opens none of the sealed data = %v, want a mismatch", err)
-			}
-			if raw, _ := store.GetSetting(installationWrappingKeyCanarySetting); raw != "" {
-				t.Fatal("the wrong key recorded the canary")
-			}
-			right := newServer(t, store, installed)
-			if err := verifyInstallationWrappingKeyWithProbe(ctx, store, installed, false, right.installationSealedDataProbe); err != nil {
-				t.Fatalf("the installation's key: %v", err)
-			}
-			if err := verifyInstallationWrappingKeyWithProbe(ctx, store, other, false, wrong.installationSealedDataProbe); !errors.Is(err, errInstallationWrappingKeyMismatch) {
-				t.Fatalf("the wrong key after the canary = %v, want a mismatch", err)
+			if !recorded(store) || !strings.Contains(logs.String(), "cannot open some older sealed data") {
+				t.Fatalf("recorded=%v, log:\n%s", recorded(store), logs.String())
 			}
 		})
 	}

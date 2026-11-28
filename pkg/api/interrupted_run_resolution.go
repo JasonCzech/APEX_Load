@@ -50,19 +50,19 @@ const (
 )
 
 // reconciledInterruptedRunHoldReason is the pending-proof reason acquisition
-// reconcile records for a run it holds as interrupted (it has no adoption to
-// decide by): a STOPPING run whose stop was an operator's (no reason) or a CI
-// abort's ends ABORTED, any other FAILED, keeping its earlier reason.
+// reconcile records for a run it holds as interrupted, with the outcome the one
+// classifier decides (interruptedRunDecidedOutcome), so the settle loop, the
+// attestation and a later term's adoption end the run alike.
 func reconciledInterruptedRunHoldReason(status, reason string) string {
-	reason = strings.TrimSpace(reason)
+	outcome, message := interruptedRunDecidedOutcome(status, reason)
 	prefix := adoptedRunPendingFailedProofPrefix
-	if status == "STOPPING" && (reason == "" || strings.HasPrefix(reason, "ci abort reason:")) {
+	if outcome == "ABORTED" {
 		prefix = adoptedRunPendingAbortedProofPrefix
 	}
-	if reason == "" {
+	if message == "" {
 		return strings.TrimSpace(prefix)
 	}
-	return prefix + boundedtext.TruncateUTF8(scrub.Value(reason, scrub.Policy{}), 1024)
+	return prefix + boundedtext.TruncateUTF8(scrub.Value(message, scrub.Policy{}), 1024)
 }
 
 // holdInterruptedDistributedRun puts an active run that this term cannot adopt
