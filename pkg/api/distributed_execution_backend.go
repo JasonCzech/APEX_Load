@@ -321,6 +321,8 @@ type distributedExecutionBackend struct {
 	evacuationMu            sync.Mutex
 	inventoryProbeOnce      sync.Once
 	inventoryProbeGate      chan struct{}
+	// epochFleet is the epoch keeper's latest renewal outcome (HA-20 start gate).
+	epochFleet generatorEpochFleetState
 	// onIdentityRecorded, if set, is invoked (outside all backend locks) the first
 	// time a generator's id↔target mapping is established or changes — i.e. when a
 	// generator (re)connects. The Server uses it to apply a persisted metadata

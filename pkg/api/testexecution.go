@@ -133,6 +133,11 @@ func (tr *TestRunner) StartTest(id string) error {
 }
 
 func (tr *TestRunner) StartTestWithOptions(id string, opts StartTestOptions) error {
+	// Refuse before any admission work while no generator accepts this term,
+	// so the test stays startable instead of being recorded FAILED (HA-20).
+	if err := tr.startGeneratorAvailabilityErrorFor(id); err != nil {
+		return err
+	}
 	if opts.PreparationID != "" {
 		return tr.consumePreparation(id, opts)
 	}
@@ -6528,6 +6533,14 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				}
 			}
 			continue
+		}
+		// Promotion is an automatic start: while no generator accepts the term,
+		// keep the queue as it is and retry (HA-20) instead of admitting runs
+		// that placement can only fail. Finishing a retained shakeout outcome
+		// above admits nothing, and must not wait: its SHAKEOUT row would block
+		// the term rotation that reopens this gate.
+		if gateErr := tr.startGeneratorAvailabilityError(); gateErr != nil {
+			return errors.Join(errStartAdmissionEvidenceStale, gateErr)
 		}
 		tr.mu.RLock()
 		selectionState := tr.pendingQueueMetadataStateLocked()

@@ -505,6 +505,10 @@ func (s *Server) handleStartTest(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "code": "preparation_in_progress", "test_id": id})
 			return
 		}
+		if errors.Is(err, errNoUsableGenerator) {
+			writeNoUsableGenerator(w, id, err)
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

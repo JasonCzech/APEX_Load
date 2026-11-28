@@ -1,0 +1,126 @@
+package storage
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// ErrLeaseRotationNotCommitted marks a RotateSchedulerLeaseTerm error that
+// left the lease row unchanged: it happened before the commit.
+var ErrLeaseRotationNotCommitted = errors.New("scheduler lease rotation was not committed")
+
+func leaseRotationNotCommitted(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", ErrLeaseRotationNotCommitted, err)
+}
+
+// RotateSchedulerLeaseTerm moves an exact, unexpired durable lease term to a
+// fresh owner token one generation higher, in one transaction judged by the
+// database clock. It is the same-controller counterpart of a takeover: the
+// holder of (owner, generation) gets a new fencing term without the row ever
+// becoming expired, so no other replica can acquire the lease in between and
+// the holder's private archive staging never changes hands.
+//
+// The exact-term check runs first in the transaction (on PostgreSQL it locks
+// the lease row, the lock order of fenced start commits), then the rotation
+// refuses while any test is in a status the idle release also refuses, unless
+// its id is in permittedActiveTestIDs: the caller lists only runs it hands to
+// the new term for adoption, or whose load the generators have provably
+// stopped. A start that commits first blocks the rotation; one that commits
+// later is fenced by the rotated owner token.
+//
+// It reports false with a nil error when the term is not held (stale owner or
+// generation, expired by the database clock), when an unpermitted test is
+// active, or when the generation cannot advance. Unlike the idle release, it
+// does not look at archive work: that stays on this controller either way.
+// ctx bounds the whole transaction.
+//
+// Every error before the commit is wrapped in ErrLeaseRotationNotCommitted:
+// the transaction rolled back and the old term is intact. Only an error from
+// the commit itself is ambiguous.
+func (s *SQLiteStore) RotateSchedulerLeaseTerm(ctx context.Context, name, owner string, generation uint64, newOwner string, ttl time.Duration, permittedActiveTestIDs []string) (bool, *SchedulerLease, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	name, owner, newOwner = strings.TrimSpace(name), strings.TrimSpace(owner), strings.TrimSpace(newOwner)
+	if newOwner == "" || newOwner == owner {
+		return false, nil, leaseRotationNotCommitted(errors.New("scheduler lease rotation requires a new, different owner token"))
+	}
+	if ttl <= 0 {
+		return false, nil, leaseRotationNotCommitted(errors.New("scheduler lease ttl must be positive"))
+	}
+	const maxLeaseGeneration = int64(^uint64(0) >> 1)
+	if generation >= uint64(maxLeaseGeneration) {
+		return false, nil, nil
+	}
+	tx, err := s.beginExecutionLeaseTermTransactionContext(ctx, name, owner, generation)
+	if err != nil || tx == nil {
+		return false, nil, leaseRotationNotCommitted(err)
+	}
+	defer tx.Rollback()
+	// SCHEDULED and RESERVED runs hold no runtime yet: the new term takes them
+	// over like any successor would. They still block the idle release.
+	activeQuery := `SELECT EXISTS (SELECT 1 FROM tests WHERE (status IS NULL OR (status NOT IN ` + idleLeaseReleasableRunStatusIn + ` AND status NOT IN (?, ?)))`
+	args := append(append([]any(nil), idleLeaseReleasableRunStatusArgs...), "SCHEDULED", "RESERVED")
+	permitted := make([]any, 0, len(permittedActiveTestIDs))
+	seen := make(map[string]struct{}, len(permittedActiveTestIDs))
+	for _, id := range permittedActiveTestIDs {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, duplicate := seen[id]; duplicate {
+			continue
+		}
+		seen[id] = struct{}{}
+		permitted = append(permitted, id)
+	}
+	if len(permitted) > 0 {
+		activeQuery += ` AND id NOT IN (` + strings.TrimSuffix(strings.Repeat("?, ", len(permitted)), ", ") + `)`
+		args = append(args, permitted...)
+	}
+	activeQuery += `)`
+	var busy bool
+	if err := tx.QueryRowContext(ctx, activeQuery, args...).Scan(&busy); err != nil {
+		return false, nil, leaseRotationNotCommitted(err)
+	}
+	if busy {
+		return false, nil, nil
+	}
+	now, err := preciseDatabaseTimeContext(ctx, tx, s.db.dialect)
+	if err != nil {
+		return false, nil, leaseRotationNotCommitted(fmt.Errorf("read scheduler database clock: %w", err))
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE scheduler_leases SET owner_id = ?, generation = generation + 1, acquired_at = ?, expires_at = ?, updated_at = ?
+		WHERE name = ? AND owner_id = ? AND generation = ? AND expires_at > ? AND generation < ?`,
+		newOwner, now, now.Add(ttl), now, name, owner, int64(generation), now, maxLeaseGeneration)
+	if err != nil {
+		return false, nil, leaseRotationNotCommitted(err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, nil, leaseRotationNotCommitted(err)
+	}
+	if affected != 1 {
+		return false, nil, nil
+	}
+	var lease SchedulerLease
+	var storedGeneration int64
+	if err := tx.QueryRowContext(ctx, `SELECT name, owner_id, generation, acquired_at, expires_at, updated_at FROM scheduler_leases WHERE name = ? AND owner_id = ?`, name, newOwner).
+		Scan(&lease.Name, &lease.OwnerID, &storedGeneration, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt); err != nil {
+		return false, nil, leaseRotationNotCommitted(err)
+	}
+	if storedGeneration <= 0 || uint64(storedGeneration) != generation+1 {
+		return false, nil, leaseRotationNotCommitted(fmt.Errorf("scheduler lease %q rotated to unexpected generation %d", name, storedGeneration))
+	}
+	lease.Generation = uint64(storedGeneration)
+	if err := tx.Commit(); err != nil {
+		return false, nil, err
+	}
+	return true, &lease, nil
+}

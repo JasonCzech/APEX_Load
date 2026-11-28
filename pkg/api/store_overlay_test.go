@@ -7214,6 +7214,15 @@ func (o *sqliteStoreOverlay) RevokeGitHubConnection(a0 string, a1 time.Time) err
 	return o.base().RevokeGitHubConnection(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) RotateSchedulerLeaseTerm(a0 context.Context, a1 string, a2 string, a3 uint64, a4 string, a5 time.Duration, a6 []string) (bool, *storage.SchedulerLease, error) {
+	if fake, ok := o.fake.(interface {
+		RotateSchedulerLeaseTerm(context.Context, string, string, uint64, string, time.Duration, []string) (bool, *storage.SchedulerLease, error)
+	}); ok {
+		return fake.RotateSchedulerLeaseTerm(a0, a1, a2, a3, a4, a5, a6)
+	}
+	return o.base().RotateSchedulerLeaseTerm(a0, a1, a2, a3, a4, a5, a6)
+}
+
 func (o *sqliteStoreOverlay) RotateServiceAccountKey(a0 string, a1 string, a2 time.Time) error {
 	if fake, ok := o.fake.(interface {
 		RotateServiceAccountKey(string, string, time.Time) error
