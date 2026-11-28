@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"github.com/google/uuid"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -78,6 +80,103 @@ type collectionSourceCache struct {
 	tr           *TestRunner
 	lease, owner string
 	maxBytes     int64
+	// replaced names the sources this collection does not require (HA-17).
+	// A required source never loses cache room to them: saving one that
+	// does not fit evicts their entries first.
+	replaced map[string]bool
+}
+
+// collectionCacheSourceDeleter removes a cache anchor (an evicted entry).
+type collectionCacheSourceDeleter interface {
+	DeleteRunArchiveCollectionSource(string, string, string, storage.RunArchiveCollectionSource, string, string) (bool, error)
+}
+
+// setReplaced records the sources the current collection does not require.
+func (c *collectionSourceCache) setReplaced(replaced map[string]bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.replaced = make(map[string]bool, len(replaced))
+	for target, isReplaced := range replaced {
+		if isReplaced {
+			c.replaced[target] = true
+		}
+	}
+}
+
+// evictReplacedLocked evicts this run's cached replaced sources: each SQL
+// anchor first, then its directory, so an anchor never names a directory the
+// eviction already removed (a missing directory only means a refetch). It
+// reports whether anything was evicted. The caller holds c.mu and, when
+// capacityLocked, the cache's capacity lock, which the directory removal
+// needs so another save's usage walk never sees an entry vanish part way.
+func (c *collectionSourceCache) evictReplacedLocked(ctx context.Context, capacityLocked bool) (bool, error) {
+	deleter, ok := c.store.(collectionCacheSourceDeleter)
+	if !ok || c.tr == nil {
+		return false, nil
+	}
+	var targets []string
+	for target := range c.intent.CachedSources {
+		if c.replaced[target] {
+			targets = append(targets, target)
+		}
+	}
+	if len(targets) == 0 {
+		return false, nil
+	}
+	sort.Strings(targets)
+	if !capacityLocked {
+		release, err := lockArchiveNamespace(ctx, "_collection_locks", "capacity.lock")
+		if err != nil {
+			return false, err
+		}
+		defer release()
+	}
+	evicted := false
+	for _, target := range targets {
+		anchor := c.intent.CachedSources[target]
+		var removed bool
+		err := c.tr.trackDurableWrite(func() error {
+			var err error
+			removed, err = deleter.DeleteRunArchiveCollectionSource(c.intent.TestID, c.intent.IntentToken, target, anchor, c.lease, c.owner)
+			return err
+		})
+		if err != nil {
+			return evicted, err
+		}
+		if !removed {
+			return evicted, errors.New("collection cache eviction was fenced")
+		}
+		delete(c.intent.CachedSources, target)
+		evicted = true
+		if err := c.removeTargetDirectory(target); err != nil {
+			slog.Warn("evicted replaced source's cache directory stays until the run's cache is cleaned up", "test_id", c.intent.TestID, "target", target, "error", err)
+		}
+	}
+	return evicted, nil
+}
+
+// removeTargetDirectory removes every cached copy of target for this run.
+func (c *collectionSourceCache) removeTargetDirectory(target string) error {
+	run, err := openArchiveChildDirectoryAt(c.root, c.intent.TestID, false, 0)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer run.Close()
+	intent, err := openArchiveChildDirectoryAt(run, c.intent.IntentToken, false, 0)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer intent.Close()
+	if err := intent.RemoveAll(sha256BytesHex([]byte(target))); err != nil {
+		return err
+	}
+	return syncOpenedArchiveDirectory(intent)
 }
 
 func collectionCacheByteLimit(name string, fallback, max int64) (int64, error) {
@@ -495,15 +594,34 @@ func (c *collectionSourceCache) save(ctx context.Context, bundle remoteArchiveBu
 	}
 	size := payloadBytes + int64(len(data))
 	anchor := storage.RunArchiveCollectionSource{ReceiptSHA256: sha256BytesHex(data), Bytes: size}
-	remaining := c.intent.CacheLimitBytes
-	for target, source := range c.intent.CachedSources {
-		if target == bundle.target {
-			if source != anchor {
-				return errors.New("refetched collection source differs from its durable receipt")
+	frozenRemaining := func() (int64, error) {
+		remaining := c.intent.CacheLimitBytes
+		for target, source := range c.intent.CachedSources {
+			if target == bundle.target {
+				if source != anchor {
+					return 0, errors.New("refetched collection source differs from its durable receipt")
+				}
+				continue // One logical source may have a verified copy in each local root.
 			}
-			continue // One logical source may have a verified copy in each local root.
+			remaining -= source.Bytes
 		}
-		remaining -= source.Bytes
+		return remaining, nil
+	}
+	remaining, err := frozenRemaining()
+	if err != nil {
+		return err
+	}
+	// A required source never loses the room to replaced sources cached by
+	// this or an earlier attempt: their entries are evicted first.
+	required := !c.replaced[bundle.target]
+	if size > remaining && required {
+		if evicted, err := c.evictReplacedLocked(ctx, false); err != nil {
+			return err
+		} else if evicted {
+			if remaining, err = frozenRemaining(); err != nil {
+				return err
+			}
+		}
 	}
 	if size > remaining {
 		return errors.New("collection cache exceeds frozen run limit")
@@ -524,6 +642,15 @@ func (c *collectionSourceCache) save(ctx context.Context, bundle remoteArchiveBu
 	defer parent.Close()
 	destination, err := openArchiveChildDirectoryAt(parent, anchor.ReceiptSHA256, false, 0)
 	if os.IsNotExist(err) {
+		if size > c.maxBytes-used && required {
+			if evicted, evictErr := c.evictReplacedLocked(ctx, true); evictErr != nil {
+				return evictErr
+			} else if evicted {
+				if used, err = collectionCacheUsage(ctx, c.root, c.maxBytes); err != nil {
+					return err
+				}
+			}
+		}
 		if size > c.maxBytes-used {
 			return errors.New("collection cache capacity exceeded")
 		}
