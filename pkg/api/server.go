@@ -404,6 +404,16 @@ type Server struct {
 
 	semaphoresOnce sync.Once
 	semaphores     serverSemaphores
+
+	// interruptedRunResolution tracks this term's interrupted-run settle loop
+	// (runInterruptedRunResolution); interruptedRunResolutionSettle, when
+	// set, replaces its first delay (tests only).
+	interruptedRunResolution       interruptedRunResolutionLoop
+	interruptedRunResolutionSettle time.Duration
+
+	// wrappingKey is the outcome of the start-up check of this controller's
+	// wrapping key against the installation (wrapping_key_check.go).
+	wrappingKey wrappingKeyCheck
 }
 
 type serverSemaphores struct {
@@ -870,10 +880,12 @@ func NewServer(cfg ServerConfig) *Server {
 			s.launchBackground(func() {
 				s.runCapacityTakeoverRecovery(generation)
 			})
-			s.launchBackground(func() {
-				s.runInterruptedRunResolution(generation)
-			})
+			s.startInterruptedRunResolution(generation)
 		})
+		// A run held as interrupted after the settle loop finished (a late
+		// hold) restarts it for the term.
+		wake := s.wakeInterruptedRunResolution
+		runner.interruptedRunHeldHook.Store(&wake)
 	}
 	if err := fileasset.RegisterProjectRoot(s.importAssetDir); err != nil {
 		slog.Warn("invalid import asset store; file assets will be unavailable", "dir", s.importAssetDir, "error", err)
@@ -3041,6 +3053,11 @@ func (s *Server) RunExecutionLeadership(ctx context.Context) {
 	}
 	s.leadershipRelease, s.leadershipDone = release, done
 	s.lifecycleMu.Unlock()
+	// A controller whose wrapping key is not the installation's never leads:
+	// it could adopt no continue-policy run and open no sealed secret (HA-05).
+	if !s.awaitInstallationWrappingKey(ctx) {
+		return
+	}
 	var activeEndpointDone chan struct{}
 	if s.activeEndpointPublisher != nil {
 		activeEndpointDone = make(chan struct{})

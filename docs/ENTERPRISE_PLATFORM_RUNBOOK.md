@@ -300,6 +300,19 @@ controller checkpoints, wrapping keys and retained archive sources across
 restarts; never erase a fence to make adoption succeed. A replacement pod cannot
 restore the old goroutines or protocol sessions from a volume.
 
+Every controller of an HA installation must use the same wrapping key. The first
+controller to start records a key canary (a random value sealed with its key) in
+the metadata store; a controller whose key cannot open it does not contend for
+execution leadership, logs `refusing execution leadership: wrapping key
+mismatch`, and reports the `metadata_store` readiness check `not_ready`
+(`reason: wrapping_key_mismatch`). Fix its key configuration and restart it. A
+key ring whose previous key sealed the canary is accepted and reseals it under
+the new key. If the installation's key was replaced on purpose, accepting that
+what the old key sealed can no longer be opened, start one controller once with
+`APEXLOAD_WRAPPING_KEY_REBIND=1` to record a canary for the new key. A key
+service that cannot be reached is retried for 30 seconds; the controller then
+contends without the check.
+
 Inspect `/api/v1/system/execution-readiness` for recovery/admission state and the
 run's continuity history for adopted generations and observation gaps. Missing
 observations remain gaps, not zero load. Autonomous generator-driven phases

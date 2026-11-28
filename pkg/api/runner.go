@@ -448,6 +448,10 @@ type TestRunner struct {
 	// acquire-time run adoption (Phase A) has finished. The generator epoch
 	// keeper waits for it instead of for the whole reconcile.
 	runAdoptionDoneGeneration atomic.Uint64
+	// interruptedRunHeldHook, when set, is called after a run is held as an
+	// interrupted run, so the server's settle loop for this term sees it even
+	// if it had already finished (holdInterruptedDistributedRun).
+	interruptedRunHeldHook atomic.Pointer[func()]
 	// testOnlyAllowUnfencedDeploymentLeaseStart is never enabled by production
 	// construction. A test-only option defined in a _test.go file enables it for
 	// narrow fault-injection stores that intentionally implement only SaveTest.

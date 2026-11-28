@@ -656,30 +656,53 @@ func TestHAAuditWrappingKeyThatCannotUnwrapDoesNotBlockRecovery(t *testing.T) {
 		}
 	})
 
-	t.Run("a stopping run keeps the reason its outcome is judged by", func(t *testing.T) {
-		runner, store, _, test, other := setup(t)
-		const abort = "ci abort reason: pipeline cancelled"
-		if _, err := store.UpdateTestStatusIfActive(test.ID, "STOPPING", nil, abort); err != nil {
-			t.Fatal(err)
-		}
-		runner.mu.Lock()
-		test.Status, test.Error = "STOPPING", abort
-		runner.mu.Unlock()
-		runner.continuityKeyWrapper = other
-		if err := runner.adoptOrphanedRuns(); err != nil {
-			t.Fatal(err)
-		}
-		runner.mu.RLock()
-		held, reason := interruptedDistributedRunLocked(test), test.Error
-		runner.mu.RUnlock()
-		if !held || !strings.HasPrefix(reason, abort+"; ") || !strings.Contains(reason, "could not be adopted") {
-			t.Fatalf("held stopping run = %v %q, want the abort reason first", held, reason)
-		}
-		// A later term with the right key adopts it as an operator stop.
-		if outcome, _ := stoppingRunAdoptionOutcome(reason); outcome != "ABORTED" {
-			t.Fatalf("next term's outcome = %s, want ABORTED", outcome)
-		}
-	})
+	// A stopping run keeps the outcome its stop reason gives it, both when this
+	// term's settle loop ends it and when a later term adopts it again (review
+	// R1B-3: an operator stop used to end FAILED).
+	for _, tc := range []struct {
+		name, reason, want string
+	}{
+		{name: "an operator stop", reason: "", want: "ABORTED"},
+		{name: "a CI abort", reason: "ci abort reason: pipeline cancelled", want: "ABORTED"},
+		{name: "a fail-closed stop", reason: "remote VUser state is uncertain: scale request lost", want: "FAILED"},
+	} {
+		t.Run("a stopping run keeps its outcome: "+tc.name, func(t *testing.T) {
+			runner, store, _, test, other := setup(t)
+			if _, err := store.UpdateTestStatusIfActive(test.ID, "STOPPING", nil, tc.reason); err != nil {
+				t.Fatal(err)
+			}
+			runner.mu.Lock()
+			test.Status, test.Error = "STOPPING", tc.reason
+			runner.mu.Unlock()
+			runner.continuityKeyWrapper = other
+			if err := runner.adoptOrphanedRuns(); err != nil {
+				t.Fatal(err)
+			}
+			runner.mu.RLock()
+			held, reason := interruptedDistributedRunLocked(test), test.Error
+			runner.mu.RUnlock()
+			if !held || !strings.Contains(reason, tc.reason) || !strings.Contains(reason, "could not be adopted") {
+				t.Fatalf("held stopping run = %v %q, want its stop reason and the adoption failure", held, reason)
+			}
+			// A later term with the right key adopts it again.
+			if outcome, _ := stoppingRunAdoptionOutcome(reason); outcome != tc.want {
+				t.Fatalf("next term's outcome = %s, want %s", outcome, tc.want)
+			}
+			// A second hold, by a retry or a later term, keeps what was decided.
+			if again := keyMismatchHoldReason(true, reason, errors.New("still the wrong key")); again != withoutInterruptedDistributedStopReason(reason) {
+				t.Fatalf("held again as %q, want the recorded reason %q", again, reason)
+			}
+			_, generation := runner.leadership.executionLeaseTerm()
+			if pending := runner.resolveInterruptedDistributedRuns(context.Background(), generation, nil); pending != 0 {
+				t.Fatalf("settle loop: pending = %d, want 0", pending)
+			}
+			record, err := store.GetTest(test.ID)
+			if err != nil || record.Status != tc.want || !strings.Contains(record.Error, tc.reason) ||
+				strings.Contains(record.Error, "cleanup proof") || hasInterruptedDistributedStopReason(record.Error) {
+				t.Fatalf("settled run = %+v, %v; want %s with its reason", record, err, tc.want)
+			}
+		})
+	}
 
 	t.Run("a key service outage is still retried", func(t *testing.T) {
 		runner, store, gen, test, other := setup(t)

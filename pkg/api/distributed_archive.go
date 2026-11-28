@@ -996,7 +996,12 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundleTargetForSource(ct
 	var manifestBuffer bytes.Buffer
 	err = awaitRemoteArchiveFinalized(waitCtx, func() error {
 		manifestBuffer.Reset()
-		_, err := copyRemoteArchiveArtifactWithBudget(waitCtx, client, generatorrpc.ArchiveArtifactRequest{TestID: testID, Name: runArchiveManifestFileName, SourceIdentity: sourceIdentity}, &manifestBuffer, remoteArchiveManifestMaxBytes, budget)
+		// One ask for the small manifest has its own bound: a generator that
+		// is gone behind a partition that drops packets must not hold the
+		// run's completion for the whole transfer timeout.
+		callCtx, cancelCall := context.WithTimeout(waitCtx, remoteArchiveManifestCallTimeout(b.timeout))
+		defer cancelCall()
+		_, err := copyRemoteArchiveArtifactWithBudget(callCtx, client, generatorrpc.ArchiveArtifactRequest{TestID: testID, Name: runArchiveManifestFileName, SourceIdentity: sourceIdentity}, &manifestBuffer, remoteArchiveManifestMaxBytes, budget)
 		return err
 	})
 	cancelWait()
@@ -1101,6 +1106,15 @@ func awaitRemoteArchiveFinalized(ctx context.Context, fetch func() error) error 
 		}
 		delay = min(delay*2, remoteArchiveFinalizingPoll[1])
 	}
+}
+
+// remoteArchiveManifestCallTimeout bounds one manifest request: three
+// generator RPC timeouts, at least 10 s.
+func remoteArchiveManifestCallTimeout(base time.Duration) time.Duration {
+	if base <= 0 {
+		base = 10 * time.Second
+	}
+	return max(3*base, 10*time.Second)
 }
 
 func remoteArchiveTargetTimeout(base time.Duration) time.Duration {

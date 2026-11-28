@@ -853,6 +853,17 @@ func (s *Server) metadataStoreReadiness(ctx context.Context) SystemReadinessChec
 		}
 	}
 	details["probe_latency_ms"] = roundMilliseconds(time.Since(probeStart))
+	if s.wrappingKey.mismatchError() != nil {
+		// Encrypted records sealed by the other controllers cannot be opened
+		// here, and this controller refuses execution leadership.
+		details["reason"] = "wrapping_key_mismatch"
+		return SystemReadinessCheck{
+			Name:    "metadata_store",
+			Status:  readinessStatusNotReady,
+			Message: "the configured wrapping key does not match this installation; see the controller log",
+			Details: details,
+		}
+	}
 	return SystemReadinessCheck{
 		Name:    "metadata_store",
 		Status:  readinessStatusReady,

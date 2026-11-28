@@ -166,6 +166,11 @@ func NewKeyRingWrapper(active KeyWrapper, previous ...KeyWrapper) (*KeyRingWrapp
 	return &KeyRingWrapper{active: active, previous: filtered}, nil
 }
 
+// Active is the key new envelopes are wrapped with.
+func (w *KeyRingWrapper) Active() KeyWrapper {
+	return w.active
+}
+
 func (w *KeyRingWrapper) WrapKey(ctx context.Context, plaintext, aad []byte) (WrappedKey, error) {
 	return w.active.WrapKey(ctx, plaintext, aad)
 }
