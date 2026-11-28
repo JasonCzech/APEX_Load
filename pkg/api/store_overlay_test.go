@@ -2915,6 +2915,15 @@ func (o *sqliteStoreOverlay) DetachProjectLiveTableAttachments(a0 context.Contex
 	return o.base().DetachProjectLiveTableAttachments(a0, a1, a2, a3, a4)
 }
 
+func (o *sqliteStoreOverlay) DiscardPreparation(a0 string, a1 int64, a2 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		DiscardPreparation(string, int64, string) (bool, error)
+	}); ok {
+		return fake.DiscardPreparation(a0, a1, a2)
+	}
+	return o.base().DiscardPreparation(a0, a1, a2)
+}
+
 func (o *sqliteStoreOverlay) DynatraceCollectorPublicKey(a0 string, a1 string, a2 string, a3 time.Time) (string, error) {
 	if fake, ok := o.fake.(interface {
 		DynatraceCollectorPublicKey(string, string, string, time.Time) (string, error)
