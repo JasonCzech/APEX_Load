@@ -1,9 +1,6 @@
-//go:build ha_audit_regression
-
 // Regression test for audit defect HA-BUILD-1
-// (docs/qa/ha-audit/STATIC_FINDINGS.md). It is expected to FAIL until the
-// defect is fixed; run it with `-tags ha_audit_regression`, and move it into
-// the ordinary suite once it passes.
+// (docs/qa/reviews/ha-leadership-failover-audit-2026-11-27.md): an embedded
+// testdata file dropped by .dockerignore breaks both image builds.
 package docker
 
 import (
