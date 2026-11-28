@@ -5,6 +5,7 @@ package generatorrpc
 
 import (
 	"context"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -174,5 +175,52 @@ func TestCanceledEpochClaimRetryIsBoundedToOwnerWindowAndAdoptions(t *testing.T)
 				t.Fatalf("retry accepted = %v (error %q), want %v", retry.GetAccepted(), retry.GetErrorMessage(), wantAccepted)
 			}
 		})
+	}
+}
+
+// A canceled higher claim whose adoptions all failed (here: a restarted
+// generator that has no such run) adopted nothing, so a same-owner retry must
+// not revive the generation.
+func TestCanceledEpochClaimThatAdoptedNothingIsNotRevived(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "epoch.json")
+	first := newEpochTestService(t, statePath)
+	if ack := claimEpoch(t, first, 1, time.Second); !ack.GetAccepted() {
+		t.Fatalf("initial claim rejected: %s", ack.GetErrorMessage())
+	}
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), time.Second)
+	if err := first.Shutdown(shutdownCtx); err != nil {
+		t.Fatal(err)
+	}
+	shutdownCancel()
+
+	restarted := newEpochTestService(t, statePath)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	restarted.mu.Lock()
+	originalPersist := restarted.executionEpochManager.persistState
+	restarted.executionEpochManager.persistState = func(state *executionEpochStateStore, generation uint64, leaseOwner string) error {
+		err := originalPersist(state, generation, leaseOwner)
+		cancel()
+		return err
+	}
+	restarted.mu.Unlock()
+	claim := func() *pb.ExecutionEpochClaim {
+		return &pb.ExecutionEpochClaim{
+			ExecutionGeneration: 2, LeaseTtlMilliseconds: 1000, ExecutionLeaseOwnerId: "controller/2",
+			Adoptions: []*pb.RunAdoption{{TestId: "ghost", PriorGeneration: 1, PriorRunSupervisionToken: supervisionTestToken(1), NewRunSupervisionToken: supervisionTestToken(2)}},
+		}
+	}
+	if _, err := restarted.ClaimExecutionEpoch(ctx, claim()); status.Code(err) != codes.Canceled {
+		t.Fatalf("canceled claim error = %v, want Canceled", err)
+	}
+	ack, err := restarted.ClaimExecutionEpoch(context.Background(), claim())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range ack.GetAdoptions() {
+		t.Logf("adoption %s outcome %s", a.GetTestId(), a.GetOutcome())
+	}
+	if ack.GetAccepted() {
+		t.Errorf("canceled higher generation that adopted nothing was revived after restart: %+v", ack)
 	}
 }

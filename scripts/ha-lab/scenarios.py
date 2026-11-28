@@ -353,9 +353,11 @@ def e2_then_start(probe: bool) -> Callable:
     without it the lab only watches until the term changes and then starts one test.
     Times are counted from the heal call's return.
 
-    Pass: a start is accepted within START_BOUND s of the restoration, and every refusal before it
-    is the documented "no usable generator" answer (HTTP 503, code load_generators_unavailable)
-    that leaves its test startable. A 500, a 409, or a test left FAILED is a failure.
+    Pass: a start is accepted within START_BOUND s of the restoration and that test ends COMPLETE;
+    every refusal before it is a 503 (the documented "no usable generator" answer, a transient
+    admission refusal, or a not-yet-admitted leader during the rotation) that leaves its test
+    startable. A 500, a 409, any other answer, or a refused test left FAILED or ABORTED is a
+    failure. Attempts the lab itself could not make (HTTP 0) are recorded, not judged.
     """
     def inject(run) -> None:
         run.at(run.profile["fault_at"])
@@ -425,8 +427,7 @@ def e2_then_start(probe: bool) -> Callable:
         if started_after is not None:
             run.notes["follow_up_status"] = run.wait_terminal(120, test_id)
         # A refusal is acceptable only as the documented transient answer that leaves the test startable.
-        wrong = [a for a in refused if a["http"] != 503 or a.get("code") != "load_generators_unavailable"
-                 or a["test_status_after"] in ("FAILED", "ABORTED")]
+        wrong = [a for a in refused if a["http"] != 0 and (a["http"] != 503 or a["test_status_after"] in ("FAILED", "ABORTED"))]
         if started_after is None:
             run.failures.append(f"no test could be started in the {int(time.time() - restored)} s after the generator links were restored: {refused[:2]}")
         elif started_after > START_BOUND:
@@ -434,6 +435,8 @@ def e2_then_start(probe: bool) -> Callable:
         if wrong:
             run.failures.append(f"{len(wrong)} start(s) were refused the wrong way after the generator links were restored: "
                                 f"HTTP {wrong[0]['http']} {wrong[0]['answer'][:80]}; the refused test was left {wrong[0]['test_status_after'] or 'unknown'}")
+        if started_after is not None and run.notes.get("follow_up_status") != "COMPLETE":
+            run.failures.append(f"the test accepted {started_after} s after the links were restored ended {run.notes.get('follow_up_status') or 'unknown'}, not COMPLETE")
         if not probe and released_after is None:
             run.failures.append("the leader's term did not change in the 600 s after the generator links were restored")
     return inject

@@ -99,12 +99,3 @@ scenarios need separate hosts or VMs.
 | Managed PostgreSQL and Redis with their own failover. | Single containers; an outage is a stopped container. | Primary failover, replication lag and a clock step on the database host are not exercised. |
 | TLS and token on controller-to-generator gRPC; OIDC or trusted-header auth. | Plaintext gRPC and the development auth bypass. | Authentication paths during failover (including the Redis-backed ones) are not exercised. |
 | Reverse-connect generators through the gateway. | Direct connections only. | Reverse-tunnel reconnection to a new leader is not exercised. |
-
-## Known build gap
-
-`main` at `3e7ff14eb` cannot build either image: `.dockerignore` drops
-`**/testdata/**`, and `pkg/storage/schema_golden.go` embeds
-`testdata/schema-head.*.json`. `lab.py build` works around it without touching
-the repository's Dockerfiles or `.dockerignore`: it copies each Dockerfile into
-`.state/build/` beside a per-Dockerfile ignore file that re-includes those two
-files. Remove that step once the build is fixed.

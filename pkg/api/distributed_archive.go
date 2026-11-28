@@ -817,10 +817,35 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 	// sidecar stays within what its reader accepts.
 	interactionsTransfer := &remoteArchiveTransferBudget{remaining: maxRunArchiveInteractionsBytes, lease: lease}
 	var workers sync.WaitGroup
+	// A replaced source is fetched only once every required source is done,
+	// so its bytes can never take the shared transfer allowance that a
+	// required source needs, whatever order the fetches would finish in.
+	var requiredFetches sync.WaitGroup
+	for _, target := range targets {
+		if !replaced[strings.TrimSpace(target)] {
+			requiredFetches.Add(1)
+		}
+	}
+	requiredDone := make(chan struct{})
+	go func() {
+		requiredFetches.Wait()
+		close(requiredDone)
+	}()
 	for index, target := range targets {
 		workers.Add(1)
 		go func(index int, target string) {
 			defer workers.Done()
+			isReplaced := replaced[strings.TrimSpace(target)]
+			if isReplaced {
+				select {
+				case <-requiredDone:
+				case <-ctx.Done():
+					results <- remoteArchiveFetchResult{index: index, err: ctx.Err()}
+					return
+				}
+			} else {
+				defer requiredFetches.Done()
+			}
 			select {
 			case semaphore <- struct{}{}:
 				defer func() { <-semaphore }()
@@ -842,7 +867,6 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 					client = cached
 				}
 			}
-			isReplaced := replaced[strings.TrimSpace(target)]
 			sourceBudget := budget
 			if isReplaced {
 				sourceBudget = budget.sourceShare()

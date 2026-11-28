@@ -151,7 +151,7 @@ func (manager *executionEpochManager) planClaimLocked(service *Service, generati
 	// current and owned by this caller, but its lease was never installed.
 	retryingCanceledClaim := generation == current && current > 0 && manager.executionExpiresAt.IsZero() &&
 		!manager.canceledClaimRetryUntil.IsZero() && now.Before(manager.canceledClaimRetryUntil) &&
-		manager.executionLeaseOwner != "" && leaseOwner == manager.executionLeaseOwner &&
+		manager.executionLeaseOwner != "" && // a different owner was already rejected above
 		manager.retryRepeatsCanceledAdoptions(adoptions)
 	if generation == current && current > 0 && !revalidatingRestart && !retryingCanceledClaim && (manager.executionExpiresAt.IsZero() || !now.Before(manager.executionExpiresAt)) {
 		return executionEpochClaimDecision{
@@ -190,14 +190,25 @@ func (manager *executionEpochManager) planClaimLocked(service *Service, generati
 	return decision
 }
 
-func (manager *executionEpochManager) armCanceledClaimRetry(persistence *executionEpochPersistence) {
+// armCanceledClaimRetry opens the retry window for the runs the canceled claim
+// actually adopted. A claim whose adoptions all failed (the run is unknown
+// here, or the proof was wrong) adopted nothing and stays non-revivable.
+func (manager *executionEpochManager) armCanceledClaimRetry(persistence *executionEpochPersistence, results []*pb.RunAdoptionResult) {
 	manager.clearCanceledClaimRetry()
-	if len(persistence.adoptions) == 0 {
-		return
+	adopted := make(map[string]bool, len(results))
+	for _, result := range results {
+		if result.GetOutcome() == pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ADOPTED {
+			adopted[strings.TrimSpace(result.GetTestId())] = true
+		}
 	}
-	adoptions := make(map[string][]byte, len(persistence.adoptions))
+	adoptions := make(map[string][]byte, len(adopted))
 	for _, adoption := range persistence.adoptions {
-		adoptions[adoption.GetTestId()] = append([]byte(nil), adoption.GetNewRunSupervisionToken()...)
+		if testID := strings.TrimSpace(adoption.GetTestId()); adopted[testID] {
+			adoptions[testID] = append([]byte(nil), adoption.GetNewRunSupervisionToken()...)
+		}
+	}
+	if len(adoptions) == 0 {
+		return
 	}
 	manager.canceledClaimRetryUntil = persistence.expiresAt
 	manager.canceledClaimAdoptions = adoptions
@@ -216,7 +227,7 @@ func (manager *executionEpochManager) retryRepeatsCanceledAdoptions(adoptions []
 	}
 	carried := make(map[string][]byte, len(adoptions))
 	for _, adoption := range adoptions {
-		carried[adoption.GetTestId()] = adoption.GetNewRunSupervisionToken()
+		carried[strings.TrimSpace(adoption.GetTestId())] = adoption.GetNewRunSupervisionToken()
 	}
 	for testID, token := range manager.canceledClaimAdoptions {
 		if got, ok := carried[testID]; !ok || !bytes.Equal(got, token) {
@@ -283,7 +294,7 @@ func (manager *executionEpochManager) commitPersistenceLocked(service *Service, 
 			manager.executionExpiresAt = time.Time{}
 			// The successor did not learn the outcome of an adoption; let it
 			// retry the same claim within the window it asked for (HA-04).
-			manager.armCanceledClaimRetry(persistence)
+			manager.armCanceledClaimRetry(persistence, adoptionResults)
 		}
 		lowerTestIDs := service.testIDsBeforeGenerationLocked(persistence.generation)
 		if len(lowerTestIDs) > 0 {
