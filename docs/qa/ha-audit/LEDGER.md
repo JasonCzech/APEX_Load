@@ -161,3 +161,12 @@ Deferred, each with its reason in the report (section 4 "Blocked or not built" a
 - Everything in the report's section 7: needs AKS or several nodes.
 - Defects found by reading and not exercised (HA-09, HA-10, HA-12) and risks R-02, R-03, R-06, R-10, R-12 to R-14: no lab evidence either way.
 - No production code was changed. Fixes are proposals only.
+
+## Follow-up after the merge (2026-11-27)
+
+Added to the report from the stored evidence. No lab run, no tooling change. One review round found three wrong timings and a wrong cause in the first draft (measured from the `terminal` mark); fixed and re-checked.
+
+- HA-20, E2 note: after a 114 to 121 s cut between the leader and every generator, the leader kept its lease and its generators refused its term until the watch ended, 125 to 126 s after the links were restored. No start request was sent. By the code, the store refuses the idle-term release while there is a finalization row, or a collection intent that is neither resolved nor exhausted (`pkg/storage/sqlite_idle_execution_lease.go:21-30`).
+- R-20: one `archive_finalization_jobs` row was still there when the watch ended in E2 (20 of 20), B6 under the fail policy (3 of 3) and `F1T/fail/rep-6`. Not followed to the end.
+- Lab fact: the `terminal` mark is the moment the runner first saw a terminal state, after the scenario's fault function has returned. It lags the run's `ended_at` by 10 s or more in at least one policy of E2, E3, B5, B6, D3, C2 and G6 (up to 81 s; in E2 because the fault function sleeps 100 s before it returns) and by about 140 s in the scale run of B3 under the continue policy. Use `raw/final_test.json` `ended_at` for when a run ended. `leader_loss` is a good time for the start of a cut, but `leader_loss` plus the scenario's sleep is not the restoration: in E2 the cut command takes 14 to 21 s to return. Use the `"fault":"heal"` event.
+- Deferred: an E2 variant with a longer watch and a start request after the links are restored.
