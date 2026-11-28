@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1643,29 +1644,69 @@ const postgresSchedulerLeaseFenceQuery = `WITH locked AS MATERIALIZED (
 )
 SELECT owner_id, generation, expires_at, clock_timestamp() FROM locked`
 
+// postgresSchedulerLeaseBoundFenceQuery is postgresSchedulerLeaseFenceQuery for
+// a writer bound by its local lease deadline. In the same round trip, before
+// the row lock is requested, it sets the transaction's lock_timeout,
+// statement_timeout and idle_in_transaction_session_timeout to the time left
+// (never above an operator's lower setting), so the server itself gives up the
+// lock wait, every later statement and an idle transaction at that deadline.
+// A client-side cancel needs a new connection and can arrive seconds late on
+// a slow link; the server-side limits do not depend on it (HA-19, R-01).
+// lock_timeout takes effect for this statement's own lock wait, the other two
+// for the rest of the transaction.
+const postgresSchedulerLeaseBoundFenceQuery = `WITH fence_limits AS MATERIALIZED (
+	SELECT set_config('lock_timeout', (SELECT CASE WHEN CAST(setting AS BIGINT) > 0 AND CAST(setting AS BIGINT) < CAST(? AS BIGINT) THEN setting ELSE CAST(? AS TEXT) END FROM pg_settings WHERE name = 'lock_timeout'), true) AS lock_limit,
+		set_config('statement_timeout', (SELECT CASE WHEN CAST(setting AS BIGINT) > 0 AND CAST(setting AS BIGINT) < CAST(? AS BIGINT) THEN setting ELSE CAST(? AS TEXT) END FROM pg_settings WHERE name = 'statement_timeout'), true) AS statement_limit,
+		set_config('idle_in_transaction_session_timeout', (SELECT CASE WHEN CAST(setting AS BIGINT) > 0 AND CAST(setting AS BIGINT) < CAST(? AS BIGINT) THEN setting ELSE CAST(? AS TEXT) END FROM pg_settings WHERE name = 'idle_in_transaction_session_timeout'), true) AS idle_limit
+), locked AS MATERIALIZED (
+	SELECT scheduler_leases.owner_id, scheduler_leases.generation, scheduler_leases.expires_at
+	FROM scheduler_leases, fence_limits
+	WHERE scheduler_leases.name = ? AND fence_limits.lock_limit IS NOT NULL AND fence_limits.statement_limit IS NOT NULL AND fence_limits.idle_limit IS NOT NULL
+	FOR UPDATE OF scheduler_leases
+)
+SELECT owner_id, generation, expires_at, clock_timestamp() FROM locked`
+
 // lockSchedulerLeaseRowForFence reads the lease row for a fenced write,
 // locking it on PostgreSQL until the transaction ends, together with the
 // database clock. found is false when there is no row, and also when the
-// writer's own local lease deadline has already passed: such a writer is
-// refused before the row is locked (HA-19). A writer before its local
-// deadline has the rest of the transaction bounded by it.
+// writer's own term for the token has ended (the local-deadline provider
+// answers SchedulerLeaseTokenRefused): such a writer is refused before the row
+// is locked, as not held. A writer at its local deadline whose term has not
+// ended is refused with ErrSchedulerLeaseLocalDeadline instead (retryable: a
+// late renewal can continue the term), and so is one whose lock wait or
+// clock read that deadline ended. A writer before its local deadline has the
+// rest of the transaction bounded by it (HA-19).
 func lockSchedulerLeaseRowForFence(ctx context.Context, tx *storeTx, dialect storeDialect, leaseName, leaseOwnerID string) (schedulerLeaseFenceRow, bool, error) {
 	var row schedulerLeaseFenceRow
+	bound := time.Duration(0)
 	if remaining, known := tx.localSchedulerLeaseRemaining(leaseName, leaseOwnerID); known {
-		if remaining <= 0 {
+		if remaining == SchedulerLeaseTokenRefused {
 			return row, false, nil
 		}
+		if remaining <= 0 {
+			return row, false, ErrSchedulerLeaseLocalDeadline
+		}
 		tx.bindLeaseDeadline(remaining)
+		bound = remaining
 	}
 	if dialect == storeDialectPostgres {
-		err := tx.QueryRowContext(ctx, postgresSchedulerLeaseFenceQuery, leaseName).Scan(&row.ownerID, &row.generation, &row.expiresAt, &row.databaseNow)
+		var err error
+		if bound > 0 {
+			limit := postgresTimeoutMilliseconds(bound)
+			text := strconv.FormatInt(limit, 10)
+			err = tx.QueryRowContext(ctx, postgresSchedulerLeaseBoundFenceQuery, limit, text, limit, text, limit, text, leaseName).Scan(&row.ownerID, &row.generation, &row.expiresAt, &row.databaseNow)
+		} else {
+			err = tx.QueryRowContext(ctx, postgresSchedulerLeaseFenceQuery, leaseName).Scan(&row.ownerID, &row.generation, &row.expiresAt, &row.databaseNow)
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			return row, false, nil
 		}
-		if err != nil && tx.fenceDeadlineExceeded() {
-			// The writer's own deadline ended the lock wait: the lease is
-			// lost to this writer, which callers report as fenced.
-			return row, false, nil
+		if err != nil && (tx.fenceDeadlineExceeded() || (bound > 0 && postgresLockOrStatementTimeout(err) && tx.leaseDeadlineReached(postgresServerLimitSlack))) {
+			// The writer's own deadline ended the lock wait (client side, or
+			// the server-side limit set above): not a lease loss. An
+			// operator's lower timeout, or a cancel, before that deadline is
+			// reported as itself.
+			return row, false, fmt.Errorf("%w: %w", ErrSchedulerLeaseLocalDeadline, err)
 		}
 		if err != nil {
 			return row, false, err
@@ -1684,12 +1725,27 @@ func lockSchedulerLeaseRowForFence(ctx context.Context, tx *storeTx, dialect sto
 		}
 	}
 	if err != nil && tx.fenceDeadlineExceeded() {
-		return row, false, nil
+		return row, false, fmt.Errorf("%w: %w", ErrSchedulerLeaseLocalDeadline, err)
 	}
 	if err != nil {
 		return row, false, err
 	}
 	return row, true, nil
+}
+
+// postgresLockOrStatementTimeout reports a PostgreSQL lock_timeout or
+// statement_timeout cancellation (SQLSTATE 55P03 lock_not_available, 57014
+// query_canceled).
+func postgresLockOrStatementTimeout(err error) bool {
+	var coded interface{ SQLState() string }
+	if !errors.As(err, &coded) {
+		return false
+	}
+	switch coded.SQLState() {
+	case "55P03", "57014":
+		return true
+	}
+	return false
 }
 
 // UpdateTestBaselines atomically updates only baseline-owned columns. A nil

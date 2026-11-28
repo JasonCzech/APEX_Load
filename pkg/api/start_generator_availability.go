@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/api/testexec"
+	"github.com/jasonczech/apexload/pkg/storage"
 	"google.golang.org/grpc/codes"
 	grpcStatus "google.golang.org/grpc/status"
 )
@@ -35,6 +37,21 @@ func (e *noUsableGeneratorError) Error() string {
 }
 
 func (e *noUsableGeneratorError) Unwrap() error { return errNoUsableGenerator }
+
+// executionPlanStartDeferred reports a plan entry start refused before
+// admission for a passing reason: no load generator accepts the term (HA-20),
+// or the start write fell inside this replica's fence headroom while its term
+// goes on (HA-19). The test is still QUEUED; plan callers re-drive it instead
+// of failing the entry. A start fenced because the term ended is
+// errNotExecutionLeader, which they handle as before.
+func executionPlanStartDeferred(err error) bool {
+	return errors.Is(err, errNoUsableGenerator) || errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline)
+}
+
+// executionPlanDeferredRetryMaxDelay caps the backoff of a plan retry waiting
+// only for deferred starts: a generator outage can last minutes, and every
+// pass rescans the running plans.
+const executionPlanDeferredRetryMaxDelay = generatorUnavailableRetryAfterSeconds * time.Second
 
 // writeNoUsableGenerator answers a start refused before admission for want of
 // a usable generator: the test is unchanged and startable, so 503 with
@@ -251,6 +268,9 @@ func (tr *TestRunner) startGeneratorAvailabilityErrorFor(id string) error {
 // the term has been rebound. Admitting it would only record the test FAILED
 // with "no reachable generator targets configured" (HA-20).
 func (tr *TestRunner) startGeneratorAvailabilityError() error {
+	if tr != nil && tr.generatorAvailabilityOverride != nil {
+		return tr.generatorAvailabilityOverride()
+	}
 	if tr == nil || !tr.durableExecutionFence || tr.leadership == nil {
 		return nil
 	}

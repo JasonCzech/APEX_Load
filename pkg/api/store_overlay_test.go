@@ -6400,6 +6400,15 @@ func (o *sqliteStoreOverlay) PollRunMonitorJobs(a0 string, a1 string, a2 time.Ti
 	return o.base().PollRunMonitorJobs(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) PreparationIdempotencyKeyUsed(a0 string, a1 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		PreparationIdempotencyKeyUsed(string, string) (bool, error)
+	}); ok {
+		return fake.PreparationIdempotencyKeyUsed(a0, a1)
+	}
+	return o.base().PreparationIdempotencyKeyUsed(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) PrepareArchiveFinalizationManifestIfToken(a0 string, a1 string, a2 *storage.RunArchiveRecord, a3 string) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		PrepareArchiveFinalizationManifestIfToken(string, string, *storage.RunArchiveRecord, string) (bool, error)

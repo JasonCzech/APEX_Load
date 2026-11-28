@@ -418,10 +418,12 @@ func TestPostgresFencedLockWaitEndsAtTheWritersLocalDeadline(t *testing.T) {
 		if result.err == nil && result.held {
 			t.Fatalf("fenced write committed after its local deadline (%s)", result.elapsed)
 		}
-		// The writer's own deadline ending the wait means "lease lost", which
-		// callers report as fenced, not as a database error.
-		if result.err != nil {
-			t.Fatalf("lock wait ended by the local deadline returned an error, want a fenced result: %v", result.err)
+		// The writer's own deadline ending the wait is not a lease loss (a
+		// late renewal can continue the term): it is the retryable
+		// ErrSchedulerLeaseLocalDeadline, neither a fenced result nor a plain
+		// database error.
+		if result.held || !errors.Is(result.err, ErrSchedulerLeaseLocalDeadline) {
+			t.Fatalf("lock wait ended by the local deadline = (%v, %v), want ErrSchedulerLeaseLocalDeadline", result.held, result.err)
 		}
 	case <-time.After(3 * time.Second):
 		release()
@@ -455,6 +457,11 @@ func TestPostgresFencedWriteIsRefusedLocallyAfterTheWritersDeadline(t *testing.T
 		held, err := schedulerLeaseTermHeldInTransaction(tx, f.a.db.dialect, leaseName, "owner-a", term.Generation)
 		if err == nil && held {
 			err = errors.New("fence check passed after the local deadline")
+		} else if errors.Is(err, ErrSchedulerLeaseLocalDeadline) {
+			// Refused at the local deadline, retryably (the term may continue).
+			err = nil
+		} else if err == nil {
+			err = errors.New("a writer at its local deadline was refused as not held")
 		}
 		done <- err
 	}()

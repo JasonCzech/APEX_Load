@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -329,7 +331,11 @@ func TestExecutionLeadershipReleasesATimedOutRenewalAfterTheWatchdogStepsDown(t 
 	}
 }
 
-func TestExecutionLeadershipRegistersLocalDeadlineOnceAndUnregistersOnRelinquish(t *testing.T) {
+// The provider is registered once and, after relinquish, stays registered
+// refusing every token of this process (review round 1, L3): a late fenced
+// write from this process must not fall back to the database path and take
+// the lease row lock a successor may hold.
+func TestExecutionLeadershipRegistersLocalDeadlineOnceAndRefusesItsTokensAfterRelinquish(t *testing.T) {
 	store := &localDeadlineLeaseStore{generation: 1}
 	leadership := newExecutionLeadership(store, "controller-register")
 	leadership.renew = 10 * time.Millisecond
@@ -349,13 +355,30 @@ func TestExecutionLeadershipRegistersLocalDeadlineOnceAndUnregistersOnRelinquish
 		}
 		time.Sleep(time.Millisecond)
 	}
+	leadership.mu.Lock()
+	owner := leadership.leaseOwnerID
+	leadership.mu.Unlock()
 	cancel()
 	<-done
 	store.mu.Lock()
 	providers, unregistered := len(store.providers), store.unregistered
 	store.mu.Unlock()
-	if providers != 1 || unregistered != 1 {
-		t.Fatalf("providers registered = %d, unregistered = %d, want 1 and 1", providers, unregistered)
+	if providers != 1 || unregistered != 0 {
+		t.Fatalf("providers registered = %d, unregistered = %d, want 1 and 0", providers, unregistered)
+	}
+	provider := store.provider(t)
+	if remaining, known := provider(executionLeaseName, owner); !known || remaining != storage.SchedulerLeaseTokenRefused {
+		t.Fatalf("last token %q after relinquish = (%v, %v), want refused", owner, remaining, known)
+	}
+	// Any token minted by this process, current or not, is refused.
+	leadership.mu.Lock()
+	later := fmt.Sprintf("%s/%s/%d", leadership.ownerID, leadership.processNonce, leadership.leaseAttempt+5)
+	leadership.mu.Unlock()
+	if remaining, known := provider(executionLeaseName, later); !known || remaining != storage.SchedulerLeaseTokenRefused {
+		t.Fatalf("unused token after relinquish = (%v, %v), want refused", remaining, known)
+	}
+	if _, known := provider(executionLeaseName, "another-replica/x/1"); known {
+		t.Fatal("another replica's token answered after relinquish")
 	}
 }
 
@@ -401,9 +424,21 @@ func TestExecutionLeadershipDeposedTokenIsRefusedByTheStoreAtTheLocalDeadline(t 
 	clockMu.Lock()
 	localNow = start.Add(31 * time.Second)
 	clockMu.Unlock()
+	// Until the watchdog steps down a late renewal can still continue the
+	// same term, so the store refuses the write retryably (review round 1,
+	// H1), without locking the row.
+	saved, err = store.SaveTestInitialProvenanceIfLeaseHeld("ha19-deposed-2", storage.DefaultProjectID, map[string]any{"total_vusers": 2}, executionLeaseName, owner)
+	if saved || !errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
+		t.Fatalf("write with a token past its local deadline, term not yet ended = (%v, %v), want the retryable local-deadline error", saved, err)
+	}
+	// The step-down at the deadline (here through IsLeader, as the watchdog
+	// does) ends the term: the token is now refused as not held.
+	if leadership.IsLeader() {
+		t.Fatal("still leading past the local deadline")
+	}
 	saved, err = store.SaveTestInitialProvenanceIfLeaseHeld("ha19-deposed-2", storage.DefaultProjectID, map[string]any{"total_vusers": 2}, executionLeaseName, owner)
 	if err != nil || saved {
-		t.Fatalf("write with a token past its local deadline = (%v, %v), want (false, nil)", saved, err)
+		t.Fatalf("write with a deposed token = (%v, %v), want (false, nil)", saved, err)
 	}
 	lease, err := store.GetSchedulerLease(executionLeaseName)
 	if err != nil {

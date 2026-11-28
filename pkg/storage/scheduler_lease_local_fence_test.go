@@ -24,13 +24,13 @@ func TestSQLiteFencedWriteIsRefusedOnceTheWritersLocalDeadlineHasPassed(t *testi
 	if acquired, err := store.TryAcquireSchedulerLease(testExecutionLeaseName, "owner-a", time.Time{}, time.Minute); err != nil || !acquired {
 		t.Fatalf("acquire = (%v, %v)", acquired, err)
 	}
-	// The database lease is valid for another minute, but the writer itself
-	// no longer considers the term valid (its watchdog stepped it down).
+	// The database lease is valid for another minute, but the writer's own
+	// term for the token has ended (its watchdog stepped it down).
 	asked := 0
 	unregister := store.RegisterSchedulerLeaseLocalDeadline(func(name, owner string) (time.Duration, bool) {
 		asked++
 		if name == testExecutionLeaseName && owner == "owner-a" {
-			return -time.Millisecond, true
+			return SchedulerLeaseTokenRefused, true
 		}
 		return 0, false
 	})
@@ -55,6 +55,38 @@ func TestSQLiteFencedWriteIsRefusedOnceTheWritersLocalDeadlineHasPassed(t *testi
 	saved, err = store.SaveTestInitialProvenanceIfLeaseHeld("local-deadline-passed", DefaultProjectID, map[string]any{"total_vusers": 1}, testExecutionLeaseName, "owner-a")
 	if err != nil || !saved {
 		t.Fatalf("write after unregistering = (%v, %v), want (true, nil)", saved, err)
+	}
+}
+
+// A writer at its local deadline whose term has not ended (a renewal may
+// still continue it) is refused retryably, not as "lease not held": callers
+// would otherwise drop the transition for good while the same term goes on.
+func TestSQLiteFencedWriteAtTheLocalDeadlineIsRetryableNotLost(t *testing.T) {
+	store := newHAFencingStore(t)
+	seedLocalFenceTest(t, store, "local-deadline-uncertain")
+	if acquired, err := store.TryAcquireSchedulerLease(testExecutionLeaseName, "owner-a", time.Time{}, time.Minute); err != nil || !acquired {
+		t.Fatalf("acquire = (%v, %v)", acquired, err)
+	}
+	remaining := -time.Millisecond
+	unregister := store.RegisterSchedulerLeaseLocalDeadline(func(name, owner string) (time.Duration, bool) {
+		if name == testExecutionLeaseName && owner == "owner-a" {
+			return remaining, true
+		}
+		return 0, false
+	})
+	defer unregister()
+	saved, err := store.SaveTestInitialProvenanceIfLeaseHeld("local-deadline-uncertain", DefaultProjectID, map[string]any{"total_vusers": 1}, testExecutionLeaseName, "owner-a")
+	if saved || !errors.Is(err, ErrSchedulerLeaseLocalDeadline) {
+		t.Fatalf("write at the local deadline = (%v, %v), want ErrSchedulerLeaseLocalDeadline", saved, err)
+	}
+	result, err := store.UpdateTestStatusIfActiveAndLeaseHeld("local-deadline-uncertain", "FAILED", nil, "stop", testExecutionLeaseName, "owner-a")
+	if result == TestStatusTransitionFenced || !errors.Is(err, ErrSchedulerLeaseLocalDeadline) {
+		t.Fatalf("transition at the local deadline = (%q, %v), want a retryable error, not fenced", result, err)
+	}
+	// The renewal lands: the same term goes on, and the retry succeeds.
+	remaining = time.Minute
+	if saved, err := store.SaveTestInitialProvenanceIfLeaseHeld("local-deadline-uncertain", DefaultProjectID, map[string]any{"total_vusers": 1}, testExecutionLeaseName, "owner-a"); err != nil || !saved {
+		t.Fatalf("retry after the renewal = (%v, %v), want (true, nil)", saved, err)
 	}
 }
 

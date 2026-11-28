@@ -60,7 +60,7 @@ func saveFencedProbe(t *testing.T, store *storage.SQLiteStore, id, owner string)
 		t.Fatal(err)
 	}
 	saved, err := store.SaveTestInitialProvenanceIfLeaseHeld(id, storage.DefaultProjectID, map[string]any{"total_vusers": 1}, executionLeaseName, owner)
-	if err != nil {
+	if err != nil && !errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline) {
 		t.Fatalf("fenced write with %s: %v", owner, err)
 	}
 	return saved
