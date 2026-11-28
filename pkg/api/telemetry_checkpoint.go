@@ -305,11 +305,15 @@ type telemetryCheckpoint struct {
 	JointStreamsTruncated bool                 `json:",omitempty"`
 	Coverage              map[string]durableSpans
 	Requirements          map[string][2]int64
-	Cursors               []durableCoverage
-	Collections           []TelemetryCollectionEvidence
-	CollectionsTruncated  bool
-	Truncated, Adopted    bool
-	RenderPopulation      *durableRenderPopulation `json:"RenderPopulation,omitempty"`
+	// Evacuated lists, sorted, the Requirements sources an evacuation
+	// retired (telemetrySourceRequirement.evacuated). An older checkpoint
+	// has none.
+	Evacuated            []string `json:",omitempty"`
+	Cursors              []durableCoverage
+	Collections          []TelemetryCollectionEvidence
+	CollectionsTruncated bool
+	Truncated, Adopted   bool
+	RenderPopulation     *durableRenderPopulation `json:"RenderPopulation,omitempty"`
 }
 
 func durableCounts(c runTotalsCounts) [4]int64 {
@@ -364,7 +368,11 @@ func captureTelemetryCheckpointLocked(test *ManagedTest) telemetryCheckpoint {
 	}
 	for source, r := range l.requirements {
 		cp.Requirements[source] = [2]int64{r.assignedAtMs, r.retiredAtMs}
+		if r.evacuated {
+			cp.Evacuated = append(cp.Evacuated, source)
+		}
 	}
+	sort.Strings(cp.Evacuated)
 	for source, c := range l.cursors {
 		cp.Cursors = append(cp.Cursors, durableCoverage{source, c.key.generation, c.key.epoch, c.epochStartedMs, c.sequence, c.windowSequence, c.endMs, durableMark(c.collection), c.terminal})
 	}
@@ -546,7 +554,14 @@ func decodeTelemetryCheckpoint(raw string, revision int64, test *ManagedTest, mi
 		l.coverage[source] = &coverageSpans{d.Spans, d.Truncated}
 	}
 	for source, r := range cp.Requirements {
-		l.requirements[source] = &telemetrySourceRequirement{r[0], r[1]}
+		l.requirements[source] = &telemetrySourceRequirement{assignedAtMs: r[0], retiredAtMs: r[1]}
+	}
+	for i, source := range cp.Evacuated {
+		requirement := l.requirements[source]
+		if requirement == nil || requirement.retiredAtMs <= 0 || i > 0 && cp.Evacuated[i-1] >= source {
+			return nil, a, fmt.Errorf("invalid evacuated source")
+		}
+		requirement.evacuated = true
 	}
 	for _, c := range cp.Cursors {
 		if l.cursors[c.Source] != nil || c.Generation > cp.Generation {

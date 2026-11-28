@@ -1001,7 +1001,7 @@ sourceFenced:
 	// Coverage stops requiring the evacuated source and requires each
 	// replacement from now.
 	evacuatedAt := time.Now()
-	telemetrySourceLedgerLocked(test).retire(target, evacuatedAt)
+	telemetrySourceLedgerLocked(test).retireEvacuated(target, evacuatedAt)
 	if restart != nil {
 		// The checkpoint written below records that this failover restarted
 		// the share, so a later archive says so.
