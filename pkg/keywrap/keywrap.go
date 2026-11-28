@@ -10,6 +10,12 @@ const (
 	MasterKeyEnvVar     = "APEXLOAD_WRAPPING_MASTER_KEY"
 	KeyVaultKeyIDEnvVar = "APEXLOAD_WRAPPING_KEY_VAULT_KEY_ID"
 	KMSKeyIDEnvVar      = "APEXLOAD_WRAPPING_KMS_KEY_ID"
+
+	// A previous key, while rotating: envelopes it sealed still open, and new
+	// ones are sealed with the active key above. At most one may be set.
+	PreviousMasterKeyEnvVar     = "APEXLOAD_WRAPPING_PREVIOUS_MASTER_KEY"
+	PreviousKeyVaultKeyIDEnvVar = "APEXLOAD_WRAPPING_PREVIOUS_KEY_VAULT_KEY_ID"
+	PreviousKMSKeyIDEnvVar      = "APEXLOAD_WRAPPING_PREVIOUS_KMS_KEY_ID"
 )
 
 // ErrUnwrapAuthentication reports that a wrapped key cannot be opened with the

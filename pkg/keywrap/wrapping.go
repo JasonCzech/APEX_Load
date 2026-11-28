@@ -283,7 +283,57 @@ func validVersionedKeyVaultKeyPath(escapedPath string) bool {
 	return true
 }
 
+// NewConfiguredKeyWrapper builds the wrapping key the environment selects. When
+// a previous key is configured too (one of the Previous*EnvVar variables), it
+// returns a KeyRingWrapper: new envelopes are sealed with the active key, and
+// existing ones open with either, so a key can be rotated without refusing
+// what the previous key sealed.
 func NewConfiguredKeyWrapper(allowKeyring bool) (KeyWrapper, error) {
+	active, err := newConfiguredActiveKeyWrapper(allowKeyring)
+	if err != nil {
+		return nil, err
+	}
+	previous, err := newConfiguredPreviousKeyWrapper()
+	if err != nil {
+		return nil, err
+	}
+	if previous == nil {
+		return active, nil
+	}
+	return NewKeyRingWrapper(active, previous)
+}
+
+// newConfiguredPreviousKeyWrapper builds the previous wrapping key the
+// environment names, or nil when none is set.
+func newConfiguredPreviousKeyWrapper() (KeyWrapper, error) {
+	master := strings.TrimSpace(os.Getenv(PreviousMasterKeyEnvVar))
+	vaultKeyID := strings.TrimSpace(os.Getenv(PreviousKeyVaultKeyIDEnvVar))
+	kmsKeyARN := strings.TrimSpace(os.Getenv(PreviousKMSKeyIDEnvVar))
+	set := 0
+	for _, value := range []string{master, vaultKeyID, kmsKeyARN} {
+		if value != "" {
+			set++
+		}
+	}
+	switch {
+	case set > 1:
+		return nil, fmt.Errorf("more than one of %s, %s and %s is set; configure at most one previous wrapping key",
+			PreviousMasterKeyEnvVar, PreviousKeyVaultKeyIDEnvVar, PreviousKMSKeyIDEnvVar)
+	case master != "":
+		key, err := DecodeConfiguredKey(master)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", PreviousMasterKeyEnvVar, err)
+		}
+		return NewLocalAESKeyWrapper(LocalKeyOptions{Key: key, KeyID: "env:" + PreviousMasterKeyEnvVar})
+	case vaultKeyID != "":
+		return NewAzureKeyVaultKeyWrapper(vaultKeyID, nil, nil)
+	case kmsKeyARN != "":
+		return NewAwsKMSKeyWrapper(kmsKeyARN, nil, nil)
+	}
+	return nil, nil
+}
+
+func newConfiguredActiveKeyWrapper(allowKeyring bool) (KeyWrapper, error) {
 	vaultKeyID := strings.TrimSpace(os.Getenv(KeyVaultKeyIDEnvVar))
 	kmsKeyARN := strings.TrimSpace(os.Getenv(KMSKeyIDEnvVar))
 	if vaultKeyID != "" && kmsKeyARN != "" {

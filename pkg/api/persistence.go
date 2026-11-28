@@ -20,9 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
-	"github.com/jasonczech/apexload/pkg/internal/boundedtext"
 	"github.com/jasonczech/apexload/pkg/protocol"
-	"github.com/jasonczech/apexload/pkg/scrub"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -1512,11 +1510,11 @@ func (tr *TestRunner) reconcileStoredActiveTestFrom(test *ManagedTest, prefetch 
 		// drop that before truncation can leave a fragment of it.
 		newError := strings.ReplaceAll(withoutEvacuationIntervention(test.Error), legacyInterruptedDistributedStopReason, reason)
 		if !strings.Contains(newError, reason) {
-			if newError == "" {
-				newError = reason
-			} else {
-				newError = boundedtext.TruncateUTF8(scrub.Value(newError, scrub.Policy{}), 1024) + "; " + reason
-			}
+			// Record the outcome in pending-proof form, as a successor's hold
+			// does, so the run ends the same however it is finalized: a stop
+			// that was in flight ABORTED, anything else FAILED
+			// (interruptedRunOutcome, stoppingRunAdoptionOutcome).
+			newError = reconciledInterruptedRunHoldReason(test.Status, newError) + "; " + reason
 		}
 		if test.Status == "STOPPING" && test.Error == newError {
 			return nil

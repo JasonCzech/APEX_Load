@@ -302,16 +302,29 @@ restore the old goroutines or protocol sessions from a volume.
 
 Every controller of an HA installation must use the same wrapping key. The first
 controller to start records a key canary (a random value sealed with its key) in
-the metadata store; a controller whose key cannot open it does not contend for
-execution leadership, logs `refusing execution leadership: wrapping key
-mismatch`, and reports the `metadata_store` readiness check `not_ready`
-(`reason: wrapping_key_mismatch`). Fix its key configuration and restart it. A
-key ring whose previous key sealed the canary is accepted and reseals it under
-the new key. If the installation's key was replaced on purpose, accepting that
-what the old key sealed can no longer be opened, start one controller once with
-`APEXLOAD_WRAPPING_KEY_REBIND=1` to record a canary for the new key. A key
-service that cannot be reached is retried for 30 seconds; the controller then
-contends without the check.
+the metadata store, after checking that its key opens what the installation
+already sealed (the authoring receipt key, stored runs' adoption tokens); a
+controller whose key cannot open the canary, or none of that data when there is
+no canary yet, does not contend for execution leadership, logs `refusing
+execution leadership: wrapping key mismatch` with the remediation, and reports
+the `metadata_store` readiness check `not_ready` (`reason:
+wrapping_key_mismatch`). Fix its key configuration and restart it.
+
+To rotate the wrapping key, set the new key in the usual variable and the old
+one in exactly one of `APEXLOAD_WRAPPING_PREVIOUS_MASTER_KEY`,
+`APEXLOAD_WRAPPING_PREVIOUS_KEY_VAULT_KEY_ID` (for example the previous version
+of a versioned Key Vault key) or `APEXLOAD_WRAPPING_PREVIOUS_KMS_KEY_ID` on every
+controller. Envelopes either key sealed then open, new ones are sealed with the
+new key, and the canary is sealed again under it. Remove the previous key once
+the data it sealed has been rewrapped or is no longer needed.
+
+If the installation's key was replaced on purpose, accepting that what the old
+key sealed can no longer be opened, start one controller with
+`APEXLOAD_WRAPPING_KEY_REBIND=1`: its first check records a canary for the new
+key. Unset the variable afterwards; while it is set, the `metadata_store`
+readiness check is `degraded` (`reason: wrapping_key_rebind_set`). A key service
+that cannot be reached is retried; after 30 seconds of such failures in a row
+the controller contends without the check, but never once its key was refused.
 
 Inspect `/api/v1/system/execution-readiness` for recovery/admission state and the
 run's continuity history for adopted generations and observation gaps. Missing

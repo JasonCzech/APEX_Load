@@ -94,6 +94,8 @@ type adoptedRunResume struct {
 	// failure for Phase B to apply (archive publication needs admission).
 	secured       bool
 	secureFailure string
+	// securing is set once Phase A has started securing the run.
+	securing bool
 	// restart, when set, is a missing evacuation replacement Phase B restarts
 	// before the run resumes; restarted lists the replacements that took it.
 	restart   *adoptedRunRestart
@@ -443,6 +445,7 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 			}
 		}
 	}()
+	var secures sync.WaitGroup
 	var cancelSteps []context.CancelFunc
 	defer func() {
 		for _, cancel := range cancelSteps {
@@ -454,7 +457,7 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 		// that gave up on a generator that did not answer, or an earlier run
 		// whose generator answered its claim and then hung, must not leave this
 		// run's generators an expired one (HA-03).
-		stepCtx, cancelStep := runAdoptionStepContext(ctx, leaseDeadline)
+		stepCtx, cancelStep := tr.runAdoptionStepContext(ctx, generation, ownerID)
 		cancelSteps = append(cancelSteps, cancelStep)
 		adopted := make(map[string]generatorClient)
 		completed := make(map[string]generatorClient)
@@ -696,60 +699,75 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 			}
 			tr.installAdoptedRun(b, candidate, adopted, completed, archives, generation, ownerID)
 		})
+		// Secure the run at once, while later runs' steps go on: the claim
+		// gave its generators one supervision TTL to hear from this term.
+		tr.startSecuringAdoptedRun(b, candidate.test, &secures)
 	}
+	secures.Wait()
 	tr.secureAdoptedRuns(b)
 	return nil
 }
 
 // secureAdoptedRuns re-establishes generator run leases and supervision for
-// every run Phase A adopted, before admission opens. The adoption claim gave
-// each generator one supervision TTL to hear from the successor; leaving the
-// re-claim to Phase B made the run's survival depend on how long the rest of
-// acquisition recovery takes. Failures are recorded for Phase B to apply.
+// every run Phase A adopted that is not secured or being secured yet, before
+// admission opens. The adoption claim gave each generator one supervision TTL
+// to hear from the successor; leaving the re-claim to Phase B made the run's
+// survival depend on how long the rest of acquisition recovery takes, which
+// is why Phase A starts securing each run as soon as it is installed
+// (startSecuringAdoptedRun). Failures are recorded for Phase B to apply.
 func (tr *TestRunner) secureAdoptedRuns(b *distributedExecutionBackend) {
 	tr.mu.RLock()
 	tests := make([]*ManagedTest, 0)
 	for _, test := range tr.tests {
-		if resume := test.adoptedResume; resume != nil && resume.finishStatus == "" && len(resume.adopted) > 0 && !resume.secured && resume.secureFailure == "" {
-			tests = append(tests, test)
-		}
+		tests = append(tests, test)
 	}
 	tr.mu.RUnlock()
 	var secures sync.WaitGroup
 	for _, test := range tests {
-		secures.Add(1)
-		go func() {
-			defer secures.Done()
-			tr.mu.RLock()
-			resume := test.adoptedResume
-			executionCtx := test.executionCtx
-			token := test.remoteRunSupervisionToken
-			active := tr.tests[test.ID] == test && runAdoptionStatus(test.Status) && test.Status != "STOPPING"
-			tr.mu.RUnlock()
-			if resume == nil || !active || executionCtx == nil {
-				return
-			}
-			message := func() (message string) {
-				defer func() {
-					if recovered := recover(); recovered != nil {
-						slog.Error("securing an adopted run panicked", "test_id", test.ID, "panic", recovered)
-						message = fmt.Sprintf("internal error while re-establishing generator supervision (%v)", recovered)
-					}
-				}()
-				return tr.secureAdoptedRunSupervision(b, test, resume, executionCtx, token)
-			}()
-			tr.mu.Lock()
-			if test.adoptedResume == resume {
-				if message != "" {
-					resume.secureFailure = message
-				} else {
-					resume.secured = true
-				}
-			}
-			tr.mu.Unlock()
-		}()
+		tr.startSecuringAdoptedRun(b, test, &secures)
 	}
 	secures.Wait()
+}
+
+// startSecuringAdoptedRun secures test in the background, counted on secures,
+// when Phase A installed it to resume and nothing secures it yet.
+func (tr *TestRunner) startSecuringAdoptedRun(b *distributedExecutionBackend, test *ManagedTest, secures *sync.WaitGroup) {
+	tr.mu.Lock()
+	resume := test.adoptedResume
+	if resume == nil || resume.finishStatus != "" || len(resume.adopted) == 0 || resume.secured || resume.secureFailure != "" || resume.securing {
+		tr.mu.Unlock()
+		return
+	}
+	resume.securing = true
+	executionCtx := test.executionCtx
+	token := test.remoteRunSupervisionToken
+	active := tr.tests[test.ID] == test && runAdoptionStatus(test.Status) && test.Status != "STOPPING"
+	tr.mu.Unlock()
+	if !active || executionCtx == nil {
+		return
+	}
+	secures.Add(1)
+	go func() {
+		defer secures.Done()
+		message := func() (message string) {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					slog.Error("securing an adopted run panicked", "test_id", test.ID, "panic", recovered)
+					message = fmt.Sprintf("internal error while re-establishing generator supervision (%v)", recovered)
+				}
+			}()
+			return tr.secureAdoptedRunSupervision(b, test, resume, executionCtx, token)
+		}()
+		tr.mu.Lock()
+		if test.adoptedResume == resume {
+			if message != "" {
+				resume.secureFailure = message
+			} else {
+				resume.secured = true
+			}
+		}
+		tr.mu.Unlock()
+	}()
 }
 
 // secureAdoptedRunSupervision moves an adopted run's generator-side keepalives
@@ -895,8 +913,15 @@ func checkpointTargets(checkpoint runContinuityCheckpoint) []string {
 
 // runAdoptionStepContext is the context for one run's steps after a claim
 // pass made on pass: what is left of pass, but at least runAdoptionStepFloor
-// from now, and never past the lease deadline the claims were bounded by.
-func runAdoptionStepContext(pass context.Context, leaseDeadline time.Time) (context.Context, context.CancelFunc) {
+// from now, and never past the execution lease's current deadline. The lease
+// is renewed while the steps run, so the deadline is read for each run, not
+// once before the pass; a term this replica no longer holds gets an ended
+// context.
+func (tr *TestRunner) runAdoptionStepContext(pass context.Context, generation uint64, ownerID string) (context.Context, context.CancelFunc) {
+	current, owner, leaseDeadline, err := tr.generatorExecutionClaim()
+	if err != nil || current != generation || owner != ownerID {
+		leaseDeadline = time.Now()
+	}
 	deadline := time.Now().Add(runAdoptionStepFloor)
 	if passDeadline, ok := pass.Deadline(); ok && passDeadline.After(deadline) {
 		deadline = passDeadline
@@ -1263,6 +1288,15 @@ func (tr *TestRunner) bindRunAdoptionOutcome(b *distributedExecutionBackend, tes
 			_ = client.Close()
 		}
 		slog.Warn("run could not be bound to the new controller term", "test_id", test.ID, "outcome", status, "error", err)
+		// Without a runtime or a hold the run would be out of reach of the
+		// settle loop and the attestation for the rest of the term. Hold it
+		// as interrupted with the decided outcome; when this term's lease is
+		// already gone the write fails and the next term adopts it again.
+		reason := adoptedRunStopUncertaintyMessage(&adoptedRunResume{finishStatus: status, finishMessage: message},
+			fmt.Errorf("the run could not be bound to this controller term: %w", err))
+		if holdErr := tr.holdInterruptedDistributedRun(test, reason); holdErr != nil {
+			slog.Warn("run that could not be bound was not held as interrupted either; the next term adopts it", "test_id", test.ID, "error", holdErr)
+		}
 	}
 }
 
@@ -1387,7 +1421,7 @@ func (tr *TestRunner) confirmAdoptedRunStopped(b *distributedExecutionBackend, t
 	}()
 	// Stops for the generators that answered go out on a context of their own,
 	// whatever the claim pass spent on one that did not (HA-03).
-	stepCtx, cancelSteps := runAdoptionStepContext(ctx, leaseDeadline)
+	stepCtx, cancelSteps := tr.runAdoptionStepContext(ctx, generation, ownerID)
 	defer cancelSteps()
 	var failures []error
 	for _, target := range resume.finishTargets {
