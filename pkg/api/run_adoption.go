@@ -44,6 +44,18 @@ const (
 	defaultRunAdoptionGrace = 45 * time.Second
 	// runAdoptionClaimBudget bounds the whole Phase A claim pass.
 	runAdoptionClaimBudget = 15 * time.Second
+	// runAdoptionTargetClaimBudget bounds one direct generator's claim inside
+	// that pass, retries included. A generator that does not answer (the lazily
+	// dialled gRPC client reports codes.Unavailable, or the call hangs) is given
+	// up on after it, so it cannot spend the budget of the generators that did
+	// answer. Reverse (tunnel) generators keep the whole pass, since they may
+	// still be reconnecting; the steps after the pass have their own context
+	// either way (runAdoptionStepContext).
+	runAdoptionTargetClaimBudget = 4 * time.Second
+	// runAdoptionStepFloor is the least time the steps after a claim pass
+	// (capacity confirmations, evacuation commits, stops) get, however long
+	// the pass took. They are bounded by the lease deadline as well.
+	runAdoptionStepFloor = 5 * time.Second
 	// runAdoptionKeeperWait bounds how long the epoch keeper defers to
 	// reconcile before claiming anyway (orphans are then fenced, runs fail).
 	runAdoptionKeeperWait       = 20 * time.Second
@@ -69,6 +81,15 @@ type adoptedRunResume struct {
 	// A successor cannot publish finishStatus until each has positive stop or
 	// terminal proof; a missing generator can outlive the controller lease.
 	finishTargets []string
+	// interruptedRunProof marks the stop proof of a run held as interrupted,
+	// made by the settle loop with no runtime of its own. It counts a
+	// generator that accepts this term's claim and knows nothing of the run
+	// (UNKNOWN_TEST, not finalizing; an accepted claim means every older
+	// generation's work on it is fenced): one that returned as a replacement
+	// or after its fence removed the run. And it stops with the durable
+	// intent's token, which is what the generators adopted under, whatever
+	// token a failed adoption bound. Phase B keeps its stricter rules.
+	interruptedRunProof bool
 	// secured is set once Phase A has re-established the run's generator
 	// leases and supervision under the rotated token; secureFailure carries a
 	// failure for Phase B to apply (archive publication needs admission).
@@ -313,6 +334,30 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 				// with the same durable token lineage when key access returns.
 				return fmt.Errorf("access run adoption key material for %s: %w", test.ID, decodeErr)
 			}
+			if errors.Is(decodeErr, errRunAdoptionKeyMismatch) && rollback == nil && rollForward == nil && restart == nil {
+				// The configured wrapping key can never open this run's key
+				// material (HA-05). Retrying would keep acquisition closed for
+				// every run on every replica. Do what a controller without a key
+				// does: no generator is offered the run, so the claims fence it,
+				// and the run is held as an interrupted run until its generators
+				// prove it stopped or an administrator attests it.
+				tr.dropRunRendezvous(test.ID, executionLeaseTerm{ownerID: ownerID, generation: generation})
+				slog.Warn("run adoption key material cannot be opened with this controller's wrapping key; holding the run as interrupted", "test_id", test.ID, "error", decodeErr)
+				detail := fmt.Sprintf("controller failover: the run could not be adopted: %v", decodeErr)
+				tr.mu.RLock()
+				prior := strings.TrimSpace(withoutInterruptedDistributedStopReason(test.Error))
+				tr.mu.RUnlock()
+				if prior != "" && !strings.Contains(prior, detail) {
+					// Keep a stopping run's reason first (an operator abort, an
+					// uncertainty cause), as reconcile does for a run with no key,
+					// so a later term still classifies its outcome by it.
+					detail = prior + "; " + detail
+				}
+				if err := tr.holdInterruptedDistributedRun(test, detail); err != nil {
+					return fmt.Errorf("hold unadoptable run %s: %w", test.ID, err)
+				}
+				continue
+			}
 			if rollback != nil {
 				// Nothing was adopted. The journal's participants may still run, so
 				// keep the run STOPPING as a non-rollback successor would.
@@ -406,6 +451,11 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 			}
 		}
 	}()
+	// The steps that follow the claims get their own context: a pass that gave
+	// up on a generator that did not answer must not leave the generators that
+	// did with an expired one (HA-03).
+	stepCtx, cancelSteps := runAdoptionStepContext(ctx, leaseDeadline)
+	defer cancelSteps()
 	for _, candidate := range candidates {
 		adopted := make(map[string]generatorClient)
 		completed := make(map[string]generatorClient)
@@ -423,7 +473,7 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 		for _, target := range candidate.targets {
 			priorStopped := candidate.stopping && slices.Contains(candidate.checkpoint.StoppedTargets, target)
 			if slices.Contains(candidate.checkpoint.CompletedTargets, target) || priorStopped {
-				client, dialErr := b.retainRunAdoptionTarget(ctx, results, target)
+				client, dialErr := b.retainRunAdoptionTarget(stepCtx, results, target)
 				if dialErr != nil {
 					if !priorStopped {
 						problems = append(problems, fmt.Sprintf("%s: reconnect completed generator: %v", target, dialErr))
@@ -449,7 +499,7 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 			}
 			// Each run owns its transport handle: completing one run must not
 			// disconnect other runs adopted in the same batched epoch claim.
-			client, clientErr := b.retainAdoptionClient(ctx, target, result.client)
+			client, clientErr := b.retainAdoptionClient(stepCtx, target, result.client)
 			if clientErr != nil {
 				problems = append(problems, fmt.Sprintf("%s: retain generator client: %v", target, clientErr))
 				continue
@@ -488,7 +538,7 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 			if reachable[target] != nil || archives[target] != nil {
 				continue
 			}
-			client, archiveErr := b.retainRunAdoptionTarget(ctx, results, target)
+			client, archiveErr := b.retainRunAdoptionTarget(stepCtx, results, target)
 			if archiveErr != nil {
 				slog.Warn("could not reconnect retired generator archive after failover", "test_id", candidate.test.ID, "target", target, "error", archiveErr)
 				continue
@@ -520,7 +570,7 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 				}()
 				if len(problems) == 0 {
 					var rollbackProblems []string
-					restoredStandbys, rollbackProblems = tr.completeRunEvacuationRollback(ctx, candidate, results, completed, completions, generation, ownerID)
+					restoredStandbys, rollbackProblems = tr.completeRunEvacuationRollback(stepCtx, candidate, results, completed, completions, generation, ownerID)
 					problems = append(problems, rollbackProblems...)
 					journalKept = len(rollbackProblems) > 0
 				}
@@ -580,7 +630,7 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 					}
 				}()
 				if len(problems) == 0 {
-					rollForwardProblems := tr.completeRunEvacuationRollForward(ctx, b, candidate, adopted, completed, completions, capacityClients, generation, ownerID)
+					rollForwardProblems := tr.completeRunEvacuationRollForward(stepCtx, b, candidate, adopted, completed, completions, capacityClients, generation, ownerID)
 					problems = append(problems, rollForwardProblems...)
 					journalKept = len(rollForwardProblems) > 0
 				}
@@ -605,7 +655,7 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 					}
 				}()
 				if len(problems) == 0 {
-					problems = append(problems, tr.prepareRunEvacuationRestart(ctx, candidate, results, reachable, adopted, completed, completions, refused, capacityClients, generation, ownerID)...)
+					problems = append(problems, tr.prepareRunEvacuationRestart(stepCtx, candidate, results, reachable, adopted, completed, completions, refused, capacityClients, generation, ownerID)...)
 				}
 				if len(problems) > 0 {
 					intentKept = false
@@ -626,7 +676,7 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 				intentKept = false
 				return
 			} else if len(problems) == 0 {
-				if err := tr.adoptPodCapacity(ctx, candidate.test.ID, capacityClients, generation, ownerID); err != nil {
+				if err := tr.adoptPodCapacity(stepCtx, candidate.test.ID, capacityClients, generation, ownerID); err != nil {
 					problems = append(problems, "capacity ownership transfer: "+err.Error())
 				}
 			}
@@ -844,8 +894,20 @@ func checkpointTargets(checkpoint runContinuityCheckpoint) []string {
 	return targets
 }
 
+// runAdoptionStepContext is the context for the steps after a claim pass made
+// on pass: what is left of pass, but at least runAdoptionStepFloor, and never
+// past the lease deadline the claims were bounded by.
+func runAdoptionStepContext(pass context.Context, leaseDeadline time.Time) (context.Context, context.CancelFunc) {
+	deadline := time.Now().Add(runAdoptionStepFloor)
+	if passDeadline, ok := pass.Deadline(); ok && passDeadline.After(deadline) {
+		deadline = passDeadline
+	}
+	return context.WithDeadline(context.Background(), minTime(leaseDeadline, deadline))
+}
+
 // claimRunAdoptions sends each generator its first claim of generation,
-// carrying every adoption for that generator.
+// carrying every adoption for that generator. Each generator's claim, retries
+// included, is bounded by runAdoptionTargetClaimBudget inside ctx.
 func (b *distributedExecutionBackend) claimRunAdoptions(ctx context.Context, byTarget map[string][]generatorrpc.RunAdoption, generation uint64, ownerID string, leaseDeadline time.Time) map[string]runAdoptionTargetResult {
 	results := make(map[string]runAdoptionTargetResult, len(byTarget))
 	var mu sync.Mutex
@@ -861,20 +923,37 @@ func (b *distributedExecutionBackend) claimRunAdoptions(ctx context.Context, byT
 			defer releaseSlot.Do(func() { <-slots })
 			defer workers.Done()
 			result := runAdoptionTargetResult{}
-			dialCtx, dialCancel := context.WithTimeout(ctx, b.timeout)
+			// This generator's own deadline: one that does not answer is given
+			// up on when it passes, not when the whole pass's context ends. A
+			// reverse (tunnel) generator keeps the whole pass: after a leader
+			// loss it redials the gateway with a backoff of up to 15 s, so its
+			// transport may still be arriving, and it holds the runs meanwhile.
+			targetCtx, targetCancel := context.WithCancel(ctx)
+			if _, reverse := generatorrpc.ReverseGeneratorID(target); !reverse {
+				targetCancel()
+				targetCtx, targetCancel = context.WithTimeout(ctx, runAdoptionTargetClaimBudget)
+			}
+			defer targetCancel()
+			dialCtx, dialCancel := context.WithTimeout(targetCtx, b.timeout)
 			client, err := b.dial(dialCtx, target)
 			dialCancel()
 			if err == nil {
 				var claim generatorrpc.ExecutionEpochResult
 				for {
-					claim, err = claimGeneratorExecutionEpochWithAdoptions(ctx, client, generation, ownerID, leaseDeadline, b.generatorEpochKeeperTransit(), adoptions)
-					if err == nil || ctx.Err() != nil || (status.Code(err) != codes.Unavailable && status.Code(err) != codes.DeadlineExceeded) {
+					claim, err = claimGeneratorExecutionEpochWithAdoptions(targetCtx, client, generation, ownerID, leaseDeadline, b.generatorEpochKeeperTransit(), adoptions)
+					if err == nil || targetCtx.Err() != nil || (status.Code(err) != codes.Unavailable && status.Code(err) != codes.DeadlineExceeded) {
 						break
 					}
 					// The reconnect or acknowledgement may lag the first attempt.
 					// Retrying the same token rotation confirms an applied adoption.
-					if !waitForGeneratorEpochKeeper(ctx, 100*time.Millisecond) {
+					if !waitForGeneratorEpochKeeper(targetCtx, 100*time.Millisecond) {
 						break
+					}
+					// A lazily dialled channel would otherwise wait out gRPC's
+					// reconnect backoff (about 1, 2.6, then 5 s), longer than
+					// this generator's claim budget, and miss one that is back.
+					if reconnecting, ok := client.(interface{ ResetConnectBackoff() }); ok {
+						reconnecting.ResetConnectBackoff()
 					}
 				}
 				if err == nil && !claim.AdoptionSupported {
@@ -1127,7 +1206,9 @@ func (tr *TestRunner) finishStoppingRunAdoption(b *distributedExecutionBackend, 
 func stoppingRunAdoptionOutcome(reason string) (status, message string) {
 	// Adoption replaces the evacuation journal, so the resolve instruction
 	// recorded with an uncertain evacuation no longer applies.
-	reason = strings.TrimSpace(withoutEvacuationIntervention(reason))
+	// Nor does the interrupted-run guidance of a run an earlier term held
+	// after failing to adopt it: this term adopts it again.
+	reason = strings.TrimSpace(withoutInterruptedDistributedStopReason(withoutEvacuationIntervention(reason)))
 	if strings.HasPrefix(reason, "controller failover: pending ABORTED cleanup proof:") {
 		return "ABORTED", reason
 	}
@@ -1206,7 +1287,15 @@ func (tr *TestRunner) confirmAdoptedRunStopped(b *distributedExecutionBackend, t
 		return fmt.Errorf("replay stop-proof adoption intent: %w", err)
 	}
 	if !slices.Equal(adoption.NewToken, token[:]) {
-		return fmt.Errorf("%w: installed token differs from the durable intent", errUnprovableRunAdoptionStop)
+		durable := slices.ContainsFunc(checkpoint.PendingAdoptions, func(intent runAdoptionIntent) bool {
+			return intent.Generation == generation && intent.OwnerID == ownerID
+		})
+		if !resume.interruptedRunProof || !durable || len(adoption.NewToken) != len(token) {
+			return fmt.Errorf("%w: installed token differs from the durable intent", errUnprovableRunAdoptionStop)
+		}
+		// A held run has no runtime here; the generators adopted it under the
+		// durable intent's token, whatever a failed adoption bound.
+		copy(token[:], adoption.NewToken)
 	}
 	for target := range byTarget {
 		byTarget[target] = []generatorrpc.RunAdoption{adoption}
@@ -1219,6 +1308,10 @@ func (tr *TestRunner) confirmAdoptedRunStopped(b *distributedExecutionBackend, t
 			}
 		}
 	}()
+	// Stops for the generators that answered go out on a context of their own,
+	// whatever the claim pass spent on one that did not (HA-03).
+	stepCtx, cancelSteps := runAdoptionStepContext(ctx, leaseDeadline)
+	defer cancelSteps()
 	var failures []error
 	for _, target := range resume.finishTargets {
 		if slices.Contains(checkpoint.CompletedTargets, target) || slices.Contains(checkpoint.StoppedTargets, target) {
@@ -1243,11 +1336,23 @@ func (tr *TestRunner) confirmAdoptedRunStopped(b *distributedExecutionBackend, t
 			checkpoint.StoppedTargets = append(checkpoint.StoppedTargets, target)
 			continue
 		}
+		if resume.interruptedRunProof && outcome.Outcome == pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_UNKNOWN_TEST && !outcome.Finalizing {
+			// The generator accepted this term's claim, so every older
+			// generation's work on it is fenced, and it holds neither an
+			// assignment nor a retained outcome of the run: a replacement pod,
+			// or one whose fence already removed the run.
+			if err := tr.persistRunAdoptionStoppedTarget(test, target, generation, ownerID); err != nil {
+				failures = append(failures, fmt.Errorf("%s: persist absence proof: %w", target, err))
+				continue
+			}
+			checkpoint.StoppedTargets = append(checkpoint.StoppedTargets, target)
+			continue
+		}
 		if outcome.Outcome != pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ADOPTED && outcome.Outcome != pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ALREADY_STOPPED {
 			failures = append(failures, fmt.Errorf("%s: adoption outcome %s does not prove stop", target, outcome.Outcome))
 			continue
 		}
-		stopCtx, stopCancel := context.WithTimeout(ctx, b.timeout)
+		stopCtx, stopCancel := context.WithTimeout(stepCtx, b.timeout)
 		stopped, stopErr := stopGeneratorTestWithToken(stopCtx, result.client, test.ID, false, generation, token[:])
 		stopCancel()
 		if stopErr != nil || !stopped.Acknowledged {
@@ -1493,6 +1598,20 @@ func (tr *TestRunner) resumeAdoptedRun(test *ManagedTest) {
 				return err
 			}
 			if err := tr.confirmAdoptedRunStopped(b, test, resume); err != nil {
+				if resume.finishStatus == "FAILED" && !errors.Is(err, errNotExecutionLeader) {
+					// A generator did not prove the failed adoption stopped,
+					// typically because it is gone (HA-07), or nothing here
+					// can prove it (an unusable checkpoint). Hold the run as an
+					// interrupted run: the settle loop keeps proving it (by
+					// replaying this term's adoption when one was offered, by
+					// epoch claims otherwise), and an administrator can attest
+					// a generator that will never answer.
+					slog.Warn("unadopted run is held as interrupted until its generators prove it stopped", "test_id", test.ID,
+						"error", boundedtext.TruncateUTF8(scrub.Value(err.Error(), scrub.Policy{}), maxAdoptedRunStopErrorBytes))
+					// The pending-proof form keeps the FAILED outcome and its reason
+					// across another takeover (stoppingRunAdoptionOutcome).
+					return tr.holdInterruptedDistributedRun(test, adoptedRunStopUncertaintyMessage(resume, fmt.Errorf("awaiting generator stop proof: %w", err)))
+				}
 				return tr.markAdoptedRunStopUncertain(test, resume, err)
 			}
 			return tr.completeAdoptedRunAfterStopProof(b, test, resume.finishStatus, resume.finishMessage)

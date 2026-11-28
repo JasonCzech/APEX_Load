@@ -630,6 +630,11 @@ func (tr *TestRunner) restoreRunLiveTables(ctx context.Context, test *ManagedTes
 			return unrecoverableLiveTableRestore(errors.New("invalid live table recovery metadata"))
 		}
 		cipher, err := restoreLiveTableCipher(ctx, tr.continuityKeyWrapper, record.ID, metadata.Key)
+		if errors.Is(err, keywrap.ErrUnwrapAuthentication) {
+			// Sealed under a different wrapping key: retrying cannot open it,
+			// neither for adoption nor for a later finalize-only restore.
+			return unrecoverableLiveTableRestore(fmt.Errorf("%w: live table recovery key", errRunAdoptionKeyMismatch))
+		}
 		if err != nil {
 			return fmt.Errorf("%w: live table recovery key is unavailable", errRunAdoptionKeyAccess)
 		}

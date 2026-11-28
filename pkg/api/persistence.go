@@ -1160,8 +1160,13 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 				executionFenceAtStart != "" && current.evacuationHoldOwner == executionFenceAtStart &&
 				(managedTest.Status == "RUNNING" || managedTest.Status == "PAUSED") &&
 				checkpoint == managedTest.continuityCheckpoint && interruptedRunEvacuation(checkpoint)
+			// So may an interrupted-run hold of a run this term failed to adopt
+			// (holdInterruptedDistributedRun), which this term's fence wrote.
+			heldInterrupted := status == "STOPPING" && hasInterruptedDistributedStopReason(stopReason) &&
+				executionFenceAtStart != "" && current.executionFence == executionFenceAtStart &&
+				!hasInterruptedDistributedStopReason(managedTest.Error) && runAdoptionStatus(managedTest.Status)
 			applyStoredManagedTestSnapshot(current, managedTest)
-			if (pendingStopProof || heldEvacuation) && !isTerminalTestStatus(managedTest.Status) {
+			if (pendingStopProof || heldEvacuation || heldInterrupted) && !isTerminalTestStatus(managedTest.Status) {
 				current.Status, current.Error = status, stopReason
 				setContinuityCheckpointLocked(current, checkpoint)
 			}
