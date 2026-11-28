@@ -864,6 +864,17 @@ func (s *Server) metadataStoreReadiness(ctx context.Context) SystemReadinessChec
 			Details: details,
 		}
 	}
+	if s.wrappingKey.rebindRequested() {
+		// The override is for one start; left set it would let a later
+		// misconfigured start replace the installation's key canary.
+		details["reason"] = "wrapping_key_rebind_set"
+		return SystemReadinessCheck{
+			Name:    "metadata_store",
+			Status:  readinessStatusDegraded,
+			Message: "metadata store is reachable, but " + wrappingKeyRebindEnvVar + " is set; unset it",
+			Details: details,
+		}
+	}
 	return SystemReadinessCheck{
 		Name:    "metadata_store",
 		Status:  readinessStatusReady,

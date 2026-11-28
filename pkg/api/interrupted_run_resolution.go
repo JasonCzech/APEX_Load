@@ -49,6 +49,22 @@ const (
 	adoptedRunPendingAbortedProofPrefix = "controller failover: pending ABORTED cleanup proof: "
 )
 
+// reconciledInterruptedRunHoldReason is the pending-proof reason acquisition
+// reconcile records for a run it holds as interrupted (it has no adoption to
+// decide by): a STOPPING run whose stop was an operator's (no reason) or a CI
+// abort's ends ABORTED, any other FAILED, keeping its earlier reason.
+func reconciledInterruptedRunHoldReason(status, reason string) string {
+	reason = strings.TrimSpace(reason)
+	prefix := adoptedRunPendingFailedProofPrefix
+	if status == "STOPPING" && (reason == "" || strings.HasPrefix(reason, "ci abort reason:")) {
+		prefix = adoptedRunPendingAbortedProofPrefix
+	}
+	if reason == "" {
+		return strings.TrimSpace(prefix)
+	}
+	return prefix + boundedtext.TruncateUTF8(scrub.Value(reason, scrub.Policy{}), 1024)
+}
+
 // holdInterruptedDistributedRun puts an active run that this term cannot adopt
 // into the state acquisition reconcile gives a fail-policy run it cannot adopt:
 // STOPPING with interruptedDistributedStopReason and no local runtime, so
@@ -488,20 +504,22 @@ func (tr *TestRunner) finalizeInterruptedDistributedRun(ctx context.Context, tes
 func interruptedRunOutcome(reason string) (status, prior string) {
 	status, prior = "FAILED", strings.TrimSpace(reason)
 	decided := false
+	// A prefix with no reason after it is recorded without its trailing space.
+	failed, aborted := strings.TrimSpace(adoptedRunPendingFailedProofPrefix), strings.TrimSpace(adoptedRunPendingAbortedProofPrefix)
 	for {
 		switch {
-		case strings.HasPrefix(prior, adoptedRunPendingFailedProofPrefix):
-			prior = strings.TrimPrefix(prior, adoptedRunPendingFailedProofPrefix)
+		case strings.HasPrefix(prior, failed):
+			prior = strings.TrimSpace(strings.TrimPrefix(prior, failed))
 			if !decided {
 				status, decided = "FAILED", true
 			}
-		case strings.HasPrefix(prior, adoptedRunPendingAbortedProofPrefix):
-			prior = strings.TrimPrefix(prior, adoptedRunPendingAbortedProofPrefix)
+		case strings.HasPrefix(prior, aborted):
+			prior = strings.TrimSpace(strings.TrimPrefix(prior, aborted))
 			if !decided {
 				status, decided = "ABORTED", true
 			}
 		default:
-			return status, strings.TrimSpace(prior)
+			return status, prior
 		}
 	}
 }

@@ -64,9 +64,10 @@ type haAuditGenerator struct {
 	// leave a lazily dialled channel waiting out gRPC's reconnect backoff.
 	resets atomic.Int32
 
-	mu            sync.Mutex
-	capacityCalls []haAuditGeneratorCall
-	stopCalls     []haAuditGeneratorCall
+	mu                sync.Mutex
+	capacityCalls     []haAuditGeneratorCall
+	stopCalls         []haAuditGeneratorCall
+	supervisionClaims []haAuditGeneratorCall
 	// offered lists the runs whose adoption an accepted claim carried.
 	offered []string
 }
@@ -126,6 +127,15 @@ func (g *haAuditGenerator) GetArchiveArtifact(context.Context, generatorrpc.Arch
 func (g *haAuditGenerator) Close() error { return nil }
 
 func (g *haAuditGenerator) ResetConnectBackoff() { g.resets.Add(1) }
+
+// ClaimRunSupervision records when the successor secured the run, and refuses
+// it: these fakes serve no supervision.
+func (g *haAuditGenerator) ClaimRunSupervision(_ context.Context, claim generatorrpc.RunSupervisionClaim) (generatorrpc.RunSupervisionResult, error) {
+	g.mu.Lock()
+	g.supervisionClaims = append(g.supervisionClaims, haAuditGeneratorCall{testID: claim.TestID, at: time.Now()})
+	g.mu.Unlock()
+	return generatorrpc.RunSupervisionResult{Accepted: false, ErrorMessage: "supervision is not served by this fake"}, nil
+}
 
 func (g *haAuditGenerator) calls(of *[]haAuditGeneratorCall) []haAuditGeneratorCall {
 	g.mu.Lock()

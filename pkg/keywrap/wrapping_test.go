@@ -280,3 +280,64 @@ func TestUnwrapAuthenticationFailureIsDistinguishable(t *testing.T) {
 		t.Fatal("a key-service outage reads as an authentication failure")
 	}
 }
+
+// Key rotation through the environment: with a previous key configured, what
+// it sealed still opens, and new envelopes are sealed with the active key.
+func TestConfiguredWrapperWithAPreviousKeyRotates(t *testing.T) {
+	ctx := context.Background()
+	aad := []byte("apexload:rotation-test")
+	oldKey := strings.Repeat("o", 32)
+	newKey := strings.Repeat("n", 32)
+	for _, env := range []string{KeyVaultKeyIDEnvVar, KMSKeyIDEnvVar, PreviousKeyVaultKeyIDEnvVar, PreviousKMSKeyIDEnvVar} {
+		t.Setenv(env, "")
+	}
+
+	t.Setenv(MasterKeyEnvVar, oldKey)
+	t.Setenv(PreviousMasterKeyEnvVar, "")
+	before, err := NewConfiguredKeyWrapper(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ring := before.(*KeyRingWrapper); ring {
+		t.Fatal("a single configured key built a key ring")
+	}
+	sealedBefore, err := before.WrapKey(ctx, []byte("data-encryption-key"), aad)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv(MasterKeyEnvVar, newKey)
+	t.Setenv(PreviousMasterKeyEnvVar, oldKey)
+	rotating, err := NewConfiguredKeyWrapper(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ring := rotating.(*KeyRingWrapper); !ring {
+		t.Fatalf("a configured previous key did not build a key ring: %T", rotating)
+	}
+	if opened, err := rotating.UnwrapKey(ctx, sealedBefore, aad); err != nil || string(opened) != "data-encryption-key" {
+		t.Fatalf("what the previous key sealed = %q, %v", opened, err)
+	}
+	sealedDuring, err := rotating.WrapKey(ctx, []byte("new-key"), aad)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv(PreviousMasterKeyEnvVar, "")
+	after, err := NewConfiguredKeyWrapper(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened, err := after.UnwrapKey(ctx, sealedDuring, aad); err != nil || string(opened) != "new-key" {
+		t.Fatalf("what the rotating wrapper sealed does not open with the active key alone: %q, %v", opened, err)
+	}
+	if _, err := after.UnwrapKey(ctx, sealedBefore, aad); !errors.Is(err, ErrUnwrapAuthentication) {
+		t.Fatalf("the retired key's envelope = %v, want refused", err)
+	}
+
+	t.Setenv(PreviousMasterKeyEnvVar, oldKey)
+	t.Setenv(PreviousKMSKeyIDEnvVar, "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab")
+	if _, err := NewConfiguredKeyWrapper(false); err == nil || !strings.Contains(err.Error(), "at most one previous wrapping key") {
+		t.Fatalf("two previous keys = %v, want a configuration error", err)
+	}
+}
