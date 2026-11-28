@@ -120,6 +120,35 @@ type storeDB struct {
 	// localFences holds the lease holders' local-deadline providers that
 	// bound fenced transactions (scheduler_lease_local_fence.go).
 	localFences *schedulerLeaseLocalFences
+	// leaseDB is a small pool reserved for scheduler lease acquire, renew,
+	// read and release on PostgreSQL (nil elsewhere): fenced writes and other
+	// work that exhaust the main pool cannot starve a healthy leader's renewal
+	// of a connection (HA-19, R-01). See leasePool.
+	leaseDB *storeDB
+}
+
+// postgresLeasePoolConns is the size of the PostgreSQL lease pool: one lease
+// call at a time per lease holder, plus one so a release or read is not
+// queued behind a renewal.
+const postgresLeasePoolConns = 2
+
+// ExecutionLeaseName is the scheduler lease that elects the execution leader.
+// Its holder's fenced writes are bounded by its local lease deadline (HA-19),
+// and its renewals use the reserved PostgreSQL lease pool.
+const ExecutionLeaseName = "controller-execution-leader"
+
+// leasePoolFor is the pool the scheduler lease calls for lease name use: the
+// reserved lease pool for the execution lease when there is one, else this
+// pool. Only the execution lease is reserved: other leases (the scenario
+// scheduler, secret-reference mutations) may wait on a row lock without a
+// deadline and must not take the connections the execution lease renewal
+// needs. SQLite has a single connection, which every statement shares, so
+// there is nothing to reserve there.
+func (db *storeDB) leasePoolFor(name string) *storeDB {
+	if db != nil && db.leaseDB != nil && name == ExecutionLeaseName {
+		return db.leaseDB
+	}
+	return db
 }
 
 // storeTxHandle is what a storeTx runs on: a *sql.Tx, or a savepoint inside
@@ -476,6 +505,23 @@ func NewPostgresStore(databaseURL string, options StoreConnectionOptions, timesc
 		_ = db.Close()
 		return nil, err
 	}
+	// Scheduler lease calls get their own small pool, so a main pool held by
+	// fenced writes (or anything else) cannot keep a renewal from a connection.
+	leaseConns, err := openPostgresDB(databaseURL, options)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("failed to open postgres lease pool: %w", err)
+	}
+	leaseConns.SetMaxOpenConns(postgresLeasePoolConns)
+	leaseConns.SetMaxIdleConns(postgresLeasePoolConns)
+	leaseConns.SetConnMaxLifetime(options.ConnMaxLifetime)
+	leaseConns.SetConnMaxIdleTime(options.ConnMaxIdleTime)
+	if err := leaseConns.Ping(); err != nil {
+		_ = leaseConns.Close()
+		_ = db.Close()
+		return nil, fmt.Errorf("failed to ping postgres lease pool: %w", err)
+	}
+	s.db.leaseDB = &storeDB{db: leaseConns, dialect: storeDialectPostgres, localFences: s.db.localFences}
 	// After initializePostgres returned: its session and lock are released.
 	s.startOnlineSchemaBuilder()
 	return &PostgresStore{SQLiteStore: s}, nil
@@ -629,7 +675,11 @@ func (db *storeDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*storeTx, 
 }
 
 func (db *storeDB) Close() error {
-	return db.db.Close()
+	err := db.db.Close()
+	if db.leaseDB != nil {
+		err = errors.Join(err, db.leaseDB.Close())
+	}
+	return err
 }
 
 func (db *storeDB) Ping() error {

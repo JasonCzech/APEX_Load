@@ -1683,7 +1683,7 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermPostgres(ctx context.Context, 
 	}
 	var lease SchedulerLease
 	var storedGeneration int64
-	err = s.db.QueryRowContext(ctx, postgresSchedulerLeaseUpsert,
+	err = s.db.leasePoolFor(name).QueryRowContext(ctx, postgresSchedulerLeaseUpsert,
 		name, ownerID, ttlMicros,
 		lockTimeoutMillis, lockTimeoutMillis, strconv.FormatInt(lockTimeoutMillis, 10),
 		ttlMicros, maxLeaseGeneration).
@@ -1725,7 +1725,7 @@ func postgresLeaseLockBudget(remaining time.Duration) time.Duration {
 // takes no lock. An invalid generation is an error, as on every lease path.
 func (s *SQLiteStore) readPostgresSchedulerLease(ctx context.Context, name string) (schedulerLeaseFenceRow, bool, error) {
 	var row schedulerLeaseFenceRow
-	err := s.db.QueryRowContext(ctx, postgresSchedulerLeaseRead, name).Scan(&row.ownerID, &row.generation, &row.expiresAt, &row.databaseNow)
+	err := s.db.leasePoolFor(name).QueryRowContext(ctx, postgresSchedulerLeaseRead, name).Scan(&row.ownerID, &row.generation, &row.expiresAt, &row.databaseNow)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row, false, nil
 	}
@@ -1827,7 +1827,7 @@ func (s *SQLiteStore) ReleaseSchedulerLeaseContext(ctx context.Context, name str
 	// Keep the row (and therefore its monotonic generation) while making it
 	// immediately eligible for takeover. A delayed release remains fenced by the
 	// exact owner predicate and cannot expire a successor's lease.
-	_, err := s.db.ExecContext(ctx, `UPDATE scheduler_leases SET expires_at = updated_at WHERE name = ? AND owner_id = ?`, name, ownerID)
+	_, err := s.db.leasePoolFor(name).ExecContext(ctx, `UPDATE scheduler_leases SET expires_at = updated_at WHERE name = ? AND owner_id = ?`, name, ownerID)
 	return err
 }
 

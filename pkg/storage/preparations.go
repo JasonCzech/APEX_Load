@@ -37,6 +37,21 @@ type PreparationStore interface {
 	ConsumePreparation(string, int64, string, string, string) (*Preparation, error)
 }
 
+// PreparationIdempotencyKeyUsed reports whether a preparation of testID was
+// already created with idempotencyKey, so a create request with that key is a
+// replay CreatePreparation answers with the existing row.
+func (s *SQLiteStore) PreparationIdempotencyKeyUsed(testID, idempotencyKey string) (bool, error) {
+	if testID == "" || idempotencyKey == "" {
+		return false, nil
+	}
+	var existingID string
+	err := s.db.QueryRow(`SELECT id FROM preparations WHERE test_id=? AND idempotency_key=?`, testID, idempotencyKey).Scan(&existingID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (s *SQLiteStore) CreatePreparation(p Preparation) (*Preparation, error) {
 	if err := p.Capacity.Validate(); err != nil {
 		return nil, err
@@ -78,7 +93,7 @@ func (s *SQLiteStore) CreatePreparation(p Preparation) (*Preparation, error) {
 		return nil, errors.New("only queued runs may be prepared")
 	}
 	if p.OwnerFence != "" {
-		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, "controller-execution-leader", p.OwnerFence)
+		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, ExecutionLeaseName, p.OwnerFence)
 		if err != nil {
 			return nil, err
 		}
@@ -239,7 +254,7 @@ func (s *SQLiteStore) transitionPreparation(id, from, to string, revision int64,
 		return nil, err
 	}
 	if owner != "" {
-		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, "controller-execution-leader", owner)
+		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, ExecutionLeaseName, owner)
 		if err != nil {
 			return nil, err
 		}

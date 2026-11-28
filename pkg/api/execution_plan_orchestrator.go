@@ -802,6 +802,17 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 			if errors.Is(err, errNotExecutionLeader) || !tr.executionLeaseTermCurrent(leaseTerm) {
 				return errNotExecutionLeader
 			}
+			if executionPlanStartDeferred(err) {
+				// Refused before admission for a passing reason (no usable
+				// generator, or the fence headroom): the staged test is still
+				// QUEUED and the entry still running with its TestID durable.
+				// Hand the run to the sequential recovery retry, which
+				// rehydrates it from that row and starts the test once
+				// admission succeeds.
+				tr.discardRehydratedSequentialPlanRun(runID)
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+				return nil
+			}
 			// StartTest errors only before spawning the run goroutine, so no
 			// terminal hook can have consumed the mapping yet. Keep the durable
 			// TestID correlation, terminalize the queued row, and apply policy.
@@ -1106,7 +1117,9 @@ func (tr *TestRunner) enqueueParallelExecutionPlanPromotionRetryWithTerm(runID s
 	if strings.TrimSpace(runID) == "" || !tr.executionLeaseTermCurrent(leaseTerm) {
 		return
 	}
-	key := "parallel-promotion:" + runID
+	// Keyed by term as well: a worker still draining for an earlier term (its
+	// starts are fenced out) must not swallow this term's retry.
+	key := fmt.Sprintf("parallel-promotion:%s:%s:%d", runID, leaseTerm.ownerID, leaseTerm.generation)
 	if !tr.beginExecutionPlanRetry(key) {
 		return
 	}
@@ -1135,6 +1148,10 @@ func (tr *TestRunner) enqueueParallelExecutionPlanPromotionRetryWithTerm(runID s
 					tr.broadcastExecutionPlanEvent("execution_plan_run_finished", run, nil)
 				}
 				return
+			} else if executionPlanStartDeferred(err) {
+				slog.Info("parallel execution-plan entries wait to be admitted", "run_id", runID, "error", err)
+				delay = min(delay*2, executionPlanDeferredRetryMaxDelay)
+				continue
 			} else {
 				slog.Warn("parallel execution-plan queue promotion retry failed", "run_id", runID, "error", err)
 				if !durableBackgroundRetryable(err) {

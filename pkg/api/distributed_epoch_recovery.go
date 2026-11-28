@@ -416,17 +416,7 @@ func (l *executionLeadership) releaseUnusedTokenAfterLossLocked(token string) {
 		return
 	}
 	l.refuseOwnLeaseTokenLocked(token)
-	if _, ok := l.store.(executionLeaseReleaseStore); !ok {
-		return
-	}
-	l.enqueueLeadershipCallback(leadershipCallbackEvent{
-		kind: leadershipCallbackRelease,
-		fn: func() {
-			if err := l.releaseLeaseToken(token); err != nil {
-				slog.Warn("failed to release unused execution lease token", "owner", token, "err", err)
-			}
-		},
-	})
+	l.releaseTokenAfterLossLocked(token)
 }
 
 func (l *executionLeadership) releaseIdleExecutionTerm(ctx context.Context, generation uint64, owner string) bool {

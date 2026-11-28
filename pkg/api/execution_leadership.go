@@ -20,7 +20,7 @@ import (
 // single controller replica that is allowed to mutate live test-execution
 // state. It rides on the same scheduler_leases table that already backs the
 // scenario scheduler, so it works identically on SQLite and PostgreSQL.
-const executionLeaseName = "controller-execution-leader"
+const executionLeaseName = storage.ExecutionLeaseName
 
 const (
 	defaultExecutionLeaseTTL   = 30 * time.Second
@@ -140,6 +140,12 @@ type executionLeadership struct {
 	// refusedLeaseAttemptsThrough refuses this process's tokens up to that
 	// attempt that never became current (refuseOwnLeaseTokenLocked).
 	refusedLeaseAttemptsThrough uint64
+	// relinquished is set by relinquish: every token of this process is then
+	// refused locally (guarded by mu). A later acquisition clears it.
+	relinquished bool
+	// pendingReleases counts token releases queued on the callback worker
+	// (releaseTokenAfterLossLocked) that have not run yet (guarded by mu).
+	pendingReleases int
 	// unregisterLocalDeadline removes this replica's local-deadline provider
 	// from the store; nil while none is registered (guarded by mu).
 	unregisterLocalDeadline func()
@@ -375,13 +381,19 @@ func (l *executionLeadership) tick() {
 	// to a fresh acquisition token.
 	l.mu.Lock()
 	staleResponse := l.generation != transitionGeneration || l.leaseOwnerID != leaseOwnerID || (wasLeader && !l.leader.Load())
+	releaseNow := false
+	if staleResponse && (acquired || callTimedOut) {
+		// After the loss cleanup the step-down queued: no other replica may
+		// take the lease before the old term's runtimes are torn down.
+		releaseNow = !l.releaseAfterPendingLossLocked(leaseOwnerID)
+	}
 	l.mu.Unlock()
-	if staleResponse {
-		if acquired || callTimedOut {
-			if releaseErr := l.releaseLeaseToken(leaseOwnerID); releaseErr != nil {
-				slog.Warn("failed to release stale execution lease response", "owner", leaseOwnerID, "err", releaseErr)
-			}
+	if releaseNow {
+		if releaseErr := l.releaseLeaseToken(leaseOwnerID); releaseErr != nil {
+			slog.Warn("failed to release stale execution lease response", "owner", leaseOwnerID, "err", releaseErr)
 		}
+	}
+	if staleResponse {
 		return
 	}
 	if err != nil {
@@ -393,19 +405,24 @@ func (l *executionLeadership) tick() {
 		stale := l.leaseExpiredLocked(l.now())
 		steppedDown := stale && l.transitionToFollowerLocked()
 		heldByThisEpoch := l.leader.Load() && l.leaseOwnerID == leaseOwnerID
-		l.mu.Unlock()
-		if steppedDown {
-			slog.Warn("execution leadership lost after lease renewal errors", "owner", leaseOwnerID)
-		}
-		slog.Warn("execution lease renewal failed", "owner", leaseOwnerID, "err", err)
+		releaseNow := false
 		if callTimedOut && !heldByThisEpoch {
 			// A call that timed out may still have been applied by the database.
 			// This epoch no longer leads, so expire the exact token rather than
-			// leave the row owned by a token nobody will renew for a full TTL.
+			// leave the row owned by a token nobody will renew for a full TTL,
+			// after the loss cleanup of the step-down.
+			releaseNow = !l.releaseAfterPendingLossLocked(leaseOwnerID)
+		}
+		l.mu.Unlock()
+		if releaseNow {
 			if releaseErr := l.releaseLeaseToken(leaseOwnerID); releaseErr != nil {
 				slog.Warn("failed to release timed-out execution lease call", "owner", leaseOwnerID, "err", releaseErr)
 			}
 		}
+		if steppedDown {
+			slog.Warn("execution leadership lost after lease renewal errors", "owner", leaseOwnerID)
+		}
+		slog.Warn("execution lease renewal failed", "owner", leaseOwnerID, "err", err)
 		return
 	}
 	if !acquired {
@@ -430,10 +447,13 @@ func (l *executionLeadership) tick() {
 	}
 	invalidGeneration := generationAwareStore && leaseTerm != nil && leaseTerm.Generation == 0
 	if leaseTerm == nil || leaseTerm.OwnerID != leaseOwnerID || leaseTerm.ExpiresAt.IsZero() || invalidGeneration || !l.now().Before(localLeaseDeadline) {
-		_ = l.releaseLeaseToken(leaseOwnerID)
 		l.mu.Lock()
 		steppedDown := l.transitionToFollowerLocked()
+		releaseNow := !l.releaseAfterPendingLossLocked(leaseOwnerID)
 		l.mu.Unlock()
+		if releaseNow {
+			_ = l.releaseLeaseToken(leaseOwnerID)
+		}
 		if steppedDown {
 			slog.Warn("execution leadership response arrived after the conservative local deadline", "owner", leaseOwnerID)
 		}
@@ -466,6 +486,7 @@ func (l *executionLeadership) installLeaseTermLocked(leaseOwnerID string, leaseT
 	l.localDeadlineOwnerID = leaseOwnerID
 	l.localDeadlineAttempt, _ = l.ownLeaseAttemptLocked(leaseOwnerID)
 	l.localDeadlineRevoked = false
+	l.relinquished = false
 	l.durableGeneration = leaseTerm.Generation
 	if l.leader.Load() {
 		return false
@@ -511,26 +532,96 @@ func (l *executionLeadership) relinquish() {
 	}
 	l.mu.Lock()
 	l.transitionToFollowerLocked()
-	for l.pendingLoss > 0 {
-		if l.lossDone == nil {
-			l.lossDone = sync.NewCond(&l.mu)
-		}
-		l.lossDone.Wait()
-	}
+	l.waitLeadershipCleanupLocked(true)
+	l.mu.Unlock()
+	// Serialize with a term change in flight (a same-process rotation or idle
+	// release holds tickMu across its database call): it must finish, and
+	// whatever token it leaves (a rotated token that committed after the
+	// step-down above) be released, before this replica lets go of the lease.
+	// The loss cleanup has already run, so this cannot wait behind the runner
+	// lock a rotation holds while it waits for tickMu.
+	l.tickMu.Lock()
+	defer l.tickMu.Unlock()
+	l.mu.Lock()
+	// Releases queued by the step-down paths run on the callback worker after
+	// loss cleanup; wait for them so none lands after relinquish returns.
+	l.waitLeadershipCleanupLocked(false)
 	leaseOwnerID := l.leaseOwnerID
-	unregister := l.unregisterLocalDeadline
-	l.unregisterLocalDeadline = nil
+	// The local-deadline provider stays registered: from now on it refuses
+	// every token of this process, so a late fenced write still carrying one
+	// is refused before it locks the lease row a successor may hold. Set
+	// before the release, so no such write slips in between.
+	l.relinquished = true
 	l.mu.Unlock()
 	if err := l.releaseLeaseToken(leaseOwnerID); err != nil {
 		slog.Warn("failed to release execution leadership lease", "owner", leaseOwnerID, "err", err)
 	}
-	if unregister != nil {
-		unregister()
+}
+
+// waitLeadershipCleanupLocked waits until no loss cleanup (when withLoss) and
+// no queued token release is pending. l.mu must be held; it is released while
+// waiting.
+func (l *executionLeadership) waitLeadershipCleanupLocked(withLoss bool) {
+	if l.lossDone == nil {
+		l.lossDone = sync.NewCond(&l.mu)
+	}
+	for (withLoss && l.pendingLoss > 0) || l.pendingReleases > 0 {
+		l.lossDone.Wait()
 	}
 }
 
+// releaseTokenAfterLossLocked releases one exact owner token on the ordered
+// callback worker, after any loss cleanup already queued (as
+// relinquishAfterRecoveryFailure does): no other replica may take the lease
+// before the old term's runtimes are torn down. relinquish waits for it.
+// l.mu must be held.
+func (l *executionLeadership) releaseTokenAfterLossLocked(token string) {
+	if token == "" {
+		return
+	}
+	if _, ok := l.store.(executionLeaseReleaseStore); !ok {
+		if _, ok := l.store.(executionLeaseReleaseContextStore); !ok {
+			return
+		}
+	}
+	l.pendingReleases++
+	l.enqueueLeadershipCallback(leadershipCallbackEvent{
+		kind: leadershipCallbackRelease,
+		fn: func() {
+			defer l.completeReleaseCallback()
+			if err := l.releaseLeaseToken(token); err != nil {
+				slog.Warn("failed to release execution lease token", "owner", token, "err", err)
+			}
+		},
+	})
+}
+
+// releaseAfterPendingLossLocked queues the release of token behind loss
+// cleanup that is still pending and reports true; with none pending it
+// reports false, and the caller releases the token itself once l.mu is
+// released. l.mu must be held.
+func (l *executionLeadership) releaseAfterPendingLossLocked(token string) bool {
+	if l.pendingLoss == 0 {
+		return false
+	}
+	l.releaseTokenAfterLossLocked(token)
+	return true
+}
+
+func (l *executionLeadership) completeReleaseCallback() {
+	l.mu.Lock()
+	if l.pendingReleases > 0 {
+		l.pendingReleases--
+	}
+	if l.lossDone != nil {
+		l.lossDone.Broadcast()
+	}
+	l.mu.Unlock()
+}
+
 // registerLocalLeaseDeadline lets the store bound this replica's fenced
-// writes by its own lease deadline. It is idempotent; relinquish undoes it.
+// writes by its own lease deadline. It is idempotent; the provider then stays
+// registered for the life of this leadership (relinquish keeps it, refusing).
 func (l *executionLeadership) registerLocalLeaseDeadline() {
 	store, ok := l.store.(executionLeaseLocalDeadlineStore)
 	if !ok {
@@ -549,12 +640,18 @@ func (l *executionLeadership) registerLocalLeaseDeadline() {
 // localLeaseDeadlineRemaining answers the store's question about one of this
 // replica's execution lease tokens (storage.SchedulerLeaseLocalDeadline):
 //   - the token of the latest successful acquisition or renewal: the time left
-//     before its conservative local deadline, whatever the leader flag says.
-//     A voluntary step-down keeps that time, because the database still holds
-//     the term until it is released and loss cleanup may write under it;
-//   - an older token of this process, superseded by that acquisition: none.
-//     The database row has since named a newer token, so the older one can
-//     never be valid again;
+//     before its conservative local deadline less the fence headroom. A
+//     voluntary step-down keeps that time, because the database still holds
+//     the term until it is released and loss cleanup may write under it.
+//     Once that time is used up the answer depends on whether the term has
+//     ended locally: while this replica still leads under the token (a
+//     renewal in flight can continue the same term) the store is told only
+//     that the deadline is reached, and refuses the write retryably; once it
+//     has stepped down, or moved to another token, the token is refused;
+//   - a released token, an older token superseded by that acquisition, a
+//     rotated token that never became current, and after relinquish every
+//     token of this process: refused (storage.SchedulerLeaseTokenRefused).
+//     The term for it has ended and can never be valid again;
 //   - any other token (another replica's, or one of ours that never acquired
 //     the lease): unknown, and the database check alone decides.
 func (l *executionLeadership) localLeaseDeadlineRemaining(leaseName, ownerID string) (time.Duration, bool) {
@@ -564,20 +661,31 @@ func (l *executionLeadership) localLeaseDeadlineRemaining(leaseName, ownerID str
 	now := l.now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if _, own := l.ownLeaseAttemptLocked(ownerID); own && l.relinquished {
+		return storage.SchedulerLeaseTokenRefused, true
+	}
 	if l.localDeadlineOwnerID == "" || l.localLeaseDeadline.IsZero() {
 		return 0, false
 	}
 	if ownerID == l.localDeadlineOwnerID {
 		if l.localDeadlineRevoked {
-			return 0, true
+			return storage.SchedulerLeaseTokenRefused, true
 		}
 		// Keep headroom before the deadline: a fenced transaction of this
 		// replica that holds the lease row must end early enough for the
 		// renewal queued behind it to land before the deadline (R-01).
-		return l.localLeaseDeadline.Sub(now) - l.fenceHeadroomLocked(), true
+		remaining := l.localLeaseDeadline.Sub(now) - l.fenceHeadroomLocked()
+		if remaining > 0 {
+			return remaining, true
+		}
+		if l.leader.Load() && l.pendingLoss == 0 && l.leaseOwnerID == ownerID {
+			// At the deadline but the term goes on locally: not lost yet.
+			return remaining, true
+		}
+		return storage.SchedulerLeaseTokenRefused, true
 	}
 	if attempt, ok := l.ownLeaseAttemptLocked(ownerID); ok && (attempt < l.localDeadlineAttempt || attempt <= l.refusedLeaseAttemptsThrough) {
-		return 0, true
+		return storage.SchedulerLeaseTokenRefused, true
 	}
 	return 0, false
 }
@@ -949,16 +1057,7 @@ func (l *executionLeadership) relinquishAfterRecoveryFailure(cooldown time.Durat
 	leaseOwnerID := l.leaseOwnerID
 	l.acquireNotBefore = l.now().Add(cooldown)
 	l.transitionToFollowerLocked()
-	if _, ok := l.store.(executionLeaseReleaseStore); ok && leaseOwnerID != "" {
-		l.enqueueLeadershipCallback(leadershipCallbackEvent{
-			kind: leadershipCallbackRelease,
-			fn: func() {
-				if err := l.releaseLeaseToken(leaseOwnerID); err != nil {
-					slog.Warn("failed to release execution lease after recovery failure", "owner", leaseOwnerID, "err", err)
-				}
-			},
-		})
-	}
+	l.releaseTokenAfterLossLocked(leaseOwnerID)
 	return true
 }
 

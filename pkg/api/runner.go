@@ -361,6 +361,10 @@ type TestRunner struct {
 	seqPlanRuns      map[string]*seqPlanRunState
 	seqPlanByTest    map[string]string
 	seqPlanRetrying  map[string]struct{}
+	// seqPlanRecoveryRerun holds the recovery retry workers (by retry key) that
+	// were asked for another pass while already running; such a worker runs
+	// it before it exits (guarded by seqMu).
+	seqPlanRecoveryRerun map[string]struct{}
 	// executionPlanStarts serializes starting runs of one plan, so the overlap
 	// policy's check and the new run's anchor cannot interleave with another
 	// start of the same plan.
@@ -456,6 +460,9 @@ type TestRunner struct {
 	// an execution-plan caller's outer term check and the term-aware StartTest
 	// mutation. Production leaves it nil.
 	beforeExecutionPlanStartMutation func()
+	// generatorAvailabilityOverride, when set (tests only), replaces the
+	// start gate's judgment of the fleet (startGeneratorAvailabilityError).
+	generatorAvailabilityOverride func() error
 	// afterExecutionPlanEntryClaim is a test barrier between a sequential
 	// entry's durable claim and the creation of its run.
 	afterExecutionPlanEntryClaim func()

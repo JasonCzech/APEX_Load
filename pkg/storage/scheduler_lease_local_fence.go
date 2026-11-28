@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 )
@@ -12,18 +13,31 @@ import (
 // holds, how much time is left before the holder's own conservative local
 // lease deadline (anchored before the renewal request was sent, so it never
 // outlasts the database's expiry). known is false for a token the holder does
-// not recognise; the store then relies on the database check alone. A known
-// remaining time of zero or less means the holder no longer considers the
-// token valid.
+// not recognise; the store then relies on the database check alone.
+//
+// A known answer of SchedulerLeaseTokenRefused means the holder's term for the
+// token has ended (superseded, refused by the database, released, or this
+// process stepped down): the store refuses the write as not held. Any other
+// remaining time of zero or less means only that the token is at its local
+// deadline: the term may still continue (a renewal in flight can extend it),
+// so the store refuses the write with ErrSchedulerLeaseLocalDeadline, which is
+// retryable, not a lease loss.
 //
 // The answer is a duration, not an instant, so the holder may keep its
 // deadline on any monotonic clock; the store measures the remaining time on
 // its own.
 type SchedulerLeaseLocalDeadline func(leaseName, ownerID string) (remaining time.Duration, known bool)
 
-// ErrSchedulerLeaseLocalDeadline reports a fenced transaction that reached the
-// writer's local lease deadline before it could commit. It is rolled back.
-var ErrSchedulerLeaseLocalDeadline = errors.New("scheduler lease local deadline passed before the fenced transaction committed")
+// SchedulerLeaseTokenRefused is the remaining time a SchedulerLeaseLocalDeadline
+// answers for a token whose term has ended for its holder.
+const SchedulerLeaseTokenRefused time.Duration = math.MinInt64
+
+// ErrSchedulerLeaseLocalDeadline reports a fenced transaction refused or ended
+// at the writer's local lease deadline (less its headroom), before it could
+// commit; it is rolled back. It does not mean the lease was lost: the writer's
+// term may continue after a late renewal. Callers retry while their term is
+// current, and treat it as lost only once the term has ended.
+var ErrSchedulerLeaseLocalDeadline = errors.New("scheduler lease local deadline reached before the fenced transaction committed")
 
 // schedulerLeaseLocalFences holds the local-deadline providers registered with
 // one store. Fenced transactions consult it before they lock the lease row
@@ -172,6 +186,20 @@ func (tx *storeTx) leaseDeadlinePassed() bool {
 	return fence != nil && !time.Now().Before(fence.deadline)
 }
 
+// postgresServerLimitSlack is how early, by this process's clock, a
+// server-side limit the bound fence set may fire and still count as the
+// writer's own deadline. The limits are rounded up to whole milliseconds and
+// start with the statement, after the deadline was bound, so they fire at or
+// after it; the slack only absorbs timer granularity.
+const postgresServerLimitSlack = 10 * time.Millisecond
+
+// leaseDeadlineReached reports whether a bound transaction is within slack of
+// its writer's local lease deadline, or past it.
+func (tx *storeTx) leaseDeadlineReached(slack time.Duration) bool {
+	fence := tx.leaseFence()
+	return fence != nil && !time.Now().Before(fence.deadline.Add(-slack))
+}
+
 // statementContext ends a statement at the writer's local lease deadline when
 // the transaction is bound by one.
 func (tx *storeTx) statementContext(ctx context.Context) context.Context {
@@ -201,8 +229,10 @@ func (tx *storeTx) statementContext(ctx context.Context) context.Context {
 }
 
 // leaseDeadlineError marks a statement error caused by the writer's own
-// lease deadline as ErrSchedulerLeaseLocalDeadline (lease lost), keeping the
-// original error in the chain.
+// lease deadline as ErrSchedulerLeaseLocalDeadline (retryable: the term may
+// still go on), keeping the original error in the chain. QueryRowContext
+// cannot be wrapped (a *sql.Row carries only its own error); its errors at
+// the deadline are context or ErrTxDone errors, which callers already retry.
 func (tx *storeTx) leaseDeadlineError(err error) error {
 	if err == nil || errors.Is(err, ErrSchedulerLeaseLocalDeadline) || !tx.fenceDeadlineExceeded() {
 		return err

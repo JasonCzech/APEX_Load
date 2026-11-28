@@ -53,10 +53,12 @@ type testRuntimeSnapshotRepairPersistence interface {
 func isStoredTestTransitionCancelled(err error) bool {
 	return errors.Is(err, errStoredTestMissing) ||
 		errors.Is(err, errStoredTestTransitionFenced) ||
-		errors.Is(err, errNotExecutionLeader) ||
-		// The store ended a fenced transaction at this replica's own lease
-		// deadline (HA-19): the lease is lost, as with a fenced result.
-		errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline)
+		errors.Is(err, errNotExecutionLeader)
+	// storage.ErrSchedulerLeaseLocalDeadline is deliberately not here: the
+	// store refuses a fenced write at this replica's own local deadline (less
+	// its headroom) while the term may still continue, so it is retryable. The
+	// store answers "not held" (fenced, above) once the term has ended for the
+	// token, and a retry then stops.
 }
 
 func (tr *TestRunner) requireClaimedTestExecutionFence(executionFence, testID string) (string, error) {

@@ -288,16 +288,31 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, safePreparation(next))
 		return
 	}
-	// A prepare-only start places the test on generators; refuse it, test
-	// unchanged, while none accepts this term (HA-20).
-	if err := s.runner.startGeneratorAvailabilityError(); err != nil {
-		writeNoUsableGenerator(w, id, err)
-		return
-	}
 	now := time.Now().UTC()
 	key := r.Header.Get("Idempotency-Key")
-	if key == "" {
+	replay := false
+	if key != "" {
+		if lookup, ok := s.store.(interface {
+			PreparationIdempotencyKeyUsed(string, string) (bool, error)
+		}); ok {
+			used, err := lookup.PreparationIdempotencyKeyUsed(id, key)
+			if err != nil {
+				writeError(w, 409, err.Error())
+				return
+			}
+			replay = used
+		}
+	} else {
 		key = uuid.NewString()
+	}
+	// A prepare-only start places the test on generators; refuse a new one,
+	// test unchanged, while none accepts this term (HA-20). A replay of an
+	// existing preparation is answered from that preparation below.
+	if !replay {
+		if err := s.runner.startGeneratorAvailabilityError(); err != nil {
+			writeNoUsableGenerator(w, id, err)
+			return
+		}
 	}
 	p, err := store.CreatePreparation(storage.Preparation{Capacity: req.Capacity, ID: uuid.NewString(), TestID: id, ProjectID: project, ExecutionRevision: revision, IdempotencyKey: key, OwnerFence: term.ownerID, CreatedAt: now, ExpiresAt: now.Add(time.Duration(req.TTLSeconds) * time.Second)})
 	if err != nil {
@@ -320,6 +335,23 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !already && p.State == "preparing" {
+		// This request starts the prepare-only run (a new preparation, or a
+		// replay of one no run is bound to, as after a restart): refuse it,
+		// test unchanged, while no generator accepts this term (HA-20). A
+		// replayed preparation stays "preparing" for the client's retry; a
+		// new one is failed like any start that did not happen.
+		if err := s.runner.startGeneratorAvailabilityError(); err != nil {
+			if !replay {
+				_, _ = store.TransitionPreparation(p.ID, "preparing", "failed", p.Revision, p.OwnerFence, nil)
+			}
+			s.runner.mu.Lock()
+			if test != nil && test.preparationID == p.ID && (test.Status == "QUEUED" || test.Status == "PENDING") {
+				test.preparationID = ""
+			}
+			s.runner.mu.Unlock()
+			writeNoUsableGenerator(w, id, err)
+			return
+		}
 		actorType, actorSubject, actorName := s.resolveAuditActor(r)
 		opts := StartTestOptions{prepareOnly: true, actor: testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorName}}
 		if err = s.runner.startTestWithOptionsAndExpectedTerm(id, opts, &term); err != nil {
