@@ -683,6 +683,7 @@ func retryableCIRunStartError(err error) bool {
 	return errors.Is(err, errNotExecutionLeader) ||
 		errors.Is(err, errRunnerShuttingDown) ||
 		errors.Is(err, errStartAdmissionEvidenceStale) ||
+		errors.Is(err, errNoUsableGenerator) ||
 		retryableStartSecretRequirement(err)
 }
 
@@ -791,6 +792,10 @@ func (s *Server) respondFailedCIRunStart(w http.ResponseWriter, r *http.Request,
 	if retryableCIRunStartError(startErr) {
 		if term, err := s.runner.captureExecutionLeaseTerm(); err == nil {
 			s.runner.enqueueQueuedCIRecoveryRetryForManagedTestWithTerm(test, term)
+		}
+		if errors.Is(startErr, errNoUsableGenerator) {
+			writeNoUsableGenerator(w, test.ID, startErr)
+			return
 		}
 		writeError(w, http.StatusServiceUnavailable, startErr.Error())
 		return

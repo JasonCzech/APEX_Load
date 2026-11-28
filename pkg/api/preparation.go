@@ -288,6 +288,12 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, safePreparation(next))
 		return
 	}
+	// A prepare-only start places the test on generators; refuse it, test
+	// unchanged, while none accepts this term (HA-20).
+	if err := s.runner.startGeneratorAvailabilityError(); err != nil {
+		writeNoUsableGenerator(w, id, err)
+		return
+	}
 	now := time.Now().UTC()
 	key := r.Header.Get("Idempotency-Key")
 	if key == "" {

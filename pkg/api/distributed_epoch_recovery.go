@@ -2,35 +2,120 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
+	"github.com/jasonczech/apexload/pkg/storage"
+	"google.golang.org/grpc/codes"
+	grpcStatus "google.golang.org/grpc/status"
 )
 
 type idleExecutionLeaseReleaseStore interface {
 	ReleaseSchedulerLeaseTermIfTestsIdle(name, owner string, generation uint64) (bool, error)
 }
 
-// recoverExpiredGeneratorEpoch advances through ordinary leadership acquisition;
-// it never revives a generator's expired generation. Both local start staging
-// and the durable start transaction must agree that the fleet is idle before
-// releasing the old term. Active tests continue unaffected on usable targets.
+// executionLeaseTermRotationStore moves this controller's exact, unexpired
+// term to a fresh owner token one generation higher without ever letting the
+// lease expire (storage.SQLiteStore.RotateSchedulerLeaseTerm).
+type executionLeaseTermRotationStore interface {
+	RotateSchedulerLeaseTerm(ctx context.Context, name, owner string, generation uint64, newOwner string, ttl time.Duration, permittedActiveTestIDs []string) (bool, *storage.SchedulerLease, error)
+}
+
+// metricsStreamExecutionGenerationFencedMessage is the status a generator
+// ends a metrics stream with when the stream's execution generation is fenced:
+// its epoch lapsed, or a higher generation claimed the generator
+// (generatorrpc.Service.OpenMetricsStream).
+const metricsStreamExecutionGenerationFencedMessage = "metrics stream execution generation was fenced"
+
+// recoverExpiredGeneratorEpoch advances through a new leadership term; it never
+// revives a generator's expired generation. Generators refuse to revive a
+// lapsed generation in place, so the leader that still holds its lease needs a
+// higher one before it can command them again (HA-20).
+//
+// Two ways, in this order:
+//
+//   - When the fleet is fully idle, with no archive work left, the old term is
+//     released and the lease reacquired through ordinary contention, as before.
+//     Another controller may take the lease then, which is why that release
+//     waits for archive work (it lives on this controller's private staging).
+//   - Otherwise, when every active run is one the new term can take over, the
+//     term is rotated in place (rotateLapsedExecutionTermLocked): the lease
+//     moves to a fresh owner token one generation higher without ever being
+//     free, so archive work stays here and does not block it, continue-policy
+//     runs are handed to the new term and adopted at the new generation, and
+//     the rest follow the ordinary loss path.
+//
+// Both local start staging and the durable transaction must agree before the
+// old term ends. Runs still live on generators that did not lapse block both
+// ways unless the new term adopts them.
 func (tr *TestRunner) recoverExpiredGeneratorEpoch(ctx context.Context, generation uint64, owner string, renewalErr error) bool {
 	if tr == nil || tr.leadership == nil || !tr.durableExecutionFence || ctx.Err() != nil {
 		return false
 	}
+	expired := expiredGeneratorEpochTargets(renewalErr, generation)
 	if !anyErrorInTree(renewalErr, func(err error) bool {
-		rejection, ok := err.(*generatorExecutionEpochRejection)
-		return ok && rejection.generation == generation && rejection.currentGeneration == generation &&
-			rejection.message == generatorrpc.ExecutionGenerationExpiredMessage
+		return lapsedGeneratorEpochRejection(err, generation)
 	}) {
 		return false
 	}
+	return tr.withLapsedEpochRecoveryLocks(ctx, func() bool {
+		if tr.fleetIdleForExecutionTermReleaseLocked() && tr.leadership.releaseIdleExecutionTerm(ctx, generation, owner) {
+			return true
+		}
+		// One lapsed generator in an otherwise healthy fleet does not justify
+		// re-adopting every healthy run: rotate only when the lapse touches an
+		// active run, no generator holds the term any more, or nothing is active.
+		fleetUnusable := false
+		if backend, ok := tr.execution.(*distributedExecutionBackend); ok {
+			_, fleetUnusable = backend.noUsableGeneratorForTerm(generation, owner)
+		}
+		return tr.rotateLapsedExecutionTermLocked(ctx, generation, owner, expired, !fleetUnusable)
+	})
+}
+
+// rebindLapsedExecutionTerm rotates the term after a generator reported that
+// generation lapsed for a continue-policy run (rebindFencedContinuityStream).
+// It never releases the lease.
+func (tr *TestRunner) rebindLapsedExecutionTerm(ctx context.Context, generation uint64, owner string, expired map[string]struct{}) bool {
+	if tr == nil || tr.leadership == nil || !tr.durableExecutionFence || ctx.Err() != nil {
+		return false
+	}
+	return tr.withLapsedEpochRecoveryLocks(ctx, func() bool {
+		return tr.rotateLapsedExecutionTermLocked(ctx, generation, owner, expired, false)
+	})
+}
+
+// withLapsedEpochRecoveryLocks holds tr.mu and the archive reference registry
+// across the end-of-term decision and its durable transaction, so neither a
+// local start nor a new local collection/publication can begin in the
+// snapshot-to-commit gap.
+func (tr *TestRunner) withLapsedEpochRecoveryLocks(ctx context.Context, decide func() bool) bool {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 	if tr.shuttingDown || ctx.Err() != nil {
 		return false
 	}
+	// Keep the reference registry closed across the decision, so a new local
+	// collection/publication cannot start in the snapshot-to-release gap.
+	// Remote terminal cleanup bridges the earlier pre-collection phase.
+	tr.archiveCommitMu.Lock()
+	defer tr.archiveCommitMu.Unlock()
+	if len(tr.archiveCommitGates) != 0 {
+		return false
+	}
+	// The exact-term transaction holds tr.mu through database I/O. Publish that
+	// wait to the bounded liveness and panic-recovery bypasses.
+	tr.beginLockHeldDurableWrite()
+	defer tr.endLockHeldDurableWrite()
+	return decide()
+}
+
+// fleetIdleForExecutionTermReleaseLocked is the local half of the idle
+// release's gate. The caller holds tr.mu.
+func (tr *TestRunner) fleetIdleForExecutionTermReleaseLocked() bool {
 	for _, test := range tr.tests {
 		if test == nil {
 			continue
@@ -49,19 +134,310 @@ func (tr *TestRunner) recoverExpiredGeneratorEpoch(ctx context.Context, generati
 			return false
 		}
 	}
-	// Keep the reference registry closed across the release decision, so a new
-	// local collection/publication cannot start in the snapshot-to-release gap.
-	// Remote terminal cleanup above bridges the earlier pre-collection phase.
-	tr.archiveCommitMu.Lock()
-	defer tr.archiveCommitMu.Unlock()
-	if len(tr.archiveCommitGates) != 0 {
+	return true
+}
+
+// termRotationRunsLocked decides whether rotating the term can harm a run, and
+// lists the runs the rotation hands over. The caller holds tr.mu.
+//
+// It returns the runs to mark for continuity handoff (adopted at the new
+// generation, as a successor would), the ids of every active run the durable
+// transaction may see (those plus the runs whose load is already stopped), and
+// false when any run must keep the current term:
+//
+//   - a start in flight (STARTING, INITIALIZING, SHAKEOUT, unknown status);
+//   - a finished run whose remote cleanup or archive transfer is in flight;
+//   - an active run that cannot be handed over and still has a participant on a
+//     generator that did not report this generation lapsed. Its load may be
+//     live there, and the new term's first claim would fence it.
+//
+// A run whose every participant is on a lapsed generator has no load left that
+// this term can command; the generators stopped it (or hold it orphaned for a
+// grace this term can no longer use). It takes the ordinary loss path.
+//
+// touched reports whether any active run has a live participant on a lapsed
+// generator, that is, whether the lapse affects running work at all.
+func (tr *TestRunner) termRotationRunsLocked(generation uint64, expired map[string]struct{}) (handoff []*ManagedTest, permitted []string, touched bool, ok bool) {
+	handoff = make([]*ManagedTest, 0)
+	permitted = make([]string, 0)
+	for _, test := range tr.tests {
+		if test == nil {
+			continue
+		}
+		switch test.Status {
+		// SCHEDULED and RESERVED hold no runtime yet; the new term picks them
+		// up like any successor. (The idle release keeps refusing them.)
+		case "DRAFT", "PENDING", "QUEUED", "SHAKEOUT_REVIEW", "COMPLETE", "FAILED", "ABORTED", "SCHEDULED", "RESERVED":
+			if test.remoteClient != nil || len(test.remoteClientsByTarget) != 0 ||
+				len(test.remoteArchiveClientsByTarget) != 0 || test.remoteLifecycleCancel != nil {
+				return nil, nil, false, false
+			}
+		case "RUNNING", "PAUSED", "STOPPING":
+			if test.remoteFinalizing {
+				return nil, nil, false, false
+			}
+			if liveParticipantOnLapsedGeneratorLocked(test, expired) {
+				touched = true
+			}
+			if continuityHandoffEligibleLocked(test, generation) {
+				handoff = append(handoff, test)
+				permitted = append(permitted, test.ID)
+				continue
+			}
+			if !participantsAllOnLapsedGeneratorsLocked(test, expired) {
+				return nil, nil, false, false
+			}
+			permitted = append(permitted, test.ID)
+		default:
+			return nil, nil, false, false
+		}
+	}
+	return handoff, permitted, touched, true
+}
+
+// liveParticipantOnLapsedGeneratorLocked reports whether any live generator
+// participant of test reported the term's generation lapsed. The caller holds
+// tr.mu.
+func liveParticipantOnLapsedGeneratorLocked(test *ManagedTest, expired map[string]struct{}) bool {
+	for target, client := range test.remoteClientsByTarget {
+		if client == nil || remoteTargetStateDone(test.remoteTargetStates[target]) {
+			continue
+		}
+		if _, lapsed := expired[target]; lapsed {
+			return true
+		}
+	}
+	return false
+}
+
+// participantsAllOnLapsedGeneratorsLocked reports whether test has at least one
+// live generator participant and every one of them reported the term's
+// generation lapsed. The caller holds tr.mu.
+func participantsAllOnLapsedGeneratorsLocked(test *ManagedTest, expired map[string]struct{}) bool {
+	if test.remoteClient != nil && len(test.remoteClientsByTarget) == 0 {
+		// A single-client run does not record which generator it is on.
 		return false
 	}
-	// The exact-term transaction holds tr.mu through database I/O. Publish that
-	// wait to the bounded liveness and panic-recovery bypasses.
-	tr.beginLockHeldDurableWrite()
-	defer tr.endLockHeldDurableWrite()
-	return tr.leadership.releaseIdleExecutionTerm(ctx, generation, owner)
+	live := 0
+	for target, client := range test.remoteClientsByTarget {
+		if client == nil || remoteTargetStateDone(test.remoteTargetStates[target]) {
+			continue
+		}
+		live++
+		if _, lapsed := expired[target]; !lapsed {
+			return false
+		}
+	}
+	return live > 0
+}
+
+// rotateLapsedExecutionTermLocked marks the runs the new term adopts, then
+// rotates the term. The caller holds the withLapsedEpochRecoveryLocks locks.
+//
+// The lapse evidence is expired together with every generator that reported
+// this term's generation lapsed earlier in the term (keeper passes and fenced
+// metrics streams). With requireImpact, a rotation that would only re-adopt
+// healthy runs is refused: the lapsed generator stays unusable until the lapse
+// touches a run, the fleet has no usable generator, or nothing is active.
+func (tr *TestRunner) rotateLapsedExecutionTermLocked(ctx context.Context, generation uint64, owner string, expired map[string]struct{}, requireImpact bool) bool {
+	backend, distributed := tr.execution.(*distributedExecutionBackend)
+	if !distributed {
+		return false
+	}
+	evidence := backend.lapsedGeneratorTargets(generation, owner)
+	for target := range expired {
+		evidence[target] = struct{}{}
+	}
+	handoff, permitted, touched, ok := tr.termRotationRunsLocked(generation, evidence)
+	if !ok || (requireImpact && len(permitted) > 0 && !touched) {
+		return false
+	}
+	// Loss teardown reads continuityHandoff: a marked run keeps its generators
+	// and is only detached, so the new term's acquisition can adopt it. Every
+	// other run keeps the ordinary stop.
+	previous := make(map[*ManagedTest]bool, len(tr.tests))
+	for _, test := range tr.tests {
+		if test != nil {
+			previous[test] = test.continuityHandoff
+			test.continuityHandoff = false
+		}
+	}
+	for _, test := range handoff {
+		test.continuityHandoff = true
+	}
+	if tr.leadership.rotateExecutionTerm(ctx, generation, owner, permitted) {
+		return true
+	}
+	for test, marked := range previous {
+		test.continuityHandoff = marked
+	}
+	return false
+}
+
+// rotateExecutionTerm replaces the current term (owner, generation) with a
+// fresh owner token one generation higher, in one durable transaction that
+// succeeds only while that exact term is unexpired by the database clock, and
+// then runs the same transition a takeover does: the old term's loss cleanup,
+// then acquisition reconcile (with run adoption) before admission reopens.
+//
+// It reports whether the old term ended. A store error ends it too (stepping
+// down), because the rotation may have committed.
+func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generation uint64, owner string, permitted []string) bool {
+	store, ok := l.store.(executionLeaseTermRotationStore)
+	if !ok {
+		return false
+	}
+	// Serialize against renewal: no tick may renew the old token while it is
+	// being rotated, nor observe the new one before it is installed.
+	if err := lockMutexWithContext(ctx, &l.tickMu); err != nil {
+		return false
+	}
+	defer l.tickMu.Unlock()
+	if ctx.Err() != nil {
+		return false
+	}
+	requestStartedAt := l.now()
+	l.mu.Lock()
+	current := l.leader.Load() && l.pendingLoss == 0 && !l.reconciling.Load() &&
+		l.durableGeneration == generation && l.leaseOwnerID == owner && !l.leaseExpiredLocked(requestStartedAt)
+	if l.processNonce == "" {
+		l.processNonce = newExecutionLeaseProcessNonce()
+	}
+	// The same token shape nextLeaseOwnerIDLocked mints; it is committed to
+	// local state only after the durable rotation succeeds.
+	nextAttempt := l.leaseAttempt + 1
+	newOwner := fmt.Sprintf("%s/%s/%d", l.ownerID, l.processNonce, nextAttempt)
+	oldDeadline := l.localLeaseDeadline
+	l.mu.Unlock()
+	if !current {
+		return false
+	}
+	// The old term is useless past its local deadline, and the caller holds the
+	// runner lock: never wait on the database longer than that.
+	rotationCtx, cancel := context.WithTimeout(ctx, time.Until(oldDeadline))
+	rotated, lease, err := store.RotateSchedulerLeaseTerm(rotationCtx, executionLeaseName, owner, generation, newOwner, l.ttl, permitted)
+	cancel()
+	if errors.Is(err, storage.ErrLeaseRotationNotCommitted) {
+		// Rolled back before the commit: the old term is intact and stays in
+		// use. Stepping down would hand this controller's archive staging to
+		// another replica for nothing. The caller retries.
+		slog.Warn("execution generation rotation did not commit; keeping the current term", "generation", generation, "error", err)
+		return false
+	}
+	if err != nil {
+		l.mu.Lock()
+		steppedDown := false
+		if l.durableGeneration == generation && l.leaseOwnerID == owner {
+			steppedDown = l.transitionToFollowerLocked()
+		}
+		// The commit may have succeeded with its answer lost: release the exact
+		// new token so no unused term holds the lease for a TTL. If it did not
+		// commit, the old token still holds the row; release that too (a no-op
+		// after a commit), as relinquishAfterRecoveryFailure does, so the handed
+		// over runs can be adopted within their grace.
+		l.releaseUnusedTokenAfterLossLocked(newOwner)
+		if steppedDown {
+			l.releaseUnusedTokenAfterLossLocked(owner)
+		}
+		l.mu.Unlock()
+		slog.Warn("execution generation rotation failed; stepping down", "generation", generation, "error", err)
+		return true
+	}
+	if !rotated {
+		return false
+	}
+	localLeaseDeadline := requestStartedAt.Add(l.ttl)
+	l.mu.Lock()
+	sameTerm := l.leader.Load() && l.pendingLoss == 0 && l.durableGeneration == generation && l.leaseOwnerID == owner
+	valid := lease != nil && lease.OwnerID == newOwner && lease.Generation == generation+1 && !lease.ExpiresAt.IsZero() && l.now().Before(localLeaseDeadline)
+	if !sameTerm || !valid {
+		// The watchdog stepped down meanwhile, or the answer came too late to
+		// trust: never use the rotated term. Release its exact token.
+		if sameTerm {
+			l.transitionToFollowerLocked()
+		}
+		l.releaseUnusedTokenAfterLossLocked(newOwner)
+		l.mu.Unlock()
+		return true
+	}
+	// End the old term exactly as a loss does: its operation epoch is cancelled
+	// now and its cleanup queued (teardown detaches handed-off runs and stops
+	// the rest). Admission stays closed until that cleanup and the new term's
+	// acquisition reconcile have both finished.
+	l.transitionToFollowerLocked()
+	l.leaseAttempt = nextAttempt
+	l.leaseOwnerID = newOwner
+	l.lastConfirmed = lease.UpdatedAt
+	l.leaseExpiresAt = lease.ExpiresAt
+	l.localLeaseDeadline = localLeaseDeadline
+	l.durableGeneration = lease.Generation
+	l.admitAcquiredTermLocked()
+	l.mu.Unlock()
+	slog.Info("execution generation rotated to rebind generators whose epoch lapsed", "previous_generation", generation, "generation", lease.Generation, "handed_over_runs", len(permitted))
+	return true
+}
+
+// releaseUnusedTokenAfterLossLocked releases the exact owner token of a term
+// this replica will not use, on the ordered callback worker after the loss
+// cleanup already queued, as relinquishAfterRecoveryFailure does: no other
+// replica may take the lease before the old term's runtimes are torn down.
+// The owner predicate makes it a no-op when the token never committed. l.mu
+// must be held.
+func (l *executionLeadership) releaseUnusedTokenAfterLossLocked(token string) {
+	store, ok := l.store.(executionLeaseReleaseStore)
+	if !ok || token == "" {
+		return
+	}
+	// Burn the token: a later acquisition must never mint this same token, or
+	// the queued release could expire that live term.
+	if l.leaseOwnerID != token && fmt.Sprintf("%s/%s/%d", l.ownerID, l.processNonce, l.leaseAttempt+1) == token {
+		l.leaseAttempt++
+	}
+	l.enqueueLeadershipCallback(leadershipCallbackEvent{
+		kind: leadershipCallbackRelease,
+		fn: func() {
+			if err := store.ReleaseSchedulerLease(executionLeaseName, token); err != nil {
+				slog.Warn("failed to release unused rotated execution lease", "owner", token, "err", err)
+			}
+		},
+	})
+}
+
+// admitAcquiredTermLocked starts a new leadership epoch for the term already
+// installed in l, the way tick does on acquisition: a fresh operation context,
+// the leader bit, and the ordered acquire callback that clears reconciling and
+// calls onAdmit. Keep it in step with tick. l.mu must be held.
+func (l *executionLeadership) admitAcquiredTermLocked() {
+	onAcquire := l.onAcquire
+	if l.operationCancel != nil {
+		l.operationCancel()
+	}
+	l.operationCtx, l.operationCancel = context.WithCancel(context.Background())
+	l.reconciling.Store(onAcquire != nil)
+	l.leader.Store(true)
+	l.generation++
+	acquireGeneration := l.generation
+	if onAcquire != nil {
+		acquireCallback := onAcquire
+		onAcquire = func() {
+			acquireCallback()
+			var onAdmit func()
+			l.mu.Lock()
+			if l.generation == acquireGeneration && l.leader.Load() {
+				l.reconciling.Store(false)
+				onAdmit = l.onAdmit
+			}
+			l.mu.Unlock()
+			if onAdmit != nil {
+				onAdmit()
+			}
+		}
+	}
+	l.enqueueLeadershipCallback(leadershipCallbackEvent{
+		kind:       leadershipCallbackAcquire,
+		generation: l.generation,
+		fn:         onAcquire,
+	})
 }
 
 func (l *executionLeadership) releaseIdleExecutionTerm(ctx context.Context, generation uint64, owner string) bool {
@@ -102,4 +478,251 @@ func (l *executionLeadership) releaseIdleExecutionTerm(ctx context.Context, gene
 		slog.Info("idle execution generation released to recover expired generators", "generation", generation)
 	}
 	return true
+}
+
+// lapsedGeneratorEpochRejection matches a generator's refusal to renew
+// generation because its session for that same generation lapsed.
+func lapsedGeneratorEpochRejection(err error, generation uint64) bool {
+	rejection, ok := err.(*generatorExecutionEpochRejection)
+	return ok && rejection.generation == generation && rejection.currentGeneration == generation &&
+		rejection.message == generatorrpc.ExecutionGenerationExpiredMessage
+}
+
+// generatorEpochTargetError is one generator's failure in a fleet epoch
+// renewal pass. The text is the one the pass has always logged.
+type generatorEpochTargetError struct {
+	target string
+	err    error
+}
+
+func (e *generatorEpochTargetError) Error() string {
+	return fmt.Sprintf("renew generator %s execution generation: %v", e.target, e.err)
+}
+
+func (e *generatorEpochTargetError) Unwrap() error { return e.err }
+
+// expiredGeneratorEpochTargets lists the generators in a renewal pass's error
+// tree that refused generation because it lapsed there.
+func expiredGeneratorEpochTargets(err error, generation uint64) map[string]struct{} {
+	expired := make(map[string]struct{})
+	var walk func(error)
+	walk = func(err error) {
+		for err != nil {
+			if target, ok := err.(*generatorEpochTargetError); ok {
+				if anyErrorInTree(target.err, func(candidate error) bool { return lapsedGeneratorEpochRejection(candidate, generation) }) {
+					expired[target.target] = struct{}{}
+				}
+				return
+			}
+			switch unwrappable := err.(type) {
+			case interface{ Unwrap() error }:
+				err = unwrappable.Unwrap()
+			case interface{ Unwrap() []error }:
+				for _, branch := range unwrappable.Unwrap() {
+					walk(branch)
+				}
+				return
+			default:
+				return
+			}
+		}
+	}
+	walk(err)
+	return expired
+}
+
+func metricsStreamExecutionGenerationFenced(err error) bool {
+	return anyErrorInTree(err, func(candidate error) bool {
+		grpcErr, ok := candidate.(interface{ GRPCStatus() *grpcStatus.Status })
+		if !ok {
+			return false
+		}
+		state := grpcErr.GRPCStatus()
+		return state.Code() == codes.FailedPrecondition && state.Message() == metricsStreamExecutionGenerationFencedMessage
+	})
+}
+
+// rebindFencedStreamWindow bounds how long a fenced continue-policy stream
+// waits for the term to be rotated before the run is failed as before. The
+// generators keep the orphaned run for the adoption grace (45 s), counted from
+// the lapse the fence reports; the window leaves the new term the whole
+// adoption claim budget plus a margin of it, so another run's terminal
+// cleanup or archive transfer has as long as possible to finish first.
+const rebindFencedStreamWindow = defaultRunAdoptionGrace - runAdoptionClaimBudget - 5*time.Second
+
+const rebindFencedStreamRetryDelay = generatorEpochKeeperRetryDelay
+
+// rebindFencedContinuityStream handles a metrics stream that a generator ended
+// because the run's execution generation was fenced. Any such stream is
+// recorded as lapse evidence for the term. For a run the current term can hand
+// to a new one (continue policy, adoption armed for this term), failing it as
+// "generator lost" would throw away load the generator keeps running, orphaned,
+// for the adoption grace (HA-20). Instead the term is rotated, and the new term
+// adopts the run at the next generation; if adoption then fails, that path
+// finalizes the run.
+//
+// A rotation can be refused for a while (another run still finalizing, a start
+// in flight, a generator not yet known to have lapsed). The handler retries
+// within rebindFencedStreamWindow; the keeper may rotate meanwhile.
+//
+// ctx is the stream consumer's context and generation the execution generation
+// the ended stream was opened under. It reports true when the run must not be
+// failed here: the consumer was cancelled, or the term has been rotated or has
+// ended and the run belongs to the new term's acquisition (or, after a
+// step-down, to whichever controller acquires next). It reports false, and the
+// caller fails the run as before, when the stream ended for any other reason,
+// the run cannot be handed over, or no rotation came in the window.
+func (b *distributedExecutionBackend) rebindFencedContinuityStream(ctx context.Context, tr *TestRunner, test *ManagedTest, target string, generation uint64, err error) bool {
+	if b == nil || tr == nil || test == nil || tr.leadership == nil || !tr.durableExecutionFence || generation == 0 || !metricsStreamExecutionGenerationFenced(err) {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// The owner token of the term that ran the stream; it stays empty only if
+	// that term had already ended when the stream ended.
+	_, owner := tr.leadership.fencedStreamTerm(generation, "")
+	if status, _ := tr.leadership.fencedStreamTerm(generation, owner); status == fencedTermCurrent {
+		// The generator fenced this generation: it lapsed there (a successor's
+		// higher claim also fences, but then this term cannot rotate anyway).
+		b.recordGeneratorEpochLapse(generation, owner, target)
+	}
+	deadline := time.Now().Add(rebindFencedStreamWindow)
+	for attempt := 0; ; attempt++ {
+		if ctx.Err() != nil {
+			// The consumer was stopped meanwhile; it never fails a run then.
+			return true
+		}
+		state := b.fencedContinuityStreamState(tr, test, target, generation, owner)
+		switch state {
+		case fencedStreamHandedOver:
+			if attempt == 0 {
+				slog.Info("metrics stream fenced for a continue-policy run its execution term has already handed over", "test_id", test.ID, "target", target, "generation", generation)
+			}
+			return true
+		case fencedStreamNotEligible:
+			return false
+		}
+		if state == fencedStreamRebindable {
+			// The rotation is bound to the leadership epoch only: cancelling the
+			// consumer mid-transaction must not turn into an ambiguous step-down.
+			opCtx, cancel := tr.executionOperationContext(context.Background())
+			rebound := tr.rebindLapsedExecutionTerm(opCtx, generation, owner, map[string]struct{}{target: {}})
+			cancel()
+			if rebound {
+				slog.Warn("metrics stream generation fenced for a continue-policy run; rebinding it under a new execution generation instead of failing it",
+					"test_id", test.ID, "target", target, "generation", generation)
+				return true
+			}
+		}
+		// fencedStreamWaiting: the term is past its local deadline but not yet
+		// ended; a late renewal may revive it, or the watchdog end it.
+		if !time.Now().Before(deadline) {
+			slog.Warn("metrics stream generation fenced for a continue-policy run and the execution term could not be rotated in time; failing the run",
+				"test_id", test.ID, "target", target, "generation", generation)
+			return false
+		}
+		if !waitForGeneratorEpochKeeper(ctx, rebindFencedStreamRetryDelay) {
+			return true
+		}
+	}
+}
+
+type fencedStreamState uint8
+
+const (
+	fencedStreamRebindable fencedStreamState = iota
+	fencedStreamHandedOver
+	fencedStreamNotEligible
+	fencedStreamWaiting
+)
+
+// fencedContinuityStreamState classifies a fenced stream's run against the
+// term that ran it, all under one tr.mu read lock (tr.mu before l.mu is the
+// established order), so a rotation and its teardown cannot land between the
+// term check and the run check.
+//
+//   - handed over: a rotation marked or replaced the run, it is bound to a
+//     later generation, or the term that ran the stream has ended (rotated,
+//     stepped down, loss cleanup pending) while the run is a live
+//     continue-policy run. Its new owner, or the loss path, decides it.
+//   - waiting: the term is only past its local deadline. It has not ended: a
+//     late renewal can revive it, so nobody else owns the run yet.
+//   - rebindable: the term is still current and the run can be handed over.
+//   - not eligible: anything else (including an intentionally removed target,
+//     which the caller ignores); the caller fails the run as before.
+func (b *distributedExecutionBackend) fencedContinuityStreamState(tr *TestRunner, test *ManagedTest, target string, generation uint64, owner string) fencedStreamState {
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	if remoteTargetStateIntentionallyRemoved(test.remoteTargetStates[target]) {
+		return fencedStreamNotEligible
+	}
+	continuing := (test.Status == "RUNNING" || test.Status == "PAUSED") && !test.remoteFinalizing &&
+		effectiveFailoverPolicy(test.Assignment) == failoverPolicyContinue
+	if !continuing {
+		return fencedStreamNotEligible
+	}
+	// A marked or replaced run is already the successor term's, also while
+	// this replica shuts down.
+	if tr.tests[test.ID] != test || test.continuityHandoff {
+		return fencedStreamHandedOver
+	}
+	if tr.shuttingDown {
+		return fencedStreamNotEligible
+	}
+	term := fencedTermEnded
+	if owner != "" {
+		term, _ = tr.leadership.fencedStreamTerm(generation, owner)
+	}
+	if test.executionGeneration != generation || term == fencedTermEnded {
+		return fencedStreamHandedOver
+	}
+	if !continuityHandoffEligibleLocked(test, generation) {
+		return fencedStreamNotEligible
+	}
+	if term == fencedTermExpiring {
+		return fencedStreamWaiting
+	}
+	return fencedStreamRebindable
+}
+
+type fencedTermStatus uint8
+
+const (
+	fencedTermCurrent fencedTermStatus = iota
+	// fencedTermExpiring: past the local deadline, not yet stepped down. A
+	// renewal still in flight can revive it.
+	fencedTermExpiring
+	fencedTermEnded
+)
+
+// fencedStreamTerm reports what became of the term that ran a stream of
+// generation: still current, only past its local deadline, or ended (not
+// leader, loss cleanup pending, or another generation or owner token). With an
+// empty owner it judges the term holding generation now and returns its owner.
+func (l *executionLeadership) fencedStreamTerm(generation uint64, owner string) (fencedTermStatus, string) {
+	if l == nil {
+		return fencedTermEnded, owner
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.leader.Load() || l.pendingLoss > 0 || l.durableGeneration != generation || (owner != "" && l.leaseOwnerID != owner) {
+		return fencedTermEnded, owner
+	}
+	if l.leaseExpiredLocked(l.now()) {
+		return fencedTermExpiring, l.leaseOwnerID
+	}
+	return fencedTermCurrent, l.leaseOwnerID
+}
+
+// startTestUnlessNoUsableGenerator is startTestWithOptionsAndExpectedTerm for
+// the automatic start paths (queued CI recovery, scheduled starts): while no
+// generator accepts the term it refuses before any admission work with
+// errNoUsableGenerator, which those callers keep retrying instead of failing
+// the run.
+func (tr *TestRunner) startTestUnlessNoUsableGenerator(id string, opts StartTestOptions, expectedTerm *executionLeaseTerm) error {
+	if err := tr.startGeneratorAvailabilityError(); err != nil {
+		return err
+	}
+	return tr.startTestWithOptionsAndExpectedTerm(id, opts, expectedTerm)
 }

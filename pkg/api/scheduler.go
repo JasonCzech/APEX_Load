@@ -452,7 +452,7 @@ func (s *scenarioScheduler) RunDueSchedules() (runErr error) {
 			oneTimeSweep.err = errors.Join(oneTimeSweep.err, errNotExecutionLeader)
 			return errNotExecutionLeader
 		}
-		if err := s.runner.startTestWithOptionsAndExpectedTerm(testID, StartTestOptions{}, &leaseTerm); err != nil {
+		if err := s.runner.startTestUnlessNoUsableGenerator(testID, StartTestOptions{}, &leaseTerm); err != nil {
 			oneTimeSweep.err = errors.Join(oneTimeSweep.err, err)
 			s.runner.markScheduledStartError(testID, err.Error())
 		}
@@ -2051,6 +2051,12 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 }
 
 func scenarioScheduleStartRetryableAfterOneShot(test *ManagedTest, err error) bool {
+	if test != nil && errors.Is(err, errNoUsableGenerator) {
+		// Refused before any admission work: the run is exactly as created,
+		// and the scheduled-start recovery retries it until a generator holds
+		// the term (HA-20).
+		return strings.EqualFold(strings.TrimSpace(test.Status), "QUEUED")
+	}
 	if test == nil || (!errors.Is(err, errStartAdmissionEvidenceStale) && !retryableStartSecretRequirement(err)) {
 		return false
 	}
@@ -2072,6 +2078,9 @@ func markScenarioScheduleOccurrenceStartRetrying(occurrence *storage.ScenarioSch
 		occurrence.TestID = test.ID
 	}
 	occurrence.ConflictSummary = "scheduled start deferred while completed script shakeout evidence is retried"
+	if errors.Is(err, errNoUsableGenerator) {
+		occurrence.ConflictSummary = "scheduled start deferred until a load generator accepts the controller's execution term"
+	}
 	if err != nil {
 		occurrence.ConflictSummary += ": " + err.Error()
 	}
@@ -4226,6 +4235,12 @@ func (tr *TestRunner) prepareTestStartForScheduleSweepLockedWithTerm(id string, 
 		return nil, nil, fmt.Errorf("test not found: %s", id)
 	}
 	tr.mu.Unlock()
+	// Refuse before admission while no generator accepts this term (HA-20);
+	// the occurrence is left start-retrying (scenarioScheduleStartRetryableAfterOneShot).
+	if gateErr := tr.startGeneratorAvailabilityError(); gateErr != nil {
+		tr.mu.Lock()
+		return nil, nil, gateErr
+	}
 	unlockLifecycle, err := tr.lockTestLifecycleControl(context.Background(), id)
 	if err != nil {
 		tr.mu.Lock()

@@ -306,6 +306,7 @@ func (b *distributedExecutionBackend) maintainGeneratorExecutionTerm(ctx context
 
 		targets := b.generatorEpochKeeperTargets()
 		renewalErr := b.claimConfiguredGeneratorExecutionEpoch(ctx, clients, targets, generation, leaseOwnerID, leaseDeadline)
+		b.recordGeneratorEpochPass(generation, leaseOwnerID, targets, clients, renewalErr)
 		if renewalErr != nil && tr.recoverExpiredGeneratorEpoch(ctx, generation, leaseOwnerID, renewalErr) {
 			return
 		}
@@ -436,7 +437,7 @@ enqueue:
 				_ = result.client.Close()
 			}
 			delete(clients, result.target)
-			failures = append(failures, fmt.Errorf("renew generator %s execution generation: %w", result.target, result.err))
+			failures = append(failures, &generatorEpochTargetError{target: result.target, err: result.err})
 			continue
 		}
 		clients[result.target] = result.client
