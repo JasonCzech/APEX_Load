@@ -339,15 +339,23 @@ def archive_work() -> dict:
         return {"error": str(err)[-120:]}
 
 
+# The keeper passes every 5 s and the term rotation is one statement; 60 s leaves room for a slow lab.
+START_BOUND = 60
+
+
 def e2_then_start(probe: bool) -> Callable:
     """E2, then the question E2 never asked: can this installation start a test once the links are back?
 
     The leader keeps its lease through the cut, so no other controller takes over. Its generators'
-    epoch has lapsed, and it gets them back only by releasing its term and taking the lease again.
-    With `probe` a new short test is started every 10 s from the moment the links are restored (what
-    an operator retrying would do); without it the lab only watches until the term changes and then
-    starts one test, so the two variants separate "how long does it last" from "what do retries do".
+    epoch has lapsed; since the HA-20 fix it rotates its own term in place (one generation higher, no
+    wait for archive work) as soon as a generator answers "expired". With `probe` a new short test is
+    started every 10 s from the moment the links are restored (what an operator retrying would do);
+    without it the lab only watches until the term changes and then starts one test.
     Times are counted from the heal call's return.
+
+    Pass: a start is accepted within START_BOUND s of the restoration, and every refusal before it
+    is the documented "no usable generator" answer (HTTP 503, code load_generators_unavailable)
+    that leaves its test startable. A 500, a 409, or a test left FAILED is a failure.
     """
     def inject(run) -> None:
         run.at(run.profile["fault_at"])
@@ -389,7 +397,8 @@ def e2_then_start(probe: bool) -> Callable:
                 after = (run.test(test_id).get("status") or "") if status not in (200, 202) else "started"
             except LabError as err:
                 status, body, after = 0, str(err), ""
-            attempts.append(dict(state, seconds_after_links_restored=since, http=status, test_status_after=after,
+            code = body.get("code", "") if isinstance(body, dict) else ""
+            attempts.append(dict(state, seconds_after_links_restored=since, http=status, test_status_after=after, code=code,
                                  answer="" if status in (200, 202) else str(body)[:160]))
             if status in (200, 202):
                 started_after = since
@@ -415,12 +424,17 @@ def e2_then_start(probe: bool) -> Callable:
         run.mark("start_after_partition", accepted_after=started_after, refused=len(refused), term_changed_after=released_after)
         if started_after is not None:
             run.notes["follow_up_status"] = run.wait_terminal(120, test_id)
+        # A refusal is acceptable only as the documented transient answer that leaves the test startable.
+        wrong = [a for a in refused if a["http"] != 503 or a.get("code") != "load_generators_unavailable"
+                 or a["test_status_after"] in ("FAILED", "ABORTED")]
         if started_after is None:
             run.failures.append(f"no test could be started in the {int(time.time() - restored)} s after the generator links were restored: {refused[:2]}")
-        elif probe and refused:
-            run.failures.append(f"{len(refused)} start(s) were refused after the generator links were restored (first accepted {started_after} s after): "
-                                f"HTTP {refused[0]['http']} {refused[0]['answer'][:80]}; the refused test was left {refused[0]['test_status_after'] or 'unknown'}")
-        elif not probe and released_after is None:
+        elif started_after > START_BOUND:
+            run.failures.append(f"the first start was accepted {started_after} s after the generator links were restored (bound {START_BOUND} s)")
+        if wrong:
+            run.failures.append(f"{len(wrong)} start(s) were refused the wrong way after the generator links were restored: "
+                                f"HTTP {wrong[0]['http']} {wrong[0]['answer'][:80]}; the refused test was left {wrong[0]['test_status_after'] or 'unknown'}")
+        if not probe and released_after is None:
             run.failures.append("the leader's term did not change in the 600 s after the generator links were restored")
     return inject
 
