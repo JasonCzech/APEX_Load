@@ -2,6 +2,7 @@ package storage
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -10,6 +11,45 @@ import (
 // fenced write locks the lease row. These SQLite tests pin the local half of
 // the fix; scheduler_lease_slow_holder_postgres_integration_test.go pins the
 // row lock behaviour on PostgreSQL.
+
+// The bound fence's per-statement slice is about a tenth of the time left,
+// at least a second and never more than the time left; the query holds the
+// transaction to the deadline with transaction_timeout only where the server
+// has it (PostgreSQL 17 and later) and no operator timer already runs, and
+// uses the slice for the restarting limits otherwise (review round 2, M-a).
+// The lab container is PostgreSQL 16, so the 17 branch is pinned by shape
+// here; the integration test asserts whichever branch its server takes.
+func TestPostgresBoundFenceLimitsShape(t *testing.T) {
+	for _, tc := range []struct{ remaining, slice time.Duration }{
+		{30 * time.Second, 3 * time.Second},
+		{5 * time.Second, time.Second},
+		{600 * time.Millisecond, 600 * time.Millisecond},
+	} {
+		if got := postgresFenceSlice(tc.remaining); got != tc.slice {
+			t.Errorf("slice(%v) = %v, want %v", tc.remaining, got, tc.slice)
+		}
+	}
+	args := postgresBoundFenceArgs(5*time.Second, "lease")
+	if len(args) != 3 || args[0] != int64(5000) || args[1] != int64(1000) || args[2] != "lease" {
+		t.Fatalf("args = %#v, want remaining ms, slice ms, lease name", args)
+	}
+	query := postgresSchedulerLeaseBoundFenceQuery
+	for _, part := range []string{
+		"current_setting('server_version_num') AS INTEGER) >= 170000",
+		"WHEN fence_mode.transaction_ms = 0 THEN set_config('transaction_timeout', CAST(fence_mode.remaining_ms AS TEXT), true)",
+		"(transaction_ms = 0 OR transaction_ms <= remaining_ms) THEN remaining_ms ELSE slice_ms END AS per_statement_ms",
+		"set_config('lock_timeout'",
+		"fence_mode.per_statement_ms THEN setting ELSE CAST(fence_mode.per_statement_ms AS TEXT) END FROM pg_settings WHERE name = 'statement_timeout'",
+		"fence_mode.per_statement_ms THEN setting ELSE CAST(fence_mode.per_statement_ms AS TEXT) END FROM pg_settings WHERE name = 'idle_in_transaction_session_timeout'",
+	} {
+		if !strings.Contains(query, part) {
+			t.Errorf("bound fence query lacks %q", part)
+		}
+	}
+	if strings.Count(query, "?") != 3 {
+		t.Fatalf("bound fence query has %d parameters, want 3", strings.Count(query, "?"))
+	}
+}
 
 func seedLocalFenceTest(t *testing.T, store *SQLiteStore, id string) {
 	t.Helper()

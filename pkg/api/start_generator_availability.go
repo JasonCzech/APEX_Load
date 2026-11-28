@@ -52,24 +52,46 @@ func executionPlanStartDeferred(err error) bool {
 // joined) error, consists of deferred starts only: then the retry backs off
 // longer and logs quietly. Any other error among them keeps the ordinary
 // cadence and a warning.
+//
+// The walk follows single wrappers down to the errors they carry, so a
+// wrapper around a join that mixes a real error with a deferred one is not
+// all-deferred. A multi-error node that directly carries
+// storage.ErrSchedulerLeaseLocalDeadline is the store's annotation of the
+// statement error the deadline caused ("%w: %w"), or the start path's
+// errStartAdmissionEvidenceStale join around it: deferred as a whole.
 func executionPlanOnlyDeferredStarts(err error) bool {
 	if err == nil {
 		return false
 	}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		parts := 0
-		for _, part := range joined.Unwrap() {
-			if part == nil {
-				continue
+	if err == errNoUsableGenerator || err == storage.ErrSchedulerLeaseLocalDeadline {
+		return true
+	}
+	if _, ok := err.(*noUsableGeneratorError); ok {
+		return true
+	}
+	switch node := err.(type) {
+	case interface{ Unwrap() []error }:
+		parts := node.Unwrap()
+		for _, part := range parts {
+			if part == storage.ErrSchedulerLeaseLocalDeadline {
+				return true
 			}
-			if !executionPlanOnlyDeferredStarts(part) {
+		}
+		deferred := false
+		for _, part := range parts {
+			switch {
+			case part == nil || part == errStartAdmissionEvidenceStale:
+			case executionPlanOnlyDeferredStarts(part):
+				deferred = true
+			default:
 				return false
 			}
-			parts++
 		}
-		return parts > 0
+		return deferred
+	case interface{ Unwrap() error }:
+		return executionPlanOnlyDeferredStarts(node.Unwrap())
 	}
-	return executionPlanStartDeferred(err)
+	return false
 }
 
 // executionPlanDeferredRetryMaxDelay caps the backoff of a plan retry waiting

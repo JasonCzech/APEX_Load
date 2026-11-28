@@ -314,10 +314,35 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	p, err := store.CreatePreparation(storage.Preparation{Capacity: req.Capacity, ID: uuid.NewString(), TestID: id, ProjectID: project, ExecutionRevision: revision, IdempotencyKey: key, OwnerFence: term.ownerID, CreatedAt: now, ExpiresAt: now.Add(time.Duration(req.TTLSeconds) * time.Second)})
+	create := func() (*storage.Preparation, error) {
+		return store.CreatePreparation(storage.Preparation{Capacity: req.Capacity, ID: uuid.NewString(), TestID: id, ProjectID: project, ExecutionRevision: revision, IdempotencyKey: key, OwnerFence: term.ownerID, CreatedAt: now, ExpiresAt: now.Add(time.Duration(req.TTLSeconds) * time.Second)})
+	}
+	discarder, canDiscard := store.(interface {
+		DiscardPreparation(string, int64, string) (bool, error)
+	})
+	p, err := create()
 	if err != nil {
 		writeError(w, 409, err.Error())
 		return
+	}
+	if replay && canDiscard && p.State == "preparing" && p.OwnerFence != term.ownerID && !s.runner.preparationBound(id, p.ID) {
+		// A replay of a preparation an ended execution term left unbound
+		// (a refusal or restart before the term rotated): every transition
+		// of it is fenced by that term, so it could never prepare or be
+		// cancelled. Discard it and answer the replay with a preparation of
+		// the current term.
+		if _, err := discarder.DiscardPreparation(p.ID, p.Revision, p.OwnerFence); err != nil {
+			writeError(w, 409, err.Error())
+			return
+		}
+		if err := s.runner.startGeneratorAvailabilityError(); err != nil {
+			writeNoUsableGenerator(w, id, err)
+			return
+		}
+		if p, err = create(); err != nil {
+			writeError(w, 409, err.Error())
+			return
+		}
 	}
 	s.runner.mu.Lock()
 	test = s.runner.tests[id]
@@ -338,17 +363,24 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		// This request starts the prepare-only run (a new preparation, or a
 		// replay of one no run is bound to, as after a restart): refuse it,
 		// test unchanged, while no generator accepts this term (HA-20). The
-		// preparation stays "preparing", unbound: the client's retry with the
-		// same Idempotency-Key (Retry-After) replays it and starts the run
-		// once a generator is usable. A new preparation refused here (the
-		// gate closed after the check above) is kept the same way, so that
-		// retry does not get a failed one.
+		// preparation never prepared anything, so it is discarded: it must
+		// not block another preparation of the test or hold monitor
+		// references until its TTL, and the client's retry with the same
+		// Idempotency-Key (Retry-After) then creates a fresh one under the
+		// term current at that time.
 		if err := s.runner.startGeneratorAvailabilityError(); err != nil {
 			s.runner.mu.Lock()
 			if test != nil && test.preparationID == p.ID && (test.Status == "QUEUED" || test.Status == "PENDING") {
 				test.preparationID = ""
 			}
 			s.runner.mu.Unlock()
+			discarded := false
+			if canDiscard {
+				discarded, _ = discarder.DiscardPreparation(p.ID, p.Revision, p.OwnerFence)
+			}
+			if !discarded {
+				_, _ = store.TransitionPreparation(p.ID, "preparing", "failed", p.Revision, p.OwnerFence, nil)
+			}
 			writeNoUsableGenerator(w, id, err)
 			return
 		}
@@ -368,6 +400,15 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAuditEvent(r, "test.preparation.create", "started", "test", id, project, map[string]any{"preparation_id": p.ID, "execution_revision": revision})
 	writeJSON(w, 202, safePreparation(p))
+}
+
+// preparationBound reports whether preparation preparationID is bound to the
+// in-memory run of test testID.
+func (tr *TestRunner) preparationBound(testID, preparationID string) bool {
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	test := tr.tests[testID]
+	return test != nil && test.preparationID == preparationID
 }
 
 // errPreparationCapacityUnavailable refuses a prepare-only start that quota

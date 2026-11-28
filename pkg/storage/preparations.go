@@ -52,6 +52,22 @@ func (s *SQLiteStore) PreparationIdempotencyKeyUsed(testID, idempotencyKey strin
 	return err == nil, err
 }
 
+// DiscardPreparation deletes a preparation that never prepared anything: it
+// is still "preparing" at exactly revision under owner, and no run is bound
+// to it (the caller checks the in-memory binding). It is used for a
+// preparation whose prepare-only start was refused before it began, and for
+// one left by an execution term that has ended, so neither blocks a new
+// preparation of the test nor holds monitor references until its TTL. It
+// reports whether the row was deleted.
+func (s *SQLiteStore) DiscardPreparation(id string, revision int64, owner string) (bool, error) {
+	result, err := s.db.Exec(`DELETE FROM preparations WHERE id=? AND state='preparing' AND revision=? AND owner_fence=?`, id, revision, owner)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
+}
+
 func (s *SQLiteStore) CreatePreparation(p Preparation) (*Preparation, error) {
 	if err := p.Capacity.Validate(); err != nil {
 		return nil, err
