@@ -130,14 +130,19 @@ func (w *LocalAESKeyWrapper) WrapKey(_ context.Context, plaintext, aad []byte) (
 }
 
 func (w *LocalAESKeyWrapper) UnwrapKey(_ context.Context, wrapped WrappedKey, aad []byte) ([]byte, error) {
+	// A malformed envelope can never be opened either.
 	raw, err := base64.RawStdEncoding.DecodeString(strings.TrimSpace(wrapped.Ciphertext))
 	if err != nil {
-		return nil, fmt.Errorf("decode wrapped key: %w", err)
+		return nil, fmt.Errorf("%w: decode wrapped key: %w", ErrUnwrapAuthentication, err)
 	}
 	if len(raw) < w.aead.NonceSize() {
-		return nil, errors.New("wrapped key is truncated")
+		return nil, fmt.Errorf("%w: wrapped key is truncated", ErrUnwrapAuthentication)
 	}
-	return w.aead.Open(nil, raw[:w.aead.NonceSize()], raw[w.aead.NonceSize():], aad)
+	plaintext, err := w.aead.Open(nil, raw[:w.aead.NonceSize()], raw[w.aead.NonceSize():], aad)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUnwrapAuthentication, err)
+	}
+	return plaintext, nil
 }
 
 // KeyRingWrapper wraps new data-encryption keys with the active master key and
@@ -185,7 +190,27 @@ func (w *KeyRingWrapper) UnwrapKey(ctx context.Context, wrapped WrappedKey, aad 
 		}
 		errs = append(errs, prevErr)
 	}
-	return nil, errors.Join(errs...)
+	return nil, joinKeyRingUnwrapErrors(errs)
+}
+
+// joinKeyRingUnwrapErrors keeps ErrUnwrapAuthentication only when every key
+// in the ring rejected the envelope. When one key failed for another reason (a
+// key service that could not be reached), that key may still open it, so the
+// joined error must not read as permanent.
+func joinKeyRingUnwrapErrors(errs []error) error {
+	for _, err := range errs {
+		if !errors.Is(err, ErrUnwrapAuthentication) {
+			masked := make([]error, len(errs))
+			for i, each := range errs {
+				if errors.Is(each, ErrUnwrapAuthentication) {
+					each = errors.New(each.Error())
+				}
+				masked[i] = each
+			}
+			return errors.Join(masked...)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // RotateWrappedKey unwraps a data-encryption key with current and re-wraps the
@@ -306,7 +331,7 @@ func (w *AzureKeyVaultKeyWrapper) WrapKey(ctx context.Context, plaintext, _ []by
 
 func (w *AzureKeyVaultKeyWrapper) UnwrapKey(ctx context.Context, wrapped WrappedKey, _ []byte) ([]byte, error) {
 	if keyID, _ := wrapped.Metadata["key_id"].(string); strings.TrimSpace(keyID) != "" && strings.TrimRight(keyID, "/") != w.keyID {
-		return nil, errors.New("wrapped key belongs to a different Key Vault key")
+		return nil, fmt.Errorf("%w: wrapped key belongs to a different Key Vault key", ErrUnwrapAuthentication)
 	}
 	value, err := w.keyOperation(ctx, "unwrapkey", wrapped.Ciphertext)
 	if err != nil {
