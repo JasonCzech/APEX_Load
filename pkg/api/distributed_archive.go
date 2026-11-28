@@ -639,13 +639,15 @@ func replacedArchiveSourcesLocked(test *ManagedTest) map[string]bool {
 		}
 	}
 	for target, state := range test.remoteTargetStates {
-		if target = strings.TrimSpace(target); target != "" && state == remoteTargetStateEvacuated {
+		if target = strings.TrimSpace(target); target != "" && (state == remoteTargetStateEvacuated || state == remoteTargetStateArchiveUnreachable) {
 			replaced[target] = true
 		}
 	}
-	// After a controller failover the two records above can be gone: adoption
-	// drops an archive target it cannot redial and resets the target states.
-	// The telemetry ledger's retirement survives in the telemetry checkpoint.
+	// After a controller failover the two records above come from the
+	// continuity checkpoint's archive targets (an undialable one is marked
+	// remoteTargetStateArchiveUnreachable). A target the checkpoint never
+	// listed, because the leader died before writing it, is still known from
+	// the telemetry ledger's retirement, restored from the telemetry checkpoint.
 	// A source is also retired by its terminal publication, but such a
 	// generator keeps its client and its shards, so the exclusions below
 	// leave it required.
