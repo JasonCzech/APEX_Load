@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -321,10 +322,11 @@ func TestParallelExecutionPlanRetryDoesNotRejudgeAdmittedSiblings(t *testing.T) 
 	f.expectStarted(t, waiting)
 }
 
-// A sibling that failed before it ever ran (an admission failure an earlier
-// pass could not record) fails its own entry and the run, but the entry still
-// waiting for a generator is not terminalized for it.
-func TestParallelExecutionPlanRetryRecordsAnUnrecordedAdmissionFailureAlone(t *testing.T) {
+// In a pass over a run with entries waiting, a sibling admitted by an earlier
+// pass that then failed before it ran (during initialization, which a
+// generator lapse makes likely) is not judged again: the run is not failed
+// for it and the waiting entry is not terminalized.
+func TestParallelExecutionPlanRetryDoesNotJudgeASiblingThatFailedBeforeRunning(t *testing.T) {
 	f := newPlanGateFixture(t)
 	run, ids := f.twoEntryParallelRun(t, "exec-plan-run-parallel-unrecorded")
 	var calls atomic.Int32
@@ -343,13 +345,13 @@ func TestParallelExecutionPlanRetryRecordsAnUnrecordedAdmissionFailureAlone(t *t
 	case <-time.After(5 * time.Second):
 		t.Fatal("no entry admitted")
 	}
-	waiting, failedIndex := ids[0], 1
+	waiting := ids[0]
 	if started == ids[0] {
-		waiting, failedIndex = ids[1], 0
+		waiting = ids[1]
 	}
 	f.runner.mu.Lock()
 	f.runner.tests[started].Status = "FAILED"
-	f.runner.tests[started].Error = "admission failed"
+	f.runner.tests[started].Error = "generator lapsed during initialization"
 	f.runner.mu.Unlock()
 	if err := f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(run, f.term); !errors.Is(err, errNoUsableGenerator) {
 		t.Fatalf("retry with no usable generator = %v, want a deferral", err)
@@ -358,8 +360,151 @@ func TestParallelExecutionPlanRetryRecordsAnUnrecordedAdmissionFailureAlone(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.Status != "failed" || stored.Entries[failedIndex].Status != "failed" || stored.Entries[1-failedIndex].Status != "created" || f.storedStatus(t, waiting) != "QUEUED" {
-		t.Fatalf("after the retry: run %s %+v, waiting test %s; want failed, only the never-run entry failed, waiting test QUEUED", stored.Status, stored.Entries, f.storedStatus(t, waiting))
+	if stored.Status != "completed" || stored.Entries[0].Status != "created" || stored.Entries[1].Status != "created" || f.storedStatus(t, waiting) != "QUEUED" {
+		t.Fatalf("after the retry: run %s %+v, waiting test %s; want completed, both entries created, waiting test QUEUED", stored.Status, stored.Entries, f.storedStatus(t, waiting))
+	}
+}
+
+// Admits one entry and defers the other; returns (admitted, waiting).
+func (f *planGateFixture) admitOneDeferOne(t *testing.T, run *storage.ExecutionPlanRun, ids []string) (string, string) {
+	t.Helper()
+	var calls atomic.Int32
+	f.runner.generatorAvailabilityOverride = func() error {
+		if calls.Add(1) == 1 {
+			return nil
+		}
+		return &noUsableGeneratorError{targets: 2, generation: 1}
+	}
+	if err := f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(run, f.term); !errors.Is(err, errNoUsableGenerator) {
+		t.Fatalf("first handoff = %v, want a deferral", err)
+	}
+	var started string
+	select {
+	case started = <-f.backend.called:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no entry admitted")
+	}
+	if started == ids[0] {
+		return ids[0], ids[1]
+	}
+	return ids[1], ids[0]
+}
+
+// A waiting test started by hand between a retry pass's classification and
+// its own start is not judged by that pass: it keeps running and the run is
+// not failed (review r3, R3-1).
+func TestParallelExecutionPlanRetryLeavesATestStartedByHandAlone(t *testing.T) {
+	f := newPlanGateFixture(t)
+	run, testID := f.materializedParallelRun(t, "exec-plan-run-parallel-manual-race")
+	if err := f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(run, f.term); !errors.Is(err, errNoUsableGenerator) {
+		t.Fatalf("first handoff = %v, want a deferral", err)
+	}
+	f.closed.Store(false)
+	var once sync.Once
+	f.runner.beforeExecutionPlanStartMutation = func() {
+		once.Do(func() {
+			if err := f.runner.StartTest(testID); err != nil {
+				t.Errorf("manual start: %v", err)
+			}
+		})
+	}
+	if err := f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(run, f.term); err != nil {
+		t.Fatalf("retry racing a manual start: %v", err)
+	}
+	f.expectStarted(t, testID)
+	status, entry := f.storedEntry(t, run.ID)
+	f.runner.mu.RLock()
+	memory := f.runner.tests[testID].Status
+	f.runner.mu.RUnlock()
+	if status != "completed" || entry.Status != "created" || entry.Detail != "" || f.storedStatus(t, testID) == "FAILED" || memory == "FAILED" {
+		t.Fatalf("after the race: run %s entry %+v, test durable %s memory %s; want completed, created and unmarked, test not failed", status, entry, f.storedStatus(t, testID), memory)
+	}
+}
+
+// Once every waiting entry is admitted, a sibling whose test was dropped from
+// memory after it started does not keep the retry failing (review r3, R3-2).
+func TestParallelExecutionPlanRetryFinishesWhenAnAdmittedSiblingIsGone(t *testing.T) {
+	f := newPlanGateFixture(t)
+	run, ids := f.twoEntryParallelRun(t, "exec-plan-run-parallel-gone")
+	admitted, _ := f.admitOneDeferOne(t, run, ids)
+	f.runner.mu.Lock()
+	delete(f.runner.tests, admitted)
+	f.runner.mu.Unlock()
+	f.runner.generatorAvailabilityOverride = func() error { return nil }
+	stored, _ := f.store.GetExecutionPlanRun(run.ID)
+	if err := f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(stored, f.term); err != nil {
+		t.Fatalf("pass admitting the last waiting entry: %v", err)
+	}
+	stored, _ = f.store.GetExecutionPlanRun(run.ID)
+	if err := f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(stored, f.term); err != nil {
+		t.Fatalf("pass with every entry admitted: %v", err)
+	}
+}
+
+// A waiting test started by hand that ran to COMPLETE before the next pass is
+// not failed by it (review r3, R3-3).
+func TestParallelExecutionPlanRetryDoesNotFailAWaitingTestThatRan(t *testing.T) {
+	f := newPlanGateFixture(t)
+	run, ids := f.twoEntryParallelRun(t, "exec-plan-run-parallel-ran")
+	_, waiting := f.admitOneDeferOne(t, run, ids)
+	ranAt := time.Now().UTC()
+	f.runner.mu.Lock()
+	f.runner.tests[waiting].Status = "COMPLETE"
+	f.runner.tests[waiting].StartedAt = &ranAt
+	f.runner.mu.Unlock()
+	stored, _ := f.store.GetExecutionPlanRun(run.ID)
+	if err := f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(stored, f.term); err != nil {
+		t.Fatalf("pass after the waiting test ran: %v", err)
+	}
+	stored, _ = f.store.GetExecutionPlanRun(run.ID)
+	for _, entry := range stored.Entries {
+		if entry.Status != "created" || entry.Detail != "" {
+			t.Fatalf("entry %+v, want created and unmarked", entry)
+		}
+	}
+	if stored.Status != "completed" {
+		t.Fatalf("run = %s, want completed", stored.Status)
+	}
+}
+
+// A waiting entry that Stop plan stopped is left to the stop: it is no longer
+// marked waiting and a later pass does not fail the run for it.
+func TestParallelExecutionPlanStoppedWaitingEntryIsNotJudged(t *testing.T) {
+	f := newPlanGateFixture(t)
+	run, testID := f.materializedParallelRun(t, "exec-plan-run-parallel-stopped")
+	if err := f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(run, f.term); !errors.Is(err, errNoUsableGenerator) {
+		t.Fatalf("first handoff = %v, want a deferral", err)
+	}
+	stored, _ := f.store.GetExecutionPlanRun(run.ID)
+	f.runner.markParallelPlanRunStopped(stored, []string{testID}, "execution plan stopped")
+	stored, _ = f.store.GetExecutionPlanRun(run.ID)
+	if !stored.Entries[0].Stopped || stored.Entries[0].Detail == executionPlanEntryAwaitingGenerator {
+		t.Fatalf("stopped entry = %+v, want stopped and no longer marked waiting", stored.Entries[0])
+	}
+	f.runner.mu.Lock()
+	f.runner.tests[testID].Status = "ABORTED"
+	f.runner.mu.Unlock()
+	if err := f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(stored, f.term); err != nil {
+		t.Fatalf("pass after the stop: %v", err)
+	}
+	stored, _ = f.store.GetExecutionPlanRun(run.ID)
+	if stored.Status != "completed" || stored.Entries[0].Status != "created" {
+		t.Fatalf("run after the stop = %s %+v, want completed with the stopped entry untouched", stored.Status, stored.Entries)
+	}
+}
+
+// A retry error made only of deferred starts backs off quietly; any other
+// error among them keeps the ordinary cadence and warning (review r3, R3-5).
+func TestExecutionPlanOnlyDeferredStartsSeparatesRealErrors(t *testing.T) {
+	deferredErr := fmt.Errorf("admit: %w", &noUsableGeneratorError{targets: 1, generation: 1})
+	if !executionPlanOnlyDeferredStarts(errors.Join(deferredErr, fmt.Errorf("%w: renewing", storage.ErrSchedulerLeaseLocalDeadline))) {
+		t.Fatal("deferred starts only were not recognized")
+	}
+	if executionPlanOnlyDeferredStarts(errors.Join(deferredErr, errors.New("database is locked"))) {
+		t.Fatal("a real error among deferred starts was hidden")
+	}
+	if executionPlanOnlyDeferredStarts(nil) {
+		t.Fatal("nil is not a deferred start")
 	}
 }
 
