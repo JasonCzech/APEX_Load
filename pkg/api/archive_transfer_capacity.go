@@ -247,6 +247,28 @@ func (l *archiveTransferLease) close() error {
 	return nil
 }
 
+// removeStagedSource removes one source's staging directory inside the lease,
+// under the capacity lock, so another run's inventory walk never sees it half
+// removed.
+func (l *archiveTransferLease) removeStagedSource(dir string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return errors.New("archive transfer lease is closed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	release, err := lockArchiveNamespaceAt(ctx, l.root, "_transfer_locks", "capacity.lock")
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := l.unchanged(); err != nil {
+		return err
+	}
+	return removeArchiveSubdirectory(l.path, dir)
+}
+
 type archiveTransferFileWriter struct {
 	ctx   context.Context
 	lease *archiveTransferLease

@@ -146,9 +146,17 @@ func TestArchiveMissingSourcesMessageSaysWhatIsLeft(t *testing.T) {
 		{Target: "c", Collected: false},
 	}
 	got := archiveMissingSourcesMessage(sources, 2)
-	want := "2 of 3 known generator archive sources were not collected: gen-b (b; us-west; groups Cart, Pay), c. Surviving measurements cover Browse and part of Cart."
+	// c's groups are not recorded (a replaced generator holds no assignment),
+	// so it may have run Browse too: no group is called fully covered.
+	want := "2 of 3 known generator archive sources were not collected: gen-b (b; us-west; groups Cart, Pay), c. Surviving measurements cover part of Browse, Cart."
 	if got != want {
 		t.Fatalf("message = %q\nwant      %q", got, want)
+	}
+	sources[2].Groups = []string{"Pay"}
+	got = archiveMissingSourcesMessage(sources, 2)
+	want = "2 of 3 known generator archive sources were not collected: gen-b (b; us-west; groups Cart, Pay), c (group Pay). Surviving measurements cover Browse and part of Cart."
+	if got != want {
+		t.Fatalf("message with every missing source's groups = %q\nwant      %q", got, want)
 	}
 	if got := archiveMissingSourcesMessage([]RunArchiveSource{{Target: "x"}}, 1); got != "1 of 1 known generator archive sources were not collected: x. Surviving measurements are partial evidence." {
 		t.Fatalf("message without groups = %q", got)

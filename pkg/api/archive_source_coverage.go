@@ -52,7 +52,12 @@ func archiveMissingSourcesMessage(sources []RunArchiveSource, missing int) strin
 	lost := make([]string, 0, missing)
 	collectedGroups, missingGroups := map[string]bool{}, map[string]bool{}
 	var groupOrder []string
+	// A missing source whose groups are not recorded (a generator replaced
+	// after a loss holds no assignment any more) may have run any group, so
+	// no surviving group can be called fully covered.
+	unknownMissing := false
 	for _, source := range sources {
+		unknownMissing = unknownMissing || (!source.Collected && len(source.Groups) == 0)
 		for _, group := range source.Groups {
 			if !collectedGroups[group] && !missingGroups[group] {
 				groupOrder = append(groupOrder, group)
@@ -73,7 +78,7 @@ func archiveMissingSourcesMessage(sources []RunArchiveSource, missing int) strin
 	var covered, partly []string
 	for _, group := range groupOrder {
 		switch {
-		case collectedGroups[group] && missingGroups[group]:
+		case collectedGroups[group] && (missingGroups[group] || unknownMissing):
 			partly = append(partly, group)
 		case collectedGroups[group]:
 			covered = append(covered, group)
