@@ -561,16 +561,33 @@ func decodeTelemetryCheckpoint(raw string, revision int64, test *ManagedTest, mi
 		}
 		l.epochs[key] = &r
 	}
+	// Restored observed spans and requirement gaps end no later than this
+	// restore, which precedes the adoption, in this controller's clock: a
+	// predecessor whose clock was ahead cannot make time after the adoption
+	// observed, or not required, for a generator this controller has not
+	// observed itself. The cut only adds unknown time.
+	restoredAtMs := time.Now().UnixMilli()
 	for source, d := range cp.Coverage {
 		if len(d.Spans) > maxTelemetryCoverageSpans {
 			return nil, a, fmt.Errorf("oversized coverage")
 		}
+		spans, cut := d.Spans, false
 		for i, s := range d.Spans {
 			if s[1] <= s[0] || i > 0 && s[0] <= d.Spans[i-1][1] {
 				return nil, a, fmt.Errorf("invalid coverage")
 			}
+			// Spans are sorted: the first that ends after the restore is cut
+			// there (dropped when that leaves it empty), and every later one
+			// lies after the restore and is dropped.
+			if s[1] > restoredAtMs && !cut {
+				cut = true
+				spans = append([][2]int64(nil), d.Spans[:i]...)
+				if s[0] < restoredAtMs {
+					spans = append(spans, [2]int64{s[0], restoredAtMs})
+				}
+			}
 		}
-		l.coverage[source] = &coverageSpans{d.Spans, d.Truncated}
+		l.coverage[source] = &coverageSpans{spans, d.Truncated}
 	}
 	for source, r := range cp.Requirements {
 		l.requirements[source] = &telemetrySourceRequirement{assignedAtMs: r[0], retiredAtMs: r[1]}
@@ -578,11 +595,6 @@ func decodeTelemetryCheckpoint(raw string, revision int64, test *ManagedTest, mi
 	if len(cp.RequirementGaps) > maxTelemetrySourceEpochs {
 		return nil, a, fmt.Errorf("invalid requirement gaps")
 	}
-	// A restored gap ends no later than this restore, which precedes the
-	// adoption, in this controller's clock: a predecessor whose clock was
-	// ahead cannot make time after the adoption not required, which this
-	// controller observes itself. The cut only adds required time.
-	restoredAtMs := time.Now().UnixMilli()
 	for source, gaps := range cp.RequirementGaps {
 		requirement := l.requirements[source]
 		if requirement == nil || len(gaps) == 0 || len(gaps) > maxTelemetrySourceRanges {

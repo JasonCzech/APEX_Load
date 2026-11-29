@@ -14,8 +14,10 @@ import (
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
+// checkpointTestRun started in the past: a restore cuts restored coverage at
+// the restore time, so evidence dated after it would be dropped as clock skew.
 func checkpointTestRun() *ManagedTest {
-	return &ManagedTest{ID: "durable-run", RefKey: "RUN-durable", ProjectID: storage.DefaultProjectID, Status: "RUNNING", Groups: []TestGroup{{Name: "checkout"}}, Assignment: &GeneratorAssignmentSettings{FailoverPolicy: failoverPolicyContinue}, CreatedAt: time.Unix(1800000000, 0).UTC(), executionGeneration: 7, initialArchiveProvenance: &RunArchiveProvenance{RunIncarnation: "incarnation-1"}}
+	return &ManagedTest{ID: "durable-run", RefKey: "RUN-durable", ProjectID: storage.DefaultProjectID, Status: "RUNNING", Groups: []TestGroup{{Name: "checkout"}}, Assignment: &GeneratorAssignmentSettings{FailoverPolicy: failoverPolicyContinue}, CreatedAt: time.Unix(1700000000, 0).UTC(), executionGeneration: 7, initialArchiveProvenance: &RunArchiveProvenance{RunIncarnation: "incarnation-1"}}
 }
 func checkpointBatch(test *ManagedTest, collection uint64) generatorrpc.MetricsBatch {
 	start := test.CreatedAt.Add(time.Duration(collection-1) * time.Second)
