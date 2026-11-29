@@ -118,8 +118,6 @@ type entraAuthorityStore interface {
 	EntraAuthority(context.Context) (string, int64, error)
 }
 
-// resolveEntraAuthority uses durable settings for hosted auth. It also
-// prevents a stale replica from serving its previous interactive provider.
 // entraAuthorityReadError is the store's failure to read the durable Entra
 // authority, as resolveEntraAuthority returns it (its message and chain kept),
 // told apart from the authority's own answers (not activated, reset).
@@ -127,6 +125,8 @@ type entraAuthorityReadError struct{ error }
 
 func (e entraAuthorityReadError) Unwrap() error { return e.error }
 
+// resolveEntraAuthority uses durable settings for hosted auth. It also
+// prevents a stale replica from serving its previous interactive provider.
 func resolveEntraAuthority(ctx context.Context, settings AuthSettings, store any) (AuthSettings, int64, error) {
 	authority, ok := store.(entraAuthorityStore)
 	if !ok {

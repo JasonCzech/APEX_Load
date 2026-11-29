@@ -5,11 +5,19 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/jasonczech/apexload/pkg/compute"
 	"time"
 )
 
 var ErrPreparationConflict = errors.New("preparation changed, expired, or was already consumed")
+
+// ErrPreparationOwnerFenceNotHeld is CreatePreparation's refusal when, in its
+// transaction, the execution lease no longer names the caller's owner fence:
+// the caller's term ended (a rotation, an idle release, a lost lease) after it
+// captured it. It matches ErrPreparationConflict, as before; a caller can tell
+// it apart, because a retry under the term current then may succeed.
+var ErrPreparationOwnerFenceNotHeld = fmt.Errorf("%w: the execution lease no longer names this controller's term", ErrPreparationConflict)
 
 // ErrPreparationRefused marks CreatePreparation's deterministic refusals of
 // the request itself (an invalid capacity policy, identity or TTL, a project
@@ -175,7 +183,7 @@ func (s *SQLiteStore) CreatePreparation(p Preparation) (*Preparation, error) {
 			return nil, err
 		}
 		if !held {
-			return nil, ErrPreparationConflict
+			return nil, ErrPreparationOwnerFenceNotHeld
 		}
 	}
 	if !p.ExpiresAt.After(time.Now()) {

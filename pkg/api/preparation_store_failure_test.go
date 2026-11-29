@@ -52,6 +52,7 @@ func (s *startWriteFaultStore) PreparationIdempotencyKeyUsed(testID, key string)
 }
 
 func (s *startWriteFaultStore) CreatePreparation(p storage.Preparation) (*storage.Preparation, error) {
+	s.hooks.create.run()
 	if err := s.faults.create.fire(); err != nil {
 		return nil, err
 	}
@@ -59,6 +60,7 @@ func (s *startWriteFaultStore) CreatePreparation(p storage.Preparation) (*storag
 }
 
 func (s *startWriteFaultStore) ListMonitorSources(project string) ([]storage.MonitorSource, error) {
+	s.hooks.listSources.run()
 	if err := s.faults.listSources.fire(); err != nil {
 		return nil, err
 	}

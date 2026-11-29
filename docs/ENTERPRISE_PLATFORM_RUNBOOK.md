@@ -422,11 +422,17 @@ mismatch: it says nothing about which key the installation knows. The rules:
   wrapping_key_refused`), no mismatch is recorded, and no run is handed off. A
   takeover by that controller would hold the continue-policy runs. A refusal
   the background recheck saw while leading blocks contention once that
-  leadership is lost, as above. Releasing an idle term to recover load
-  generators whose execution epoch lapsed is not such a loss: the controller
-  contends again at its next lease renewal, and the refusal blocks only if
-  that attempt does not win the lease (another controller took it, or the
-  database failed).
+  leadership is lost, as above: once another controller holds the lease.
+  Ending its own term is not such a loss: releasing an idle term to recover
+  load generators whose execution epoch lapsed, or an in-place term rotation
+  that steps down because the database's answer to its commit was an error
+  or came too late. The controller contends again at its next lease renewals,
+  and the refusal blocks only once a contention attempt finds another
+  controller holding the lease, or one lease TTL plus one renewal interval
+  (40 seconds by default) has passed since the term ended without the
+  controller winning the lease back. A database error on those attempts, or
+  the lease still held by the controller's own ended term (its release
+  failed too; it expires within a TTL), does not end that window early.
 - The periodic check never blocks contention: a follower whose active key
   becomes refused after it was verified keeps contending (blocking it could
   leave no leader if every controller's key were refused) and reports

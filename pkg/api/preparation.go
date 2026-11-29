@@ -293,7 +293,9 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 	}
 	term, err := s.runner.captureExecutionLeaseTerm()
 	if err != nil {
-		writeError(w, 409, err.Error())
+		// The leader gate above passed: the term ended since (a rotation, an
+		// idle term release, a lost lease), which a retry resolves.
+		writeExecutionTermEnded(w, s.runner.leadership, id)
 		return
 	}
 	if req.PreparationID != "" {
@@ -368,25 +370,38 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 	discarder, canDiscard := store.(interface {
 		DiscardPreparation(string, int64, string, string) (bool, error)
 	})
+	// termEnded reports whether this request's term has ended locally.
+	termEnded := func() bool {
+		if term.ownerID == "" {
+			return false
+		}
+		current, err := s.runner.captureExecutionLeaseTerm()
+		return err != nil || current != term
+	}
 	// discard deletes an unbound preparation that never prepared anything,
 	// fenced by this request's term: only while this controller still leads
 	// under exactly that term (checked here and again in the store's
 	// transaction), so a replica that captured an older term never discards
-	// the live leader's preparation (review round 3, M1).
+	// the live leader's preparation (review round 3, M1). It answers
+	// errExecutionTermChangedMidRequest when it did not discard because that
+	// term has ended, which a retry under the next term resolves.
 	discard := func(p *storage.Preparation) (bool, error) {
 		if !canDiscard {
 			return false, nil
 		}
-		if term.ownerID != "" {
-			if current, err := s.runner.captureExecutionLeaseTerm(); err != nil || current != term {
-				return false, nil
-			}
+		if termEnded() {
+			return false, errExecutionTermChangedMidRequest
 		}
-		return discarder.DiscardPreparation(p.ID, p.Revision, p.OwnerFence, term.ownerID)
+		discarded, err := discarder.DiscardPreparation(p.ID, p.Revision, p.OwnerFence, term.ownerID)
+		if err == nil && !discarded && termEnded() {
+			// The store's own fence refused it: the term ended meanwhile.
+			return false, errExecutionTermChangedMidRequest
+		}
+		return discarded, err
 	}
 	p, err := create()
 	if err != nil {
-		writePreparationCreateRefusal(w, id, err)
+		writePreparationCreateRefusal(w, s.runner.leadership, id, err)
 		return
 	}
 	if replay && canDiscard && p.State == "preparing" && p.OwnerFence != term.ownerID && !s.runner.preparationBound(id, p.ID) {
@@ -396,8 +411,12 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		// cancelled. Discard it and answer the replay with a preparation of
 		// the current term.
 		discarded, err := discard(p)
+		if errors.Is(err, errExecutionTermChangedMidRequest) {
+			writeExecutionTermEnded(w, s.runner.leadership, id)
+			return
+		}
 		if err != nil {
-			// The discard answers "not discarded" for every refusal; an
+			// The discard answers "not discarded" for every other refusal; an
 			// error is a storage failure.
 			writeStartAdmissionTemporarilyUnavailable(w, id, admissionStoreUnavailable("discard the ended term's preparation", err))
 			return
@@ -411,7 +430,7 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if p, err = create(); err != nil {
-			writePreparationCreateRefusal(w, id, err)
+			writePreparationCreateRefusal(w, s.runner.leadership, id, err)
 			return
 		}
 	}
@@ -465,11 +484,19 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 			// the same Idempotency-Key (Retry-After) gets a fresh one. Its
 			// answer is the start handler's for the same refusal.
 			noGenerator := errors.Is(err, errNoUsableGenerator)
-			if noGenerator || startAdmissionTemporarilyUnavailable(err) {
+			// The term this request captured ended while the start was
+			// evaluated: the start admitted nothing, so it is answered like
+			// the passing refusals. The discard and the failed transition
+			// are both fenced by that ended term, so the preparation stays
+			// preparing under it and the retry with the same key discards it.
+			termChanged := errors.Is(err, errNotExecutionLeader)
+			if noGenerator || termChanged || startAdmissionTemporarilyUnavailable(err) {
 				if discarded, _ := discard(p); !discarded {
 					_, _ = store.TransitionPreparation(p.ID, "preparing", "failed", p.Revision, p.OwnerFence, nil)
 				}
-				if noGenerator {
+				if termChanged && !noGenerator && !startAdmissionTemporarilyUnavailable(err) {
+					writeExecutionTermEnded(w, s.runner.leadership, id)
+				} else if noGenerator {
 					// Answer with the gate's own refusal, not the admission
 					// annotation a start write may have joined to it.
 					var generatorErr *noUsableGeneratorError
@@ -526,8 +553,14 @@ func preparationRenewalReplayed(p *storage.Preparation, revision int64, ttl time
 // its deterministic refusals (a conflicting or invalid preparation, a run
 // that is not queued, a missing test or project) keep their 409, and a
 // storage failure is answered as a retryable start admission (503), with
-// nothing created.
-func writePreparationCreateRefusal(w http.ResponseWriter, testID string, err error) {
+// nothing created. A refusal because the execution lease no longer names the
+// request's term (it ended after the request captured it) is no conflict of
+// the preparation: writeExecutionTermEnded answers it.
+func writePreparationCreateRefusal(w http.ResponseWriter, leadership *executionLeadership, testID string, err error) {
+	if errors.Is(err, storage.ErrPreparationOwnerFenceNotHeld) {
+		writeExecutionTermEnded(w, leadership, testID)
+		return
+	}
 	if marked := admissionStoreUnavailable("create preparation", err); startAdmissionTemporarilyUnavailable(marked) {
 		writeStartAdmissionTemporarilyUnavailable(w, testID, marked)
 		return

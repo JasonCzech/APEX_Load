@@ -38,9 +38,12 @@ func (s *Server) requireExecutionLeader(w http.ResponseWriter) bool {
 	if s.isExecutionLeader() {
 		return true
 	}
-	writeError(w, http.StatusServiceUnavailable, "this controller replica is not the active execution leader; retry against the active controller")
+	writeError(w, http.StatusServiceUnavailable, notExecutionLeaderMessage)
 	return false
 }
+
+// notExecutionLeaderMessage is requireExecutionLeader's answer.
+const notExecutionLeaderMessage = "this controller replica is not the active execution leader; retry against the active controller"
 
 func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
@@ -486,6 +489,12 @@ func (s *Server) handleStartTest(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, errNoUsableGenerator) {
 			writeNoUsableGenerator(w, id, err)
+			return
+		}
+		if errors.Is(err, errNotExecutionLeader) {
+			// The term this start captured ended while it was evaluated (a
+			// rotation, an idle term release, a lost lease): not a bad request.
+			writeExecutionTermEnded(w, s.runner.leadership, id)
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
