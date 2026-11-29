@@ -427,15 +427,6 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 	return true
 }
 
-// ownTermChangeContext bounds a term change of this replica's current token
-// (rotation, idle release). Such a change is a fenced transaction of that
-// token, so the store's HA-19 fence ends it at the token's local deadline less
-// the fence headroom: refused before it locks the lease row once that has
-// passed, its statements cancelled and its COMMIT refused at it. It is not
-// attempted at all inside the headroom (false). The returned context bounds
-// the rest, connection setup included, at the local deadline itself, so it
-// always fires after the fence and a COMMIT refused at the fence is reported
-// as such (not committed) rather than as a client-side cancellation.
 // termRotatable reports whether rotateExecutionTerm could rotate the exact
 // term (generation, owner) now: this replica leads under it, no loss is
 // pending, it is not reconciling, its lease has not expired locally, and it
@@ -458,6 +449,15 @@ func (l *executionLeadership) termRotatable(generation uint64, owner string) boo
 	return known && remaining > 0
 }
 
+// ownTermChangeContext bounds a term change of this replica's current token
+// (rotation, idle release). Such a change is a fenced transaction of that
+// token, so the store's HA-19 fence ends it at the token's local deadline less
+// the fence headroom: refused before it locks the lease row once that has
+// passed, its statements cancelled and its COMMIT refused at it. It is not
+// attempted at all inside the headroom (false). The returned context bounds
+// the rest, connection setup included, at the local deadline itself, so it
+// always fires after the fence and a COMMIT refused at the fence is reported
+// as such (not committed) rather than as a client-side cancellation.
 func (l *executionLeadership) ownTermChangeContext(parent context.Context, owner string) (context.Context, context.CancelFunc, bool) {
 	remaining, known := l.localLeaseDeadlineRemaining(executionLeaseName, owner)
 	if !known || remaining <= 0 {
@@ -618,14 +618,32 @@ func metricsStreamExecutionGenerationFenced(err error) bool {
 	})
 }
 
-// rebindFencedStreamWindow bounds how long a fenced continue-policy stream
-// waits for the term to be rotated before the run is failed as before. The
-// generators keep the orphaned run for the adoption grace (45 s), counted from
-// the lapse the fence reports; the window leaves the new term the whole
-// adoption preparation and claim budgets plus a margin of them, so another
-// run's terminal cleanup or archive transfer has as long as possible to finish
-// first.
-const rebindFencedStreamWindow = defaultRunAdoptionGrace - runAdoptionPrepBudget - runAdoptionClaimBudget - 5*time.Second
+// rebindFencedStreamWindow is rebindFencedStreamWindowFor the default
+// adoption grace.
+const rebindFencedStreamWindow = defaultRunAdoptionGrace - rebindFencedStreamReserve
+
+// rebindFencedStreamReserve is what the window leaves of the adoption grace:
+// the new term's whole adoption preparation and claim budgets plus a margin.
+const rebindFencedStreamReserve = runAdoptionPrepBudget + runAdoptionClaimBudget + 5*time.Second
+
+// rebindFencedStreamWindowFor bounds how long a fenced continue-policy stream
+// waits for the term to be rotated before the run is failed as before, for a
+// run started with adoption grace grace: the grace less
+// rebindFencedStreamReserve (none when the grace is shorter), so another
+// run's terminal cleanup or archive transfer has as long as possible to
+// finish first.
+//
+// The window is counted from when the stream ended. The generator's grace
+// starts earlier, when its epoch lapsed, and the generator may cap the grace
+// below what the controller asked for (APEXLOAD_GENERATOR_MAX_ADOPTION_GRACE);
+// no reply reports the effective grace or the lapse time. So the window is an
+// upper bound: a rotation that lands after the generator gave the run up
+// finds it gone, and the new term's adoption finalizes it then (the
+// generator stopped it with controller_adoption_timeout). Waiting too long
+// therefore only delays failing such a run; it never keeps one wrongly.
+func rebindFencedStreamWindowFor(grace time.Duration) time.Duration {
+	return max(grace-rebindFencedStreamReserve, 0)
+}
 
 const rebindFencedStreamRetryDelay = generatorEpochKeeperRetryDelay
 
@@ -664,7 +682,11 @@ func (b *distributedExecutionBackend) rebindFencedContinuityStream(ctx context.C
 		// higher claim also fences, but then this term cannot rotate anyway).
 		b.recordGeneratorEpochLapse(generation, owner, target)
 	}
-	deadline := time.Now().Add(rebindFencedStreamWindow)
+	// The grace this run was started with (sent with its assignment).
+	tr.mu.RLock()
+	grace := tr.runAdoptionGrace(test)
+	tr.mu.RUnlock()
+	deadline := time.Now().Add(rebindFencedStreamWindowFor(grace))
 	for attempt := 0; ; attempt++ {
 		if ctx.Err() != nil {
 			// The consumer was stopped meanwhile; it never fails a run then.

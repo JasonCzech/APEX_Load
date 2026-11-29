@@ -5,6 +5,7 @@ package storage
 import (
 	"errors"
 	"net/url"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -39,11 +40,16 @@ func openRaceStore(t *testing.T, label string) *PostgresStore {
 
 // raceStoreLockWaiters counts this store's own sessions that wait on a lock
 // (by its application_name; other tests' waits on the shared server are
-// not counted).
+// not counted). A session inside a fenced transaction carries the fence tag
+// instead of the store's application_name for the rest of that transaction
+// (postgresFenceTag); it is this store's when the tag names a lease of this
+// store's own scheduler_leases table (postgresFenceLeaseIdentity, unique per
+// schema).
 func raceStoreLockWaiters(t *testing.T, store *PostgresStore) int {
 	t.Helper()
 	var waiting int
-	if err := store.db.QueryRow(`SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND application_name = current_setting('application_name')`).Scan(&waiting); err != nil {
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND (application_name = current_setting('application_name')
+		OR left(application_name, ` + strconv.Itoa(len(postgresFenceTagPrefix)+13) + `) IN (SELECT '` + postgresFenceTagPrefix + `' || ` + postgresFenceLeaseIdentity("name") + ` || '/' FROM scheduler_leases))`).Scan(&waiting); err != nil {
 		// Error, not Fatal: a race hook may call this off the test goroutine.
 		t.Errorf("count lock waiters: %v", err)
 	}

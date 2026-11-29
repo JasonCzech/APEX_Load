@@ -505,6 +505,12 @@ func (s *Server) handleStartTest(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "code": "preparation_in_progress", "test_id": id})
 			return
 		}
+		if errors.Is(err, errPreparationAbortedTermRotation) {
+			// Final for this preparation (its ready loop fails it): no
+			// Retry-After. A new preparation can be created.
+			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "code": "preparation_aborted_term_rotation", "test_id": id})
+			return
+		}
 		if errors.Is(err, errNoUsableGenerator) {
 			writeNoUsableGenerator(w, id, err)
 			return
