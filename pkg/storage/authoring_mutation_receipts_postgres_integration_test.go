@@ -131,7 +131,7 @@ func TestPostgresAuthoringReceiptRenewalOutlastsAWaitingRestore(t *testing.T) {
 		restored <- store.RestoreAuthoringMutationReceiptTombstones("script", "derived-script-id", "deleted", loser)
 	}()
 	for waiting := false; !waiting; {
-		if err := store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name=? AND wait_event_type='Lock' AND query LIKE 'UPDATE authoring_mutation_receipts SET tombstoned_at = NULL%')`, appName).Scan(&waiting); err != nil {
+		if err := store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE `+postgresOwnSessionCondition("application_name", "?")+` AND wait_event_type='Lock' AND query LIKE 'UPDATE authoring_mutation_receipts SET tombstoned_at = NULL%')`, appName).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		select {
