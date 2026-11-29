@@ -25,6 +25,20 @@ const (
 // it as permanent; an unreachable key service never returns it.
 var ErrUnwrapAuthentication = errors.New("wrapped key cannot be opened with the configured key")
 
+// ErrKeyServiceRefused reports that the key service refuses the key itself,
+// not the envelope, in a way retrying does not change: the key is disabled,
+// deleted or pending deletion, this identity may not use it, or the envelope
+// lacks the binding the key requires. Unlike ErrUnwrapAuthentication it says
+// nothing about which key sealed the envelope.
+var ErrKeyServiceRefused = errors.New("the key service refuses the wrapping key (disabled, deleted, or access denied)")
+
+// keyServiceRefusal marks err as ErrKeyServiceRefused, keeping its message.
+type keyServiceRefusal struct{ error }
+
+func (e keyServiceRefusal) Unwrap() error { return e.error }
+
+func (e keyServiceRefusal) Is(target error) bool { return target == ErrKeyServiceRefused }
+
 type WrappedKey struct {
 	Ciphertext string         `json:"ciphertext"`
 	Metadata   map[string]any `json:"metadata"`

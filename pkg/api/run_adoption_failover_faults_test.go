@@ -714,7 +714,10 @@ func TestHAAuditWrappingKeyThatCannotUnwrapDoesNotBlockRecovery(t *testing.T) {
 		})
 	}
 
-	t.Run("a key service outage is still retried", func(t *testing.T) {
+	// Review round 6: an outage of the key service for every run hands the
+	// term off rather than retrying it; the run is unchanged and a successor
+	// adopts it.
+	t.Run("a key service outage is handed off, not held", func(t *testing.T) {
 		runner, store, gen, test, other := setup(t)
 		// A rotated ring: the active key is the new one, and the key the run
 		// was sealed with is reached through a service that is down.
@@ -725,13 +728,14 @@ func TestHAAuditWrappingKeyThatCannotUnwrapDoesNotBlockRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		runner.continuityKeyWrapper = ring
-		if err := runner.adoptOrphanedRuns(); !errors.Is(err, errRunAdoptionKeyAccess) {
-			t.Fatalf("an unreachable key service did not keep acquisition retrying: %v", err)
+		if err := runner.adoptOrphanedRuns(); !errors.Is(err, errRunAdoptionHandedOff) {
+			t.Fatalf("an unreachable key service did not hand the term off: %v", err)
 		}
 		if record, err := store.GetTest(test.ID); err != nil || record.Status != "RUNNING" || test.adoptedResume != nil {
 			t.Fatalf("a transient key failure changed the run: %+v, %v", record, err)
 		}
 		previous.failUnwrap.Store(false)
+		reacquireAfterHandoff(t, runner.leadership)
 		if err := runner.adoptOrphanedRuns(); err != nil {
 			t.Fatalf("adoption after the key service returned: %v", err)
 		}

@@ -853,6 +853,12 @@ func (s *Server) metadataStoreReadiness(ctx context.Context) SystemReadinessChec
 		}
 	}
 	details["probe_latency_ms"] = roundMilliseconds(time.Since(probeStart))
+	// A set rebind override is named by every wrapping key reason: while not
+	// ready it is in the message, while degraded it is the reason.
+	rebindNote := ""
+	if s.wrappingKey.rebindRequested() {
+		rebindNote = "; also, " + wrappingKeyRebindEnvVar + " is set"
+	}
 	if s.wrappingKey.configError() != nil {
 		// The configured wrapping key cannot be built: encrypted records
 		// cannot be opened, and this controller refuses execution leadership.
@@ -860,7 +866,7 @@ func (s *Server) metadataStoreReadiness(ctx context.Context) SystemReadinessChec
 		return SystemReadinessCheck{
 			Name:    "metadata_store",
 			Status:  readinessStatusNotReady,
-			Message: "the configured wrapping key cannot be used; see the controller log",
+			Message: "the configured wrapping key cannot be used; see the controller log" + rebindNote,
 			Details: details,
 		}
 	}
@@ -871,7 +877,7 @@ func (s *Server) metadataStoreReadiness(ctx context.Context) SystemReadinessChec
 		return SystemReadinessCheck{
 			Name:    "metadata_store",
 			Status:  readinessStatusNotReady,
-			Message: "no configured wrapping key opens this installation's sealed data; see the controller log",
+			Message: "no configured wrapping key opens this installation's sealed data; see the controller log" + rebindNote,
 			Details: details,
 		}
 	}
@@ -882,7 +888,7 @@ func (s *Server) metadataStoreReadiness(ctx context.Context) SystemReadinessChec
 		return SystemReadinessCheck{
 			Name:    "metadata_store",
 			Status:  readinessStatusNotReady,
-			Message: "the configured wrapping key does not match this installation; see the controller log",
+			Message: "the configured wrapping key does not match this installation; see the controller log" + rebindNote,
 			Details: details,
 		}
 	}

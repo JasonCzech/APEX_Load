@@ -189,7 +189,7 @@ func TestRunAdoptionKeyServiceLatencyDoesNotExhaustThePass(t *testing.T) {
 func TestRunAdoptionThrottledKeyServiceIsRetriedPerRun(t *testing.T) {
 	const runs = 6
 	runner, tests, all := keyServiceAdoptionFixture(t, runs)
-	throttled := &selectiveKeyService{KeyWrapper: runner.continuityKeyWrapper, fail: []string{"kms-run-01", "kms-run-04"}, throttle: runAdoptionKeyAttempts - 1}
+	throttled := &selectiveKeyService{KeyWrapper: runner.continuityKeyWrapper, fail: []string{"kms-run-01", "kms-run-04"}, throttle: 3}
 	runner.continuityKeyWrapper = throttled
 	if err := runner.adoptOrphanedRuns(); err != nil {
 		t.Fatalf("one throttled call aborted the pass for every run: %v", err)
@@ -203,15 +203,16 @@ func TestRunAdoptionThrottledKeyServiceIsRetriedPerRun(t *testing.T) {
 		}
 	}
 	for _, id := range throttled.fail {
-		if calls := throttled.callsFor(id); calls < runAdoptionKeyAttempts {
+		if calls := throttled.callsFor(id); calls < 4 {
 			t.Errorf("run %s made %d key-service calls, want its throttled call retried", id, calls)
 		}
 	}
 }
 
-// M1: a run whose key service stays unavailable through the retries is held
-// on its own, as a run whose key material can never be opened is; the other
-// runs are adopted in the same pass.
+// M1: a run whose key service stays unavailable through the preparation
+// window is held on its own, as a run whose key material can never be opened
+// is; the other runs are adopted in the same pass. (Round 6: it is retried
+// until the window ends, not a fixed number of times.)
 func TestRunAdoptionOneRunsKeyOutageHoldsOnlyThatRun(t *testing.T) {
 	const runs = 4
 	runner, tests, all := keyServiceAdoptionFixture(t, runs)
@@ -220,8 +221,9 @@ func TestRunAdoptionOneRunsKeyOutageHoldsOnlyThatRun(t *testing.T) {
 	if err := runner.adoptOrphanedRuns(); err != nil {
 		t.Fatalf("one run's key outage aborted the pass for every run: %v", err)
 	}
-	if calls := down.callsFor("kms-run-02"); calls != runAdoptionKeyAttempts {
-		t.Errorf("the unavailable run made %d key-service calls, want %d", calls, runAdoptionKeyAttempts)
+	// At most a second between attempts: about 10 + over a 10 s window.
+	if calls := down.callsFor("kms-run-02"); calls < int(runAdoptionPrepBudget/runAdoptionKeyRetryMaxDelay) {
+		t.Errorf("the unavailable run made %d key-service calls; want it retried until the window ended", calls)
 	}
 	for id, test := range tests {
 		if id == "kms-run-02" {
@@ -397,7 +399,8 @@ func TestUnverifiedPhaseOneIsSurfacedAndCompletedInTheBackground(t *testing.T) {
 }
 
 // L1: a key the outage hid that the installation refuses is recorded as a
-// mismatch by the background check, which then stops.
+// mismatch by the background check. (Round 6: the check then goes on, so a
+// key the installation accepts later lets the controller contend again.)
 func TestUnverifiedWrongKeyIsRecordedAsAMismatchInTheBackground(t *testing.T) {
 	ctx := context.Background()
 	store := testCanaryStore(t)
@@ -425,11 +428,12 @@ func TestUnverifiedWrongKeyIsRecordedAsAMismatchInTheBackground(t *testing.T) {
 	if check := server.metadataStoreReadiness(ctx); check.Status != readinessStatusNotReady || check.Details["reason"] != "wrapping_key_mismatch" {
 		t.Fatalf("readiness = %+v", check)
 	}
-	waitFor(t, "the background check to stop", func() bool {
-		server.wrappingKey.mu.Lock()
-		defer server.wrappingKey.mu.Unlock()
-		return !server.wrappingKey.retrying
-	})
+	server.wrappingKey.mu.Lock()
+	retrying := server.wrappingKey.retrying
+	server.wrappingKey.mu.Unlock()
+	if !retrying {
+		t.Fatal("the background check stopped at the mismatch")
+	}
 }
 
 // Reviewer note: the background recheck is a server background task, so

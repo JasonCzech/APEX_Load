@@ -578,7 +578,14 @@ func (tr *TestRunner) restoreRunLiveTables(ctx context.Context, test *ManagedTes
 		return unrecoverableLiveTableRestore(errors.New("live table recovery run budget exceeded"))
 	}
 	tr.liveTablesMu.Lock()
-	if err := tr.liveTableBudgetError(test.ProjectID, run.budget, ""); err != nil {
+	// A run restored again under the same term (a later adoption pass)
+	// replaces its own registration: it is not counted beside the new
+	// reservation.
+	replacing := ""
+	if existing := tr.liveTables[test.ID]; existing != nil && existing.term == term {
+		replacing = test.ID
+	}
+	if err := tr.liveTableBudgetError(test.ProjectID, run.budget, replacing); err != nil {
 		tr.liveTablesMu.Unlock()
 		return err
 	}
@@ -587,14 +594,25 @@ func (tr *TestRunner) restoreRunLiveTables(ctx context.Context, test *ManagedTes
 		tr.liveTablesRecoveryByProject = make(map[string]int64)
 	}
 	tr.liveTablesRecoveryByProject[test.ProjectID] += run.budget
-	tr.liveTablesMu.Unlock()
-	defer func() {
-		tr.liveTablesMu.Lock()
+	reserved := true
+	// releaseReservationLocked returns the reservation; the caller holds
+	// liveTablesMu. Registration releases it in the same critical section,
+	// so no other restore counts the run twice.
+	releaseReservationLocked := func() {
+		if !reserved {
+			return
+		}
+		reserved = false
 		tr.liveTablesRecoveryReserved -= run.budget
 		tr.liveTablesRecoveryByProject[test.ProjectID] -= run.budget
 		if tr.liveTablesRecoveryByProject[test.ProjectID] == 0 {
 			delete(tr.liveTablesRecoveryByProject, test.ProjectID)
 		}
+	}
+	tr.liveTablesMu.Unlock()
+	defer func() {
+		tr.liveTablesMu.Lock()
+		releaseReservationLocked()
 		tr.liveTablesMu.Unlock()
 	}()
 	var actualBudget int64
@@ -636,7 +654,7 @@ func (tr *TestRunner) restoreRunLiveTables(ctx context.Context, test *ManagedTes
 			return unrecoverableLiveTableRestore(fmt.Errorf("%w: live table recovery key", errRunAdoptionKeyMismatch))
 		}
 		if err != nil {
-			return fmt.Errorf("%w: live table recovery key is unavailable", errRunAdoptionKeyAccess)
+			return runAdoptionKeyServiceError("live table recovery key is unavailable", err)
 		}
 		var manifest liveTableSeedManifest
 		if err := cipher.open(metadata.Seed, liveTableAAD(record.ID, "seed", 0), &manifest); err != nil {
@@ -715,6 +733,7 @@ func (tr *TestRunner) restoreRunLiveTables(ctx context.Context, test *ManagedTes
 		tr.liveTablesMu.Unlock()
 		return err
 	}
+	releaseReservationLocked()
 	if tr.liveTables == nil {
 		tr.liveTables = map[string]*runLiveTables{}
 	}

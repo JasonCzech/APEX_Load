@@ -883,6 +883,22 @@ func TestStoppingRunWithUnprovableCheckpointDoesNotRetryForever(t *testing.T) {
 	}
 }
 
+// reacquireAfterHandoff makes the leadership that handed its term off lead
+// again under a new term once its cooldown is waived, as a successor would.
+func reacquireAfterHandoff(t *testing.T, leadership *executionLeadership) {
+	t.Helper()
+	leadership.mu.Lock()
+	leadership.acquireNotBefore = time.Time{}
+	leadership.mu.Unlock()
+	leadership.tick()
+	if !leadership.IsLeader() {
+		t.Fatal("no successor term after the hand-off")
+	}
+}
+
+// A key-service outage on this controller for every run hands the term off
+// (review round 6, design rule 4) instead of retrying it, and changes no run:
+// a successor term adopts it once the key service answers.
 func TestStoppingRunRetriesTransientAdoptionKeyFailure(t *testing.T) {
 	for _, operation := range []string{"unwrap", "wrap"} {
 		t.Run(operation, func(t *testing.T) {
@@ -904,8 +920,8 @@ func TestStoppingRunRetriesTransientAdoptionKeyFailure(t *testing.T) {
 				wrapper.failWrap.Store(true)
 			}
 			runner.continuityKeyWrapper = wrapper
-			if err := runner.adoptOrphanedRuns(); !errors.Is(err, errRunAdoptionKeyAccess) {
-				t.Fatalf("key-service outage did not request acquisition retry: %v", err)
+			if err := runner.adoptOrphanedRuns(); !errors.Is(err, errRunAdoptionHandedOff) {
+				t.Fatalf("key-service outage did not hand the term off: %v", err)
 			}
 			record, err := store.GetTest(test.ID)
 			if err != nil || record.Status != "STOPPING" || record.EndTime != nil || test.adoptedResume != nil {
@@ -913,8 +929,9 @@ func TestStoppingRunRetriesTransientAdoptionKeyFailure(t *testing.T) {
 			}
 			wrapper.failUnwrap.Store(false)
 			wrapper.failWrap.Store(false)
+			reacquireAfterHandoff(t, runner.leadership)
 			if err := runner.adoptOrphanedRuns(); err != nil {
-				t.Fatalf("same-leader adoption did not recover: %v", err)
+				t.Fatalf("the successor term's adoption did not recover: %v", err)
 			}
 			runner.resumeAdoptedRuns()
 			record, err = store.GetTest(test.ID)
