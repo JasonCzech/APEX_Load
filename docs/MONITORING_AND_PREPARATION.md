@@ -90,7 +90,13 @@ required secret is missing or its provider is unavailable, or when the start's
 write fell inside the controller's lease headroom. In each case the
 test is unchanged and startable, so retry after that delay. A preparation that
 answer left behind is discarded, so a retry with the same `Idempotency-Key`
-creates a fresh one. Other refusals of the start (409) fail the preparation. If
+creates a fresh one. Other refusals of the start (409) fail the preparation. A
+storage failure in Prepare's own reads and writes before the start (the
+`Idempotency-Key` lookup, the execution revision, the capacity pool, creating
+or renewing the preparation) is answered the same 503 with nothing created or
+changed, and reading or cancelling a preparation answers 503 with code
+`preparation_store_unavailable` and `Retry-After: 1`; conflicts, missing
+records and invalid requests keep their 4xx answers. If
 the controller's term changed meanwhile, the preparation stays `preparing`
 under the old term, and the retry with the same key still gets a fresh one
 (the controller discards the old term's preparation first). Only if the

@@ -70,12 +70,12 @@ func (tr *TestRunner) validateRetiredMonitoringRecord(record *storage.TestRecord
 	}
 	bindings, err := tr.resolvedTestMonitorBindings(record)
 	if err != nil {
-		return err
+		return admissionStoreUnavailable("load monitor bindings", err)
 	}
 	if store, ok := tr.testStore.(storage.RunMonitorStore); ok && bindings != nil && len(bindings.Sources) > 0 {
 		sources, err := store.ListMonitorSources(record.ProjectID)
 		if err != nil {
-			return err
+			return admissionStoreUnavailable("load monitor sources", err)
 		}
 		if err := validateRetiredMonitorBindings(bindings, sources); err != nil {
 			return err
@@ -86,7 +86,7 @@ func (tr *TestRunner) validateRetiredMonitoringRecord(record *storage.TestRecord
 		if store, ok := tr.testStore.(storage.PreparationStore); ok {
 			p, err := store.GetPreparation(preparationID)
 			if err != nil {
-				return err
+				return admissionStoreUnavailable("load preparation", err)
 			}
 			if p != nil && p.TestID == record.ID && p.ProjectID == record.ProjectID && p.Monitors != nil {
 				if err := validateRetiredMonitorRules(p.Monitors.MonitorRules); err != nil {

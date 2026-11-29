@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -158,6 +159,22 @@ func writeStartAdmissionTemporarilyUnavailable(w http.ResponseWriter, testID str
 		"test_id": testID,
 		"ref":     ref,
 	})
+}
+
+// admissionStoreUnavailable marks a store read or write that failed while a
+// start or a preparation was being evaluated, before anything was admitted:
+// it is answered like other stale admission evidence (503
+// start_admission_temporarily_unavailable, Retry-After, cause hidden and
+// logged), and the automatic start paths retry it. A store's deterministic
+// answers are returned unchanged: a missing row, a preparation conflict or
+// refusal, a missing or invalid project.
+func admissionStoreUnavailable(what string, err error) error {
+	if err == nil || errors.Is(err, errStartAdmissionEvidenceStale) || errors.Is(err, sql.ErrNoRows) ||
+		errors.Is(err, storage.ErrPreparationConflict) || errors.Is(err, storage.ErrPreparationRefused) ||
+		errors.Is(err, storage.ErrOwnedProjectNotFound) || errors.Is(err, storage.ErrAllProjectsNotAProjectID) {
+		return err
+	}
+	return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("%s: %w", what, err))
 }
 
 // generatorEpochFleetState is, for one exact term, the outcome of the epoch

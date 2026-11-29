@@ -21,7 +21,8 @@ import (
 // the classified refusal, as for a real outage or race at that write.
 type startWriteFaultStore struct {
 	*storage.SQLiteStore
-	fault atomic.Pointer[error]
+	fault  atomic.Pointer[error]
+	faults preparationStoreFaults
 }
 
 func (s *startWriteFaultStore) startFault() error {
