@@ -696,8 +696,11 @@ func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store insta
 					slog.Error("the installation refuses this controller's wrapping key",
 						"error", boundedtext.TruncateUTF8(scrub.Value(err.Error(), scrub.Policy{}), 2048),
 						"remediation", remediation)
-					s.stepDownForWrappingKeyMismatch()
 				}
+				// On every refusal, not only the first: a term acquired while the
+				// mismatch was being recorded (the contend gate had passed) is
+				// given up at the next check. It is a no-op while not leading.
+				s.stepDownForWrappingKeyMismatch()
 				continue
 			}
 			if err != nil {

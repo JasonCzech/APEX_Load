@@ -136,7 +136,7 @@ func (w *AwsKMSKeyWrapper) UnwrapKey(ctx context.Context, wrapped WrappedKey, aa
 	// cheaper than carrying a silent downgrade path forever.
 	if len(aad) > 0 {
 		if bound, _ := wrapped.Metadata["encryption_context"].(bool); !bound {
-			return nil, keyServiceRefusal{errors.New("wrapped key was not sealed with a KMS encryption context")}
+			return nil, envelopeUnusable{errors.New("wrapped key was not sealed with a KMS encryption context")}
 		}
 	}
 	request := map[string]any{
@@ -255,18 +255,23 @@ func (e *kmsStatusError) Error() string {
 }
 
 // Is makes a refusal of the key itself (disabled, pending deletion, deleted,
-// or not usable by this identity) ErrKeyServiceRefused: retrying does not
-// change it.
+// or not usable by this identity) ErrKeyServiceRefused, which retrying does
+// not change, and a throttle ErrKeyServiceThrottled.
 func (e *kmsStatusError) Is(target error) bool {
-	if target != ErrKeyServiceRefused {
-		return false
-	}
-	switch kmsErrorCode(e.errorType) {
-	case "DisabledException", "KMSInvalidStateException", "AccessDeniedException", "NotFoundException":
-		return true
+	switch target {
+	case ErrKeyServiceRefused:
+		switch kmsErrorCode(e.errorType) {
+		case "DisabledException", "KMSInvalidStateException", "AccessDeniedException", "NotFoundException":
+			return true
+		}
+	case ErrKeyServiceThrottled:
+		return e.status == http.StatusTooManyRequests || kmsErrorCode(e.errorType) == "ThrottlingException"
 	}
 	return false
 }
+
+// KeyServiceStatus is the HTTP status KMS answered with.
+func (e *kmsStatusError) KeyServiceStatus() int { return e.status }
 
 // ciphertextRejected reports a Decrypt refusal that names the ciphertext or
 // key, not the service.

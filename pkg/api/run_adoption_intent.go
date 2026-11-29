@@ -32,15 +32,27 @@ var errRunAdoptionKeyMismatch = errors.New("run adoption key material cannot be 
 var errRunAdoptionKeyRefused = errors.New("run adoption key service refuses the configured key")
 
 // runAdoptionUnwrapError classifies an unwrap failure of the run's key
-// material: an authentication failure is permanent for the run, a key the key
-// service refuses is permanent for this controller's key, and anything else
-// (a key service that cannot be reached, or throttles) is retried.
+// material: an authentication failure, and an envelope no configured key can
+// open (the key that sealed it is refused, or it lacks a binding its key
+// requires), are permanent for the run; an active key the key service refuses
+// is permanent for this controller's key; anything else (a key service that
+// cannot be reached, or throttles) is retried.
 func runAdoptionUnwrapError(what string, err error) error {
-	if errors.Is(err, keywrap.ErrUnwrapAuthentication) {
+	if errors.Is(err, keywrap.ErrUnwrapAuthentication) || errors.Is(err, keywrap.ErrEnvelopeUnusable) {
 		return fmt.Errorf("%w: %s: %w", errRunAdoptionKeyMismatch, what, err)
 	}
 	return runAdoptionKeyServiceError(what, err)
 }
+
+// errRunAdoptionSuccessorSeal marks a planning failure at the seal of the
+// successor token, after the run's prior token and intents opened.
+var errRunAdoptionSuccessorSeal = errors.New("run adoption successor token could not be sealed")
+
+type successorSealError struct{ error }
+
+func (e successorSealError) Unwrap() error { return e.error }
+
+func (e successorSealError) Is(target error) bool { return target == errRunAdoptionSuccessorSeal }
 
 // runAdoptionKeyServiceError classifies a key-service failure other than an
 // authentication failure.
@@ -105,7 +117,8 @@ func (tr *TestRunner) planRunAdoptionIntent(ctx context.Context, testID string, 
 	}
 	sealed, err := sealRunSupervisionToken(ctx, tr.continuityKeyWrapper, testID, generation, adoption.NewToken)
 	if err != nil {
-		return fail(runAdoptionKeyServiceError("seal successor token", err))
+		// The prior token and intents opened: only the seal failed.
+		return fail(successorSealError{runAdoptionKeyServiceError("seal successor token", err)})
 	}
 	checkpoint.PendingAdoptions = append(append([]runAdoptionIntent(nil), checkpoint.PendingAdoptions...), runAdoptionIntent{Generation: generation, OwnerID: owner, Token: sealed, PreparedAt: time.Now().UTC()})
 	return checkpoint, adoption, nil

@@ -17,6 +17,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/api/testexec"
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/internal/boundedtext"
+	"github.com/jasonczech/apexload/pkg/keywrap"
 	"github.com/jasonczech/apexload/pkg/scrub"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -72,6 +73,15 @@ const (
 	// runAdoptionKeyRetryDelay and doubling up to runAdoptionKeyRetryMaxDelay.
 	runAdoptionKeyRetryDelay    = 200 * time.Millisecond
 	runAdoptionKeyRetryMaxDelay = time.Second
+	// runAdoptionKeyFaultHandoffCooldown is how long a controller that handed
+	// its term off for a key fault of its own (handOffRunAdoption) waits
+	// before contending again: short, so that a lone replica takes the term
+	// back within the generators' grace, and then holds the runs (a second
+	// hand-off of the same fault episode is refused).
+	runAdoptionKeyFaultHandoffCooldown = 5 * time.Second
+	// runAdoptionKeyFaultHandoffSetting records the latest key-fault hand-off
+	// (runAdoptionKeyFaultHandoffMarker) in app_settings.
+	runAdoptionKeyFaultHandoffSetting = "continuity_key_fault_handoff"
 	// runAdoptionKeeperWait bounds how long the epoch keeper defers to
 	// reconcile before claiming anyway (orphans are then fenced, runs fail):
 	// the preparation and claim budgets and a margin.
@@ -319,10 +329,17 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 	if !tr.holdsGeneratorExecutionTerm(generation, ownerID) {
 		return fmt.Errorf("execution leadership changed while run adoption was prepared: %w", errNotExecutionLeader)
 	}
-	if len(candidates) == 0 && runAdoptionKeyFaultIsLocal(deferred, tr.continuityKeyUnverified.Load()) {
+	if len(candidates) == 0 && runAdoptionKeyFaultIsLocal(deferred) {
 		// This controller cannot use its key at all; a replica that can
-		// adopts every run within the generators' grace.
-		return tr.handOffRunAdoption(term, deferred)
+		// adopts every run within the generators' grace, unless this fault
+		// episode was handed off already (a fault every controller shares).
+		if handOff, err := tr.claimRunAdoptionKeyFaultHandoff(term.generation, tr.runAdoptionHandoffGrace(deferred)); err != nil {
+			slog.Warn("could not record a key-fault hand-off; holding the runs instead", "error", err)
+		} else if handOff {
+			return tr.handOffRunAdoption(term, deferred)
+		} else {
+			slog.Warn("another controller already handed off for a key fault within the adoption grace; the fault is shared, so the runs are held instead of handing off again")
+		}
 	}
 	// The pass is never retried for runs that could not be prepared: each
 	// is held, the rest are claimed, and recovery completes.
@@ -645,10 +662,13 @@ type runAdoptionPrep struct {
 	// errRunAdoptionKeyMismatch or errRunAdoptionPrepDeadline.
 	unavailable error
 	// started is set once the run's preparation began inside the window;
-	// keyFailed once a key-service step failed with a key-access error
-	// before the window ended.
-	started   bool
-	keyFailed bool
+	// keyFault is what the step that finally failed says about this
+	// controller's active key (classifyRunAdoptionKeyFault).
+	started  bool
+	keyFault runAdoptionKeyFault
+	// keyWorked is set when a key-service call of the run's preparation
+	// succeeded before the step that finally failed.
+	keyWorked bool
 	fatal     error
 }
 
@@ -728,19 +748,16 @@ func (tr *TestRunner) holdsGeneratorExecutionTerm(generation uint64, ownerID str
 // errRunAdoptionKeyAccess (a key service that cannot be reached or
 // throttles) until ctx ends, the delay doubling from runAdoptionKeyRetryDelay
 // up to runAdoptionKeyRetryMaxDelay. Any other error is returned at once.
-// failed reports whether a step failed with a key-access error while ctx
-// still lasted.
-func retryRunAdoptionKeyAccess(ctx context.Context, step func() error) (err error, failed bool) {
+func retryRunAdoptionKeyAccess(ctx context.Context, step func() error) error {
 	delay := runAdoptionKeyRetryDelay
 	for {
-		err = step()
+		err := step()
 		if err == nil || !errors.Is(err, errRunAdoptionKeyAccess) || ctx.Err() != nil {
-			return err, failed
+			return err
 		}
-		failed = true
 		select {
 		case <-ctx.Done():
-			return err, failed
+			return err
 		case <-time.After(delay):
 		}
 		delay = min(2*delay, runAdoptionKeyRetryMaxDelay)
@@ -784,11 +801,7 @@ func (tr *TestRunner) prepareRunAdoptionCandidate(ctx context.Context, b *distri
 		prep.fatal = err
 		return prep
 	}
-	keyRetry := func(step func() error) error {
-		err, failed := retryRunAdoptionKeyAccess(ctx, step)
-		prep.keyFailed = prep.keyFailed || failed
-		return err
-	}
+	keyRetry := func(step func() error) error { return retryRunAdoptionKeyAccess(ctx, step) }
 	if committed {
 		promoted, promoteErr := tr.promoteCommittedRunEvacuationCheckpoint(ctx, test, raw, generation, ownerID)
 		if promoteErr != nil {
@@ -818,7 +831,10 @@ func (tr *TestRunner) prepareRunAdoptionCandidate(ctx context.Context, b *distri
 		})
 		if openErr != nil {
 			decodeErr = fmt.Errorf("pinned run secrets are unavailable: %w", openErr)
-		} else if test.pinnedSecrets != nil {
+		} else {
+			prep.keyWorked = true
+		}
+		if openErr == nil && test.pinnedSecrets != nil {
 			test.pinnedSecrets.setIfAbsent(values)
 		}
 	}
@@ -839,6 +855,12 @@ func (tr *TestRunner) prepareRunAdoptionCandidate(ctx context.Context, b *distri
 			return err
 		})
 		copy(candidate.newToken[:], adoption.NewToken)
+	}
+	// Judged on the step that finally failed, before the window's end is
+	// told apart: a key call the window cut short is the key service's.
+	prep.keyFault = classifyRunAdoptionKeyFault(decodeErr, tr.continuityKeyUnverified.Load())
+	if errors.Is(decodeErr, errRunAdoptionSuccessorSeal) {
+		prep.keyWorked = true
 	}
 	if decodeErr != nil && ctx.Err() != nil && !errors.Is(decodeErr, errRunAdoptionKeyMismatch) && !errors.Is(decodeErr, errRunAdoptionKeyRefused) {
 		// The window ended the step: that says nothing about the key service
@@ -942,59 +964,186 @@ func addRunAdoptionTargets(byTarget map[string][]generatorrpc.RunAdoption, candi
 	}
 }
 
-// runAdoptionKeyFaultIsLocal reports whether runs that could not be prepared
-// prove this controller, not the runs, the problem: at least one run's key
-// service failed (an outage or throttling that lasted the window, or a key
-// the service refuses), and every run that was tried failed that way. While
-// the controller's own key is unverified (unverified), a run whose key
-// material the key does not open counts against the key as well. Runs the
-// window ended before they began prove nothing either way.
-func runAdoptionKeyFaultIsLocal(deferred []runAdoptionPrep, unverified bool) bool {
-	keyFaults := 0
-	for _, prep := range deferred {
+// runAdoptionKeyFault is what a run's final preparation failure says about
+// this controller's active wrapping key.
+type runAdoptionKeyFault int
+
+const (
+	// keyFaultNone: nothing about the active key (prepared, a per-run
+	// problem such as key material another key sealed, a previous key's
+	// failure, or a failure outside the key service).
+	keyFaultNone runAdoptionKeyFault = iota
+	// keyFaultLocal: the active key failed without an answer from its key
+	// service (unreachable, no credential, a call the window cut short), or
+	// the key service refuses it.
+	keyFaultLocal
+	// keyFaultShared: the key service answered with a condition every caller
+	// shares: a throttle, or a server error.
+	keyFaultShared
+	// keyFaultWorked: the active key's service answered about the envelope
+	// itself: the key works.
+	keyFaultWorked
+	// keyFaultPrevious: the active key rejected the envelope and the previous
+	// key that sealed it could not be reached. It says nothing about the
+	// active key; the run goes with the pass (held, or handed off).
+	keyFaultPrevious
+)
+
+// classifyRunAdoptionKeyFault judges err, the error of the step of a run's
+// preparation that finally failed. While the controller's key is unverified
+// (unverified), key material it does not open counts against the key too.
+func classifyRunAdoptionKeyFault(err error, unverified bool) runAdoptionKeyFault {
+	if err == nil {
+		return keyFaultNone
+	}
+	active := err
+	var ring *keywrap.KeyRingError
+	if errors.As(err, &ring) {
+		// Only the active key's own failure says anything about the key.
+		active = ring.Active
+	}
+	_, answered := keywrap.KeyServiceStatus(active)
+	switch {
+	case errors.Is(err, errRunAdoptionKeyMismatch):
 		switch {
-		case !prep.started:
-		case errors.Is(prep.unavailable, errRunAdoptionKeyRefused):
-			keyFaults++
-		case errors.Is(prep.unavailable, errRunAdoptionKeyMismatch):
-			if !unverified {
-				return false
-			}
-			keyFaults++
-		case prep.keyFailed:
-			keyFaults++
-		default:
+		case unverified && !errors.Is(err, keywrap.ErrEnvelopeUnusable):
+			return keyFaultLocal
+		case answered && errors.Is(active, keywrap.ErrUnwrapAuthentication):
+			return keyFaultWorked
+		}
+		return keyFaultNone
+	case errors.Is(err, errRunAdoptionKeyRefused):
+		return keyFaultLocal
+	case errors.Is(err, errRunAdoptionKeyAccess):
+		status, _ := keywrap.KeyServiceStatus(active)
+		switch {
+		case errors.Is(active, keywrap.ErrUnwrapAuthentication) || errors.Is(active, keywrap.ErrEnvelopeUnusable):
+			// The active key rejected the envelope: a previous key sealed
+			// it, and that key's failure is the run's.
+			return keyFaultPrevious
+		case errors.Is(active, keywrap.ErrKeyServiceThrottled):
+			return keyFaultShared
+		case answered && status >= 500:
+			return keyFaultShared
+		case answered:
+			return keyFaultNone
+		}
+		return keyFaultLocal
+	}
+	return keyFaultNone
+}
+
+// runAdoptionKeyFaultIsLocal reports whether the runs that could not be
+// prepared, in a pass that prepared none, prove this controller's access to
+// its active key the problem: at least one run's active-key call failed that
+// way (keyFaultLocal), no key-service call of the pass succeeded, and none got
+// an answer that the key service is throttling or failing for everyone, or
+// that the key works. Per-run
+// problems, failures outside the key service, and runs the window ended
+// before they began say nothing either way; they are held regardless.
+func runAdoptionKeyFaultIsLocal(deferred []runAdoptionPrep) bool {
+	local := 0
+	for _, prep := range deferred {
+		if prep.keyWorked {
+			// A key-service call of this pass succeeded.
+			return false
+		}
+		switch prep.keyFault {
+		case keyFaultLocal:
+			local++
+		case keyFaultShared, keyFaultWorked:
 			return false
 		}
 	}
-	return keyFaults > 0
+	return local > 0
+}
+
+// runAdoptionKeyFaultHandoffMarker is the durable record of a key-fault
+// hand-off: the term handed off, and when.
+type runAdoptionKeyFaultHandoffMarker struct {
+	Generation uint64    `json:"generation"`
+	At         time.Time `json:"at"`
+}
+
+// runAdoptionHandoffGrace is the longest adoption grace of the runs.
+func (tr *TestRunner) runAdoptionHandoffGrace(deferred []runAdoptionPrep) time.Duration {
+	grace := defaultRunAdoptionGrace
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	for _, prep := range deferred {
+		grace = max(grace, tr.runAdoptionGrace(prep.test))
+	}
+	return grace
+}
+
+// claimRunAdoptionKeyFaultHandoff records that this term hands off for a key
+// fault of its own, unless a hand-off of another term was recorded within
+// grace: then the fault is shared by the controllers (every one fails the
+// same way in turn), and handing off again would only keep execution
+// leaderless while the orphans' grace runs out. It reports whether this
+// controller may hand off. Markers older than grace are replaced.
+func (tr *TestRunner) claimRunAdoptionKeyFaultHandoff(generation uint64, grace time.Duration) (bool, error) {
+	store, ok := tr.testStore.(installationKeyCanaryStore)
+	if !ok || store == nil {
+		return true, nil
+	}
+	raw, err := store.GetSetting(runAdoptionKeyFaultHandoffSetting)
+	if err != nil {
+		return false, fmt.Errorf("read the key-fault hand-off marker: %w", err)
+	}
+	var previous runAdoptionKeyFaultHandoffMarker
+	if strings.TrimSpace(raw) != "" && json.Unmarshal([]byte(raw), &previous) == nil &&
+		previous.Generation != generation && time.Since(previous.At) < grace {
+		return false, nil
+	}
+	encoded, err := json.Marshal(runAdoptionKeyFaultHandoffMarker{Generation: generation, At: time.Now().UTC()})
+	if err != nil {
+		return false, err
+	}
+	swapped, err := store.CompareAndSwapSetting(runAdoptionKeyFaultHandoffSetting, raw, string(encoded))
+	if err != nil {
+		return false, fmt.Errorf("record the key-fault hand-off marker: %w", err)
+	}
+	// Lost to another controller recording one at the same time: shared.
+	return swapped, nil
 }
 
 // handOffRunAdoption steps down at once when this controller could prepare no
 // run because it cannot use its wrapping key: the generators keep the
 // orphans for their adoption grace, which a replica that can open their key
-// material needs. The runs are not held, the epoch keeper does not claim the
-// generators without their adoptions (awaitRunAdoptionReconcile), and this
-// replica does not contend again for executionRecoveryCooldown.
+// material needs. Runs with a problem of their own are held first; the others
+// are not held. The epoch keeper does not claim the generators without their
+// adoptions (awaitRunAdoptionReconcile), and this replica does not contend
+// again for runAdoptionKeyFaultHandoffCooldown.
 func (tr *TestRunner) handOffRunAdoption(term executionLeaseTerm, deferred []runAdoptionPrep) error {
 	tr.runAdoptionHandoff.Store(term.generation)
+	var handed []runAdoptionPrep
 	for _, prep := range deferred {
-		// What a run's preparation restored under this term is never used.
-		tr.dropRunRendezvous(prep.test.ID, term)
+		if prep.keyFault == keyFaultLocal || prep.keyFault == keyFaultPrevious || !prep.started {
+			handed = append(handed, prep)
+			// What a run's preparation restored under this term is never used.
+			tr.dropRunRendezvous(prep.test.ID, term)
+			continue
+		}
+		// A per-run problem, or a failure outside the key service: no other
+		// controller would do better with it.
+		if err := tr.holdDeferredRunAdoption(prep, term); err != nil {
+			slog.Warn("could not hold a run before handing the term off", "test_id", prep.test.ID, "error", err)
+		}
 	}
 	marked := tr.markContinuityHandoff(term.generation)
 	cause := deferred[0].unavailable
-	for _, prep := range deferred {
+	for _, prep := range handed {
 		if prep.started {
 			cause = prep.unavailable
 			break
 		}
 	}
 	slog.Error("this controller cannot open any orphaned run's key material; handing execution leadership to another controller",
-		"runs", len(deferred), "handed_off_runs", marked, "cooldown", executionRecoveryCooldown, "error", cause,
+		"runs", len(handed), "handed_off_runs", marked, "cooldown", runAdoptionKeyFaultHandoffCooldown, "error", cause,
 		"remediation", "check this controller's access to its wrapping key (key service reachability, identity and key permissions, the key's state)")
 	if tr.leadership != nil {
-		tr.leadership.relinquishAfterRecoveryFailure(executionRecoveryCooldown)
+		tr.leadership.relinquishAfterRecoveryFailure(runAdoptionKeyFaultHandoffCooldown)
 	}
 	return fmt.Errorf("%w: %w", errRunAdoptionHandedOff, cause)
 }
