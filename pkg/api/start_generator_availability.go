@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -165,16 +166,39 @@ func writeStartAdmissionTemporarilyUnavailable(w http.ResponseWriter, testID str
 // start or a preparation was being evaluated, before anything was admitted:
 // it is answered like other stale admission evidence (503
 // start_admission_temporarily_unavailable, Retry-After, cause hidden and
-// logged), and the automatic start paths retry it. A store's deterministic
-// answers are returned unchanged: a missing row, a preparation conflict or
-// refusal, a missing or invalid project.
+// logged). The queued-CI recovery, scheduled starts and the PENDING promotion
+// retry re-drive such a start; an execution-plan entry does not
+// (executionPlanStartDeferred), it fails like any other refused start. A
+// store's deterministic answers (storeAnswerDeterministic) are returned
+// unchanged, so no automatic path retries them for ever.
 func admissionStoreUnavailable(what string, err error) error {
-	if err == nil || errors.Is(err, errStartAdmissionEvidenceStale) || errors.Is(err, sql.ErrNoRows) ||
-		errors.Is(err, storage.ErrPreparationConflict) || errors.Is(err, storage.ErrPreparationRefused) ||
-		errors.Is(err, storage.ErrOwnedProjectNotFound) || errors.Is(err, storage.ErrAllProjectsNotAProjectID) {
+	if err == nil || errors.Is(err, errStartAdmissionEvidenceStale) || storeAnswerDeterministic(err) {
 		return err
 	}
 	return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("%s: %w", what, err))
+}
+
+// storeAnswerDeterministic reports whether err, from a store call an
+// admission makes, is an answer the same call gives again until someone
+// changes the data: a missing row, a preparation conflict or refusal, a
+// missing or invalid project, a placement parent that is missing or in
+// another project, retired AppDynamics monitoring, or a row (or value) that
+// cannot be decoded or encoded as JSON (a corrupt row). Everything else is
+// taken for a storage failure that may pass.
+func storeAnswerDeterministic(err error) bool {
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, storage.ErrPreparationConflict) || errors.Is(err, storage.ErrPreparationRefused) ||
+		errors.Is(err, storage.ErrOwnedProjectNotFound) || errors.Is(err, storage.ErrAllProjectsNotAProjectID) ||
+		errors.Is(err, storage.ErrPlacementRefused) || errors.Is(err, storage.ErrMonitorProviderRetired) {
+		return true
+	}
+	var syntaxErr *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	var invalidUnmarshalErr *json.InvalidUnmarshalError
+	var unsupportedTypeErr *json.UnsupportedTypeError
+	var unsupportedValueErr *json.UnsupportedValueError
+	var marshalerErr *json.MarshalerError
+	return errors.As(err, &syntaxErr) || errors.As(err, &typeErr) || errors.As(err, &invalidUnmarshalErr) ||
+		errors.As(err, &unsupportedTypeErr) || errors.As(err, &unsupportedValueErr) || errors.As(err, &marshalerErr)
 }
 
 // generatorEpochFleetState is, for one exact term, the outcome of the epoch

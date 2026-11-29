@@ -494,7 +494,7 @@ func lockRequiredPlacementParent(executor testSaveExecutor, query, id, owner, ki
 		if kind == "project" {
 			return placementProjectNotFoundError{fmt.Sprintf("%s %s not found: %s", owner, kind, id)}
 		}
-		return fmt.Errorf("%s %s not found: %s", owner, kind, id)
+		return placementRefusedError{fmt.Sprintf("%s %s not found: %s", owner, kind, id)}
 	}
 	return nil
 }
@@ -503,13 +503,27 @@ func lockRequiredPlacementParent(executor testSaveExecutor, query, id, owner, ki
 // project (errors.Is), whatever its message or the ids it names.
 var errPlacementProjectNotFound = errors.New("placement project not found")
 
+// ErrPlacementRefused marks a placement check's deterministic refusal
+// (errors.Is), whatever its message: a required parent (a project, a
+// scenario) is missing or belongs to another project. Retrying unchanged
+// cannot succeed; callers tell it apart from a storage failure, which may
+// pass.
+var ErrPlacementRefused = errors.New("placement refused")
+
 type placementProjectNotFoundError struct{ message string }
 
 func (e placementProjectNotFoundError) Error() string { return e.message }
 
 func (e placementProjectNotFoundError) Is(target error) bool {
-	return target == errPlacementProjectNotFound
+	return target == errPlacementProjectNotFound || target == ErrPlacementRefused
 }
+
+// placementRefusedError is a placement refusal other than a missing project.
+type placementRefusedError struct{ message string }
+
+func (e placementRefusedError) Error() string { return e.message }
+
+func (e placementRefusedError) Is(target error) bool { return target == ErrPlacementRefused }
 
 func lockExistingTestPlacement(executor testSaveExecutor, testID string) (bool, string, error) {
 	result, err := executor.Exec(`UPDATE tests SET project_id = project_id WHERE id = ?`, testID)
@@ -559,7 +573,7 @@ func validateScenarioProjectPlacement(executor testSaveExecutor, scenarioID, pro
 		return err
 	}
 	if normalizeProjectID(scenarioProjectID) != projectID {
-		return fmt.Errorf("%s scenario %q belongs to project %q, not %q", owner, scenarioID, normalizeProjectID(scenarioProjectID), projectID)
+		return placementRefusedError{fmt.Sprintf("%s scenario %q belongs to project %q, not %q", owner, scenarioID, normalizeProjectID(scenarioProjectID), projectID)}
 	}
 	return nil
 }

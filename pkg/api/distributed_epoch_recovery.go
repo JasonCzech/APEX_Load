@@ -41,6 +41,9 @@ const metricsStreamExecutionGenerationFencedMessage = "metrics stream execution 
 //     released and the lease reacquired through ordinary contention, as before.
 //     Another controller may take the lease then, which is why that release
 //     waits for archive work (it lives on this controller's private staging).
+//     The release is not a loss of leadership for a refusal of the wrapping
+//     key seen while leading: the reacquisition right after it is exempt
+//     (recontendingAfterIdleRelease).
 //   - Otherwise, when every active run is one the new term can take over, the
 //     term is rotated in place (rotateLapsedExecutionTermLocked): the lease
 //     moves to a fresh owner token one generation higher without ever being
@@ -561,6 +564,16 @@ func (l *executionLeadership) releaseIdleExecutionTerm(ctx context.Context, gene
 	steppedDown := false
 	if l.durableGeneration == generation && l.leaseOwnerID == owner {
 		steppedDown = l.transitionToFollowerLocked()
+	}
+	if steppedDown {
+		// Ending the term here is not a loss of leadership: the next tick
+		// contends again at once. Until that attempt resolves this replica
+		// still counts as leading for the wrapping-key refusal rule, so a
+		// refusal of its active key seen while it led does not block the
+		// reacquisition (recontendingAfterIdleRelease). If the attempt loses
+		// (a peer took the lease, or the store failed, which also covers the
+		// ambiguous commit below), the leadership is lost then.
+		l.recontendingAfterIdleRelease = true
 	}
 	if err == nil {
 		// The database no longer holds the term: refuse the token locally at
