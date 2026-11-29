@@ -365,6 +365,24 @@ func (l *telemetrySourceLedger) assign(source string, at time.Time) {
 	}
 }
 
+// requireReusedSources makes each source the ledger calls evacuated, but that
+// assigned lists as holding an assignment, required again with no reuse gap:
+// it was reused at a time the ledger does not know, so the time since its
+// evacuation counts as required (unknown unless observed), never as a gap.
+func (l *telemetrySourceLedger) requireReusedSources(assigned map[string]bool) {
+	if l == nil || len(assigned) == 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for source, requirement := range l.requirements {
+		if requirement != nil && requirement.evacuated && assigned[source] {
+			requirement.evacuated = false
+			requirement.retiredAtMs = 0
+		}
+	}
+}
+
 // normalizedRequirementGaps returns gaps sorted and disjoint (a clock step,
 // or a successor whose clock is behind, can record a gap that overlaps or
 // precedes an earlier one), at most maxTelemetrySourceRanges of them: past

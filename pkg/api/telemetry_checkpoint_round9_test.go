@@ -2,8 +2,11 @@ package api
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 // restoreLedgerWithSpans checkpoints a ledger whose gen-1 was assigned at
@@ -119,5 +122,70 @@ func TestPreAdoptionTimeWithARestoredLedger(t *testing.T) {
 	}
 	if got := known.within(lastCheckpoint.UnixMilli(), now.UnixMilli()); got != 0 {
 		t.Fatalf("the takeover gap counted %d ms observed", got)
+	}
+}
+
+// A predecessor reused gen-2 (evacuated earlier) and committed the topology,
+// then crashed before its next telemetry checkpoint. The successor restores
+// a ledger that still calls gen-2 evacuated; because the durable topology
+// assigns gen-2 again, it is required again with no reuse gap (when it was
+// reused is unknown), so the adoption's assignment never records a gap over
+// time gen-2 was a participant. A source the topology does not assign stays
+// evacuated. (Review round 13.)
+func TestSuccessorRequiresASourceReusedAfterTheLastTelemetryCheckpoint(t *testing.T) {
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "controller.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	test := checkpointTestRun()
+	test.executionGeneration = 0
+	if err := store.SaveTest(&storage.TestRecord{ID: test.ID, Name: test.ID, RefKey: test.RefKey, ProjectID: test.ProjectID, StartTime: test.CreatedAt, Status: "RUNNING", InitialProvenance: test.initialArchiveProvenance}); err != nil {
+		t.Fatal(err)
+	}
+	durable, err := store.GetTest(test.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.RefKey = durable.RefKey
+	runner := &TestRunner{tests: map[string]*ManagedTest{test.ID: test}, historyStore: store}
+	acceptCheckpointBatch(test, checkpointBatch(test, 1), test.CreatedAt.Add(time.Second))
+	start := test.CreatedAt
+	ledger := telemetrySourceLedgerLocked(test)
+	for _, source := range []string{"gen-2", "gen-3"} {
+		ledger.assign(source, start)
+		ledger.retireEvacuated(source, start.Add(time.Minute))
+	}
+	runner.persistTelemetryCheckpoint(test)
+	// The reuse commits gen-2 into the durable topology; then the crash.
+	checkpoint := runContinuityCheckpoint{Version: runContinuityCheckpointVersion, Shards: map[string][]GeneratorShardSummary{"checkout": {{Group: "checkout", Target: "generator", VUsers: 1}, {Group: "checkout", Target: "gen-2", VUsers: 1}}}}
+	raw, err := json.Marshal(checkpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const lease, owner = "reuse-crash", "reuse-crash-owner"
+	if held, err := store.TryAcquireSchedulerLease(lease, owner, time.Now(), time.Minute); err != nil || !held {
+		t.Fatalf("lease = %v, %v", held, err)
+	}
+	if result, err := store.UpdateTestContinuityCheckpointIfLeaseHeld(test.ID, string(raw), lease, owner); err != nil || result != storage.TestStatusTransitionUpdated {
+		t.Fatalf("continuity checkpoint = %v, %v", result, err)
+	}
+	successor := checkpointTestRun()
+	successor.RefKey = durable.RefKey
+	successor.executionGeneration = 0
+	next := &TestRunner{tests: map[string]*ManagedTest{test.ID: successor}, historyStore: store, testStore: store}
+	next.restoreTelemetryCheckpoint(successor, 1, 0)
+	if !successor.telemetryCheckpointRestored {
+		t.Fatal("telemetry checkpoint not restored")
+	}
+	restored := successor.telemetrySources
+	restored.markAdopted()
+	restored.assign("gen-2", start.Add(5*time.Minute))
+	_, requirements, _ := restored.coverageSnapshot()
+	if r := requirements["gen-2"]; r.evacuated || r.retiredAtMs != 0 || len(r.gaps) != 0 || r.assignedAtMs != start.UnixMilli() {
+		t.Fatalf("reused gen-2 after the restore = %+v; want required from its first assignment, no gap", r)
+	}
+	if r := requirements["gen-3"]; !r.evacuated || r.retiredAtMs != start.Add(time.Minute).UnixMilli() {
+		t.Fatalf("gen-3, outside the topology, after the restore = %+v; want still evacuated", r)
 	}
 }

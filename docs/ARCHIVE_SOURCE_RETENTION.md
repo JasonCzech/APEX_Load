@@ -191,8 +191,11 @@ must match their creation timestamp instead. The SQL orphan-insertion fence rece
 the inspected request time separately and never rewrites the immutable creation time.
 
 A separate leader-only collection worker checks unresolved terminal intents at startup
-and once per minute. It scans at most 100 due intents per sweep, with a 30-minute
-operation context and one-second source-lock acquisition budget. Each network attempt
+and once per minute. It scans at most 100 due intents per sweep. Each collection
+has its own 30-minute deadline and one-second source-lock acquisition budget,
+and decides its finality and retry interval at its own start. A sweep starts no
+further collection once it has run for 30 minutes (the next sweep lists the rest
+again), so one sweep lasts at most an hour. Each network attempt
 is claimed in SQL before I/O; retries wait at least one minute and cannot reset their
 three-attempt budget after controller restart. Only the recorded generator targets
 are dialed (at most eight concurrently), using the configured distributed transport.
@@ -220,14 +223,18 @@ not replaced stays required.
 A replaced archive is fetched only after every required source of the attempt
 has been fetched, and the replaced phase may use at most half of the
 attempt's remaining time, so the merge and publication keep the rest.
-Replaced archives are fetched one at a time, each with its HARs and
-interactions. A replaced archive is merged like any other when it arrives in
-time, but it is still recorded as not collected when its fetch fails or runs
-out of that time, or when its copy cannot be saved to the collection cache;
-its staged files are then discarded, never merged, and the transfer, HAR and
-interaction allowances it took go back before the next replaced archive is
-fetched, so no other source's HAR is omitted for an allowance the archive
-does not use.
+Replaced archives are fetched concurrently, so a stalled one never keeps a
+reachable one from being asked. Each then fetches its HARs and interactions
+and decides its collection-cache save one at a time: a stalled manifest or
+archive transfer never holds that step, and a stalled optional fetch holds it
+for at most one optional-evidence timeout, after which that source is asked
+for no more live evidence. A replaced archive is merged like any other when it
+arrives in time, but it is still recorded as not collected when its fetch
+fails or runs out of that time, or when its copy cannot be saved to the
+collection cache; its staged files are then discarded, never merged, and the
+transfer, HAR and interaction allowances it took go back before the next
+replaced archive reserves its optional evidence, so no other source's HAR is
+omitted for an allowance the archive does not use.
 
 The export status every export of the archive carries depends on where it
 was staged:
@@ -253,7 +260,12 @@ The replaced set is recorded with the collection intent
 the same rule. A generator evacuated and later reused by the same run is
 required again from its reuse: it is not in the replaced set, and its archive
 is required. The time between its evacuation and its reuse (its reuse gap)
-is not required for telemetry coverage; see `telemetry_coverage` below.
+is not required for telemetry coverage; see `telemetry_coverage` below. An
+evacuation checkpoints the run's telemetry ledger before it commits the new
+topology. A successor that still restores a ledger calling a generator
+evacuated while the run's last durable topology or evacuation journal assigns
+it (a crash before that ledger checkpoint) cannot know when it was reused: it requires that generator throughout,
+with no reuse gap.
 
 A cached copy of a replaced source is the only cache evidence that can be
 removed before publication confirms it. When a required source does not fit
