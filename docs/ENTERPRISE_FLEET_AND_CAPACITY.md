@@ -276,6 +276,18 @@ rejected unless the controller uses HA execution leadership and the leadership
 lease is backed by the same durable test store. A single controller cannot
 prove that replacement shards and a lost source belong to one execution epoch.
 
+A generator replaced by evacuation does not fail the run at the archive stage:
+its archive is optional, and when it cannot be collected the run keeps its
+outcome (normally `COMPLETE`), the manifest records the source as not
+collected, and exports report `N replaced generator archive(s) were not
+collected; complete export cannot be verified`. Every generator that was not
+replaced stays required. A generator evacuated and later reused by the run is
+required again from its reuse, archive included; only the gap between its
+evacuation and its reuse is not required for telemetry coverage. During a
+rolling upgrade a controller built before this behaviour treats every
+generator as required. See
+[Replaced generator archives](ARCHIVE_SOURCE_RETENTION.md#replaced-generator-archives).
+
 ### Configuration
 
 | Process | Setting | Shipped value |
