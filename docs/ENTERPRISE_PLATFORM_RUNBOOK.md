@@ -393,15 +393,25 @@ remediation, and reports the `metadata_store` readiness check `not_ready`
 (`reason: wrapping_key_mismatch`); a wrapping key that is configured but cannot
 be built (a malformed key, or more than one previous key) does the same with
 `reason: wrapping_key_configuration_invalid`. Fix its key configuration and
-restart it. The `wrapping_key` readiness details name the active and previous
-key providers, never key material.
+restart it. A controller whose active key its key service refuses for good
+(Azure Key Vault 403 or 404; AWS KMS `AccessDeniedException`,
+`DisabledException`, `KMSInvalidStateException` or `NotFoundException`) does not
+contend either: it logs `refusing execution leadership: the key service refuses
+the active wrapping key`, reports `not_ready` (`reason: wrapping_key_refused`),
+and rechecks from every 30 seconds backing off to every 4 minutes; it contends
+once a check succeeds, so fix the key's state or the controller identity's
+permission to encrypt and decrypt with it. The `wrapping_key` readiness details
+name the active and previous key providers, never key material.
 
 The first controller to start records the first canary, after trying its keys
 on what the installation already sealed (stored runs' adoption tokens, active
 runs first, and the authoring receipt key). It records nothing and refuses to
-lead when every configured key refuses an active run's token, or when a run's
-token (active or ended) refuses them and none of the sealed data opens
-(`reason: wrapping_key_unverified_sealed_data`): either this controller has the
+lead when every configured key refuses an active run's token, or when none of
+the sealed data opens and a run's token (active or ended) refuses the keys, or an
+active run's token cannot be opened by any of them for a reason of its own (the
+previous key that sealed it is refused by its key service, or it lacks its KMS
+encryption context) (`reason: wrapping_key_unverified_sealed_data`); an ended
+run's token of that kind is skipped. Either this controller has the
 wrong key, or the installation's key was replaced on purpose and the old data is
 unreadable, which only a rebind (below) accepts. When some of the data opens, an
 ended run's token that refuses the key only logs a warning. The authoring receipt
@@ -458,25 +468,44 @@ the installation refuses is then reported `not_ready` (`reason:
 wrapping_key_mismatch`) and logged with the remediation; a controller that leads
 at that moment steps down (at the next check if it acquired the term while the
 refusal was being recorded) and does not contend again until a later background
-check accepts its key. It marks its adoptable runs for hand-off, but that cannot
-save them: their key material (the runs it started, and the rotated tokens of
-runs it adopted) is sealed with the refused key, which no correctly configured
-controller can open, so a successor holds them and they end `FAILED` once their
-generators confirm they stopped.
+check accepts its key. It marks its adoptable runs for hand-off, but that rarely
+saves them: their key material (the runs it started, and the rotated tokens of
+runs it adopted) is sealed with the refused key, which a successor can open only
+if it has that key configured, for example as a previous key it could not record
+a canary for because the set is full. Otherwise the successor holds them, and
+they end `FAILED`, or `ABORTED` for an operator stop, once their generators
+confirm they stopped.
 
 The `metadata_store` check reports one reason. `not_ready` reasons, in order:
 `wrapping_key_configuration_invalid`, `wrapping_key_unverified_sealed_data`,
-`wrapping_key_mismatch`; while `APEXLOAD_WRAPPING_KEY_REBIND` is set their
-message says so as well. `degraded` reasons, in order: `wrapping_key_rebind_set`,
-`wrapping_key_unverified`, `wrapping_key_canary_set_full`,
+`wrapping_key_refused`, `wrapping_key_mismatch`; while
+`APEXLOAD_WRAPPING_KEY_REBIND` is set their message says so as well. `degraded`
+reasons, in order: `wrapping_key_rebind_set`, `wrapping_key_unverified`,
+`wrapping_key_unreachable`, `wrapping_key_canary_set_full`,
 `wrapping_key_previous_unrecorded`; the first that applies is the reason, and the
 message names every one that applies.
 
+Once a controller contends, it seals and opens a random value with its active key
+every 5 minutes (two key-service calls). While that fails (the key service
+stopped answering, a permission was removed, the key was disabled after
+start-up), the check is repeated from every 30 seconds backing off to every 5
+minutes and `metadata_store` is `degraded` (`reason: wrapping_key_unreachable`):
+a takeover by that controller now would hold the continue-policy runs. It does
+not affect leadership. The check sees only the active key; a previous key that
+stopped working is not noticed until a takeover needs it.
+
 During a takeover the new leader prepares every orphaned run (opens its key
-material and records its adoption intent), 16 at a time, within one 10-second
-preparation window, before it claims the generators; the claims then have their
-own 15 seconds. Both fit, with the acquisition and a margin, inside the
-generators' default 45-second adoption grace. What happens to each run:
+material and records its adoption intent), one run per worker, up to 64 at a
+time, within one 10-second preparation window, before it claims the generators;
+the claims then have their own 15 seconds. Both fit, with the acquisition and a
+margin, inside the generators' default 45-second adoption grace. Preparing a run
+takes, one after another, one key-service call for its prior token, one per
+pending adoption intent, one for its pinned-secret snapshot if it has one, one
+per durable live table, and one to seal its successor token; on a key ring whose
+active key does not open what a previous key sealed, each of those opens tries
+both keys. With `c` calls a run at `l` seconds a call, a takeover prepares about
+64 x floor(10 / (c x l)) runs (with 3 calls at 0.5 s, 384); the others are held.
+What happens to each run:
 
 - A key-service call that fails transiently is retried for that run, waiting
   from 0.2 up to 1 second between attempts, until the window ends: a service
@@ -501,16 +530,20 @@ generators' default 45-second adoption grace. What happens to each run:
   handed to another controller for runs that could not be prepared.
 
 Known limitation: a key-service fault on the new leader holds every
-continue-policy run it affects, and those runs end `FAILED`, even when the fault
-is only that controller's (a missing workload identity, a black-holed egress, a
-key permission granted to the other controllers' identity but not to this one).
-Another controller does not take them over automatically. A controller whose
-identity alone may not use a previous key is still accepted (its active key
-opens a canary), reports `metadata_store` `degraded` with `reason:
-wrapping_key_previous_unrecorded` because it cannot check that key, and holds
-the runs sealed under it at a takeover. Before failovers and rollouts, make sure
-every controller can reach and use the wrapping keys, and that no controller's
-`metadata_store` readiness check reports a `wrapping_key_*` reason.
+continue-policy run it affects, and those runs end `FAILED` (or `ABORTED` for an
+operator stop), even when the fault is only that controller's (a missing
+workload identity, a black-holed egress, a key permission granted to the other
+controllers' identity but not to this one), or when the key service is merely
+slower than the capacity above allows. Another controller does not take them
+over automatically. A controller whose identity alone may not use a previous key
+is still accepted (its active key opens a canary), reports `metadata_store`
+`degraded` with `reason: wrapping_key_previous_unrecorded` because it cannot
+check that key, and holds the runs sealed under it at a takeover. Before
+failovers and rollouts, make sure every controller can reach and use the
+wrapping keys, and that no controller's `metadata_store` readiness check reports
+a `wrapping_key_*` reason. Readiness covers the active key continuously (the
+periodic check above) and a previous key only at start-up and while its canary
+is being recorded; the key-service latency is not checked.
 
 Inspect `/api/v1/system/execution-readiness` for recovery/admission state and the
 run's continuity history for adopted generations and observation gaps. Missing

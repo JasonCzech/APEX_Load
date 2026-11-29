@@ -52,11 +52,21 @@ import (
 //     reported by readiness (degraded) and retried in the background; a full
 //     set is cleared by a REBIND with the intended keys configured.
 //   - Only an authentication failure (keywrap.ErrUnwrapAuthentication) counts
-//     against a key. A key service that cannot be reached is retried; after
+//     against a key. An active key its key service refuses for good
+//     (keywrap.ErrKeyServiceRefused: disabled, deleted, or not usable by this
+//     identity) keeps the controller from contending like a mismatch
+//     (errInstallationWrappingKeyRefused; readiness not_ready,
+//     wrapping_key_refused) and is rechecked with a backoff until a check
+//     succeeds. A key service that cannot be reached is retried; after
 //     wrappingKeyCheckTransientGrace of such failures in a row the controller
-//     contends unverified, but never once a mismatch was seen in this process;
-//     readiness is degraded (wrapping_key_unverified) and the check is
-//     completed in the background, recording any previous key's canary.
+//     contends unverified, but never once a mismatch or refusal was seen in
+//     this process; readiness is degraded (wrapping_key_unverified) and the
+//     check is completed in the background, recording any previous key's
+//     canary.
+//   - Once the controller contends, a cheap periodic check
+//     (watchActiveWrappingKey) seals and opens a random value with the active
+//     key; while it fails, readiness is degraded (wrapping_key_unreachable).
+//     It never affects leadership.
 //   - APEXLOAD_WRAPPING_KEY_REBIND=1 replaces the set with a canary for the
 //     active key at the first check of the process that completes; readiness
 //     is degraded while the variable is set.
@@ -87,6 +97,37 @@ const unreadableKeyCanary = "unreadable"
 // errInstallationWrappingKeyMismatch means the configured wrapping key opens
 // no canary of the installation, or no active run's sealed token.
 var errInstallationWrappingKeyMismatch = errors.New("the configured wrapping key is not a key this installation knows")
+
+// errInstallationWrappingKeyRefused means the key service refuses this
+// controller's active key itself (keywrap.ErrKeyServiceRefused). It reads as
+// errInstallationWrappingKeyMismatch too, so the controller does not contend,
+// but it is not a completed check: a requested rebind is not used up by it.
+var errInstallationWrappingKeyRefused = errors.New("the key service refuses this controller's active wrapping key")
+
+// refusedActiveKeyError is errInstallationWrappingKeyRefused for err.
+type refusedActiveKeyError struct{ err error }
+
+func (e refusedActiveKeyError) Error() string {
+	return errInstallationWrappingKeyRefused.Error() + ": " + e.err.Error()
+}
+
+func (e refusedActiveKeyError) Unwrap() error { return e.err }
+
+func (e refusedActiveKeyError) Is(target error) bool {
+	return target == errInstallationWrappingKeyRefused || target == errInstallationWrappingKeyMismatch
+}
+
+// activeKeyRefusal is err as errInstallationWrappingKeyRefused when the key
+// service refuses the active key for good, and err otherwise.
+func activeKeyRefusal(err error) error {
+	if err != nil && errors.Is(err, keywrap.ErrKeyServiceRefused) {
+		return refusedActiveKeyError{err}
+	}
+	return err
+}
+
+// wrappingKeyRefusedGuidance is logged beside errInstallationWrappingKeyRefused.
+const wrappingKeyRefusedGuidance = "the key service refuses this controller's active wrapping key: enable the key (or cancel its deletion), or grant this controller's identity permission to encrypt and decrypt with it; the controller rechecks and contends once the key is usable"
 
 // errInstallationWrappingKeyUnverified is the mismatch of a first check that
 // found sealed data none of the configured keys opens.
@@ -122,6 +163,11 @@ type sealedDataProbeResult struct {
 	activeRefused  int
 	staleRefused   int
 	receiptRefused bool
+	// activeUnusable counts active runs' tokens no configured key can open
+	// for a reason of the envelope (keywrap.ErrEnvelopeUnusable, as when the
+	// key that sealed them is refused): evidence against the keys when
+	// nothing opened. An ended run's is skipped.
+	activeUnusable int
 }
 
 // wrappingKeyCheckStatus is what a check that accepted the active key could
@@ -189,14 +235,14 @@ func verifyInstallationWrappingKeyStatus(ctx context.Context, store installation
 			if probe != nil {
 				found, err := probe(ctx, wrapper)
 				if err != nil {
-					return status, fmt.Errorf("try the wrapping key on the installation's sealed data: %w", err)
+					return status, activeKeyRefusal(fmt.Errorf("try the wrapping key on the installation's sealed data: %w", err))
 				}
 				if found.activeRefused > 0 {
 					return status, fmt.Errorf("%w: no configured key opens the sealed token of %d active run(s)", errInstallationWrappingKeyMismatch, found.activeRefused)
 				}
-				if found.opened == 0 && found.staleRefused > 0 {
+				if found.opened == 0 && (found.staleRefused > 0 || found.activeUnusable > 0) {
 					// A run's token is evidence; the receipt key alone is not.
-					return status, fmt.Errorf("%w: %w (%d run token(s) tried)", errInstallationWrappingKeyMismatch, errInstallationWrappingKeyUnverified, found.staleRefused)
+					return status, fmt.Errorf("%w: %w (%d run token(s) tried)", errInstallationWrappingKeyMismatch, errInstallationWrappingKeyUnverified, found.staleRefused+found.activeUnusable)
 				}
 				if found.staleRefused > 0 || found.receiptRefused {
 					slog.Warn("the configured wrapping key cannot open some older sealed data of this installation (ended runs or the authoring receipt key); recording its canary",
@@ -205,7 +251,7 @@ func verifyInstallationWrappingKeyStatus(ctx context.Context, store installation
 			}
 			swapped, err := storeInstallationKeyCanaries(ctx, store, raw, nil, active)
 			if err != nil {
-				return status, err
+				return status, activeKeyRefusal(err)
 			}
 			if !swapped {
 				continue
@@ -214,7 +260,7 @@ func verifyInstallationWrappingKeyStatus(ctx context.Context, store installation
 		}
 		opens, err := keyOpensACanary(ctx, active, set.Canaries)
 		if err != nil {
-			return status, fmt.Errorf("open the installation's key canaries: %w", err)
+			return status, activeKeyRefusal(fmt.Errorf("open the installation's key canaries: %w", err))
 		}
 		if !opens {
 			return status, fmt.Errorf("%w: the active key opens none of its %d key canaries", errInstallationWrappingKeyMismatch, len(set.Canaries))
@@ -345,22 +391,22 @@ func keyOpensACanary(ctx context.Context, key keywrap.KeyWrapper, canaries []key
 // continue-policy runs, active runs first and newest first, then ended ones,
 // at most maxSealedDataProbes items, and the authoring receipt credential key.
 func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywrap.KeyWrapper) (found sealedDataProbeResult, err error) {
-	try := func(wrapped keywrap.WrappedKey, aad []byte) (bool, error) {
+	// try reports whether every configured key refused the item, or whether
+	// it cannot be opened for a reason of its own (unusable: the key that
+	// sealed it is refused, or it lacks a binding).
+	try := func(wrapped keywrap.WrappedKey, aad []byte) (refused, unusable bool, err error) {
 		plaintext, err := wrapper.UnwrapKey(ctx, wrapped, aad)
 		switch {
 		case err == nil:
 			clear(plaintext)
 			found.opened++
-			return false, nil
+			return false, false, nil
 		case errors.Is(err, keywrap.ErrUnwrapAuthentication):
-			return true, nil
+			return true, false, nil
 		case errors.Is(err, keywrap.ErrEnvelopeUnusable):
-			// The item itself cannot be opened (the key that sealed it is
-			// refused, or it lacks a binding): it neither opens nor refuses
-			// the configured keys, so it is skipped.
-			return false, nil
+			return false, true, nil
 		default:
-			return false, err
+			return false, false, err
 		}
 	}
 	if s.runner != nil {
@@ -401,14 +447,17 @@ func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywra
 			if i >= maxSealedDataProbes {
 				break
 			}
-			refused, err := try(sealed.token, runSupervisionTokenAAD(sealed.testID, sealed.generation))
+			refused, unusable, err := try(sealed.token, runSupervisionTokenAAD(sealed.testID, sealed.generation))
 			if err != nil {
 				return found, err
 			}
-			if refused && sealed.active {
+			switch {
+			case refused && sealed.active:
 				found.activeRefused++
-			} else if refused {
+			case refused:
 				found.staleRefused++
+			case unusable && sealed.active:
+				found.activeUnusable++
 			}
 		}
 	}
@@ -419,7 +468,7 @@ func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywra
 		}
 		var wrapped keywrap.WrappedKey
 		if strings.TrimSpace(raw) != "" && json.Unmarshal([]byte(raw), &wrapped) == nil && strings.TrimSpace(wrapped.Ciphertext) != "" {
-			refused, err := try(wrapped, []byte(authoringReceiptCredentialKeyAAD))
+			refused, _, err := try(wrapped, []byte(authoringReceiptCredentialKeyAAD))
 			if err != nil {
 				return found, err
 			}
@@ -450,6 +499,28 @@ type wrappingKeyCheck struct {
 	// background recheck of it runs.
 	status   wrappingKeyCheckStatus
 	retrying bool
+	// unreachable is the last periodic active-key check's failure, or nil;
+	// watching is set while that check runs; health, when set, replaces
+	// wrappingKeyHealthInterval (tests only).
+	unreachable error
+	watching    bool
+	health      time.Duration
+}
+
+// unreachableError is the last periodic active-key check's failure, or nil.
+func (c *wrappingKeyCheck) unreachableError() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.unreachable
+}
+
+func (c *wrappingKeyCheck) healthInterval() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.health > 0 {
+		return c.health
+	}
+	return wrappingKeyHealthInterval
 }
 
 func (c *wrappingKeyCheck) recordStatus(status wrappingKeyCheckStatus) {
@@ -551,9 +622,10 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 	mismatchSeen := false
 	delay := time.Second
 	reported := false
+	var refusedWait time.Duration
 	for {
 		status, err := verifyInstallationWrappingKeyStatus(ctx, store, s.runner.continuityKeyWrapper, rebind, s.installationSealedDataProbe)
-		if err == nil || errors.Is(err, errInstallationWrappingKeyMismatch) {
+		if err == nil || (errors.Is(err, errInstallationWrappingKeyMismatch) && !errors.Is(err, errInstallationWrappingKeyRefused)) {
 			// The check completed: a requested rebind has had its one chance.
 			if rebind {
 				rebind = false
@@ -573,23 +645,33 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 			if reported {
 				slog.Info("the configured wrapping key now matches this installation; contending for execution leadership")
 			}
+			s.watchActiveWrappingKey(ctx)
 			return true
 		}
 		wait := delay
 		if errors.Is(err, errInstallationWrappingKeyMismatch) {
 			mismatchSeen, transientSince = true, time.Time{}
 			s.wrappingKey.record(err)
+			refused := errors.Is(err, errInstallationWrappingKeyRefused)
 			if !reported {
-				remediation := wrappingKeyMismatchGuidance
-				if errors.Is(err, errInstallationWrappingKeyUnverified) {
+				message, remediation := "refusing execution leadership: wrapping key mismatch", wrappingKeyMismatchGuidance
+				switch {
+				case refused:
+					message, remediation = "refusing execution leadership: the key service refuses the active wrapping key", wrappingKeyRefusedGuidance
+				case errors.Is(err, errInstallationWrappingKeyUnverified):
 					remediation = wrappingKeyUnverifiedGuidance
 				}
-				slog.Error("refusing execution leadership: wrapping key mismatch",
+				slog.Error(message,
 					"error", boundedtext.TruncateUTF8(scrub.Value(err.Error(), scrub.Policy{}), 2048),
 					"remediation", remediation)
 				reported = true
 			}
 			wait = s.wrappingKey.mismatchRetry()
+			if refused {
+				// A refusal may last (a key pending deletion); back off.
+				refusedWait = min(max(2*refusedWait, wait), wrappingKeyRecheckMaxWait*wait)
+				wait = refusedWait
+			}
 		} else {
 			if transientSince.IsZero() {
 				transientSince = time.Now()
@@ -608,6 +690,7 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 				// completed), is applied by that check.
 				s.recordWrappingKeyStatus(wrappingKeyCheckStatus{unverified: true})
 				s.recheckInstallationWrappingKey(ctx, store, rebind)
+				s.watchActiveWrappingKey(ctx)
 				return true
 			default:
 				slog.Warn("could not verify the wrapping key against this installation yet", "error", err)
@@ -678,7 +761,7 @@ func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store insta
 				probe = s.installationSealedDataProbe
 			}
 			status, err := verifyInstallationWrappingKeyStatus(ctx, store, s.runner.continuityKeyWrapper, rebind, probe)
-			if rebind && (err == nil || errors.Is(err, errInstallationWrappingKeyMismatch)) {
+			if rebind && (err == nil || (errors.Is(err, errInstallationWrappingKeyMismatch) && !errors.Is(err, errInstallationWrappingKeyRefused))) {
 				// The check completed: the rebind has had its one chance.
 				rebind = false
 				s.wrappingKey.mu.Lock()
@@ -690,7 +773,10 @@ func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store insta
 				s.wrappingKey.record(err)
 				if first {
 					remediation := wrappingKeyMismatchGuidance
-					if errors.Is(err, errInstallationWrappingKeyUnverified) {
+					switch {
+					case errors.Is(err, errInstallationWrappingKeyRefused):
+						remediation = wrappingKeyRefusedGuidance
+					case errors.Is(err, errInstallationWrappingKeyUnverified):
 						remediation = wrappingKeyUnverifiedGuidance
 					}
 					slog.Error("the installation refuses this controller's wrapping key",
@@ -747,4 +833,105 @@ func (s *Server) stepDownForWrappingKeyMismatch() {
 	slog.Error("stepping down from execution leadership: the installation refuses this controller's wrapping key; it does not contend again until its key is accepted",
 		"handed_off_runs", marked)
 	s.leadership.relinquishAfterRecoveryFailure(executionRecoveryCooldown)
+}
+
+// wrappingKeyHealthInterval is how often a contending controller checks that
+// its active wrapping key still works; a failing check is repeated from the
+// recheck interval, backing off to this interval.
+const wrappingKeyHealthInterval = 5 * time.Minute
+
+// wrappingKeyHealthAAD binds the periodic check's sealed value.
+var wrappingKeyHealthAAD = []byte("apexload/wrapping-key-health/v1")
+
+// watchActiveWrappingKey checks, in the background while ctx lasts, that the
+// active wrapping key still seals and opens: two key-service calls every
+// wrappingKeyHealthInterval. A failure (a key service that stopped
+// answering, a permission removed, a key disabled after start-up) degrades
+// readiness (wrapping_key_unreachable) until a check passes again: a
+// takeover would hold the runs it cannot open. It never affects leadership.
+func (s *Server) watchActiveWrappingKey(ctx context.Context) {
+	if s.runner == nil || s.runner.continuityKeyWrapper == nil {
+		return
+	}
+	s.wrappingKey.mu.Lock()
+	if s.wrappingKey.watching {
+		s.wrappingKey.mu.Unlock()
+		return
+	}
+	s.wrappingKey.watching = true
+	s.wrappingKey.mu.Unlock()
+	done := func() {
+		s.wrappingKey.mu.Lock()
+		s.wrappingKey.watching = false
+		s.wrappingKey.mu.Unlock()
+	}
+	active, _ := wrappingKeyParts(s.runner.continuityKeyWrapper)
+	started := s.launchBackground(func() {
+		defer done()
+		interval := s.wrappingKey.healthInterval()
+		wait := interval
+		var retry time.Duration
+		for {
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			err := activeWrappingKeyRoundTrip(ctx, active)
+			if ctx.Err() != nil {
+				return
+			}
+			s.wrappingKey.mu.Lock()
+			previous := s.wrappingKey.unreachable
+			s.wrappingKey.unreachable = err
+			s.wrappingKey.mu.Unlock()
+			switch {
+			case err != nil && previous == nil:
+				slog.Error("the active wrapping key could not be used; continue-policy runs this controller would adopt at a takeover would be held",
+					"error", boundedtext.TruncateUTF8(scrub.Value(err.Error(), scrub.Policy{}), 2048))
+			case err == nil && previous != nil:
+				slog.Info("the active wrapping key works again")
+			}
+			if err != nil {
+				// Recheck sooner while it fails, backing off to the interval.
+				if retry == 0 {
+					retry = s.wrappingKey.mismatchRetry()
+				} else {
+					retry = 2 * retry
+				}
+				wait = min(retry, interval)
+				continue
+			}
+			retry, wait = 0, interval
+		}
+	})
+	if !started {
+		done()
+	}
+}
+
+// activeWrappingKeyRoundTrip seals a random value with key and opens it.
+func activeWrappingKeyRoundTrip(ctx context.Context, key keywrap.KeyWrapper) error {
+	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	value := make([]byte, wrappingKeyCanaryBytes)
+	if _, err := rand.Read(value); err != nil {
+		return err
+	}
+	defer clear(value)
+	wrapped, err := key.WrapKey(callCtx, value, wrappingKeyHealthAAD)
+	if err != nil {
+		return fmt.Errorf("seal with the active wrapping key: %w", err)
+	}
+	opened, err := key.UnwrapKey(callCtx, wrapped, wrappingKeyHealthAAD)
+	if err != nil {
+		return fmt.Errorf("open with the active wrapping key: %w", err)
+	}
+	defer clear(opened)
+	if string(opened) != string(value) {
+		return errors.New("the active wrapping key opened a different value than it sealed")
+	}
+	return nil
 }

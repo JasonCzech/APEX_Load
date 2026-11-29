@@ -2,9 +2,10 @@ package api
 
 // Review round 6 regressions for HA-03 and HA-05: the shared preparation
 // window (no pass retried for ever, no fixed attempt count), permanent
-// key-service refusals, the hand-off of a controller that cannot use its key,
-// late committed-evacuation promotion, live-table budget accounting, and the
-// wrapping key recheck (a rebind during an outage, a mismatch while leading).
+// key-service refusals, runs held when every run's key service fails (round 8
+// removed the hand-off), late committed-evacuation promotion, live-table
+// budget accounting, and the wrapping key recheck (a rebind during an outage,
+// a mismatch while leading).
 
 import (
 	"bytes"
@@ -135,10 +136,11 @@ func TestRunAdoptionThrottleIsRetriedUntilTheWindowEnds(t *testing.T) {
 // key-service call, runs it cuts short are held, the rest are adopted, and
 // the pass completes.
 func TestRunAdoptionRunsTheWindowDoesNotReachAreHeld(t *testing.T) {
-	const runs = 40
+	// One worker per run, at most runAdoptionPrepWorkers (64). With 2 or 3
+	// calls of 3 s a run, the first 64 fit the window, the next 64 are cut
+	// short, and the rest never start.
+	const runs = 2*runAdoptionPrepWorkers + 12
 	runner, tests, _ := keyServiceAdoptionFixture(t, runs)
-	// 2 calls of 3 s a run: 16 runs fit the window, the next 16 are cut
-	// short, and 8 never start.
 	counted := &countingSlowKeyService{slowKeyService: slowKeyService{KeyWrapper: runner.continuityKeyWrapper, latency: 3 * time.Second}}
 	runner.continuityKeyWrapper = counted
 	if err := runner.adoptOrphanedRuns(); err != nil {
@@ -176,10 +178,12 @@ func (k *countingSlowKeyService) note(aad []byte) {
 	if k.calls == nil {
 		k.calls = map[string]int{}
 	}
-	for i := range 100 {
+	// Longest IDs first: kms-run-10 is a prefix of kms-run-100.
+	for i := 999; i >= 0; i-- {
 		id := fmt.Sprintf("kms-run-%02d", i)
 		if bytes.Contains(aad, []byte(id)) {
 			k.calls[id]++
+			return
 		}
 	}
 }
@@ -308,8 +312,11 @@ func TestLateCommittedEvacuationPromotionIsUnavailableNotFatal(t *testing.T) {
 	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Millisecond))
 	defer cancel()
 	prep := tr.prepareRunAdoptionCandidate(ctx, b, test, newGeneration, newOwner)
-	if prep.fatal != nil || !errors.Is(prep.unavailable, errRunAdoptionPrepDeadline) || !prep.evacuation {
-		t.Fatalf("late promotion = fatal %v, unavailable %v, evacuation %v; want an unavailable evacuation run", prep.fatal, prep.unavailable, prep.evacuation)
+	tr.mu.RLock()
+	journal := interruptedRunEvacuation(test.continuityCheckpoint)
+	tr.mu.RUnlock()
+	if prep.fatal != nil || !errors.Is(prep.unavailable, errRunAdoptionPrepDeadline) || !journal {
+		t.Fatalf("late promotion = fatal %v, unavailable %v, journal %v; want an unavailable run still under its journal", prep.fatal, prep.unavailable, journal)
 	}
 }
 
