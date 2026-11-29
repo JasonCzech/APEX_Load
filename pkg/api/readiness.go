@@ -886,30 +886,38 @@ func (s *Server) metadataStoreReadiness(ctx context.Context) SystemReadinessChec
 			Details: details,
 		}
 	}
-	if status := s.wrappingKey.checkStatus(); status.previousUnrecorded > 0 {
-		// Phase 2 of a rotation would be refused: the previous key opens no
-		// canary yet. The controller retries recording it.
-		details["reason"] = "wrapping_key_previous_unrecorded"
-		message := "metadata store is reachable, but the previous wrapping key's canary is not recorded yet; do not make it the active key"
-		if status.canarySetFull {
-			details["reason"] = "wrapping_key_canary_set_full"
-			message = "metadata store is reachable, but the wrapping key canary set is full; reset it with " + wrappingKeyRebindEnvVar + " before rotating"
-		}
-		return SystemReadinessCheck{
-			Name:    "metadata_store",
-			Status:  readinessStatusDegraded,
-			Message: message,
-			Details: details,
-		}
-	}
+	// Degraded conditions, most urgent first; the reason is the first that
+	// applies, and its message names the others.
+	status := s.wrappingKey.checkStatus()
+	type degradation struct{ reason, message string }
+	var degraded []degradation
 	if s.wrappingKey.rebindRequested() {
 		// The override is for one start; left set it would let a later
-		// misconfigured start replace the installation's key canary.
-		details["reason"] = "wrapping_key_rebind_set"
+		// misconfigured start replace the installation's key canaries.
+		degraded = append(degraded, degradation{"wrapping_key_rebind_set", wrappingKeyRebindEnvVar + " is set; unset it"})
+	}
+	if status.unverified {
+		// The key service could not be reached for the transient grace: the
+		// controller contends unverified and completes the check later.
+		degraded = append(degraded, degradation{"wrapping_key_unverified", "the wrapping key is not verified against this installation yet; do not rotate it"})
+	}
+	if status.canarySetFull {
+		degraded = append(degraded, degradation{"wrapping_key_canary_set_full", "the wrapping key canary set is full; reset it with " + wrappingKeyRebindEnvVar + " before rotating"})
+	} else if status.previousUnrecorded > 0 {
+		// Phase 2 of a rotation would be refused: the previous key opens no
+		// canary yet. The controller retries recording it.
+		degraded = append(degraded, degradation{"wrapping_key_previous_unrecorded", "the previous wrapping key's canary is not recorded yet; do not make it the active key"})
+	}
+	if len(degraded) > 0 {
+		details["reason"] = degraded[0].reason
+		messages := make([]string, 0, len(degraded))
+		for _, d := range degraded {
+			messages = append(messages, d.message)
+		}
 		return SystemReadinessCheck{
 			Name:    "metadata_store",
 			Status:  readinessStatusDegraded,
-			Message: "metadata store is reachable, but " + wrappingKeyRebindEnvVar + " is set; unset it",
+			Message: "metadata store is reachable, but " + strings.Join(messages, "; also, "),
 			Details: details,
 		}
 	}
