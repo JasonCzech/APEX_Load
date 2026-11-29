@@ -595,9 +595,10 @@ func metricsStreamExecutionGenerationFenced(err error) bool {
 // waits for the term to be rotated before the run is failed as before. The
 // generators keep the orphaned run for the adoption grace (45 s), counted from
 // the lapse the fence reports; the window leaves the new term the whole
-// adoption claim budget plus a margin of it, so another run's terminal
-// cleanup or archive transfer has as long as possible to finish first.
-const rebindFencedStreamWindow = defaultRunAdoptionGrace - runAdoptionClaimBudget - 5*time.Second
+// adoption preparation and claim budgets plus a margin of them, so another
+// run's terminal cleanup or archive transfer has as long as possible to finish
+// first.
+const rebindFencedStreamWindow = defaultRunAdoptionGrace - runAdoptionPrepBudget - runAdoptionClaimBudget - 5*time.Second
 
 const rebindFencedStreamRetryDelay = generatorEpochKeeperRetryDelay
 

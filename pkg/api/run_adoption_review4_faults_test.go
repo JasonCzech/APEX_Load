@@ -249,21 +249,16 @@ func TestRunAdoptionDialsAnUnclaimedTargetOncePerPass(t *testing.T) {
 	}
 }
 
-// The first canary's bootstrap rule: sealed data exists and none of it opens
-// with any configured key, stale data included, so nothing is recorded and
-// readiness says why; when some of it opens, a refusal of stale data only
-// warns.
+// The first canary's bootstrap rule: a run's token refuses every configured
+// key and none of the sealed data opens, stale data included, so nothing is
+// recorded and readiness says why; when some of it opens, a refusal of stale
+// data only warns. (The authoring receipt key alone never refuses a key:
+// TestAuthoringReceiptKeyAloneNeverRefusesTheFirstCanary.)
 func TestFirstWrappingKeyCanaryOverSealedDataNoneOfWhichOpens(t *testing.T) {
 	ctx := context.Background()
 	store := testCanaryStore(t)
 	installed, other := testWrappingKey(t, 1, "installed"), testWrappingKey(t, 2, "other")
-	wrapped, err := installed.WrapKey(ctx, make([]byte, 32), []byte(authoringReceiptCredentialKeyAAD))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := store.CompareAndSwapSetting(authoringReceiptCredentialKeySetting, "", haAuditMarshalJSON(t, wrapped)); err != nil || !ok {
-		t.Fatal(err)
-	}
+	sealContinueRuns(t, store, installed, map[string]string{"ended-run": "COMPLETE"})
 	runner := NewTestRunner(10, NewHub(), store, WithRunContinuityKeyWrapper(other), WithExecutionLeadership(newExecutionLeadership(store, "starting")))
 	t.Cleanup(runner.beginShutdown)
 	server := &Server{runner: runner, store: store}
