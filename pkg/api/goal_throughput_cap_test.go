@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -305,6 +306,103 @@ func TestDistributedGoalCapsSplitBySharesAndResyncAfterEvacuation(t *testing.T) 
 	backend.SetGroupThroughputCaps(runner, test, caps)
 	if got := len(b.sent()); got != 3 {
 		t.Fatalf("an Unimplemented peer was called %d times, want once more", got)
+	}
+}
+
+// A generator fences the cap by the run's generation, its supervision token and
+// the generator's current epoch session (HA-06). The controller sends the
+// run's current term with every cap; a refusal (a lapsed epoch, or the term
+// moved on) neither fails the run nor counts as sent, and a retry sends the
+// share again under the term that then holds the run.
+func TestDistributedGoalCapRefusedByTheEpochFenceIsSentAgainUnderTheNewTerm(t *testing.T) {
+	previousDelay := goalThroughputCapRetryDelay
+	goalThroughputCapRetryDelay = 20 * time.Millisecond
+	t.Cleanup(func() { goalThroughputCapRetryDelay = previousDelay })
+	runner := NewTestRunner(1, NewHub(), nil)
+	a := &capRecordingClient{}
+	test := goalCapTestRun()
+	test.ID = "fenced-goal-caps"
+	test.Status = "RUNNING"
+	test.executionGeneration = 7
+	oldToken := [generatorrpc.RunSupervisionTokenSize]byte{1}
+	test.remoteRunSupervisionToken = oldToken
+	test.remoteGroupShards = map[string][]GeneratorShardSummary{
+		"Store_Browse": {{Group: "Store_Browse", Target: "a", VUsers: 1}},
+	}
+	test.remoteClientsByTarget = map[string]generatorClient{"a": a}
+	backend := &distributedExecutionBackend{timeout: time.Second}
+	test.executionBackend = backend
+	runner.tests[test.ID] = test
+	caps := goalThroughputCapsLocked(test, time.Now())
+
+	a.err = status.Error(codes.FailedPrecondition, generatorrpc.ExecutionGenerationSessionExpiredMessage)
+	backend.SetGroupThroughputCaps(runner, test, caps)
+	got := a.sent()
+	if len(got) == 0 || got[0].ExecutionGeneration != 7 || !slices.Equal(got[0].RunSupervisionToken, oldToken[:]) || got[0].TestID != test.ID {
+		t.Fatalf("cap sent = %+v, want the run's generation 7 and its supervision token", got)
+	}
+	runner.mu.RLock()
+	recorded, statusAfter := len(test.remoteThroughputCaps), test.Status
+	runner.mu.RUnlock()
+	if recorded != 0 || statusAfter != "RUNNING" {
+		t.Fatalf("after a fenced cap: recorded=%d status=%s, want nothing recorded and the run still RUNNING", recorded, statusAfter)
+	}
+
+	// The run is handed to a new term (a successor, or this process after a
+	// term rotation) with a rotated token; the generator accepts it, and the
+	// retry delivers the share without another target change or scale.
+	newToken := [generatorrpc.RunSupervisionTokenSize]byte{2}
+	runner.mu.Lock()
+	test.executionGeneration = 8
+	test.remoteRunSupervisionToken = newToken
+	runner.mu.Unlock()
+	a.mu.Lock()
+	a.err = nil
+	a.mu.Unlock()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got = a.sent()
+		if last := got[len(got)-1]; last.ExecutionGeneration == 8 {
+			if !slices.Equal(last.RunSupervisionToken, newToken[:]) || last.TPS != got[0].TPS {
+				t.Fatalf("cap re-sent = %+v, want the same share under the rotated token", last)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the fenced cap was never retried under the new term: %+v", got)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	runner.mu.RLock()
+	recorded = len(test.remoteThroughputCaps)
+	runner.mu.RUnlock()
+	if recorded != 1 {
+		t.Fatalf("the accepted retry recorded %d shares, want 1", recorded)
+	}
+	// Once accepted, nothing is retried or sent again.
+	sent := len(a.sent())
+	time.Sleep(10 * goalThroughputCapRetryDelay)
+	backend.SetGroupThroughputCaps(runner, test, caps)
+	if len(a.sent()) != sent {
+		t.Fatalf("an accepted share was sent again: %+v", a.sent())
+	}
+
+	// A peer that keeps refusing is retried a bounded number of times.
+	a.mu.Lock()
+	a.err = status.Error(codes.Unavailable, "previous execution generation is still being fenced")
+	a.mu.Unlock()
+	runner.mu.Lock()
+	test.remoteThroughputCaps = nil
+	runner.mu.Unlock()
+	backend.SetGroupThroughputCaps(runner, test, caps)
+	time.Sleep(time.Duration(goalThroughputCapMaxRetries+10) * goalThroughputCapRetryDelay * 2)
+	refused := len(a.sent()) - sent
+	if refused < 2 || refused > goalThroughputCapMaxRetries+1 {
+		t.Fatalf("a refusing peer was asked %d times, want between 2 and %d", refused, goalThroughputCapMaxRetries+1)
+	}
+	time.Sleep(5 * goalThroughputCapRetryDelay)
+	if len(a.sent())-sent != refused {
+		t.Fatal("retries continued past the bound")
 	}
 }
 

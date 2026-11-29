@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
@@ -196,6 +197,7 @@ func (b *distributedExecutionBackend) SetGroupThroughputCaps(tr *TestRunner, tes
 	}
 	executionCtx := test.executionCtx
 	executionGeneration := test.executionGeneration
+	control := test.goalControl
 	token := cloneRunSupervisionToken(test.remoteRunSupervisionToken)
 	sends := make([]shardCap, 0, len(caps))
 	for group, groupTPS := range caps {
@@ -227,6 +229,7 @@ func (b *distributedExecutionBackend) SetGroupThroughputCaps(tr *TestRunner, tes
 	if executionCtx == nil {
 		executionCtx = context.Background()
 	}
+	fenced := false
 	for _, send := range sends {
 		capper, ok := send.client.(throughputCapClient)
 		if !ok {
@@ -244,6 +247,7 @@ func (b *distributedExecutionBackend) SetGroupThroughputCaps(tr *TestRunner, tes
 		cancel()
 		if err != nil && status.Code(err) != codes.Unimplemented {
 			slog.Warn("goal throughput cap not applied", "test_id", test.ID, "target", send.target, "group", send.group, "target_tps", send.tps, "error", err)
+			fenced = fenced || goalThroughputCapEpochFenced(err)
 			continue
 		}
 		// An Unimplemented peer is recorded too: it cannot take a cap, and
@@ -257,4 +261,46 @@ func (b *distributedExecutionBackend) SetGroupThroughputCaps(tr *TestRunner, tes
 		}
 		tr.mu.Unlock()
 	}
+	if fenced {
+		tr.scheduleGoalThroughputCapRetry(test.ID, control)
+	} else if control != nil && len(sends) > 0 {
+		control.capRetries.Store(0)
+	}
+}
+
+// goalThroughputCapRetryDelay and goalThroughputCapMaxRetries bound the
+// retries of caps a generator's epoch fence refused: about a minute, longer
+// than a term rotation or an adoption takes (tests shorten the delay).
+var goalThroughputCapRetryDelay = 3 * time.Second
+
+const goalThroughputCapMaxRetries = 20
+
+// goalThroughputCapEpochFenced reports a cap refused because the generator's
+// execution epoch is not this term's right now: it is changing (Unavailable
+// while a generation is persisted or fenced), it lapsed, or the run's term
+// moved on. Each clears once the run is bound to the term that holds it.
+func goalThroughputCapEpochFenced(err error) bool {
+	if status.Code(err) == codes.Unavailable || generatorExecutionEpochSessionExpired(err) {
+		return true
+	}
+	message := status.Convert(err).Message()
+	return status.Code(err) == codes.FailedPrecondition &&
+		strings.HasPrefix(message, "execution generation ") && strings.Contains(message, " is not active; current generation is ")
+}
+
+// scheduleGoalThroughputCapRetry syncs the run's caps again after a delay,
+// once at a time per run and at most goalThroughputCapMaxRetries times in a
+// row. A refused cap is not recorded, so the retry sends it under whatever
+// term then holds the run (after a same-process term rotation or an
+// adoption, the new generation and token); without it the old cap would stay
+// until the next target change or scale.
+func (tr *TestRunner) scheduleGoalThroughputCapRetry(id string, control *goalControllerState) {
+	if control == nil || control.capRetries.Load() >= goalThroughputCapMaxRetries || !control.capRetryArmed.CompareAndSwap(false, true) {
+		return
+	}
+	control.capRetries.Add(1)
+	time.AfterFunc(goalThroughputCapRetryDelay, func() {
+		control.capRetryArmed.Store(false)
+		tr.syncGoalThroughputCaps(id)
+	})
 }

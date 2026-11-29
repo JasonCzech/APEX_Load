@@ -3,6 +3,7 @@ package generatorrpc
 import (
 	"context"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +38,9 @@ func throughputCapTestEngine(t *testing.T) *engine.MultiGroupEngine {
 func TestSetThroughputCapMovesAStagedGroupsCap(t *testing.T) {
 	service := newIsolatedService(t, 10, WithExecution())
 	mge := throughputCapTestEngine(t)
+	if ack := claimEpoch(t, service, 3, time.Minute); !ack.GetAccepted() {
+		t.Fatalf("claim generation 3 rejected: %s", ack.GetErrorMessage())
+	}
 	service.mu.Lock()
 	service.assignments["run"] = assignedTest{testID: "run", executionGeneration: 3, groups: map[string]int32{"group": 1}}
 	service.executions["run"] = map[string]*groupExecution{"group": {groupName: "group", executionGeneration: 3, engine: mge}}
@@ -83,5 +87,190 @@ func TestAssignmentFingerprintCoversThroughputCapOnlyWhenSet(t *testing.T) {
 	other := workAssignmentFingerprint(&pb.WorkAssignment{TestId: "run", GroupName: "group", ScriptId: "script", VuserCount: 2, ThroughputCapEnabled: true, ThroughputCapTps: 5})
 	if capped == uncapped || capped == other {
 		t.Fatal("a set cap must be part of the fingerprint, and its rate too")
+	}
+}
+
+// throughputCapGroupEngine returns the engine of the adoptable test run's group.
+func throughputCapGroupEngine(t *testing.T, service *Service) *engine.MultiGroupEngine {
+	t.Helper()
+	service.mu.RLock()
+	execution := service.executions["run"]["group"]
+	service.mu.RUnlock()
+	if execution == nil || execution.engine == nil {
+		t.Fatal("setup: the run has no group engine to cap")
+	}
+	return execution.engine
+}
+
+func setRunThroughputCap(service *Service, generation uint64, token []byte, tps float64) error {
+	_, err := service.SetThroughputCap(context.Background(), &pb.ThroughputCapRequest{
+		TestId: "run", ExecutionGeneration: generation, RunSupervisionToken: token,
+		GroupName: "group", Enabled: true, Tps: tps,
+	})
+	return err
+}
+
+func requireThroughputCap(t *testing.T, groupEngine *engine.MultiGroupEngine, want float64, what string) {
+	t.Helper()
+	if tps, enabled := groupEngine.GroupThroughputCap("group"); !enabled || tps != want {
+		t.Fatalf("%s: engine cap = %v TPS (enabled=%v), want %v TPS", what, tps, enabled, want)
+	}
+}
+
+// HA-06: SetThroughputCap skipped the epoch-session check. (Moved from the
+// ha_audit_regression build tag once fixed.)
+//
+// Once the controller's epoch has lapsed and its continue-policy run is
+// orphaned (still generation 1, still the original token), every run mutation
+// from the deposed controller must be refused: nobody holds the generation any
+// more. Pause and scale are refused with "execution generation session has
+// expired"; the throughput cap must be too.
+func TestHAAuditThroughputCapIsFencedAfterEpochLapse(t *testing.T) {
+	service, token := startAdoptableRun(t, 10*time.Second, 150*time.Millisecond)
+	if orphan := waitForOrphan(t, service); orphan.executionGeneration != 1 {
+		t.Fatalf("setup: orphan generation = %d, want 1", orphan.executionGeneration)
+	}
+	if err := service.mutationErrorForTest(1); status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), ExecutionGenerationSessionExpiredMessage) {
+		t.Fatalf("setup: generation 1 mutation check = %v, want FailedPrecondition %q", err, ExecutionGenerationSessionExpiredMessage)
+	}
+	service.mu.RLock()
+	execution := service.executions["run"]["group"]
+	service.mu.RUnlock()
+	if execution == nil || execution.engine == nil || execution.executionGeneration != 1 {
+		t.Fatalf("setup: the orphaned run has no generation-1 engine to cap: %+v", execution)
+	}
+	groupEngine := execution.engine
+	tpsBefore, enabledBefore := groupEngine.GroupThroughputCap("group")
+	if enabledBefore {
+		t.Fatalf("setup: the run started with a throughput cap (%v TPS)", tpsBefore)
+	}
+
+	// Control: the same deposed controller (generation 1, original token) is
+	// refused by the other run mutations.
+	_, err := service.SetPaused(context.Background(), &pb.PauseRequest{
+		TestId: "run", ExecutionGeneration: 1, RunSupervisionToken: token,
+		Pause: true, OperationId: "deposed-pause", OperationSequence: 1,
+	})
+	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), ExecutionGenerationSessionExpiredMessage) {
+		t.Fatalf("control: SetPaused after the epoch lapsed = %v, want FailedPrecondition %q", err, ExecutionGenerationSessionExpiredMessage)
+	}
+	_, err = service.AdjustVUsers(context.Background(), &pb.VUserAdjustment{
+		TestId: "run", GroupName: "group", TargetVusers: 2, ExecutionGeneration: 1, RunSupervisionToken: token,
+	})
+	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), ExecutionGenerationSessionExpiredMessage) {
+		t.Fatalf("control: AdjustVUsers after the epoch lapsed = %v, want FailedPrecondition %q", err, ExecutionGenerationSessionExpiredMessage)
+	}
+	if _, orphaned := runAssignment(service); !orphaned {
+		t.Fatal("setup: the orphaned run stopped before the throughput cap was tried")
+	}
+
+	ack, err := service.SetThroughputCap(context.Background(), &pb.ThroughputCapRequest{
+		TestId: "run", ExecutionGeneration: 1, RunSupervisionToken: token,
+		GroupName: "group", Enabled: true, Tps: 5,
+	})
+	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), ExecutionGenerationSessionExpiredMessage) {
+		t.Errorf("HA-06: SetThroughputCap after the epoch lapsed = (accepted=%v, err=%v), want FailedPrecondition %q like SetPaused and AdjustVUsers",
+			ack.GetAccepted(), err, ExecutionGenerationSessionExpiredMessage)
+	}
+	if tps, enabled := groupEngine.GroupThroughputCap("group"); enabled != enabledBefore || tps != tpsBefore {
+		t.Errorf("HA-06: a deposed controller moved the orphaned run's throughput cap to %v TPS (enabled=%v); it was %v TPS (enabled=%v)",
+			tps, enabled, tpsBefore, enabledBefore)
+	}
+
+	// The successor adopts the orphan at generation 2 and moves its cap; the
+	// deposed controller is still refused, now by the generation.
+	newToken := supervisionTestToken(22)
+	adoption := claimWithAdoptions(t, service, 2, &pb.RunAdoption{TestId: "run", PriorGeneration: 1, PriorRunSupervisionToken: token, NewRunSupervisionToken: newToken})
+	if !adoption.GetAccepted() || len(adoption.GetAdoptions()) != 1 || adoption.GetAdoptions()[0].GetOutcome() != pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ADOPTED {
+		t.Fatalf("adoption ack = %+v", adoption)
+	}
+	if err := setRunThroughputCap(service, 2, newToken, 4); err != nil {
+		t.Fatalf("the successor's cap on the adopted run = %v, want accepted", err)
+	}
+	requireThroughputCap(t, groupEngine, 4, "after the successor's cap")
+	if err := setRunThroughputCap(service, 1, token, 9); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("the deposed controller's cap after the adoption = %v, want FailedPrecondition", err)
+	}
+	requireThroughputCap(t, groupEngine, 4, "after the deposed controller's refused cap")
+}
+
+// The cap follows the current epoch session, and a hand-over at a higher
+// generation moves it to the new holder in one step. The hand-over here is
+// taken while generation 1 is still live, the shape of the same-process term
+// rotation (the lease moves to a new owner token at generation+1): the new
+// term's claim adopts the run and rotates its supervision token.
+func TestThroughputCapFollowsTheCurrentEpochSession(t *testing.T) {
+	service, token := startAdoptableRun(t, 10*time.Second, 10*time.Second)
+	groupEngine := throughputCapGroupEngine(t, service)
+	if err := setRunThroughputCap(service, 1, token, 5); err != nil {
+		t.Fatalf("the current leader's cap = %v, want accepted", err)
+	}
+	requireThroughputCap(t, groupEngine, 5, "current leader")
+
+	for _, tc := range []struct {
+		name       string
+		generation uint64
+		token      []byte
+	}{
+		{"a higher generation nobody claimed", 2, token},
+		{"legacy generation 0", 0, token},
+		{"another owner's token", 1, supervisionTestToken(99)},
+		{"no token", 1, nil},
+	} {
+		if err := setRunThroughputCap(service, tc.generation, tc.token, 1); status.Code(err) != codes.FailedPrecondition {
+			t.Fatalf("%s: err = %v, want FailedPrecondition", tc.name, err)
+		}
+		requireThroughputCap(t, groupEngine, 5, tc.name)
+	}
+
+	// While a lower generation is still being fenced, no cap moves, as no
+	// other mutation does.
+	service.mu.Lock()
+	service.executionEpochManager.executionEpochFencing = true
+	service.mu.Unlock()
+	err := setRunThroughputCap(service, 1, token, 1)
+	service.mu.Lock()
+	service.executionEpochManager.executionEpochFencing = false
+	service.mu.Unlock()
+	if status.Code(err) != codes.Unavailable {
+		t.Fatalf("a cap while fencing = %v, want Unavailable", err)
+	}
+	requireThroughputCap(t, groupEngine, 5, "while fencing")
+
+	newToken := supervisionTestToken(22)
+	ack := claimWithAdoptions(t, service, 2, &pb.RunAdoption{TestId: "run", PriorGeneration: 1, PriorRunSupervisionToken: token, NewRunSupervisionToken: newToken})
+	if !ack.GetAccepted() || len(ack.GetAdoptions()) != 1 || ack.GetAdoptions()[0].GetOutcome() != pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ADOPTED {
+		t.Fatalf("hand-over ack = %+v", ack)
+	}
+	if err := setRunThroughputCap(service, 2, newToken, 7); err != nil {
+		t.Fatalf("the new term's cap = %v, want accepted", err)
+	}
+	requireThroughputCap(t, groupEngine, 7, "new term")
+	for _, tc := range []struct {
+		name       string
+		generation uint64
+		token      []byte
+	}{
+		{"the old term", 1, token},
+		{"the old token at the new generation", 2, token},
+		{"the new token at the old generation", 1, newToken},
+		{"a generation above the new term", 3, newToken},
+	} {
+		if err := setRunThroughputCap(service, tc.generation, tc.token, 1); status.Code(err) != codes.FailedPrecondition {
+			t.Fatalf("%s: err = %v, want FailedPrecondition", tc.name, err)
+		}
+		requireThroughputCap(t, groupEngine, 7, tc.name)
+	}
+
+	// A run that ended takes no cap from anyone.
+	if _, err := service.StopTest(context.Background(), &pb.StopRequest{TestId: "run", ExecutionGeneration: 2, RunSupervisionToken: newToken}); err != nil {
+		t.Fatalf("StopTest: %v", err)
+	}
+	waitFor(t, "the stopped run to leave the generator", 5*time.Second, func() bool {
+		_, ok := runAssignment(service)
+		return !ok
+	})
+	if err := setRunThroughputCap(service, 2, newToken, 1); err == nil {
+		t.Fatal("a cap was accepted for a run that ended")
 	}
 }

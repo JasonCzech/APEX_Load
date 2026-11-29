@@ -948,9 +948,13 @@ type Service struct {
 	javaHostApprovals map[string]JavaHostApproval
 	pb.UnimplementedGeneratorControlServer
 
-	mu          sync.RWMutex
-	adjustMu    sync.Mutex
-	generatorID string
+	mu       sync.RWMutex
+	adjustMu sync.Mutex
+	// throughputCapMu serializes SetThroughputCap's fence check and engine
+	// write, so a cap that passed an older term's fence cannot land after a
+	// later term's cap. Taken before mu, never while holding it.
+	throughputCapMu sync.Mutex
+	generatorID     string
 	// now is the service's time source. Execution-epoch expiry reads it, so
 	// tests can drive lapse deterministically via WithClock. Always call
 	// nowTime() rather than this field directly; it may be nil.
