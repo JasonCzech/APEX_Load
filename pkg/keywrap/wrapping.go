@@ -192,7 +192,9 @@ func (w *KeyRingWrapper) UnwrapKey(ctx context.Context, wrapped WrappedKey, aad 
 	errs = append(errs, err)
 	for _, prev := range w.previous {
 		if ctx != nil && ctx.Err() != nil {
-			return nil, ctx.Err()
+			// Ended before this key was tried: keep what the keys tried said.
+			errs = append(errs, ctx.Err())
+			break
 		}
 		unwrapped, prevErr := prev.UnwrapKey(ctx, wrapped, aad)
 		if prevErr == nil {
@@ -203,33 +205,76 @@ func (w *KeyRingWrapper) UnwrapKey(ctx context.Context, wrapped WrappedKey, aad 
 	return nil, joinKeyRingUnwrapErrors(errs)
 }
 
-// joinKeyRingUnwrapErrors keeps ErrUnwrapAuthentication only when every key
-// in the ring rejected the envelope, and ErrKeyServiceRefused only when every
-// key either rejected it or was refused by its key service. When one key
-// failed for another reason (a key service that could not be reached), that
-// key may still open it, so the joined error must not read as permanent.
+// joinKeyRingUnwrapErrors joins the ring's errors (errs[0] the active key's)
+// into a KeyRingError that reads as permanent only when no key could still
+// open the envelope:
+//   - every key rejected it: ErrUnwrapAuthentication;
+//   - the active key is refused by its key service and every other key
+//     rejected or refused it: ErrKeyServiceRefused (this caller's active key);
+//   - the active key rejected it (or the envelope is unusable for it) and the
+//     key that sealed it is refused, or the envelope lacks a binding:
+//     ErrEnvelopeUnusable (the envelope's problem, not the active key's).
+//
+// When one key failed for another reason (a key service that could not be
+// reached), that key may still open it, so the joined error is not permanent.
 func joinKeyRingUnwrapErrors(errs []error) error {
 	allAuthentication, allPermanent := true, true
 	for _, err := range errs {
 		if !errors.Is(err, ErrUnwrapAuthentication) {
 			allAuthentication = false
-			if !errors.Is(err, ErrKeyServiceRefused) {
+			if !errors.Is(err, ErrKeyServiceRefused) && !errors.Is(err, ErrEnvelopeUnusable) {
 				allPermanent = false
 			}
 		}
 	}
+	ringErr := &KeyRingError{Active: errs[0], Previous: append([]error(nil), errs[1:]...)}
 	if allAuthentication {
-		return errors.Join(errs...)
+		ringErr.joined = errors.Join(errs...)
+		return ringErr
 	}
+	activeRefused := allPermanent && errors.Is(errs[0], ErrKeyServiceRefused)
 	masked := make([]error, len(errs))
 	for i, each := range errs {
-		if errors.Is(each, ErrUnwrapAuthentication) || (!allPermanent && errors.Is(each, ErrKeyServiceRefused)) {
+		permanent := errors.Is(each, ErrUnwrapAuthentication) || errors.Is(each, ErrKeyServiceRefused) || errors.Is(each, ErrEnvelopeUnusable)
+		if permanent && !(activeRefused && i == 0) {
 			each = errors.New(each.Error())
 		}
 		masked[i] = each
 	}
-	return errors.Join(masked...)
+	ringErr.joined = errors.Join(masked...)
+	if allPermanent && !activeRefused {
+		ringErr.joined = envelopeUnusable{ringErr.joined}
+	}
+	return ringErr
 }
+
+// azureStatusError is a non-2xx Key Vault answer. It carries only the
+// operation and status, never the response body: for wrapkey the request
+// holds the plaintext data-encryption key, and an error document may echo it.
+type azureStatusError struct {
+	operation string
+	status    int
+}
+
+func (e *azureStatusError) Error() string {
+	return fmt.Sprintf("Azure Key Vault %s returned %d", e.operation, e.status)
+}
+
+// Is makes forbidden (the identity lacks the key permission, or the key is
+// disabled) and not found (deleted, or no such version), which do not change
+// on a retry, ErrKeyServiceRefused, and a throttle ErrKeyServiceThrottled.
+func (e *azureStatusError) Is(target error) bool {
+	switch target {
+	case ErrKeyServiceRefused:
+		return e.status == http.StatusForbidden || e.status == http.StatusNotFound
+	case ErrKeyServiceThrottled:
+		return e.status == http.StatusTooManyRequests
+	}
+	return false
+}
+
+// KeyServiceStatus is the HTTP status Key Vault answered with.
+func (e *azureStatusError) KeyServiceStatus() int { return e.status }
 
 // RotateWrappedKey unwraps a data-encryption key with current and re-wraps the
 // exact same plaintext key material under next using the same AAD.
@@ -479,14 +524,7 @@ func (w *AzureKeyVaultKeyWrapper) keyOperation(ctx context.Context, operation, v
 		// document. For wrapkey that request contains the plaintext data-
 		// encryption key, so the response body must never be promoted into an
 		// application error, log, audit event, or API response.
-		err := fmt.Errorf("Azure Key Vault %s returned %d", operation, response.StatusCode)
-		if response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusNotFound {
-			// Forbidden (the identity lacks the key permission, or the key is
-			// disabled) and not found (deleted, or no such version) do not
-			// change on a retry.
-			return "", keyServiceRefusal{err}
-		}
-		return "", err
+		return "", &azureStatusError{operation: operation, status: response.StatusCode}
 	}
 	var decoded struct {
 		Value string `json:"value"`

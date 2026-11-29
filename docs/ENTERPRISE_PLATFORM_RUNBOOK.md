@@ -421,8 +421,13 @@ requested for that start (`APEXLOAD_WRAPPING_KEY_REBIND=1`) that no check could
 use yet is applied by the background check once the key service answers. A key
 the installation refuses is then reported `not_ready` (`reason:
 wrapping_key_mismatch`) and logged with the remediation; a controller that leads
-at that moment steps down, hands its adoptable runs to another controller, and
-does not contend again until a later background check accepts its key.
+at that moment steps down (at the next check if it acquired the term while the
+refusal was being recorded) and does not contend again until a later background
+check accepts its key. It marks its adoptable runs for hand-off, but that cannot
+save them: their key material (the runs it started, and the rotated tokens of
+runs it adopted) is sealed with the refused key, which no correctly configured
+controller can open, so a successor holds them and they end `FAILED` once their
+generators confirm they stopped.
 
 The `metadata_store` check reports one reason. `not_ready` reasons, in order:
 `wrapping_key_configuration_invalid`, `wrapping_key_unverified_sealed_data`,
@@ -441,28 +446,47 @@ service or is throttled is retried for that run, waiting from 0.2 up to 1 second
 between attempts, until the window ends. What happens to a run that is not
 prepared:
 
-- Its key material cannot be opened with this controller's key (another key
-  sealed it), or the key service refuses the key for good (Azure Key Vault 403
-  or 404; AWS KMS `DisabledException`, `KMSInvalidStateException`,
-  `AccessDeniedException` or `NotFoundException`; a ciphertext without its KMS
-  encryption context): it is not retried, and is held.
-- The window ended first (a slow or failing key service, or the run's turn never
-  came): it is held.
+- Its key material cannot be opened with this controller's keys: another key
+  sealed it (its key id names a key that is not configured, or the key rejects
+  it), the previous key that sealed it is refused by its key service (for
+  example disabled too early in a rotation), or the ciphertext lacks its KMS
+  encryption context. These are the run's own problems, the same on every
+  controller: it is not retried, and is held.
+- The active key itself is refused for good by its key service (Azure Key Vault
+  403 or 404; AWS KMS `DisabledException`, `KMSInvalidStateException`,
+  `AccessDeniedException` or `NotFoundException`): it is not retried; see the
+  hand-off below.
+- The window ended first (a slow, throttled or failing key service, or the run's
+  turn never came): it is held, unless the pass hands off.
 - A held run is offered to no generator, so the claims fence it, and it stays
   `STOPPING` until its generators confirm its work stopped (or an administrator
   attests it); it then ends `FAILED`, or `ABORTED` for an operator stop. The
   other runs are adopted and recovery completes: a takeover is never retried for
   runs that could not be prepared.
-- Hand-off instead of hold: when no run at all could be prepared and every run
-  that was tried failed on the key service (unreachable or throttled for the
-  whole window, or refusing the key), or, while this controller's own key is
-  unverified, did not open with it, the fault is this controller's (a missing
-  workload identity, a network policy, a disabled key or permission). It holds
-  no run: it hands its adoptable runs off, steps down at once, before its
-  generator epoch keeper would claim the generators without the runs, and does
-  not contend again for a minute, so a controller that can use the key adopts
-  them within the grace. The log says `this controller cannot open any orphaned
-  run's key material; handing execution leadership to another controller`.
+- Hand-off instead of hold: the fault is taken to be this controller's (a
+  missing workload identity, a network policy, a key permission removed for
+  this identity) when no run at all could be prepared, no key-service call of
+  the pass succeeded, at least one run's ACTIVE-key call failed without an
+  answer from the key service (unreachable, no credential, or a call still
+  hanging when the window ended, as with a black-holed service whose client
+  timeout is longer than the window) or with a refusal of the active key, and
+  no run got an answer that the service is throttling (HTTP 429,
+  `ThrottlingException`) or failing (5xx), conditions every controller shares.
+  While this controller's own key is unverified, key material it does not open
+  counts against the key too. Runs with a problem of their own (above) or a
+  failure outside the key service are still held; the others are not held. The
+  controller hands them off, steps down at once, before its generator epoch
+  keeper would claim the generators without the runs, and does not contend
+  again for 5 seconds, so a controller that can use the key adopts them within
+  the grace. The log says `this controller cannot open any orphaned run's key
+  material; handing execution leadership to another controller`.
+- One hand-off per fault episode: the hand-off is recorded in the metadata store
+  (`continuity_key_fault_handoff`). A controller that meets a key fault of the
+  same kind within the runs' adoption grace of a recorded hand-off (the fault is
+  shared after all, or a lone replica took the term back after its 5-second
+  cooldown) holds the runs instead of handing off again, and logs that the
+  fault is shared. A lone replica therefore ends no worse than holding the runs
+  at once. A record older than the grace is ignored and replaced.
 
 Inspect `/api/v1/system/execution-readiness` for recovery/admission state and the
 run's continuity history for adopted generations and observation gaps. Missing
