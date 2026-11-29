@@ -129,14 +129,14 @@ func (w *AwsKMSKeyWrapper) WrapKey(ctx context.Context, plaintext, aad []byte) (
 
 func (w *AwsKMSKeyWrapper) UnwrapKey(ctx context.Context, wrapped WrappedKey, aad []byte) ([]byte, error) {
 	if keyID, _ := wrapped.Metadata["key_id"].(string); strings.TrimSpace(keyID) != "" && keyID != w.keyARN {
-		return nil, errors.New("wrapped key belongs to a different KMS key")
+		return nil, fmt.Errorf("%w: wrapped key belongs to a different KMS key", ErrUnwrapAuthentication)
 	}
 	// Fail closed on a ciphertext that carries no context binding. This wrapper
 	// is new, so no legacy ciphertext exists to accommodate, and refusing is
 	// cheaper than carrying a silent downgrade path forever.
 	if len(aad) > 0 {
 		if bound, _ := wrapped.Metadata["encryption_context"].(bool); !bound {
-			return nil, errors.New("wrapped key was not sealed with a KMS encryption context")
+			return nil, envelopeUnusable{errors.New("wrapped key was not sealed with a KMS encryption context")}
 		}
 	}
 	request := map[string]any{
@@ -148,12 +148,18 @@ func (w *AwsKMSKeyWrapper) UnwrapKey(ctx context.Context, wrapped WrappedKey, aa
 	}
 	response, err := w.call(ctx, "Decrypt", request)
 	if err != nil {
+		var rejected *kmsStatusError
+		if errors.As(err, &rejected) && rejected.ciphertextRejected() {
+			// KMS itself says this key cannot open the blob (another key, or
+			// another encryption context): retrying cannot help.
+			return nil, fmt.Errorf("%w: %w", ErrUnwrapAuthentication, err)
+		}
 		return nil, err
 	}
 	// KMS echoes the key that actually decrypted the blob; verifying it closes
 	// the case where a caller was pointed at a different key than the ARN says.
 	if returned := strings.TrimSpace(response.KeyID); returned != "" && returned != w.keyARN {
-		return nil, errors.New("AWS KMS decrypted the key with a different KMS key")
+		return nil, fmt.Errorf("%w: AWS KMS decrypted the key with a different KMS key", ErrUnwrapAuthentication)
 	}
 	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(response.Plaintext))
 	if err != nil {
@@ -216,12 +222,79 @@ func (w *AwsKMSKeyWrapper) call(ctx context.Context, operation string, payload m
 		// encryption key, so the response body must never be promoted into an
 		// application error, log, audit event, or API response. The
 		// X-Amzn-ErrorType header is a safe, stable error code.
-		return kmsResponse{}, fmt.Errorf("AWS KMS %s returned %d (%s)", operation,
-			response.StatusCode, strings.TrimSpace(response.Header.Get("X-Amzn-ErrorType")))
+		errorType := strings.TrimSpace(response.Header.Get("X-Amzn-ErrorType"))
+		if errorType == "" {
+			// awsJson1_1 may carry the code only in the document's __type.
+			// Only that field is read; the rest of the body never leaves here.
+			var document struct {
+				Type string `json:"__type"`
+			}
+			if json.Unmarshal(payloadBytes, &document) == nil && plainKMSErrorCode(kmsErrorCode(document.Type)) {
+				errorType = kmsErrorCode(document.Type)
+			}
+		}
+		return kmsResponse{}, &kmsStatusError{operation: operation, status: response.StatusCode, errorType: errorType}
 	}
 	var decoded kmsResponse
 	if err := json.Unmarshal(payloadBytes, &decoded); err != nil {
 		return kmsResponse{}, fmt.Errorf("decode AWS KMS %s response: %w", operation, err)
 	}
 	return decoded, nil
+}
+
+// kmsStatusError is a non-2xx KMS answer. It carries only the status and the
+// X-Amzn-ErrorType code, never the response body.
+type kmsStatusError struct {
+	operation string
+	status    int
+	errorType string
+}
+
+func (e *kmsStatusError) Error() string {
+	return fmt.Sprintf("AWS KMS %s returned %d (%s)", e.operation, e.status, e.errorType)
+}
+
+// Is makes a refusal of the key itself (disabled, pending deletion, deleted,
+// or not usable by this identity) ErrKeyServiceRefused: retrying does not
+// change it.
+func (e *kmsStatusError) Is(target error) bool {
+	if target != ErrKeyServiceRefused {
+		return false
+	}
+	switch kmsErrorCode(e.errorType) {
+	case "DisabledException", "KMSInvalidStateException", "AccessDeniedException", "NotFoundException":
+		return true
+	}
+	return false
+}
+
+// ciphertextRejected reports a Decrypt refusal that names the ciphertext or
+// key, not the service.
+func (e *kmsStatusError) ciphertextRejected() bool {
+	code := kmsErrorCode(e.errorType)
+	return code == "InvalidCiphertextException" || code == "IncorrectKeyException"
+}
+
+// plainKMSErrorCode accepts only what an error code looks like, so a body
+// field can never carry request data into an error message.
+func plainKMSErrorCode(code string) bool {
+	if code == "" || len(code) > 128 {
+		return false
+	}
+	for _, character := range code {
+		if !(character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z' || character >= '0' && character <= '9' || character == '.' || character == '_' || character == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// kmsErrorCode reduces an AWS error type to its code, as the AWS SDK does:
+// "Code:<detail>" and "<namespace>#Code" both name Code.
+func kmsErrorCode(errorType string) string {
+	code, _, _ := strings.Cut(strings.TrimSpace(errorType), ":")
+	if index := strings.LastIndex(code, "#"); index >= 0 {
+		code = code[index+1:]
+	}
+	return code
 }

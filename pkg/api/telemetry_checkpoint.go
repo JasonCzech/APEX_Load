@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -305,11 +306,20 @@ type telemetryCheckpoint struct {
 	JointStreamsTruncated bool                 `json:",omitempty"`
 	Coverage              map[string]durableSpans
 	Requirements          map[string][2]int64
-	Cursors               []durableCoverage
-	Collections           []TelemetryCollectionEvidence
-	CollectionsTruncated  bool
-	Truncated, Adopted    bool
-	RenderPopulation      *durableRenderPopulation `json:"RenderPopulation,omitempty"`
+	// Evacuated lists, sorted, the Requirements sources an evacuation
+	// retired (telemetrySourceRequirement.evacuated). An older checkpoint
+	// has none.
+	Evacuated []string `json:",omitempty"`
+	// RequirementGaps are, per Requirements source, the sorted, disjoint
+	// spans between an evacuation and the source's reuse
+	// (telemetrySourceRequirement.gaps). An older checkpoint has none: each
+	// source's requirement is then one interval, as before.
+	RequirementGaps      map[string][][2]int64 `json:",omitempty"`
+	Cursors              []durableCoverage
+	Collections          []TelemetryCollectionEvidence
+	CollectionsTruncated bool
+	Truncated, Adopted   bool
+	RenderPopulation     *durableRenderPopulation `json:"RenderPopulation,omitempty"`
 }
 
 func durableCounts(c runTotalsCounts) [4]int64 {
@@ -364,7 +374,17 @@ func captureTelemetryCheckpointLocked(test *ManagedTest) telemetryCheckpoint {
 	}
 	for source, r := range l.requirements {
 		cp.Requirements[source] = [2]int64{r.assignedAtMs, r.retiredAtMs}
+		if r.evacuated {
+			cp.Evacuated = append(cp.Evacuated, source)
+		}
+		if len(r.gaps) > 0 {
+			if cp.RequirementGaps == nil {
+				cp.RequirementGaps = map[string][][2]int64{}
+			}
+			cp.RequirementGaps[source] = normalizedRequirementGaps(r.gaps)
+		}
 	}
+	sort.Strings(cp.Evacuated)
 	for source, c := range l.cursors {
 		cp.Cursors = append(cp.Cursors, durableCoverage{source, c.key.generation, c.key.epoch, c.epochStartedMs, c.sequence, c.windowSequence, c.endMs, durableMark(c.collection), c.terminal})
 	}
@@ -407,6 +427,14 @@ func telemetryCheckpointWithinBounds(cp *telemetryCheckpoint) bool {
 		len(cp.Windows) > maxTelemetrySourceEpochs || len(cp.Groups) > maxTelemetrySourceEpochs ||
 		len(cp.Coverage) > maxTelemetrySourceEpochs || len(cp.Requirements) > maxTelemetrySourceEpochs || len(cp.Cursors) > maxTelemetrySourceEpochs {
 		return false
+	}
+	if len(cp.RequirementGaps) > maxTelemetrySourceEpochs {
+		return false
+	}
+	for _, gaps := range cp.RequirementGaps {
+		if len(gaps) > maxTelemetrySourceRanges {
+			return false
+		}
 	}
 	for _, js := range cp.JointStreams {
 		if len(js.AcceptedRanges) > maxTelemetrySourceRanges || len(js.IgnoredRanges) > maxTelemetrySourceRanges || len(js.DroppedRanges) > maxTelemetrySourceRanges ||
@@ -534,19 +562,76 @@ func decodeTelemetryCheckpoint(raw string, revision int64, test *ManagedTest, mi
 		}
 		l.epochs[key] = &r
 	}
+	// Restored observed spans and requirement gaps end, and restored
+	// assignments start, no later than this restore, which precedes the
+	// adoption, in this controller's clock: a predecessor whose clock was
+	// ahead cannot make time after the adoption observed, or not required,
+	// for a generator this controller has not observed itself. The cut only
+	// adds unknown time. Restored cursors need no cut: the adoption's new
+	// execution generation replaces each one before it could bridge a
+	// receipt-time window (observe), and the joint-stream and collection
+	// windows are evidence bounds and generator-clock windows, not this
+	// coverage account.
+	restoredAtMs := time.Now().UnixMilli()
 	for source, d := range cp.Coverage {
 		if len(d.Spans) > maxTelemetryCoverageSpans {
 			return nil, a, fmt.Errorf("oversized coverage")
 		}
+		spans, cut := d.Spans, false
 		for i, s := range d.Spans {
 			if s[1] <= s[0] || i > 0 && s[0] <= d.Spans[i-1][1] {
 				return nil, a, fmt.Errorf("invalid coverage")
 			}
+			// Spans are sorted: the first that ends after the restore is cut
+			// there (dropped when that leaves it empty), and every later one
+			// lies after the restore and is dropped.
+			if s[1] > restoredAtMs && !cut {
+				cut = true
+				spans = append([][2]int64(nil), d.Spans[:i]...)
+				if s[0] < restoredAtMs {
+					spans = append(spans, [2]int64{s[0], restoredAtMs})
+				}
+			}
 		}
-		l.coverage[source] = &coverageSpans{d.Spans, d.Truncated}
+		l.coverage[source] = &coverageSpans{spans, d.Truncated}
 	}
 	for source, r := range cp.Requirements {
-		l.requirements[source] = &telemetrySourceRequirement{r[0], r[1]}
+		// An assignment the predecessor stamped after this restore (its clock
+		// ahead) is moved back to the restore, so the source is required from
+		// the adoption on; assign keeps the first assignment, so the adoption
+		// cannot correct it later. A retirement is kept: a later one only adds
+		// required time.
+		assignedAtMs := r[0]
+		if assignedAtMs > restoredAtMs {
+			assignedAtMs = restoredAtMs
+		}
+		l.requirements[source] = &telemetrySourceRequirement{assignedAtMs: assignedAtMs, retiredAtMs: r[1]}
+	}
+	if len(cp.RequirementGaps) > maxTelemetrySourceEpochs {
+		return nil, a, fmt.Errorf("invalid requirement gaps")
+	}
+	for source, gaps := range cp.RequirementGaps {
+		requirement := l.requirements[source]
+		if requirement == nil || len(gaps) == 0 || len(gaps) > maxTelemetrySourceRanges {
+			return nil, a, fmt.Errorf("invalid requirement gaps")
+		}
+		restored := make([][2]int64, 0, len(gaps))
+		for _, gap := range gaps {
+			if gap[0] <= 0 || gap[1] <= gap[0] {
+				return nil, a, fmt.Errorf("invalid requirement gaps")
+			}
+			restored = append(restored, [2]int64{gap[0], min(gap[1], restoredAtMs)})
+		}
+		// Order and overlap are normalised, not refused: a writer whose clock
+		// stepped back records them so. A gap the cut leaves empty is dropped.
+		requirement.gaps = normalizedRequirementGaps(restored)
+	}
+	for i, source := range cp.Evacuated {
+		requirement := l.requirements[source]
+		if requirement == nil || requirement.retiredAtMs <= 0 || i > 0 && cp.Evacuated[i-1] >= source {
+			return nil, a, fmt.Errorf("invalid evacuated source")
+		}
+		requirement.evacuated = true
 	}
 	for _, c := range cp.Cursors {
 		if l.cursors[c.Source] != nil || c.Generation > cp.Generation {
@@ -640,9 +725,74 @@ func (tr *TestRunner) persistTelemetryCheckpoint(test *ManagedTest) {
 	}
 }
 
+// adoptedSourceTopology is what a successor knows about the run's generators
+// when it restores the telemetry ledger, from memory (no store read):
+// assigned holds the targets the topology it adopts assigns, ran every target
+// the run's last durable continuity record says ran or may have run part of
+// the run (assigned included), and retired the generators the record calls
+// fenced and replaced, or (a restart's journal) proven absent, that the
+// adopted topology does not assign.
+type adoptedSourceTopology struct {
+	assigned map[string]bool
+	ran      map[string]bool
+	retired  map[string]bool
+}
+
+// newAdoptedSourceTopology builds the topology a successor adopts as
+// checkpoint, from the continuity record (recorded) the adoption started
+// from: an armed checkpoint, or an interrupted evacuation's journal the
+// successor rolls back, rolls forward or restarts.
+func newAdoptedSourceTopology(checkpoint runContinuityCheckpoint, recorded string) *adoptedSourceTopology {
+	topology := &adoptedSourceTopology{assigned: groupShardTargets(checkpoint.Shards), retired: map[string]bool{}}
+	ran, fenced := continuityParticipants(recorded)
+	for target := range topology.assigned {
+		ran[target] = true
+	}
+	topology.ran = ran
+	for _, target := range append(slices.Clone(checkpoint.ArchiveTargets), fenced, absentRestartSource(recorded)) {
+		if target = strings.TrimSpace(target); target != "" && !topology.assigned[target] {
+			topology.retired[target] = true
+		}
+	}
+	return topology
+}
+
+// absentRestartSource is the source of a restart's journal (recorded) that
+// an earlier term's epoch claim proved holds no live assignment for the run
+// and that was not fenced since (a fenced source is continuityParticipants'
+// fenced already), otherwise "". The restart moves its share away, so a
+// topology that does not assign it retires it: it is not left required for
+// the rest of the run. continuityParticipants keeps reporting only fenced
+// sources, so the collection retry's required set is unchanged.
+func absentRestartSource(recorded string) string {
+	if _, _, err := decodeRunContinuityCheckpoint(recorded); err == nil {
+		return ""
+	}
+	var guard runEvacuationCheckpoint
+	if json.Unmarshal([]byte(recorded), &guard) != nil || guard.SourceAbsentAt.IsZero() || !guard.SourceFencedAt.IsZero() {
+		return ""
+	}
+	return strings.TrimSpace(guard.Source)
+}
+
+// adoptedSources is the topology the candidate adopts (its checkpoint, a
+// restart's planned one included) over the continuity record it was
+// prepared from.
+func (c *runAdoptionCandidate) adoptedSources() *adoptedSourceTopology {
+	if c == nil {
+		return nil
+	}
+	return newAdoptedSourceTopology(c.checkpoint, c.continuityRecord)
+}
+
 // Called only after the successor has secured the generators, before streams
 // resume. Never combine a restored cursor with totals reconstructed from history.
-func (tr *TestRunner) restoreTelemetryCheckpoint(test *ManagedTest, generation, priorGeneration uint64) {
+// topology is what the successor adopts (reconcileAdoptedTopology). nil means
+// it adopts no known topology (failRunAdoption, or a stop whose checkpoint was
+// unusable); those callers pass the new generation as priorGeneration, so no
+// ledger is restored, and one that were would have every evacuated source
+// required up to the restore.
+func (tr *TestRunner) restoreTelemetryCheckpoint(test *ManagedTest, generation, priorGeneration uint64, topology *adoptedSourceTopology) {
 	store, ok := tr.historyStore.(telemetryCheckpointStore)
 	if !ok {
 		return
@@ -658,6 +808,13 @@ func (tr *TestRunner) restoreTelemetryCheckpoint(test *ManagedTest, generation, 
 	ledger, totals, err := decodeTelemetryCheckpoint(raw, revision, &identity, priorGeneration)
 	if loadErr != nil {
 		err = loadErr
+	}
+	if err == nil && ledger != nil {
+		// The checkpoint can predate the topology the successor adopts (a
+		// crash after an evacuation reused or retired a generator, before the
+		// next checkpoint): reconcile it with that topology, held in memory,
+		// so no failed read can leave a reuse recorded as a gap.
+		ledger.reconcileAdoptedTopology(topology, time.Now())
 	}
 	tr.mu.Lock()
 	defer tr.mu.Unlock()

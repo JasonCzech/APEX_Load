@@ -38,9 +38,12 @@ func (s *Server) requireExecutionLeader(w http.ResponseWriter) bool {
 	if s.isExecutionLeader() {
 		return true
 	}
-	writeError(w, http.StatusServiceUnavailable, "this controller replica is not the active execution leader; retry against the active controller")
+	writeError(w, http.StatusServiceUnavailable, notExecutionLeaderMessage)
 	return false
 }
+
+// notExecutionLeaderMessage is requireExecutionLeader's answer.
+const notExecutionLeaderMessage = "this controller replica is not the active execution leader; retry against the active controller"
 
 func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
@@ -470,39 +473,28 @@ func (s *Server) handleStartTest(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		if errors.Is(err, errStartAdmissionEvidenceStale) || retryableStartSecretRequirement(err) {
-			w.Header().Set("Retry-After", "1")
-			// The client gets the retry guidance. Underlying provider or storage
-			// failures are hidden from it and logged under the ref; a pure
-			// admission race is a designed retry with nothing more to log.
-			ref := errorReferenceFor(w)
-			clientMessage := err.Error()
-			var requirementErr *startSecretRequirementError
-			if errors.As(err, &requirementErr) {
-				clientMessage = requirementErr.Error()
-				if requirementErr.cause != nil {
-					ref = logServerError(w, http.StatusServiceUnavailable, requirementErr.cause, "code", "start_admission_temporarily_unavailable", "test_id", id)
-				}
-			} else if errors.Is(err, errStartAdmissionEvidenceStale) {
-				if errors.Is(err, errRunPolicyStoreUnavailable) {
-					clientMessage = "analysis policy store unavailable"
-				} else {
-					clientMessage = errStartAdmissionEvidenceStale.Error()
-				}
-				if err != errStartAdmissionEvidenceStale {
-					ref = logServerError(w, http.StatusServiceUnavailable, err, "code", "start_admission_temporarily_unavailable", "test_id", id)
-				}
-			}
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-				"error":   clientMessage,
-				"code":    "start_admission_temporarily_unavailable",
-				"test_id": id,
-				"ref":     ref,
-			})
+		if startAdmissionTemporarilyUnavailable(err) {
+			writeStartAdmissionTemporarilyUnavailable(w, id, err)
 			return
 		}
 		if errors.Is(err, errPreparationInProgress) {
 			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "code": "preparation_in_progress", "test_id": id})
+			return
+		}
+		if errors.Is(err, errPreparationAbortedTermRotation) {
+			// Final for this preparation (its ready loop fails it): no
+			// Retry-After. A new preparation can be created.
+			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "code": "preparation_aborted_term_rotation", "test_id": id})
+			return
+		}
+		if errors.Is(err, errNoUsableGenerator) {
+			writeNoUsableGenerator(w, id, err)
+			return
+		}
+		if errors.Is(err, errNotExecutionLeader) {
+			// The term this start captured ended while it was evaluated (a
+			// rotation, an idle term release, a lost lease): not a bad request.
+			writeExecutionTermEnded(w, s.runner.leadership, id)
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -654,6 +646,42 @@ func (s *Server) handleUnpinComparisonBaseline(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, maskManagedTest(test))
 }
 
+// runStopRecordRetryMessage is the client message of a stop, abort or CI
+// abort answered 503 because the run's interrupted hold, or who stopped a
+// held run, could not be recorded yet.
+const runStopRecordRetryMessage = "the run's interrupted hold or who stopped it could not be recorded yet; retry the request"
+
+// writeRunStopRecordRetry answers a stop, abort or CI abort that failed with
+// errRunAdoptionHoldStopRetry: 503 with Retry-After and code
+// run_stop_record_retry. The store's failure is logged under the ref, never
+// sent to the client; prefix (the CI abort's "failed to abort CI run: ")
+// leads the generic message.
+func writeRunStopRecordRetry(w http.ResponseWriter, prefix string, err error) {
+	w.Header().Set("Retry-After", "5")
+	ref := logServerError(w, http.StatusServiceUnavailable, err, "code", "run_stop_record_retry")
+	writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+		"error": prefix + runStopRecordRetryMessage,
+		"code":  "run_stop_record_retry",
+		"ref":   ref,
+	})
+}
+
+// writeStopError answers a failed stop or abort: a stop of a run whose
+// interrupted hold, or a held run's stopped-by actor, could not be written
+// yet (503 with Retry-After, its cause logged under a ref), or one that
+// reached a replica that is not the execution leader (503), is retryable;
+// anything else is a bad request, as before.
+func writeStopError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errRunAdoptionHoldStopRetry):
+		writeRunStopRecordRetry(w, "", err)
+	case errors.Is(err, errNotExecutionLeader):
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+	default:
+		writeError(w, http.StatusBadRequest, err.Error())
+	}
+}
+
 func (s *Server) handleStopTest(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
@@ -661,7 +689,7 @@ func (s *Server) handleStopTest(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	actorType, actorSubject, actorDisplayName := s.resolveAuditActor(r)
 	if err := s.runner.StopTestAsActor(id, testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName}); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeStopError(w, err)
 		return
 	}
 	projectID := ""
@@ -684,7 +712,7 @@ func (s *Server) handleAbortTest(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	actorType, actorSubject, actorDisplayName := s.resolveAuditActor(r)
 	if err := s.runner.AbortTestAsActor(id, testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName}); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeStopError(w, err)
 		return
 	}
 	projectID := ""

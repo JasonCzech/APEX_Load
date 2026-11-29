@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,6 +29,10 @@ type RunArchiveCollectionIntent struct {
 	Resolved        bool
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	// ReplacedSources are the expected sources the run fenced and replaced
+	// (HA-17): a collection does not require their archives. Each is one of
+	// Sources. Empty for a row written before migration 102.
+	ReplacedSources []string
 }
 
 func validateArchiveCollectionSources(sources map[string]string) error {
@@ -48,6 +53,87 @@ func validateArchiveCollectionSources(sources map[string]string) error {
 		}
 	}
 	return nil
+}
+
+// validateArchiveCollectionReplacedSources requires replaced to be sorted,
+// unique and drawn from sources.
+func validateArchiveCollectionReplacedSources(sources map[string]string, replaced []string) error {
+	if len(replaced) > len(sources) {
+		return errors.New("invalid archive collection replaced-source count")
+	}
+	for i, target := range replaced {
+		if _, ok := sources[target]; !ok {
+			return errors.New("archive collection replaced source is not an expected source")
+		}
+		if i > 0 && replaced[i-1] >= target {
+			return errors.New("archive collection replaced sources must be sorted and unique")
+		}
+	}
+	return nil
+}
+
+// RecordRunArchiveCollectionReplacedSources stores the expected sources the
+// run fenced and replaced (HA-17), replacing the stored set. Every target must
+// be one of the intent's sources. A false result means the intent token is
+// stale, the collection is closed, or the execution lease is not held.
+func (s *SQLiteStore) RecordRunArchiveCollectionReplacedSources(testID, token string, replaced []string, leaseName, owner string) (bool, error) {
+	if testID == "" || token == "" || (leaseName == "") != (owner == "") {
+		return false, errors.New("invalid archive collection replaced-source update")
+	}
+	set := append([]string(nil), replaced...)
+	slices.Sort(set)
+	set = slices.Compact(set)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if leaseName != "" {
+		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, owner)
+		if err != nil || !held {
+			return false, err
+		}
+	}
+	query := `SELECT sources_json FROM run_archive_collection_intents WHERE test_id = ? AND intent_token = ? AND resolved = 0 AND exhausted = 0`
+	if s.db.dialect == storeDialectPostgres {
+		query += ` FOR UPDATE`
+	}
+	var raw string
+	if err := tx.QueryRow(query, testID, token).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	var sources map[string]string
+	if len(raw) > 512<<10 {
+		return false, errors.New("archive collection metadata exceeds limit")
+	}
+	if err := json.Unmarshal([]byte(raw), &sources); err != nil {
+		return false, err
+	}
+	if err := validateArchiveCollectionReplacedSources(sources, set); err != nil {
+		return false, err
+	}
+	if set == nil {
+		set = []string{}
+	}
+	data, err := json.Marshal(set)
+	if err != nil {
+		return false, err
+	}
+	result, err := tx.Exec(`UPDATE run_archive_collection_intents SET replaced_sources_json = ?, updated_at = ? WHERE test_id = ? AND intent_token = ? AND resolved = 0 AND exhausted = 0`, string(data), time.Now().UTC(), testID, token)
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return count == 1, nil
 }
 
 // PrepareRunArchiveCollection merges expected sources before dispatch. Existing
@@ -146,7 +232,7 @@ func (s *SQLiteStore) PrepareRunArchiveCollection(testID, projectID string, star
 	return job, true, nil
 }
 
-const archiveCollectionColumns = `c.test_id, c.project_id, c.test_start_time, c.intent_token, c.sources_json, c.cache_limit_bytes, c.cached_sources_json, c.attempts, c.exhausted, c.resolved, c.created_at, c.updated_at`
+const archiveCollectionColumns = `c.test_id, c.project_id, c.test_start_time, c.intent_token, c.sources_json, c.cache_limit_bytes, c.cached_sources_json, c.attempts, c.exhausted, c.resolved, c.created_at, c.updated_at, c.replaced_sources_json`
 const currentArchiveCollection = ` FROM run_archive_collection_intents c JOIN tests t ON t.id = c.test_id
  WHERE c.project_id = t.project_id AND c.test_start_time = t.start_time`
 
@@ -155,8 +241,9 @@ type collectionRowScanner interface{ Scan(...any) error }
 func scanRunArchiveCollection(row collectionRowScanner) (*RunArchiveCollectionIntent, error) {
 	var job RunArchiveCollectionIntent
 	var raw, cached string
+	var replaced sql.NullString
 	var exhausted, resolved int
-	if err := row.Scan(&job.TestID, &job.ProjectID, &job.StartTime, &job.IntentToken, &raw, &job.CacheLimitBytes, &cached, &job.Attempts, &exhausted, &resolved, &job.CreatedAt, &job.UpdatedAt); err != nil {
+	if err := row.Scan(&job.TestID, &job.ProjectID, &job.StartTime, &job.IntentToken, &raw, &job.CacheLimitBytes, &cached, &job.Attempts, &exhausted, &resolved, &job.CreatedAt, &job.UpdatedAt, &replaced); err != nil {
 		return nil, err
 	}
 	if len(raw) > 512<<10 {
@@ -182,6 +269,17 @@ func scanRunArchiveCollection(row collectionRowScanner) (*RunArchiveCollectionIn
 	}
 	if err := validateCollectionCacheMetadata(&job); err != nil {
 		return nil, err
+	}
+	if replaced.Valid {
+		if len(replaced.String) > 512<<10 {
+			return nil, errors.New("archive collection replaced-source metadata exceeds limit")
+		}
+		if err := json.Unmarshal([]byte(replaced.String), &job.ReplacedSources); err != nil {
+			return nil, err
+		}
+		if err := validateArchiveCollectionReplacedSources(job.Sources, job.ReplacedSources); err != nil {
+			return nil, err
+		}
 	}
 	job.Exhausted = exhausted != 0
 	job.Resolved = resolved != 0

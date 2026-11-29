@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,106 @@ type runArchiveCollectionStore interface {
 	ListRunArchiveCollections(int, time.Time) ([]*storage.RunArchiveCollectionIntent, error)
 	ClaimRunArchiveCollectionAttempt(string, string, int, string, string) (bool, error)
 	ExhaustRunArchiveCollection(string, string, int, string, string) (bool, error)
+}
+
+type runArchiveReplacedSourceStore interface {
+	RecordRunArchiveCollectionReplacedSources(string, string, []string, string, string) (bool, error)
+}
+
+// recordReplacedArchiveSources stores, with the run's collection intent, the
+// expected sources the run fenced and replaced (HA-17), so a collection retry
+// by any controller does not require them either. The stored set grows with
+// each call; a source that holds an assignment again leaves it. fenced names
+// sources an evacuation has just durably fenced: they are added although the
+// in-memory topology still lists them until the replacement commits, because
+// a fenced source never runs the run again (the evacuation commits or fails
+// closed). staged names replacements that evacuation has staged but not yet
+// committed: they hold an assignment although the in-memory topology does not
+// list them yet, so they are never recorded (a previously replaced generator
+// reused as a replacement among them stays required). A run without a
+// collection intent, or a store without the column, records nothing.
+func (tr *TestRunner) recordReplacedArchiveSources(test *ManagedTest, fenced, staged []string) error {
+	if tr == nil || test == nil {
+		return nil
+	}
+	store, ok := tr.testStore.(runArchiveReplacedSourceStore)
+	if !ok {
+		return nil
+	}
+	intent, err := tr.runArchiveCollectionIntent(test)
+	if err != nil || intent == nil {
+		return err
+	}
+	// An evacuation that failed closed after durably fencing its source, even
+	// after recording its replacement commit, can leave the in-memory clients
+	// or topology listing that source (failing closed puts every participant
+	// back), but the source never runs the run again: it stays replaced, as
+	// its guard, still in the continuity column, says (and as a collection
+	// retry reads it, continuityAssignedTargets).
+	row, err := tr.testStore.GetTest(test.ID)
+	if err != nil {
+		return err
+	}
+	if row != nil {
+		if source := fencedEvacuationGuardSource(row.ContinuityCheckpoint); source != "" {
+			fenced = append(fenced, source)
+		}
+	}
+	tr.mu.RLock()
+	current := replacedArchiveSourcesLocked(test)
+	assigned := make(map[string]bool, len(test.remoteClientsByTarget)+len(test.GeneratorShards))
+	for target := range test.remoteClientsByTarget {
+		assigned[strings.TrimSpace(target)] = true
+	}
+	for _, shard := range test.GeneratorShards {
+		assigned[strings.TrimSpace(shard.Target)] = true
+	}
+	tr.mu.RUnlock()
+	for _, target := range fenced {
+		target = strings.TrimSpace(target)
+		current[target] = true
+		delete(assigned, target)
+	}
+	for _, target := range staged {
+		assigned[strings.TrimSpace(target)] = true
+	}
+	next := make([]string, 0, len(intent.ReplacedSources)+len(current))
+	for _, target := range intent.ReplacedSources {
+		if !assigned[target] {
+			next = append(next, target)
+		}
+	}
+	for target := range current {
+		if _, expected := intent.Sources[target]; expected && !assigned[target] {
+			next = append(next, target)
+		}
+	}
+	slices.Sort(next)
+	next = slices.Compact(next)
+	if slices.Equal(next, intent.ReplacedSources) {
+		return nil
+	}
+	lease, owner := "", ""
+	if tr.durableExecutionFence {
+		_, holder, _, err := tr.generatorExecutionClaim()
+		if err != nil {
+			return err
+		}
+		lease, owner = executionLeaseName, holder
+	}
+	var saved bool
+	err = tr.trackDurableWrite(func() error {
+		var err error
+		saved, err = store.RecordRunArchiveCollectionReplacedSources(intent.TestID, intent.IntentToken, next, lease, owner)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("persist replaced archive sources: %w", err)
+	}
+	if !saved {
+		return errors.New("replaced archive sources were fenced or the collection closed")
+	}
+	return nil
 }
 
 type runArchiveReplicaHoldStore interface {
@@ -218,7 +319,64 @@ func (tr *TestRunner) extendRunArchiveSources(test *ManagedTest, targets []strin
 	if len(token) == 0 {
 		return errors.New("bound archive collection requires the supervised assignment token")
 	}
-	return tr.prepareRunArchiveSources(test, targets, generation, token)
+	if err := tr.prepareRunArchiveSources(test, targets, generation, token); err != nil {
+		return err
+	}
+	return tr.unrecordReplacedArchiveSources(test, targets)
+}
+
+// unrecordReplacedArchiveSources durably removes targets from the run's
+// replaced archive sources before they are staged as replacements: a
+// generator the run fenced earlier and now reuses is required again, and a
+// stored replaced entry must never make a live participant optional for a
+// later collection retry, whatever the run's failover policy. It fails, and
+// so stops the staging, when that cannot be recorded.
+func (tr *TestRunner) unrecordReplacedArchiveSources(test *ManagedTest, targets []string) error {
+	if tr == nil || test == nil {
+		return nil
+	}
+	store, ok := tr.testStore.(runArchiveReplacedSourceStore)
+	if !ok {
+		return nil
+	}
+	intent, err := tr.runArchiveCollectionIntent(test)
+	if err != nil || intent == nil {
+		return err
+	}
+	reused := make(map[string]bool, len(targets))
+	for _, target := range targets {
+		reused[strings.TrimSpace(target)] = true
+	}
+	next := make([]string, 0, len(intent.ReplacedSources))
+	for _, target := range intent.ReplacedSources {
+		if !reused[target] {
+			next = append(next, target)
+		}
+	}
+	if len(next) == len(intent.ReplacedSources) {
+		return nil
+	}
+	lease, owner := "", ""
+	if tr.durableExecutionFence {
+		_, holder, _, err := tr.generatorExecutionClaim()
+		if err != nil {
+			return err
+		}
+		lease, owner = executionLeaseName, holder
+	}
+	var saved bool
+	err = tr.trackDurableWrite(func() error {
+		var err error
+		saved, err = store.RecordRunArchiveCollectionReplacedSources(intent.TestID, intent.IntentToken, next, lease, owner)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("clear a reused replacement from the replaced archive sources: %w", err)
+	}
+	if !saved {
+		return errors.New("clearing a reused replacement from the replaced archive sources was fenced or the collection closed")
+	}
+	return nil
 }
 
 func (tr *TestRunner) archiveSourceTargetForRun(test *ManagedTest, target string) (string, error) {

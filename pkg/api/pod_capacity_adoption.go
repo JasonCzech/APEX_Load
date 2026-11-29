@@ -4,10 +4,15 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
+
+// podCapacityAdoptionCallTimeout bounds one generator's capacity confirmation
+// during adoption. A healthy generator answers in milliseconds.
+const podCapacityAdoptionCallTimeout = 5 * time.Second
 
 // adoptPodCapacity confirms each live or standby claim under the new epoch
 // before changing durable ownership. Live assignments have already been adopted.
@@ -56,7 +61,11 @@ func (tr *TestRunner) adoptPodCapacity(ctx context.Context, testID string, adopt
 		}
 		request := podClaim(claim, false)
 		request.ExecutionGeneration = generation
-		ack, err := client.ReservePodCapacity(ctx, request)
+		// Each confirmation is bounded on its own: a generator that answered
+		// its claim and then hangs must not spend the time of the steps after.
+		callCtx, cancel := context.WithTimeout(ctx, podCapacityAdoptionCallTimeout)
+		ack, err := client.ReservePodCapacity(callCtx, request)
+		cancel()
 		if err != nil {
 			return fmt.Errorf("generator %s: %w", claim.Target, err)
 		}

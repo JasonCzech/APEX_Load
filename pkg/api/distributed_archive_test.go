@@ -549,8 +549,10 @@ func TestFetchRemoteArchivesStartsTargetsInParallelAndCancelsAsAGroup(t *testing
 	test := &ManagedTest{
 		ID: testID,
 		distributedTestRuntime: distributedTestRuntime{
-			remoteClientsByTarget:        map[string]generatorClient{"generator-a": clientA},
-			remoteArchiveClientsByTarget: map[string]generatorClient{"generator-b": clientB},
+			// Both are required sources: a replaced (archive-only) source is
+			// fetched only after the required ones, see
+			// TestFetchRemoteArchivesFetchesReplacedSourcesAfterRequiredOnes.
+			remoteClientsByTarget: map[string]generatorClient{"generator-a": clientA, "generator-b": clientB},
 		},
 	}
 	done := make(chan error, 1)
@@ -580,6 +582,77 @@ func TestFetchRemoteArchivesStartsTargetsInParallelAndCancelsAsAGroup(t *testing
 	cancel()
 	if _, err := backend.fetchRemoteArchiveBundlesContext(ctx, &TestRunner{}, cancelTest, true); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled fetch error = %v, want context canceled", err)
+	}
+}
+
+// A replaced generator's archive shares the run's transfer allowance with the
+// required ones, so it is fetched only once every required source is done:
+// otherwise its bytes could take the allowance a required source needs and
+// fail a run that would have fitted without it.
+func TestFetchRemoteArchivesFetchesReplacedSourcesAfterRequiredOnes(t *testing.T) {
+	testID := "replaced-after-required"
+	source := t.TempDir()
+	write := func(name string, content []byte) string {
+		t.Helper()
+		path := filepath.Join(source, name)
+		if err := os.WriteFile(path, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	manifestBytes, err := json.Marshal(RunArchiveManifest{
+		SchemaVersion: archiveSchemaVersion, TestID: testID,
+		TransactionsFile: "transactions.jsonl", ResourceSamplesFile: "resources.jsonl", IntervalSummariesFile: "summaries.jsonl",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifacts := map[string]string{
+		runArchiveManifestFileName: write("manifest.json", manifestBytes),
+		"transactions.jsonl":       write("transactions.jsonl", nil),
+		"resources.jsonl":          write("resources.jsonl", nil),
+		"summaries.jsonl":          write("summaries.jsonl", nil),
+	}
+	started := make(chan string, 2)
+	releaseRequired := make(chan struct{})
+	open := make(chan struct{})
+	close(open)
+	required := &parallelArchiveClient{archiveStreamingFakeClient: &archiveStreamingFakeClient{artifacts: artifacts}, started: started, release: releaseRequired}
+	replaced := &parallelArchiveClient{archiveStreamingFakeClient: &archiveStreamingFakeClient{artifacts: artifacts}, started: started, release: open}
+	backend := newDistributedExecutionBackend([]string{"generator-a", "generator-b"}, time.Second, nil)
+	test := &ManagedTest{
+		ID: testID,
+		distributedTestRuntime: distributedTestRuntime{
+			remoteClientsByTarget:        map[string]generatorClient{"generator-a": required},
+			remoteArchiveClientsByTarget: map[string]generatorClient{"generator-b": replaced},
+		},
+	}
+	done := make(chan error, 1)
+	go func() {
+		bundles, err := backend.fetchRemoteArchiveBundlesContext(context.Background(), &TestRunner{}, test, true)
+		if err == nil {
+			cleanupRemoteArchiveBundles(bundles)
+		}
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the required source was never fetched")
+	}
+	select {
+	case <-started:
+		t.Fatal("the replaced source was fetched while a required source was still in progress")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(releaseRequired)
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the replaced source was not fetched after the required one finished")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 

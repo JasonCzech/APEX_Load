@@ -2096,9 +2096,10 @@ func TestEvacuationRestartFromAStoredRollingForwardIntent(t *testing.T) {
 }
 
 // The journal carries the targets a restart must never use. The fenced source
-// was unreachable when the first successor installed the run, so its archive
-// client and archive target dropped out; the second successor, restarting
-// from the first one's restart journal, still never offers it the share.
+// was unreachable when the first successor installed the run, so it has no
+// archive client, but it stays an archive target (HA-17: the run's archive
+// must not require it); the second successor, restarting from the first
+// one's restart journal, still never offers it the share.
 func TestEvacuationRestartNeverReturnsToAnUnreachableFencedSource(t *testing.T) {
 	f, first := newEvacuationRestartFixture(t, restartOptions{rollForwardOptions: rollForwardOptions{noCapacity: true}})
 	second := newRestartGenerator(t, "gen-e", 10, false)
@@ -2131,7 +2132,7 @@ func TestEvacuationRestartNeverReturnsToAnUnreachableFencedSource(t *testing.T) 
 		<-late
 	}()
 	journal, _ := f.durableGuard(t)
-	if journal.Phase != runEvacuationPhasePrepared || journal.Generation != firstGeneration || slices.Contains(journal.Prior.ArchiveTargets, "gen-a") || !slices.Contains(journal.RestartExcluded, "gen-a") {
+	if journal.Phase != runEvacuationPhasePrepared || journal.Generation != firstGeneration || !slices.Contains(journal.Prior.ArchiveTargets, "gen-a") || !slices.Contains(journal.RestartExcluded, "gen-a") {
 		t.Fatalf("first restart journal = phase %q archive %v excluded %v", journal.Phase, journal.Prior.ArchiveTargets, journal.RestartExcluded)
 	}
 	// The source is back, healthy, idle and first in the fleet's order: only

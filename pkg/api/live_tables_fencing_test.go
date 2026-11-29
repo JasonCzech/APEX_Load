@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -113,6 +114,34 @@ func TestLiveTableRecoveryKeyOutageIsRetryable(t *testing.T) {
 	wrapper.failUnwrap.Store(false)
 	if err := runner.restoreLiveTables(context.Background(), test, term); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A recovery key sealed under a different wrapping key can never be opened, so
+// it must not read as a retryable outage (HA-05).
+func TestLiveTableRecoveryKeyMismatchIsPermanent(t *testing.T) {
+	runner, _, test := newLiveRuntimeFixture(t, "durable", "discard")
+	existing := runner.liveRun(test.ID)
+	other, err := keywrap.NewLocalAESKeyWrapper(keywrap.LocalKeyOptions{Key: bytes.Repeat([]byte("x"), 32), KeyID: "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.continuityKeyWrapper = other
+	term, err := runner.captureExecutionLeaseTerm()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = runner.restoreLiveTables(context.Background(), test, term)
+	if !errors.Is(err, errRunAdoptionKeyMismatch) || errors.Is(err, errRunAdoptionKeyAccess) {
+		t.Fatalf("restore with a different wrapping key = %v, want a permanent key mismatch", err)
+	}
+	// Finalizing a held run's unrestored tables must not retry it either.
+	var unrecoverable liveTableRestoreUnrecoverable
+	if !errors.As(err, &unrecoverable) {
+		t.Fatalf("restore with a different wrapping key = %v, want an unrecoverable restore", err)
+	}
+	if runner.liveRun(test.ID) != existing || test.Status != "INITIALIZING" {
+		t.Fatal("failed restore published partial state or changed run status")
 	}
 }
 

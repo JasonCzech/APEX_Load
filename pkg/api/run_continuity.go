@@ -335,6 +335,13 @@ func runtimeRetiredTargetsLocked(test *ManagedTest) (completedTargets, archiveTa
 	for target := range test.remoteArchiveClientsByTarget {
 		archiveTargets = append(archiveTargets, target)
 	}
+	// A retired archive target an adoption could not redial stays one, so a
+	// later adoption still knows the generator was replaced (HA-17).
+	for target, state := range test.remoteTargetStates {
+		if _, retained := test.remoteArchiveClientsByTarget[target]; state == remoteTargetStateArchiveUnreachable && !retained {
+			archiveTargets = append(archiveTargets, target)
+		}
+	}
 	return completedTargets, archiveTargets
 }
 

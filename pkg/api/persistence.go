@@ -20,9 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
-	"github.com/jasonczech/apexload/pkg/internal/boundedtext"
 	"github.com/jasonczech/apexload/pkg/protocol"
-	"github.com/jasonczech/apexload/pkg/scrub"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -54,6 +52,11 @@ func isStoredTestTransitionCancelled(err error) bool {
 	return errors.Is(err, errStoredTestMissing) ||
 		errors.Is(err, errStoredTestTransitionFenced) ||
 		errors.Is(err, errNotExecutionLeader)
+	// storage.ErrSchedulerLeaseLocalDeadline is deliberately not here: the
+	// store refuses a fenced write at this replica's own local deadline (less
+	// its headroom) while the term may still continue, so it is retryable. The
+	// store answers "not held" (fenced, above) once the term has ended for the
+	// token, and a retry then stops.
 }
 
 func (tr *TestRunner) requireClaimedTestExecutionFence(executionFence, testID string) (string, error) {
@@ -1160,8 +1163,13 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 				executionFenceAtStart != "" && current.evacuationHoldOwner == executionFenceAtStart &&
 				(managedTest.Status == "RUNNING" || managedTest.Status == "PAUSED") &&
 				checkpoint == managedTest.continuityCheckpoint && interruptedRunEvacuation(checkpoint)
+			// So may an interrupted-run hold of a run this term failed to adopt
+			// (holdInterruptedDistributedRun), which this term's fence wrote.
+			heldInterrupted := status == "STOPPING" && hasInterruptedDistributedStopReason(stopReason) &&
+				executionFenceAtStart != "" && current.executionFence == executionFenceAtStart &&
+				!hasInterruptedDistributedStopReason(managedTest.Error) && runAdoptionStatus(managedTest.Status)
 			applyStoredManagedTestSnapshot(current, managedTest)
-			if (pendingStopProof || heldEvacuation) && !isTerminalTestStatus(managedTest.Status) {
+			if (pendingStopProof || heldEvacuation || heldInterrupted) && !isTerminalTestStatus(managedTest.Status) {
 				current.Status, current.Error = status, stopReason
 				setContinuityCheckpointLocked(current, checkpoint)
 			}
@@ -1502,11 +1510,11 @@ func (tr *TestRunner) reconcileStoredActiveTestFrom(test *ManagedTest, prefetch 
 		// drop that before truncation can leave a fragment of it.
 		newError := strings.ReplaceAll(withoutEvacuationIntervention(test.Error), legacyInterruptedDistributedStopReason, reason)
 		if !strings.Contains(newError, reason) {
-			if newError == "" {
-				newError = reason
-			} else {
-				newError = boundedtext.TruncateUTF8(scrub.Value(newError, scrub.Policy{}), 1024) + "; " + reason
-			}
+			// Record the outcome in pending-proof form, as a successor's hold
+			// does, so the run ends the same however it is finalized: a stop
+			// that was in flight ABORTED, anything else FAILED
+			// (interruptedRunOutcome, stoppingRunAdoptionOutcome).
+			newError = reconciledInterruptedRunHoldReason(test.Status, newError) + "; " + reason
 		}
 		if test.Status == "STOPPING" && test.Error == newError {
 			return nil

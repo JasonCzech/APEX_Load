@@ -804,7 +804,8 @@ func (tr *TestRunner) markParallelPlanRunStopped(run *storage.ExecutionPlanRun, 
 				continue
 			}
 			entry.Stopped = true
-			if strings.TrimSpace(entry.Detail) == "" {
+			if strings.TrimSpace(entry.Detail) == "" || entry.Detail == executionPlanEntryAwaitingGenerator {
+				// A stopped entry no longer waits for admission.
 				entry.Detail = detail
 			}
 			marked = true

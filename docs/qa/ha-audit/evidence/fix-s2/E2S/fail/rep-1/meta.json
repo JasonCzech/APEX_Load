@@ -1,0 +1,92 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": true,
+  "load": "stops",
+  "skip": [
+   "I6",
+   "I7"
+  ],
+  "stop_bound": 42,
+  "terminal": [
+   "FAILED"
+  ]
+ },
+ "extra_tests": [
+  "7a05f339-9585-4402-b263-4a5438de0635"
+ ],
+ "finished_utc": "2026-11-29T21:02:37.410+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-29T20:12:45.468158175Z",
+   "id": "sha256:702de772528daf9177f78cb463c8f2689c87019870fcd8ca5bae74a1c4cb97c5",
+   "tag": "apexload-halab-controller:1651dba12"
+  },
+  "generator": {
+   "created": "2026-11-29T20:15:14.540732508Z",
+   "id": "sha256:bb658cb3afec870c2c074aa6141a1e7adc81f2bb1ce896a1daf03c0ef7f95b24",
+   "tag": "apexload-halab-generator:1651dba12"
+  }
+ },
+ "instance": 4,
+ "load": {
+  "duration": 110,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {
+  "archive_and_lease_states": [
+   {
+    "finalization_rows": 0,
+    "generation": 2,
+    "open_collection_intents": 1,
+    "owner": "controller-2",
+    "seconds_after_links_restored": 0.1
+   },
+   {
+    "finalization_rows": 0,
+    "generation": 2,
+    "open_collection_intents": 2,
+    "owner": "controller-2",
+    "seconds_after_links_restored": 1.4
+   }
+  ],
+  "first_run_error": "",
+  "first_run_status": "FAILED",
+  "follow_up_status": "COMPLETE",
+  "generation_before_cut": 1,
+  "seconds_from_links_restored_to_first_accepted_start": 1.2,
+  "seconds_from_links_restored_to_term_change": 0.1,
+  "start_attempts_after_links_restored": [
+   {
+    "answer": "",
+    "code": "",
+    "finalization_rows": 0,
+    "generation": 2,
+    "http": 200,
+    "open_collection_intents": 1,
+    "owner": "controller-2",
+    "phase": "start",
+    "seconds_after_links_restored": 1.2,
+    "test_id": "7a05f339-9585-4402-b263-4a5438de0635",
+    "test_status_after": "started",
+    "test_status_before": "QUEUED"
+   }
+  ]
+ },
+ "policy": "fail",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "E2S",
+ "seed": 20261127,
+ "started_utc": "2026-11-29T20:57:14.962+00:00",
+ "t0": 1795985846.448267,
+ "test_id": "62e09e1a-2932-46e8-8831-6ad434f7195c",
+ "title": "Leader loses every generator but keeps PostgreSQL, then a start request every 10 s after the links are restored",
+ "tooling_commit": "1651dba12",
+ "tooling_dirty": true,
+ "tooling_sha256": "0d6a049f1ed0a56f"
+}

@@ -2038,18 +2038,36 @@ func canManageBindingWithProjectScopes(r *http.Request, store storage.Store, bin
 // category. The category is authoritative when present; the domain repository
 // fallback keeps legacy projects without category placement manageable.
 func repositoryIDForProject(store storage.Store, project *storage.Project) string {
+	id, _ := repositoryIDForProjectChecked(store, project)
+	return id
+}
+
+// repositoryIDForProjectChecked is repositoryIDForProject that also returns
+// the first store failure (other than a missing row) among its reads; the id
+// is the same.
+func repositoryIDForProjectChecked(store storage.Store, project *storage.Project) (string, error) {
 	if store == nil || project == nil {
-		return ""
+		return "", nil
 	}
-	if categoryID := strings.TrimSpace(project.CategoryID); categoryID != "" {
-		if category, err := store.GetRepositoryCategory(categoryID); err == nil && category != nil {
-			return strings.TrimSpace(category.RepositoryID)
+	var failure error
+	note := func(err error) {
+		if err != nil && failure == nil && !errors.Is(err, sql.ErrNoRows) {
+			failure = err
 		}
 	}
-	if repository, err := store.GetApplicationRepository(normalizeDomainID(project.DomainID)); err == nil && repository != nil {
-		return strings.TrimSpace(repository.ID)
+	if categoryID := strings.TrimSpace(project.CategoryID); categoryID != "" {
+		category, err := store.GetRepositoryCategory(categoryID)
+		if err == nil && category != nil {
+			return strings.TrimSpace(category.RepositoryID), nil
+		}
+		note(err)
 	}
-	return ""
+	repository, err := store.GetApplicationRepository(normalizeDomainID(project.DomainID))
+	if err == nil && repository != nil {
+		return strings.TrimSpace(repository.ID), failure
+	}
+	note(err)
+	return "", failure
 }
 
 // administeredProjectScope returns the set of project IDs whose user-activity and

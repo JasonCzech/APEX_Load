@@ -123,6 +123,13 @@ func (tr *TestRunner) recoverSequentialExecutionPlanRunsWithTerm(leaseTerm execu
 			tr.finishSequentialRecoveryAction(action.runID)
 		}
 	}
+	if tr.isExecutionLeader() {
+		// Admission is open: re-drive parallel entries left waiting for a
+		// load generator under an earlier term.
+		if err := tr.resumeParallelExecutionPlanRunsAwaitingGenerator(leaseTerm); err != nil {
+			recoveryErr = errors.Join(recoveryErr, err)
+		}
+	}
 	return recoveryErr
 }
 
@@ -572,7 +579,10 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 			return errors.Join(cleanupErr, recoveryErr)
 		}
 		if err := tr.startExecutionPlanTestWithTerm(action.test.ID, action.leaseTerm); err != nil {
-			if errors.Is(err, errNotExecutionLeader) {
+			if errors.Is(err, errNotExecutionLeader) || executionPlanStartDeferred(err) {
+				// A deferred start (no usable generator, or the fence
+				// headroom) is retryable: the test stays QUEUED and the outer
+				// recovery retry rehydrates and starts it again.
 				return err
 			}
 			return tr.failRecoveredSequentialEntry(action, "recovered test could not be started: "+err.Error())
@@ -750,20 +760,71 @@ func (tr *TestRunner) enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseT
 	if !tr.executionLeaseTermCurrent(leaseTerm) {
 		return
 	}
-	const key = "recovery"
-	if !tr.beginExecutionPlanRetry(key) {
+	// One worker per term: a worker still draining for an earlier term must
+	// not swallow a request for this one.
+	key := fmt.Sprintf("recovery:%s:%d", leaseTerm.ownerID, leaseTerm.generation)
+	tr.seqMu.Lock()
+	if _, running := tr.seqPlanRetrying[key]; running {
+		// The worker may be inside the very pass that asked for this one (a
+		// deferred entry start hands its run back to recovery): it must run
+		// again before it exits, or the request is lost.
+		if tr.seqPlanRecoveryRerun == nil {
+			tr.seqPlanRecoveryRerun = make(map[string]struct{})
+		}
+		tr.seqPlanRecoveryRerun[key] = struct{}{}
+		tr.seqMu.Unlock()
 		return
 	}
+	if tr.seqPlanRetrying == nil {
+		tr.seqPlanRetrying = make(map[string]struct{})
+	}
+	tr.seqPlanRetrying[key] = struct{}{}
+	delete(tr.seqPlanRecoveryRerun, key)
+	tr.seqMu.Unlock()
 	go func() {
-		defer tr.endExecutionPlanRetry(key)
+		ended := false
+		defer func() {
+			if ended {
+				// Already ended under the rerun check; the key may now belong
+				// to a newer worker.
+				return
+			}
+			tr.seqMu.Lock()
+			delete(tr.seqPlanRetrying, key)
+			delete(tr.seqPlanRecoveryRerun, key)
+			tr.seqMu.Unlock()
+		}()
 		delay := executionPlanRetryInitialDelay
 		for tr.executionPlanRetryAllowed(leaseTerm) {
 			if !tr.waitExecutionPlanRetry(delay, leaseTerm) {
 				return
 			}
+			// A request made during this pass is answered by the next one.
+			tr.seqMu.Lock()
+			delete(tr.seqPlanRecoveryRerun, key)
+			tr.seqMu.Unlock()
 			if err := tr.recoverSequentialExecutionPlanRunsWithTerm(leaseTerm); err == nil {
 				tr.promotePendingTests()
-				return
+				tr.seqMu.Lock()
+				_, rerun := tr.seqPlanRecoveryRerun[key]
+				if !rerun {
+					// Ending under the same lock as the rerun check: a request
+					// after this point starts a new worker.
+					delete(tr.seqPlanRetrying, key)
+					ended = true
+				}
+				tr.seqMu.Unlock()
+				if !rerun {
+					return
+				}
+				delay = executionPlanRetryInitialDelay
+				continue
+			} else if executionPlanOnlyDeferredStarts(err) {
+				// A start waiting for a usable generator: back off further,
+				// an outage can last minutes and each pass rescans the plans.
+				slog.Info("sequential execution-plan recovery waits for an entry start to be admitted", "error", err)
+				delay = min(delay*2, executionPlanDeferredRetryMaxDelay)
+				continue
 			} else {
 				slog.Warn("sequential execution-plan recovery retry failed", "error", err)
 			}

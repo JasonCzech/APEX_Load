@@ -190,6 +190,7 @@ func inferRouteContracts(serverGoPath string, routes []discoveredRoute) (map[str
 		applySharedAssetUsageContract(route, &contract)
 		applyScenarioDraftDeleteContract(route, &contract)
 		applyRunAndEffectiveInputsDataPoolsContract(route, &contract)
+		applyRunStopRetryContract(route, &contract)
 		applyAPIReferenceExamples(route, &contract, typeDefinitions)
 		contracts[route.Method+" "+route.Path] = contract
 	}
@@ -1256,6 +1257,17 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 			// being passed the request, so the call-graph walk never enters it.
 			analysis.jsonResponse = true
 			analysis.statuses[http.StatusConflict] = true
+		case "writePreparationCreateRefusal":
+			// A refused preparation create: 409, or 503 for a storage failure.
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusConflict] = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
+		case "writeNoUsableGenerator", "writeStartAdmissionTemporarilyUnavailable", "writePreparationStoreUnavailable", "writeExecutionTermEnded":
+			// Write a retryable start refusal (503 with Retry-After) without
+			// being passed the request, so the call-graph walk never enters
+			// them.
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
 		case "Error":
 			if len(call.Args) > 2 {
 				if status, ok := openAPIHTTPStatus(call.Args[2]); ok {

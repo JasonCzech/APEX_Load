@@ -185,7 +185,7 @@ func (tr *TestRunner) recoverQueuedCIRunForIdentityWithTerm(id string, identity 
 			return nil
 		}
 	}
-	if err := tr.startTestWithOptionsAndExpectedTerm(id, StartTestOptions{expectedRecoveryIdentity: &identity}, &term); err != nil {
+	if err := tr.startTestUnlessNoUsableGenerator(id, StartTestOptions{expectedRecoveryIdentity: &identity}, &term); err != nil {
 		if errors.Is(err, errNotExecutionLeader) || errors.Is(err, errRunnerShuttingDown) {
 			return err
 		}
@@ -200,7 +200,7 @@ func (tr *TestRunner) recoverQueuedCIRunForIdentityWithTerm(id string, identity 
 		// being loaded. After bounded transparent retries, leave the run QUEUED so
 		// a later recovery/start attempt can use a stable snapshot; transient churn
 		// must never turn an accepted CI run into a terminal failure.
-		if errors.Is(err, errStartAdmissionEvidenceStale) || retryableStartSecretRequirement(err) {
+		if errors.Is(err, errStartAdmissionEvidenceStale) || errors.Is(err, errNoUsableGenerator) || retryableStartSecretRequirement(err) {
 			tr.enqueueQueuedCIRecoveryRetryForIdentityWithTerm(id, identity, term)
 			return errors.Join(errStartAdmissionEvidenceStale, err)
 		}
@@ -506,7 +506,7 @@ func (tr *TestRunner) recoverQueuedStartForIdentityWithTerm(id string, identity 
 	} else {
 		startOptions.SkipLaunchWindowPreflight = scheduledRetry
 	}
-	if err := tr.startTestWithOptionsAndExpectedTerm(id, startOptions, &term); err != nil {
+	if err := tr.startTestUnlessNoUsableGenerator(id, startOptions, &term); err != nil {
 		if errors.Is(err, errNotExecutionLeader) || errors.Is(err, errRunnerShuttingDown) {
 			return err
 		}
@@ -516,7 +516,7 @@ func (tr *TestRunner) recoverQueuedStartForIdentityWithTerm(id string, identity 
 		// A deployment maintenance lease is bounded and intentionally temporary.
 		// Keep the exact scheduled retry alive until the lease releases instead of
 		// turning maintenance into a permanent failed run.
-		if errors.Is(err, errStartAdmissionEvidenceStale) || retryableStartSecretRequirement(err) ||
+		if errors.Is(err, errStartAdmissionEvidenceStale) || errors.Is(err, errNoUsableGenerator) || retryableStartSecretRequirement(err) ||
 			errors.Is(err, storage.ErrDeploymentLeaseActive) {
 			return errors.Join(errStartAdmissionEvidenceStale, err)
 		}

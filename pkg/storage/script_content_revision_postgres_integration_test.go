@@ -142,7 +142,7 @@ func TestPostgresScriptContentRevisionIntegration(t *testing.T) {
 				defer ticker.Stop()
 				for {
 					var waiting bool
-					if err := store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name=? AND wait_event_type='Lock' AND query LIKE 'UPDATE projects SET updated_at%')`, applicationName).Scan(&waiting); err != nil {
+					if err := store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE `+postgresOwnSessionCondition("application_name", "?")+` AND wait_event_type='Lock' AND query LIKE 'UPDATE projects SET updated_at%')`, applicationName).Scan(&waiting); err != nil {
 						t.Fatal(err)
 					}
 					if waiting {

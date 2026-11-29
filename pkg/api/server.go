@@ -404,6 +404,16 @@ type Server struct {
 
 	semaphoresOnce sync.Once
 	semaphores     serverSemaphores
+
+	// interruptedRunResolution tracks this term's interrupted-run settle loop
+	// (runInterruptedRunResolution); interruptedRunResolutionSettle, when
+	// set, replaces its first delay (tests only).
+	interruptedRunResolution       interruptedRunResolutionLoop
+	interruptedRunResolutionSettle time.Duration
+
+	// wrappingKey is the outcome of the start-up check of this controller's
+	// wrapping key against the installation (wrapping_key_check.go).
+	wrappingKey wrappingKeyCheck
 }
 
 type serverSemaphores struct {
@@ -684,11 +694,18 @@ func NewServer(cfg ServerConfig) *Server {
 		records = candidate
 	}
 	wrapper := cfg.BrunoArtifactWrapper
+	// A wrapping key that is configured but cannot be built (a malformed or
+	// conflicting active or previous key) keeps this controller from leading
+	// and fails readiness; with no key configured at all it is only a warning.
+	var wrappingConfigErr error
 	if wrapper == nil && records != nil && projectSecretStore == nil {
 		if configured, wrapperErr := keywrap.NewConfiguredKeyWrapper(cfg.DesktopMode); wrapperErr == nil {
 			wrapper = configured
 		} else {
 			slog.Warn("encrypted project secret store is unavailable", "error", wrapperErr)
+			if keywrap.WrappingKeyConfigured() {
+				wrappingConfigErr = wrapperErr
+			}
 		}
 	}
 	if projectSecretStore == nil {
@@ -839,6 +856,7 @@ func NewServer(cfg ServerConfig) *Server {
 		semaphores:              newServerSemaphores(),
 	}
 	runner.latencyRouteProbeSlots = s.semaphores.latencyRouteProbeSlots
+	s.wrappingKey.configErr = wrappingConfigErr
 	s.configureReplaySessionReservations()
 	s.configureSavedScriptDebugRunPruner(cfg.Store)
 	runner.prometheusPrepare = s.verifyPreparedPrometheus
@@ -870,10 +888,12 @@ func NewServer(cfg ServerConfig) *Server {
 			s.launchBackground(func() {
 				s.runCapacityTakeoverRecovery(generation)
 			})
-			s.launchBackground(func() {
-				s.runInterruptedRunResolution(generation)
-			})
+			s.startInterruptedRunResolution(generation)
 		})
+		// A run held as interrupted after the settle loop finished (a late
+		// hold) restarts it for the term.
+		wake := s.wakeInterruptedRunResolution
+		runner.interruptedRunHeldHook.Store(&wake)
 	}
 	if err := fileasset.RegisterProjectRoot(s.importAssetDir); err != nil {
 		slog.Warn("invalid import asset store; file assets will be unavailable", "dir", s.importAssetDir, "error", err)
@@ -2635,6 +2655,11 @@ func (s *Server) shutdown(ctx context.Context) error {
 	if err := s.waitForBackground(ctx); err != nil && shutdownErr == nil {
 		shutdownErr = err
 	}
+	if s.runner != nil {
+		if err := s.runner.waitRunAdoptionHoldRetries(ctx); err != nil && shutdownErr == nil {
+			shutdownErr = err
+		}
+	}
 	s.closeElasticOnShutdown(ctx)
 	s.clearBoundAddrs()
 	return shutdownErr
@@ -3041,6 +3066,11 @@ func (s *Server) RunExecutionLeadership(ctx context.Context) {
 	}
 	s.leadershipRelease, s.leadershipDone = release, done
 	s.lifecycleMu.Unlock()
+	// A controller whose wrapping key is not the installation's never leads:
+	// it could adopt no continue-policy run and open no sealed secret (HA-05).
+	if !s.awaitInstallationWrappingKey(ctx) {
+		return
+	}
 	var activeEndpointDone chan struct{}
 	if s.activeEndpointPublisher != nil {
 		activeEndpointDone = make(chan struct{})

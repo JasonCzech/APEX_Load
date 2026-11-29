@@ -406,6 +406,23 @@ Lab repro commands assume `make ha-lab-build` has been run once.
 | HA-15 | S4 | The existing failover harness polls a route that does not exist | Code |
 | HA-16 | S4 | Every continue-policy run keeps its continuity checkpoint after it ends | Lab |
 
+#### Fix status of the S2 defects (branch `fix/ha-s2-defects`, 2026-11-29)
+
+The eight S2 defects are fixed on `fix/ha-s2-defects`. The lab results below come from images built from the branch head (`1651dba12`; for the second F1T and H0T runs, `cf3099a8a`, which adds the renewal retry). Evidence is in `evidence/fix-s2/`. A repetition marked INVALID was rerun.
+
+| ID | Fix | Verification |
+|---|---|---|
+| HA-03 | Each direct generator's claim has its own deadline inside the adoption pass, and the steps after a claim pass have their own context | `TestHAAuditUnreachableGeneratorDoesNotExhaustAdoptionBudget` (ordinary suite); H1 and G5N continue: PASS 6/6, takeover 31.4 to 32.6 s after the leader's death (was 42.6 to 43.1 s; the lease itself moves after 26.8 to 27.9 s) |
+| HA-04 | A same-owner retry at the same generation that carries the same adoptions installs the lease | `TestHAAuditCancelledAdoptionClaimCanBeRetried` (ordinary suite) |
+| HA-05 | An unwrap authentication failure is permanent for that run (the run is held, recovery finishes); key canaries in the metadata store; a controller whose key the installation does not know refuses leadership and reports why on readiness | `TestHAAuditWrappingKeyThatCannotUnwrapDoesNotBlockRecovery`; K3: the lease no longer moves (generation stays 1, was 1 to 10), and both survivors log "refusing execution leadership: wrapping key mismatch". The scenario still fails on OUT, I9 and I12 because it expects the pre-fix outcome (FAILED, with a leader admitted). With every controller on a different key, no controller may lead, so the run stays RUNNING until an operator fixes the keys |
+| HA-07 | A run that cannot be adopted is held as an interrupted run; the settle loop and the administrator attestation both apply | `TestHAAuditUnadoptableContinueRunIsHeldAsAnInterruptedRun`; H1 and G5N continue: PASS 6/6, run FAILED, nothing left open (I9) |
+| HA-17 | A fenced, replaced generator's archive is optional; when it is not collected the run keeps its outcome and the manifest marks the source as not collected | H0T: fail policy PASS 2/2, continue policy PASS 2/3 (rep-1 failed I4 on a dip next to a lab freeze; rep-3, run to replace it, passed), COMPLETE in every repetition (was FAILED 6/6) |
+| HA-19 | Local-deadline fencing of a deposed replica's writes, a reserved PostgreSQL lease pool, bounded lease calls, and a lock_timeout on renewals | E6-25s: PASS 3/3, the lease stays with the healthy successor (I12) |
+| HA-20 | In-place term rotation hands continue-policy runs to the new term; refused starts answer `503 load_generators_unavailable` with `Retry-After` and leave the test startable; a leader's failed renewal is retried every 2 s | E2S and E2W: PASS 4/4. F1T on `1651dba12`: continue policy COMPLETE 3/3, failing only I1 (the in-place rotation raises the generation, which this check counts as a leadership change); fail policy still FAILED 3/3, the gap the renewal retry closes. F1T on `cf3099a8a`: PASS 6/6 (3 per policy; one invalid attempt per policy rerun), COMPLETE in every repetition, the generation unchanged (I1) and the load at no less than 75% of baseline |
+| HA-BUILD-1 | `.dockerignore` re-includes the embedded golden files; an embed guard checks every release image's build context | `TestImageBuildContextKeepsEmbeddedFiles` (ordinary suite); every lab image builds |
+
+Known limitation of the HA-20 fix: a renewal that hangs, for example on a path that drops packets, rather than failing at once, waits up to the leader's local deadline before it is retried, so the term usually lapses and rotates. The lab's F1T stops the database, so its renewals fail at once.
+
 ### HA-03 (S2): one unreachable generator uses up the whole adoption budget
 
 - **What.** The adoption claim worker retries `Unavailable` until the shared 15 s context expires, and the phase waits for every worker. The capacity confirmation for every other run then goes out on an expired context, so a healthy run on healthy generators is failed with the unhealthy one; the later stop for generators that did adopt takes a fresh 15 s budget and spends it the same way *(code: `pkg/api/run_adoption.go:46, 242, 869-879, 906, 629, 1202-1251`)*.

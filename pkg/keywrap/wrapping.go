@@ -130,14 +130,19 @@ func (w *LocalAESKeyWrapper) WrapKey(_ context.Context, plaintext, aad []byte) (
 }
 
 func (w *LocalAESKeyWrapper) UnwrapKey(_ context.Context, wrapped WrappedKey, aad []byte) ([]byte, error) {
+	// A malformed envelope can never be opened either.
 	raw, err := base64.RawStdEncoding.DecodeString(strings.TrimSpace(wrapped.Ciphertext))
 	if err != nil {
-		return nil, fmt.Errorf("decode wrapped key: %w", err)
+		return nil, fmt.Errorf("%w: decode wrapped key: %w", ErrUnwrapAuthentication, err)
 	}
 	if len(raw) < w.aead.NonceSize() {
-		return nil, errors.New("wrapped key is truncated")
+		return nil, fmt.Errorf("%w: wrapped key is truncated", ErrUnwrapAuthentication)
 	}
-	return w.aead.Open(nil, raw[:w.aead.NonceSize()], raw[w.aead.NonceSize():], aad)
+	plaintext, err := w.aead.Open(nil, raw[:w.aead.NonceSize()], raw[w.aead.NonceSize():], aad)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUnwrapAuthentication, err)
+	}
+	return plaintext, nil
 }
 
 // KeyRingWrapper wraps new data-encryption keys with the active master key and
@@ -161,6 +166,16 @@ func NewKeyRingWrapper(active KeyWrapper, previous ...KeyWrapper) (*KeyRingWrapp
 	return &KeyRingWrapper{active: active, previous: filtered}, nil
 }
 
+// Active is the key new envelopes are wrapped with.
+func (w *KeyRingWrapper) Active() KeyWrapper {
+	return w.active
+}
+
+// Previous lists the keys that only open envelopes.
+func (w *KeyRingWrapper) Previous() []KeyWrapper {
+	return append([]KeyWrapper(nil), w.previous...)
+}
+
 func (w *KeyRingWrapper) WrapKey(ctx context.Context, plaintext, aad []byte) (WrappedKey, error) {
 	return w.active.WrapKey(ctx, plaintext, aad)
 }
@@ -177,7 +192,9 @@ func (w *KeyRingWrapper) UnwrapKey(ctx context.Context, wrapped WrappedKey, aad 
 	errs = append(errs, err)
 	for _, prev := range w.previous {
 		if ctx != nil && ctx.Err() != nil {
-			return nil, ctx.Err()
+			// Ended before this key was tried: keep what the keys tried said.
+			errs = append(errs, ctx.Err())
+			break
 		}
 		unwrapped, prevErr := prev.UnwrapKey(ctx, wrapped, aad)
 		if prevErr == nil {
@@ -185,7 +202,68 @@ func (w *KeyRingWrapper) UnwrapKey(ctx context.Context, wrapped WrappedKey, aad 
 		}
 		errs = append(errs, prevErr)
 	}
-	return nil, errors.Join(errs...)
+	return nil, joinKeyRingUnwrapErrors(errs)
+}
+
+// joinKeyRingUnwrapErrors joins the ring's errors (errs[0] the active key's)
+// into one that reads as permanent only when no key could still open the
+// envelope:
+//   - every key rejected it: ErrUnwrapAuthentication;
+//   - the active key is refused by its key service and every other key
+//     rejected or refused it: ErrKeyServiceRefused (this caller's active key);
+//   - the active key rejected it (or the envelope is unusable for it) and the
+//     key that sealed it is refused, or the envelope lacks a binding:
+//     ErrEnvelopeUnusable (the envelope's problem, not the active key's).
+//
+// When one key failed for another reason (a key service that could not be
+// reached), that key may still open it, so the joined error is not permanent.
+func joinKeyRingUnwrapErrors(errs []error) error {
+	allAuthentication, allPermanent := true, true
+	for _, err := range errs {
+		if !errors.Is(err, ErrUnwrapAuthentication) {
+			allAuthentication = false
+			if !errors.Is(err, ErrKeyServiceRefused) && !errors.Is(err, ErrEnvelopeUnusable) {
+				allPermanent = false
+			}
+		}
+	}
+	if allAuthentication {
+		return errors.Join(errs...)
+	}
+	activeRefused := allPermanent && errors.Is(errs[0], ErrKeyServiceRefused)
+	masked := make([]error, len(errs))
+	for i, each := range errs {
+		permanent := errors.Is(each, ErrUnwrapAuthentication) || errors.Is(each, ErrKeyServiceRefused) || errors.Is(each, ErrEnvelopeUnusable)
+		if permanent && !(activeRefused && i == 0) {
+			each = errors.New(each.Error())
+		}
+		masked[i] = each
+	}
+	joined := errors.Join(masked...)
+	if allPermanent && !activeRefused {
+		return envelopeUnusable{joined}
+	}
+	return joined
+}
+
+// azureStatusError is a non-2xx Key Vault answer. It carries only the
+// operation and status, never the response body: for wrapkey the request
+// holds the plaintext data-encryption key, and an error document may echo it.
+type azureStatusError struct {
+	operation string
+	status    int
+}
+
+func (e *azureStatusError) Error() string {
+	return fmt.Sprintf("Azure Key Vault %s returned %d", e.operation, e.status)
+}
+
+// Is makes forbidden (the identity lacks the key permission, or the key is
+// disabled) and not found (deleted, or no such version), which do not change
+// on a retry, ErrKeyServiceRefused. Anything else (a throttle, a server
+// error, an expired credential) may change and is retried by callers.
+func (e *azureStatusError) Is(target error) bool {
+	return target == ErrKeyServiceRefused && (e.status == http.StatusForbidden || e.status == http.StatusNotFound)
 }
 
 // RotateWrappedKey unwraps a data-encryption key with current and re-wraps the
@@ -253,7 +331,57 @@ func validVersionedKeyVaultKeyPath(escapedPath string) bool {
 	return true
 }
 
+// NewConfiguredKeyWrapper builds the wrapping key the environment selects. When
+// a previous key is configured too (one of the Previous*EnvVar variables), it
+// returns a KeyRingWrapper: new envelopes are sealed with the active key, and
+// existing ones open with either, so a key can be rotated without refusing
+// what the previous key sealed.
 func NewConfiguredKeyWrapper(allowKeyring bool) (KeyWrapper, error) {
+	active, err := newConfiguredActiveKeyWrapper(allowKeyring)
+	if err != nil {
+		return nil, err
+	}
+	previous, err := newConfiguredPreviousKeyWrapper()
+	if err != nil {
+		return nil, err
+	}
+	if previous == nil {
+		return active, nil
+	}
+	return NewKeyRingWrapper(active, previous)
+}
+
+// newConfiguredPreviousKeyWrapper builds the previous wrapping key the
+// environment names, or nil when none is set.
+func newConfiguredPreviousKeyWrapper() (KeyWrapper, error) {
+	master := strings.TrimSpace(os.Getenv(PreviousMasterKeyEnvVar))
+	vaultKeyID := strings.TrimSpace(os.Getenv(PreviousKeyVaultKeyIDEnvVar))
+	kmsKeyARN := strings.TrimSpace(os.Getenv(PreviousKMSKeyIDEnvVar))
+	set := 0
+	for _, value := range []string{master, vaultKeyID, kmsKeyARN} {
+		if value != "" {
+			set++
+		}
+	}
+	switch {
+	case set > 1:
+		return nil, fmt.Errorf("more than one of %s, %s and %s is set; configure at most one previous wrapping key",
+			PreviousMasterKeyEnvVar, PreviousKeyVaultKeyIDEnvVar, PreviousKMSKeyIDEnvVar)
+	case master != "":
+		key, err := DecodeConfiguredKey(master)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", PreviousMasterKeyEnvVar, err)
+		}
+		return NewLocalAESKeyWrapper(LocalKeyOptions{Key: key, KeyID: "env:" + PreviousMasterKeyEnvVar})
+	case vaultKeyID != "":
+		return NewAzureKeyVaultKeyWrapper(vaultKeyID, nil, nil)
+	case kmsKeyARN != "":
+		return NewAwsKMSKeyWrapper(kmsKeyARN, nil, nil)
+	}
+	return nil, nil
+}
+
+func newConfiguredActiveKeyWrapper(allowKeyring bool) (KeyWrapper, error) {
 	vaultKeyID := strings.TrimSpace(os.Getenv(KeyVaultKeyIDEnvVar))
 	kmsKeyARN := strings.TrimSpace(os.Getenv(KMSKeyIDEnvVar))
 	if vaultKeyID != "" && kmsKeyARN != "" {
@@ -291,6 +419,42 @@ func ConfiguredWrappingProvider() (provider string, conflict bool) {
 	}
 }
 
+// ConfiguredPreviousWrappingProvider reports which previous wrapping key the
+// environment selects for a rotation ("none" when there is none), and whether
+// more than one is set. It never reads key material.
+func ConfiguredPreviousWrappingProvider() (provider string, conflict bool) {
+	selected := make([]string, 0, 3)
+	for _, candidate := range []struct{ env, provider string }{
+		{PreviousMasterKeyEnvVar, "local"},
+		{PreviousKeyVaultKeyIDEnvVar, "azure_key_vault"},
+		{PreviousKMSKeyIDEnvVar, "aws_kms"},
+	} {
+		if strings.TrimSpace(os.Getenv(candidate.env)) != "" {
+			selected = append(selected, candidate.provider)
+		}
+	}
+	switch len(selected) {
+	case 0:
+		return "none", false
+	case 1:
+		return selected[0], false
+	default:
+		return "conflict", true
+	}
+}
+
+// WrappingKeyConfigured reports whether any wrapping key variable, active or
+// previous, is set: a wrapper that then fails to build is a configuration
+// error, not the absence of a key.
+func WrappingKeyConfigured() bool {
+	for _, env := range []string{MasterKeyEnvVar, KeyVaultKeyIDEnvVar, KMSKeyIDEnvVar, PreviousMasterKeyEnvVar, PreviousKeyVaultKeyIDEnvVar, PreviousKMSKeyIDEnvVar} {
+		if strings.TrimSpace(os.Getenv(env)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // Azure Key Vault's RSA wrap API cannot authenticate AAD. Artifact and secret
 // ciphertexts still bind identity through their own AEAD layer; callers must
 // verify the persisted key id before unwrapping.
@@ -306,7 +470,7 @@ func (w *AzureKeyVaultKeyWrapper) WrapKey(ctx context.Context, plaintext, _ []by
 
 func (w *AzureKeyVaultKeyWrapper) UnwrapKey(ctx context.Context, wrapped WrappedKey, _ []byte) ([]byte, error) {
 	if keyID, _ := wrapped.Metadata["key_id"].(string); strings.TrimSpace(keyID) != "" && strings.TrimRight(keyID, "/") != w.keyID {
-		return nil, errors.New("wrapped key belongs to a different Key Vault key")
+		return nil, fmt.Errorf("%w: wrapped key belongs to a different Key Vault key", ErrUnwrapAuthentication)
 	}
 	value, err := w.keyOperation(ctx, "unwrapkey", wrapped.Ciphertext)
 	if err != nil {
@@ -350,7 +514,7 @@ func (w *AzureKeyVaultKeyWrapper) keyOperation(ctx context.Context, operation, v
 		// document. For wrapkey that request contains the plaintext data-
 		// encryption key, so the response body must never be promoted into an
 		// application error, log, audit event, or API response.
-		return "", fmt.Errorf("Azure Key Vault %s returned %d", operation, response.StatusCode)
+		return "", &azureStatusError{operation: operation, status: response.StatusCode}
 	}
 	var decoded struct {
 		Value string `json:"value"`

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -131,8 +132,69 @@ func TestAwsKMSKeyWrapperBindsEncryptionContext(t *testing.T) {
 	}
 
 	// A different AAD must be refused by KMS, not silently accepted.
-	if _, err := wrapper.UnwrapKey(ctx, wrapped, []byte("apexload:cluster-connection:cluster-2:aad-client-secret")); err == nil {
+	_, err = wrapper.UnwrapKey(ctx, wrapped, []byte("apexload:cluster-connection:cluster-2:aad-client-secret"))
+	if err == nil {
 		t.Fatal("UnwrapKey accepted a ciphertext bound to a different record")
+	}
+	// KMS's own refusal of the ciphertext is permanent, unlike an outage.
+	if !errors.Is(err, ErrUnwrapAuthentication) || !strings.Contains(err.Error(), "InvalidCiphertextException") {
+		t.Fatalf("UnwrapKey refusal = %v, want ErrUnwrapAuthentication naming InvalidCiphertextException", err)
+	}
+}
+
+// KMS may name its refusal only in the document's __type, or with a
+// namespace; either is the same permanent refusal.
+func TestAwsKMSUnwrapRecognisesEveryFormOfACiphertextRefusal(t *testing.T) {
+	for name, respond := range map[string]func(http.ResponseWriter){
+		"namespaced header": func(w http.ResponseWriter) {
+			w.Header().Set("X-Amzn-ErrorType", "com.amazonaws.kms#InvalidCiphertextException")
+			w.WriteHeader(http.StatusBadRequest)
+		},
+		"header with detail": func(w http.ResponseWriter) {
+			w.Header().Set("X-Amzn-ErrorType", "IncorrectKeyException:http://internal.amazon.com/coral/com.amazonaws.kms/")
+			w.WriteHeader(http.StatusBadRequest)
+		},
+		"body type only": func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"__type":"com.amazonaws.kms#InvalidCiphertextException","message":"echoed request"}`))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wrapper, _ := newKMSWrapper(t, func(w http.ResponseWriter, r *http.Request) { respond(w) })
+			_, err := wrapper.UnwrapKey(context.Background(), WrappedKey{
+				Ciphertext: "d3JhcHBlZA==",
+				Metadata:   map[string]any{"key_id": testKMSKeyARN, "encryption_context": true},
+			}, []byte("some-aad"))
+			if !errors.Is(err, ErrUnwrapAuthentication) || strings.Contains(err.Error(), "echoed request") {
+				t.Fatalf("UnwrapKey = %v, want a permanent refusal that carries no body text", err)
+			}
+		})
+	}
+	// A body field that does not look like an error code is never used.
+	wrapper, _ := newKMSWrapper(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"__type":"plaintext key material"}`))
+	})
+	_, err := wrapper.UnwrapKey(context.Background(), WrappedKey{
+		Ciphertext: "d3JhcHBlZA==",
+		Metadata:   map[string]any{"key_id": testKMSKeyARN, "encryption_context": true},
+	}, []byte("some-aad"))
+	if err == nil || errors.Is(err, ErrUnwrapAuthentication) || strings.Contains(err.Error(), "plaintext") {
+		t.Fatalf("UnwrapKey = %v, want a retryable error without the body field", err)
+	}
+}
+
+func TestAwsKMSUnwrapOutageIsNotPermanent(t *testing.T) {
+	wrapper, _ := newKMSWrapper(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Amzn-ErrorType", "KMSInternalException")
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	_, err := wrapper.UnwrapKey(context.Background(), WrappedKey{
+		Ciphertext: "d3JhcHBlZA==",
+		Metadata:   map[string]any{"key_id": testKMSKeyARN, "encryption_context": true},
+	}, []byte("some-aad"))
+	if err == nil || errors.Is(err, ErrUnwrapAuthentication) || !strings.Contains(err.Error(), "returned 500 (KMSInternalException)") {
+		t.Fatalf("UnwrapKey during a KMS outage = %v, want a retryable error", err)
 	}
 }
 
@@ -163,8 +225,8 @@ func TestAwsKMSUnwrapRefusesAnotherKeysCiphertext(t *testing.T) {
 			"encryption_context": true,
 		},
 	}, []byte("some-aad"))
-	if err == nil || !strings.Contains(err.Error(), "different KMS key") {
-		t.Fatalf("UnwrapKey error = %v, want a key-mismatch refusal", err)
+	if err == nil || !strings.Contains(err.Error(), "different KMS key") || !errors.Is(err, ErrUnwrapAuthentication) {
+		t.Fatalf("UnwrapKey error = %v, want a permanent key-mismatch refusal", err)
 	}
 }
 

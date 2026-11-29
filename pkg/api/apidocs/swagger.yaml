@@ -66144,12 +66144,29 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The run could not be aborted (other than the retryable answers below).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "413":
           description: Request Entity Too Large
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: 'Retryable: this replica is not the execution leader, or the run''s interrupted hold, or who stopped an already-held run (its stopped-by actor), could not be recorded yet (then with Retry-After, code run_stop_record_retry, and a ref under which the cause is logged). Retry the request; it is safe to repeat.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying a request whose run's interrupted hold, or a held run's stopped-by actor, could not be recorded yet; absent when the replica is not the execution leader.
+              schema:
+                type: string
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: ci_runner, Editor, ProjectAdmin; service-account scope: tests:run'
@@ -520413,6 +520430,17 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "503":
+          description: 'Retryable: this replica is not the execution leader, or the run''s interrupted hold, or who stopped an already-held run (its stopped-by actor), could not be recorded yet (then with Retry-After, code run_stop_record_retry, and a ref under which the cause is logged). Retry the request; it is safe to repeat.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying a request whose run's interrupted hold, or a held run's stopped-by actor, could not be recorded yet; absent when the replica is not the execution leader.
+              schema:
+                type: string
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin'
@@ -689642,6 +689670,17 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "503":
+          description: 'Retryable: this replica is not the execution leader, or the run''s interrupted hold, or who stopped an already-held run (its stopped-by actor), could not be recorded yet (then with Retry-After, code run_stop_record_retry, and a ref under which the cause is logged). Retry the request; it is safe to repeat.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying a request whose run's interrupted hold, or a held run's stopped-by actor, could not be recorded yet; absent when the replica is not the execution leader.
+              schema:
+                type: string
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin'

@@ -47,7 +47,7 @@ func (s *projectLiveTableService) attachRun(ctx context.Context, test *ManagedTe
 	}
 	retained, err := store.ListProjectLiveTableRunAttachments(ctx, run.projectID, run.testID)
 	if err != nil {
-		return err
+		return runAdoptionStoreError(err)
 	}
 	existing := map[string]storage.ProjectLiveTableAttachment{}
 	for _, a := range retained {
@@ -68,6 +68,7 @@ func (s *projectLiveTableService) attachRun(ctx context.Context, test *ManagedTe
 		}
 		rt, err := s.acquire(ctx, run.projectID, b.ProjectTableID, "")
 		if err != nil {
+			// acquire classifies its own store and key failures.
 			return err
 		}
 		defer s.release(rt)
@@ -140,7 +141,7 @@ func (s *projectLiveTableService) attachRun(ctx context.Context, test *ManagedTe
 	}
 	added, err := store.CreateProjectLiveTableAttachments(ctx, creates, liveStorageTerm(run.projectTerm))
 	if err != nil {
-		return err
+		return runAdoptionStoreError(err)
 	}
 	for _, a := range added {
 		existing[a.Group+"\x00"+a.Alias] = a
@@ -208,7 +209,10 @@ func (s *projectLiveTableService) executeAttachment(ctx context.Context, run *ru
 		digest := sha256.Sum256([]byte(req.Cursor))
 		req.Cursor = prefix + hex.EncodeToString(digest[:])
 	}
-	result, err := rt.table.Execute(ctx, req)
+	// A wait ends when a later term supersedes the actor: its term ended.
+	operationCtx, stop := rt.operationContext(ctx)
+	result, err := rt.table.Execute(operationCtx, req)
+	stop()
 	if !s.tr.projectLiveTableTermCurrent(run.projectTerm) {
 		return livetable.Result{}, &livetable.Error{Code: livetable.CodeUnavailable, Message: "project table owner changed before response", OutcomeUnknown: req.Operation != livetable.OpRead && req.Operation != livetable.OpReadColumn}
 	}
