@@ -74,9 +74,9 @@ func TestFirstWrappingKeyCanaryIsNotRecordedOverSealedDataTheKeyCannotOpen(t *te
 	}
 	// sealRuns stores continue-policy runs (ID -> status) the installed key
 	// armed, through one controller that then goes away.
-	sealRuns := func(t *testing.T, store *storage.SQLiteStore, runs map[string]string) {
+	sealRunsWith := func(t *testing.T, store *storage.SQLiteStore, key keywrap.KeyWrapper, runs map[string]string) {
 		t.Helper()
-		sealer := NewTestRunner(10, NewHub(), store, WithRunContinuityKeyWrapper(installed))
+		sealer := NewTestRunner(10, NewHub(), store, WithRunContinuityKeyWrapper(key))
 		leadership := newExecutionLeadership(store, "sealer")
 		leadership.tick()
 		sealer.leadership, sealer.durableExecutionFence = leadership, true
@@ -109,7 +109,7 @@ func TestFirstWrappingKeyCanaryIsNotRecordedOverSealedDataTheKeyCannotOpen(t *te
 
 	t.Run("an active run's token refuses the key: nothing is recorded", func(t *testing.T) {
 		store := testCanaryStore(t)
-		sealRuns(t, store, map[string]string{"active-run": "RUNNING", "ended-run": "COMPLETE"})
+		sealRunsWith(t, store, installed, map[string]string{"active-run": "RUNNING", "ended-run": "COMPLETE"})
 		wrong := newServer(t, store, other)
 		err := verifyInstallationWrappingKeyWithProbe(ctx, store, other, false, wrong.installationSealedDataProbe)
 		if !errors.Is(err, errInstallationWrappingKeyMismatch) {
@@ -127,26 +127,34 @@ func TestFirstWrappingKeyCanaryIsNotRecordedOverSealedDataTheKeyCannotOpen(t *te
 		}
 	})
 
-	// Stale data cannot refuse the correct key: older data may predate a
-	// deliberate key change, so it only warns.
+	sealReceipt := func(t *testing.T, store *storage.SQLiteStore, key keywrap.KeyWrapper) {
+		t.Helper()
+		wrapped, err := key.WrapKey(ctx, bytes.Repeat([]byte{9}, 32), []byte(authoringReceiptCredentialKeyAAD))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := store.CompareAndSwapSetting(authoringReceiptCredentialKeySetting, "", haAuditMarshalJSON(t, wrapped)); err != nil || !ok {
+			t.Fatal(err)
+		}
+	}
+	ended := map[string]string{"ended-run": "COMPLETE"}
+
+	// Stale data cannot refuse the correct key when other sealed data opens
+	// with it: older data may predate a deliberate key change, so it only warns.
 	for _, stale := range []struct {
 		name string
 		seal func(t *testing.T, store *storage.SQLiteStore)
 	}{
-		{"an ended run's token", func(t *testing.T, store *storage.SQLiteStore) {
-			sealRuns(t, store, map[string]string{"ended-run": "COMPLETE"})
+		{"an ended run's token (the receipt key opens)", func(t *testing.T, store *storage.SQLiteStore) {
+			sealRunsWith(t, store, installed, ended)
+			sealReceipt(t, store, other)
 		}},
-		{"the authoring receipt credential key", func(t *testing.T, store *storage.SQLiteStore) {
-			wrapped, err := installed.WrapKey(ctx, bytes.Repeat([]byte{9}, 32), []byte(authoringReceiptCredentialKeyAAD))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if ok, err := store.CompareAndSwapSetting(authoringReceiptCredentialKeySetting, "", haAuditMarshalJSON(t, wrapped)); err != nil || !ok {
-				t.Fatal(err)
-			}
+		{"the authoring receipt credential key (an ended run's token opens)", func(t *testing.T, store *storage.SQLiteStore) {
+			sealReceipt(t, store, installed)
+			sealRunsWith(t, store, other, ended)
 		}},
 	} {
-		t.Run("only "+stale.name+" refuses the key: it is recorded, with a warning", func(t *testing.T) {
+		t.Run(stale.name+" refuses the key: it is recorded, with a warning", func(t *testing.T) {
 			logs := captureLogs(t)
 			store := testCanaryStore(t)
 			stale.seal(t, store)
@@ -159,6 +167,21 @@ func TestFirstWrappingKeyCanaryIsNotRecordedOverSealedDataTheKeyCannotOpen(t *te
 			}
 		})
 	}
+
+	// Stale data only, none of which opens: either the key is wrong or the
+	// installation's key was replaced on purpose; nothing is recorded.
+	t.Run("only stale data, none of which opens: nothing is recorded", func(t *testing.T) {
+		store := testCanaryStore(t)
+		sealRunsWith(t, store, installed, ended)
+		server := newServer(t, store, other)
+		err := verifyInstallationWrappingKeyWithProbe(ctx, store, other, false, server.installationSealedDataProbe)
+		if !errors.Is(err, errInstallationWrappingKeyMismatch) || !errors.Is(err, errInstallationWrappingKeyUnverified) {
+			t.Fatalf("first check = %v, want an unverified-sealed-data mismatch", err)
+		}
+		if recorded(store) {
+			t.Fatal("a canary was recorded")
+		}
+	})
 }
 
 // captureLogs records the default logger's records for the test.

@@ -864,6 +864,17 @@ func (s *Server) metadataStoreReadiness(ctx context.Context) SystemReadinessChec
 			Details: details,
 		}
 	}
+	if mismatch := s.wrappingKey.mismatchError(); errors.Is(mismatch, errInstallationWrappingKeyUnverified) {
+		// Sealed data exists and no configured key opens any of it: a wrong
+		// key, or a deliberate key change only a rebind accepts.
+		details["reason"] = "wrapping_key_unverified_sealed_data"
+		return SystemReadinessCheck{
+			Name:    "metadata_store",
+			Status:  readinessStatusNotReady,
+			Message: "no configured wrapping key opens this installation's sealed data; see the controller log",
+			Details: details,
+		}
+	}
 	if s.wrappingKey.mismatchError() != nil {
 		// Encrypted records sealed by the other controllers cannot be opened
 		// here, and this controller refuses execution leadership.
@@ -872,6 +883,22 @@ func (s *Server) metadataStoreReadiness(ctx context.Context) SystemReadinessChec
 			Name:    "metadata_store",
 			Status:  readinessStatusNotReady,
 			Message: "the configured wrapping key does not match this installation; see the controller log",
+			Details: details,
+		}
+	}
+	if status := s.wrappingKey.checkStatus(); status.previousUnrecorded > 0 {
+		// Phase 2 of a rotation would be refused: the previous key opens no
+		// canary yet. The controller retries recording it.
+		details["reason"] = "wrapping_key_previous_unrecorded"
+		message := "metadata store is reachable, but the previous wrapping key's canary is not recorded yet; do not make it the active key"
+		if status.canarySetFull {
+			details["reason"] = "wrapping_key_canary_set_full"
+			message = "metadata store is reachable, but the wrapping key canary set is full; reset it with " + wrappingKeyRebindEnvVar + " before rotating"
+		}
+		return SystemReadinessCheck{
+			Name:    "metadata_store",
+			Status:  readinessStatusDegraded,
+			Message: message,
 			Details: details,
 		}
 	}

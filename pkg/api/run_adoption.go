@@ -445,18 +445,21 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 			}
 		}
 	}()
+	// Targets the claims did not reach (completed or retired participants)
+	// are dialled once for the pass; each run keeps a handle of its own.
+	dials := newRunAdoptionDials(b)
+	defer dials.close()
 	var secures sync.WaitGroup
-	// Runs are independent: their steps after the claims run concurrently,
-	// bounded, so one run whose generator answered its claim and then hangs
-	// delays no other run's steps or its securing (HA-03).
+	// Runs are independent: their steps after the claims all run at once, so
+	// runs whose generators answered their claims and then hang delay no other
+	// run's steps or its securing (HA-03), however many there are. They open
+	// no connection of their own (the claims' transports are retained, other
+	// targets come from dials), and every generator call is bounded.
 	var steps sync.WaitGroup
-	stepSlots := make(chan struct{}, max(1, min(maxGeneratorEpochKeeperWorkers, len(candidates))))
 	for _, candidate := range candidates {
 		steps.Add(1)
-		stepSlots <- struct{}{}
 		go func() {
 			defer steps.Done()
-			defer func() { <-stepSlots }()
 			// Each run's steps get a context of their own: a pass that gave up
 			// on a generator that did not answer must not leave this run's
 			// generators an expired one.
@@ -480,7 +483,7 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 				for _, target := range candidate.targets {
 					priorStopped := candidate.stopping && slices.Contains(candidate.checkpoint.StoppedTargets, target)
 					if slices.Contains(candidate.checkpoint.CompletedTargets, target) || priorStopped {
-						client, dialErr := b.retainRunAdoptionTarget(stepCtx, results, target)
+						client, dialErr := b.retainRunAdoptionTarget(stepCtx, results, dials, target)
 						if dialErr != nil {
 							if !priorStopped {
 								problems = append(problems, fmt.Sprintf("%s: reconnect completed generator: %v", target, dialErr))
@@ -545,7 +548,7 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 					if reachable[target] != nil || archives[target] != nil {
 						continue
 					}
-					client, archiveErr := b.retainRunAdoptionTarget(stepCtx, results, target)
+					client, archiveErr := b.retainRunAdoptionTarget(stepCtx, results, dials, target)
 					if archiveErr != nil {
 						slog.Warn("could not reconnect retired generator archive after failover", "test_id", candidate.test.ID, "target", target, "error", archiveErr)
 						continue
@@ -812,8 +815,9 @@ func (tr *TestRunner) secureAdoptedRunSupervision(b *distributedExecutionBackend
 // Completed and retired participants still need archive access, but may share
 // their sole reverse tunnel with a different run's active assignment. results
 // is only read: runs' steps call this concurrently. A target the claims did
-// not reach is dialled for this one handle.
-func (b *distributedExecutionBackend) retainRunAdoptionTarget(ctx context.Context, results map[string]runAdoptionTargetResult, target string) (generatorClient, error) {
+// not reach is dialled once for the pass (dials), and each run retains a
+// handle of its own on that transport.
+func (b *distributedExecutionBackend) retainRunAdoptionTarget(ctx context.Context, results map[string]runAdoptionTargetResult, dials *runAdoptionDials, target string) (generatorClient, error) {
 	result, present := results[target]
 	if present {
 		if result.err != nil {
@@ -821,26 +825,56 @@ func (b *distributedExecutionBackend) retainRunAdoptionTarget(ctx context.Contex
 		}
 		return b.retainAdoptionClient(ctx, target, result.client)
 	}
-	dialCtx, cancel := context.WithTimeout(ctx, b.timeout)
-	client, err := b.dial(dialCtx, target)
-	cancel()
+	client, err := dials.get(ctx, target)
 	if err != nil {
 		return nil, err
 	}
-	shared, ok := client.(interface {
-		Retain() (*generatorrpc.Client, error)
+	return b.retainAdoptionClient(ctx, target, client)
+}
+
+// runAdoptionDials dials each target once for one adoption pass, for the
+// targets its claims did not reach. The pass closes the dialled clients; the
+// runs' retained handles keep the transports they share.
+type runAdoptionDials struct {
+	b       *distributedExecutionBackend
+	mu      sync.Mutex
+	entries map[string]*runAdoptionDial
+}
+
+type runAdoptionDial struct {
+	once   sync.Once
+	client generatorClient
+	err    error
+}
+
+func newRunAdoptionDials(b *distributedExecutionBackend) *runAdoptionDials {
+	return &runAdoptionDials{b: b, entries: make(map[string]*runAdoptionDial)}
+}
+
+func (d *runAdoptionDials) get(ctx context.Context, target string) (generatorClient, error) {
+	d.mu.Lock()
+	entry := d.entries[target]
+	if entry == nil {
+		entry = &runAdoptionDial{}
+		d.entries[target] = entry
+	}
+	d.mu.Unlock()
+	entry.once.Do(func() {
+		dialCtx, cancel := context.WithTimeout(ctx, d.b.timeout)
+		entry.client, entry.err = d.b.dial(dialCtx, target)
+		cancel()
 	})
-	if !ok {
-		// This dial's own handle is the run's.
-		return client, nil
+	return entry.client, entry.err
+}
+
+func (d *runAdoptionDials) close() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, entry := range d.entries {
+		if entry.err == nil && entry.client != nil {
+			_ = entry.client.Close()
+		}
 	}
-	retained, err := shared.Retain()
-	// The retained handle keeps the shared transport.
-	_ = client.Close()
-	if err != nil {
-		return nil, err
-	}
-	return retained, nil
 }
 
 func (b *distributedExecutionBackend) retainAdoptionClient(ctx context.Context, target string, client generatorClient) (generatorClient, error) {
@@ -1414,6 +1448,7 @@ func interruptedRunDecidedOutcome(status, reason string) (outcome, message strin
 	// recorded with an uncertain evacuation no longer applies.
 	// Nor does the interrupted-run guidance of a run an earlier term held
 	// after failing to adopt it: this term adopts it again.
+	held := hasInterruptedDistributedStopReason(reason)
 	reason = strings.TrimSpace(withoutInterruptedDistributedStopReason(withoutEvacuationIntervention(reason)))
 	if strings.HasPrefix(reason, strings.TrimSpace(adoptedRunPendingAbortedProofPrefix)) {
 		return "ABORTED", reason
@@ -1424,7 +1459,9 @@ func interruptedRunDecidedOutcome(status, reason string) (outcome, message strin
 	if strings.Contains(reason, strings.TrimSpace(adoptedRunPendingFailedProofPrefix)) {
 		return "FAILED", reason
 	}
-	if status != "STOPPING" {
+	// A run held as interrupted with no recorded outcome (a row an earlier
+	// controller held) ends FAILED, as the interrupted-run finalizer ends it.
+	if held || status != "STOPPING" {
 		return "FAILED", reason
 	}
 	for _, prefix := range failClosedStopReasonPrefixes {

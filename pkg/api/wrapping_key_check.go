@@ -29,19 +29,27 @@ import (
 // remediation, and waits. Canaries are only ever added, never rewrapped or
 // replaced, except by an explicit REBIND.
 //
-//   - With no canary yet, the controller first tries its key on data the
-//     installation already sealed (installationSealedDataProbe). When every
-//     configured key refuses an active run's token it records nothing and
-//     refuses to lead. Older data (ended runs, the authoring receipt key) that
-//     refuses it only warns: it may predate a deliberate key change. Otherwise
-//     it records a canary for its active key: with no sealed data yet any key
-//     is as good as another, and the first recorded defines the installation.
+//   - With no canary yet, the controller first tries its keys on data the
+//     installation already sealed (installationSealedDataProbe). It records
+//     nothing and refuses to lead when every configured key refuses an active
+//     run's token, or when sealed data exists and none of it opens
+//     (errInstallationWrappingKeyUnverified: either the key is wrong, or the
+//     installation's key was replaced on purpose and the old data is
+//     unreadable, which only a REBIND accepts). When some of it opens, older
+//     data (ended runs, the authoring receipt key) that refuses the key only
+//     warns: it may predate a deliberate key change. With no sealed data at
+//     all any key is as good as another, and the first recorded defines the
+//     installation.
 //   - A configured PREVIOUS key (keywrap.NewConfiguredKeyWrapper builds a ring)
 //     that opens no canary gets one sealed under it. This is how a rotation
 //     registers the next key: phase 1 rolls out with the new key as previous,
 //     phase 2 with the new key active and the old one previous. A mistyped new
 //     key in phase 2 opens no canary and is refused; correctly configured
 //     controllers, and old ones restarting mid-rollout, are never locked out.
+//     A previous key whose canary could not be recorded (it cannot seal, the
+//     store failed, or the set holds maxInstallationKeyCanaries already) is
+//     reported by readiness (degraded) and retried in the background; a full
+//     set is cleared by a REBIND with the intended keys configured.
 //   - Only an authentication failure (keywrap.ErrUnwrapAuthentication) counts
 //     against a key. A key service that cannot be reached is retried; after
 //     wrappingKeyCheckTransientGrace of such failures in a row the controller
@@ -77,6 +85,13 @@ const unreadableKeyCanary = "unreadable"
 // no canary of the installation, or no active run's sealed token.
 var errInstallationWrappingKeyMismatch = errors.New("the configured wrapping key is not a key this installation knows")
 
+// errInstallationWrappingKeyUnverified is the mismatch of a first check that
+// found sealed data none of the configured keys opens.
+var errInstallationWrappingKeyUnverified = errors.New("none of the installation's sealed data opens with the configured keys")
+
+// wrappingKeyUnverifiedGuidance is logged beside errInstallationWrappingKeyUnverified.
+const wrappingKeyUnverifiedGuidance = "either this controller has the wrong wrapping key (configure the installation's key), or the installation's key was replaced on purpose and what the old key sealed can no longer be opened: to accept that, stop the other controllers and start one once with " + wrappingKeyRebindEnvVar + "=1"
+
 // wrappingKeyMismatchGuidance is logged beside a mismatch, outside any
 // scrubbed field, so the variable names stay readable.
 const wrappingKeyMismatchGuidance = "configure an active key the installation knows in APEXLOAD_WRAPPING_MASTER_KEY, APEXLOAD_WRAPPING_KEY_VAULT_KEY_ID or APEXLOAD_WRAPPING_KMS_KEY_ID; to rotate, first roll out the new key as APEXLOAD_WRAPPING_PREVIOUS_MASTER_KEY, APEXLOAD_WRAPPING_PREVIOUS_KEY_VAULT_KEY_ID or APEXLOAD_WRAPPING_PREVIOUS_KMS_KEY_ID, then make it active with the old key as previous; or, to adopt this key and lose what the old one sealed, stop the other controllers and start one once with " + wrappingKeyRebindEnvVar + "=1"
@@ -93,10 +108,19 @@ type installationKeyCanaries struct {
 }
 
 // sealedDataProbe tries wrapper on data the installation already sealed. It
-// reports how many active runs' tokens every configured key refused, and how
-// many older items (ended runs, the authoring receipt key) it refused; err is
-// any other failure (a key service that cannot be reached).
-type sealedDataProbe func(ctx context.Context, wrapper keywrap.KeyWrapper) (activeRefused, staleRefused int, err error)
+// reports how many items opened, how many active runs' tokens every
+// configured key refused, and how many older items (ended runs, the authoring
+// receipt key) it refused; err is any other failure (a key service that
+// cannot be reached).
+type sealedDataProbe func(ctx context.Context, wrapper keywrap.KeyWrapper) (opened, activeRefused, staleRefused int, err error)
+
+// wrappingKeyCheckStatus is what a check that accepted the active key could
+// not do: previous keys whose canary is not recorded, and whether the set was
+// full.
+type wrappingKeyCheckStatus struct {
+	previousUnrecorded int
+	canarySetFull      bool
+}
 
 // verifyInstallationWrappingKey is verifyInstallationWrappingKeyWithProbe
 // without a sealed-data probe.
@@ -120,19 +144,27 @@ func wrappingKeyParts(wrapper keywrap.KeyWrapper) (keywrap.KeyWrapper, []keywrap
 // the check could not be made (a key service or database that cannot be
 // reached).
 func verifyInstallationWrappingKeyWithProbe(ctx context.Context, store installationKeyCanaryStore, wrapper keywrap.KeyWrapper, rebind bool, probe sealedDataProbe) error {
+	_, err := verifyInstallationWrappingKeyStatus(ctx, store, wrapper, rebind, probe)
+	return err
+}
+
+// verifyInstallationWrappingKeyStatus is verifyInstallationWrappingKeyWithProbe
+// that also reports, when it accepts the key, what it could not record.
+func verifyInstallationWrappingKeyStatus(ctx context.Context, store installationKeyCanaryStore, wrapper keywrap.KeyWrapper, rebind bool, probe sealedDataProbe) (wrappingKeyCheckStatus, error) {
+	var status wrappingKeyCheckStatus
 	if store == nil || wrapper == nil {
-		return nil
+		return status, nil
 	}
 	active, previous := wrappingKeyParts(wrapper)
 	for attempt := 0; attempt < 4; attempt++ {
 		raw, set, err := loadInstallationKeyCanaries(store)
 		if err != nil {
-			return err
+			return status, err
 		}
 		if rebind {
 			swapped, err := storeInstallationKeyCanaries(ctx, store, raw, nil, active)
 			if err != nil {
-				return err
+				return status, err
 			}
 			if !swapped {
 				continue
@@ -143,20 +175,23 @@ func verifyInstallationWrappingKeyWithProbe(ctx context.Context, store installat
 		}
 		if len(set.Canaries) == 0 {
 			if probe != nil {
-				activeRefused, staleRefused, err := probe(ctx, wrapper)
+				opened, activeRefused, staleRefused, err := probe(ctx, wrapper)
 				if err != nil {
-					return fmt.Errorf("try the wrapping key on the installation's sealed data: %w", err)
+					return status, fmt.Errorf("try the wrapping key on the installation's sealed data: %w", err)
 				}
 				if activeRefused > 0 {
-					return fmt.Errorf("%w: no configured key opens the sealed token of %d active run(s)", errInstallationWrappingKeyMismatch, activeRefused)
+					return status, fmt.Errorf("%w: no configured key opens the sealed token of %d active run(s)", errInstallationWrappingKeyMismatch, activeRefused)
+				}
+				if opened == 0 && staleRefused > 0 {
+					return status, fmt.Errorf("%w: %w (%d item(s) tried)", errInstallationWrappingKeyMismatch, errInstallationWrappingKeyUnverified, staleRefused)
 				}
 				if staleRefused > 0 {
-					slog.Warn("the configured wrapping key cannot open some older sealed data of this installation (ended runs or the authoring receipt key); recording its canary", "items", staleRefused)
+					slog.Warn("the configured wrapping key cannot open some older sealed data of this installation (ended runs or the authoring receipt key); recording its canary", "items", staleRefused, "opened", opened)
 				}
 			}
 			swapped, err := storeInstallationKeyCanaries(ctx, store, raw, nil, active)
 			if err != nil {
-				return err
+				return status, err
 			}
 			if !swapped {
 				continue
@@ -165,24 +200,33 @@ func verifyInstallationWrappingKeyWithProbe(ctx context.Context, store installat
 		}
 		opens, err := keyOpensACanary(ctx, active, set.Canaries)
 		if err != nil {
-			return fmt.Errorf("open the installation's key canaries: %w", err)
+			return status, fmt.Errorf("open the installation's key canaries: %w", err)
 		}
 		if !opens {
-			return fmt.Errorf("%w: the active key opens none of its %d key canaries", errInstallationWrappingKeyMismatch, len(set.Canaries))
+			return status, fmt.Errorf("%w: the active key opens none of its %d key canaries", errInstallationWrappingKeyMismatch, len(set.Canaries))
 		}
+		status = wrappingKeyCheckStatus{}
 		changed := false
 		for _, key := range previous {
 			opens, err := keyOpensACanary(ctx, key, set.Canaries)
 			if err != nil {
-				slog.Warn("could not check the previous wrapping key against the installation's canaries", "error", err)
+				slog.Warn("could not check the previous wrapping key against the installation's canaries; it is retried", "error", err)
+				status.previousUnrecorded++
 				continue
 			}
-			if opens || len(set.Canaries) >= maxInstallationKeyCanaries {
+			if opens {
+				continue
+			}
+			if len(set.Canaries) >= maxInstallationKeyCanaries {
+				slog.Warn("the installation's wrapping key canary set is full; the previous key's canary is not recorded. Start one controller with the intended keys and "+wrappingKeyRebindEnvVar+"=1 to reset the set", "canaries", len(set.Canaries))
+				status.previousUnrecorded++
+				status.canarySetFull = true
 				continue
 			}
 			swapped, err := storeInstallationKeyCanaries(ctx, store, raw, set.Canaries, key)
 			if err != nil {
-				slog.Warn("could not record a canary for the previous wrapping key", "error", err)
+				slog.Warn("could not record a canary for the previous wrapping key; it is retried", "error", err)
+				status.previousUnrecorded++
 				continue
 			}
 			if swapped {
@@ -194,9 +238,9 @@ func verifyInstallationWrappingKeyWithProbe(ctx context.Context, store installat
 		if changed {
 			continue
 		}
-		return nil
+		return status, nil
 	}
-	return errors.New("the installation's wrapping key canaries changed while they were checked")
+	return status, errors.New("the installation's wrapping key canaries changed while they were checked")
 }
 
 // loadInstallationKeyCanaries reads the set, migrating a single canary of the
@@ -286,12 +330,13 @@ func keyOpensACanary(ctx context.Context, key keywrap.KeyWrapper, canaries []key
 // this installation already sealed: the run supervision tokens of stored
 // continue-policy runs, active runs first and newest first, then ended ones,
 // at most maxSealedDataProbes items, and the authoring receipt credential key.
-func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywrap.KeyWrapper) (activeRefused, staleRefused int, err error) {
+func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywrap.KeyWrapper) (opened, activeRefused, staleRefused int, err error) {
 	try := func(wrapped keywrap.WrappedKey, aad []byte) (bool, error) {
 		plaintext, err := wrapper.UnwrapKey(ctx, wrapped, aad)
 		switch {
 		case err == nil:
 			clear(plaintext)
+			opened++
 			return false, nil
 		case errors.Is(err, keywrap.ErrUnwrapAuthentication):
 			return true, nil
@@ -339,7 +384,7 @@ func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywra
 			}
 			refused, err := try(sealed.token, runSupervisionTokenAAD(sealed.testID, sealed.generation))
 			if err != nil {
-				return activeRefused, staleRefused, err
+				return opened, activeRefused, staleRefused, err
 			}
 			if refused && sealed.active {
 				activeRefused++
@@ -351,20 +396,20 @@ func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywra
 	if s.store != nil {
 		raw, err := s.store.GetSetting(authoringReceiptCredentialKeySetting)
 		if err != nil {
-			return activeRefused, staleRefused, fmt.Errorf("read the authoring receipt credential key: %w", err)
+			return opened, activeRefused, staleRefused, fmt.Errorf("read the authoring receipt credential key: %w", err)
 		}
 		var wrapped keywrap.WrappedKey
 		if strings.TrimSpace(raw) != "" && json.Unmarshal([]byte(raw), &wrapped) == nil && strings.TrimSpace(wrapped.Ciphertext) != "" {
 			refused, err := try(wrapped, []byte(authoringReceiptCredentialKeyAAD))
 			if err != nil {
-				return activeRefused, staleRefused, err
+				return opened, activeRefused, staleRefused, err
 			}
 			if refused {
 				staleRefused++
 			}
 		}
 	}
-	return activeRefused, staleRefused, nil
+	return opened, activeRefused, staleRefused, nil
 }
 
 // wrappingKeyCheck is this controller's verification state, read by
@@ -381,6 +426,23 @@ type wrappingKeyCheck struct {
 	rebindUsed bool
 	// recheck, when set, replaces wrappingKeyCheckMismatchRetry (tests only).
 	recheck time.Duration
+	// status is what the latest accepting check could not record;
+	// retrying is set while the background retry of it runs.
+	status   wrappingKeyCheckStatus
+	retrying bool
+}
+
+func (c *wrappingKeyCheck) recordStatus(status wrappingKeyCheckStatus) {
+	c.mu.Lock()
+	c.status = status
+	c.mu.Unlock()
+}
+
+// checkStatus is what the latest accepting check could not record.
+func (c *wrappingKeyCheck) checkStatus() wrappingKeyCheckStatus {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.status
 }
 
 func (c *wrappingKeyCheck) record(mismatch error) {
@@ -458,7 +520,7 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 	delay := time.Second
 	reported := false
 	for {
-		err := verifyInstallationWrappingKeyWithProbe(ctx, store, s.runner.continuityKeyWrapper, rebind, s.installationSealedDataProbe)
+		status, err := verifyInstallationWrappingKeyStatus(ctx, store, s.runner.continuityKeyWrapper, rebind, s.installationSealedDataProbe)
 		if err == nil || errors.Is(err, errInstallationWrappingKeyMismatch) {
 			// The check completed: a requested rebind has had its one chance.
 			if rebind {
@@ -470,6 +532,10 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 		}
 		if err == nil {
 			s.wrappingKey.record(nil)
+			s.wrappingKey.recordStatus(status)
+			if status.previousUnrecorded > 0 {
+				s.retryPreviousKeyCanaries(ctx, store)
+			}
 			if reported {
 				slog.Info("the configured wrapping key now matches this installation; contending for execution leadership")
 			}
@@ -480,9 +546,13 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 			mismatchSeen, transientSince = true, time.Time{}
 			s.wrappingKey.record(err)
 			if !reported {
+				remediation := wrappingKeyMismatchGuidance
+				if errors.Is(err, errInstallationWrappingKeyUnverified) {
+					remediation = wrappingKeyUnverifiedGuidance
+				}
 				slog.Error("refusing execution leadership: wrapping key mismatch",
 					"error", boundedtext.TruncateUTF8(scrub.Value(err.Error(), scrub.Policy{}), 2048),
-					"remediation", wrappingKeyMismatchGuidance)
+					"remediation", remediation)
 				reported = true
 			}
 			wait = s.wrappingKey.mismatchRetry()
@@ -511,4 +581,44 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 		case <-timer.C:
 		}
 	}
+}
+
+// retryPreviousKeyCanaries records, in the background until it succeeds or
+// ctx ends, the canary of a configured previous key that the start-up check
+// could not record. Readiness is degraded meanwhile: phase 2 of a rotation
+// needs that canary.
+func (s *Server) retryPreviousKeyCanaries(ctx context.Context, store installationKeyCanaryStore) {
+	s.wrappingKey.mu.Lock()
+	if s.wrappingKey.retrying {
+		s.wrappingKey.mu.Unlock()
+		return
+	}
+	s.wrappingKey.retrying = true
+	s.wrappingKey.mu.Unlock()
+	go func() {
+		defer func() {
+			s.wrappingKey.mu.Lock()
+			s.wrappingKey.retrying = false
+			s.wrappingKey.mu.Unlock()
+		}()
+		for {
+			timer := time.NewTimer(s.wrappingKey.mismatchRetry())
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			status, err := verifyInstallationWrappingKeyStatus(ctx, store, s.runner.continuityKeyWrapper, false, nil)
+			if err != nil {
+				slog.Warn("could not retry recording the previous wrapping key's canary", "error", err)
+				continue
+			}
+			s.wrappingKey.recordStatus(status)
+			if status.previousUnrecorded == 0 {
+				slog.Info("recorded the previous wrapping key's canary")
+				return
+			}
+		}
+	}()
 }
