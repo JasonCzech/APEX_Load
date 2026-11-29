@@ -224,6 +224,10 @@ type TestRunner struct {
 	executionWorkerChanged chan struct{}
 
 	archiveCacheOwner archiveCacheOwner
+	// collectionCacheVerdicts remembers the collection-cache publications
+	// that leave nothing retirable on this controller's root
+	// (keptCollectionCacheVerdict), so cleanup does not re-read them.
+	collectionCacheVerdicts sync.Map
 	// evidenceAcknowledgements tracks background acknowledgements of
 	// published run evidence to generators.
 	evidenceAcknowledgements sync.WaitGroup
