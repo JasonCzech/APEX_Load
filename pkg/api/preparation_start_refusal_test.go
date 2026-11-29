@@ -23,6 +23,19 @@ type startWriteFaultStore struct {
 	*storage.SQLiteStore
 	fault  atomic.Pointer[error]
 	faults preparationStoreFaults
+	// hooks run once, before the store call they name (review round 15).
+	hooks struct{ create, listSources, startSave storeHook }
+}
+
+// storeHook runs a function once, before a store call.
+type storeHook struct{ fn atomic.Pointer[func()] }
+
+func (h *storeHook) set(fn func()) { h.fn.Store(&fn) }
+
+func (h *storeHook) run() {
+	if fn := h.fn.Swap(nil); fn != nil {
+		(*fn)()
+	}
 }
 
 func (s *startWriteFaultStore) startFault() error {
@@ -40,6 +53,7 @@ func (s *startWriteFaultStore) SaveTestStartIfNoDeploymentLease(test *storage.Te
 }
 
 func (s *startWriteFaultStore) SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(test *storage.TestRecord, executionLeaseName, executionLeaseOwnerID, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash string) (bool, error) {
+	s.hooks.startSave.run()
 	if err := s.startFault(); err != nil {
 		return false, err
 	}

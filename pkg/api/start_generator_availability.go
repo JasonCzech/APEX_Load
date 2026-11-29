@@ -162,6 +162,34 @@ func writeStartAdmissionTemporarilyUnavailable(w http.ResponseWriter, testID str
 	})
 }
 
+// errExecutionTermChangedMidRequest is the client message for a request
+// refused because this controller's execution lease term changed while it was
+// evaluated, while the controller still leads (writeExecutionTermEnded).
+var errExecutionTermChangedMidRequest = errors.New("the controller's execution term changed while the request was evaluated; retry")
+
+// writeExecutionTermEnded answers a Start or Prepare refused because the
+// execution lease term the request captured ended while it was evaluated: an
+// HA-20 term rotation or idle term release of this controller's own, or a
+// lease lost mid-request. Nothing was admitted under that term, and a retry is
+// evaluated under the term current then, so it is 503 with Retry-After: 1,
+// never a conflict. While this controller still leads (its own term change,
+// leadsAcrossOwnTermChange) the retry is served here: code
+// start_admission_temporarily_unavailable. Otherwise it is code
+// not_execution_leader with requireExecutionLeader's message, which a retry
+// against the active controller resolves.
+func writeExecutionTermEnded(w http.ResponseWriter, leadership *executionLeadership, testID string) {
+	if leadership.leadsAcrossOwnTermChange() {
+		writeStartAdmissionTemporarilyUnavailable(w, testID, errExecutionTermChangedMidRequest)
+		return
+	}
+	w.Header().Set("Retry-After", "1")
+	writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+		"error":   notExecutionLeaderMessage,
+		"code":    "not_execution_leader",
+		"test_id": testID,
+	})
+}
+
 // admissionStoreUnavailable marks a store read or write that failed while a
 // start or a preparation was being evaluated, before anything was admitted:
 // it is answered like other stale admission evidence (503

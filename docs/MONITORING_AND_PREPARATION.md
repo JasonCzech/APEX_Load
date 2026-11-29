@@ -86,8 +86,13 @@ execution term, Prepare and Start answer 503 with code
 Start for the other passing refusals of the start: 503 with code
 `start_admission_temporarily_unavailable` and `Retry-After: 1` when admission
 state changed or could not be read while the start was evaluated, when a
-required secret is missing or its provider is unavailable, or when the start's
-write fell inside the controller's lease headroom. In each case the
+required secret is missing or its provider is unavailable, when the start's
+write fell inside the controller's lease headroom, or when the controller's
+execution term changed while the request was evaluated (in an HA deployment,
+a term rotation or idle term release of its own). If the controller no
+longer leads at all by then (another controller took the lease mid-request),
+Prepare and Start answer 503 with code `not_execution_leader` and
+`Retry-After: 1` instead: retry against the active controller. In each case the
 test is unchanged and startable, so retry after that delay. A preparation that
 answer left behind is discarded, so a retry with the same `Idempotency-Key`
 creates a fresh one. Other refusals of the start (409) fail the preparation. A

@@ -1860,6 +1860,28 @@ func (s *SQLiteStore) ReleaseSchedulerLeaseContext(ctx context.Context, name str
 	return err
 }
 
+// SchedulerLeaseOwnerContext reports which owner token the lease row names
+// (found is false when there is no row), expired or not. It is a plain read on
+// the lease's own pool, bounded by ctx, and takes no lock.
+func (s *SQLiteStore) SchedulerLeaseOwnerContext(ctx context.Context, name string) (string, bool, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", false, errors.New("scheduler lease name is required")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var ownerID string
+	err := s.db.leasePoolFor(name).QueryRowContext(ctx, `SELECT owner_id FROM scheduler_leases WHERE name = ?`, name).Scan(&ownerID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return ownerID, true, nil
+}
+
 func (s *SQLiteStore) GetSchedulerLease(name string) (*SchedulerLease, error) {
 	var lease SchedulerLease
 	err := s.db.QueryRow(`SELECT name, owner_id, generation, acquired_at, expires_at, updated_at FROM scheduler_leases WHERE name = ?`, name).Scan(&lease.Name, &lease.OwnerID, &lease.Generation, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt)
