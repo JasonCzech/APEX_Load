@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sort"
 	"strconv"
@@ -127,8 +128,16 @@ func liveTableReservation(o *storage.LiveTableOptions) int64 {
 // Caller holds liveTablesMu. Recovery reserves before decoding; replacement
 // removes the old installed state only after the replacement has fully replayed.
 func (tr *TestRunner) liveTableBudgetError(projectID string, additional int64, excludeID string) error {
-	total := tr.liveTablesRecoveryReserved + additional
-	project := tr.liveTablesRecoveryByProject[projectID] + additional
+	total, project := tr.liveTableInstalledBudgetLocked(projectID, excludeID)
+	return liveTableBudgetCheck(total+tr.liveTablesRecoveryReserved+additional, project+tr.liveTablesRecoveryByProject[projectID]+additional)
+}
+
+// liveTableInstalledBudgetLocked sums the live table memory installed in this
+// process, in total and for projectID: the tables of every registered run but
+// excludeID's, and every loaded project table. Unlike the recovery
+// reservations, it is not freed when a preparation ends. The caller holds
+// liveTablesMu.
+func (tr *TestRunner) liveTableInstalledBudgetLocked(projectID, excludeID string) (total, project int64) {
 	for id, run := range tr.liveTables {
 		if id == excludeID {
 			continue
@@ -144,6 +153,10 @@ func (tr *TestRunner) liveTableBudgetError(projectID string, additional int64, e
 			project += instance.budget
 		}
 	}
+	return total, project
+}
+
+func liveTableBudgetCheck(total, project int64) error {
 	if project > liveTableProjectBudget {
 		return errors.New("live table project memory budget is exhausted")
 	}
@@ -151,6 +164,51 @@ func (tr *TestRunner) liveTableBudgetError(projectID string, additional int64, e
 		return errors.New("live table controller memory budget is exhausted")
 	}
 	return nil
+}
+
+// liveTableRecoveryBudgetErrorLocked is liveTableBudgetError for a run's
+// adoption restore, which holds own (in projectID) of the recovery
+// reservations itself. A shortfall the other in-flight recovery reservations
+// cause, one that fits once they end (each ends with its preparation or
+// project-table load), is marked errRunAdoptionLiveTableBusy, so the
+// preparation retries it within its window. Any other shortfall is definite:
+// running runs' tables and loaded project tables, and the restore's own
+// reservation, are not freed within the window. The caller holds
+// liveTablesMu.
+func (tr *TestRunner) liveTableRecoveryBudgetErrorLocked(projectID string, additional int64, excludeID string, own int64) error {
+	err := tr.liveTableBudgetError(projectID, additional, excludeID)
+	if err == nil {
+		return nil
+	}
+	total, project := tr.liveTableInstalledBudgetLocked(projectID, excludeID)
+	if liveTableBudgetCheck(total+own+additional, project+own+additional) == nil {
+		return markedError{err: err, mark: errRunAdoptionLiveTableBusy}
+	}
+	return err
+}
+
+// liveTableOwnRecoveryKey carries, in a restore's context, the recovery
+// reservation the restore itself holds (liveTableOwnRecovery), so a project
+// table it loads meanwhile does not count it among the reservations that end
+// on their own.
+type liveTableOwnRecoveryKey struct{}
+
+type liveTableOwnRecovery struct {
+	projectID string
+	budget    int64
+}
+
+func withLiveTableOwnRecovery(ctx context.Context, projectID string, budget int64) context.Context {
+	return context.WithValue(ctx, liveTableOwnRecoveryKey{}, liveTableOwnRecovery{projectID: projectID, budget: budget})
+}
+
+// liveTableOwnRecoveryBudget is the recovery reservation in projectID that
+// ctx's restore holds, or zero.
+func liveTableOwnRecoveryBudget(ctx context.Context, projectID string) int64 {
+	if own, ok := ctx.Value(liveTableOwnRecoveryKey{}).(liveTableOwnRecovery); ok && own.projectID == projectID {
+		return own.budget
+	}
+	return 0
 }
 
 func liveCoreLimits(o *storage.LiveTableOptions) livetable.Limits {
@@ -585,10 +643,11 @@ func (tr *TestRunner) restoreRunLiveTables(ctx context.Context, test *ManagedTes
 	if existing := tr.liveTables[test.ID]; existing != nil && existing.term == term {
 		replacing = test.ID
 	}
-	if err := tr.liveTableBudgetError(test.ProjectID, run.budget, replacing); err != nil {
+	if err := tr.liveTableRecoveryBudgetErrorLocked(test.ProjectID, run.budget, replacing, 0); err != nil {
 		tr.liveTablesMu.Unlock()
-		// Other preparations' recovery reservations end with them.
-		return markedError{err: err, mark: errRunAdoptionLiveTableBusy}
+		// Busy only when other preparations' recovery reservations, which
+		// end with them, are what the run does not fit beside.
+		return err
 	}
 	tr.liveTablesRecoveryReserved += run.budget
 	if tr.liveTablesRecoveryByProject == nil {
@@ -718,7 +777,7 @@ func (tr *TestRunner) restoreRunLiveTables(ctx context.Context, test *ManagedTes
 		if err := tr.collectUnrestoredProjectAttachments(ctx, run); err != nil {
 			return err
 		}
-	} else if err := tr.projectLiveTableService().attachRun(ctx, test, run, normalized, true); err != nil {
+	} else if err := tr.projectLiveTableService().attachRun(withLiveTableOwnRecovery(ctx, test.ProjectID, run.budget), test, run, normalized, true); err != nil {
 		// Its store calls are classified inside; a validation answer is not
 		// an outage.
 		return err
@@ -734,7 +793,9 @@ func (tr *TestRunner) restoreRunLiveTables(ctx context.Context, test *ManagedTes
 		tr.liveTablesMu.Unlock()
 		return errors.New("live table restore owner expired before its tables were registered")
 	}
-	if err := tr.liveTableBudgetError(test.ProjectID, 0, test.ID); err != nil {
+	// The run's own reservation is still counted here (it is released below,
+	// as the run is registered).
+	if err := tr.liveTableRecoveryBudgetErrorLocked(test.ProjectID, 0, test.ID, run.budget); err != nil {
 		tr.liveTablesMu.Unlock()
 		return err
 	}
@@ -758,7 +819,18 @@ func (tr *TestRunner) restoreRunLiveTables(ctx context.Context, test *ManagedTes
 		// Reconciliation closes only table data. It neither resumes generators
 		// nor bypasses the existing positive generator-stop proof. FAILED keeps
 		// reusable pools unchanged while preserving output for explicit recovery.
-		cleanupErr := tr.finalizeRecoveredLiveTables(ctx, test, run)
+		//
+		// The run cannot resume, whatever the finalization answers: that is
+		// the restore's answer. A failed finalization is retried in the
+		// background (finalizeRecoveredLiveTables), so its error is kept
+		// only as text: a store outage or busy table in it must not make
+		// the preparation run the whole restore again for its window, nor
+		// a key failure in it hold the run instead of ending it.
+		var cleanupErr error
+		if err := tr.finalizeRecoveredLiveTables(ctx, test, run); err != nil {
+			slog.Warn("live table recovery finalization failed; retrying in the background", append([]any{"test_id", test.ID, "error", err}, storeCauseLogAttrs(err)...)...)
+			cleanupErr = liveTableCleanupError{message: "live table recovery finalization failed (retried in the background): " + err.Error()}
+		}
 		if interruptedFinalization {
 			return errors.Join(errLiveTableFinalizationInterrupted, continuationErr, cleanupErr)
 		}
@@ -766,6 +838,14 @@ func (tr *TestRunner) restoreRunLiveTables(ctx context.Context, test *ManagedTes
 	}
 	return nil
 }
+
+// liveTableCleanupError is a failed recovery finalization reported beside a
+// restore's definite answer: its message is the failure's, but its chain
+// carries none of the failure's classification markers (errors.Is and
+// errors.As see none of them). The failure itself is logged.
+type liveTableCleanupError struct{ message string }
+
+func (e liveTableCleanupError) Error() string { return e.message }
 
 func (tr *TestRunner) finalizeLiveTables(ctx context.Context, test *ManagedTest, terminalStatuses ...string) error {
 	return tr.finalizeRunLiveTables(ctx, test, tr.liveRun(test.ID), terminalStatuses...)
@@ -1031,8 +1111,19 @@ func (tr *TestRunner) liveTableFinalizer(test *ManagedTest, run *runLiveTables, 
 	}
 }
 
-// liveTableRetryKey keys a live-table finalization retry by run and term, so
-// a retry left by an earlier term never takes the slot of the current one.
+// liveTableRetryKey keys a live-table finalization retry of exactly run's
+// tables (liveTableFinalizer). A retry of other tables of the run never takes
+// run's slot: not one left by an earlier term (an earlier term of this
+// process, before a rotation, included), and not one of tables a later
+// restore under the same term replaced. Each of those ends at its next
+// attempt, and run's own retry would otherwise have been dropped.
 func liveTableRetryKey(testID string, run *runLiveTables) string {
-	return "live-tables:" + testID + "/" + run.term.ownerID
+	return fmt.Sprintf("%s/%p", liveTableTermRetryKey(testID, run.term), run)
+}
+
+// liveTableTermRetryKey keys a term's retry of finalizing a run's tables that
+// the term never restored (finishUnrestoredLiveTables), which finalizes
+// whichever of the run's tables the term has registered by then.
+func liveTableTermRetryKey(testID string, term executionLeaseTerm) string {
+	return "live-tables:" + testID + "/" + term.ownerID + "/" + strconv.FormatUint(term.generation, 10)
 }

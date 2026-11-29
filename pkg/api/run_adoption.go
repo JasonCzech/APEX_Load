@@ -963,13 +963,16 @@ func (tr *TestRunner) holdDeferredRunAdoption(prep runAdoptionPrep, term executi
 	tr.dropRunRendezvous(test.ID, term)
 	permanent := errors.Is(prep.unavailable, errRunAdoptionKeyMismatch) || errors.Is(prep.unavailable, errRunAdoptionKeyRefused)
 	store := errors.Is(prep.unavailable, errRunAdoptionStoreUnavailable)
+	// A check whose answer reaches API clients shows only its public message
+	// (publicStoreError); the store's own failure is logged beside it.
+	attrs := append([]any{"test_id", test.ID, "error", prep.unavailable}, storeCauseLogAttrs(prep.unavailable)...)
 	switch {
 	case permanent:
-		slog.Warn("run adoption key material cannot be opened with this controller's wrapping key; holding the run as interrupted", "test_id", test.ID, "error", prep.unavailable)
+		slog.Warn("run adoption key material cannot be opened with this controller's wrapping key; holding the run as interrupted", attrs...)
 	case store:
-		slog.Warn("the run's adoption state could not be read from the metadata store within the preparation window; holding the run as interrupted", "test_id", test.ID, "error", prep.unavailable)
+		slog.Warn("the run's adoption state could not be read from the metadata store within the preparation window; holding the run as interrupted", attrs...)
 	default:
-		slog.Warn("the run could not be prepared for adoption within the preparation window; holding the run as interrupted", "test_id", test.ID, "error", prep.unavailable)
+		slog.Warn("the run could not be prepared for adoption within the preparation window; holding the run as interrupted", attrs...)
 	}
 	tr.mu.RLock()
 	journal := interruptedRunEvacuation(test.continuityCheckpoint)

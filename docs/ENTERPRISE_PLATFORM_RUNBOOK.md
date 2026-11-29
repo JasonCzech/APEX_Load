@@ -572,7 +572,11 @@ run:
   rotation in the same process; the calls waiting in that actor end at once,
   so it drains within a retry), being checkpointed for an idle release, or with
   an operation still in flight, and live table recovery memory held for the
-  moment by other runs being prepared.
+  moment by other runs being prepared, when the run's tables fit once those
+  preparations end. Memory held by this controller's running runs' live tables
+  and its loaded project tables is not freed within the window: a run whose
+  tables do not fit beside them, even once the other preparations end, ends as
+  before.
 - A failure that retrying cannot change holds the run at once: its key material
   was sealed by another key (its key id names a key that is not configured, or
   the key rejects it), the ciphertext lacks its KMS encryption context, or the
@@ -596,9 +600,10 @@ run:
   stop or CI abort writes that hold at once with the stop's actor and, as for an
   already-held run, changes nothing else (the hold's reason is kept, a CI
   abort's reason is not recorded, and the attestation or the generators' proof
-  decides the outcome). If that write fails too, the stop answers `503` with
-  `Retry-After`, and the background retry writes the hold (with the stop's
-  actor) once the store answers; retrying the stop is safe. A stop that arrives
+  decides the outcome). If that write fails too, or the background retry is
+  writing the hold at that moment, the stop answers `503` with `Retry-After`,
+  and the background retry writes the hold with the stop's actor (once the
+  store answers); retrying the stop is safe. A stop that arrives
   once the retry can no longer write the hold (its term ended, or the
   controller is shutting down) takes the ordinary stop path.
 - A stop, abort or CI abort of a run that is already held (as interrupted, or

@@ -542,10 +542,15 @@ func (h *interruptedRunEvacuationHold) persist() error {
 		h.forget()
 		return nil
 	}
+	tr.mu.Lock()
+	// The reason and actor are read under tr.mu: a stop records its actor
+	// under tr.mu (stopRunWithPendingEvacuationHoldLocked), so one that came
+	// while this write waited for tr.mu is written with it. One that comes
+	// once tr.mu is released below keeps the hold registered
+	// (forgetIfWritten), and the retry writes its actor.
 	h.mu.Lock()
 	reason, actor := h.reason, h.actor
 	h.mu.Unlock()
-	tr.mu.Lock()
 	if h.deferred && tr.tests[test.ID] == test && !noRunAdoptionRuntimeLocked(test) {
 		// The run was adopted (or is being adopted) after all: its runtime
 		// decides it, and the hold is not written over it.
@@ -583,7 +588,7 @@ func (h *interruptedRunEvacuationHold) persist() error {
 		if err != nil {
 			return err
 		}
-		h.forgetIfWritten(reason)
+		h.forgetIfWritten(reason, actor)
 		return nil
 	}
 	tr.mu.Unlock()
@@ -596,15 +601,16 @@ func (h *interruptedRunEvacuationHold) persist() error {
 		test.evacuationHoldOwner = fence
 	}
 	tr.mu.Unlock()
-	h.forgetIfWritten(reason)
+	h.forgetIfWritten(reason, actor)
 	return nil
 }
 
-// forgetIfWritten unregisters the hold once reason, just written, is still
-// its latest reason; a later reason is left to the retry.
-func (h *interruptedRunEvacuationHold) forgetIfWritten(reason string) {
+// forgetIfWritten unregisters the hold once reason and actor, just written,
+// are still its latest: a later reason, or a stop's actor recorded after the
+// write read them, is left to the retry.
+func (h *interruptedRunEvacuationHold) forgetIfWritten(reason string, actor testCreationActor) {
 	h.mu.Lock()
-	written := h.reason == reason
+	written := h.reason == reason && h.actor == actor
 	h.mu.Unlock()
 	if written {
 		h.forget()
@@ -684,7 +690,7 @@ func (tr *TestRunner) stopRunWithPendingEvacuationHoldLocked(test *ManagedTest, 
 	if err := h.writeStopLocked(reason, pending); err != nil {
 		return true, fmt.Errorf("%w: %w", errRunAdoptionHoldStopRetry, err)
 	}
-	h.forgetIfWritten(reason)
+	h.forgetIfWritten(reason, pending)
 	return true, nil
 }
 

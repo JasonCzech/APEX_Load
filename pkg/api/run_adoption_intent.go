@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
+	"github.com/jasonczech/apexload/pkg/internal/boundedtext"
 	"github.com/jasonczech/apexload/pkg/keywrap"
+	"github.com/jasonczech/apexload/pkg/scrub"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -89,6 +91,42 @@ type publicStoreError struct {
 func (e publicStoreError) Error() string { return e.message }
 func (e publicStoreError) Unwrap() error { return e.cause }
 
+// maxLoggedStoreCauses bounds the causes storeCauseLogAttrs logs.
+const maxLoggedStoreCauses = 8
+
+// storeCauseLogAttrs is the slog attribute ("store_cause") naming, scrubbed
+// and bounded, the store failure behind each publicStoreError in err's tree,
+// whose message shows only the check's public text; none when err has no
+// such failure. It is for logs only, never for an API body or a run's
+// recorded reason.
+func storeCauseLogAttrs(err error) []any {
+	var causes []string
+	var walk func(error)
+	walk = func(err error) {
+		if err == nil || len(causes) >= maxLoggedStoreCauses {
+			return
+		}
+		switch e := err.(type) {
+		case publicStoreError:
+			if e.cause != nil {
+				causes = append(causes, boundedtext.TruncateUTF8(scrub.Value(e.cause.Error(), scrub.Policy{}), 1024))
+			}
+			walk(e.cause)
+		case interface{ Unwrap() []error }:
+			for _, inner := range e.Unwrap() {
+				walk(inner)
+			}
+		case interface{ Unwrap() error }:
+			walk(e.Unwrap())
+		}
+	}
+	walk(err)
+	if len(causes) == 0 {
+		return nil
+	}
+	return []any{"store_cause", strings.Join(causes, "; ")}
+}
+
 // liveTableCheckReadError is message for err, a failed read inside a live
 // table policy or authorization check: the store's answer that the row is
 // missing (sql.ErrNoRows) is the check's definite answer, any other failure
@@ -106,7 +144,8 @@ func liveTableCheckReadError(message string, err error) error {
 // table's actor from an ended term still serving its last calls (an HA-20
 // term rotation in the same process), a checkpoint for an idle release or an
 // in-flight operation finishing, or the recovery memory budget other
-// preparations hold for the moment. Preparation retries it like a store
+// preparations hold for the moment, when the run fits once they end
+// (liveTableRecoveryBudgetErrorLocked). Preparation retries it like a store
 // outage, and holds the run if it lasts the window.
 var errRunAdoptionLiveTableBusy = errors.New("a live table the run uses is busy")
 
