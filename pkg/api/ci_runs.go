@@ -902,12 +902,12 @@ func (s *Server) handleAbortCIRun(w http.ResponseWriter, r *http.Request) {
 	if !ciRunTerminal(test.Status) {
 		actorType, actorSubject, actorDisplayName := s.resolveAuditActor(r)
 		if err := s.runner.AbortCIRunAsActor(test.ID, abortReason, testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName}); err != nil {
+			if errors.Is(err, errRunAdoptionHoldStopRetry) {
+				writeRunStopRecordRetry(w, "failed to abort CI run: ", err)
+				return
+			}
 			status := http.StatusConflict
 			if errors.Is(err, errNotExecutionLeader) {
-				status = http.StatusServiceUnavailable
-			}
-			if errors.Is(err, errRunAdoptionHoldStopRetry) {
-				w.Header().Set("Retry-After", "5")
 				status = http.StatusServiceUnavailable
 			}
 			writeError(w, status, "failed to abort CI run: "+err.Error())

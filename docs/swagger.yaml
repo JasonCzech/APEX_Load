@@ -66132,14 +66132,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "503":
-          description: 'Retryable: this replica is not the execution leader, or the run''s interrupted hold could not be recorded yet (then with Retry-After). Retry the request.'
+          description: 'Retryable: this replica is not the execution leader, or the run''s interrupted hold, or who stopped an already-held run (its stopped-by actor), could not be recorded yet (then with Retry-After, code run_stop_record_retry, and a ref under which the cause is logged). Retry the request; it is safe to repeat.'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
           headers:
             Retry-After:
-              description: Seconds to wait before retrying a stop whose run's interrupted hold could not be recorded yet; absent when the replica is not the execution leader.
+              description: Seconds to wait before retrying a request whose run's interrupted hold, or a held run's stopped-by actor, could not be recorded yet; absent when the replica is not the execution leader.
               schema:
                 type: string
         default:
@@ -520016,14 +520016,14 @@ paths:
               example:
                 error: Insufficient permissions for this operation.
         "503":
-          description: 'Retryable: this replica is not the execution leader, or the run''s interrupted hold could not be recorded yet (then with Retry-After). Retry the request.'
+          description: 'Retryable: this replica is not the execution leader, or the run''s interrupted hold, or who stopped an already-held run (its stopped-by actor), could not be recorded yet (then with Retry-After, code run_stop_record_retry, and a ref under which the cause is logged). Retry the request; it is safe to repeat.'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
           headers:
             Retry-After:
-              description: Seconds to wait before retrying a stop whose run's interrupted hold could not be recorded yet; absent when the replica is not the execution leader.
+              description: Seconds to wait before retrying a request whose run's interrupted hold, or a held run's stopped-by actor, could not be recorded yet; absent when the replica is not the execution leader.
               schema:
                 type: string
         default:
@@ -689251,14 +689251,14 @@ paths:
               example:
                 error: Insufficient permissions for this operation.
         "503":
-          description: 'Retryable: this replica is not the execution leader, or the run''s interrupted hold could not be recorded yet (then with Retry-After). Retry the request.'
+          description: 'Retryable: this replica is not the execution leader, or the run''s interrupted hold, or who stopped an already-held run (its stopped-by actor), could not be recorded yet (then with Retry-After, code run_stop_record_retry, and a ref under which the cause is logged). Retry the request; it is safe to repeat.'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
           headers:
             Retry-After:
-              description: Seconds to wait before retrying a stop whose run's interrupted hold could not be recorded yet; absent when the replica is not the execution leader.
+              description: Seconds to wait before retrying a request whose run's interrupted hold, or a held run's stopped-by actor, could not be recorded yet; absent when the replica is not the execution leader.
               schema:
                 type: string
         default:

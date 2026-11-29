@@ -74,6 +74,38 @@ type projectLiveTableRuntime struct {
 	recoveryBytes             int
 	budget                    int64
 	lastUsed                  time.Time
+	// superseded is closed (under the runner's liveTablesMu) once a later
+	// term replaces this actor or waits for it to drain: the calls still
+	// waiting in it end, as their term did.
+	superseded       chan struct{}
+	supersededClosed bool
+}
+
+// supersedeLocked ends the waits of an actor whose term ended; the caller
+// holds the runner's liveTablesMu.
+func (rt *projectLiveTableRuntime) supersedeLocked() {
+	if rt.superseded != nil && !rt.supersededClosed {
+		rt.supersededClosed = true
+		close(rt.superseded)
+	}
+}
+
+// operationContext is ctx, also ended once the actor is superseded. The
+// caller calls the returned stop when its call ends; no goroutine outlives it.
+func (rt *projectLiveTableRuntime) operationContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if rt.superseded == nil {
+		return ctx, func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	superseded := rt.superseded
+	go func() {
+		select {
+		case <-superseded:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
 }
 
 func (tr *TestRunner) projectLiveTableService() *projectLiveTableService {

@@ -76,6 +76,45 @@ func runAdoptionStoreError(err error) error {
 	return storeUnavailableError{err}
 }
 
+// publicStoreError is a read the metadata store could not serve, for a check
+// whose answer also reaches API clients: its message is the check's public
+// one, and its chain keeps the store's own failure, marked as
+// errRunAdoptionStoreUnavailable, so a run's adoption retries it (and holds
+// the run if it lasts the window) instead of failing the run.
+type publicStoreError struct {
+	message string
+	cause   error
+}
+
+func (e publicStoreError) Error() string { return e.message }
+func (e publicStoreError) Unwrap() error { return e.cause }
+
+// liveTableCheckReadError is message for err, a failed read inside a live
+// table policy or authorization check: the store's answer that the row is
+// missing (sql.ErrNoRows) is the check's definite answer, any other failure
+// (a store restarting, a statement timeout) is the store's and is marked as
+// errRunAdoptionStoreUnavailable, its cause kept but not shown.
+func liveTableCheckReadError(message string, err error) error {
+	if err == nil || !errors.Is(runAdoptionStoreError(err), errRunAdoptionStoreUnavailable) {
+		return errors.New(message)
+	}
+	return publicStoreError{message: message, cause: runAdoptionStoreError(err)}
+}
+
+// errRunAdoptionLiveTableBusy marks a live table the run uses that this
+// controller cannot restore yet, for a reason that ends on its own: the
+// table's actor from an ended term still serving its last calls (an HA-20
+// term rotation in the same process), a checkpoint for an idle release or an
+// in-flight operation finishing, or the recovery memory budget other
+// preparations hold for the moment. Preparation retries it like a store
+// outage, and holds the run if it lasts the window.
+var errRunAdoptionLiveTableBusy = errors.New("a live table the run uses is busy")
+
+// liveTableBusyError is message, marked as errRunAdoptionLiveTableBusy.
+func liveTableBusyError(message string) error {
+	return markedError{err: errors.New(message), mark: errRunAdoptionLiveTableBusy}
+}
+
 // markedError is err that also reads (errors.Is) as mark, keeping err's
 // message.
 type markedError struct {
