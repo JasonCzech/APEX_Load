@@ -78,11 +78,9 @@ func TestKeyRingRefusalIsPermanentOnlyWhenNoKeyCanStillOpen(t *testing.T) {
 	authentication := fmt.Errorf("%w: wrapped key belongs to a different KMS key", ErrUnwrapAuthentication)
 	unbound := envelopeUnusable{errors.New("wrapped key was not sealed with a KMS encryption context")}
 	outage := errors.New("AWS KMS Decrypt: connection refused")
-	throttled := &kmsStatusError{operation: "Decrypt", status: 400, errorType: "ThrottlingException"}
 	for name, tc := range map[string]struct {
 		errs                    []error
 		refused, envelope, auth bool
-		throttledActive         bool
 	}{
 		"active refused, previous refused":     {errs: []error{refused, refused}, refused: true},
 		"active refused, previous rejects":     {errs: []error{refused, authentication}, refused: true},
@@ -92,7 +90,6 @@ func TestKeyRingRefusalIsPermanentOnlyWhenNoKeyCanStillOpen(t *testing.T) {
 		"active refused, previous unreachable": {errs: []error{refused, outage}},
 		"active rejects, previous unreachable": {errs: []error{authentication, outage}},
 		"every key rejects":                    {errs: []error{authentication, authentication}, auth: true},
-		"active throttled, previous rejects":   {errs: []error{throttled, authentication}, throttledActive: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := joinKeyRingUnwrapErrors(tc.errs)
@@ -104,31 +101,6 @@ func TestKeyRingRefusalIsPermanentOnlyWhenNoKeyCanStillOpen(t *testing.T) {
 			if !errors.As(err, &ring) || ring.Active != tc.errs[0] || len(ring.Previous) != len(tc.errs)-1 {
 				t.Fatalf("joined = %#v; want the active key's own error kept", err)
 			}
-			if errors.Is(ring.Active, ErrKeyServiceThrottled) != tc.throttledActive {
-				t.Fatalf("active throttled = %v", errors.Is(ring.Active, ErrKeyServiceThrottled))
-			}
 		})
-	}
-}
-
-// A throttle is ErrKeyServiceThrottled, and an answer carries its status; a
-// call that got no answer carries none.
-func TestKeyServiceAnswersAreClassified(t *testing.T) {
-	for _, tc := range []struct {
-		err       error
-		throttled bool
-		status    int
-		answered  bool
-	}{
-		{err: &kmsStatusError{operation: "Decrypt", status: 400, errorType: "ThrottlingException"}, throttled: true, status: 400, answered: true},
-		{err: &kmsStatusError{operation: "Decrypt", status: 500, errorType: "KMSInternalException"}, status: 500, answered: true},
-		{err: &azureStatusError{operation: "unwrapkey", status: 429}, throttled: true, status: 429, answered: true},
-		{err: &azureStatusError{operation: "unwrapkey", status: 403}, status: 403, answered: true},
-		{err: fmt.Errorf("Azure Key Vault unwrapkey: %w", errors.New("dial tcp: i/o timeout"))},
-	} {
-		status, answered := KeyServiceStatus(fmt.Errorf("wrapped: %w", tc.err))
-		if errors.Is(tc.err, ErrKeyServiceThrottled) != tc.throttled || status != tc.status || answered != tc.answered {
-			t.Errorf("%v: throttled %v, status %d %v; want %v, %d %v", tc.err, errors.Is(tc.err, ErrKeyServiceThrottled), status, answered, tc.throttled, tc.status, tc.answered)
-		}
 	}
 }

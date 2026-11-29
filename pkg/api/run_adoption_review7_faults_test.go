@@ -8,7 +8,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -25,19 +24,23 @@ type answeredKeyError struct {
 	text   string
 }
 
-func (e answeredKeyError) Error() string         { return e.text }
-func (e answeredKeyError) KeyServiceStatus() int { return e.status }
+func (e answeredKeyError) Error() string { return e.text }
 
 // scriptedKeyService fails the calls whose AAD names a run in fail with that
 // run's error (nil: hang until the call's context ends); other calls pass.
+// calls, when set, counts the failed calls.
 type scriptedKeyService struct {
 	keywrap.KeyWrapper
-	fail map[string]error
+	fail  map[string]error
+	calls *atomic.Int32
 }
 
 func (k scriptedKeyService) intercept(ctx context.Context, aad []byte) error {
 	for id, err := range k.fail {
 		if bytes.Contains(aad, []byte(id)) {
+			if k.calls != nil {
+				k.calls.Add(1)
+			}
 			if err == nil {
 				<-ctx.Done()
 				return ctx.Err()
@@ -70,18 +73,21 @@ func allRuns(n int, err error) map[string]error {
 	return fail
 }
 
-// H1: a black-holed key service (every call hangs past the window) is this
-// controller's key fault: it hands off, holding no run, rather than holding
-// every run for the window that ended inside a key call.
-func TestRunAdoptionHungKeyServiceHandsOff(t *testing.T) {
+// Round 8 rule: a black-holed key service (every call hangs past the
+// window) holds every run when the window ends; recovery completes and the
+// controller keeps leading.
+func TestRunAdoptionHungKeyServiceHoldsTheRuns(t *testing.T) {
 	runner, tests, _ := keyServiceAdoptionFixture(t, 3)
 	runner.continuityKeyWrapper = scriptedKeyService{KeyWrapper: runner.continuityKeyWrapper, fail: allRuns(3, nil)}
-	if err := runner.adoptOrphanedRuns(); !errors.Is(err, errRunAdoptionHandedOff) {
-		t.Fatalf("Phase A = %v, want a hand-off", err)
+	if err := runner.adoptOrphanedRuns(); err != nil {
+		t.Fatalf("Phase A = %v", err)
+	}
+	if !runner.leadership.IsLeader() {
+		t.Fatal("stepped down for a hung key service")
 	}
 	for id, test := range tests {
-		if held, reason := heldInterrupted(runner, test); held {
-			t.Errorf("run %s was held (%q) by the controller that cannot reach its key service", id, reason)
+		if held, reason := heldInterrupted(runner, test); !held || !strings.Contains(reason, errRunAdoptionPrepDeadline.Error()) {
+			t.Errorf("run %s = held %v, reason %q; want held for the window", id, held, reason)
 		}
 	}
 }
@@ -128,124 +134,93 @@ func TestRunAdoptionUnboundEnvelopeHoldsTheRun(t *testing.T) {
 	}
 }
 
-// M1 / design rule 2: a throttle, or a key service failing for everyone (5xx),
-// is shared by the controllers: the runs are held and leadership stays, so it
-// cannot bounce between replicas while the grace runs out.
-func TestRunAdoptionSharedKeyServiceConditionsDoNotHandOff(t *testing.T) {
+// Round 8 rule 2: transient key-service errors (throttled, 5xx, an expired
+// credential or bad signature, Azure 401) are retried until the window ends,
+// then the runs are held; the controller keeps leading.
+func TestRunAdoptionTransientKeyServiceErrorsAreRetriedThenHeld(t *testing.T) {
 	for name, err := range map[string]error{
-		"throttled": fmt.Errorf("AWS KMS Decrypt returned 400 (ThrottlingException): %w", keywrap.ErrKeyServiceThrottled),
-		"failing":   answeredKeyError{status: 503, text: "Azure Key Vault unwrapkey returned 503"},
+		"throttled":            answeredKeyError{status: 400, text: "AWS KMS Decrypt returned 400 (ThrottlingException)"},
+		"failing":              answeredKeyError{status: 503, text: "Azure Key Vault unwrapkey returned 503"},
+		"bad signature":        answeredKeyError{status: 400, text: "AWS KMS Decrypt returned 400 (InvalidSignatureException)"},
+		"expired token":        answeredKeyError{status: 400, text: "AWS KMS Decrypt returned 400 (ExpiredTokenException)"},
+		"azure unauthorized":   answeredKeyError{status: 401, text: "Azure Key Vault unwrapkey returned 401"},
+		"credential not found": errors.New("authenticate Azure Key Vault wrapping key: no workload identity"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			runner, tests, _ := keyServiceAdoptionFixture(t, 2)
-			runner.continuityKeyWrapper = scriptedKeyService{KeyWrapper: runner.continuityKeyWrapper, fail: allRuns(2, err)}
+			var calls atomic.Int32
+			runner.continuityKeyWrapper = scriptedKeyService{KeyWrapper: runner.continuityKeyWrapper, fail: allRuns(2, err), calls: &calls}
 			if err := runner.adoptOrphanedRuns(); err != nil {
 				t.Fatalf("Phase A = %v, want the runs held", err)
 			}
 			if !runner.leadership.IsLeader() {
-				t.Fatal("stepped down for a shared key-service condition")
+				t.Fatal("stepped down for a key-service condition")
+			}
+			if n := calls.Load(); n < 2*int32(runAdoptionPrepBudget/runAdoptionKeyRetryMaxDelay) {
+				t.Errorf("%d key-service calls for 2 runs; want each retried until the window ended", n)
 			}
 			for id, test := range tests {
-				if held, _ := heldInterrupted(runner, test); !held {
-					t.Errorf("run %s not held", id)
+				if held, reason := heldInterrupted(runner, test); !held || !strings.Contains(reason, errRunAdoptionPrepDeadline.Error()) {
+					t.Errorf("run %s = held %v, reason %q", id, held, reason)
 				}
 			}
 		})
 	}
 }
 
-// M1 / design rule 2: the step that finally failed decides. A run that was
-// throttled once and is then unreachable proves a local fault; one that was
-// unreachable and finally throttled is shared.
-func TestRunAdoptionKeyFaultIsJudgedOnTheFinalFailure(t *testing.T) {
-	throttled := fmt.Errorf("throttled: %w", keywrap.ErrKeyServiceThrottled)
-	unreachable := errors.New("dial tcp: i/o timeout")
-	if got := classifyRunAdoptionKeyFault(runAdoptionKeyServiceError("unwrap prior token", unreachable), false); got != keyFaultLocal {
-		t.Errorf("final unreachable = %d, want local", got)
-	}
-	if got := classifyRunAdoptionKeyFault(runAdoptionKeyServiceError("unwrap prior token", throttled), false); got != keyFaultShared {
-		t.Errorf("final throttle = %d, want shared", got)
-	}
-	// A previous key's outage after the active key rejected the envelope.
-	ring := &keywrap.KeyRingError{Active: fmt.Errorf("%w: another key", keywrap.ErrUnwrapAuthentication)}
-	if got := classifyRunAdoptionKeyFault(runAdoptionKeyServiceError("unwrap prior token", ring), false); got != keyFaultPrevious {
-		t.Errorf("previous key outage = %d, want previous", got)
-	}
-	// The active key's service rejected the envelope itself: the key works.
-	answered := fmt.Errorf("%w: %w", keywrap.ErrUnwrapAuthentication, answeredKeyError{status: 400, text: "InvalidCiphertextException"})
-	if got := classifyRunAdoptionKeyFault(runAdoptionUnwrapError("unwrap prior token", answered), false); got != keyFaultWorked {
-		t.Errorf("answered rejection = %d, want worked", got)
+// Round 8 (L6): a key-service step the window ended before it began is not
+// run, and is a window deadline, not a key-service failure.
+func TestRunAdoptionKeyStepAfterTheWindowIsADeadline(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ran := false
+	err := retryRunAdoptionKeyAccess(ctx, func() error {
+		ran = true
+		return nil
+	})
+	if ran || !errors.Is(err, errRunAdoptionPrepDeadline) || errors.Is(err, errRunAdoptionKeyAccess) {
+		t.Fatalf("step ran %v, err %v; want a deadline without running it", ran, err)
 	}
 }
 
-// M2: a run with a problem of its own (key material another key sealed) does
-// not veto the hand-off of the runs this controller cannot open for its own
-// key fault: it is held, and the others are handed off unheld.
-func TestRunAdoptionPerRunProblemDoesNotVetoTheHandoff(t *testing.T) {
-	runner, tests, _ := keyServiceAdoptionFixture(t, 3)
-	fail := allRuns(3, errors.New("dial tcp: i/o timeout"))
-	fail["kms-run-00"] = fmt.Errorf("%w: wrapped key belongs to a different KMS key", keywrap.ErrUnwrapAuthentication)
-	runner.continuityKeyWrapper = scriptedKeyService{KeyWrapper: runner.continuityKeyWrapper, fail: fail}
-	if err := runner.adoptOrphanedRuns(); !errors.Is(err, errRunAdoptionHandedOff) {
-		t.Fatalf("Phase A = %v, want a hand-off", err)
-	}
-	if held, _ := heldInterrupted(runner, tests["kms-run-00"]); !held {
-		t.Error("the run another key sealed was not held")
-	}
-	for _, id := range []string{"kms-run-01", "kms-run-02"} {
-		if held, reason := heldInterrupted(runner, tests[id]); held {
-			t.Errorf("handed-off run %s was held: %q", id, reason)
-		}
-	}
-}
-
-// M1 / design rule 3: one hand-off per fault episode. A controller that hits
-// the same key fault within the adoption grace of a recorded hand-off (every
-// controller fails in turn, or a lone replica takes the term back) holds the
-// runs instead of handing off again; the hand-off cooldown is short, so a lone
-// replica is back within the grace; a marker older than the grace is replaced.
-func TestRunAdoptionKeyFaultHandsOffOncePerEpisode(t *testing.T) {
-	runner, tests, _ := keyServiceAdoptionFixture(t, 2)
-	runner.continuityKeyWrapper = scriptedKeyService{KeyWrapper: runner.continuityKeyWrapper, fail: allRuns(2, errors.New("dial tcp: i/o timeout"))}
-	// An outage, so each pass takes the whole window.
-	if err := runner.adoptOrphanedRuns(); !errors.Is(err, errRunAdoptionHandedOff) {
-		t.Fatalf("first pass = %v, want a hand-off", err)
-	}
-	runner.leadership.mu.Lock()
-	cooldown := time.Until(runner.leadership.acquireNotBefore)
-	runner.leadership.mu.Unlock()
-	if cooldown <= 0 || cooldown > runAdoptionKeyFaultHandoffCooldown {
-		t.Errorf("hand-off cooldown = %s, want at most %s", cooldown.Round(time.Millisecond), runAdoptionKeyFaultHandoffCooldown)
-	}
-	raw, err := runner.testStore.(installationKeyCanaryStore).GetSetting(runAdoptionKeyFaultHandoffSetting)
-	if err != nil || raw == "" {
-		t.Fatalf("hand-off marker = %q, %v", raw, err)
-	}
-	// The same fault, the next term (a lone replica back after its cooldown).
-	reacquireAfterHandoff(t, runner.leadership)
-	if err := runner.adoptOrphanedRuns(); err != nil {
-		t.Fatalf("second pass = %v, want the runs held", err)
-	}
-	if !runner.leadership.IsLeader() {
-		t.Fatal("handed off twice in one fault episode")
-	}
-	for id, test := range tests {
-		if held, _ := heldInterrupted(runner, test); !held {
-			t.Errorf("run %s not held on the second hand-off of the episode", id)
-		}
-	}
-	// A marker older than the grace does not count.
-	if fresh, err := runner.claimRunAdoptionKeyFaultHandoff(1<<40, defaultRunAdoptionGrace); err != nil || fresh {
-		t.Fatalf("a fresh marker allowed another hand-off: %v %v", fresh, err)
-	}
-	stale, _ := json.Marshal(runAdoptionKeyFaultHandoffMarker{Generation: 1, At: time.Now().Add(-2 * defaultRunAdoptionGrace)})
-	store := runner.testStore.(installationKeyCanaryStore)
-	current, _ := store.GetSetting(runAdoptionKeyFaultHandoffSetting)
-	if ok, err := store.CompareAndSwapSetting(runAdoptionKeyFaultHandoffSetting, current, string(stale)); err != nil || !ok {
+// Round 8 (M4): a live-table key no configured key can open (the active key
+// rejects it and the previous key that sealed it is refused) is a permanent
+// mismatch, as on the token path, not a key-service outage retried for the
+// whole window.
+func TestLiveTableKeyEnvelopeUnusableIsAPermanentMismatch(t *testing.T) {
+	runner, _, test := newLiveRuntimeFixture(t, "durable", "discard")
+	sealedBy := runner.continuityKeyWrapper
+	ring, err := keywrap.NewKeyRingWrapper(testWrappingKey(t, 8, "new-active"), &refusingKeyService{KeyWrapper: sealedBy})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if fresh, err := runner.claimRunAdoptionKeyFaultHandoff(1<<40, defaultRunAdoptionGrace); err != nil || !fresh {
-		t.Fatalf("a stale marker refused the hand-off: %v %v", fresh, err)
+	runner.continuityKeyWrapper = ring
+	term, err := runner.captureExecutionLeaseTerm()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = runner.restoreLiveTables(context.Background(), test, term)
+	var unrecoverable liveTableRestoreUnrecoverable
+	if !errors.Is(err, errRunAdoptionKeyMismatch) || errors.Is(err, errRunAdoptionKeyAccess) || !errors.As(err, &unrecoverable) {
+		t.Fatalf("restore = %v; want a permanent mismatch", err)
+	}
+}
+
+// Round 8 (L7): the start-up probe skips a sealed item no configured key can
+// open (ErrEnvelopeUnusable): it neither opens nor refuses the keys, and the
+// probe goes on instead of failing as an outage.
+func TestSealedDataProbeSkipsAnUnusableEnvelope(t *testing.T) {
+	ctx := context.Background()
+	store := testCanaryStore(t)
+	installed := testWrappingKey(t, 1, "installed")
+	sealContinueRuns(t, store, installed, map[string]string{"ended-run": "COMPLETE"})
+	unusable := scriptedKeyService{KeyWrapper: installed, fail: map[string]error{"ended-run": fmt.Errorf("unbound: %w", keywrap.ErrEnvelopeUnusable)}}
+	runner := NewTestRunner(10, NewHub(), store, WithRunContinuityKeyWrapper(unusable), WithExecutionLeadership(newExecutionLeadership(store, "starting")))
+	t.Cleanup(runner.beginShutdown)
+	server := &Server{runner: runner, store: store}
+	found, err := server.installationSealedDataProbe(ctx, unusable)
+	if err != nil || found.opened != 0 || found.activeRefused != 0 || found.staleRefused != 0 {
+		t.Fatalf("probe = %+v, %v; want the item skipped", found, err)
 	}
 }
 

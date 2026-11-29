@@ -228,13 +228,11 @@ func TestRunAdoptionPermanentKeyRefusalHoldsThatRunAtOnce(t *testing.T) {
 	}
 }
 
-// H2 / design rule 4: when no run could be prepared because this
-// controller's key service fails for every run (a missing workload identity,
-// a network policy, a disabled key), the controller hands off at once: the
-// runs are not held, it steps down for the recovery cooldown before the epoch
-// keeper's claim could fence the orphans, and the keeper never claims the
-// term.
-func TestRunAdoptionControllerLocalKeyFaultHandsOffAtOnce(t *testing.T) {
+// Round 8 rule (no key-fault hand-off): when every run's key service fails
+// (a missing workload identity, a network policy, a disabled key), the runs
+// are held, the pass completes, and the controller keeps leading: a key fault
+// never blocks admission, and the epoch keeper claims as usual.
+func TestRunAdoptionKeyFaultForEveryRunHoldsThemAndRecoveryCompletes(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		transient bool
@@ -244,49 +242,38 @@ func TestRunAdoptionControllerLocalKeyFaultHandsOffAtOnce(t *testing.T) {
 		{name: "a key service this controller cannot reach", transient: true, within: runAdoptionPrepBudget + runAdoptionStepFloor},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			runner, tests, all := keyServiceAdoptionFixture(t, 3)
+			runner, tests, _ := keyServiceAdoptionFixture(t, 3)
 			runner.continuityKeyWrapper = &refusingKeyService{KeyWrapper: runner.continuityKeyWrapper, transient: tc.transient}
-			_, generation := runner.leadership.executionLeaseTerm()
 			started := time.Now()
-			err := runner.adoptOrphanedRuns()
-			elapsed := time.Since(started)
-			if !errors.Is(err, errRunAdoptionHandedOff) {
-				t.Fatalf("Phase A = %v, want a hand-off", err)
+			if err := runner.adoptOrphanedRuns(); err != nil {
+				t.Fatalf("Phase A = %v, want the runs held and recovery complete", err)
 			}
-			if elapsed > tc.within || elapsed >= runAdoptionKeeperWait {
-				t.Errorf("hand-off after %s; the keeper claims at %s", elapsed.Round(time.Millisecond), runAdoptionKeeperWait)
+			if elapsed := time.Since(started); elapsed > tc.within {
+				t.Errorf("Phase A took %s", elapsed.Round(time.Millisecond))
 			}
-			if runner.leadership.IsLeader() || runner.runAdoptionHandoff.Load() != generation {
-				t.Fatalf("leader %v, hand-off generation %d (term %d): want stepped down", runner.leadership.IsLeader(), runner.runAdoptionHandoff.Load(), generation)
-			}
-			if _, _, _, claimErr := runner.generatorExecutionClaim(); claimErr == nil {
-				t.Fatal("the keeper could still claim the handed-off term")
+			if !runner.leadership.IsLeader() {
+				t.Fatal("the controller stepped down for a key fault")
 			}
 			for id, test := range tests {
-				if held, reason := heldInterrupted(runner, test); held || test.adoptedResume != nil {
-					t.Errorf("run %s was held (%q) or adopted by the controller that handed off", id, reason)
+				if held, reason := heldInterrupted(runner, test); !held || !strings.Contains(reason, "pending FAILED cleanup proof") {
+					t.Errorf("run %s = held %v, reason %q; want held, to end FAILED", id, held, reason)
 				}
-			}
-			if claimed := claimedGenerators(all); claimed != 0 {
-				t.Errorf("%d generators were claimed", claimed)
 			}
 		})
 	}
 }
 
-// Design rule 4: while this controller's own key is unverified, a run whose
-// key material it does not open counts against the key: the controller hands
-// off instead of holding every run.
-func TestRunAdoptionUnverifiedKeyThatOpensNoRunHandsOff(t *testing.T) {
+// Round 8 rule: a run whose key material the controller's key does not open
+// is held as a mismatch, whether or not the controller's own key is verified.
+func TestRunAdoptionKeyThatOpensNoRunHoldsThem(t *testing.T) {
 	runner, tests, _ := keyServiceAdoptionFixture(t, 2)
-	runner.continuityKeyWrapper = testWrappingKey(t, 9, "unverified-wrong")
-	runner.continuityKeyUnverified.Store(true)
-	if err := runner.adoptOrphanedRuns(); !errors.Is(err, errRunAdoptionHandedOff) {
-		t.Fatalf("Phase A = %v, want a hand-off", err)
+	runner.continuityKeyWrapper = testWrappingKey(t, 9, "wrong")
+	if err := runner.adoptOrphanedRuns(); err != nil {
+		t.Fatalf("Phase A = %v", err)
 	}
 	for id, test := range tests {
-		if held, _ := heldInterrupted(runner, test); held {
-			t.Errorf("run %s was held against an unverified key", id)
+		if held, reason := heldInterrupted(runner, test); !held || !strings.Contains(reason, errRunAdoptionKeyMismatch.Error()) {
+			t.Errorf("run %s = held %v, reason %q; want held as a mismatch", id, held, reason)
 		}
 	}
 }

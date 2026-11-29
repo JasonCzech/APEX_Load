@@ -883,35 +883,11 @@ func TestStoppingRunWithUnprovableCheckpointDoesNotRetryForever(t *testing.T) {
 	}
 }
 
-// reacquireAfterHandoff makes the leadership that handed its term off lead
-// again under a new term once its cooldown is waived, as a successor would.
-func reacquireAfterHandoff(t *testing.T, leadership *executionLeadership) {
-	t.Helper()
-	// The hand-off releases its lease token on the leadership's callback
-	// worker: contend until that release has landed.
-	deadline := time.Now().Add(10 * time.Second)
-	for !leadership.IsLeader() {
-		if time.Now().After(deadline) {
-			t.Fatal("no successor term after the hand-off")
-		}
-		leadership.mu.Lock()
-		leadership.acquireNotBefore = time.Time{}
-		leadership.mu.Unlock()
-		leadership.tick()
-		if !leadership.IsLeader() {
-			time.Sleep(20 * time.Millisecond)
-		}
-	}
-}
-
-// A stopping run's key-service outage through the preparation window: when
-// the active key could not be used at all (its unwrap fails), the controller
-// hands the term off and changes no run, and a successor term adopts it once
-// the key service answers (review round 6, design rule 4); when the prior
-// token opened and only the seal failed, a key-service call succeeded, so the
-// fault is not this controller's alone and the run is held, keeping its
-// operator stop's ABORTED outcome (round 7, design rule 2).
-func TestStoppingRunKeyOutageHandsOffOrIsHeldByWhatFailed(t *testing.T) {
+// A stopping run whose key service is out through the preparation window
+// (the unwrap of its prior token, or the seal of its successor) is held,
+// keeping its operator stop's ABORTED outcome, and the pass completes: a key
+// fault never hands the term off (review round 8).
+func TestStoppingRunKeyOutageThroughTheWindowIsHeld(t *testing.T) {
 	for _, operation := range []string{"unwrap", "wrap"} {
 		t.Run(operation, func(t *testing.T) {
 			runner, store, _ := newAdoptionTestRunner(t)
@@ -932,33 +908,12 @@ func TestStoppingRunKeyOutageHandsOffOrIsHeldByWhatFailed(t *testing.T) {
 				wrapper.failWrap.Store(true)
 			}
 			runner.continuityKeyWrapper = wrapper
-			if operation == "wrap" {
-				if err := runner.adoptOrphanedRuns(); err != nil {
-					t.Fatalf("a seal outage after the prior token opened: %v", err)
-				}
-				record, err := store.GetTest(test.ID)
-				if err != nil || record.Status != "STOPPING" || !hasInterruptedDistributedStopReason(record.Error) || !strings.Contains(record.Error, "pending ABORTED cleanup proof") {
-					t.Fatalf("seal outage = %+v, %v; want held, to end ABORTED", record, err)
-				}
-				return
-			}
-			if err := runner.adoptOrphanedRuns(); !errors.Is(err, errRunAdoptionHandedOff) {
-				t.Fatalf("key-service outage did not hand the term off: %v", err)
+			if err := runner.adoptOrphanedRuns(); err != nil {
+				t.Fatalf("a key-service outage through the window: %v", err)
 			}
 			record, err := store.GetTest(test.ID)
-			if err != nil || record.Status != "STOPPING" || record.EndTime != nil || test.adoptedResume != nil {
-				t.Fatalf("transient key failure changed run state: %+v, %v", record, err)
-			}
-			wrapper.failUnwrap.Store(false)
-			wrapper.failWrap.Store(false)
-			reacquireAfterHandoff(t, runner.leadership)
-			if err := runner.adoptOrphanedRuns(); err != nil {
-				t.Fatalf("the successor term's adoption did not recover: %v", err)
-			}
-			runner.resumeAdoptedRuns()
-			record, err = store.GetTest(test.ID)
-			if err != nil || record.Status != "ABORTED" || record.EndTime == nil {
-				t.Fatalf("recovered stop did not finish: %+v, %v", record, err)
+			if err != nil || record.Status != "STOPPING" || !hasInterruptedDistributedStopReason(record.Error) || !strings.Contains(record.Error, "pending ABORTED cleanup proof") {
+				t.Fatalf("outage = %+v, %v; want held, to end ABORTED", record, err)
 			}
 		})
 	}

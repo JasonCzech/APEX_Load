@@ -262,19 +262,11 @@ func (e *azureStatusError) Error() string {
 
 // Is makes forbidden (the identity lacks the key permission, or the key is
 // disabled) and not found (deleted, or no such version), which do not change
-// on a retry, ErrKeyServiceRefused, and a throttle ErrKeyServiceThrottled.
+// on a retry, ErrKeyServiceRefused. Anything else (a throttle, a server
+// error, an expired credential) may change and is retried by callers.
 func (e *azureStatusError) Is(target error) bool {
-	switch target {
-	case ErrKeyServiceRefused:
-		return e.status == http.StatusForbidden || e.status == http.StatusNotFound
-	case ErrKeyServiceThrottled:
-		return e.status == http.StatusTooManyRequests
-	}
-	return false
+	return target == ErrKeyServiceRefused && (e.status == http.StatusForbidden || e.status == http.StatusNotFound)
 }
-
-// KeyServiceStatus is the HTTP status Key Vault answered with.
-func (e *azureStatusError) KeyServiceStatus() int { return e.status }
 
 // RotateWrappedKey unwraps a data-encryption key with current and re-wraps the
 // exact same plaintext key material under next using the same AAD.

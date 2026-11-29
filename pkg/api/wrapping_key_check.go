@@ -354,6 +354,11 @@ func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywra
 			return false, nil
 		case errors.Is(err, keywrap.ErrUnwrapAuthentication):
 			return true, nil
+		case errors.Is(err, keywrap.ErrEnvelopeUnusable):
+			// The item itself cannot be opened (the key that sealed it is
+			// refused, or it lacks a binding): it neither opens nor refuses
+			// the configured keys, so it is skipped.
+			return false, nil
 		default:
 			return false, err
 		}
@@ -623,14 +628,9 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 // a multiple of the recheck interval.
 const wrappingKeyRecheckMaxWait = 8
 
-// recordWrappingKeyStatus records status for readiness, and tells the runner
-// whether the key is unverified (a run's key material it does not open then
-// counts against the key).
+// recordWrappingKeyStatus records status for readiness.
 func (s *Server) recordWrappingKeyStatus(status wrappingKeyCheckStatus) {
 	s.wrappingKey.recordStatus(status)
-	if s.runner != nil {
-		s.runner.continuityKeyUnverified.Store(status.unverified)
-	}
 }
 
 // recheckInstallationWrappingKey completes, in the background, a check the

@@ -255,23 +255,18 @@ func (e *kmsStatusError) Error() string {
 }
 
 // Is makes a refusal of the key itself (disabled, pending deletion, deleted,
-// or not usable by this identity) ErrKeyServiceRefused, which retrying does
-// not change, and a throttle ErrKeyServiceThrottled.
+// or not usable by this identity) ErrKeyServiceRefused: retrying does not
+// change it.
 func (e *kmsStatusError) Is(target error) bool {
-	switch target {
-	case ErrKeyServiceRefused:
-		switch kmsErrorCode(e.errorType) {
-		case "DisabledException", "KMSInvalidStateException", "AccessDeniedException", "NotFoundException":
-			return true
-		}
-	case ErrKeyServiceThrottled:
-		return e.status == http.StatusTooManyRequests || kmsErrorCode(e.errorType) == "ThrottlingException"
+	if target != ErrKeyServiceRefused {
+		return false
+	}
+	switch kmsErrorCode(e.errorType) {
+	case "DisabledException", "KMSInvalidStateException", "AccessDeniedException", "NotFoundException":
+		return true
 	}
 	return false
 }
-
-// KeyServiceStatus is the HTTP status KMS answered with.
-func (e *kmsStatusError) KeyServiceStatus() int { return e.status }
 
 // ciphertextRejected reports a Decrypt refusal that names the ciphertext or
 // key, not the service.
