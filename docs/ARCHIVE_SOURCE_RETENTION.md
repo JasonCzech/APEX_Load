@@ -111,7 +111,8 @@ cannot enlarge an already frozen run ceiling.
 
 These limits cover the collection cache; transfer spools, merged sources, producer
 archives, filesystem metadata and publication backlog still require separate sizing.
-No unconfirmed cache evidence is automatically pruned. Terminal bound runs now have
+No unconfirmed cache evidence of a required source is automatically pruned; the
+replaced-generator rules below are the only exceptions. Terminal bound runs now have
 a durable, bounded collection retry worker as described below.
 This cache has source/unit/database validation; deployed fault qualification is pending.
 
@@ -203,6 +204,47 @@ an explicitly partial archive; no usable sources or invalid retained evidence ma
 collection exhausted while preserving files. Shutdown or leadership cancellation
 leaves the final decision for a later owner. Existing merged sources are recovered
 through the same terminal-incarnation and integrity fences instead of being replaced.
+
+### Replaced generator archives
+
+In a run with `assignment.tolerate_generator_loss`, a generator that was fenced
+and replaced by evacuation is a replaced source. Its archive is optional: when
+it cannot be fetched (the generator died with it), collection continues with
+the other sources and the run keeps its outcome, normally `COMPLETE`, instead
+of failing at the archive stage. The manifest's source coverage records the
+source as not collected, and every export status carries
+`N replaced generator archive(s) were not collected; complete export cannot be
+verified` (a count, never generator names). A replaced archive that is fetched
+is merged like any other. Every generator that was not replaced stays required.
+
+The replaced set is recorded with the collection intent
+(`replaced_sources_json`), so the retry worker and a successor controller apply
+the same rule. A generator evacuated and later reused by the same run is
+required again from its reuse: it is not in the replaced set, and its archive
+is required. The time between its evacuation and its reuse (its reuse gap)
+is not required for telemetry coverage; see `telemetry_coverage` below.
+
+A cached copy of a replaced source is the only cache evidence that can be
+removed before publication confirms it. When a required source does not fit
+the per-run ceiling, this run's cached replaced sources are evicted first
+(their SQL anchors, then their directories). Cleanup also removes a copy whose
+anchor is gone (an eviction on another root, or one whose directory removal
+failed), the copy of a replaced source the published archive did not collect,
+and this root's cache directory for a deleted test or a superseded intent
+token. Empty token and test directories go with their last copy. A root whose
+remaining copies are all ones the published archive did not collect reads the
+published manifest once and then remembers, in memory, that nothing there is
+retirable until the catalog record or the copies change; a restart reads it
+again. Repeated cleanup faults are logged when the error changes and at most
+hourly otherwise.
+
+Upgrade caveat: the replaced set, the source ledger's evacuation flags
+(`Evacuated`) and reuse gaps (`RequirementGaps`) are new checkpoint and intent
+fields. During a rolling upgrade, a controller built before them that adopts
+or retries the run ignores them: it treats every generator as required, so the
+run can again end `FAILED` at the archive stage, and it counts a reuse gap as
+required, unknown time. Neither leads to a wrong archive or to coverage
+overstated; finish the upgrade before relying on tolerated generator loss.
 
 Recovered manifests retain the exact durable terminal outcome and completion time.
 They use best-effort coverage and an explicit incompleteness notice even when all
@@ -556,7 +598,12 @@ some generator was required then and every generator required then was
 observed: each is required from its assignment (or first publication) until
 its retirement — an evacuation, its terminal publication, or completion
 before an HA adoption — and a placed generator this controller has no record
-of for the whole window. Time no observation covers, time no generator was
+of for the whole window. A generator evacuated and later reused is required
+again from its reuse; the time between the evacuation and the reuse (its
+reuse gap) is not required. Reuse gaps are kept in the source ledger and its
+HA checkpoint, merged when they overlap (a successor's clock can be behind
+its predecessor's), and capped at 128 per generator: past that the shortest
+gap counts as required again, which can only add unknown time. Time no observation covers, time no generator was
 required for, an unclassified or `unscored` interval, and time before an HA
 adoption are unknown, never healthy. A run is distributed when it has a
 source ledger, clients or a durable generator placement (a local run's

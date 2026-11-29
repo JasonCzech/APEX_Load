@@ -216,10 +216,20 @@ func TestTelemetryCheckpointKeepsReuseGaps(t *testing.T) {
 	if _, requirements, _ := restored.coverageSnapshot(); len(requirements["gen-2"].gaps) != 0 {
 		t.Fatalf("a checkpoint without the field restored gaps %v", requirements["gen-2"].gaps)
 	}
+	// Unsorted or overlapping gaps (a clock step) are normalised, not refused.
+	unsorted := cp
+	unsorted.RequirementGaps = map[string][][2]int64{"gen-2": {{50, 60}, {10, 30}, {20, 40}}}
+	if restored, err = decode(t, unsorted); err != nil {
+		t.Fatalf("unsorted, overlapping gaps refused: %v", err)
+	}
+	if _, requirements, _ := restored.coverageSnapshot(); !reflect.DeepEqual(requirements["gen-2"].gaps, [][2]int64{{10, 40}, {50, 60}}) {
+		t.Fatalf("normalised gaps = %v", requirements["gen-2"].gaps)
+	}
 	for name, gaps := range map[string]map[string][][2]int64{
 		"unknown source": {"gen-9": wantGap},
 		"empty span":     {"gen-2": {{10, 10}}},
-		"overlapping":    {"gen-2": {{10, 30}, {20, 40}}},
+		"negative span":  {"gen-2": {{40, 20}}},
+		"before epoch":   {"gen-2": {{-10, 20}}},
 		"no gaps":        {"gen-2": {}},
 	} {
 		invalid := cp

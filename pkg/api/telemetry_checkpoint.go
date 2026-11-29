@@ -380,7 +380,7 @@ func captureTelemetryCheckpointLocked(test *ManagedTest) telemetryCheckpoint {
 			if cp.RequirementGaps == nil {
 				cp.RequirementGaps = map[string][][2]int64{}
 			}
-			cp.RequirementGaps[source] = append([][2]int64(nil), r.gaps...)
+			cp.RequirementGaps[source] = normalizedRequirementGaps(r.gaps)
 		}
 	}
 	sort.Strings(cp.Evacuated)
@@ -583,12 +583,14 @@ func decodeTelemetryCheckpoint(raw string, revision int64, test *ManagedTest, mi
 		if requirement == nil || len(gaps) == 0 || len(gaps) > maxTelemetrySourceRanges {
 			return nil, a, fmt.Errorf("invalid requirement gaps")
 		}
-		for i, gap := range gaps {
-			if gap[0] <= 0 || gap[1] <= gap[0] || i > 0 && gap[0] < gaps[i-1][1] {
+		for _, gap := range gaps {
+			if gap[0] <= 0 || gap[1] <= gap[0] {
 				return nil, a, fmt.Errorf("invalid requirement gaps")
 			}
 		}
-		requirement.gaps = append([][2]int64(nil), gaps...)
+		// Order and overlap are normalised, not refused: a writer whose clock
+		// stepped back records them so.
+		requirement.gaps = normalizedRequirementGaps(gaps)
 	}
 	for i, source := range cp.Evacuated {
 		requirement := l.requirements[source]

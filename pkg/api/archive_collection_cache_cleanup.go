@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -206,8 +207,17 @@ func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *
 	if !os.SameFile(info, candidate.identity) {
 		return errors.New("collection cache directory changed after discovery")
 	}
-	if err := pruneUnanchoredCollectionTargets(ctx, tokenRoot, intent); err != nil {
+	pruned, err := pruneUnanchoredCollectionTargets(ctx, tokenRoot, intent)
+	if err != nil {
 		return err
+	}
+	if pruned {
+		// The prune may have taken the last copy here: the now-empty token
+		// and test directories go too, so later passes do not rediscover
+		// them; a non-empty one stays.
+		if err := tr.removeEmptyCollectionDirectories(ctx, root, candidate); err != nil {
+			return err
+		}
 	}
 	if !intent.Resolved || len(intent.CachedSources) == 0 {
 		return nil
@@ -309,13 +319,22 @@ func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *
 	}
 	// Whatever was retired last, the intent's now-empty directories go too,
 	// so a later pass does not rediscover them; a non-empty one stays.
+	return tr.removeEmptyCollectionDirectories(ctx, root, candidate)
+}
+
+// removeEmptyCollectionDirectories removes the candidate's token directory and
+// then its test directory, each only when empty, under the cache capacity
+// lock. A removed token directory takes its remembered verdict with it.
+func (tr *TestRunner) removeEmptyCollectionDirectories(ctx context.Context, root *os.Root, candidate collectionCacheCleanupCandidate) error {
 	unlock, err := lockArchiveNamespace(ctx, "_collection_locks", "capacity.lock")
 	if err != nil {
 		return err
 	}
-	_ = root.Remove(filepath.Join(candidate.testID, candidate.token))
+	defer unlock()
+	if root.Remove(filepath.Join(candidate.testID, candidate.token)) == nil {
+		forgetKeptCollectionCacheVerdicts(tr, candidate.testID, candidate.token)
+	}
 	_ = root.Remove(candidate.testID)
-	unlock()
 	return nil
 }
 
@@ -419,6 +438,7 @@ func (tr *TestRunner) reclaimOrphanCollectionCache(ctx context.Context, root *os
 	if err := testRoot.RemoveAll(candidate.token); err != nil {
 		return err
 	}
+	forgetKeptCollectionCacheVerdicts(tr, candidate.testID, candidate.token)
 	if err := syncOpenedArchiveDirectory(testRoot); err != nil {
 		return err
 	}
@@ -435,7 +455,8 @@ func (tr *TestRunner) reclaimOrphanCollectionCache(ctx context.Context, root *os
 // every save on this root holds for its whole stage, so no save of the same
 // run is in progress here; removal also takes the cache capacity lock, so no
 // usage walk sees an entry vanish part way.
-func pruneUnanchoredCollectionTargets(ctx context.Context, tokenRoot *os.Root, intent *storage.RunArchiveCollectionIntent) error {
+// It reports whether it removed anything.
+func pruneUnanchoredCollectionTargets(ctx context.Context, tokenRoot *os.Root, intent *storage.RunArchiveCollectionIntent) (bool, error) {
 	anchored := make(map[string]bool, len(intent.CachedSources))
 	for target := range intent.CachedSources {
 		anchored[sha256BytesHex([]byte(target))] = true
@@ -447,16 +468,16 @@ func pruneUnanchoredCollectionTargets(ctx context.Context, tokenRoot *os.Root, i
 		}
 	}
 	if len(unanchored) == 0 {
-		return nil
+		return false, nil
 	}
 	dir, err := tokenRoot.Open(".")
 	if err != nil {
-		return err
+		return false, err
 	}
 	entries, err := dir.ReadDir(-1)
 	_ = dir.Close()
 	if err != nil {
-		return err
+		return false, err
 	}
 	var prune []string
 	for _, entry := range entries {
@@ -465,15 +486,15 @@ func pruneUnanchoredCollectionTargets(ctx context.Context, tokenRoot *os.Root, i
 		}
 	}
 	if len(prune) == 0 {
-		return nil
+		return false, nil
 	}
 	unlock, err := lockArchiveNamespace(ctx, "_collection_locks", "capacity.lock")
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer unlock()
 	if err := collectionCacheCleanupContextError(ctx); err != nil {
-		return err
+		return false, err
 	}
 	var failures []error
 	for _, name := range prune {
@@ -484,7 +505,60 @@ func pruneUnanchoredCollectionTargets(ctx context.Context, tokenRoot *os.Root, i
 	if err := syncOpenedArchiveDirectory(tokenRoot); err != nil {
 		failures = append(failures, err)
 	}
-	return errors.Join(failures...)
+	return true, errors.Join(failures...)
+}
+
+// keptCollectionCacheVerdicts remembers, in this process, publications whose
+// manifest was read and left nothing retirable on this root: a root that only
+// keeps a copy (another source the archive did not collect) then reads that
+// manifest once, not every pass. A new publication (another manifest digest),
+// another set of local copies or another replaced set is read again. It
+// keeps at most one verdict per collection directory (a new verdict replaces
+// the old one) and forgets it when that directory is removed, so it is
+// bounded by the directories on disk.
+var keptCollectionCacheVerdicts sync.Map
+
+type keptCollectionCacheVerdict struct {
+	runner                          *TestRunner
+	testID, token, manifest, copies string
+}
+
+func keptCollectionCacheKey(tr *TestRunner, intent *storage.RunArchiveCollectionIntent, manifestSHA256 string, localTargets map[string]bool) keptCollectionCacheVerdict {
+	copies := make([]string, 0, len(localTargets)+len(intent.ReplacedSources)+1)
+	for target := range localTargets {
+		copies = append(copies, target)
+	}
+	sort.Strings(copies)
+	copies = append(copies, "\x00")
+	copies = append(copies, intent.ReplacedSources...)
+	return keptCollectionCacheVerdict{runner: tr, testID: intent.TestID, token: intent.IntentToken, manifest: strings.ToLower(manifestSHA256), copies: strings.Join(copies, "\x00")}
+}
+
+// forgetKeptCollectionCacheVerdicts drops the remembered verdicts of a
+// collection whose directory is gone.
+func forgetKeptCollectionCacheVerdicts(tr *TestRunner, testID, token string) {
+	keptCollectionCacheVerdicts.Range(func(key, _ any) bool {
+		if verdict := key.(keptCollectionCacheVerdict); verdict.runner == tr && verdict.testID == testID && verdict.token == token {
+			keptCollectionCacheVerdicts.Delete(key)
+		}
+		return true
+	})
+}
+
+// collectionCleanupWarning rate-limits the cleanup's warning: an error is
+// logged when it differs from the last one logged, or an hour after it.
+type collectionCleanupWarning struct {
+	last string
+	at   time.Time
+}
+
+func (w *collectionCleanupWarning) shouldLog(err error, now time.Time) bool {
+	text := err.Error()
+	if text == w.last && now.Sub(w.at) < time.Hour {
+		return false
+	}
+	w.last, w.at = text, now
+	return true
 }
 
 func (tr *TestRunner) confirmCollectionCachePublication(ctx context.Context, intent *storage.RunArchiveCollectionIntent, localTargets map[string]bool) (*RunArchiveManifest, error) {
@@ -534,6 +608,12 @@ func (tr *TestRunner) confirmCollectionCachePublication(ctx context.Context, int
 	}
 	if record.TestID != intent.TestID || !archiveRunTimestampMatches(record.CompletedAt, *row.EndTime, tr.testStore) {
 		return nil, errors.New("published archive belongs to another terminal incarnation")
+	}
+	// This publication was already read and leaves nothing to retire here:
+	// do not read its manifest again on every pass.
+	verdict := keptCollectionCacheKey(tr, intent, record.ManifestSHA256, localTargets)
+	if _, kept := keptCollectionCacheVerdicts.Load(verdict); kept {
+		return nil, nil
 	}
 	var data []byte
 	var localRoot *os.Root
@@ -604,6 +684,8 @@ func (tr *TestRunner) confirmCollectionCachePublication(ctx context.Context, int
 		}
 	}
 	if !retirable {
+		forgetKeptCollectionCacheVerdicts(tr, intent.TestID, intent.IntentToken)
+		keptCollectionCacheVerdicts.Store(verdict, struct{}{})
 		return nil, nil
 	}
 	if localRoot != nil {
@@ -670,12 +752,13 @@ func verifyCollectionCacheForCleanup(ctx context.Context, source *cachedArchiveS
 func (tr *TestRunner) runCollectionCacheCleanup(ctx context.Context) {
 	ticker := time.NewTicker(archiveFinalizationRetryInterval)
 	defer ticker.Stop()
+	var warning collectionCleanupWarning
 	for {
 		attempt, cancel := context.WithTimeout(ctx, archiveFinalizationAttemptTimeout)
 		err := tr.retirePublishedCollectionCaches(attempt)
 		cancel()
-		if err != nil && ctx.Err() == nil {
-			slog.Warn("archive collection cache cleanup incomplete", "error", err)
+		if err != nil && ctx.Err() == nil && warning.shouldLog(err, time.Now()) {
+			slog.Warn("archive collection cache cleanup incomplete (repeats are logged at most hourly)", "error", err)
 		}
 		select {
 		case <-ctx.Done():
