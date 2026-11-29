@@ -82,6 +82,14 @@ import './CommandCenterPrototype.css'
 import { MISSING_VALUE } from './runReport/reportPresentation'
 import { formatGapToTarget, isOffTarget, profilePosition, throughputGapToTarget } from './goalThroughputModel'
 import LoadingState from './ux/LoadingState'
+import CommandCenterRightRail, { type CommandCenterRightRailTab } from './CommandCenterRightRail'
+import { isDistinctChartZoomSpan, type ChartZoomSpanState } from './commandCenterRightRailState'
+import {
+  readStoredCommandCenterRightRailCollapsed,
+  readStoredCommandCenterRightRailTab,
+  writeStoredCommandCenterRightRailCollapsed,
+  writeStoredCommandCenterRightRailTab,
+} from './commandCenterRightRailState'
 
 const TestExecutionScenarioEditor = lazy(() => import('./TestExecutionScenarioEditor'))
 
@@ -727,6 +735,10 @@ export default function CommandCenterPrototype({
   const [loadError, setLoadError] = useState('')
   const [expandedCharts, setExpandedCharts] = useState<Record<VariantId, string | null>>({ ops: null, grafana: null })
   const [activeGraphCursor, setActiveGraphCursor] = useState<GraphCursorState | null>(null)
+  const [heldGraphCursor, setHeldGraphCursor] = useState<GraphCursorState | null>(null)
+  const pendingZoomSpanRef = useRef<ChartZoomSpanState>({})
+  const [rightRailCollapsed, setRightRailCollapsed] = useState<boolean>(readStoredCommandCenterRightRailCollapsed)
+  const [activeRailTab, setActiveRailTab] = useState<CommandCenterRightRailTab>(readStoredCommandCenterRightRailTab)
   const [graphWallGroupVisibility, setGraphWallGroupVisibility] = useState<Record<string, boolean>>({})
   const [activeTableTab, setActiveTableTab] = useState<CommandTableTab>('groups')
   const [selectedEvidenceId, setSelectedEvidenceId] = useState('')
@@ -775,6 +787,9 @@ export default function CommandCenterPrototype({
     setArchiveFinalizationTimedOut(false)
     setArchiveCheckPending(false)
     setArchiveCheckError('')
+    setActiveGraphCursor(null)
+    setHeldGraphCursor(null)
+    pendingZoomSpanRef.current = {}
   }, [testId, onCancelRunAction])
   const syncedTargetsRef = useRef<Record<string, number>>({})
   const syncedTargetTestIdRef = useRef<string | null>(null)
@@ -1658,10 +1673,90 @@ export default function CommandCenterPrototype({
     }))
   }
 
+  const toggleRightRailCollapsed = useCallback(() => {
+    setRightRailCollapsed(prev => {
+      const next = !prev
+      writeStoredCommandCenterRightRailCollapsed(next)
+      return next
+    })
+  }, [])
+
+  const selectRailTab = useCallback((tab: CommandCenterRightRailTab) => {
+    setActiveRailTab(tab)
+    writeStoredCommandCenterRightRailTab(tab)
+  }, [])
+
+  const detailsTabInView = variant === 'grafana' && !rightRailCollapsed && activeRailTab === 'details'
+  const graphWallVisible = !noRequestSamples && variant === 'grafana' && runStatus !== 'RESERVED' && runStatus !== 'QUEUED'
+
+  useEffect(() => {
+    if (!graphWallVisible) {
+      pendingZoomSpanRef.current = {}
+      setActiveGraphCursor(null)
+      setHeldGraphCursor(null)
+    }
+  }, [graphWallVisible])
+
+  useEffect(() => {
+    if (!detailsTabInView) {
+      setHeldGraphCursor(null)
+    }
+  }, [detailsTabInView])
+
+  const handleGraphCursorChange = useCallback((cursor: GraphCursorState | null) => {
+    setActiveGraphCursor(cursor)
+    if (cursor !== null && detailsTabInView) {
+      setHeldGraphCursor(cursor)
+    }
+  }, [detailsTabInView])
+
+  const clearHeldGraphCursor = useCallback(() => {
+    setActiveGraphCursor(null)
+    setHeldGraphCursor(null)
+  }, [])
+
+  const handleChartMouseDown = useCallback((anchor?: ExecutionChartZoomAnchor) => {
+    if (anchor) {
+      pendingZoomSpanRef.current = { startMs: anchor.timestampMs, endMs: anchor.timestampMs }
+    }
+    onChartMouseDown(anchor)
+  }, [onChartMouseDown])
+
+  const handleChartMouseMove = useCallback((anchor?: ExecutionChartZoomAnchor) => {
+    if (anchor && typeof pendingZoomSpanRef.current.startMs === 'number') {
+      pendingZoomSpanRef.current = { ...pendingZoomSpanRef.current, endMs: anchor.timestampMs }
+    }
+    onChartMouseMove(anchor)
+  }, [onChartMouseMove])
+
+  const handleChartZoom = useCallback(() => {
+    const span = pendingZoomSpanRef.current
+    pendingZoomSpanRef.current = {}
+    if (isDistinctChartZoomSpan(span)) {
+      clearHeldGraphCursor()
+    }
+    onZoom()
+  }, [clearHeldGraphCursor, onZoom])
+
+  const handleChartResetZoom = useCallback(() => {
+    pendingZoomSpanRef.current = {}
+    clearHeldGraphCursor()
+    onResetZoom()
+  }, [clearHeldGraphCursor, onResetZoom])
+
+  const handleChartTimeRangeChange = useCallback((nextRange: ExecutionChartTimeRange) => {
+    pendingZoomSpanRef.current = {}
+    clearHeldGraphCursor()
+    onTimeRangeChange(nextRange)
+  }, [clearHeldGraphCursor, onTimeRangeChange])
+
   const selectError = (errorId: string) => {
     const error = errorPatterns.find(pattern => pattern.id === errorId)
     setActiveTableTab('errors')
     setSelectedEvidenceId('')
+    if (variant === 'ops' && activeRailTab === 'help') {
+      selectRailTab('details')
+    }
     setState(prev => ({
       ...prev,
       selectedErrorId: errorId,
@@ -1680,6 +1775,7 @@ export default function CommandCenterPrototype({
   const changeVariant = (nextVariant: VariantId) => {
     showView(experienceVersion, nextVariant)
     setActiveGraphCursor(null)
+    setHeldGraphCursor(null)
   }
 
   const toggleGraphWallGroup = (groupKey: string) => {
@@ -1699,6 +1795,7 @@ export default function CommandCenterPrototype({
   const commandCenterTopbarTarget = typeof document === 'undefined'
     ? null
     : document.querySelector<HTMLElement>('.main-topbar-page')
+  const currentHash = typeof window !== 'undefined' ? window.location.hash : ''
 
   return (
     <CommandViewMemoryContext.Provider key={viewMemory.testId} value={viewMemory.values}>
@@ -1932,9 +2029,14 @@ export default function CommandCenterPrototype({
           onOpenGroupSettings={liveMode && testId ? openGroupSettings : undefined}
           onOpenPlannedGroupSettings={plannedSettingsScope ? openPlannedGroupSettings : undefined}
           onChangeDuration={liveMode && displayTest.termination_mode !== 'iterations' && runStatus === 'RUNNING' ? () => setShowRuntimeAdjustment(true) : undefined}
+          rightRailCollapsed={rightRailCollapsed}
+          onToggleRightRailCollapsed={toggleRightRailCollapsed}
+          activeRailTab={activeRailTab}
+          onSelectRailTab={selectRailTab}
+          currentHash={currentHash}
         />
       )}
-      {!noRequestSamples && variant === 'grafana' && runStatus !== 'RESERVED' && runStatus !== 'QUEUED' && (
+      {graphWallVisible && (
         <GrafanaWallView
           runId={testId}
           variant={variant}
@@ -1958,17 +2060,25 @@ export default function CommandCenterPrototype({
           importedDashboardsError={importedDashboardsError}
           expandedChart={expandedCharts.grafana}
           onExpandedChartChange={setExpandedChartForVariant}
-          onChartMouseDown={onChartMouseDown}
-          onChartMouseMove={onChartMouseMove}
-          onZoom={onZoom}
-          onResetZoom={onResetZoom}
+          onChartMouseDown={handleChartMouseDown}
+          onChartMouseMove={handleChartMouseMove}
+          onZoom={handleChartZoom}
+          onResetZoom={handleChartResetZoom}
           showRefArea={showRefArea}
           refAreaLeft={refAreaLeft}
           refAreaEnd={refAreaEnd}
           timeRange={timeRange}
-          onTimeRangeChange={onTimeRangeChange}
-          activeCursor={activeGraphCursor}
-          onActiveCursorChange={setActiveGraphCursor}
+          onTimeRangeChange={handleChartTimeRangeChange}
+          activeCursor={activeGraphCursor ?? (detailsTabInView ? heldGraphCursor : null)}
+          onActiveCursorChange={handleGraphCursorChange}
+          suppressCursorOverlay={detailsTabInView}
+          isCursorHeld={detailsTabInView && activeGraphCursor === null && heldGraphCursor !== null}
+          onClearHeldCursor={clearHeldGraphCursor}
+          rightRailCollapsed={rightRailCollapsed}
+          onToggleRightRailCollapsed={toggleRightRailCollapsed}
+          activeRailTab={activeRailTab}
+          onSelectRailTab={selectRailTab}
+          currentHash={currentHash}
           errorPatterns={errorPatterns}
           selectedError={selectedError}
           runStatus={runStatus}
@@ -2412,6 +2522,11 @@ interface OpsCockpitViewProps {
   onOpenGroupSettings?: (groupName: string, kind: GroupSettingsDialogKind) => void
   onOpenPlannedGroupSettings?: (groupName: string) => void
   onChangeDuration?: () => void
+  rightRailCollapsed: boolean
+  onToggleRightRailCollapsed: () => void
+  activeRailTab: CommandCenterRightRailTab
+  onSelectRailTab: (tab: CommandCenterRightRailTab) => void
+  currentHash?: string
 }
 
 interface GrafanaWallViewProps extends CommonViewProps {
@@ -2430,6 +2545,14 @@ interface GrafanaWallViewProps extends CommonViewProps {
   importedDashboardsAvailable?: boolean
   importedDashboardsLoading?: boolean
   importedDashboardsError?: string
+  suppressCursorOverlay: boolean
+  isCursorHeld: boolean
+  onClearHeldCursor: () => void
+  rightRailCollapsed: boolean
+  onToggleRightRailCollapsed: () => void
+  activeRailTab: CommandCenterRightRailTab
+  onSelectRailTab: (tab: CommandCenterRightRailTab) => void
+  currentHash?: string
 }
 
 function OpsCockpitView({
@@ -2465,6 +2588,11 @@ function OpsCockpitView({
   onOpenGroupSettings,
   onOpenPlannedGroupSettings,
   onChangeDuration,
+  rightRailCollapsed,
+  onToggleRightRailCollapsed,
+  activeRailTab,
+  onSelectRailTab,
+  currentHash,
 }: OpsCockpitViewProps) {
   if (runStatus === 'RESERVED' || runStatus === 'QUEUED') {
     return (
@@ -2522,8 +2650,13 @@ function OpsCockpitView({
     )
   }
   return (
-    <section className="command-layout command-layout-ops" aria-label="Run operations">
+    <section className={`command-layout command-layout-ops${rightRailCollapsed ? ' right-rail-collapsed' : ''}`} aria-label="Run operations">
       <div className="command-primary-column">
+        {rightRailCollapsed && (
+          <div className="command-collapsed-view-bar">
+            <CommandViewSwitchPanel variant={variant} onVariantChange={onVariantChange} />
+          </div>
+        )}
         <div className="command-load-model-row">
           <GroupLoadTable
             groups={groups}
@@ -2561,9 +2694,27 @@ function OpsCockpitView({
         />
       </div>
       <aside className="command-side-rail" aria-label="Command center sidebar">
-        <CommandViewSwitchPanel variant={variant} onVariantChange={onVariantChange} />
-        <ErrorDrilldown patterns={errorPatterns} selectedError={selectedError} onErrorSelect={onErrorSelect} />
-        <CapacitySnapshot groups={groups} metrics={metrics} />
+        {!rightRailCollapsed && <CommandViewSwitchPanel variant={variant} onVariantChange={onVariantChange} />}
+        <CommandCenterRightRail
+          variant="ops"
+          activeTab={activeRailTab}
+          onSelectTab={onSelectRailTab}
+          collapsed={rightRailCollapsed}
+          onToggleCollapsed={onToggleRightRailCollapsed}
+          errorCount={errorPatterns.length}
+          detailsSlot={(
+            <>
+              <ErrorDrilldown patterns={errorPatterns} selectedError={selectedError} onErrorSelect={onErrorSelect} />
+              <CapacitySnapshot groups={groups} metrics={metrics} />
+            </>
+          )}
+          helpContext={{
+            variant: 'ops',
+            activeTableTab,
+            targetMode: groups[0]?.targetMode ?? 'vusers',
+          }}
+          currentHash={currentHash}
+        />
       </aside>
     </section>
   )
@@ -2579,7 +2730,16 @@ function numericCommandValue(source: unknown, ...keys: string[]) {
   return 0
 }
 
-type OpsCockpitV2ViewProps = Omit<OpsCockpitViewProps, 'experienceVersion' | 'onOpenGroupSettings'>
+type OpsCockpitV2ViewProps = Omit<
+  OpsCockpitViewProps,
+  | 'experienceVersion'
+  | 'onOpenGroupSettings'
+  | 'rightRailCollapsed'
+  | 'onToggleRightRailCollapsed'
+  | 'activeRailTab'
+  | 'onSelectRailTab'
+  | 'currentHash'
+>
 
 function OpsCockpitV2View({
   runId,
@@ -2759,6 +2919,14 @@ function GrafanaWallView({
   onTimeRangeChange,
   activeCursor,
   onActiveCursorChange,
+  suppressCursorOverlay,
+  isCursorHeld,
+  onClearHeldCursor,
+  rightRailCollapsed,
+  onToggleRightRailCollapsed,
+  activeRailTab,
+  onSelectRailTab,
+  currentHash,
   errorPatterns,
   selectedError,
   onErrorSelect,
@@ -2767,60 +2935,114 @@ function GrafanaWallView({
   const [activeGraphGroupTab, setActiveGraphGroupTab] = useCommandViewState<GraphGroupTabId>('graphTab', 'test_results')
   const [underLoadDisplayMode, setUnderLoadDisplayMode] = useCommandViewState<UnderLoadDisplayMode>('underLoadMode', 'graphs')
   const [graphOptionsTarget, setGraphOptionsTarget] = useState<HTMLElement | null>(null)
+  const [graphDetailsTarget, setGraphDetailsTarget] = useState<HTMLElement | null>(null)
   const showUnderLoadDisplaySwitch = activeGraphGroupTab === 'under_load'
+  const visibleGroupCount = groups.filter(group => groupVisibility[group.key] !== false).length
+  const handleGraphGroupTabChange = (tab: GraphGroupTabId) => {
+    setActiveGraphGroupTab(tab)
+    onClearHeldCursor()
+  }
+  const handleUnderLoadDisplayModeChange = (mode: UnderLoadDisplayMode) => {
+    setUnderLoadDisplayMode(mode)
+    onClearHeldCursor()
+  }
 
   return (
     <section className="command-layout command-layout-grafana" aria-label="Runtime graph wall">
-      <div className="command-grafana-grid">
-        <CommandRuntimeGraphs
-          runId={runId}
-          variant="grafana"
-          groups={chartGroups}
-          multiGroupRun={groups.length > 1}
-          displayWindowMaxMinutes={executionChartMaxMinutesForSchedule(scheduledRunSeconds)}
-          metrics={metrics}
-          chartData={chartData}
-          groupScopedChartData={groupScopedChartData}
-          groupScopedMetrics={groupScopedMetrics}
-          prometheusGraphs={prometheusGraphs}
-          prometheusAvailable={prometheusAvailable}
-          prometheusLoading={prometheusLoading}
-          prometheusError={prometheusError}
-          importedDashboards={importedDashboards}
-          importedDashboardsAvailable={importedDashboardsAvailable}
-          importedDashboardsLoading={importedDashboardsLoading}
-          importedDashboardsError={importedDashboardsError}
-          expandedChart={expandedChart}
-          onExpandedChartChange={onExpandedChartChange}
-          onChartMouseDown={onChartMouseDown}
-          onChartMouseMove={onChartMouseMove}
-          onZoom={onZoom}
-          onResetZoom={onResetZoom}
-          showRefArea={showRefArea}
-          refAreaLeft={refAreaLeft}
-          refAreaEnd={refAreaEnd}
-          timeRange={timeRange}
-          onTimeRangeChange={onTimeRangeChange}
-          activeCursor={activeCursor}
-          onActiveCursorChange={onActiveCursorChange}
-          activeGraphGroupTab={activeGraphGroupTab}
-          onActiveGraphGroupTabChange={setActiveGraphGroupTab}
-          underLoadDisplayMode={underLoadDisplayMode}
-          externalControlsTarget={graphOptionsTarget}
-          runFinished={isHistoricalRunStatus(runStatus)}
-        />
-        <div className="command-grafana-side">
-          <CommandViewSwitchPanel variant={variant} onVariantChange={onVariantChange} />
-          {showUnderLoadDisplaySwitch && (
-            <CommandUnderLoadDisplaySwitchPanel
-              value={underLoadDisplayMode}
-              onChange={setUnderLoadDisplayMode}
-            />
+      <div className={`command-grafana-grid${rightRailCollapsed ? ' right-rail-collapsed' : ''}`}>
+        <div className="command-grafana-main">
+          {rightRailCollapsed && (
+            <div className="command-collapsed-view-bar">
+              <CommandViewSwitchPanel variant={variant} onVariantChange={onVariantChange} />
+              {showUnderLoadDisplaySwitch && (
+                <CommandUnderLoadDisplaySwitchPanel
+                  value={underLoadDisplayMode}
+                  onChange={handleUnderLoadDisplayModeChange}
+                />
+              )}
+            </div>
           )}
-          <GroupSelectionPanel groups={groups} groupVisibility={groupVisibility} onToggle={onGroupVisibilityToggle} />
-          <ErrorDrilldown patterns={errorPatterns} selectedError={selectedError} onErrorSelect={onErrorSelect} compact />
-          <div ref={setGraphOptionsTarget} className="command-graph-options-slot" />
+          <CommandRuntimeGraphs
+            runId={runId}
+            variant="grafana"
+            groups={chartGroups}
+            multiGroupRun={groups.length > 1}
+            displayWindowMaxMinutes={executionChartMaxMinutesForSchedule(scheduledRunSeconds)}
+            metrics={metrics}
+            chartData={chartData}
+            groupScopedChartData={groupScopedChartData}
+            groupScopedMetrics={groupScopedMetrics}
+            prometheusGraphs={prometheusGraphs}
+            prometheusAvailable={prometheusAvailable}
+            prometheusLoading={prometheusLoading}
+            prometheusError={prometheusError}
+            importedDashboards={importedDashboards}
+            importedDashboardsAvailable={importedDashboardsAvailable}
+            importedDashboardsLoading={importedDashboardsLoading}
+            importedDashboardsError={importedDashboardsError}
+            expandedChart={expandedChart}
+            onExpandedChartChange={onExpandedChartChange}
+            onChartMouseDown={onChartMouseDown}
+            onChartMouseMove={onChartMouseMove}
+            onZoom={onZoom}
+            onResetZoom={onResetZoom}
+            showRefArea={showRefArea}
+            refAreaLeft={refAreaLeft}
+            refAreaEnd={refAreaEnd}
+            timeRange={timeRange}
+            onTimeRangeChange={onTimeRangeChange}
+            activeCursor={activeCursor}
+            onActiveCursorChange={onActiveCursorChange}
+            suppressCursorOverlay={suppressCursorOverlay}
+            externalDetailsTarget={suppressCursorOverlay ? graphDetailsTarget : null}
+            isCursorHeld={isCursorHeld}
+            onClearHeldCursor={onClearHeldCursor}
+            activeGraphGroupTab={activeGraphGroupTab}
+            onActiveGraphGroupTabChange={handleGraphGroupTabChange}
+            underLoadDisplayMode={underLoadDisplayMode}
+            externalControlsTarget={graphOptionsTarget}
+            runFinished={isHistoricalRunStatus(runStatus)}
+          />
         </div>
+        <aside className="command-grafana-side" aria-label="Graph wall sidebar">
+          {!rightRailCollapsed && (
+            <>
+              <CommandViewSwitchPanel variant={variant} onVariantChange={onVariantChange} />
+              {showUnderLoadDisplaySwitch && (
+                <CommandUnderLoadDisplaySwitchPanel
+                  value={underLoadDisplayMode}
+                  onChange={handleUnderLoadDisplayModeChange}
+                />
+              )}
+            </>
+          )}
+          <CommandCenterRightRail
+            variant="grafana"
+            activeTab={activeRailTab}
+            onSelectTab={onSelectRailTab}
+            collapsed={rightRailCollapsed}
+            onToggleCollapsed={onToggleRightRailCollapsed}
+            visibleGroupCount={visibleGroupCount}
+            totalGroupCount={groups.length}
+            errorCount={errorPatterns.length}
+            onGraphDetailsTargetChange={setGraphDetailsTarget}
+            detailsSlot={errorPatterns.length > 0 ? (
+              <ErrorDrilldown patterns={errorPatterns} selectedError={selectedError} onErrorSelect={onErrorSelect} compact />
+            ) : undefined}
+            groupsSlot={
+              <GroupSelectionPanel groups={groups} groupVisibility={groupVisibility} onToggle={onGroupVisibilityToggle} />
+            }
+            onGraphOptionsTargetChange={setGraphOptionsTarget}
+            helpContext={{
+              variant: 'grafana',
+              activeTableTab: 'groups',
+              activeGraphGroupTab,
+              underLoadDisplayMode,
+              targetMode: groups[0]?.targetMode ?? 'vusers',
+            }}
+            currentHash={currentHash}
+          />
+        </aside>
       </div>
     </section>
   )
@@ -4148,6 +4370,10 @@ interface CommandRuntimeGraphsProps {
   onTimeRangeChange: (value: ExecutionChartTimeRange) => void
   activeCursor: GraphCursorState | null
   onActiveCursorChange: (cursor: GraphCursorState | null) => void
+  suppressCursorOverlay?: boolean
+  externalDetailsTarget?: HTMLElement | null
+  isCursorHeld?: boolean
+  onClearHeldCursor?: () => void
   activeGraphGroupTab?: GraphGroupTabId
   onActiveGraphGroupTabChange?: (tab: GraphGroupTabId) => void
   underLoadDisplayMode?: UnderLoadDisplayMode
@@ -4187,6 +4413,10 @@ function CommandRuntimeGraphs({
   onTimeRangeChange,
   activeCursor,
   onActiveCursorChange,
+  suppressCursorOverlay = false,
+  externalDetailsTarget = null,
+  isCursorHeld = false,
+  onClearHeldCursor,
   activeGraphGroupTab,
   onActiveGraphGroupTabChange,
   underLoadDisplayMode,
@@ -4250,6 +4480,10 @@ function CommandRuntimeGraphs({
         defaultDensity="command_center"
         activeCursor={activeCursor}
         onActiveCursorChange={onActiveCursorChange}
+        suppressCursorOverlay={suppressCursorOverlay}
+        externalDetailsTarget={externalDetailsTarget}
+        isCursorHeld={isCursorHeld}
+        onClearHeldCursor={onClearHeldCursor}
         enableGraphGroupTabs={variant === 'grafana'}
         activeGraphGroupTab={activeGraphGroupTab}
         onActiveGraphGroupTabChange={onActiveGraphGroupTabChange}

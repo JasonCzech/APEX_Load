@@ -1206,6 +1206,7 @@ describe('CommandCenterPrototype', () => {
     expect(tpsChart?.getAttribute('aria-label')).toContain('Transaction · Login')
     expect(tpsChart?.getAttribute('aria-label')).toContain('Transaction · Search')
 
+    await click(buttonWithin(container.querySelector('[data-testid="command-center-right-rail"]')!, 'Groups'))
     const groupSelection = container.querySelector('[aria-label="Group selection"]')
     const smokeVisibility = groupSelection?.querySelector<HTMLButtonElement>('[aria-label="smoke graph visibility"]')
     expect(smokeVisibility).not.toBeNull()
@@ -1329,6 +1330,7 @@ describe('CommandCenterPrototype', () => {
     const tpsChart = container.querySelector('[aria-label^="Transactions Per Second chart."]')
     expect(tpsChart?.getAttribute('aria-label')).toContain('Transaction · Login')
 
+    await click(buttonWithin(container.querySelector('[data-testid="command-center-right-rail"]')!, 'Groups'))
     await click(container.querySelector<HTMLButtonElement>('[aria-label="smoke graph visibility"]')!)
     await flush()
 
@@ -1469,6 +1471,7 @@ describe('CommandCenterPrototype', () => {
     await flush()
     await click(buttonNamed('Graph Wall'))
     await flush()
+    await click(buttonWithin(container.querySelector('[data-testid="command-center-right-rail"]')!, 'Groups'))
     await click(container.querySelector<HTMLButtonElement>('[aria-label="smoke graph visibility"]')!)
     await flush()
     expect(scopedRequests).toBe(1)
@@ -1532,6 +1535,7 @@ describe('CommandCenterPrototype', () => {
     await flush()
     await click(buttonNamed('Graph Wall'))
     await flush()
+    await click(buttonWithin(container.querySelector('[data-testid="command-center-right-rail"]')!, 'Groups'))
     // Browse and checkout (first request), checkout alone, then browse and
     // checkout again (second request) while the first is still out.
     await click(visibility('smoke'))
@@ -1606,8 +1610,10 @@ describe('CommandCenterPrototype', () => {
     const sampleCount = () => Number(/ (\d+) samples\./.exec(container.querySelector('[aria-label^="Transactions Per Second chart."]')?.getAttribute('aria-label') ?? '')?.[1] ?? 0)
     expect(sampleCount()).toBe(400)
     // The display window runs to the 30-minute schedule, then All.
+    await click(buttonWithin(container.querySelector('[data-testid="command-center-right-rail"]')!, 'Options'))
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Graph display window"]')?.max).toBe('31')
 
+    await click(buttonWithin(container.querySelector('[data-testid="command-center-right-rail"]')!, 'Groups'))
     await click(container.querySelector<HTMLButtonElement>('[aria-label="smoke graph visibility"]')!)
     await flush(10)
 
@@ -1689,14 +1695,21 @@ describe('CommandCenterPrototype', () => {
 
     const graphSidebar = container.querySelector('.command-grafana-side')
     const graphSwitchPanel = graphSidebar?.querySelector('.command-view-switch-panel')
-    const graphSelectionPanel = graphSidebar?.querySelector('[aria-label="Group selection"]')
+    const rightRail = graphSidebar?.querySelector('[data-testid="command-center-right-rail"]')
+    expect(rightRail).not.toBeNull()
+    expect(graphSidebar?.querySelector('[aria-label="Graph cursor details"]')).not.toBeNull()
     const graphErrorPanel = graphSidebar?.querySelector('[aria-label="Error drill-down"]')
+    expect(graphErrorPanel).not.toBeNull()
+    await click(buttonWithin(rightRail!, 'Options'))
     const graphDisplayOptions = graphSidebar?.querySelector('[aria-label="Graph display options"]')
     const graphDisplayOptionsSlot = graphSidebar?.querySelector('.command-graph-options-slot')
+    expect(graphDisplayOptionsSlot).not.toBeNull()
     expect(graphDisplayOptions).not.toBeNull()
     expect(graphDisplayOptions?.textContent).toContain('Display Window')
     expect(graphDisplayOptions?.textContent).toContain('Reset Graphs')
-    expect(Array.from(graphSidebar?.children ?? []).indexOf(graphErrorPanel!)).toBeLessThan(Array.from(graphSidebar?.children ?? []).indexOf(graphDisplayOptionsSlot!))
+    await click(buttonWithin(rightRail!, 'Groups'))
+    const graphSelectionPanel = graphSidebar?.querySelector('[aria-label="Group selection"]')
+    expect(graphSelectionPanel).not.toBeNull()
     await click(buttonNamed('Configure Graphs'))
     let graphOptionsPanel = container.querySelector('.charts-config-drawer')
 
@@ -1709,7 +1722,7 @@ describe('CommandCenterPrototype', () => {
     expect(selectedGroupButtons).toHaveLength(3)
     expect(Array.from(selectedGroupButtons ?? []).every(button => button.textContent?.includes('Selected'))).toBe(true)
     expect(selectedGroupButtons?.[0].querySelector('.command-group-select-status-dot')).not.toBeNull()
-    expect(Array.from(graphSidebar!.children).indexOf(graphSwitchPanel!)).toBeLessThan(Array.from(graphSidebar!.children).indexOf(graphSelectionPanel!))
+    expect(Array.from(graphSidebar!.children).indexOf(graphSwitchPanel!)).toBeLessThan(Array.from(graphSidebar!.children).indexOf(rightRail!))
     expect(graphOptionsPanel).not.toBeNull()
     expect(graphOptionsPanel?.textContent).toContain('Graph Configuration')
     expect(graphOptionsPanel?.textContent).not.toContain('Display Window')
@@ -1747,7 +1760,7 @@ describe('CommandCenterPrototype', () => {
     expect(underLoadDisplayPanel?.textContent).toContain('Graphs')
     expect(underLoadDisplayPanel?.textContent).toContain('Heatmap')
     expect(Array.from(graphSidebar!.children).indexOf(underLoadDisplayPanel!)).toBeGreaterThan(Array.from(graphSidebar!.children).indexOf(graphSwitchPanel!))
-    expect(Array.from(graphSidebar!.children).indexOf(underLoadDisplayPanel!)).toBeLessThan(Array.from(graphSidebar!.children).indexOf(graphSelectionPanel!))
+    expect(Array.from(graphSidebar!.children).indexOf(underLoadDisplayPanel!)).toBeLessThan(Array.from(graphSidebar!.children).indexOf(rightRail!))
     expect(buttonWithin(underLoadDisplayPanel!, 'Graphs').getAttribute('aria-pressed')).toBe('true')
     expect(runtimeGraphs?.textContent).toContain('ART Under Load')
     expect(runtimeGraphs?.textContent).toContain('TPS Under Load')
@@ -1793,6 +1806,8 @@ describe('CommandCenterPrototype', () => {
     expect(browseVisibility.getAttribute('data-state')).toBe('hidden')
     expect(browseVisibility.textContent).toContain('Hidden')
     expect(graphSelectionPanel?.textContent).toContain('2 / 3 groups visible')
+    expect(rightRail?.textContent).toContain('2/3')
+    await click(buttonWithin(rightRail!, 'Options'))
     expect(runtimeGraphs?.getAttribute('data-visible-groups')).not.toContain('browse')
     expect(runtimeGraphs?.getAttribute('data-visible-groups')).toContain('checkout')
     expect(runtimeGraphs?.getAttribute('data-load-impact-vuser-range')).not.toBe(initialLoadImpactRange)
@@ -3899,4 +3914,114 @@ describe('CommandCenterPrototype', () => {
       success,
     }
   }
+
+  it('integrates the tabbed right rail across OPS View and Graph Wall, empty group scopes, and collapse restore', async () => {
+    const liveTest = buildLiveVuserTest()
+    vi.spyOn(window, 'fetch').mockImplementation((input) => {
+      const url = requestUrl(input)
+      if (url.includes('/metrics')) {
+        return Promise.resolve(jsonResponse({
+          metrics: [
+            {
+              timestamp: '2026-06-08T13:09:50Z',
+              active_vusers: 38,
+              tps: 70,
+              avg_response_ms: 120,
+              error_pct: 0.4,
+              p50_ms: 75,
+              p90_ms: 190,
+              p95_ms: 240,
+              p99_ms: 380,
+            },
+            {
+              timestamp: '2026-06-08T13:10:00Z',
+              active_vusers: 42,
+              tps: 75.4,
+              avg_response_ms: 134,
+              error_pct: 0.5,
+              p50_ms: 82,
+              p90_ms: 210,
+              p95_ms: 260,
+              p99_ms: 410,
+            },
+          ],
+        }))
+      }
+      return Promise.resolve(jsonResponse({}))
+    })
+
+    await act(async () => {
+      root.render(<CommandCenterPrototype testId={liveTest.id} initialTest={liveTest} history={[]} />)
+    })
+    await flush()
+
+    // OPS View defaults to Details tab and offers Details + Help.
+    const opsRail = container.querySelector('[data-testid="command-center-right-rail"]')!
+    expect(opsRail).not.toBeNull()
+    expect(Array.from(opsRail.querySelectorAll('[role="tab"]')).map(el => el.textContent?.trim())).toEqual(['Details', 'Help'])
+    expect(opsRail.querySelector('[aria-label="Error drill-down"]')).not.toBeNull()
+    expect(opsRail.querySelector('[aria-label="Capacity snapshot"]')).not.toBeNull()
+
+    // Switch to Graph Wall while on default Details tab: all four tabs appear and Details is active.
+    await click(buttonNamed('Graph Wall'))
+    await flush()
+
+    const graphRail = container.querySelector('[data-testid="command-center-right-rail"]')!
+    const graphTabs = Array.from(graphRail.querySelectorAll('[role="tab"]')).map(el => el.textContent?.trim())
+    expect(graphTabs[0]).toBe('Details')
+    expect(graphTabs[1]).toContain('Groups')
+    expect(graphTabs[2]).toBe('Options')
+    expect(graphTabs[3]).toBe('Help')
+
+    // Details displays Graph cursor details and suppresses floating chart tooltip overlays.
+    expect(graphRail.querySelector('[aria-label="Graph cursor details"]')).not.toBeNull()
+    expect(graphRail.textContent).toContain('Live latest')
+    expect(container.textContent).toContain('Shown on graphs when Details is not open.')
+    expect(container.querySelectorAll('.bounded-chart-tooltip')).toHaveLength(0)
+
+    // Unchecking the sole group leaves Options, Details empty message, and graph tabs accessible.
+    await click(buttonWithin(graphRail, 'Groups'))
+    await click(buttonByAriaLabel('Live Checkout graph visibility'))
+    expect(graphRail.textContent).toContain('0/1')
+    expect(container.querySelector('[role="tablist"][aria-label="Graph groups"]')).not.toBeNull()
+    await click(buttonWithin(graphRail, 'Options'))
+    expect(graphRail.textContent).toContain('Display Window')
+    await click(buttonWithin(graphRail, 'Details'))
+    expect(graphRail.textContent).toContain('Awaiting metrics for the selected groups or time window.')
+    await click(buttonWithin(graphRail, 'Groups'))
+    await click(buttonByAriaLabel('Live Checkout graph visibility'))
+    await click(buttonWithin(graphRail, 'Details'))
+
+    // Switching to Help unmounts the cursor details readout and shows contextual Help.
+    await click(buttonWithin(graphRail, 'Help'))
+    expect(graphRail.querySelector('[aria-label="Graph cursor details"]')).toBeNull()
+    const graphHelpPanel = graphRail.querySelector('[data-testid="command-center-panel-help"]')
+    expect(graphHelpPanel).not.toBeNull()
+    expect(graphHelpPanel?.textContent?.length).toBeGreaterThan(20)
+
+    // Back to Details, then collapse the rail -> collapsed view bar surfaces OPS View / Graph Wall toggle.
+    await click(buttonWithin(graphRail, 'Details'))
+    expect(graphRail.querySelector('[aria-label="Graph cursor details"]')).not.toBeNull()
+    const collapseBtn = container.querySelector<HTMLButtonElement>('[aria-label="Collapse live run sidebar"]')!
+    expect(collapseBtn).not.toBeNull()
+    await click(collapseBtn)
+
+    expect(container.querySelector('[data-testid="command-center-right-rail"]')).toBeNull()
+    expect(container.querySelector('[aria-label="Graph cursor details"]')).toBeNull()
+    const collapsedBar = container.querySelector('.command-collapsed-view-bar')
+    expect(collapsedBar).not.toBeNull()
+    await click(buttonWithin(collapsedBar!, 'OPS View'))
+    expect(container.querySelector('.command-runtime-graphs')).toBeNull()
+
+    // Expand rail again and verify OPS View Help tab also renders contextual content.
+    const expandBtn = container.querySelector<HTMLButtonElement>('[aria-label="Expand live run sidebar"]')!
+    expect(expandBtn).not.toBeNull()
+    await click(expandBtn)
+    const reopenedOpsRail = container.querySelector('[data-testid="command-center-right-rail"]')!
+    expect(reopenedOpsRail).not.toBeNull()
+    await click(buttonWithin(reopenedOpsRail, 'Help'))
+    const opsHelpPanel = reopenedOpsRail.querySelector('[data-testid="command-center-panel-help"]')
+    expect(opsHelpPanel).not.toBeNull()
+    expect(opsHelpPanel?.textContent?.length).toBeGreaterThan(20)
+  })
 })

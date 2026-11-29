@@ -65,6 +65,7 @@ test('runtime workspace keeps essential metrics readable and settings in an opaq
   await expect(scenario.getByRole('columnheader')).toHaveCount(15)
   await cockpit.getByRole('searchbox').fill('smoke')
   await cockpit.getByRole('button', { name: 'Graph Wall', exact: true }).click()
+  await cockpit.locator('[data-testid="command-center-right-rail"]').getByRole('tab', { name: 'Options', exact: true }).click()
   await expect(cockpit.getByRole('button', { name: 'Adjust run', exact: true })).toBeVisible()
   // The run shelf keeps throughput in view, full or folded into its one-row form.
   await expect(cockpit.getByRole('region', { name: 'Command center run controls' })).toContainText('Requests/s')
@@ -170,6 +171,9 @@ test('live run keeps view, group, and graph controls in the right sidebar at des
       await expectSidebarPosition('ops', false)
       await opsSidebar.getByRole('button', { name: 'Graph Wall', exact: true }).click()
       await expectSidebarPosition('graphs', false)
+      const rightRail = graphSidebar.locator('[data-testid="command-center-right-rail"]')
+      await expect(rightRail).toBeVisible()
+      await rightRail.getByRole('tab', { name: /^Groups/ }).click()
       await expect(graphSelection).toContainText('1 / 1 groups visible')
       const groupVisibility = graphSelection.getByRole('button', { name: 'smoke graph visibility', exact: true })
       await groupVisibility.click()
@@ -179,6 +183,7 @@ test('live run keeps view, group, and graph controls in the right sidebar at des
       await groupVisibility.click()
       await expect(groupVisibility).toHaveAttribute('aria-pressed', 'true')
       await expect(cockpit.locator('.command-runtime-graphs')).toHaveAttribute('data-visible-groups', /\S/)
+      await rightRail.getByRole('tab', { name: 'Options', exact: true }).click()
       await expect(graphOptions.getByRole('slider', { name: 'Graph display window', exact: true })).toBeVisible()
       await graphOptions.getByRole('button', { name: 'Seconds', exact: true }).click()
       await expect(graphOptions.getByRole('button', { name: 'Seconds', exact: true })).toHaveAttribute('aria-pressed', 'true')
@@ -198,7 +203,10 @@ test('live run keeps view, group, and graph controls in the right sidebar at des
       await expectSidebarPosition('ops', true)
       await opsSidebar.getByRole('button', { name: 'Graph Wall', exact: true }).click()
       await expectSidebarPosition('graphs', true)
+      const rightRail = graphSidebar.locator('[data-testid="command-center-right-rail"]')
+      await rightRail.getByRole('tab', { name: /^Groups/ }).click()
       await expect(graphSelection).toContainText('1 / 1 groups visible')
+      await rightRail.getByRole('tab', { name: 'Options', exact: true }).click()
       await expect(graphOptions.getByRole('slider', { name: 'Graph display window', exact: true })).toBeVisible()
     })
   }
@@ -294,6 +302,7 @@ test('graph layout paginates selected graphs and preserves its choice through re
   await page.goto(`/#/command-center/${run.testId}`)
   const cockpit = page.locator('.command-center-page')
   await cockpit.getByRole('button', { name: 'Graph Wall', exact: true }).click()
+  await cockpit.locator('[data-testid="command-center-right-rail"]').getByRole('tab', { name: 'Options', exact: true }).click()
   const graphOptions = cockpit.locator('.command-grafana-side').getByRole('region', { name: 'Graph display options', exact: true })
   const layout = graphOptions.getByRole('group', { name: 'Graph layout', exact: true })
   const grid = cockpit.locator('.command-runtime-graphs .charts-grid')
@@ -581,6 +590,7 @@ test('live network phase graphs connect sparse samples without extending into em
   await page.goto(`/#/command-center/${run.testId}`)
   const cockpit = page.locator('.command-center-page')
   await cockpit.getByRole('button', { name: 'Graph Wall', exact: true }).click()
+  await cockpit.locator('[data-testid="command-center-right-rail"]').getByRole('tab', { name: 'Options', exact: true }).click()
   await cockpit.getByRole('tab', { name: /^Infrastructure/ }).click()
   const graphOptions = cockpit.getByRole('region', { name: 'Graph display options', exact: true })
   await graphOptions.getByRole('button', { name: '3x3', exact: true }).click()
@@ -729,4 +739,194 @@ test('right-clicking live Command Center graphs to overlay VUsers or ART preserv
 
   await cockpit.getByRole('tab', { name: /^Live Metrics/ }).click()
   await cockpit.locator('[data-chart-id="tps"]').screenshot({ path: testInfo.outputPath('command-center-tps-overlay-vusers.png') })
+})
+
+test('tabbed right sidebar switches OPS View and Graph Wall panels and moves cursor details off charts when Details is active', async ({ page, seedLiveRun }, testInfo) => {
+  test.setTimeout(150_000)
+  const run = await seedLiveRun({ label: 'command-right-rail-details' })
+  const sampleStart = Date.now() - 10_000
+  const history = [
+    {
+      timestamp: new Date(sampleStart).toISOString(),
+      active_vusers: 4,
+      tps: 12.5,
+      request_rate: 12.5,
+      total_transactions: 25,
+      total_errors: 0,
+      avg_response_ms: 95,
+      error_pct: 0,
+      p50_ms: 70,
+      p90_ms: 140,
+      p95_ms: 170,
+      p99_ms: 230,
+    },
+    {
+      timestamp: new Date(sampleStart + 4_000).toISOString(),
+      active_vusers: 8,
+      tps: 26.0,
+      request_rate: 26.0,
+      total_transactions: 77,
+      total_errors: 1,
+      avg_response_ms: 142,
+      error_pct: 1.2,
+      p50_ms: 110,
+      p90_ms: 210,
+      p95_ms: 245,
+      p99_ms: 340,
+    },
+    {
+      timestamp: new Date(sampleStart + 8_000).toISOString(),
+      active_vusers: 10,
+      tps: 31.4,
+      request_rate: 31.4,
+      total_transactions: 140,
+      total_errors: 1,
+      avg_response_ms: 128,
+      error_pct: 0.8,
+      p50_ms: 96,
+      p90_ms: 195,
+      p95_ms: 225,
+      p99_ms: 310,
+    },
+  ]
+  await page.route(url => url.pathname === `/api/v1/tests/${run.testId}`, async route => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    const payload = await response.json()
+    await route.fulfill({ response, json: { ...payload, history, live_metrics: history[history.length - 1] } })
+  })
+  await page.routeWebSocket(url => url.pathname === `/api/v1/tests/${run.testId}/stream`, socket => {
+    socket.onMessage(() => undefined)
+  })
+
+  try {
+    await page.setViewportSize({ width: 1440, height: 1000 })
+    await page.goto(`/#/command-center/${run.testId}`)
+    const cockpit = page.locator('.command-center-page')
+    const rightRail = cockpit.locator('[data-testid="command-center-right-rail"]')
+
+    // OPS View shows Details and Help tabs.
+    await expect(rightRail).toBeVisible()
+    await expect(rightRail.getByRole('tab')).toHaveCount(2)
+    await expect(rightRail.getByRole('tab', { name: 'Details', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect(rightRail.getByRole('region', { name: 'Error drill-down', exact: true })).toBeVisible()
+    await expect(rightRail.locator('[aria-label="Capacity snapshot"]')).toBeVisible()
+    await rightRail.getByRole('tab', { name: 'Help', exact: true }).click()
+    await expect(rightRail.getByTestId('command-center-panel-help')).toBeVisible()
+
+    // Switch to Graph Wall: Details (default), Groups, Options, Help.
+    await cockpit.getByRole('button', { name: 'Graph Wall', exact: true }).click()
+    await rightRail.getByRole('tab', { name: 'Details', exact: true }).click()
+    await expect(rightRail.getByRole('tab')).toHaveCount(4)
+    await expect(rightRail.getByRole('tab', { name: 'Details', exact: true })).toHaveAttribute('aria-selected', 'true')
+
+    const detailsPanel = rightRail.getByRole('region', { name: 'Graph cursor details', exact: true })
+    await expect(detailsPanel).toBeVisible()
+    await expect(detailsPanel).toContainText('Live latest')
+    await expect(detailsPanel).toContainText('31.4')
+
+    // Hovering a live chart plot updates Details without rendering floating chart tooltip overlays.
+    const latencyCard = cockpit.locator('[data-chart-id="latency"]')
+    const plotGrid = latencyCard.locator('.recharts-cartesian-grid').first()
+    await expect(plotGrid).toBeVisible()
+    await plotGrid.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    const plotBox = await plotGrid.boundingBox()
+    expect(plotBox).not.toBeNull()
+    await page.mouse.move(plotBox!.x + plotBox!.width * 0.5, plotBox!.y + plotBox!.height * 0.5)
+    await expect(detailsPanel).toContainText('Cursor')
+    await expect(detailsPanel).toContainText('142 ms')
+    await expect(latencyCard.locator('.bounded-chart-tooltip')).toHaveCount(0)
+    await page.screenshot({ path: testInfo.outputPath('graph-wall-right-rail-details.png'), fullPage: true })
+
+    // Moving off the chart holds the last cursor sample and offers Follow live to resume live updates.
+    await page.mouse.move(10, 10)
+    await expect(detailsPanel).toContainText('Held cursor')
+    const followLive = detailsPanel.getByRole('button', { name: 'Follow live', exact: true })
+    await expect(followLive).toBeVisible()
+    await followLive.click()
+    await expect(detailsPanel).toContainText('Live latest')
+    await expect(detailsPanel).toContainText('31.4')
+
+    // Switching away from Details (e.g., to Groups / Options / Help) restores chart tooltip overlays on hover.
+    await rightRail.getByRole('tab', { name: /^Groups/ }).click()
+    await expect(rightRail.getByRole('region', { name: 'Group selection', exact: true })).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('graph-wall-right-rail-groups.png'), fullPage: true })
+
+    await rightRail.getByRole('tab', { name: 'Options', exact: true }).click()
+    await expect(rightRail.getByRole('region', { name: 'Graph display options', exact: true })).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('graph-wall-right-rail-options.png'), fullPage: true })
+
+    await plotGrid.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    const hoverBox = await plotGrid.boundingBox()
+    expect(hoverBox).not.toBeNull()
+    await page.mouse.move(hoverBox!.x + hoverBox!.width * 0.5, hoverBox!.y + hoverBox!.height * 0.5)
+    await expect(latencyCard.locator('.bounded-chart-tooltip')).toBeVisible()
+
+    await rightRail.getByRole('tab', { name: 'Help', exact: true }).click()
+    await expect(rightRail.getByTestId('command-center-panel-help')).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('graph-wall-right-rail-help.png'), fullPage: true })
+
+    // Returning to Details after hovering on another tab starts in Live latest (no stale Held cursor),
+    // then collapsing exposes the top collapsed view bar and restores tooltips on hover.
+    await rightRail.getByRole('tab', { name: 'Details', exact: true }).click()
+    await page.mouse.move(10, 10)
+    await expect(detailsPanel).toContainText('Live latest')
+    await expect(detailsPanel).not.toContainText('Held cursor')
+    await cockpit.getByRole('button', { name: 'Collapse live run sidebar', exact: true }).click()
+    await expect(rightRail).toBeHidden()
+    const collapsedBar = cockpit.locator('.command-collapsed-view-bar')
+    await expect(collapsedBar).toBeVisible()
+    await plotGrid.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    const collapsedHoverBox = await plotGrid.boundingBox()
+    expect(collapsedHoverBox).not.toBeNull()
+    await page.mouse.move(collapsedHoverBox!.x + collapsedHoverBox!.width * 0.5, collapsedHoverBox!.y + collapsedHoverBox!.height * 0.5)
+    await expect(latencyCard.locator('.bounded-chart-tooltip')).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('graph-wall-right-rail-collapsed.png'), fullPage: true })
+
+    await collapsedBar.getByRole('button', { name: 'OPS View', exact: true }).click()
+    await expect(cockpit.locator('.command-runtime-graphs')).toBeHidden()
+    await cockpit.getByRole('button', { name: 'Expand live run sidebar', exact: true }).click()
+    await expect(rightRail).toBeVisible()
+
+    // Unchecking all groups keeps Options, Details empty state, and Graph group tabs accessible.
+    await cockpit.getByRole('button', { name: 'Graph Wall', exact: true }).click()
+    await rightRail.getByRole('tab', { name: /^Groups/ }).click()
+    const smokeVis = rightRail.getByRole('button', { name: 'smoke graph visibility', exact: true })
+    await smokeVis.click()
+    await rightRail.getByRole('tab', { name: 'Options', exact: true }).click()
+    await expect(rightRail.getByRole('region', { name: 'Graph display options', exact: true })).toContainText('Display Window')
+    await rightRail.getByRole('tab', { name: 'Details', exact: true }).click()
+    await expect(detailsPanel).toContainText('Awaiting metrics for the selected groups or time window.')
+    await rightRail.getByRole('tab', { name: /^Groups/ }).click()
+    await smokeVis.click()
+
+    // Narrow viewport <= 820px: position the stacked rail tab bar inside the sticky scroll-margin-top
+    // band and verify mouse clicks and keyboard ArrowLeft/ArrowRight switches preserve `.main-content` scrollTop.
+    await page.setViewportSize({ width: 760, height: 1000 })
+    const scroller = page.locator('.main-content')
+    const helpTab = rightRail.getByRole('tab', { name: 'Help', exact: true })
+    await helpTab.scrollIntoViewIfNeeded()
+    await scroller.evaluate(el => {
+      const tab = el.querySelector<HTMLElement>('[data-testid="command-center-right-rail"] [role="tab"]')
+      if (tab) {
+        const scrollerRect = el.getBoundingClientRect()
+        const tabRect = tab.getBoundingClientRect()
+        el.scrollTop += tabRect.top - (scrollerRect.top + 140)
+      }
+    })
+    const baselineScrollTop = await scroller.evaluate(el => el.scrollTop)
+    await helpTab.click()
+    const scrollAfterClick = await scroller.evaluate(el => el.scrollTop)
+    expect(Math.abs(scrollAfterClick - baselineScrollTop)).toBeLessThanOrEqual(4)
+    await helpTab.press('ArrowLeft')
+    await expect(rightRail.getByRole('tab', { name: 'Options', exact: true })).toHaveAttribute('aria-selected', 'true')
+    const scrollAfterKeyboardLeft = await scroller.evaluate(el => el.scrollTop)
+    expect(Math.abs(scrollAfterKeyboardLeft - baselineScrollTop)).toBeLessThanOrEqual(4)
+    await rightRail.getByRole('tab', { name: 'Options', exact: true }).press('ArrowRight')
+    await expect(helpTab).toHaveAttribute('aria-selected', 'true')
+    const scrollAfterKeyboardRight = await scroller.evaluate(el => el.scrollTop)
+    expect(Math.abs(scrollAfterKeyboardRight - baselineScrollTop)).toBeLessThanOrEqual(4)
+  } finally {
+    await page.unrouteAll({ behavior: 'wait' })
+  }
 })

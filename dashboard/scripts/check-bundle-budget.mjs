@@ -437,13 +437,22 @@ const mib = (value) => value * 1024 * 1024
 // <= 520.00 KiB), aggregate JS totals, and all per-asset ceilings unchanged.
 // Recalibrate only aggregate CSS totals to 1248 KiB raw / 237 KiB gzip
 // (~1.5% headroom).
+// 2026-11-28 Command Center tabbed right rail and Details cursor readout layered
+// onto origin/main f8809c3ff (PR #473): aggregate inventory measures 12.20 MiB
+// raw / 3.57 MiB gzip JS (407 .js files; largest gzip asset 206.98 KiB <= 261 KiB)
+// and 1.20 MiB raw / 234.26 KiB gzip CSS (107 .css files; largest gzip asset
+// 35.88 KiB <= 38 KiB) while keeping Initial shell (211.99 KiB <= 212.00 KiB),
+// Scripts library route (216.02 KiB <= 238.00 KiB), Test execution route
+// (497.29 KiB <= 520.00 KiB), CSS ceilings, and all per-asset ceilings within
+// budget. Recalibrate only aggregate JS totals to 12.38 MiB raw / 3.63 MiB gzip
+// (~1.5% headroom).
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(12.18),
-    maxTotalGzipBytes: mib(3.57),
+    maxTotalBytes: mib(12.38),
+    maxTotalGzipBytes: mib(3.63),
   }),
   '.css': Object.freeze({
     label: 'CSS',

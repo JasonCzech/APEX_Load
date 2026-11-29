@@ -1406,6 +1406,11 @@ overview. Staged target edits are retained separately for each run while this
 app session remains open; reloading clears those unsaved edits. The selected
 run streams metrics over WebSocket, while the overview refreshes periodically.
 
+The right sidebar pairs the **OPS View** and **Graph Wall** toggle with a collapsible
+tabbed companion panel:
+- In **OPS View**, **Details** holds error drill-down and the capacity snapshot, and **Help** explains the active table and scaling controls.
+- In **Graph Wall**, **Details** replaces floating chart cursor overlays with a synchronized readout of visible graphs (holding the last hovered sample when you move into the sidebar so you can scroll, with **Follow live** to return to live values), **Groups** toggles group visibility, **Options** adjusts display window, layout, granularity, and units, and **Help** updates for the selected graph group. Switching away from **Details** or collapsing the sidebar restores chart hover tooltips.
+
 From the Command Center you can also control the run while it is in flight:
 
 | Control | Available when | Effect |

@@ -266,6 +266,7 @@
 .command-layout,
 .command-primary-column,
 .command-side-rail,
+.command-grafana-main,
 .command-grafana-side {
   min-width: 0;
 }
@@ -288,6 +289,7 @@
 
 .command-primary-column,
 .command-side-rail,
+.command-grafana-main,
 .command-grafana-side,
 .command-layout-grafana {
   display: grid;
@@ -2612,3 +2614,268 @@ button.command-group-name:focus-visible {
 .command-table-section-toggle .command-table-subtext { font-weight: 400; }
 .command-scenario-table .command-table-child-row td:first-child { padding-left: 24px; }
 .command-scenario-table .command-table-child-row td:first-child strong { font-weight: 500; }
+
+/* Tabbed right companion rail and cursor details readout. */
+.command-collapsed-view-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.command-collapsed-view-bar > .command-panel {
+  flex: 1 1 220px;
+  min-height: 0;
+  padding: 8px 10px;
+}
+
+.command-center-right-rail {
+  min-width: 0;
+}
+
+.command-center-right-rail .settings-right-rail-tabs {
+  gap: 10px;
+}
+
+.command-center-right-rail .settings-right-rail-panel-body > .command-panel {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.command-center-right-rail .settings-right-rail-panel-body > .command-capacity-snapshot {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 10px;
+}
+
+.command-center-right-rail .settings-right-rail-panel-body > .command-graph-details-slot:not(:empty) + .command-error-panel {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 12px;
+}
+
+.command-center-right-rail .workspace-help-points {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.command-graph-details-slot:empty {
+  display: none;
+}
+
+.command-cursor-details {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.command-cursor-details-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.command-cursor-details-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.command-cursor-details-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--subtle-fill);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.command-cursor-details-badge.active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text, var(--text-primary));
+}
+
+.command-cursor-details-badge.held {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+
+.command-cursor-details-time {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.command-cursor-follow-btn {
+  flex: 0 0 auto;
+}
+
+.command-cursor-details-hint,
+.command-cursor-details-empty {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.command-cursor-details-cards {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.command-cursor-details-card {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+
+.command-cursor-details-card.is-hovered {
+  border-color: var(--accent-border);
+  border-inline-start: 3px solid var(--accent);
+  padding-inline-start: 8px;
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-primary));
+}
+
+.command-cursor-details-card-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.command-cursor-details-series {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  min-width: 0;
+}
+
+.command-cursor-details-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.command-cursor-details-row dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+
+.command-cursor-details-row dt > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.command-cursor-details-swatch {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+}
+
+.command-cursor-details-row dd {
+  margin: 0;
+  flex: 0 0 auto;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.command-cursor-details-note,
+.command-cursor-details-overflow {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+@media (width > 820px) {
+  .command-layout-ops.right-rail-collapsed,
+  .command-grafana-grid.right-rail-collapsed {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .command-side-rail,
+  .command-grafana-side {
+    position: sticky;
+    top: calc(var(--command-header-offset, 0px) + var(--command-shelf-height, 56px) + 8px);
+    align-self: start;
+  }
+
+  .command-center-right-rail {
+    max-height: var(--command-right-rail-max-height, calc(100vh / var(--dashboard-zoom, 1) - 156px));
+    max-height: var(--command-right-rail-max-height, calc(100dvh / var(--dashboard-zoom, 1) - 156px));
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+
+  .command-side-rail > .settings-right-rail-restore.ux-panel-rail,
+  .command-grafana-side > .settings-right-rail-restore.ux-panel-rail {
+    flex-direction: column;
+    justify-content: flex-start;
+    width: 36px;
+    min-height: 160px;
+    padding: 8px 0;
+    max-height: var(--command-right-rail-max-height, calc(100vh / var(--dashboard-zoom, 1) - 156px));
+    max-height: var(--command-right-rail-max-height, calc(100dvh / var(--dashboard-zoom, 1) - 156px));
+  }
+
+  .command-side-rail > .settings-right-rail-restore.ux-panel-rail > span,
+  .command-grafana-side > .settings-right-rail-restore.ux-panel-rail > span {
+    writing-mode: vertical-rl;
+  }
+}
+
+@media (width <= 820px) {
+  .command-side-rail,
+  .command-grafana-side,
+  .command-center-right-rail,
+  .command-side-rail > .settings-right-rail-restore,
+  .command-grafana-side > .settings-right-rail-restore {
+    position: static;
+    max-height: none;
+    width: 100%;
+  }
+
+  .command-side-rail > .settings-right-rail-restore.ux-panel-rail,
+  .command-grafana-side > .settings-right-rail-restore.ux-panel-rail {
+    flex-direction: row;
+    justify-content: center;
+    min-height: 38px;
+    padding: 8px 12px;
+  }
+
+  .command-side-rail > .settings-right-rail-restore.ux-panel-rail > span,
+  .command-grafana-side > .settings-right-rail-restore.ux-panel-rail > span {
+    writing-mode: horizontal-tb;
+  }
+}
