@@ -854,7 +854,7 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 		}
 	}
 	requiredDone := make(chan struct{})
-	replacedSlot := make(chan struct{}, 1)
+	optionalSlot := make(chan struct{}, 1)
 	// replacedDeadline is written before requiredDone is closed and read only
 	// after it: the replaced phase may use at most half of what the attempt
 	// has left once the required sources are done, so the merge and the
@@ -925,26 +925,6 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 				}
 				return true
 			}
-			if isReplaced {
-				// Replaced sources are fetched one at a time, each until it is
-				// staged and cached or dropped (and refunded), so a sibling's
-				// optional evidence is never refused for allowances a dropped
-				// source held: what a replaced source leaves charged is what
-				// the archive keeps. Its HARs are still fetched with its
-				// bundle, so its cached copy holds them too. Required sources
-				// are all done before the first replaced one starts.
-				select {
-				case replacedSlot <- struct{}{}:
-					defer func() { <-replacedSlot }()
-				case <-fetchCtx.Done():
-					if dropReplaced("waiting for the replaced-source slot", fetchCtx.Err()) {
-						send(remoteArchiveFetchResult{index: index, missing: true})
-						return
-					}
-					send(remoteArchiveFetchResult{index: index, err: fetchCtx.Err()})
-					return
-				}
-			}
 			select {
 			case semaphore <- struct{}{}:
 				defer func() { <-semaphore }()
@@ -977,6 +957,27 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 			bundle, missing, err := b.fetchRemoteArchiveBundleTargetForSource(fetchCtx, client, test.ID, target, sourceIdentities[target], index, transferStageRoot, requireAll && !isReplaced, sourceBudget)
 			if err != nil && dropReplaced("fetch", err) {
 				bundle, missing, err = remoteArchiveBundle{}, true, nil
+			}
+			if isReplaced && err == nil && !missing {
+				// Replaced sources fetch their archives concurrently, but
+				// reserve their optional evidence and decide their cache
+				// save one at a time: a source dropped at its save hands its
+				// HAR and interaction allowances back before the next one
+				// reserves, so no sibling's HAR is refused for an allowance
+				// the archive does not use. A stalled manifest or archive
+				// transfer never holds this slot; a stalled optional fetch
+				// holds it for at most one optional-evidence timeout, after
+				// which that source is asked for no more live evidence.
+				select {
+				case optionalSlot <- struct{}{}:
+					defer func() { <-optionalSlot }()
+				case <-fetchCtx.Done():
+					if dropReplaced("waiting for the optional-evidence slot", fetchCtx.Err()) {
+						bundle, missing = remoteArchiveBundle{}, true
+					} else {
+						err = fetchCtx.Err()
+					}
+				}
 			}
 			// Optional evidence uses cached optional files when present and
 			// falls back to the live generator when reachable; a source that

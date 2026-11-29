@@ -743,6 +743,15 @@ func (tr *TestRunner) restoreTelemetryCheckpoint(test *ManagedTest, generation, 
 	if loadErr != nil {
 		err = loadErr
 	}
+	if err == nil && ledger != nil && tr.testStore != nil {
+		// The checkpoint can predate the run's last durable topology (a crash
+		// after an evacuation reused a generator, before the next checkpoint):
+		// a source it calls evacuated that the topology assigns again was
+		// reused at a time this record does not know.
+		if row, rowErr := tr.testStore.GetTest(identity.ID); rowErr == nil && row != nil {
+			ledger.requireReusedSources(continuityAssignedTargets(row.ContinuityCheckpoint))
+		}
+	}
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 	if tr.tests[test.ID] != test || test.executionGeneration != originalGeneration {

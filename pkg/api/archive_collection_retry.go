@@ -81,13 +81,39 @@ func (tr *TestRunner) retryRunArchiveCollections(ctx context.Context, now time.T
 	if err != nil {
 		return err
 	}
+	return runArchiveCollectionPass(ctx, jobs, now, func(jobCtx context.Context, job *storage.RunArchiveCollectionIntent, jobNow time.Time) error {
+		return tr.retryRunArchiveCollection(jobCtx, backend, job, jobNow)
+	})
+}
+
+// archiveCollectionJobTimeout bounds one retried collection, as one live
+// archive stage is bounded. Every collection of a retry pass gets its own, so
+// a slow source in one never takes time from the next (a variable for tests).
+var archiveCollectionJobTimeout = archiveFinalizationAttemptTimeout
+
+// archiveCollectionPassBudget bounds a retry pass: once it has used this
+// long, it starts no further collection (the next pass lists them again), so
+// a pass lasts at most this plus one collection's own timeout (a variable for
+// tests).
+var archiveCollectionPassBudget = archiveFinalizationAttemptTimeout
+
+// runArchiveCollectionPass runs the listed collections in order, each with its
+// own timeout and with the pass clock now advanced by the time the pass has
+// taken (now is the pass start: a later collection decides finality and its
+// retry interval at its own start), until the pass budget is used.
+func runArchiveCollectionPass(ctx context.Context, jobs []*storage.RunArchiveCollectionIntent, now time.Time, retry func(context.Context, *storage.RunArchiveCollectionIntent, time.Time) error) error {
+	started := time.Now()
 	var failures []error
 	for _, job := range jobs {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(append(failures, err)...)
 		}
+		elapsed := time.Since(started)
+		if elapsed >= archiveCollectionPassBudget {
+			break
+		}
 		jobCtx, cancelJob := context.WithTimeout(ctx, archiveCollectionJobTimeout)
-		err := tr.retryRunArchiveCollection(jobCtx, backend, job, now)
+		err := retry(jobCtx, job, now.Add(elapsed))
 		cancelJob()
 		if err != nil {
 			failures = append(failures, fmt.Errorf("collection %s: %w", job.TestID, err))
@@ -95,11 +121,6 @@ func (tr *TestRunner) retryRunArchiveCollections(ctx context.Context, now time.T
 	}
 	return errors.Join(failures...)
 }
-
-// archiveCollectionJobTimeout bounds one retried collection, as one live
-// archive stage is bounded. Every collection of a retry pass gets its own, so
-// a slow source in one never takes time from the next (a variable for tests).
-var archiveCollectionJobTimeout = archiveFinalizationAttemptTimeout
 
 func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distributedExecutionBackend, listed *storage.RunArchiveCollectionIntent, now time.Time) (attemptErr error) {
 	if listed == nil {
