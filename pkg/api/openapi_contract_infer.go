@@ -190,6 +190,7 @@ func inferRouteContracts(serverGoPath string, routes []discoveredRoute) (map[str
 		applySharedAssetUsageContract(route, &contract)
 		applyScenarioDraftDeleteContract(route, &contract)
 		applyRunAndEffectiveInputsDataPoolsContract(route, &contract)
+		applyRunStopRetryContract(route, &contract)
 		applyAPIReferenceExamples(route, &contract, typeDefinitions)
 		contracts[route.Method+" "+route.Path] = contract
 	}

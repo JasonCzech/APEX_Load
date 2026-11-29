@@ -66125,6 +66125,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: 'Retryable: this replica is not the execution leader, or the run''s interrupted hold could not be recorded yet (then with Retry-After). Retry the request.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying a stop whose run's interrupted hold could not be recorded yet; absent when the replica is not the execution leader.
+              schema:
+                type: string
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: ci_runner, Editor, ProjectAdmin; service-account scope: tests:run'
@@ -519998,6 +520009,17 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "503":
+          description: 'Retryable: this replica is not the execution leader, or the run''s interrupted hold could not be recorded yet (then with Retry-After). Retry the request.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying a stop whose run's interrupted hold could not be recorded yet; absent when the replica is not the execution leader.
+              schema:
+                type: string
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin'
@@ -689222,6 +689244,17 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "503":
+          description: 'Retryable: this replica is not the execution leader, or the run''s interrupted hold could not be recorded yet (then with Retry-After). Retry the request.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying a stop whose run's interrupted hold could not be recorded yet; absent when the replica is not the execution leader.
+              schema:
+                type: string
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin'

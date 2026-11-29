@@ -73,8 +73,11 @@ func reconciledInterruptedRunHoldReason(status, reason string) string {
 // leads the recorded error. Any runtime and generator handles a failed
 // adoption bound to the run are released; a later proof of this term redials.
 func (tr *TestRunner) holdInterruptedDistributedRun(test *ManagedTest, detail string) error {
-	return tr.holdInterruptedDistributedRunUnder(test, detail, nil, nil)
+	return tr.holdInterruptedDistributedRunUnder(test, func() (string, bool) { return detail, true }, nil, nil)
 }
+
+// errInterruptedHoldDeferred means the hold's detail asked not to write now.
+var errInterruptedHoldDeferred = errors.New("the interrupted hold is written another way now")
 
 // interruptedDistributedHoldMessage is the stored reason of a run held as
 // interrupted with detail.
@@ -88,9 +91,10 @@ func interruptedDistributedHoldMessage(detail string) string {
 // holdInterruptedDistributedRunUnder is holdInterruptedDistributedRun under
 // term's fence when term is set (it fails once the term is not this
 // process's), and only while wanted (called with tr.mu held) reports the
-// hold is still wanted, when set.
-func (tr *TestRunner) holdInterruptedDistributedRunUnder(test *ManagedTest, detail string, term *executionLeaseTerm, wanted func(*ManagedTest) bool) error {
-	message := interruptedDistributedHoldMessage(detail)
+// hold is still wanted, when set. detail is read with tr.mu held, so it
+// reflects what a stop recorded under tr.mu; when it reports false nothing is
+// written (errInterruptedHoldDeferred).
+func (tr *TestRunner) holdInterruptedDistributedRunUnder(test *ManagedTest, detail func() (string, bool), term *executionLeaseTerm, wanted func(*ManagedTest) bool) error {
 	tr.mu.Lock()
 	if tr.tests[test.ID] != test || !runAdoptionStatus(test.Status) || (wanted != nil && !wanted(test)) {
 		// Replaced, removed, already terminal, or no longer wanted: nothing
@@ -98,6 +102,12 @@ func (tr *TestRunner) holdInterruptedDistributedRunUnder(test *ManagedTest, deta
 		tr.mu.Unlock()
 		return nil
 	}
+	text, write := detail()
+	if !write {
+		tr.mu.Unlock()
+		return errInterruptedHoldDeferred
+	}
+	message := interruptedDistributedHoldMessage(text)
 	claim := tr.claimTestExecutionFence
 	if term != nil {
 		claim = func(test *ManagedTest) error { return tr.claimTestExecutionFenceWithTerm(test, *term) }
@@ -530,6 +540,31 @@ func interruptedRunOutcome(reason string) (status, prior string) {
 	decided := false
 	// A prefix with no reason after it is recorded without its trailing space.
 	failed, aborted := strings.TrimSpace(adoptedRunPendingFailedProofPrefix), strings.TrimSpace(adoptedRunPendingAbortedProofPrefix)
+	// A note the code prepended to a held reason (a stop teardown's
+	// external-fence notice) is kept, but the outermost pending-proof marker
+	// behind it still decides.
+	note := ""
+	if !strings.HasPrefix(prior, failed) && !strings.HasPrefix(prior, aborted) {
+		at := -1
+		for _, marker := range []string{failed, aborted} {
+			if i := strings.Index(prior, marker); i >= 0 && (at < 0 || i < at) {
+				at = i
+			}
+		}
+		if at > 0 {
+			note = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(prior[:at]), ";"))
+			prior = prior[at:]
+		}
+	}
+	defer func() {
+		if note != "" {
+			if prior == "" {
+				prior = note
+			} else {
+				prior = note + "; " + prior
+			}
+		}
+	}()
 	for {
 		switch {
 		case strings.HasPrefix(prior, failed):
