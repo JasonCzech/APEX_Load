@@ -1,5 +1,6 @@
 import type { ScriptDefinition, ScriptDataSource } from '../types/scripts'
-import { hasHeaderRow } from './inlineDataCodec'
+import { parameterReadsDataset } from './dslParameterCatalog'
+import { effectiveColumnRowCounts, hasHeaderRow, normalizeColumnRowCounts } from './inlineDataCodec'
 import { parseInlineData, stringifyInlineData } from './scriptEditorUtils'
 
 const canonical = (value: string) => value.trim().toLowerCase()
@@ -160,7 +161,7 @@ export function renameScriptParameter(script: ScriptDefinition, index: number, n
 }
 
 export function datasetColumnDependencies(script: ScriptDefinition, source: ScriptDataSource, column: string): string[] {
-  const dependencies = (script.parameters || []).filter(parameter => canonical(parameter.data_source || '') === canonical(source.name) && (canonical(parameter.column || '') === canonical(column) || (!parameter.column && parseInlineData(source).columns.length === 1))).map(parameter => `Parameter ${parameter.name}`)
+  const dependencies = (script.parameters || []).filter(parameter => parameterReadsDataset(parameter) && canonical(parameter.data_source || '') === canonical(source.name) && (canonical(parameter.column || '') === canonical(column) || (!parameter.column && parseInlineData(source).columns.length === 1))).map(parameter => `Parameter ${parameter.name}`)
   visitExecutable(script, (value, path) => {
     for (const match of value.matchAll(tokenPattern)) {
       if (['data', 'var'].includes(match[1]) && match[2].trim() === `${source.name}.${column}`) dependencies.push(path)
@@ -172,19 +173,34 @@ export function datasetColumnDependencies(script: ScriptDefinition, source: Scri
 export function renameDatasetColumn(script: ScriptDefinition, sourceIndex: number, columnIndex: number, name: string): ScriptDefinition {
   const source = script.data_sources?.[sourceIndex]
   if (!source) throw new Error('Dataset no longer exists.')
-  const { columns, rows } = parseInlineData(source)
+  const parsed = parseInlineData(source)
+  const { columns, rows } = parsed
   if (columnIndex < 0 || columnIndex >= columns.length) throw new Error('Column no longer exists.')
   const oldName = columns[columnIndex]
   const nextName = name.trim()
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(nextName)) throw new Error('Column names must start with a letter or underscore and contain only letters, numbers, or underscores.')
   if (columns.some((column, index) => index !== columnIndex && canonical(column) === canonical(nextName))) throw new Error('A column with that name already exists.')
+  const countsByIndex = source.column_row_counts ? effectiveColumnRowCounts(source, parsed) : undefined
   columns[columnIndex] = nextName
+  const nextColumnRowCounts = countsByIndex
+    ? normalizeColumnRowCounts(columns, rows.length, countsByIndex)
+    : undefined
   const next = oldName
     ? mapExecutable(script, value => value.replace(tokenPattern, (token, namespace: string, expression: string) => ['data', 'var'].includes(namespace) && expression.trim() === `${source.name}.${oldName}` ? `{{${namespace}.${source.name}.${nextName}}}` : token))
     : { ...script }
-  next.data_sources = script.data_sources?.map((item, index) => index === sourceIndex ? { ...source, columns: !hasHeaderRow(source) ? columns : [], inline_data: stringifyInlineData(source, columns, rows) } : item)
+  next.data_sources = script.data_sources?.map((item, index) => {
+    if (index !== sourceIndex) return item
+    const updated: ScriptDataSource = {
+      ...source,
+      columns: !hasHeaderRow(source) ? columns : [],
+      inline_data: stringifyInlineData(source, columns, rows),
+      column_row_counts: nextColumnRowCounts,
+    }
+    if (!nextColumnRowCounts) delete updated.column_row_counts
+    return updated
+  })
   next.parameters = oldName
-    ? script.parameters?.map(parameter => canonical(parameter.data_source || '') === canonical(source.name) && canonical(parameter.column || '') === canonical(oldName) ? { ...parameter, column: nextName } : parameter)
+    ? script.parameters?.map(parameter => parameterReadsDataset(parameter) && canonical(parameter.data_source || '') === canonical(source.name) && canonical(parameter.column || '') === canonical(oldName) ? { ...parameter, column: nextName } : parameter)
     : script.parameters
   return next
 }
@@ -192,7 +208,7 @@ export function renameDatasetColumn(script: ScriptDefinition, sourceIndex: numbe
 export function validateDatasetReplacement(script: ScriptDefinition, sourceIndex: number, replacement: ScriptDataSource): void {
   const source = script.data_sources?.[sourceIndex]
   if (!source) throw new Error('Dataset no longer exists.')
-  if (source.name !== replacement.name && ((script.parameters || []).some(parameter => parameter.data_source === source.name) || parseInlineData(source).columns.some(column => datasetColumnDependencies(script, source, column).length))) throw new Error('Remap dataset references before changing its name. No data was changed.')
+  if (source.name !== replacement.name && ((script.parameters || []).some(parameter => parameterReadsDataset(parameter) && parameter.data_source === source.name) || parseInlineData(source).columns.some(column => datasetColumnDependencies(script, source, column).length))) throw new Error('Remap dataset references before changing its name. No data was changed.')
   const before = parseInlineData(source).columns
   const after = parseInlineData(replacement).columns
   const removed = before.filter(column => !after.some(next => next === column))
@@ -224,7 +240,7 @@ export interface DatasetRemovalImpact { parameters: string[]; stepPaths: string[
 /** What stops resolving when a dataset is deleted: parameters mapped to it, {{data.name.*}} / {{var.name.*}} tokens and for_each loops over it. */
 export function datasetRemovalImpact(script: ScriptDefinition, name: string): DatasetRemovalImpact {
   const target = canonical(name)
-  const parameters = (script.parameters || []).filter(parameter => canonical(parameter.data_source || '') === target).map(parameter => parameter.name)
+  const parameters = (script.parameters || []).filter(parameter => parameterReadsDataset(parameter) && canonical(parameter.data_source || '') === target).map(parameter => parameter.name)
   const stepPaths: string[] = []
   visitExecutable(script, (value, path) => {
     if (path.endsWith('.for_each.source') && canonical(value) === target) stepPaths.push(path)

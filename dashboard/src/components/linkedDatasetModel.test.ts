@@ -183,17 +183,19 @@ describe('linkedDatasetModel', () => {
       actions: [{ name: 'a', type: 'request', method: 'GET', target: '/{{data.users.email}}/{{data.USERS.Email}}/{{data.users.email}}' } as ScriptDefinition['actions'][number]],
       parameters: [
         { name: 'who', type: 'File', data_source: 'users', column: ' id ' },
-        // No type: the controller does not count it as reading a column.
+        // Omitted or blank type without inline values reads data_source/column, matching dsl.ScriptDataReferences.
         { name: 'untyped', data_source: 'users', column: 'untyped_col' },
+        { name: 'blank_type', type: '   ', data_source: 'users', column: 'blank_type_col' },
+        { name: 'overridden_untyped', type: '', values: ['literal'], data_source: 'users', column: 'ignored_when_values_present' },
         { name: 'counter', type: 'counter', data_source: 'users', column: 'not_read' },
         { name: 'inline', type: 'list', values: ['{{data.users.from_value}}'] },
       ] as NonNullable<ScriptDefinition['parameters']>,
       // Inline rows are never scanned for references.
       data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'x\n{{data.users.in_rows}}' }],
     })
-    expect(linkRunReadColumns(subject, 'Users')).toEqual(['region', 'email', 'Email', 'from_value', 'id'])
-    // The editor's own list is wider.
-    expect(datasetReadColumns(subject, 'users')).toEqual(expect.arrayContaining(['untyped_col']))
+    expect(linkRunReadColumns(subject, 'Users')).toEqual(['region', 'email', 'Email', 'from_value', 'id', 'untyped_col', 'blank_type_col'])
+    expect(datasetReadColumns(subject, 'users')).toEqual(expect.arrayContaining(['untyped_col', 'blank_type_col']))
+    expect(datasetReadColumns(subject, 'users')).not.toContain('ignored_when_values_present')
   })
 
   it('gives a link the columns its data pool has now, keeping saved ones a run may still have', () => {

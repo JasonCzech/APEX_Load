@@ -805,3 +805,76 @@ test('a promoted data pool that a scenario binds is not offered for deletion aft
   await offer.getByRole('button', { name: 'Keep it', exact: true }).click()
   await expect(offer).toBeHidden()
 })
+
+test('combining script data files of different row counts keeps longer columns intact and resolves per-column row counts', async ({ page }, testInfo) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const scriptId = idOf(await json(await request.post('/api/v1/scripts', { data: {
+    project_id: workspace.projectId,
+    script: {
+      name: 'Combine unequal data files',
+      version: '1.0',
+      protocol: 'http',
+      config: { base_url: 'http://127.0.0.1:1' },
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'username\nalice\nbob\ncarol\ndave' },
+        { name: 'regions', type: 'dat', strategy: 'sequential', delimiter: 'comma', first_row_header: true, inline_data: 'region\nUS\nCA' },
+      ],
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users', column: 'username', selection: 'sequential', update: 'each_iteration' },
+        { name: 'region', type: 'file', data_source: 'regions', column: 'region', selection: 'sequential', update: 'each_iteration', on_exhaustion: 'wrap' },
+      ],
+      actions: [{ name: 'Lookup', type: 'request', method: 'GET', target: '/users?u={{param.username}}&r={{param.region}}' }],
+    },
+  } })))
+
+  await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${scopeQuery(workspace)}`)
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
+
+  await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
+  await page.getByRole('group', { name: 'Data workspace section' }).getByRole('button', { name: /^Datasets/ }).click()
+
+  const mergeButton = page.getByRole('button', { name: 'Merge compatible sources', exact: true })
+  await expect(mergeButton).toBeEnabled()
+  await mergeButton.click()
+
+  const dataset = page.getByRole('region', { name: 'Dataset merged_parameters' })
+  await expect(dataset).toContainText('2–4 rows · 2 columns')
+  await expect(dataset.getByRole('textbox', { name: 'Row 4, username for merged_parameters' })).toHaveValue('dave')
+  await expect(dataset.getByRole('textbox', { name: 'Row 2, region for merged_parameters' })).toHaveValue('CA')
+  const row3Region = dataset.getByRole('textbox', { name: 'Row 3, region for merged_parameters' })
+  await expect(row3Region).toHaveValue('')
+  await expect(row3Region).toHaveAttribute('placeholder', '—')
+  await page.screenshot({ path: testInfo.outputPath('combine-jagged-data-files.png'), fullPage: true })
+
+  const saved = mutation(page, 'PUT', `/api/v1/scripts/${scriptId}`)
+  await page.getByRole('button', { name: 'Save script', exact: true }).click()
+  expect((await saved).ok()).toBe(true)
+
+  const stored = (await json(await request.get(`/api/v1/scripts/${scriptId}`))) as { script: ScriptDefinition }
+  expect(stored.script.data_sources).toEqual([
+    expect.objectContaining({
+      name: 'merged_parameters',
+      inline_data: 'username,region\nalice,US\nbob,CA\ncarol,\ndave,',
+      column_row_counts: { username: 4, region: 2 },
+    }),
+  ])
+
+  // Engine value preview resolves iteration 3 using each column's own row count:
+  // username -> row 3 ("carol"), region -> wraps after row 2 back to row 1 ("US").
+  const paramNav = page.getByRole('navigation', { name: 'Parameter selection' })
+  await paramNav.getByRole('button', { name: /region/i }).click()
+  const preview = page.getByRole('region', { name: 'Parameter value preview' })
+  await preview.getByLabel('Preview iteration').fill('3')
+  await preview.getByRole('button', { name: 'Preview value', exact: true }).click()
+  await preview.getByRole('button', { name: 'Reveal value', exact: true }).click()
+  await expect(preview.locator('output')).toHaveText('US')
+
+  await paramNav.getByRole('button', { name: /username/i }).click()
+  await preview.getByLabel('Preview iteration').fill('3')
+  await preview.getByRole('button', { name: 'Preview value', exact: true }).click()
+  await preview.getByRole('button', { name: 'Reveal value', exact: true }).click()
+  await expect(preview.locator('output')).toHaveText('carol')
+})

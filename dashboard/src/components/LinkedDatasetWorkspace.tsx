@@ -4,6 +4,7 @@ import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
 import { formatDateTime } from '../utils/dateTime'
 import { isActiveDataPoolRowStatus } from './dataPoolRowStatus'
 import DatasetReadExplainer from './DatasetReadExplainer'
+import { parameterReadsDataset } from './dslParameterCatalog'
 import {
   datasetReadColumns,
   linkedDatasetState,
@@ -129,7 +130,7 @@ export default function LinkedDatasetWorkspace({
   // A rename is offered whatever the rows: the link's name for the data pool is the script's own.
   const renamed = pool && pool.name && pool.name !== (source.pool_name || '') ? pool.name : ''
   const strategy = (source.strategy || 'sequential').trim().toLowerCase() || 'sequential'
-  const parameters = (script.parameters || []).filter(parameter => (parameter.data_source || '').trim().toLowerCase() === source.name.trim().toLowerCase())
+  const parameters = (script.parameters || []).filter(parameter => parameterReadsDataset(parameter) && (parameter.data_source || '').trim().toLowerCase() === source.name.trim().toLowerCase())
   const canEdit = !readOnly && Boolean(linking?.onUpdateLink)
   // The copy follows the dataset it started from, wherever it is in the list now.
   const copyingThis = Boolean(linking?.copyingSource && sameDataset(linking.copyingSource, source))

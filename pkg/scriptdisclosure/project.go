@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -53,7 +54,9 @@ type projectionContext struct {
 	headerList          bool
 	secretBindings      bool
 	parameter           bool
+	dataSourceList      bool
 	dataSource          bool
+	columnRowCounts     bool
 	metadata            bool
 	// sentMetadataFamily is set on the metadata map of a Kafka or JMS send
 	// step, which delivers each top-level string entry its family does not
@@ -238,6 +241,10 @@ func (p *projector) project(value any, ctx projectionContext, depth int) (any, e
 		credentialValue := mapHasCredentialValue(typed, p.credentialParameterNames)
 		out := make(map[string]any, len(typed))
 		for key, child := range typed {
+			if ctx.columnRowCounts && isDisclosureNumber(child) {
+				out[key] = child
+				continue
+			}
 			normalized := normalizeName(key)
 			if ctx.metadata &&
 				key == dsl.ImportPreservedCredentialTargetsMetadataKey &&
@@ -318,7 +325,8 @@ func (p *projector) project(value any, ctx projectionContext, depth int) (any, e
 				headerList:        isHeaderList(key),
 				secretBindings:    isSecretBindingsMap(key),
 				parameter:         normalizeName(key) == "parameters",
-				dataSource:        normalizeName(key) == "datasources",
+				dataSourceList:    depth == 0 && !ctx.metadata && !ctx.untypedMap && !ctx.opaque && normalized == "datasources",
+				columnRowCounts:   ctx.dataSource && !ctx.metadata && !ctx.untypedMap && !ctx.opaque && key == "column_row_counts",
 				metadata:          ctx.metadata || normalized == "metadata",
 				javaVMArgument:    normalized == "additionalvmparameters",
 				untypedMap:        ctx.untypedMap || isUntypedDisclosureMapKey(key),
@@ -392,7 +400,7 @@ func (p *projector) project(value any, ctx projectionContext, depth int) (any, e
 			if ctx.parameter {
 				childContext = projectionContext{parameter: true}
 			}
-			if ctx.dataSource {
+			if ctx.dataSourceList && depth == 1 {
 				childContext = projectionContext{dataSource: true}
 			}
 			if ctx.extractorList {
@@ -425,8 +433,25 @@ func (p *projector) project(value any, ctx projectionContext, depth int) (any, e
 // a credential-preserving import. Any other value under that key, text above
 // all, is masked like every secret-named value.
 func isSecretGatedCount(key string, value any) bool {
-	_, number := value.(json.Number)
-	return number && normalizeName(key) == "secretgated"
+	return isDisclosureNumber(value) && normalizeName(key) == "secretgated"
+}
+
+func isDisclosureNumber(value any) bool {
+	switch typed := value.(type) {
+	case json.Number:
+		parsed, err := strconv.ParseFloat(string(typed), 64)
+		return err == nil && !math.IsNaN(parsed) && !math.IsInf(parsed, 0)
+	case int, int8, int16, int32, int64,
+		uint, uint8, uint16, uint32, uint64:
+		return true
+	case float32:
+		f := float64(typed)
+		return !math.IsNaN(f) && !math.IsInf(f, 0)
+	case float64:
+		return !math.IsNaN(typed) && !math.IsInf(typed, 0)
+	default:
+		return false
+	}
 }
 
 func validCredentialTargetLocators(value any) bool {

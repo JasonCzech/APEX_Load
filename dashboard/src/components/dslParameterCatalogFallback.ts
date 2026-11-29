@@ -770,6 +770,17 @@ export const FALLBACK_DSL_PARAMETER_CATALOG: DslParameterCatalog = {
       "group": "parsing"
     },
     {
+      "name": "column_row_counts",
+      "label": "Column row counts",
+      "description": "For csv and dat: optional row count for each column when columns in one file have different lengths. File parameters iterate each column up to its count; row-wide {{data.*}} and for_each reads return empty strings past a shorter column's count.",
+      "kind": "int_map",
+      "types": [
+        "csv",
+        "dat"
+      ],
+      "group": "parsing"
+    },
+    {
       "name": "fields",
       "label": "Fields",
       "description": "For jsonl: maps a column name to a JSON path or top-level key.",

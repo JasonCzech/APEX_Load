@@ -18,7 +18,8 @@ vi.mock('../hooks/useApi', () => ({
   useApi: () => apiMock,
 }))
 
-vi.mock('./dslParameterCatalog', () => ({
+vi.mock('./dslParameterCatalog', async importOriginal => ({
+  ...(await importOriginal<typeof import('./dslParameterCatalog')>()),
   useDslParameterCatalog: () => ({
     catalog: {
       types: [{ type: 'list', label: 'Custom list', description: 'List values' }],

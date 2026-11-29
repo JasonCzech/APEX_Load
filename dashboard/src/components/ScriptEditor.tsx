@@ -2,7 +2,18 @@ import type { DebugSummaryTabRequest } from './DebugCompletionSummary'
 import DebugReadOnlyBanner from './DebugReadOnlyBanner'
 import { useAdminSupport } from '../hooks/AdminSupportContext'
 import type { DataGridPaste } from './ux/DataRowGrid'
-import { applyInlineDataCellEdits, hasHeaderRow, isDelimitedDataSource, withInlineDataRows } from './inlineDataCodec'
+import {
+  addInlineDataRow,
+  applyInlineDataCellEdits,
+  blankInactiveColumnCells,
+  effectiveColumnRowCounts,
+  hasHeaderRow,
+  isDelimitedDataSource,
+  pasteInlineDataCells,
+  reconcileDatasetPropertyEdit,
+  removeInlineDataRow,
+  withInlineDataRows,
+} from './inlineDataCodec'
 import { replayFrameForEvent, type ReplaySourceFrame } from './waterfall/replaySourceFrame'
 import { appliedReplayExtractions } from './replayExtractionValues'
 import { captureDebugTransactionDefinitions } from './debugTransactionModel'
@@ -215,7 +226,6 @@ import {
   parseReplayVariablesText,
   parseInlineData,
   sanitizeVarName,
-  stringifyInlineData,
   type ReplayStartRefusal,
 } from './scriptEditorUtils'
 import {
@@ -253,7 +263,7 @@ import type {
   ScriptDebugConcurrencyProgress,
 } from '../types/replay'
 import { isBuiltinParameterType, applyParameterTypeDefaults } from './scriptParameterFormat'
-import { canonicalParameterType, getCachedDslParameterCatalog, parameterTypeMeta, pruneParameterForType } from './dslParameterCatalog'
+import { canonicalParameterType, getCachedDslParameterCatalog, parameterReadsDataset, parameterTypeMeta, pruneParameterForType } from './dslParameterCatalog'
 import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
 import {
   cloneScriptForHistory,
@@ -272,6 +282,7 @@ import {
   type CandidateOccurrence,
   type EditCoalesceEntry,
   type ParameterCandidate,
+  type ScriptEditorEvent,
 } from './scriptEditorState'
 import {
   authorFocusFromKey,
@@ -316,6 +327,7 @@ import {
   replayEvidenceIndex,
   mergeReplayEvent,
   debugBreakpointKey,
+  debugParameterInputSource,
   formatDebugLeafSuffix,
   humanizeStepSegment,
   normalizeDebugPhase,
@@ -357,6 +369,7 @@ import {
   buildMergedParameterSourceScript,
   hasUnreviewedRawDraft,
   pruneDatasetRawDrafts,
+  rawDraftKey,
   resolveBuiltinParameterRequest,
   summarizeParameterSourceMerge,
 } from './scriptEditorParameterDataModel'
@@ -959,6 +972,17 @@ function parameterDataCellEditKey(edit: Omit<ParameterDataCellDraftChange, 'valu
   return `${edit.sourceIndex}:${edit.rowIndex}:${edit.columnIndex}`
 }
 
+function samePendingCellEditsMap(
+  a: ReadonlyMap<string, PendingParameterDataCellEdit>,
+  b: ReadonlyMap<string, PendingParameterDataCellEdit>,
+): boolean {
+  if (a.size !== b.size) return false
+  for (const [key, item] of a) {
+    if (b.get(key)?.value !== item.value) return false
+  }
+  return true
+}
+
 // Staged grid cell edits applied to the script, each checked as the grid's
 // own commit checks it: an edit the dataset refuses (one that would drop a
 // column a parameter or step reads) is left out and returned in `refused`,
@@ -968,6 +992,98 @@ function applyPendingParameterDataCellEdits(
   edits: PendingParameterDataCellEdit[],
 ): { script: ScriptData; refused: PendingParameterDataCellEdit[] } {
   return applyInlineDataCellEdits(currentScript, edits, validateDatasetReplacement)
+}
+
+function normalizeDataSourceSnapshotValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(normalizeDataSourceSnapshotValue)
+  }
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([key, child]) => {
+        if (child === undefined || child === '') return false
+        if (key === 'columns' && Array.isArray(child) && child.length === 0) return false
+        if ((key === 'column_row_counts' || key === 'fields') && child && typeof child === 'object' && !Array.isArray(child) && Object.keys(child).length === 0) return false
+        return true
+      })
+      .sort(([a], [b]) => a.localeCompare(b))
+    return Object.fromEntries(entries.map(([k, v]) => [k, normalizeDataSourceSnapshotValue(v)]))
+  }
+  return value
+}
+
+function sameDataSourceSnapshot(a: DataSourceConfig | undefined, b: DataSourceConfig | undefined): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return JSON.stringify(normalizeDataSourceSnapshotValue(a)) === JSON.stringify(normalizeDataSourceSnapshotValue(b))
+}
+
+function alignDataSourceSnapshots(
+  prevSources: DataSourceConfig[] | undefined,
+  nextSources: DataSourceConfig[] | undefined,
+) {
+  const prevList = prevSources || []
+  const nextList = nextSources || []
+  const prevKeyCounts = new Map<string, number>()
+  prevList.forEach(src => {
+    const k = rawDraftKey(src.name || '')
+    if (k) prevKeyCounts.set(k, (prevKeyCounts.get(k) ?? 0) + 1)
+  })
+  const nextKeyCounts = new Map<string, number>()
+  nextList.forEach(src => {
+    const k = rawDraftKey(src.name || '')
+    if (k) nextKeyCounts.set(k, (nextKeyCounts.get(k) ?? 0) + 1)
+  })
+  const uniquePrevIndexByKey = new Map<string, number>()
+  prevList.forEach((src, idx) => {
+    const k = rawDraftKey(src.name || '')
+    if (k && prevKeyCounts.get(k) === 1 && nextKeyCounts.get(k) === 1) {
+      uniquePrevIndexByKey.set(k, idx)
+    }
+  })
+
+  const nextToPrev = new Map<number, number>()
+  const prevToNext = new Map<number, number>()
+  const unchangedNext = new Set<number>()
+  const changedRawKeys = new Set<string>()
+  let anyChanged = prevList.length !== nextList.length
+  for (let nextIdx = 0; nextIdx < nextList.length; nextIdx += 1) {
+    const nextSource = nextList[nextIdx]
+    const nextKey = rawDraftKey(nextSource?.name || '')
+    let prevIdx = -1
+    if (
+      nextIdx < prevList.length &&
+      rawDraftKey(prevList[nextIdx]?.name || '') === nextKey
+    ) {
+      prevIdx = nextIdx
+    } else if (nextKey && uniquePrevIndexByKey.has(nextKey)) {
+      prevIdx = uniquePrevIndexByKey.get(nextKey)!
+    }
+    if (prevIdx >= 0 && !prevToNext.has(prevIdx)) {
+      nextToPrev.set(nextIdx, prevIdx)
+      prevToNext.set(prevIdx, nextIdx)
+      const prevSource = prevList[prevIdx]
+      if (sameDataSourceSnapshot(prevSource, nextSource)) {
+        unchangedNext.add(nextIdx)
+        if (prevIdx !== nextIdx) anyChanged = true
+      } else {
+        anyChanged = true
+        if (prevSource?.name) changedRawKeys.add(rawDraftKey(prevSource.name))
+        if (nextKey) changedRawKeys.add(nextKey)
+      }
+    } else {
+      anyChanged = true
+      if (nextKey) changedRawKeys.add(nextKey)
+    }
+  }
+  for (let prevIdx = 0; prevIdx < prevList.length; prevIdx += 1) {
+    if (!prevToNext.has(prevIdx)) {
+      anyChanged = true
+      const prevKey = rawDraftKey(prevList[prevIdx]?.name || '')
+      if (prevKey) changedRawKeys.add(prevKey)
+    }
+  }
+  return { prevList, nextList, nextToPrev, prevToNext, unchangedNext, changedRawKeys, anyChanged }
 }
 
 
@@ -1134,6 +1250,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // so every start entry point, a handler created earlier included, reads the
   // same answer the Debug button shows.
   const replayStartGateRef = useRef<ReplayStartGate>({ kind: 'ready' })
+  const readReplayStartGateRef = useRef<() => ReplayStartGate>(() => ({ kind: 'ready' }))
   const goToReplayBlockerRef = useRef<() => void>(() => undefined)
   const saveAndReplayRef = useRef<(options?: { startPaused?: boolean; runTo?: ScriptDebugBreakpoint; ignoreBreakpoints?: boolean; iterations?: number; concurrency?: ScriptDebugConcurrencyOptions }) => Promise<void>>(async () => undefined)
   const refreshScriptSecretStatus = useCallback(async () => {
@@ -1324,6 +1441,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     validating,
     warnings,
     closeReplayScreenshot,
+    latestStateRef,
   } = useScriptEditorState(initialRetainedDraft || initialScript, initialScript)
   const initialSeedRef = useRef(!initialRetainedDraft && initialScript ? initialScript : null)
   const [hydratedScriptScope, setHydratedScriptScope] = useState<{
@@ -1355,7 +1473,34 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }, [activeReplaySessionId, retainedBrowserReplaySession, retainedReplayReport])
   const beforeDocumentEditRef = useRef<() => void>(() => undefined)
   const auraEnvelopeDraftsRef = useRef<ReturnType<typeof useAuraEnvelopeDrafts> | null>(null)
-  const setScript = useCallback((update: React.SetStateAction<ScriptData>) => { beforeDocumentEditRef.current(); editScript(update) }, [editScript])
+  const externalDatasetGenerationRef = useRef(0)
+  const perSourceDatasetGenerationRef = useRef<Record<number, number>>({})
+  const getDatasetGenerationFor = (sourceIndex: number): number =>
+    externalDatasetGenerationRef.current + (perSourceDatasetGenerationRef.current[sourceIndex] ?? 0)
+  const latestCommittedScriptRef = useRef(script)
+  latestCommittedScriptRef.current = script
+  const latestJsonDirtyRef = useRef(jsonDirty)
+  latestJsonDirtyRef.current = jsonDirty
+  const syncLiveJsonInputsRef = useRef<((next: {
+    script?: ScriptData
+    jsonText?: string
+    jsonDirty?: boolean
+    parsedScript?: ScriptData
+  }) => void) | null>(null)
+  const currentAuthoringSourceRef = useRef({ script, jsonText, jsonDirty, invalid: false })
+  const setScript = useCallback((update: React.SetStateAction<ScriptData>) => {
+    beforeDocumentEditRef.current()
+    const nextCommitted = typeof update === 'function' ? update(latestCommittedScriptRef.current) : update
+    latestCommittedScriptRef.current = nextCommitted
+    editScript(nextCommitted)
+    syncLiveJsonInputsRef.current?.({ script: nextCommitted })
+    if (!currentAuthoringSourceRef.current.jsonDirty) {
+      currentAuthoringSourceRef.current = {
+        ...currentAuthoringSourceRef.current,
+        script: nextCommitted,
+      }
+    }
+  }, [editScript])
   const editorMountedRef = useRef(false)
   useEffect(() => {
     editorMountedRef.current = true
@@ -1384,7 +1529,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const [replayStartPending, setReplayStartPending] = useState(false)
   const [nativeReplaySessionId, setNativeReplaySessionId] = useState<string | null>(null)
   const [nativeReplayRunning, setNativeReplayRunning] = useState(false)
-  const [nativeReplayStarting, setNativeReplayStarting] = useState(false)
+  const [nativeReplayStarting, rawSetNativeReplayStarting] = useState(false)
+  const nativeReplayStartingRef = useRef(false)
+  nativeReplayStartingRef.current = nativeReplayStarting
+  const setNativeReplayStarting = useCallback((next: boolean) => {
+    nativeReplayStartingRef.current = next
+    rawSetNativeReplayStarting(next)
+  }, [])
   const [nativeReplayReport, setNativeReplayReport] = useState<BrowserReplayReport | null>(null)
   const [nativeReplayUnavailable, setNativeReplayUnavailable] = useState(false)
   const [nativeReplayHarAvailable, setNativeReplayHarAvailable] = useState(false)
@@ -1494,7 +1645,35 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const [replayAfterSave, setReplayAfterSave] = useState<{ options: { startPaused?: boolean; runTo?: ScriptDebugBreakpoint; ignoreBreakpoints?: boolean; iterations?: number; concurrency?: ScriptDebugConcurrencyOptions }; scriptId?: string | null; projectId?: string; waitingOn?: string | null } | null>(null)
   const [concurrencyDialogOpen, setConcurrencyDialogOpen] = useState(false)
   const [concurrencyDialogInitialConfig, setConcurrencyDialogInitialConfig] = useState<ScriptDebugConcurrencyOptions | null>(null)
-  const [concurrencyProgress, setConcurrencyProgress] = useState<ScriptDebugConcurrencyProgress | null>(null)
+  const [concurrencyProgress, rawSetConcurrencyProgress] = useState<ScriptDebugConcurrencyProgress | null>(null)
+  const concurrencyProgressRef = useRef<ScriptDebugConcurrencyProgress | null>(null)
+  concurrencyProgressRef.current = concurrencyProgress
+  const setConcurrencyProgress = useCallback((next: ScriptDebugConcurrencyProgress | null) => {
+    concurrencyProgressRef.current = next
+    rawSetConcurrencyProgress(next)
+  }, [])
+  const readLiveReplayShortcutRuntime = useCallback(() => {
+    const liveReplayDebug = latestStateRef.current.replayDebug
+    const session = liveReplayDebug.browserReplaySession
+    const run = liveReplayDebug.replaying
+    const id = liveReplayDebug.activeReplaySessionId
+    const status = session?.status || ''
+    return {
+      run,
+      id,
+      session,
+      paused: status === 'paused',
+      done: Boolean(session && DEBUG_TERMINAL_STATUSES.has(status)),
+      nativeBusy: nativeReplayStartingRef.current || nativeReplayRunningRef.current,
+      nativeStop: nativeReplayRunningRef.current && Boolean(nativeReplaySessionIdRef.current),
+      multi: run && Boolean(
+        currentRunRef.current?.concurrency
+        || session?.mode === 'concurrency'
+        || session?.concurrency
+        || concurrencyProgressRef.current,
+      ),
+    }
+  }, [latestStateRef])
   const activeConcurrencyModeRef = useRef(false)
   const replayingRef = useRef(replaying)
   replayingRef.current = replaying
@@ -1583,6 +1762,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   })
   const {
     debugBreakpoints,
+    debugBreakpointsRef,
     debugDetailCollapsed,
     narrowPane: debugNarrowPane,
     debuggerReadinessBtnRef,
@@ -1612,6 +1792,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     activeAutoParameterOccurrence,
     activeAutoParameterPath,
     authorCodeFocus,
+    authorCodeFocusRef,
     autoParameterSidebarActive,
     jsonLineJumpRequest,
     normalizedAutoParameterOccurrenceIndex,
@@ -1650,27 +1831,29 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
   const historyContext = useRef<HistoryContextEntry[]>([])
   beforeDocumentEditRef.current = () => {
-    const focus = authorCodeFocus
-      ? { ...authorCodeFocus, ...(authorCodeFocus.stepPath ? { stepPath: [...authorCodeFocus.stepPath] } : {}) }
+    const currentScript = latestCommittedScriptRef.current
+    const liveFocus = authorCodeFocusRef.current
+    const focus = liveFocus
+      ? { ...liveFocus, ...(liveFocus.stepPath ? { stepPath: [...liveFocus.stepPath] } : {}) }
       : null
-    const breakpoints = debugBreakpoints.map(bp => ({
+    const breakpoints = debugBreakpointsRef.current.map(bp => ({
       ...bp,
       ...(bp.step_path ? { step_path: [...bp.step_path] } : {}),
     }))
     const entry: HistoryContextEntry = {
-      script,
+      script: currentScript,
       focus,
-      active: activeAction,
+      active: latestStateRef.current.navigation.activeAction,
       breakpoints,
       auraDrafts: auraEnvelopeDraftsRef.current?.snapshot() ?? {},
     }
     const entries = historyContext.current
     const tail = entries[entries.length - 1]
-    if (tail && tail.script === script) {
+    if (tail && tail.script === currentScript) {
       entries[entries.length - 1] = entry
       return
     }
-    const existingIndex = entries.findIndex(candidate => candidate.script === script)
+    const existingIndex = entries.findIndex(candidate => candidate.script === currentScript)
     if (existingIndex >= 0) entries.splice(existingIndex, 1)
     entries.push(entry)
     if (entries.length > 100) entries.shift()
@@ -2121,12 +2304,17 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // setScript records the pre-edit state for undo first, so the drafts are
   // detached only after that record holds them unorphaned: undoing the apply
   // gives them back to the steps they were typed on.
+  const syncJsonDataSourcesRef = useRef<((next: ScriptData) => void) | null>(null)
   const setScriptFromJsonDraft = useCallback((update: React.SetStateAction<ScriptData>) => {
     const drafts = auraEnvelopeDraftsRef.current
-    const relaid = typeof update !== 'function' && update !== script && Boolean(drafts?.hasPending()) && scriptStepLayout(update) !== scriptStepLayout(script)
+    const currentCommitted = latestCommittedScriptRef.current
+    const relaid = typeof update !== 'function' && update !== currentCommitted && Boolean(drafts?.hasPending()) && scriptStepLayout(update) !== scriptStepLayout(currentCommitted)
+    if (typeof update !== 'function' && update !== currentCommitted) {
+      syncJsonDataSourcesRef.current?.(update)
+    }
     setScript(update)
     if (relaid) drafts?.detach()
-  }, [script, setScript])
+  }, [setScript])
   const {
     applyJsonDraft: handleApplyJsonDraft,
     changeJsonDraft: handleCodePaneChange,
@@ -2140,12 +2328,17 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     resolveCurrentScript,
     status: jsonStatus,
     statusMessage: jsonStatusMessage,
+    syncLiveJsonInputs,
   } = useScriptJsonDraftController({
     dslTabActive: effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID,
     formattedForScript,
     jsonDirty,
     jsonText,
     onInvalidDraft: () => setDebuggerBottomTab('problems'),
+    onSyncLiveDraft: live => {
+      latestJsonDirtyRef.current = live.jsonDirty
+      currentAuthoringSourceRef.current = live
+    },
     script,
     setError,
     setJsonDirty,
@@ -2153,7 +2346,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setScript: setScriptFromJsonDraft,
     setSuccess,
   })
-  const resolveActiveJsonText = () => (jsonDirty ? jsonText : getLatestFormattedJson())
+  syncLiveJsonInputsRef.current = syncLiveJsonInputs
+  const resolveActiveJsonText = () => (currentAuthoringSourceRef.current.jsonDirty ? currentAuthoringSourceRef.current.jsonText : formatScriptJsonCached(latestCommittedScriptRef.current))
   const needsEagerCanonicalJson = effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID
     || showSavedDiff
     || validating
@@ -2165,8 +2359,17 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     () => (needsEagerCanonicalJson ? formatScriptJsonCached(script) : ''),
     [needsEagerCanonicalJson, script],
   )
-  const currentAuthoringSourceRef = useRef({ script: currentDraftScript, jsonText, jsonDirty, invalid: Boolean(jsonParseMessage) })
   currentAuthoringSourceRef.current = { script: currentDraftScript, jsonText, jsonDirty, invalid: Boolean(jsonParseMessage) }
+  const isSourceDraftPending = useCallback(
+    () => latestJsonDirtyRef.current || currentAuthoringSourceRef.current.jsonDirty || currentAuthoringSourceRef.current.invalid,
+    [],
+  )
+  // A structural edit rewrites the Source pane, which would lose an unapplied draft.
+  const structuralEditBlocked = useCallback(() => {
+    if (!isSourceDraftPending()) return false
+    setError('Apply or reset your Source changes first, then change the steps.')
+    return true
+  }, [isSourceDraftPending, setError])
   // Serializing the whole editable draft is O(script size); memoize it so the
   // debug workspace does not re-stringify the entire script on every render
   // (replay progress events, keystrokes, breakpoint toggles).
@@ -2298,13 +2501,21 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // outcome instead of being refused.
   const runningSaveRef = useRef<{ scope: object; outcome: Promise<boolean>; result: { laterEdits: boolean; queuedForApproval?: boolean } } | null>(null)
   const pendingParameterDataCellEditsRef = useRef(new Map<string, PendingParameterDataCellEdit>())
+  const pendingParameterDataCellEditOwnersRef = useRef(new Map<string, symbol>())
   const parameterDataEditGenerationRef = useRef(0)
-  const catalogFieldDrafts = useCatalogFieldDrafts(currentDraftScript, () => { parameterDataEditGenerationRef.current += 1 })
+  const fieldDraftEditGenerationRef = useRef(0)
+  const catalogFieldDrafts = useCatalogFieldDrafts(currentDraftScript, () => {
+    parameterDataEditGenerationRef.current += 1
+    fieldDraftEditGenerationRef.current += 1
+  })
   // Aura envelope Parameters/Context JSON typed but not applied: resolved into
   // the body on save as catalog field text is, never dropped silently.
   // Its keys are places in the structured script: a Script JSON draft that
   // adds or removes steps holds every draft stale until applied and discarded.
-  const auraEnvelopeDrafts = useAuraEnvelopeDrafts(currentDraftScript, () => { parameterDataEditGenerationRef.current += 1 }, script)
+  const auraEnvelopeDrafts = useAuraEnvelopeDrafts(currentDraftScript, () => {
+    parameterDataEditGenerationRef.current += 1
+    fieldDraftEditGenerationRef.current += 1
+  }, script, () => latestCommittedScriptRef.current)
   auraEnvelopeDraftsRef.current = auraEnvelopeDrafts
   const clearCatalogOnlyFieldDrafts = catalogFieldDrafts.clear
   const clearAuraEnvelopeDrafts = auraEnvelopeDrafts.clear
@@ -2315,24 +2526,57 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }, [clearAuraEnvelopeDrafts, clearCatalogOnlyFieldDrafts])
   const pendingFieldDraftCount = catalogFieldDrafts.count + auraEnvelopeDrafts.count
   const fieldDraftProblem = catalogFieldDrafts.problem || auraEnvelopeDrafts.problem
+  const getCatalogFieldDraftProblem = catalogFieldDrafts.getProblem
+  const getAuraEnvelopeDraftProblem = auraEnvelopeDrafts.getProblem
+  const getLiveFieldDraftProblem = useCallback(
+    (targetScript: ScriptData, livePlacedOn: ScriptData = latestCommittedScriptRef.current) => (
+      getCatalogFieldDraftProblem(targetScript) || getAuraEnvelopeDraftProblem(targetScript, livePlacedOn)
+    ),
+    [getAuraEnvelopeDraftProblem, getCatalogFieldDraftProblem],
+  )
   const catalogResourceRef = useRef({ scriptId, projectId, folderId })
   const [pendingParameterDataCellEditCount, setPendingParameterDataCellEditCount] = useState(0)
-  const stageParameterDataCellEdit = useCallback((change: ParameterDataCellDraftChange) => {
+  const [pendingParameterDataCellEditRevision, setPendingParameterDataCellEditRevision] = useState(0)
+  const [parameterDataCellGlobalResetToken, setParameterDataCellGlobalResetToken] = useState(0)
+  const [parameterDataCellResetTokens, setParameterDataCellResetTokens] = useState<Record<number, number>>({})
+  const stageParameterDataCellEdit = useCallback((change: ParameterDataCellDraftChange, ownerToken?: symbol) => {
     const key = parameterDataCellEditKey(change)
     const edits = pendingParameterDataCellEditsRef.current
+    const owners = pendingParameterDataCellEditOwnersRef.current
+    const previous = edits.get(key)
+    const previousOwner = owners.get(key)
     const previousSize = edits.size
     if (change.value === null) {
-      edits.delete(key)
+      if (
+        ownerToken !== undefined
+        && previousOwner !== undefined
+        && previousOwner !== ownerToken
+      ) {
+        return
+      }
+      owners.delete(key)
+      if (!edits.delete(key)) return
+      parameterDataEditGenerationRef.current += 1
     } else {
+      if (ownerToken !== undefined) owners.set(key, ownerToken)
+      else owners.delete(key)
+      if (previous && previous.value === change.value) {
+        return
+      }
       edits.set(key, { ...change, value: change.value })
       parameterDataEditGenerationRef.current += 1
     }
     if (edits.size !== previousSize) setPendingParameterDataCellEditCount(edits.size)
+    setPendingParameterDataCellEditRevision(rev => rev + 1)
   }, [])
   const clearPendingParameterDataCellEdits = useCallback(() => {
+    externalDatasetGenerationRef.current += 1
+    setParameterDataCellGlobalResetToken(token => token + 1)
+    pendingParameterDataCellEditOwnersRef.current.clear()
     if (pendingParameterDataCellEditsRef.current.size === 0) return
     pendingParameterDataCellEditsRef.current.clear()
     setPendingParameterDataCellEditCount(0)
+    setPendingParameterDataCellEditRevision(rev => rev + 1)
   }, [])
   // pendingParameterDataCellEditCount re-renders when staged cells change, so this reads them fresh.
   const hasPendingCellEditsFor = (sourceIndex: number) => {
@@ -2340,9 +2584,22 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     return false
   }
   const clearPendingCellEditsFor = useCallback((sourceIndex: number) => {
+    perSourceDatasetGenerationRef.current[sourceIndex] = (perSourceDatasetGenerationRef.current[sourceIndex] ?? 0) + 1
     const edits = pendingParameterDataCellEditsRef.current
-    for (const [key, edit] of edits) if (edit.sourceIndex === sourceIndex) edits.delete(key)
-    setPendingParameterDataCellEditCount(edits.size)
+    const owners = pendingParameterDataCellEditOwnersRef.current
+    let removed = false
+    for (const [key, edit] of edits) {
+      if (edit.sourceIndex === sourceIndex) {
+        edits.delete(key)
+        owners.delete(key)
+        removed = true
+      }
+    }
+    if (removed) {
+      setPendingParameterDataCellEditCount(edits.size)
+      setPendingParameterDataCellEditRevision(rev => rev + 1)
+    }
+    setParameterDataCellResetTokens(prev => ({ ...prev, [sourceIndex]: (prev[sourceIndex] ?? 0) + 1 }))
   }, [])
   const ownSavedEditorEchoRef = useRef<{
     id: string
@@ -2488,6 +2745,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   ) {
     editorResourceScopeRef.current = { projectId, folderId, scriptId, initialScript }
     editorResourceScopeVersionRef.current += 1
+    externalDatasetGenerationRef.current += 1
     debugMutationSequenceRef.current += 1
   }
   const pendingCommittedScriptRef = useRef<ScriptData | null>(null)
@@ -2496,24 +2754,224 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     prevCommittedScriptRef.current = script
     pendingCommittedScriptRef.current = null
   }
+
+  const reconcileExternalDataSourcesChange = useCallback((
+    prevSources: DataSourceConfig[] | undefined,
+    nextSources: DataSourceConfig[] | undefined,
+    preserveShiftedEdits = false,
+  ): void => {
+    const { prevList, nextList, nextToPrev, prevToNext, unchangedNext, changedRawKeys, anyChanged } = alignDataSourceSnapshots(prevSources, nextSources)
+    if (!anyChanged) return
+    for (let idx = 0; idx < Math.max(prevList.length, nextList.length); idx += 1) {
+      if (!unchangedNext.has(idx) || nextToPrev.get(idx) !== idx) {
+        perSourceDatasetGenerationRef.current[idx] = (perSourceDatasetGenerationRef.current[idx] ?? 0) + 1
+      }
+    }
+
+    // Re-index staged cell edits for unchanged datasets; clear and reset modified/removed ones.
+    const staged = pendingParameterDataCellEditsRef.current
+    const owners = pendingParameterDataCellEditOwnersRef.current
+    const rebuilt = new Map<string, PendingParameterDataCellEdit>()
+    const rebuiltOwners = new Map<string, symbol>()
+    let stagedMutated = false
+    for (const [key, edit] of staged) {
+      const mappedNext = prevToNext.get(edit.sourceIndex)
+      if (mappedNext !== undefined && unchangedNext.has(mappedNext)) {
+        if (mappedNext === edit.sourceIndex) {
+          rebuilt.set(key, edit)
+          const existingOwner = owners.get(key)
+          if (existingOwner !== undefined) rebuiltOwners.set(key, existingOwner)
+        } else if (preserveShiftedEdits) {
+          const moved = { ...edit, sourceIndex: mappedNext }
+          const movedKey = parameterDataCellEditKey(moved)
+          rebuilt.set(movedKey, moved)
+          const existingOwner = owners.get(key)
+          if (existingOwner !== undefined) rebuiltOwners.set(movedKey, existingOwner)
+          stagedMutated = true
+        } else {
+          stagedMutated = true
+        }
+      } else {
+        stagedMutated = true
+      }
+    }
+    if (stagedMutated) {
+      pendingParameterDataCellEditsRef.current = rebuilt
+      pendingParameterDataCellEditOwnersRef.current = rebuiltOwners
+      setPendingParameterDataCellEditCount(rebuilt.size)
+      setPendingParameterDataCellEditRevision(rev => rev + 1)
+    } else if (owners.size !== rebuiltOwners.size) {
+      pendingParameterDataCellEditOwnersRef.current = rebuiltOwners
+    }
+    setParameterDataCellResetTokens(prev => {
+      let tokenChanged = false
+      const nextTokens = { ...prev }
+      for (let idx = 0; idx < Math.max(prevList.length, nextList.length); idx += 1) {
+        if (!unchangedNext.has(idx) || (!preserveShiftedEdits && nextToPrev.get(idx) !== idx)) {
+          nextTokens[idx] = (nextTokens[idx] ?? 0) + 1
+          tokenChanged = true
+        }
+      }
+      return tokenChanged ? nextTokens : prev
+    })
+
+    setDataSourceHistory(prev => {
+      const nextHistory: typeof prev = {}
+      let same = true
+      for (const [nextIdx, prevIdx] of nextToPrev) {
+        if (unchangedNext.has(nextIdx) && prev[prevIdx]) {
+          nextHistory[nextIdx] = prev[prevIdx]
+          if (nextIdx !== prevIdx) same = false
+        }
+      }
+      if (same && Object.keys(prev).length === Object.keys(nextHistory).length) {
+        return prev
+      }
+      return nextHistory
+    })
+
+    setDataEditorMode(prev => {
+      const nextModes: Record<number, 'grid' | 'raw'> = {}
+      let same = true
+      for (const [nextIdx, prevIdx] of nextToPrev) {
+        if (prev[prevIdx]) {
+          nextModes[nextIdx] = prev[prevIdx]
+          if (nextIdx !== prevIdx) same = false
+        }
+      }
+      if (same && Object.keys(prev).length === Object.keys(nextModes).length) {
+        return prev
+      }
+      return nextModes
+    })
+
+    setDatasetChange(prev => {
+      if (!prev) return null
+      const mappedNext = prevToNext.get(prev.index)
+      if (mappedNext === undefined || !unchangedNext.has(mappedNext)) return null
+      return mappedNext === prev.index ? prev : { ...prev, index: mappedNext }
+    })
+
+    setOpenDataEditor(prev => {
+      if (prev === null) return null
+      const mappedNext = prevToNext.get(prev)
+      if (mappedNext !== undefined) return mappedNext
+      return nextList.length > 0 ? Math.min(prev, nextList.length - 1) : null
+    })
+
+    setParameterRawDrafts(prev => {
+      const pruned = pruneDatasetRawDrafts(prev, nextList)
+      if (changedRawKeys.size === 0) return pruned
+      let rawChanged = pruned !== prev
+      const nextDrafts = rawChanged ? { ...pruned } : { ...prev }
+      for (const key of changedRawKeys) {
+        if (key in nextDrafts) {
+          delete nextDrafts[key]
+          rawChanged = true
+        }
+      }
+      return rawChanged ? nextDrafts : prev
+    })
+  }, [setDataEditorMode, setDataSourceHistory, setOpenDataEditor, setParameterRawDrafts])
+  syncJsonDataSourcesRef.current = (next: ScriptData) => {
+    if (next === pendingCommittedScriptRef.current) return
+    reconcileExternalDataSourcesChange(latestCommittedScriptRef.current.data_sources, next.data_sources)
+  }
+  const resolveStagedCellEditsForDocumentKey = useCallback(
+    (baseScript: ScriptData, committedBase: ScriptData = latestCommittedScriptRef.current): ScriptData => {
+      const rawEdits = Array.from(pendingParameterDataCellEditsRef.current.values())
+      if (rawEdits.length === 0) return baseScript
+      let validEdits = rawEdits
+      if (baseScript !== committedBase) {
+        const { prevToNext, unchangedNext } = alignDataSourceSnapshots(committedBase.data_sources, baseScript.data_sources)
+        validEdits = []
+        for (const edit of rawEdits) {
+          const mappedIndex = prevToNext.get(edit.sourceIndex)
+          if (mappedIndex !== undefined && unchangedNext.has(mappedIndex)) {
+            validEdits.push(mappedIndex === edit.sourceIndex ? edit : { ...edit, sourceIndex: mappedIndex })
+          }
+        }
+        if (validEdits.length === 0) return baseScript
+      }
+      return applyPendingParameterDataCellEdits(baseScript, validEdits).script
+    },
+    [],
+  )
+  const resolveDraftKeyScript = useCallback(
+    (baseForKey: ScriptData, jsonDirtyFlag: boolean, committedForDataAlign: ScriptData): ScriptData | null => {
+      try {
+        const withFieldDrafts = (catalogFieldDrafts.hasPending() || auraEnvelopeDrafts.hasPending())
+          ? auraEnvelopeDrafts.resolve(catalogFieldDrafts.resolve(baseForKey), committedForDataAlign)
+          : baseForKey
+        return resolveStagedCellEditsForDocumentKey(
+          withFieldDrafts,
+          jsonDirtyFlag ? committedForDataAlign : withFieldDrafts,
+        )
+      } catch {
+        return null
+      }
+    },
+    [auraEnvelopeDrafts, catalogFieldDrafts, resolveStagedCellEditsForDocumentKey],
+  )
+  const resolveBestEffortDraftScript = useCallback(
+    (baseForDraft: ScriptData, jsonDirtyFlag: boolean, committedForDataAlign: ScriptData): ScriptData => {
+      let withFieldDrafts = baseForDraft
+      if (catalogFieldDrafts.hasPending()) {
+        try {
+          withFieldDrafts = catalogFieldDrafts.resolve(withFieldDrafts)
+        } catch {
+          // Keep baseForDraft if a catalog field draft is currently unparseable.
+        }
+      }
+      if (auraEnvelopeDrafts.hasPending()) {
+        try {
+          withFieldDrafts = auraEnvelopeDrafts.resolve(withFieldDrafts, committedForDataAlign)
+        } catch {
+          // Keep resolved catalog/base script if an Aura envelope draft is currently unparseable.
+        }
+      }
+      return resolveStagedCellEditsForDocumentKey(
+        withFieldDrafts,
+        jsonDirtyFlag ? committedForDataAlign : withFieldDrafts,
+      )
+    },
+    [auraEnvelopeDrafts, catalogFieldDrafts, resolveStagedCellEditsForDocumentKey],
+  )
   const computeValidationDocumentKey = useCallback(
     () => {
-      const hasLivePendingFieldDrafts = pendingFieldDraftCount > 0 && (catalogFieldDrafts.hasPending() || auraEnvelopeDrafts.hasPending())
-      if (jsonParseMessage || hasLivePendingFieldDrafts) return null
-      if (pendingCommittedScriptRef.current && !jsonDirty) {
-        return formatScriptJsonCached(pendingCommittedScriptRef.current)
+      void pendingParameterDataCellEditRevision
+      void currentDraftScript
+      void fieldDraftProblem
+      void jsonDirty
+      void jsonParseMessage
+      void pendingFieldDraftCount
+      void script
+      const liveSource = currentAuthoringSourceRef.current
+      const liveCommitted = latestCommittedScriptRef.current
+      if (liveSource.invalid || Boolean(getLiveFieldDraftProblem(liveSource.script, liveCommitted))) return null
+      if (pendingCommittedScriptRef.current && !liveSource.jsonDirty) {
+        const resolvedPending = resolveDraftKeyScript(pendingCommittedScriptRef.current, false, pendingCommittedScriptRef.current)
+        return resolvedPending ? formatScriptJsonCached(resolvedPending) : null
       }
-      return jsonDirty ? formatScriptJsonCached(currentDraftScript) : formatScriptJsonCached(script)
+      const baseForKey = liveSource.jsonDirty ? liveSource.script : liveCommitted
+      const resolved = resolveDraftKeyScript(baseForKey, liveSource.jsonDirty, liveCommitted)
+      return resolved ? formatScriptJsonCached(resolved) : null
     },
-    [auraEnvelopeDrafts, catalogFieldDrafts, currentDraftScript, jsonDirty, jsonParseMessage, pendingFieldDraftCount, script],
+    [currentDraftScript, fieldDraftProblem, getLiveFieldDraftProblem, jsonDirty, jsonParseMessage, pendingFieldDraftCount, pendingParameterDataCellEditRevision, resolveDraftKeyScript, script],
   )
   const computeValidationDocumentKeyRef = useRef(computeValidationDocumentKey)
   computeValidationDocumentKeyRef.current = computeValidationDocumentKey
   const validationDocumentKey = useMemo(
-    () => (!needsEagerCanonicalJson || jsonParseMessage || pendingFieldDraftCount
-      ? null
-      : jsonDirty ? formatScriptJsonCached(currentDraftScript) : canonicalScriptJson),
-    [canonicalScriptJson, currentDraftScript, jsonDirty, jsonParseMessage, needsEagerCanonicalJson, pendingFieldDraftCount],
+    () => {
+      void pendingParameterDataCellEditRevision
+      void pendingFieldDraftCount
+      if (!needsEagerCanonicalJson || jsonParseMessage || Boolean(fieldDraftProblem)) return null
+      const baseForKey = jsonDirty ? currentDraftScript : script
+      const effectiveForKey = resolveDraftKeyScript(baseForKey, jsonDirty, script)
+      if (!effectiveForKey) return null
+      return !jsonDirty && effectiveForKey === script ? canonicalScriptJson : formatScriptJsonCached(effectiveForKey)
+    },
+    [canonicalScriptJson, currentDraftScript, fieldDraftProblem, jsonDirty, jsonParseMessage, needsEagerCanonicalJson, pendingFieldDraftCount, pendingParameterDataCellEditRevision, resolveDraftKeyScript, script],
   )
   // A validation result depends on the project, folder and replay variables
   // it was issued with as well as the document and its baseline revision.
@@ -2557,6 +3015,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     blockForReconciliation,
     dirty: scriptEditorDirty,
     hasDocumentChanges,
+    isDirtyLive: isLiveScriptEditorDirty,
     markSaved,
     close: handleCloseEditor,
     returnToSource,
@@ -2603,17 +3062,25 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         setPortalScopeVersion(prev => prev + 1)
         setVisitedCenterTabIds(new Set())
         setVisitedRuntimeModes({ author: false, debug: false })
+        externalDatasetGenerationRef.current += 1
+        latestCommittedScriptRef.current = baselineScript
         hydrateEditorState(baselineScript, nextBaselineKey)
+        syncLiveJsonInputsRef.current?.({ script: baselineScript, jsonText: nextBaselineKey, jsonDirty: false })
         if (initialScript) {
           setHydratedScriptScope(prev => (prev.scriptId === scriptId && prev.initialScript === initialScript ? prev : { scriptId, initialScript }))
         }
         hydratedBaselineOwnerRef.current = currentOwner
       },
       onAdopt: (adopted, baselineScript, reapplied) => {
-        restoreScript(adopted)
-        setJsonText(formatScriptJsonCached(adopted))
-        setJsonDirty(false)
+        const previousSources = latestCommittedScriptRef.current.data_sources
+        const formattedAdopted = formatScriptJsonCached(adopted)
+        latestCommittedScriptRef.current = adopted
         clearPendingParameterDataCellEdits()
+        reconcileExternalDataSourcesChange(previousSources, adopted.data_sources)
+        syncLiveJsonInputsRef.current?.({ script: adopted, jsonText: formattedAdopted, jsonDirty: false })
+        restoreScript(adopted)
+        setJsonText(formattedAdopted)
+        setJsonDirty(false)
         clearCatalogFieldDrafts()
         if (!reapplied) {
           ownSavedEditorEchoRef.current = null
@@ -2635,6 +3102,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       savedDocumentKey: baselineJsonRef.current,
       currentScript: script,
       baselineScript: baselineScriptRef.current,
+      readLive: () => [isSourceDraftPending(), latestCommittedScriptRef.current, baselineJsonRef.current],
     },
     navigation: {
       id: `script-editor-${scriptId || 'new'}`,
@@ -2780,6 +3248,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setError,
     setExpandedReplayBrowserArtifacts,
     setExpandedReplayEvent,
+    setNativeReplayStarting,
     setReplayActivity,
     setReplayReport,
     setReplayScreenshotSelection,
@@ -2871,25 +3340,47 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     return entry
   }, [pushEditorHistory])
 
-  const replaceScriptWithHistory = useCallback((nextScript: ScriptData, beforeScript: ScriptData = script) => {
-    const sameTarget = scriptsEqual(nextScript, script)
-    const sameBefore = beforeScript === script || scriptsEqual(beforeScript, script)
+  const replaceScriptWithHistory = useCallback((nextScript: ScriptData, beforeScript?: ScriptData) => {
+    const currentCommitted = latestCommittedScriptRef.current
+    const resolvedBefore = beforeScript ?? currentCommitted
+    const sameTarget = scriptsEqual(nextScript, currentCommitted)
+    const sameBefore = resolvedBefore === currentCommitted || scriptsEqual(resolvedBefore, currentCommitted)
     if (sameTarget && sameBefore) {
-      if (jsonDirty) {
-        setJsonText(formatScriptJsonCached(script))
+      if (latestJsonDirtyRef.current || currentAuthoringSourceRef.current.jsonDirty) {
+        const currentFormatted = formatScriptJsonCached(currentCommitted)
+        latestJsonDirtyRef.current = false
+        syncLiveJsonInputsRef.current?.({ script: currentCommitted, jsonText: currentFormatted, jsonDirty: false })
+        currentAuthoringSourceRef.current = {
+          script: currentCommitted,
+          jsonText: currentFormatted,
+          jsonDirty: false,
+          invalid: false,
+        }
+        setJsonText(currentFormatted)
         setJsonDirty(false)
       }
       return
     }
     beforeDocumentEditRef.current()
-    pushEditorHistory(script)
-    if (!sameBefore && !scriptsEqual(nextScript, beforeScript)) {
-      pushEditorHistory(beforeScript)
+    pushEditorHistory(currentCommitted)
+    if (!sameBefore && !scriptsEqual(nextScript, resolvedBefore)) {
+      pushEditorHistory(resolvedBefore)
+    }
+    reconcileExternalDataSourcesChange(currentCommitted.data_sources, nextScript.data_sources, true)
+    const nextFormatted = formatScriptJsonCached(nextScript)
+    latestCommittedScriptRef.current = nextScript
+    latestJsonDirtyRef.current = false
+    syncLiveJsonInputsRef.current?.({ script: nextScript, jsonText: nextFormatted, jsonDirty: false })
+    currentAuthoringSourceRef.current = {
+      script: nextScript,
+      jsonText: nextFormatted,
+      jsonDirty: false,
+      invalid: false,
     }
     restoreScript(nextScript)
-    setJsonText(formatScriptJsonCached(nextScript))
+    setJsonText(nextFormatted)
     setJsonDirty(false)
-  }, [jsonDirty, pushEditorHistory, restoreScript, script, setJsonDirty, setJsonText])
+  }, [pushEditorHistory, reconcileExternalDataSourcesChange, restoreScript, setJsonDirty, setJsonText])
 
   const dataPoolLinking = useScriptDataPoolLinking({
     projectId,
@@ -2897,7 +3388,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     readOnly: workspaceTab === 'debug',
     script,
     replaceScript: replaceScriptWithHistory,
-    replaceBlocker: index => (hasUnreviewedRawDraft(script.data_sources?.[index], parameterRawDrafts) || hasPendingCellEditsFor(index)
+    replaceBlocker: index => (hasUnreviewedRawDraft(latestCommittedScriptRef.current.data_sources?.[index], parameterRawDrafts) || hasPendingCellEditsFor(index)
       ? 'Apply or discard the data edits not applied yet before replacing this dataset with a data pool.'
       : ''),
     editBlocker: () => (currentAuthoringSourceRef.current.jsonDirty || currentAuthoringSourceRef.current.invalid
@@ -2939,12 +3430,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   linkedDataPoolColumnsRef.current = linkedDataPoolColumns
 
   const applyReplaySuggestedLocator = useCallback((event: ReplayActionEvent, locator: string) => {
+    if (structuralEditBlocked()) return
     const nextLocator = locator.trim()
     if (!nextLocator) return
     const normalizedPhase = normalizeDebugPhase(event.phase || 'action')
     if (!['init', 'action', 'teardown'].includes(normalizedPhase)) return
     const phase = normalizedPhase as ScriptActionPhase
-    const phaseActions = phaseActionsForScript(script, phase)
+    const liveScript = latestCommittedScriptRef.current
+    const phaseActions = phaseActionsForScript(liveScript, phase)
     // The API omits a zero action index when serializing replay events.
     const actionIndex = event.action_index ?? 0
     if (actionIndex < 0 || actionIndex >= phaseActions.length) {
@@ -2954,11 +3447,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     }
     const stepPath = event.step_path?.length ? event.step_path : event.request_index != null ? [`requests[${event.request_index}]`] : undefined
     const key = `${phase}:${actionIndex}${stepPath?.length ? `#${stepPath.join('/')}` : ''}`
-    const scope = resolveAuthorJsonScopeByKey(script, key)
+    const scope = resolveAuthorJsonScopeByKey(liveScript, key)
     if (!scope) { setError('Suggested selector could not be mapped to a script action.'); return }
     const currentAction = scope.action
     const collection = phase === 'action' ? 'actions' : phase
-    const nextScript: ScriptData = { ...script, [collection]: phaseActions.map((action, index) => index === actionIndex ? updateNestedAction(action, stepPath, leaf => ({ ...leaf, selector: nextLocator })) : action) }
+    const nextScript: ScriptData = { ...liveScript, [collection]: phaseActions.map((action, index) => index === actionIndex ? updateNestedAction(action, stepPath, leaf => ({ ...leaf, selector: nextLocator })) : action) }
     replaceScriptWithHistory(nextScript)
     setActiveAction(phase === 'action' && !stepPath?.length ? actionIndex : null)
     setAuthorCodeFocus({ phase, actionIndex, stepPath, key })
@@ -2968,7 +3461,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     openCenterTab(SCRIPT_JSON_TAB_ID)
     setError('')
     setSuccess(`Updated selector for ${currentAction.name || `Action ${actionIndex + 1}`}.`)
-  }, [openCenterTab, replaceScriptWithHistory, script, setActiveAction, setAuthorCodeFocus, setAuthorCompanionMode, setError, setScriptJsonSidebarTab, setSuccess])
+  }, [openCenterTab, replaceScriptWithHistory, setActiveAction, setAuthorCodeFocus, setAuthorCompanionMode, setError, setScriptJsonSidebarTab, setSuccess, structuralEditBlocked])
 
   const recordAssistantChange = useCallback((title: string, summary: string) => {
     setAssistantChangeLog((previous) => [
@@ -3004,11 +3497,22 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     // Unapplied Aura edits are keyed by their step's place: they return to
     // where the restored document had them, never stay at a place that may
     // now hold another step.
-    const auraDrafts = restoreAuraEnvelopeDrafts(context?.auraDrafts, nextScript)
+    const previousCommitted = latestCommittedScriptRef.current
+    const auraDrafts = restoreAuraEnvelopeDrafts(context?.auraDrafts, nextScript, previousCommitted)
+    const nextFormatted = formatScriptJsonCached(nextScript)
+    latestCommittedScriptRef.current = nextScript
+    latestJsonDirtyRef.current = false
+    syncLiveJsonInputsRef.current?.({ script: nextScript, jsonText: nextFormatted, jsonDirty: false })
+    currentAuthoringSourceRef.current = {
+      script: nextScript,
+      jsonText: nextFormatted,
+      jsonDirty: false,
+      invalid: false,
+    }
     restoreScript(nextScript)
     setDataSourceHistory({})
     setDatasetChange(null)
-    setJsonText(formatScriptJsonCached(nextScript))
+    setJsonText(nextFormatted)
     setJsonDirty(false)
     setSuccess([
       successMessage,
@@ -3019,27 +3523,37 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }, [clearPendingParameterDataCellEdits, restoreAuraEnvelopeDrafts, restoreScript, setActiveAction, setAuthorCodeFocus, setDebugBreakpoints, setDataSourceHistory, setError, setJsonDirty, setJsonText, setSuccess])
 
   const undoEditorChange = useCallback(() => {
-    if (!editorHistory.past.length) return
-    const priorScript = editorHistory.past[editorHistory.past.length - 1]
-    const current = cloneScriptForHistory(script)
+    if (latestJsonDirtyRef.current || currentAuthoringSourceRef.current.jsonDirty || currentAuthoringSourceRef.current.invalid) {
+      setError('Apply or reset your Source changes first, then undo or redo document changes.')
+      return
+    }
+    const liveHistory = latestStateRef.current.documentHistory.editorHistory
+    if (!liveHistory.past.length) return
+    const priorScript = liveHistory.past[liveHistory.past.length - 1]
+    const current = cloneScriptForHistory(latestCommittedScriptRef.current)
     setEditorHistory(previous => ({
       past: previous.past.slice(0, -1),
       future: [current, ...previous.future].slice(0, 30),
     }))
     applyHistoryChange(priorScript, 'Undid the last document change.')
-  }, [applyHistoryChange, editorHistory.past, script, setEditorHistory])
+  }, [applyHistoryChange, latestStateRef, setEditorHistory, setError])
 
   const redoEditorChange = useCallback(() => {
-    if (!editorHistory.future.length) return
-    const [nextScript, ...remainingFuture] = editorHistory.future
+    if (latestJsonDirtyRef.current || currentAuthoringSourceRef.current.jsonDirty || currentAuthoringSourceRef.current.invalid) {
+      setError('Apply or reset your Source changes first, then undo or redo document changes.')
+      return
+    }
+    const liveHistory = latestStateRef.current.documentHistory.editorHistory
+    if (!liveHistory.future.length) return
+    const [nextScript, ...remainingFuture] = liveHistory.future
     if (!nextScript) return
-    const current = cloneScriptForHistory(script)
+    const current = cloneScriptForHistory(latestCommittedScriptRef.current)
     setEditorHistory(previous => ({
       past: [...previous.past, current].slice(-30),
       future: remainingFuture,
     }))
     applyHistoryChange(nextScript, 'Redid the document change.')
-  }, [applyHistoryChange, editorHistory.future, script, setEditorHistory])
+  }, [applyHistoryChange, latestStateRef, setEditorHistory, setError])
 
   useEffect(() => {
     if (!replayScreenshotSelection) return
@@ -3204,17 +3718,28 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     hydratedInitialScriptRef.current = { script: initialScript, scriptId }
     if (editorOwnsSavedEcho || (hydrated && hydrated.scriptId === scriptId && initialScriptDocumentKey === baselineJsonRef.current)) return
     if (initialRetainedDraft) {
-      hydrateEditorState(initialRetainedDraft)
+      const formattedRetained = formatScriptJsonCached(initialRetainedDraft)
+      latestCommittedScriptRef.current = initialRetainedDraft
+      hydrateEditorState(initialRetainedDraft, formattedRetained)
       markBaseline(initialScript)
       hydratedBaselineOwnerRef.current = currentBaselineOwnerRef.current
-      if (initialRetainedJsonText !== undefined) { setJsonText(initialRetainedJsonText); setJsonDirty(true) }
+      if (initialRetainedJsonText !== undefined) {
+        setJsonText(initialRetainedJsonText)
+        setJsonDirty(true)
+        syncLiveJsonInputsRef.current?.({ script: initialRetainedDraft, jsonText: initialRetainedJsonText, jsonDirty: true })
+      } else {
+        syncLiveJsonInputsRef.current?.({ script: initialRetainedDraft, jsonText: formattedRetained, jsonDirty: false })
+      }
       pendingOpeningFocusRef.current = initialRetainedDraft
       return
     }
     const alreadySeededOnMount = hydrated === null && initialSeedRef.current === initialScript
     initialSeedRef.current = null
     if (!alreadySeededOnMount) {
-      hydrateEditorState(initialScript)
+      const formattedInitial = initialScriptDocumentKey ?? formatScriptJsonCached(initialScript)
+      latestCommittedScriptRef.current = initialScript
+      hydrateEditorState(initialScript, formattedInitial)
+      syncLiveJsonInputsRef.current?.({ script: initialScript, jsonText: formattedInitial, jsonDirty: false })
     }
     hydratedBaselineOwnerRef.current = currentBaselineOwnerRef.current
     setRawDataWorkspaceSection('parameters')
@@ -3284,7 +3809,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setOpenDataEditor(null)
       return
     }
-    const sourceIndex = findDataSourceIndexByName(script.data_sources, parameter.data_source)
+    const sourceIndex = parameterReadsDataset(parameter)
+      ? findDataSourceIndexByName(script.data_sources, parameter.data_source)
+      : null
     setOpenDataEditor(sourceIndex)
   }, [script.data_sources, script.parameters, setDataWorkspaceSection, setOpenDataEditor])
 
@@ -4083,17 +4610,20 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setActiveReplaySessionId(null)
       setReplaying(false)
     }
-  }, [activeReplaySessionId, replayStartPending, adoptNativeReplayEvents, finalizeNativeReplay, admitRuntimeSession, publishRuntimeAdmission, setActiveReplaySessionId, setBrowserReplaySession, setDebugBreakpoints, setDebugDetailCollapsed, setExpandedReplayBrowserArtifacts, setExpandedReplayEvent, setReplayActivity, setReplayOptions, setReplayReport, setReplaying])
+  }, [activeReplaySessionId, replayStartPending, adoptNativeReplayEvents, finalizeNativeReplay, admitRuntimeSession, publishRuntimeAdmission, setActiveReplaySessionId, setBrowserReplaySession, setConcurrencyProgress, setDebugBreakpoints, setDebugDetailCollapsed, setExpandedReplayBrowserArtifacts, setExpandedReplayEvent, setReplayActivity, setReplayOptions, setReplayReport, setReplaying])
 
   useWebSocket({ onMessage: handleReplaySocketMessage, projectId })
 
   const updateField = (path: string, value: unknown) => {
+    if (structuralEditBlocked()) return
     setScript(prev => withScriptFieldValue(prev, path, value))
   }
 
   const updateProtocol = (protocol: string) => {
-    pushEditorHistory(script)
-    const transition = transitionScriptProtocol(script, protocol)
+    if (structuralEditBlocked()) return
+    const liveScript = latestCommittedScriptRef.current
+    pushEditorHistory(liveScript)
+    const transition = transitionScriptProtocol(liveScript, protocol)
     setScript(transition.script)
     if (transition.selectedFirstAction) selectAuthorAction(0)
   }
@@ -4136,8 +4666,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
   const remapSelectionAfterRemove = (phase: ScriptActionPhase, removedIndex: number) => {
     if (phase === 'action') {
-      if (activeAction === removedIndex) selectAuthorAction(null)
-      else if (activeAction !== null && activeAction > removedIndex) setActiveAction(activeAction - 1)
+      const liveActive = latestStateRef.current.navigation.activeAction
+      if (liveActive === removedIndex) selectAuthorAction(null)
+      else if (liveActive !== null && liveActive > removedIndex) setActiveAction(liveActive - 1)
     }
     setAuthorCodeFocus(prev => {
       if (!prev || prev.phase !== phase) return prev
@@ -4154,6 +4685,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // `at` places the new step next to a step chosen just now (the outline's
   // row menu), before the selection state has caught up with it.
   const addAction = (phase: ScriptActionPhase = 'action', at?: InsertPosition) => {
+    if (structuralEditBlocked()) return
     const template = isBrowserScript
       ? EMPTY_BROWSER_ACTION
       : isJmsScript
@@ -4171,7 +4703,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   : isAppiumScript
                     ? EMPTY_APPIUM_ACTION
                     : EMPTY_ACTION
-    const currentActions = phaseActionsForScript(script, phase)
+    const currentActions = phaseActionsForScript(latestCommittedScriptRef.current, phase)
     const a = JSON.parse(JSON.stringify({
       ...template,
       name: `${phaseActionNamePrefix(phase)}_${currentActions.length + 1}`,
@@ -4181,7 +4713,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setInsertPhase(phase)
     // A template's closing step takes the user's steps before it; an empty
     // loop or if block selected is where the new step belongs.
-    const focused = authorCodeFocus?.phase === phase ? activeInspectorScope?.action : undefined
+    const liveFocus = authorCodeFocusRef.current
+    const focused = liveFocus?.phase === phase
+      ? (resolveNestedAction(currentActions[liveFocus.actionIndex], liveFocus.stepPath) ?? undefined)
+      : undefined
     if (at) {
       setInsertPosition(at)
       setInsertSeed(a)
@@ -4194,8 +4729,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const insertPreparedAction = (action: Action) => {
+    if (structuralEditBlocked()) return
     try {
-      const result = insertAuthorAction(script, action, insertPhase, insertPosition, authorCodeFocus)
+      const result = insertAuthorAction(latestCommittedScriptRef.current, action, insertPhase, insertPosition, authorCodeFocusRef.current)
       setScript(result.script)
       remapStepLocations(previous => remapInsertedBreakpoints(previous, result.focus, result.script))
       setAuthorCodeFocus(result.focus)
@@ -4213,10 +4749,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // A linked template: its steps go in order at the chosen place, and the step
   // the user's own steps go beside is selected, so + Add Action puts them there.
   const insertPreparedActions = (actions: Action[], label: string, spot?: TemplateSpot) => {
+    if (structuralEditBlocked()) return
     try {
-      let next = script
-      let focus = authorCodeFocus
-      let breakpoints = debugBreakpoints
+      let next = latestCommittedScriptRef.current
+      let focus = authorCodeFocusRef.current
+      let breakpoints = debugBreakpointsRef.current
       let spotFocus: typeof focus = null
       const insertedAt: NonNullable<typeof focus>[] = []
       for (const [index, action] of actions.entries()) {
@@ -4252,12 +4789,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const addHTTPRuntimeAction = (type: HTTPRuntimeActionType) => {
+    if (structuralEditBlocked()) return
     const labels: Record<HTTPRuntimeActionType, string> = {
       cookie_clear: 'Clear learned cookies',
       cache_clear: 'Clear simulated cache',
       http_connections_close: 'Close idle HTTP connections',
     }
-    const currentActions = phaseActionsForScript(script, 'action')
+    const currentActions = phaseActionsForScript(latestCommittedScriptRef.current, 'action')
     const nextAction: Action = {
       name: labels[type],
       type,
@@ -4277,6 +4815,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const removePhaseAction = (phase: ScriptActionPhase, idx: number) => {
+    if (structuralEditBlocked()) return
     updatePhaseActionList(phase, actions => actions.filter((_, i) => i !== idx))
     remapPhaseBreakpointsAfterRemove(phase, idx)
     remapSelectionAfterRemove(phase, idx)
@@ -4284,6 +4823,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
   // A folded step's sub-transaction: both markers carry its name.
   const renameSubTransaction = (measure: OutlineMeasure, fullName: string) => {
+    if (structuralEditBlocked()) return
     const phase = measure.start.phase
     updatePhaseActionList(phase, actions => actions.map((action, index) => index === measure.start.actionIndex || index === measure.end.actionIndex
       ? renameTransactionMarker(action, measure.name, fullName) : action))
@@ -4292,6 +4832,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
   // Removing the markers leaves the step, no longer measured on its own.
   const removeSubTransaction = (measure: OutlineMeasure) => {
+    if (structuralEditBlocked()) return
     const phase = measure.start.phase
     const removed = [measure.start.actionIndex, measure.end.actionIndex]
     const shift = (index: number) => index - removed.filter(at => at < index).length
@@ -4306,8 +4847,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const movePhaseAction = (phase: ScriptActionPhase, idx: number, dir: -1 | 1) => {
+    if (structuralEditBlocked()) return
     const newIdx = idx + dir
-    const phaseActions = phaseActionsForScript(script, phase)
+    const phaseActions = phaseActionsForScript(latestCommittedScriptRef.current, phase)
     if (newIdx < 0 || newIdx >= phaseActions.length) return
     updatePhaseActionList(phase, actions => {
       ;[actions[idx], actions[newIdx]] = [actions[newIdx], actions[idx]]
@@ -4318,10 +4860,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const duplicatePhaseAction = (phase: ScriptActionPhase, idx: number) => {
+    if (structuralEditBlocked()) return
     // A masked credential has no stored value behind it in a new step, so the
     // copy goes without it; the author is told which to enter.
-    const source = phaseActionsForScript(script, phase)[idx]
-    const { removedMaskedValues } = duplicateActionInListWithReport(phaseActionsForScript(script, phase), idx)
+    const livePhaseActions = phaseActionsForScript(latestCommittedScriptRef.current, phase)
+    const source = livePhaseActions[idx]
+    const { removedMaskedValues } = duplicateActionInListWithReport(livePhaseActions, idx)
     updatePhaseActionList(phase, actions => duplicateActionInList(actions, idx))
     // A copy is inserted at idx+1, so every index after it shifts down by one.
     // Bump breakpoints AND the active selection / JSON focus so they keep pointing
@@ -4341,9 +4885,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const updatePhaseActionObject = (phase: ScriptActionPhase, idx: number, updater: (action: Action) => Action) => {
+    if (structuralEditBlocked()) return
+    const liveFocus = authorCodeFocusRef.current
     updatePhaseActionList(phase, actions => {
       if (idx < 0 || idx >= actions.length) return actions
-      const path = authorCodeFocus?.phase === phase && authorCodeFocus.actionIndex === idx ? authorCodeFocus.stepPath : undefined
+      const path = liveFocus?.phase === phase && liveFocus.actionIndex === idx ? liveFocus.stepPath : undefined
       actions[idx] = updateNestedAction(actions[idx], path, updater)
       return actions
     })
@@ -4477,26 +5023,28 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     repairOrStep?: CorrelationExtractorRepair | Partial<StepPosition> | null,
     maybeStep?: Partial<StepPosition> | null,
   ): CorrelationApplyResult => {
+    if (structuralEditBlocked()) return { extractorAdded: false, extractorAvailable: false, requestRepaired: false }
     const explicitStep = isExtractorStepRefLike(maybeStep)
       ? maybeStep
       : isExtractorStepRefLike(repairOrStep)
         ? repairOrStep
         : undefined
     const rawRepair: CorrelationExtractorRepair | undefined = isCorrelationRepairLike(repairOrStep) ? repairOrStep : undefined
+    const liveScript = latestCommittedScriptRef.current
     const targetStep = normalizeExtractorStepRef(explicitStep, actionIdx)
-    const sourceAction = resolveExtractorStepAction(script, targetStep)
+    const sourceAction = resolveExtractorStepAction(liveScript, targetStep)
     if (!sourceAction) return { extractorAdded: false, extractorAvailable: false, requestRepaired: false }
-    const extractorScope = collectAllScriptActions(script)
+    const extractorScope = collectAllScriptActions(liveScript)
     const { extractor: effectiveExtractor, repair: effectiveRepair } = resolveCorrelationExtractorAndRepair(sourceAction, extractorScope, extractor, rawRepair)
     const repairExplicitStep = (rawRepair as { failingStep?: Partial<StepPosition> & { requestIndex?: number } } | undefined)?.failingStep
     const repairStep = effectiveRepair && (repairExplicitStep || effectiveRepair.failingActionIndex >= 0)
       ? normalizeExtractorStepRef(repairExplicitStep, effectiveRepair.failingActionIndex)
       : null
-    const repairAction = repairStep ? resolveExtractorStepAction(script, repairStep) : undefined
+    const repairAction = repairStep ? resolveExtractorStepAction(liveScript, repairStep) : undefined
     const repairWillApply = Boolean(repairAction && effectiveRepair && applyCorrelationRepairToAction(repairAction, effectiveRepair) !== repairAction)
     const repairRequiresStructuralReview = Boolean(repairAction && effectiveRepair && correlationRepairRequiresStructuralBodyReview(repairAction, effectiveRepair))
     const extractorAlreadyExists = Boolean(sourceAction.extractors?.some(existing => existing.name === effectiveExtractor.name))
-    let next = updateExtractorStep(script, targetStep, target => addCorrelationExtractorIfMissing(target, effectiveExtractor))
+    let next = updateExtractorStep(liveScript, targetStep, target => addCorrelationExtractorIfMissing(target, effectiveExtractor))
     if (repairWillApply && effectiveRepair && repairStep) {
       next = updateExtractorStep(next, repairStep, target => applyCorrelationRepairToAction(target, effectiveRepair))
     }
@@ -4602,22 +5150,37 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     script: ScriptData
     editGeneration: number
   } => {
-    const resolvedCatalogScript = auraEnvelopeDrafts.resolve(catalogFieldDrafts.resolve(baseScript))
-    const edits = Array.from(pendingParameterDataCellEditsRef.current.values())
+    const liveCommitted = latestCommittedScriptRef.current
+    const effectiveBase = baseScript === script ? liveCommitted : baseScript
+    const resolvedCatalogScript = auraEnvelopeDrafts.resolve(catalogFieldDrafts.resolve(effectiveBase), liveCommitted)
+    const rawEdits = Array.from(pendingParameterDataCellEditsRef.current.values())
     const editGeneration = parameterDataEditGenerationRef.current
-    if (edits.length === 0 && resolvedCatalogScript === baseScript) return { script: baseScript, editGeneration }
+    if (effectiveBase !== liveCommitted) {
+      const { prevToNext, unchangedNext } = alignDataSourceSnapshots(liveCommitted.data_sources, effectiveBase.data_sources)
+      const validEdits: PendingParameterDataCellEdit[] = []
+      for (const edit of rawEdits) {
+        const mappedIndex = prevToNext.get(edit.sourceIndex)
+        if (mappedIndex !== undefined && unchangedNext.has(mappedIndex)) {
+          validEdits.push(mappedIndex === edit.sourceIndex ? edit : { ...edit, sourceIndex: mappedIndex })
+        }
+      }
+      if (validEdits.length === 0) return { script: resolvedCatalogScript, editGeneration }
+      const { script: nextScript } = applyPendingParameterDataCellEdits(resolvedCatalogScript, validEdits)
+      return { script: nextScript, editGeneration }
+    }
+    if (rawEdits.length === 0 && resolvedCatalogScript === effectiveBase) return { script: effectiveBase, editGeneration }
 
-    const { script: nextScript, refused } = applyPendingParameterDataCellEdits(resolvedCatalogScript, edits)
+    const { script: nextScript, refused } = applyPendingParameterDataCellEdits(resolvedCatalogScript, rawEdits)
     // A refused edit stays staged (the grid still shows it as not saved) and
     // is never written.
     const refusedKeys = new Set(refused.map(parameterDataCellEditKey))
-    const appliedEdits = edits.filter(edit => !refusedKeys.has(parameterDataCellEditKey(edit)))
-    if (appliedEdits.length === 0 && resolvedCatalogScript === baseScript) return { script: baseScript, editGeneration }
+    const appliedEdits = rawEdits.filter(edit => !refusedKeys.has(parameterDataCellEditKey(edit)))
+    if (appliedEdits.length === 0 && resolvedCatalogScript === effectiveBase) return { script: effectiveBase, editGeneration }
     const affectedSourceIndexes = Array.from(new Set(appliedEdits.map(edit => edit.sourceIndex)))
     setDataSourceHistory(history => {
       const nextHistory = { ...history }
       affectedSourceIndexes.forEach((sourceIndex) => {
-        const previousSource = baseScript.data_sources?.[sourceIndex]
+        const previousSource = effectiveBase.data_sources?.[sourceIndex]
         if (!previousSource) return
         const entry = nextHistory[sourceIndex] || { past: [], future: [] }
         nextHistory[sourceIndex] = {
@@ -4630,8 +5193,29 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     if (refusedKeys.size === 0) clearPendingParameterDataCellEdits()
     else {
       const staged = pendingParameterDataCellEditsRef.current
-      for (const key of [...staged.keys()]) if (!refusedKeys.has(key)) staged.delete(key)
+      const owners = pendingParameterDataCellEditOwnersRef.current
+      for (const key of [...staged.keys()]) {
+        if (!refusedKeys.has(key)) {
+          staged.delete(key)
+          owners.delete(key)
+        }
+      }
+      affectedSourceIndexes.forEach(sourceIndex => {
+        perSourceDatasetGenerationRef.current[sourceIndex] = (perSourceDatasetGenerationRef.current[sourceIndex] ?? 0) + 1
+      })
+      const remainingSourceIndexes = new Set(Array.from(staged.values(), edit => edit.sourceIndex))
+      const resettableIndexes = affectedSourceIndexes.filter(sourceIndex => !remainingSourceIndexes.has(sourceIndex))
+      if (resettableIndexes.length > 0) {
+        setParameterDataCellResetTokens(prev => {
+          const nextTokens = { ...prev }
+          resettableIndexes.forEach(sourceIndex => {
+            nextTokens[sourceIndex] = (nextTokens[sourceIndex] ?? 0) + 1
+          })
+          return nextTokens
+        })
+      }
       setPendingParameterDataCellEditCount(staged.size)
+      setPendingParameterDataCellEditRevision(rev => rev + 1)
     }
     clearCatalogFieldDrafts()
     pendingCommittedScriptRef.current = nextScript
@@ -4646,7 +5230,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     try {
       const draft = resolveDraft().script
       const filename = `${sanitizeDownloadName(draft.name, 'script')}.json`
-      if (!scriptId || scriptEditorDirty) {
+      if (!scriptId || isLiveScriptEditorDirty(draft)) {
         await exportGeneratedTextFile(formatScriptJson(draft), filename)
         return
       }
@@ -4655,7 +5239,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     } catch (cause: unknown) {
       setError(getErrorMessage(cause, 'Failed to download script'))
     }
-  }, [api, exportGeneratedTextFile, resolveDraft, scriptEditorDirty, scriptId, setError])
+  }, [api, exportGeneratedTextFile, isLiveScriptEditorDirty, resolveDraft, scriptId, setError])
 
   const draftBaseURLError = scriptBaseURLError(currentDraftScript)
   const { disabled: saveScriptDisabled, title: saveScriptTitle } = scriptSaveAvailability({
@@ -4669,19 +5253,137 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     : !currentDraftScript.name
       ? 'Enter a script name before checking readiness'
       : 'Recheck script readiness'
+  const reconcileFlushedJsonDraftDataSources = (
+    unflushedJsonScript: ScriptData,
+    snapshotEdits?: readonly PendingParameterDataCellEdit[],
+  ) => {
+    const prevSources = latestCommittedScriptRef.current.data_sources
+    reconcileExternalDataSourcesChange(prevSources, unflushedJsonScript.data_sources, true)
+    let candidateEdits: PendingParameterDataCellEdit[]
+    if (snapshotEdits) {
+      const { prevToNext, unchangedNext } = alignDataSourceSnapshots(prevSources, unflushedJsonScript.data_sources)
+      candidateEdits = []
+      for (const edit of snapshotEdits) {
+        const mappedIndex = prevToNext.get(edit.sourceIndex)
+        if (mappedIndex !== undefined && unchangedNext.has(mappedIndex)) {
+          candidateEdits.push(mappedIndex === edit.sourceIndex ? edit : { ...edit, sourceIndex: mappedIndex })
+        }
+      }
+    } else {
+      candidateEdits = Array.from(pendingParameterDataCellEditsRef.current.values())
+    }
+    if (candidateEdits.length > 0) {
+      const { refused } = applyPendingParameterDataCellEdits(unflushedJsonScript, candidateEdits)
+      const refusedKeys = new Set(refused.map(parameterDataCellEditKey))
+      const appliedEdits = candidateEdits.filter(edit => !refusedKeys.has(parameterDataCellEditKey(edit)))
+      const affectedSourceIndexes = Array.from(new Set(appliedEdits.map(edit => edit.sourceIndex)))
+      const staged = pendingParameterDataCellEditsRef.current
+      const owners = pendingParameterDataCellEditOwnersRef.current
+      let stagedDeleted = false
+      for (const edit of appliedEdits) {
+        const key = parameterDataCellEditKey(edit)
+        if (staged.get(key)?.value === edit.value) {
+          staged.delete(key)
+          owners.delete(key)
+          stagedDeleted = true
+        }
+      }
+      if (stagedDeleted) {
+        setPendingParameterDataCellEditCount(staged.size)
+        setPendingParameterDataCellEditRevision(rev => rev + 1)
+      }
+      if (affectedSourceIndexes.length > 0) {
+        affectedSourceIndexes.forEach(sourceIndex => {
+          perSourceDatasetGenerationRef.current[sourceIndex] = (perSourceDatasetGenerationRef.current[sourceIndex] ?? 0) + 1
+        })
+        setDataSourceHistory(history => {
+          const nextHistory = { ...history }
+          affectedSourceIndexes.forEach(sourceIndex => {
+            const previousSource = unflushedJsonScript.data_sources?.[sourceIndex]
+            if (!previousSource) return
+            const entry = nextHistory[sourceIndex] || { past: [], future: [] }
+            nextHistory[sourceIndex] = {
+              past: [...entry.past, cloneDataSource(previousSource)].slice(-100),
+              future: [],
+            }
+          })
+          return nextHistory
+        })
+      }
+      if (staged.size === 0) {
+        clearPendingParameterDataCellEdits()
+      } else if (affectedSourceIndexes.length > 0) {
+        const remainingSourceIndexes = new Set(Array.from(staged.values(), edit => edit.sourceIndex))
+        const resettableIndexes = affectedSourceIndexes.filter(sourceIndex => !remainingSourceIndexes.has(sourceIndex))
+        if (resettableIndexes.length > 0) {
+          setParameterDataCellResetTokens(prev => {
+            const nextTokens = { ...prev }
+            resettableIndexes.forEach(sourceIndex => {
+              nextTokens[sourceIndex] = (nextTokens[sourceIndex] ?? 0) + 1
+            })
+            return nextTokens
+          })
+        }
+      }
+    }
+    clearCatalogFieldDrafts()
+  }
+
+  const commitResolvedJsonDraft = (
+    resolvedScript: ScriptData,
+    unflushedJsonScript: ScriptData,
+    message?: string,
+    snapshotEdits?: readonly PendingParameterDataCellEdit[],
+  ) => {
+    if (latestJsonDirtyRef.current) {
+      reconcileFlushedJsonDraftDataSources(unflushedJsonScript, snapshotEdits)
+      pendingCommittedScriptRef.current = resolvedScript
+    } else if (
+      pendingCommittedScriptRef.current !== null
+      && !alignDataSourceSnapshots(pendingCommittedScriptRef.current.data_sources, resolvedScript.data_sources).anyChanged
+    ) {
+      pendingCommittedScriptRef.current = resolvedScript
+    }
+    commitJsonDraft(resolvedScript, message)
+    latestJsonDirtyRef.current = false
+    currentAuthoringSourceRef.current = {
+      script: resolvedScript,
+      jsonText: formatScriptJsonCached(resolvedScript),
+      jsonDirty: false,
+      invalid: false,
+    }
+  }
+  const commitResolvedJsonDraftRef = useRef(commitResolvedJsonDraft)
+  commitResolvedJsonDraftRef.current = commitResolvedJsonDraft
+
   // Makes a persisted script the editor's saved state: its paired baseline,
   // the server's canonical document when the editor still holds the one that
   // was persisted (adoptDocument), and the parent's echo of it as this
   // editor's own, so the echo does not reload the editor.
-  const adoptPersistedScript = (saved: { stored: StoredScript; baseline: ScriptAuthoringBaseline | null; definition: ScriptData; submitted: ScriptData }, adoptDocument: boolean) => {
+  const adoptPersistedScript = (
+    saved: { stored: StoredScript; baseline: ScriptAuthoringBaseline | null; definition: ScriptData; submitted: ScriptData },
+    adoptDocument: boolean,
+    unflushedJsonScript: ScriptData = currentAuthoringSourceRef.current.script,
+    snapshotEdits?: readonly PendingParameterDataCellEdit[],
+  ) => {
     if (saved.baseline) acceptSavedBaseline(saved.baseline)
     if (adoptDocument) {
+      if (latestJsonDirtyRef.current) {
+        reconcileFlushedJsonDraftDataSources(unflushedJsonScript, snapshotEdits)
+      } else {
+        clearCatalogFieldDrafts()
+      }
       // Adopt the server's canonical document without treating normalization as
       // an edit or resetting the current selection/history on the parent echo.
+      const formattedSaved = formatScriptJson(saved.definition)
+      externalDatasetGenerationRef.current += 1
+      pendingCommittedScriptRef.current = null
+      latestCommittedScriptRef.current = saved.definition
+      syncLiveJsonInputsRef.current?.({ script: saved.definition, jsonText: formattedSaved, jsonDirty: false })
       restoreScript(saved.definition)
-      setJsonText(formatScriptJson(saved.definition))
+      setJsonText(formattedSaved)
       setJsonDirty(false)
-      validationDocumentKeyRef.current = formatScriptJson(saved.definition)
+      validationDocumentKeyRef.current = formattedSaved
     }
     ownSavedEditorEchoRef.current = {
       id: saved.stored.id,
@@ -4725,11 +5427,18 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     unboundValidationInputKeyRef.current = null
     setValidationSidebarResult(null)
     try {
+      const unflushedDraftAtSave = currentAuthoringSourceRef.current.script
+      const snapshotCellEditsAtSave = Array.from(pendingParameterDataCellEditsRef.current.values())
       const {
         script: flushedScript,
-        editGeneration: parameterDataEditGenerationAtSave,
         documentKey: documentKeyAtSave,
       } = resolveDraft()
+      const postResolveCellEditsAtSave = new Map(pendingParameterDataCellEditsRef.current)
+      const fieldDraftGenerationAtSave = fieldDraftEditGenerationRef.current
+      const pendingEditsUnchangedSince = (expectedCellEdits: ReadonlyMap<string, PendingParameterDataCellEdit>) => (
+        samePendingCellEditsMap(pendingParameterDataCellEditsRef.current, expectedCellEdits)
+        && (fieldDraftEditGenerationRef.current === fieldDraftGenerationAtSave || (!catalogFieldDrafts.hasPending() && !auraEnvelopeDrafts.hasPending()))
+      )
       validationDocumentKeyRef.current = documentKeyAtSave
       const ownNormalization = ownSavedEditorEchoRef.current
       const normalizedDraft = ownNormalization?.baseline && authoringBaseline?.projection.content_revision === ownNormalization.baseline.projection.content_revision
@@ -4743,10 +5452,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       if (persisted.kind === 'invalid') { setShowAuthorProblems(true); return false }
       const currentScript = persisted.script
       if (persisted.kind === 'approval') {
-        const unchangedSinceQueued = validationDocumentKeyRef.current === documentKeyAtSave && parameterDataEditGenerationRef.current === parameterDataEditGenerationAtSave
+        const unchangedSinceQueued = computeValidationDocumentKeyRef.current() === documentKeyAtSave && pendingEditsUnchangedSince(postResolveCellEditsAtSave)
         result.laterEdits = !unchangedSinceQueued
         result.queuedForApproval = true
-        if (unchangedSinceQueued) commitJsonDraft(currentScript)
+        if (unchangedSinceQueued) commitResolvedJsonDraft(currentScript, unflushedDraftAtSave, undefined, snapshotCellEditsAtSave)
         // Approval is still pending: no library baseline or saved marker exists.
         setSuccess(`Java Vuser draft "${persisted.name}" queued for approval. Approve it from Scripts to add it to the library.`)
         saveAndConfigureRequestedRef.current = false
@@ -4754,9 +5463,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         return true
       }
       const { stored: savedScript, baseline: savedBaseline, definition: savedDefinition } = persisted
-      const adoptedSavedDocument = validationDocumentKeyRef.current === documentKeyAtSave && parameterDataEditGenerationRef.current === parameterDataEditGenerationAtSave
+      const adoptedSavedDocument = computeValidationDocumentKeyRef.current() === documentKeyAtSave && pendingEditsUnchangedSince(postResolveCellEditsAtSave)
       const editorSubmittedBase = adoptedSavedDocument ? currentScript : flushedScript
-      adoptPersistedScript({ stored: savedScript, baseline: savedBaseline, definition: savedDefinition, submitted: editorSubmittedBase }, adoptedSavedDocument)
+      adoptPersistedScript({ stored: savedScript, baseline: savedBaseline, definition: savedDefinition, submitted: editorSubmittedBase }, adoptedSavedDocument, unflushedDraftAtSave, snapshotCellEditsAtSave)
+      const postAdoptCellEdits = new Map(pendingParameterDataCellEditsRef.current)
       const expectedCurrentDocumentKey = adoptedSavedDocument ? formatScriptJson(savedDefinition) : documentKeyAtSave
       if (!scriptId) {
         savedScriptOpeningRef.current = true
@@ -4773,12 +5483,20 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       const configureSecrets = saveAndConfigureRequestedRef.current
       saveAndConfigureRequestedRef.current = false
       if (!requestIsCurrent()) return true
-      const hasLaterDraft = validationDocumentKeyRef.current !== expectedCurrentDocumentKey || parameterDataEditGenerationRef.current !== parameterDataEditGenerationAtSave
+      const hasLaterDraft = computeValidationDocumentKeyRef.current() !== expectedCurrentDocumentKey || !pendingEditsUnchangedSince(adoptedSavedDocument ? postAdoptCellEdits : postResolveCellEditsAtSave)
       result.laterEdits = hasLaterDraft
       const source = currentAuthoringSourceRef.current
-      const lateDraft = hasLaterDraft ? applyPendingParameterDataCellEdits(source.script, Array.from(pendingParameterDataCellEditsRef.current.values())).script : !savedBaseline ? currentScript : undefined
+      const liveCommitted = latestCommittedScriptRef.current
+      const baseForLateDraft = source.jsonDirty
+        ? source.script
+        : (pendingCommittedScriptRef.current ?? liveCommitted)
+      const lateDraft = hasLaterDraft
+        ? resolveBestEffortDraftScript(baseForLateDraft, source.jsonDirty, liveCommitted)
+        : !savedBaseline
+          ? currentScript
+          : undefined
       const retainedDraft = lateDraft && savedBaseline ? reapplyScriptDraft(lateDraft, savedBaseline, editorSubmittedBase) : lateDraft
-      const retainedJsonText = hasLaterDraft && source.jsonDirty ? source.jsonText : undefined
+      const retainedJsonText = hasLaterDraft && source.jsonDirty && source.invalid ? source.jsonText : undefined
       const retainedCreatedSecretNames = pendingCreatedSecretNamesRef.current.length ? [...pendingCreatedSecretNamesRef.current] : undefined
       // Nothing is awaited after onSave: the page holds back the return that
       // follows a save in the same turn (useScriptsAuthoringState).
@@ -4882,7 +5600,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const handleScriptRepairApplied = (response: ScriptRepairResponse) => {
     const stored = response.stored
     if (!editorMountedRef.current || !scriptId || !stored || stored.id !== scriptId) return
-    if (scriptEditorDirty || authoringBaseline?.projection.content_revision !== response.content_revision) {
+    if (isLiveScriptEditorDirty() || authoringBaseline?.projection.content_revision !== response.content_revision) {
       blockForReconciliation('The repair was saved to the script while this editor had other changes. Load the current version to compare it with your draft, then reapply your changes or reload.')
       return
     }
@@ -4956,8 +5674,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     // with some set the clean copy is checked as a draft with them, as a
     // debug start would judge it.
     const hasReplayVariables = Object.keys(replayConfiguredVariables || {}).length > 0
-    let stored = Boolean(scriptId) && !scriptEditorDirty && Boolean(authoringBaseline) && !hasReplayVariables
+    const hasLivePendingEdits = pendingParameterDataCellEditsRef.current.size > 0 || catalogFieldDrafts.hasPending() || auraEnvelopeDrafts.hasPending()
+    let stored = Boolean(scriptId) && !isLiveScriptEditorDirty() && !hasLivePendingEdits && Boolean(authoringBaseline) && !hasReplayVariables
     let draft: ResolvedScriptDraft
+    const unflushedDraftAtValidation = currentAuthoringSourceRef.current.script
+    const snapshotCellEditsAtValidation = Array.from(pendingParameterDataCellEditsRef.current.values())
     try {
       draft = resolveDraft()
     } catch (e: unknown) {
@@ -4966,8 +5687,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setDebuggerBottomTab('problems')
       return
     }
+    const postResolveCellEdits = new Map(pendingParameterDataCellEditsRef.current)
+    const fieldDraftGenerationAtValidation = fieldDraftEditGenerationRef.current
+    const pendingEditsMatchValidationSnapshot = () => (
+      samePendingCellEditsMap(pendingParameterDataCellEditsRef.current, postResolveCellEdits)
+      && (fieldDraftEditGenerationRef.current === fieldDraftGenerationAtValidation || (!catalogFieldDrafts.hasPending() && !auraEnvelopeDrafts.hasPending()))
+    )
     const resolvedDraftUnboundKey = () =>
-      `${draft.documentKey}\0\0${draft.editGeneration}\0${pendingParameterDataCellEditsRef.current.size}\0${currentAuthoringRevisionRef.current}\0${validationContextRef.current}\0${replayVariablesTextRef.current}`
+      `${draft.documentKey}\0\0${parameterDataEditGenerationRef.current}\0${pendingParameterDataCellEditsRef.current.size}\0${currentAuthoringRevisionRef.current}\0${validationContextRef.current}\0${replayVariablesTextRef.current}`
     let request = beginValidation(draft, stored)
     const requestIsCurrent = () => isLatestValidation(request) && editorResourceScopeRef.current === requestResourceScope
     setValidating(true)
@@ -4988,6 +5715,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         admission = admitValidation(request, res)
       }
       if (admission === 'superseded') return
+      if (!pendingEditsMatchValidationSnapshot()) return
       if (admission === 'unbound') {
         unboundValidationInputKeyRef.current = resolvedDraftUnboundKey()
         setValidationSidebarResult({
@@ -5009,11 +5737,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       // settings parity): debug evidence for the document it validated still
       // describes the committed one.
       setReplayDocumentFingerprint(current => current === draft.fingerprint ? draftFingerprint(validatedDocumentKey) : current)
-      if (jsonDirty || currentScript.metadata?.import || validationScript !== currentScript) {
-        commitJsonDraft(validationScript)
+      if (latestJsonDirtyRef.current || currentScript.metadata?.import || validationScript !== currentScript) {
+        commitResolvedJsonDraft(validationScript, unflushedDraftAtValidation, undefined, snapshotCellEditsAtValidation)
       }
     } catch (e: unknown) {
-      if (!requestIsCurrent() || !validationRequestIsCurrent(request)) return
+      if (!requestIsCurrent() || !validationRequestIsCurrent(request) || !pendingEditsMatchValidationSnapshot()) return
       const validationWarnings = normalizeWarnings(getErrorWarnings(e))
       setValidationEvidence(null)
       clearValidatedBinding()
@@ -5172,16 +5900,16 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       })
     }
     const effectiveWorkspace = targetWorkspace || workspaceTabRef.current
+    const syncNarrowPane = () => {
+      if (effectiveWorkspace === 'debug') setDebugNarrowPane('editor')
+      else if (effectiveWorkspace === 'author') setNarrowAuthorPane('editor')
+    }
     const targetTabs = tabsForWorkspaceMode(effectiveWorkspace)
     if (tabChanged) {
       if (resolvedInitialCenterTab) {
         if (targetTabs.some(tab => tab.id === resolvedInitialCenterTab)) {
           setCenterTabsState(current => activateCenterTabInState(current, resolvedInitialCenterTab))
-          if (effectiveWorkspace === 'debug') {
-            setDebugNarrowPane('editor')
-          } else if (effectiveWorkspace === 'author') {
-            setNarrowAuthorPane('editor')
-          }
+          syncNarrowPane()
         } else if (!editorOwnsSavedEcho) {
           const fallbackTabId = effectiveWorkspace === 'debug' && isBrowserScript ? BROWSER_REPLAY_TAB_ID : ACTION_LIST_TAB_ID
           const normalizedTabId = targetTabs.some(tab => tab.id === effectiveActiveCenterTabIdRef.current)
@@ -5190,11 +5918,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           if (normalizedTabId !== effectiveActiveCenterTabIdRef.current) {
             openCenterTab(normalizedTabId)
           }
-          if (effectiveWorkspace === 'debug') {
-            setDebugNarrowPane('editor')
-          } else if (effectiveWorkspace === 'author') {
-            setNarrowAuthorPane('editor')
-          }
+          syncNarrowPane()
           if (isEditingExisting) {
             onCenterTabChangeRef.current?.(normalizedTabId)
           }
@@ -5202,11 +5926,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       } else if (prev.tab != null && !storageKeyChanged && !editorOwnsSavedEcho) {
         const fallbackTabId = effectiveWorkspace === 'debug' && isBrowserScript ? BROWSER_REPLAY_TAB_ID : ACTION_LIST_TAB_ID
         openCenterTab(fallbackTabId)
-        if (effectiveWorkspace === 'debug') {
-          setDebugNarrowPane('editor')
-        } else if (effectiveWorkspace === 'author') {
-          setNarrowAuthorPane('editor')
-        }
+        syncNarrowPane()
       }
     }
     if (targetWorkspace === 'debug') {
@@ -5346,7 +6066,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setNativeReplayReport(null)
     setNativeReplayUnavailable(false)
     setNativeReplayHarAvailable(false)
-  }, [scriptId, projectId, folderId, initialScript, savedRunsScopeKey])
+  }, [scriptId, projectId, folderId, initialScript, savedRunsScopeKey, setConcurrencyProgress, setNativeReplayStarting])
 
   useEffect(() => {
     if (!scriptId || workspaceTab !== 'debug' || typeof api?.listScriptDebugRuns !== 'function') {
@@ -5618,6 +6338,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     currentScript: ScriptDefinition,
     concurrency: ScriptDebugConcurrencyOptions,
     replaySessionId?: string,
+    unsavedEdits?: boolean,
   ) => {
     const rawPayload = {
       group_name: replayOptions.groupName.trim() || `${currentScript.name || 'script'}-debug`,
@@ -5644,7 +6365,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       return {
         stored: storedSessionRequestBody(rawPayload, {
           script: currentScript,
-          unsavedEdits: scriptEditorDirty,
+          unsavedEdits: unsavedEdits ?? isLiveScriptEditorDirty(currentScript),
           baselineRevision: authoringBaseline?.projection.content_revision,
           capture: 'script',
           networkTrace: replayOptions.networkTrace !== false,
@@ -5656,7 +6377,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     return {
       draft: draftSessionRequestBody(rawPayload, replayOptions.runtimeOverrides, true),
     }
-  }, [authoringBaseline?.projection.content_revision, projectId, replayOptions, scriptEditorDirty, scriptId])
+  }, [authoringBaseline?.projection.content_revision, isLiveScriptEditorDirty, projectId, replayOptions, scriptId])
 
   const handleReplay = useCallback(async (options?: { startPaused?: boolean; runTo?: ScriptDebugBreakpoint; afterSave?: boolean; ignoreBreakpoints?: boolean; iterations?: number; concurrency?: ScriptDebugConcurrencyOptions }) => {
     const replayResourceScope = editorResourceScopeRef.current
@@ -5673,8 +6394,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     // copy is gated is saved first, and a start waiting on secret status
     // or on a save the editor cannot make does nothing yet. None of them is
     // an error to report.
-    const gate = replayStartGateRef.current
+    const gate = readReplayStartGateRef.current()
     if (gate.kind === 'blocked') {
+      replayStartGateRef.current = gate
       goToReplayBlockerRef.current()
       return
     }
@@ -5682,7 +6404,16 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       void saveAndReplayRef.current(options)
       return
     }
-    if (gate.kind === 'waiting' && (gate.cause === 'secrets' || gate.cause === 'save')) return
+    if (gate.kind === 'waiting') {
+      if (gate.cause === 'json') {
+        const parsed = parseScriptJsonDraft(currentAuthoringSourceRef.current.jsonText)
+        setError(parsed.ok ? gate.reason : parsed.message)
+        setDebuggerBottomTab('problems')
+      } else if (gate.cause === 'incomplete' || gate.cause === 'options') {
+        setError(gate.reason)
+      }
+      return
+    }
     replayStartInFlightRef.current = replayResourceScope
     nativeReplaySessionIdRef.current = null
     nativeReplayRunningRef.current = false
@@ -5708,11 +6439,16 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     let requestedReplaySessionId = ''
     let startRuntimeRequest: DebugRuntimeRequest | undefined
     let startedDraft: { script: ScriptDefinition; fingerprint: string } | null = null
+    let startedDraftUnsaved = scriptEditorDirty
     let startedVariablesKey = replayVariablesKey(undefined)
     try {
+      const wasDirtyBeforeReplayResolve = isLiveScriptEditorDirty()
+      const unflushedDraftAtReplay = currentAuthoringSourceRef.current.script
       const replayDraft = resolveDraft()
       startedDraft = replayDraft
       const currentScript = replayDraft.script
+      const liveUnsavedReplayEdits = wasDirtyBeforeReplayResolve || isLiveScriptEditorDirty(currentScript)
+      startedDraftUnsaved = liveUnsavedReplayEdits
       setReplayEditableActionsKey(scopedEditableActionsEvidenceKey(currentScript, projectId, scriptId))
       setReplayLayoutKey(stepLayoutKey(currentScript))
       setReplayDocumentFingerprint(replayDraft.fingerprint)
@@ -5742,7 +6478,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       concurrencyEvidenceRef.current = { sessionId: replaySessionId, events: [], logs: [] }
       setConcurrencyProgress(null)
       const startPaused = concurrency ? false : (options?.startPaused ?? replayOptions.startPaused)
-      const activeBreakpoints = concurrency || options?.ignoreBreakpoints ? [] : debugBreakpoints.filter(bp => !bp.once)
+      const activeBreakpoints = concurrency || options?.ignoreBreakpoints ? [] : debugBreakpointsRef.current.filter(bp => !bp.once)
       const requestedIterations = concurrency
         ? (concurrency.stop.mode === 'iterations' ? (concurrency.stop.iterations_per_vuser ?? 1) : undefined)
         : (options?.iterations && options.iterations > 1 ? Math.min(100, Math.max(1, Math.trunc(options.iterations))) : undefined)
@@ -5773,7 +6509,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         // Unset does what a test run would; only an explicit choice is sent.
         ...(replayOptions.afterFailure !== 'test-run' ? { continue_on_error: replayOptions.afterFailure === 'continue' } : {}),
       } : null
-      const concurrencyBodies = concurrency ? buildConcurrencyRequestBody(currentScript, concurrency, replaySessionId) : null
+      const concurrencyBodies = concurrency ? buildConcurrencyRequestBody(currentScript, concurrency, replaySessionId, liveUnsavedReplayEdits) : null
       const replayGroup = replayOptions.groupName.trim() || `${currentScript.name || 'script'}-debug`
       currentRunRef.current = {
         id: replaySessionId,
@@ -5790,10 +6526,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         ...(concurrency ? { concurrency: structuredClone(concurrency) } : {}),
         contentFingerprint: replayDraft.fingerprint,
         target: debugRunTarget(replayOptions.runtimeOverrides, currentScript.config),
-        draft: scriptEditorDirty,
+        draft: liveUnsavedReplayEdits,
         dataSourceCount: currentScript.data_sources?.length || 0,
         failurePolicy: debugContinuesAfterFailure(replayOptions, currentScript) ? 'Continue on error' : 'Stop on error',
-        inputs: (currentScript.parameters || []).map(p => ({ name: p.name, source: p.data_source || p.type, selection: p.selection || 'default', update: p.update, startRow: p.start_row, seed: p.seed ?? undefined })),
+        inputs: (currentScript.parameters || []).map(p => ({ name: p.name, source: debugParameterInputSource(p), selection: p.selection || 'default', update: p.update, startRow: p.start_row, seed: p.seed ?? undefined })),
       }
       nativeReplaySessionIdRef.current = null
       nativeReplayRunningRef.current = false
@@ -5834,7 +6570,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       // the structured editor before dispatch so an accepted request with a
       // lost/408 response can still reconcile against the exact document that
       // actually ran.
-      if (jsonDirty) commitJsonDraft(currentScript)
+      if (latestJsonDirtyRef.current) commitResolvedJsonDraftRef.current(currentScript, unflushedDraftAtReplay)
       startRequestDispatched = true
       // An unmodified stored script is sent as its id plus runtime_overrides, never its body.
       const res = concurrencyBodies
@@ -5842,7 +6578,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           ? await api.startScriptDebugSession(scriptId, concurrencyBodies.stored as Parameters<typeof api.startScriptDebugSession>[1])
           : await api.startDraftScriptDebugSession(concurrencyBodies.draft as Parameters<typeof api.startDraftScriptDebugSession>[0]))
         : (scriptId
-          ? await api.startScriptDebugSession(scriptId, storedSessionRequestBody(singleUserPayload!, { script: currentScript, unsavedEdits: scriptEditorDirty, baselineRevision: authoringBaseline?.projection.content_revision, capture: replayOptions.capture, networkTrace: replayOptions.networkTrace !== false, overrides: replayOptions.runtimeOverrides }))
+          ? await api.startScriptDebugSession(scriptId, storedSessionRequestBody(singleUserPayload!, { script: currentScript, unsavedEdits: liveUnsavedReplayEdits, baselineRevision: authoringBaseline?.projection.content_revision, capture: replayOptions.capture, networkTrace: replayOptions.networkTrace !== false, overrides: replayOptions.runtimeOverrides }))
           : await api.startDraftScriptDebugSession(draftSessionRequestBody(singleUserPayload!, replayOptions.runtimeOverrides)))
       if (!replayResourceIsCurrent()) return
       if (!res.session || !admitRuntimeSession(res.session, 'start', startRuntimeRequest)) {
@@ -5984,7 +6720,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         setReplayStartRefusal({
           fingerprint: startedDraft.fingerprint,
           variablesKey: startedVariablesKey,
-          editorClean: !scriptEditorDirty,
+          editorClean: !startedDraftUnsaved,
           baselineRevision: authoringBaseline?.projection.content_revision ?? null,
           blockersAtRefusal: refusedBlockers.length,
           refusedSummary: refusedDetail,
@@ -6031,7 +6767,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         }
       }
     }
-  }, [api, admitRuntimeSession, authoringBaseline, buildConcurrencyRequestBody, invalidateRuntimeAuthority, publishRuntimeAdmission, runtimeRequest, commitJsonDraft, debugBreakpoints, jsonDirty, openReplayDebugger, projectId, replayOptions, scriptEditorDirty, resolveDraft, scriptId, setActiveReplaySessionId, setBrowserReplaySession, setDebuggerBottomTab, setError, setExpandedReplayBrowserArtifacts, setExpandedReplayEvent, setReplayActivity, setReplayReport, setReplayScreenshotSelection, setReplaySeedVariables, setReplaying, setSuccess, setWarnings])
+  }, [api, admitRuntimeSession, authoringBaseline, buildConcurrencyRequestBody, debugBreakpointsRef, invalidateRuntimeAuthority, isLiveScriptEditorDirty, publishRuntimeAdmission, runtimeRequest, openReplayDebugger, projectId, replayOptions, scriptEditorDirty, resolveDraft, scriptId, setActiveReplaySessionId, setBrowserReplaySession, setConcurrencyProgress, setDebuggerBottomTab, setError, setExpandedReplayBrowserArtifacts, setExpandedReplayEvent, setNativeReplayStarting, setReplayActivity, setReplayReport, setReplayScreenshotSelection, setReplaySeedVariables, setReplaying, setSuccess, setWarnings])
 
   // "Save and debug": the server judges the saved script before the draft,
   // so a draft whose saved copy still has gates is saved first. The run
@@ -6054,12 +6790,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   saveAndReplayRef.current = saveAndReplay
 
   const handlePreflightConcurrency = useCallback(async (concurrency: ScriptDebugConcurrencyOptions) => {
+    const wasDirtyBeforePreflight = isLiveScriptEditorDirty()
     const currentScript = resolveDraft().script
-    const bodies = buildConcurrencyRequestBody(currentScript, concurrency)
+    const bodies = buildConcurrencyRequestBody(currentScript, concurrency, undefined, wasDirtyBeforePreflight || isLiveScriptEditorDirty(currentScript))
     return scriptId
       ? await api.preflightScriptDebugConcurrency(scriptId, bodies.stored as Parameters<typeof api.preflightScriptDebugConcurrency>[1])
       : await api.preflightDraftScriptDebugConcurrency(bodies.draft as Parameters<typeof api.preflightDraftScriptDebugConcurrency>[0])
-  }, [api, buildConcurrencyRequestBody, resolveDraft, scriptId])
+  }, [api, buildConcurrencyRequestBody, isLiveScriptEditorDirty, resolveDraft, scriptId])
 
   const handleStartConcurrency = useCallback(async (concurrency: ScriptDebugConcurrencyOptions) => {
     await handleReplay({ concurrency })
@@ -6103,16 +6840,18 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       if (!editorMountedRef.current || editorResourceScopeRef.current !== scope || debugMutationSequenceRef.current !== sequence || !runtimeRequestIsCurrent(runtimeAdmissionRef.current, request)) return null
       throw cause
     }
-  }, [admitRuntimeSession, invalidateRuntimeAuthority, runtimeRequest, setBrowserReplaySession])
+  }, [admitRuntimeSession, invalidateRuntimeAuthority, runtimeRequest, setBrowserReplaySession, setConcurrencyProgress])
 
   const canStopActiveReplay = Boolean((replaying && activeReplaySessionId) || (nativeReplayRunning && nativeReplaySessionId))
   const nativeReplayStopInFlightRef = useRef<string | null>(null)
 
   const handleStopReplay = useCallback(async () => {
-    if (activeReplaySessionId) {
+    const rt = readLiveReplayShortcutRuntime()
+    if (rt.run && rt.id && !rt.done) {
+      const sid = rt.id
       setSuccess('Stopping debugger…')
       try {
-        await performDebugMutation(() => api.stopScriptDebugSession(activeReplaySessionId))
+        await performDebugMutation(() => api.stopScriptDebugSession(sid))
         setError('')
       } catch (e: unknown) {
         setError(getErrorMessage(e, 'Failed to stop debugger'))
@@ -6171,46 +6910,52 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         nativeReplayStopInFlightRef.current = null
       }
     }
-  }, [activeReplaySessionId, adoptNativeReplayEvents, api, finalizeNativeReplay, performDebugMutation, setError, setSuccess])
+  }, [adoptNativeReplayEvents, api, finalizeNativeReplay, performDebugMutation, readLiveReplayShortcutRuntime, setError, setSuccess])
 
   const handlePauseResumeReplay = useCallback(async () => {
-    if (!activeReplaySessionId || !browserReplaySession) return
+    const rt = readLiveReplayShortcutRuntime()
+    if (!rt.run || !rt.id || !rt.session || rt.done || rt.multi) return
+    const sid = rt.id
     try {
-      const isPaused = browserReplaySession.status === 'paused'
-      await performDebugMutation(() => isPaused
-        ? api.resumeScriptDebugSession(activeReplaySessionId)
-        : api.pauseScriptDebugSession(activeReplaySessionId))
+      await performDebugMutation(() => rt.paused
+        ? api.resumeScriptDebugSession(sid)
+        : api.pauseScriptDebugSession(sid))
       setError('')
       setSuccess('')
     } catch (e: unknown) {
       setError(getErrorMessage(e, 'Failed to update debugger state'))
     }
-  }, [activeReplaySessionId, api, browserReplaySession, performDebugMutation, setError, setSuccess])
+  }, [api, performDebugMutation, readLiveReplayShortcutRuntime, setError, setSuccess])
 
   const handleStepReplay = useCallback(async (mode: ScriptDebugStepMode = 'into') => {
-    if (!activeReplaySessionId && (nativeReplayRunningRef.current || replayStartInFlightRef.current === editorResourceScopeRef.current)) return
-    openReplayDebugger(false)
-    if (!activeReplaySessionId || !browserReplaySession) {
+    const rt = readLiveReplayShortcutRuntime()
+    if (rt.multi) return
+    if (!rt.id && (rt.nativeBusy || replayStartInFlightRef.current === editorResourceScopeRef.current)) return
+    if (!rt.id || !rt.session) {
+      if (rt.run || readReplayStartGateRef.current().kind !== 'ready') return
+      openReplayDebugger(false)
       await handleReplay({ startPaused: true })
       return
     }
-    if (browserReplaySession.status !== 'paused') return
+    if (!rt.run || !rt.paused) return
+    const sid = rt.id
+    openReplayDebugger(false)
     try {
-      await performDebugMutation(() => api.stepScriptDebugSession(activeReplaySessionId, mode))
+      await performDebugMutation(() => api.stepScriptDebugSession(sid, mode))
       setError('')
       setSuccess('')
     } catch (e: unknown) {
       setError(getErrorMessage(e, 'Failed to step debugger'))
     }
-  }, [activeReplaySessionId, api, browserReplaySession, handleReplay, openReplayDebugger, performDebugMutation, setError, setSuccess])
+  }, [api, handleReplay, openReplayDebugger, performDebugMutation, readLiveReplayShortcutRuntime, setError, setSuccess])
 
   const clearDebugBreakpoints = async () => {
     setDebugBreakpoints([])
-    if (!activeReplaySessionId || !browserReplaySession || ['completed', 'failed', 'stopped'].includes(browserReplaySession.status)) {
-      return
-    }
+    const rt = readLiveReplayShortcutRuntime()
+    if (!rt.run || !rt.id || !rt.session || rt.done) return
+    const sid = rt.id
     try {
-      await performDebugMutation(() => api.updateScriptDebugBreakpoints(activeReplaySessionId, []))
+      await performDebugMutation(() => api.updateScriptDebugBreakpoints(sid, []))
       setError('')
     } catch (e: unknown) {
       setError(getErrorMessage(e, 'Failed to clear debugger breakpoints'))
@@ -6219,17 +6964,16 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
   const setBreakOnFailure = useCallback(async (enabled: boolean) => {
     setReplayOptions(prev => ({ ...prev, breakOnFailure: enabled }))
-    // Push the change live only while a session is actually running/paused.
-    if (!activeReplaySessionId || !browserReplaySession || ['completed', 'failed', 'stopped'].includes(browserReplaySession.status)) {
-      return
-    }
+    const rt = readLiveReplayShortcutRuntime()
+    if (!rt.run || !rt.id || !rt.session || rt.done) return
+    const sid = rt.id
     try {
-      await performDebugMutation(() => api.updateScriptDebugOptions(activeReplaySessionId, { break_on_failure: enabled }))
+      await performDebugMutation(() => api.updateScriptDebugOptions(sid, { break_on_failure: enabled }))
       setError('')
     } catch (e: unknown) {
       setError(getErrorMessage(e, 'Failed to update break-on-failure'))
     }
-  }, [activeReplaySessionId, api, browserReplaySession, performDebugMutation, setError, setReplayOptions])
+  }, [api, performDebugMutation, readLiveReplayShortcutRuntime, setError, setReplayOptions])
 
   const breakpointEntryKey = useCallback((bp: ScriptDebugBreakpoint) =>
     bp.step_path && bp.step_path.length > 0
@@ -6243,49 +6987,53 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // pushDebugBreakpoints commits a new breakpoint set to state and, when a
   // session is live, PATCHes it so changes apply mid-run.
   const pushDebugBreakpoints = useCallback(async (next: ScriptDebugBreakpoint[]) => {
-    if (multiVUserDisabledTitle) return
-    if (!activeReplaySessionId || !browserReplaySession || ['completed', 'failed', 'stopped'].includes(browserReplaySession.status)) {
+    const rt = readLiveReplayShortcutRuntime()
+    if (rt.multi) return
+    if (!rt.run || !rt.id || !rt.session || rt.done) {
       setDebugBreakpoints(next)
       return
     }
+    const sid = rt.id
     try {
-      const acknowledgement = await performDebugMutation(() => api.updateScriptDebugBreakpoints(activeReplaySessionId, next))
+      const acknowledgement = await performDebugMutation(() => api.updateScriptDebugBreakpoints(sid, next))
       if (acknowledgement?.session) setDebugBreakpoints(acknowledgement.session.breakpoints || next)
       setError('')
     } catch (e: unknown) {
       setError(getErrorMessage(e, 'Failed to update debugger breakpoints'))
     }
-  }, [activeReplaySessionId, api, browserReplaySession, multiVUserDisabledTitle, performDebugMutation, setDebugBreakpoints, setError])
+  }, [api, performDebugMutation, readLiveReplayShortcutRuntime, setDebugBreakpoints, setError])
 
   const toggleDebugBreakpoint = useCallback(async (phase: string, actionIndex: number, requestIndex?: number) => {
-    if (multiVUserDisabledTitle) return
+    if (readLiveReplayShortcutRuntime().multi) return
     const normalizedPhase = normalizeDebugPhase(phase)
     const normalized: ScriptDebugBreakpoint = requestIndex == null
       ? { phase: normalizedPhase, action_index: actionIndex }
       : { phase: normalizedPhase, action_index: actionIndex, request_index: requestIndex }
     const key = debugBreakpointKey(normalized.phase, normalized.action_index, requestIndex)
-    const next = debugBreakpointKeys.has(key)
-      ? debugBreakpoints.filter(bp => breakpointEntryKey(bp) !== key)
-      : [...debugBreakpoints, normalized]
+    const liveBreakpoints = debugBreakpointsRef.current
+    const next = liveBreakpoints.some(bp => breakpointEntryKey(bp) === key)
+      ? liveBreakpoints.filter(bp => breakpointEntryKey(bp) !== key)
+      : [...liveBreakpoints, normalized]
     await pushDebugBreakpoints(next)
-  }, [breakpointEntryKey, debugBreakpointKeys, debugBreakpoints, multiVUserDisabledTitle, pushDebugBreakpoints])
+  }, [breakpointEntryKey, debugBreakpointsRef, pushDebugBreakpoints, readLiveReplayShortcutRuntime])
 
   // Toggle a breakpoint on a control-flow leaf, targeted by its static step path
   // (fires on every loop iteration of that step).
   const toggleStepPathBreakpoint = useCallback(async (phase: string, actionIndex: number, stepPath: string[]) => {
-    if (multiVUserDisabledTitle) return
+    if (readLiveReplayShortcutRuntime().multi) return
     const normalizedPhase = normalizeDebugPhase(phase)
     const key = debugStepPathKey(normalizedPhase, actionIndex, stepPath)
-    const next = debugBreakpointKeys.has(key)
-      ? debugBreakpoints.filter(bp => breakpointEntryKey(bp) !== key)
-      : [...debugBreakpoints, { phase: normalizedPhase, action_index: actionIndex, step_path: stepPath }]
+    const liveBreakpoints = debugBreakpointsRef.current
+    const next = liveBreakpoints.some(bp => breakpointEntryKey(bp) === key)
+      ? liveBreakpoints.filter(bp => breakpointEntryKey(bp) !== key)
+      : [...liveBreakpoints, { phase: normalizedPhase, action_index: actionIndex, step_path: stepPath }]
     await pushDebugBreakpoints(next)
-  }, [breakpointEntryKey, debugBreakpointKeys, debugBreakpoints, multiVUserDisabledTitle, pushDebugBreakpoints])
+  }, [breakpointEntryKey, debugBreakpointsRef, pushDebugBreakpoints, readLiveReplayShortcutRuntime])
 
   // Set or clear breakpoints on every sub-request of a sequence at once.
   const setSequenceChildBreakpoints = useCallback(async (phase: string, actionIndex: number, requestCount: number, enabled: boolean) => {
-    await pushDebugBreakpoints(withSequenceRequestBreakpoints(debugBreakpoints, phase, actionIndex, requestCount, enabled))
-  }, [debugBreakpoints, pushDebugBreakpoints])
+    await pushDebugBreakpoints(withSequenceRequestBreakpoints(debugBreakpointsRef.current, phase, actionIndex, requestCount, enabled))
+  }, [debugBreakpointsRef, pushDebugBreakpoints])
 
   const handleDownloadBrowserReplayExport = async () => {
     if (activeSavedRun) {
@@ -6783,6 +7531,149 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     unsavedChanges: Boolean(scriptId) && scriptEditorDirty,
   })
   replayStartGateRef.current = replayGate
+  readReplayStartGateRef.current = () => {
+    const liveSource = currentAuthoringSourceRef.current
+    const liveDraft = liveSource.script
+    const sameRenderedDraft = !liveSource.invalid
+      && !jsonParseMessage
+      && liveSource.jsonDirty === jsonDirty
+      && liveDraft === currentDraftScript
+    let liveSecretStatus: 'known' | 'unavailable' | 'checking' = !replayBlockedByUnknownSecretStatus
+      ? 'known'
+      : replaySecretStatusState === 'unavailable'
+        ? 'unavailable'
+        : 'checking'
+    let liveBlockers = replayBlockerList
+    let liveStoredGateIssues = storedReplayGateIssues
+    if (!liveSource.invalid && !sameRenderedDraft) {
+      const liveResolvedForKey = resolveDraftKeyScript(liveDraft, liveSource.jsonDirty, latestCommittedScriptRef.current)
+      const liveFingerprint = liveResolvedForKey ? draftFingerprint(formatScriptJsonCached(liveResolvedForKey)) : null
+      const liveEditorDirty = isLiveScriptEditorDirty(liveDraft)
+      const liveRefusalApplies = Boolean(
+        replayStartRefusal
+        && !liveSource.jsonDirty
+        && liveFingerprint !== null
+        && replayStartRefusal.fingerprint === liveFingerprint
+        && (replayStartRefusal.refusal.gateScope === 'stored_script'
+          ? replayStartRefusal.editorClean && !liveEditorDirty
+          : replayStartRefusal.variablesKey === currentReplayVariablesKey),
+      )
+      const liveAppliedRefusal = liveRefusalApplies ? replayStartRefusal : null
+      const liveStaleStoredRefusal = replayStartRefusal
+        && !liveRefusalApplies
+        && replayStartRefusal.refusal.gateScope === 'stored_script'
+        && replayStartRefusal.baselineRevision === (authoringBaseline?.projection.content_revision ?? null)
+        ? replayStartRefusal
+        : null
+      liveStoredGateIssues = savedScriptReplayGates.length > 0
+        ? savedScriptReplayGates
+        : liveStaleStoredRefusal?.refusal.gateIssues || []
+      const liveRunDescribesDraft = replayDocumentFingerprint !== null
+        && liveFingerprint !== null
+        && replayDocumentFingerprint === liveFingerprint
+        && replayRunVariablesKey === currentReplayVariablesKey
+      const liveSessionPreflight = liveRunDescribesDraft ? browserReplaySession?.preflight : undefined
+      const liveCheckedPreflight = !validationPreflightFromRun || liveRunDescribesDraft ? validationReplayPreflight : null
+      const liveStoredPreflight = !liveSource.jsonDirty && (liveAppliedRefusal?.refusal.preflight || liveSessionPreflight || liveCheckedPreflight)
+      const baseLivePreflight = liveStoredPreflight || buildLocalReplayPreflight(liveDraft, replayConfiguredVariables, replayLinkedDataPools)
+      const gatedLivePreflight = liveAppliedRefusal?.refusal && !liveAppliedRefusal.refusal.preflight && liveAppliedRefusal.refusal.gateIssues.length > 0
+        ? withRefusedReviewGates(baseLivePreflight, liveAppliedRefusal.refusal.gateIssues)
+        : baseLivePreflight
+      const livePreflight = withLinkedDataPoolChecks(
+        gatedLivePreflight,
+        liveStoredPreflight && !liveAppliedRefusal?.refusal.preflight ? (liveSessionPreflight ? 'session' : 'validation') : null,
+      )
+      const liveRequiredSecrets = withoutInactiveProxySecretNames(Array.from(new Set([
+        ...(livePreflight.required_secrets || []),
+        ...(!liveSource.jsonDirty && scriptSecretStatus
+          ? [...(scriptSecretStatus.required || []), ...(scriptSecretStatus.required_bound_values || [])]
+          : []),
+      ])).sort(), liveDraft)
+      const liveNamesKey = `${liveRequiredSecrets.join('\u0000')}\u0001${secretScopeApplicationId}`
+      const liveScopeProjectId = liveDraft.project_id || projectId
+      const liveProbeCurrent = projectSecretProbe !== null
+        && projectSecretProbe.projectId === liveScopeProjectId
+        && projectSecretProbe.namesKey === liveNamesKey
+      const liveProbeReady = liveProbeCurrent && projectSecretProbe?.state === 'ready'
+      const liveProbeUnavailable = liveProbeCurrent && projectSecretProbe?.state === 'unavailable'
+      const livePersistedCovers = Boolean(scriptId)
+        && liveRequiredSecrets.every(name => persistedStatusByName.has(name))
+        && typeof api.getProjectSecretStatuses !== 'function'
+      const liveSecretKnown = liveRequiredSecrets.length === 0 || liveProbeReady || livePersistedCovers
+      liveSecretStatus = liveSecretKnown ? 'known' : liveProbeUnavailable ? 'unavailable' : 'checking'
+      const liveSecretStatuses = liveProbeReady
+        ? projectSecretProbe?.statuses || []
+        : livePersistedCovers
+          ? Array.from(persistedStatusByName.values())
+          : []
+      const liveSecretLabels = secretBindingDisplayNames(liveRequiredSecrets, liveDraft)
+      const liveReconciledPreflight = reconcileReplayPreflightSecretStatus(
+        { ...livePreflight, required_secrets: liveRequiredSecrets },
+        liveSecretStatuses,
+        liveSecretKnown,
+        liveProbeUnavailable,
+        liveSecretLabels,
+        liveDraft,
+      )
+      const liveValidationMatches = Boolean(
+        validatedBinding
+        && liveFingerprint !== null
+        && validatedBinding.fingerprint === liveFingerprint
+        && validatedBinding.contentRevision === (authoringBaseline?.projection.content_revision ?? '')
+        && validatedBinding.context === validationContext
+        && validationContextChanged.length === 0,
+      )
+      const liveValidationIssues = liveValidationMatches ? validationSidebarResult?.issues || [] : []
+      const liveAuthoringIssues = collectAuthoringIssues(liveDraft)
+      const liveCoveringAuthoringIssue = (message: string | undefined) => {
+        const match = message ? /(actions|init|teardown)\[(\d+)\].*?(?:missing|required)\s+(target|name)|(?:missing|required)\s+(target|name).*?(actions|init|teardown)\[(\d+)\]/i.exec(message) : null
+        if (!match) return undefined
+        const phase = (match[1] || match[5]) === 'actions' ? 'action' : match[1] || match[5]
+        const index = Number(match[2] || match[6])
+        const field = match[3] || match[4]
+        return liveAuthoringIssues.find(local => local.phase === phase && local.actionIndex === index && local.id.endsWith(`:${field}`))
+      }
+      const liveReadinessIssues = replayReadinessIssues(
+        {
+          issues: liveReconciledPreflight.issues,
+          blocking_variables: liveReconciledPreflight.blocking_variables,
+          placeholder_variables: liveReconciledPreflight.placeholder_variables,
+          missing_variables: liveReconciledPreflight.missing_variables,
+          late_produced_variables: liveReconciledPreflight.late_produced_variables,
+          param_blocking_variables: liveReconciledPreflight.param_blocking_variables,
+          config_blocking_variables: liveReconciledPreflight.config_blocking_variables,
+          missing_secrets: liveSecretKnown ? liveReconciledPreflight.missing_secrets : [],
+          data_source_issues: liveReconciledPreflight.data_source_issues,
+          warnings: liveReconciledPreflight.warnings,
+        },
+        [...liveValidationIssues, ...warnings],
+        liveSecretLabels,
+        liveDraft,
+        protectedBodySource,
+        liveDraft,
+      )
+      liveBlockers = coveredByAuthoring(replayBlockers(liveReadinessIssues, liveValidationIssues), blocker => {
+        const local = liveCoveringAuthoringIssue(blocker.source === 'validation' ? blocker.title : blocker.message)
+        return local && { id: local.id, title: local.message.replace(/\.$/, '') }
+      })
+    }
+    const rt = readLiveReplayShortcutRuntime()
+    const liveAsync = latestStateRef.current.asyncOperations
+    return replayStartGate({
+      replaying: rt.run || rt.nativeBusy,
+      saving: liveAsync.saving || saveInFlightScopeRef.current === editorResourceScopeRef.current,
+      hasName: Boolean(liveDraft.name),
+      actionCount: (liveDraft.actions || []).length,
+      jsonInvalid: liveSource.invalid,
+      optionsError: debugOptionsError || undefined,
+      secretStatus: liveSecretStatus,
+      secretStatusReason: sameRenderedDraft && liveSecretStatus !== 'known' ? replayRunButtonTitle : undefined,
+      blockers: liveBlockers,
+      storedGateIssues: liveStoredGateIssues,
+      saveUnavailableReason: replaySaveUnavailableReason,
+      unsavedChanges: Boolean(scriptId) && isLiveScriptEditorDirty(liveDraft),
+    })
+  }
   // The blockers the editor lists for a refused start, recorded once its gate
   // settles (a secret status check for the refusal's preflight may still be
   // on its way): the refusal's notice says nothing more once those are gone.
@@ -7069,21 +7960,26 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // outline row with keyboard focus (Author's or Debug's) handles both keys
   // for itself, as arrow keys move focus without selecting.
   const toggleShortcutBreakpoint = useCallback(() => {
-    if (multiVUserDisabledTitle) return
+    if (readLiveReplayShortcutRuntime().multi) return
     if (typeof document !== 'undefined' && document.activeElement?.closest('.script-outline-tree [role="treeitem"]')) {
       return
     }
-    const focusAction = authorCodeFocus ? resolveNestedAction(phaseActionsForScript(script, authorCodeFocus.phase)[authorCodeFocus.actionIndex], authorCodeFocus.stepPath) : null
-    const focus = authorCodeFocus && focusAction ? { ...authorCodeFocus, action: focusAction } : null
-    const target = shortcutBreakpointTarget({ script, workspaceTab, selectedEvent: selectedReplayEvent, selectedEventFromCurrentDraft: effectiveReplayEditableActionsKey !== null && effectiveReplayEditableActionsKey === currentEditableActionsKey, focus, activeAction, firstRow: debugActionRows[0] })
+    const liveScript = latestCommittedScriptRef.current
+    const liveActiveAction = latestStateRef.current.navigation.activeAction
+    const liveFocus = authorCodeFocusRef.current
+    const liveWorkspaceTab = workspaceTabRef.current
+    const liveRows = liveScript === script ? debugActionRows : buildScriptPhaseActionRows(liveScript)
+    const focusAction = liveFocus ? resolveNestedAction(phaseActionsForScript(liveScript, liveFocus.phase)[liveFocus.actionIndex], liveFocus.stepPath) : null
+    const focus = liveFocus && focusAction ? { ...liveFocus, action: focusAction } : null
+    const target = shortcutBreakpointTarget({ script: liveScript, workspaceTab: liveWorkspaceTab, selectedEvent: selectedReplayEvent, selectedEventFromCurrentDraft: effectiveReplayEditableActionsKey !== null && effectiveReplayEditableActionsKey === currentEditableActionsKey, focus, activeAction: liveActiveAction, firstRow: liveRows[0] })
     if (!target) return
     if ('stepPath' in target) void toggleStepPathBreakpoint(target.phase, target.actionIndex, target.stepPath)
     else void toggleDebugBreakpoint(target.phase, target.actionIndex, target.requestIndex)
-  }, [activeAction, authorCodeFocus, currentEditableActionsKey, debugActionRows, effectiveReplayEditableActionsKey, multiVUserDisabledTitle, script, selectedReplayEvent, toggleDebugBreakpoint, toggleStepPathBreakpoint, workspaceTab])
+  }, [authorCodeFocusRef, currentEditableActionsKey, debugActionRows, effectiveReplayEditableActionsKey, latestStateRef, readLiveReplayShortcutRuntime, script, selectedReplayEvent, toggleDebugBreakpoint, toggleStepPathBreakpoint])
   // F9 and Cmd/Ctrl+B on a focused Author outline row: that row's step, keyed
   // as Debug's gutter keys it (a sequence request by its request_index).
   const toggleOutlineRowBreakpoint = (item: DebugRailRenderRow) => {
-    if (multiVUserDisabledTitle) return
+    if (readLiveReplayShortcutRuntime().multi) return
     const { phase, actionIndex } = item.row
     if (item.kind === 'leaf' && item.requestIndex == null) void toggleStepPathBreakpoint(phase, actionIndex, item.stepPath)
     else void toggleDebugBreakpoint(phase, actionIndex, item.kind === 'leaf' ? item.requestIndex : undefined)
@@ -7092,6 +7988,109 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // first rather than leave the Debug workspace).
   const [debugRunMenuOpen, setDebugRunMenuOpen] = useState(false)
   const debugRunTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const liveDebugShortcutStateRef = useRef<{
+    esc: () => void
+    saveOff: () => boolean
+    save: () => void
+    runOff: () => boolean
+    run: () => void
+    stopOff: () => boolean
+    stop: () => void
+    stepOff: () => boolean
+    step: () => void
+    overOff: () => boolean
+    over: () => void
+    loop: () => void
+    bpOff: () => boolean
+    bp: () => void
+  }>(null!)
+  liveDebugShortcutStateRef.current = {
+    esc: () => {
+      if (debugRunMenuOpen) {
+        setDebugRunMenuOpen(false)
+        debugRunTriggerRef.current?.focus()
+        return
+      }
+      if (debuggerSettingsOpen) {
+        setDebuggerSettingsOpen(false)
+        debuggerSettingsBtnRef.current?.focus()
+        return
+      }
+      if (debuggerReadinessOpen) {
+        setDebuggerReadinessOpen(false)
+        debuggerReadinessBtnRef.current?.focus()
+        return
+      }
+      if (workspaceTabRef.current === 'debug') activateWorkspaceTab('author')
+    },
+    saveOff: () => {
+      const liveSource = currentAuthoringSourceRef.current
+      const liveAsync = latestStateRef.current.asyncOperations
+      return scriptSaveAvailability({
+        opening: savedScriptOpeningRef.current && !scriptId,
+        stored: Boolean(scriptId),
+        revisionState: authoringRevisionState,
+        hasBaseline: Boolean(authoringBaseline),
+        saving: liveAsync.saving || saveInFlightScopeRef.current === editorResourceScopeRef.current,
+        secretBindingsOpen,
+        validating: liveAsync.validating,
+        dirty: isLiveScriptEditorDirty(liveSource.script),
+        hasName: Boolean(liveSource.script.name),
+        jsonParseMessage: liveSource.invalid ? (jsonParseMessage || 'Script JSON is invalid.') : '',
+        fieldDraftProblem: getLiveFieldDraftProblem(liveSource.script),
+        baseURLError: scriptBaseURLError(liveSource.script) || '',
+      }).disabled
+    },
+    save: () => {
+      if (!liveDebugShortcutStateRef.current.saveOff()) void handleSaveRef.current()
+    },
+    runOff: () => {
+      const rt = readLiveReplayShortcutRuntime()
+      return rt.nativeBusy || (!rt.run && readReplayStartGateRef.current().kind === 'waiting')
+    },
+    run: () => {
+      if (liveDebugShortcutStateRef.current.runOff()) return
+      const rt = readLiveReplayShortcutRuntime()
+      if (rt.run) {
+        if (rt.paused && !rt.multi) void handlePauseResumeReplay()
+      } else {
+        void handleReplay()
+      }
+    },
+    stopOff: () => {
+      const rt = readLiveReplayShortcutRuntime()
+      return !((rt.run && Boolean(rt.id) && !rt.done) || rt.nativeStop)
+    },
+    stop: () => {
+      if (!liveDebugShortcutStateRef.current.stopOff()) void handleStopReplay()
+    },
+    stepOff: () => {
+      const rt = readLiveReplayShortcutRuntime()
+      return rt.multi || rt.nativeBusy || (rt.run ? (!rt.id || !rt.paused) : readReplayStartGateRef.current().kind !== 'ready')
+    },
+    step: () => {
+      if (!liveDebugShortcutStateRef.current.stepOff()) void handleStepReplay('into')
+    },
+    overOff: () => {
+      const rt = readLiveReplayShortcutRuntime()
+      return !(rt.run && Boolean(rt.id) && rt.paused) || rt.multi
+    },
+    over: () => {
+      if (!liveDebugShortcutStateRef.current.overOff()) void handleStepReplay('over')
+    },
+    loop: () => {
+      if (!liveDebugShortcutStateRef.current.overOff()) void handleStepReplay('loop_end')
+    },
+    bpOff: () => {
+      const rt = readLiveReplayShortcutRuntime()
+      const liveScript = latestCommittedScriptRef.current
+      const liveRows = liveScript === script ? debugActionRows : buildScriptPhaseActionRows(liveScript)
+      return rt.multi || (liveRows.length === 0 && latestStateRef.current.navigation.activeAction === null)
+    },
+    bp: () => {
+      if (!liveDebugShortcutStateRef.current.bpOff()) toggleShortcutBreakpoint()
+    },
+  }
   const scriptEditorShortcuts = useMemo(() => [
     {
       id: 'script.escape',
@@ -7100,26 +8099,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       group: 'Script Editor',
       allowInEditable: true,
       priority: 850,
-      onTrigger: () => {
-        if (debugRunMenuOpen) {
-          setDebugRunMenuOpen(false)
-          debugRunTriggerRef.current?.focus()
-          return
-        }
-        if (debuggerSettingsOpen) {
-          setDebuggerSettingsOpen(false)
-          debuggerSettingsBtnRef.current?.focus()
-          return
-        }
-        if (debuggerReadinessOpen) {
-          setDebuggerReadinessOpen(false)
-          debuggerReadinessBtnRef.current?.focus()
-          return
-        }
-        if (workspaceTab === 'debug') {
-          activateWorkspaceTab('author')
-        }
-      },
+      onTrigger: () => { liveDebugShortcutStateRef.current.esc() },
     },
     {
       id: 'script.save',
@@ -7127,9 +8107,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       keys: 'Cmd/Ctrl+S',
       group: 'Script Editor',
       disabled: saveScriptDisabled,
+      isDisabled: () => liveDebugShortcutStateRef.current.saveOff(),
       allowInEditable: true,
       priority: 900,
-      onTrigger: () => { void handleSaveRef.current() },
+      onTrigger: () => { liveDebugShortcutStateRef.current.save() },
     },
     {
       id: 'script.debug.run',
@@ -7138,15 +8119,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       keys: 'F5',
       group: 'Script Editor',
       disabled: nativeReplayBusy || (!replaying && replayGateKind === 'waiting'),
+      isDisabled: () => liveDebugShortcutStateRef.current.runOff(),
       priority: 850,
-      onTrigger: () => {
-        if (nativeReplayRunningRef.current) return
-        if (replaying) {
-          if (isReplayPaused) void handlePauseResumeReplay()
-        } else {
-          void handleReplay()
-        }
-      },
+      onTrigger: () => { liveDebugShortcutStateRef.current.run() },
     },
     {
       id: 'script.debug.stop',
@@ -7154,35 +8129,39 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       keys: 'Shift+F5',
       group: 'Script Editor',
       disabled: !canStopActiveReplay,
+      isDisabled: () => liveDebugShortcutStateRef.current.stopOff(),
       priority: 850,
-      onTrigger: () => { void handleStopReplay() },
+      onTrigger: () => { liveDebugShortcutStateRef.current.stop() },
     },
     {
       id: 'script.debug.step',
       label: 'Step debugger',
       keys: 'F10',
       group: 'Script Editor',
-      disabled: nativeReplayBusy || !((replaying && isReplayPaused) || (!replaying && replayGateKind === 'ready')),
+      disabled: nativeReplayBusy || stepReplayDisabled || Boolean(multiVUserDisabledTitle),
+      isDisabled: () => liveDebugShortcutStateRef.current.stepOff(),
       priority: 850,
-      onTrigger: () => { void handleStepReplay('into') },
+      onTrigger: () => { liveDebugShortcutStateRef.current.step() },
     },
     {
       id: 'script.debug.step_over',
       label: 'Step over block',
       keys: 'F11',
       group: 'Script Editor',
-      disabled: !(replaying && isReplayPaused),
+      disabled: !(replaying && Boolean(activeReplaySessionId) && isReplayPaused) || Boolean(multiVUserDisabledTitle),
+      isDisabled: () => liveDebugShortcutStateRef.current.overOff(),
       priority: 850,
-      onTrigger: () => { void handleStepReplay('over') },
+      onTrigger: () => { liveDebugShortcutStateRef.current.over() },
     },
     {
       id: 'script.debug.finish_loop',
       label: 'Finish loop',
       keys: 'Shift+F11',
       group: 'Script Editor',
-      disabled: !(replaying && isReplayPaused),
+      disabled: !(replaying && Boolean(activeReplaySessionId) && isReplayPaused) || Boolean(multiVUserDisabledTitle),
+      isDisabled: () => liveDebugShortcutStateRef.current.overOff(),
       priority: 850,
-      onTrigger: () => { void handleStepReplay('loop_end') },
+      onTrigger: () => { liveDebugShortcutStateRef.current.loop() },
     },
     {
       id: 'script.debug.breakpoint',
@@ -7190,8 +8169,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       keys: 'Cmd/Ctrl+B',
       group: 'Script Editor',
       disabled: Boolean(multiVUserDisabledTitle) || (debugActionRows.length === 0 && activeAction === null),
+      isDisabled: () => liveDebugShortcutStateRef.current.bpOff(),
       priority: 850,
-      onTrigger: toggleShortcutBreakpoint,
+      onTrigger: () => { liveDebugShortcutStateRef.current.bp() },
     },
     {
       id: 'script.debug.breakpoint_f9',
@@ -7199,33 +8179,22 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       keys: 'F9',
       group: 'Script Editor',
       disabled: Boolean(multiVUserDisabledTitle) || (debugActionRows.length === 0 && activeAction === null),
+      isDisabled: () => liveDebugShortcutStateRef.current.bpOff(),
       priority: 850,
-      onTrigger: toggleShortcutBreakpoint,
+      onTrigger: () => { liveDebugShortcutStateRef.current.bp() },
     },
   ], [
-    activateWorkspaceTab,
     activeAction,
+    activeReplaySessionId,
     canStopActiveReplay,
     debugActionRows,
-    debugRunMenuOpen,
-    debuggerReadinessBtnRef,
-    debuggerReadinessOpen,
-    debuggerSettingsOpen,
-    handlePauseResumeReplay,
-    handleReplay,
-    handleStepReplay,
-    handleStopReplay,
     isReplayPaused,
     multiVUserDisabledTitle,
     nativeReplayBusy,
     replayGateKind,
     replaying,
     saveScriptDisabled,
-    setDebuggerReadinessOpen,
-    setDebuggerSettingsOpen,
-    debuggerSettingsBtnRef,
-    toggleShortcutBreakpoint,
-    workspaceTab,
+    stepReplayDisabled,
   ])
   useKeyboardShortcuts(scriptEditorShortcuts)
 
@@ -7404,7 +8373,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     void reconcile()
     const timer = window.setInterval(reconcile, 1200)
     return () => { cancelled = true; window.clearInterval(timer) }
-  }, [activeReplaySessionId, replaying, replayStartPending, api, admitRuntimeSession, invalidateRuntimeAuthority, runtimeRequest, setActiveReplaySessionId, setBrowserReplaySession, setDebuggerBottomTab, setError, setExpandedReplayEvent, setReplayActivity, setReplayReport, setReplaying])
+  }, [activeReplaySessionId, replaying, replayStartPending, api, admitRuntimeSession, invalidateRuntimeAuthority, runtimeRequest, setActiveReplaySessionId, setBrowserReplaySession, setConcurrencyProgress, setDebuggerBottomTab, setError, setExpandedReplayEvent, setReplayActivity, setReplayReport, setReplaying])
 
   // Reconcile native browser replay sessions in ScriptEditor itself so workspace
   // switches away from Debug (which unmount BrowserReplayProgress) cannot strand
@@ -7498,23 +8467,27 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }, [adoptNativeReplayEvents, api, finalizeNativeReplay, nativeReplayRunning, nativeReplaySessionId, setBrowserReplaySession, setReplayReport])
 
   const addParameter = (type = 'list') => {
-    const parameters = script.parameters || []
+    if (structuralEditBlocked()) return
+    const liveScript = latestCommittedScriptRef.current
+    const parameters = liveScript.parameters || []
     const name = ensureUniqueParameterName(`param_${parameters.length + 1}`, parameters)
     const created = pruneParameterForType(
       applyParameterTypeDefaults({ name, type, update: EMPTY_PARAMETER.update }, type),
       getCachedDslParameterCatalog() ?? FALLBACK_DSL_PARAMETER_CATALOG,
     )
-    replaceScriptWithHistory({ ...script, parameters: [...parameters, created] })
+    replaceScriptWithHistory({ ...liveScript, parameters: [...parameters, created] })
     setSelectedParameterIdx(parameters.length)
     setOpenDataEditor(null)
   }
 
   const createParameterFromDialog = ({ parameter, importedDataSource }: CreateParameterRequest) => {
-    const parameters = script.parameters || []
+    if (structuralEditBlocked()) return
+    const liveScript = latestCommittedScriptRef.current
+    const parameters = liveScript.parameters || []
     const requestedName = parameter.name?.trim() || `param_${parameters.length + 1}`
     const name = ensureUniqueParameterName(requestedName, parameters)
     const type = parameter.type || 'list'
-    let nextSources = script.data_sources || []
+    let nextSources = liveScript.data_sources || []
     let nextDataSourceName = parameter.data_source
     let nextDataEditorIdx: number | null = null
 
@@ -7544,7 +8517,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     )
 
     replaceScriptWithHistory({
-      ...script,
+      ...liveScript,
       data_sources: nextSources,
       parameters: [...parameters, createdParameter],
     })
@@ -7553,26 +8526,30 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const addParameterDataset = () => {
-    const sources = script.data_sources || []
+    if (structuralEditBlocked()) return
+    const liveScript = latestCommittedScriptRef.current
+    const sources = liveScript.data_sources || []
     let index = sources.length + 1
     while (sources.some(source => source.name.toLowerCase() === `dataset_${index}`)) index++
-    replaceScriptWithHistory({ ...script, data_sources: [...sources, { ...EMPTY_DATA_SOURCE, name: `dataset_${index}`, type: 'csv', first_row_header: true, inline_data: 'value\n' }] })
+    replaceScriptWithHistory({ ...liveScript, data_sources: [...sources, { ...EMPTY_DATA_SOURCE, name: `dataset_${index}`, type: 'csv', first_row_header: true, inline_data: 'value\n' }] })
     setOpenDataEditor(sources.length)
   }
 
   const removeParameter = (name: string, targetIndex?: number) => {
-    const parameters = script.parameters || []
+    if (structuralEditBlocked()) return
+    const liveScript = latestCommittedScriptRef.current
+    const parameters = liveScript.parameters || []
     const index = targetIndex !== undefined && targetIndex >= 0 && targetIndex < parameters.length && parameters[targetIndex]?.name === name
       ? targetIndex
       : parameters.findIndex(parameter => parameter.name === name)
     if (index < 0) return
-    const next = removeScriptParameter(script, name, index)
+    const next = removeScriptParameter(liveScript, name, index)
     replaceScriptWithHistory(next)
     setFocusedDataField(null)
     const remaining = next.parameters || []
     const nextIndex = remaining.length ? Math.min(index, remaining.length - 1) : null
     setSelectedParameterIdx(nextIndex)
-    setOpenDataEditor(nextIndex === null ? null : findDataSourceIndexByName(next.data_sources, remaining[nextIndex].data_source))
+    setOpenDataEditor(nextIndex === null || !parameterReadsDataset(remaining[nextIndex]) ? null : findDataSourceIndexByName(next.data_sources, remaining[nextIndex].data_source))
     if (selectedOutlineParameterName === name && !remaining.some(parameter => parameter.name.trim().toLowerCase() === name.trim().toLowerCase())) {
       setSelectedOutlineParameterName(null)
     }
@@ -7581,11 +8558,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const removeDataSource = (name: string) => {
-    const sources = script.data_sources || []
+    if (structuralEditBlocked()) return
+    const liveScript = latestCommittedScriptRef.current
+    const sources = liveScript.data_sources || []
     const index = sources.findIndex(source => source.name === name)
     if (index < 0) return
     clearPendingParameterDataCellEdits()
-    const next = removeScriptDataSource(script, name)
+    const next = removeScriptDataSource(liveScript, name)
     replaceScriptWithHistory(next)
     // Per-dataset history, editor mode and pending review are keyed by position.
     setFocusedDataField(null)
@@ -7599,10 +8578,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const updateParameter = (idx: number, field: keyof ParameterConfig, value: unknown) => {
+    if (structuralEditBlocked()) return
+    const liveScript = latestCommittedScriptRef.current
     if (field === 'name') {
       try {
-        const next = renameScriptParameter(script, idx, String(value))
-        if (next.parameters?.[idx]?.name === script.parameters?.[idx]?.name) return
+        const next = renameScriptParameter(liveScript, idx, String(value))
+        if (next.parameters?.[idx]?.name === liveScript.parameters?.[idx]?.name) return
         replaceScriptWithHistory(next)
         setSelectedOutlineParameterName(next.parameters?.[idx]?.name || null)
         setError('')
@@ -7610,7 +8591,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       } catch (error) { setError(error instanceof Error ? error.message : 'Unable to rename parameter.') }
       return
     }
-    const coalesceEntry = pushCoalescedEditorHistory(`parameter:${idx}:${String(field)}`, script)
+    const coalesceEntry = pushCoalescedEditorHistory(`parameter:${idx}:${String(field)}`, liveScript)
     setScript(prev => {
       const parameters = [...(prev.parameters || [])]
       const next = { ...(parameters[idx] || EMPTY_PARAMETER) } as Record<string, unknown>
@@ -7624,15 +8605,17 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const upsertParameterFromActionEditor = ({ selectedText, requestedName, existingName, parameterType, typeConfig, reuseExisting }: ActionEditorParameterRequest): string => {
+    if (structuralEditBlocked()) return ''
+    const liveScript = latestCommittedScriptRef.current
     const normalizedExistingName = existingName ? sanitizeVarName(existingName) : ''
     const resolvedName = ensureUniqueParameterName(
       requestedName || selectedText,
-      script.parameters || [],
+      liveScript.parameters || [],
       normalizedExistingName || undefined,
     )
     const seedValue = (selectedText || '').trim()
     const builtin = isBuiltinParameterType(parameterType)
-    const currentParameters = script.parameters || []
+    const currentParameters = liveScript.parameters || []
     const existingIdx = normalizedExistingName
       ? currentParameters.findIndex(parameter => sanitizeVarName(parameter.name || '') === normalizedExistingName)
       : -1
@@ -7817,7 +8800,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     }
     const nextScript: ScriptData = { ...parsedNext.script, parameters }
 
-    pushEditorHistory(script)
+    pushEditorHistory(latestCommittedScriptRef.current)
     const occurrenceMessage = ranges.length > 1 ? ` Replaced ${ranges.length} occurrences.` : ''
     commitJsonDraft(
       nextScript,
@@ -7842,8 +8825,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       applyJsonParameterDraft(draft)
       return
     }
+    if (structuralEditBlocked()) return
 
-    pushEditorHistory(script)
+    pushEditorHistory(latestCommittedScriptRef.current)
     const phase = draft.phase || 'action'
     const name = upsertParameterFromActionEditor({
       selectedText: draft.seedValue,
@@ -7854,7 +8838,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       reuseExisting: draft.reuseExisting,
     })
     const key = `${phase}:${draft.actionIndex}${draft.stepPath?.length ? `#${draft.stepPath.join('/')}` : ''}`
-    const action = resolveAuthorJsonScopeByKey(script, key)?.action
+    const action = resolveAuthorJsonScopeByKey(latestCommittedScriptRef.current, key)?.action
     if (action) {
       const body = action.body || ''
       const replacement = `{{param.${name}}}`
@@ -7991,59 +8975,156 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const mutateDataSource = (idx: number, mutator: (current: DataSourceConfig) => DataSourceConfig, recordHistory = true): boolean => {
-    const source = script.data_sources?.[idx]
+    const liveSource = currentAuthoringSourceRef.current
+    if (liveSource.invalid) {
+      setError('Fix invalid Script JSON before changing datasets.')
+      return false
+    }
+    const liveScript = latestCommittedScriptRef.current
+    const source = liveScript.data_sources?.[idx]
     if (!source) return false
+    let mappedJsonIdx: number | undefined
+    if (liveSource.jsonDirty) {
+      const { prevToNext, unchangedNext } = alignDataSourceSnapshots(liveScript.data_sources, liveSource.script.data_sources)
+      const candidateIdx = prevToNext.get(idx)
+      if (candidateIdx === undefined || !unchangedNext.has(candidateIdx)) {
+        setError('Apply or discard your Script JSON dataset edits before editing this dataset.')
+        return false
+      }
+      mappedJsonIdx = candidateIdx
+    }
     const proposed = mutator(cloneDataSource(source))
-    try { validateDatasetReplacement(script, idx, proposed) }
-    catch (error) { setError(error instanceof Error ? error.message : 'Unable to change dataset.'); return false }
+    try {
+      validateDatasetReplacement(liveScript, idx, proposed)
+      if (liveSource.jsonDirty && mappedJsonIdx !== undefined) {
+        validateDatasetReplacement(liveSource.script, mappedJsonIdx, proposed)
+      }
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Unable to change dataset.')
+      return false
+    }
     editCoalesceRef.current = null
     if (recordHistory) setDataSourceHistory(history => {
       const entry = history[idx] || { past: [], future: [] }
       return { ...history, [idx]: { past: [...entry.past, cloneDataSource(source)].slice(-100), future: [] } }
     })
     setScript(prev => ({ ...prev, data_sources: prev.data_sources?.map((item, index) => index === idx ? proposed : item) }))
+    if (liveSource.jsonDirty && mappedJsonIdx !== undefined) {
+      const nextJsonScript: ScriptData = {
+        ...liveSource.script,
+        data_sources: liveSource.script.data_sources?.map((item, index) => index === mappedJsonIdx ? proposed : item),
+      }
+      const nextJsonText = formatScriptJsonCached(nextJsonScript)
+      const stillDirty = nextJsonText !== formatScriptJsonCached(latestCommittedScriptRef.current)
+      syncLiveJsonInputsRef.current?.({
+        script: latestCommittedScriptRef.current,
+        jsonText: nextJsonText,
+        jsonDirty: stillDirty,
+        parsedScript: stillDirty ? nextJsonScript : undefined,
+      })
+      setJsonText(nextJsonText)
+      setJsonDirty(stillDirty)
+    }
     setError('')
     return true
   }
 
   const updateDataSource = (idx: number, field: keyof DataSourceConfig, value: unknown) => {
-    proposeDatasetChange(idx, current => ({ ...current, [field]: value }), 'Review dataset format or raw data change')
+    proposeDatasetChange(
+      idx,
+      current => reconcileDatasetPropertyEdit(current, field, value),
+      'Review dataset format or raw data change',
+    )
   }
 
-  const undoDataSource = (idx: number) => {
-    const entry = dataSourceHistory[idx]
-    const source = script.data_sources?.[idx]
-    if (!source || !entry?.past.length) return
-    if (mutateDataSource(idx, () => cloneDataSource(entry.past[entry.past.length - 1]), false)) {
-      setDataSourceHistory(history => ({ ...history, [idx]: { past: entry.past.slice(0, -1), future: [cloneDataSource(source), ...entry.future].slice(0, 100) } }))
-    }
+  const replaceDataSourceWithReview = (
+    idx: number,
+    next: DataSourceConfig,
+    _trackHistory?: boolean,
+    validationError?: string,
+  ) => {
+    proposeDatasetChange(idx, () => cloneDataSource(next), 'Review dataset format or raw data change', validationError)
   }
 
-  const redoDataSource = (idx: number) => {
-    const entry = dataSourceHistory[idx]
-    const source = script.data_sources?.[idx]
-    if (!source || !entry?.future.length) return
-    if (mutateDataSource(idx, () => cloneDataSource(entry.future[0]), false)) {
-      setDataSourceHistory(history => ({ ...history, [idx]: { past: [...entry.past, cloneDataSource(source)].slice(-100), future: entry.future.slice(1) } }))
-    }
+  const clearRawDraftForNames = (...names: Array<string | undefined>) => {
+    const keys = names.map(name => (name ? rawDraftKey(name) : '')).filter(Boolean)
+    if (keys.length === 0) return
+    setParameterRawDrafts(prev => {
+      if (!keys.some(key => key in prev)) return prev
+      const next = { ...prev }
+      keys.forEach(key => { delete next[key] })
+      return next
+    })
   }
 
-  const proposeDatasetChange = (index: number, mutate: (source: DataSourceConfig) => DataSourceConfig, title = 'Review dataset transformation') => {
-    const before = script.data_sources?.[index]
+  const undoDataSource = (idx: number): boolean => {
+    const entry = latestStateRef.current.parametersData.dataSourceHistory[idx]
+    const source = latestCommittedScriptRef.current.data_sources?.[idx]
+    if (!source || !entry?.past.length) return false
+    const targetSnapshot = entry.past[entry.past.length - 1]
+    if (!mutateDataSource(idx, () => cloneDataSource(targetSnapshot), false)) return false
+    clearPendingCellEditsFor(idx)
+    clearRawDraftForNames(source.name, targetSnapshot.name)
+    setDataSourceHistory(history => {
+      const currentEntry = history[idx] || entry
+      return { ...history, [idx]: { past: currentEntry.past.slice(0, -1), future: [cloneDataSource(source), ...currentEntry.future].slice(0, 100) } }
+    })
+    return true
+  }
+
+  const redoDataSource = (idx: number): boolean => {
+    const entry = latestStateRef.current.parametersData.dataSourceHistory[idx]
+    const source = latestCommittedScriptRef.current.data_sources?.[idx]
+    if (!source || !entry?.future.length) return false
+    const targetSnapshot = entry.future[0]
+    if (!mutateDataSource(idx, () => cloneDataSource(targetSnapshot), false)) return false
+    clearPendingCellEditsFor(idx)
+    clearRawDraftForNames(source.name, targetSnapshot.name)
+    setDataSourceHistory(history => {
+      const currentEntry = history[idx] || entry
+      return { ...history, [idx]: { past: [...currentEntry.past, cloneDataSource(source)].slice(-100), future: currentEntry.future.slice(1) } }
+    })
+    return true
+  }
+
+  const proposeDatasetChange = (
+    index: number,
+    mutate: (source: DataSourceConfig) => DataSourceConfig,
+    title = 'Review dataset transformation',
+    validationError?: string,
+  ) => {
+    const before = latestCommittedScriptRef.current.data_sources?.[index]
     if (!before) return
-    setDatasetChange({ index, before: cloneDataSource(before), after: mutate(cloneDataSource(before)), title })
+    setDatasetChange({ index, before: cloneDataSource(before), after: mutate(cloneDataSource(before)), title, validationError })
   }
   const datasetChangeError = (() => {
     if (!datasetChange) return ''
-    if (JSON.stringify(script.data_sources?.[datasetChange.index]) !== JSON.stringify(datasetChange.before)) return 'The dataset changed while this review was open. Cancel and prepare the change again.'
-    try { validateDatasetReplacement(script, datasetChange.index, datasetChange.after); return '' }
+    const liveScript = latestCommittedScriptRef.current
+    if (JSON.stringify(liveScript.data_sources?.[datasetChange.index]) !== JSON.stringify(datasetChange.before)) return 'The dataset changed while this review was open. Cancel and prepare the change again.'
+    if (datasetChange.validationError) return datasetChange.validationError
+    try { validateDatasetReplacement(liveScript, datasetChange.index, datasetChange.after); return '' }
     catch (error) { return error instanceof Error ? error.message : 'Dataset change is invalid.' }
   })()
   const applyDatasetChange = () => {
     if (!datasetChange || datasetChangeError) return
-    const sources = [...(script.data_sources || [])]
+    if (currentAuthoringSourceRef.current.jsonDirty || currentAuthoringSourceRef.current.invalid) {
+      setError('Apply or reset your Source changes first, then apply the dataset change.')
+      return
+    }
+    clearPendingCellEditsFor(datasetChange.index)
+    const beforeKey = datasetChange.before.name ? rawDraftKey(datasetChange.before.name) : ''
+    const afterKey = datasetChange.after.name ? rawDraftKey(datasetChange.after.name) : ''
+    setParameterRawDrafts(prev => {
+      if ((!beforeKey || !(beforeKey in prev)) && (!afterKey || !(afterKey in prev))) return prev
+      const next = { ...prev }
+      if (beforeKey) delete next[beforeKey]
+      if (afterKey) delete next[afterKey]
+      return next
+    })
+    const liveScript = latestCommittedScriptRef.current
+    const sources = [...(liveScript.data_sources || [])]
     sources[datasetChange.index] = datasetChange.after
-    replaceScriptWithHistory({ ...script, data_sources: sources })
+    replaceScriptWithHistory({ ...liveScript, data_sources: sources })
     setDataSourceHistory({})
     setDatasetChange(null)
     setError('')
@@ -8053,11 +9134,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const importDataSourceFile = async (idx: number, file: File | null) => {
     if (!file) return
     if (file.size > 8 * 1024 * 1024) { setError('Inline dataset imports are limited to 8 MB.'); return }
-    const before = script.data_sources?.[idx]
+    const before = latestCommittedScriptRef.current.data_sources?.[idx]
     if (!before) return
     try {
       const text = await file.text()
-      setDatasetChange({ index: idx, before: cloneDataSource(before), after: { ...cloneDataSource(before), inline_data: text, path: undefined, storage_ref: undefined, staged_asset: undefined }, title: `Import ${file.name}` })
+      const imported: DataSourceConfig = { ...cloneDataSource(before), inline_data: text, path: undefined, storage_ref: undefined, staged_asset: undefined }
+      delete imported.column_row_counts
+      setDatasetChange({ index: idx, before: cloneDataSource(before), after: imported, title: `Import ${file.name}` })
       setError('')
     } catch {
       setError('Failed to import parameter file')
@@ -8077,14 +9160,26 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const mergeParameterSourceFiles = () => {
-    const merge = buildMergedParameterSourceScript(script)
+    if (structuralEditBlocked()) return
+    const liveScript = latestCommittedScriptRef.current
+    const hasPendingDatasetEdits = (liveScript.data_sources || []).some(
+      (ds, idx) => hasUnreviewedRawDraft(ds, parameterRawDrafts) || hasPendingCellEditsFor(idx),
+    )
+    if (hasPendingDatasetEdits || datasetChange !== null) {
+      setError('Apply or discard the data edits not applied yet before merging datasets.')
+      return
+    }
+    const merge = buildMergedParameterSourceScript(liveScript)
     if (!merge) {
-      setError('Merge requires compatible .dat or .csv sources with equal row counts, matching strategies, and no unbound or directly referenced columns.')
+      setError('Merge requires at least two compatible inline .dat or .csv sources with matching strategies and no unbound or directly referenced columns.')
       return
     }
 
-    pushEditorHistory(script)
-    setScript(merge.script)
+    clearPendingParameterDataCellEdits()
+    setParameterRawDrafts(prev => pruneDatasetRawDrafts(prev, merge.script.data_sources))
+    setFocusedDataField(null)
+    setDatasetChange(null)
+    replaceScriptWithHistory(merge.script)
     setOpenDataEditor(merge.mergedSourceIndex)
     setDataSourceHistory({})
     setDataEditorMode({ [merge.mergedSourceIndex]: 'grid' })
@@ -8092,20 +9187,59 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setSuccess(`Merged ${merge.sourceCount} parameter source files into ${merge.mergedSourceName}. Save Script to make this file change persist.`)
   }
 
+  const renderResourceScopeVersion = editorResourceScopeVersionRef.current
+  const renderSourceDatasetGenerations: Record<number, number> = {}
+  ;(script.data_sources || []).forEach((_, idx) => {
+    renderSourceDatasetGenerations[idx] = getDatasetGenerationFor(idx)
+  })
   const updateDataCell = (sourceIdx: number, rowIdx: number, colIdx: number, value: string): boolean => {
-    const source = (script.data_sources || [])[sourceIdx]
+    if (
+      renderResourceScopeVersion !== editorResourceScopeVersionRef.current
+      || (renderSourceDatasetGenerations[sourceIdx] ?? getDatasetGenerationFor(sourceIdx)) !== getDatasetGenerationFor(sourceIdx)
+    ) {
+      return false
+    }
+    const source = (latestCommittedScriptRef.current.data_sources || [])[sourceIdx]
     if (!source) return false
-    const { columns, rows } = parseInlineData(source)
+    const parsed = parseInlineData(source)
+    const { columns, rows } = parsed
+    const counts = source.column_row_counts ? effectiveColumnRowCounts(source, parsed) : undefined
     const nextRows = rows.map(row => [...row])
+    if (counts) blankInactiveColumnCells(nextRows, counts)
     while (nextRows.length <= rowIdx) nextRows.push(Array(columns.length).fill(''))
     while (nextRows[rowIdx].length < columns.length) nextRows[rowIdx].push('')
     nextRows[rowIdx][colIdx] = value
-    return mutateDataSource(sourceIdx, current => withInlineDataRows(current, columns, nextRows))
+    if (counts && colIdx >= 0 && colIdx < counts.length) {
+      counts[colIdx] = Math.max(counts[colIdx], rowIdx + 1)
+    }
+    const trimmedRows = counts
+      ? nextRows.slice(0, counts.reduce((max, count) => Math.max(max, count), 0))
+      : nextRows
+    const ok = mutateDataSource(sourceIdx, current => withInlineDataRows(current, columns, trimmedRows, counts))
+    if (ok) {
+      const key = parameterDataCellEditKey({ sourceIndex: sourceIdx, rowIndex: rowIdx, columnIndex: colIdx })
+      const edits = pendingParameterDataCellEditsRef.current
+      if (edits.get(key)?.value === value) {
+        edits.delete(key)
+        pendingParameterDataCellEditOwnersRef.current.delete(key)
+        parameterDataEditGenerationRef.current += 1
+        setPendingParameterDataCellEditCount(edits.size)
+        setPendingParameterDataCellEditRevision(rev => rev + 1)
+      }
+    }
+    return ok
   }
 
   const updateDataColumnName = (sourceIdx: number, colIdx: number, value: string): boolean | string => {
+    if (currentAuthoringSourceRef.current.jsonDirty || currentAuthoringSourceRef.current.invalid) {
+      const message = 'Apply or reset your Source changes first, then rename the column.'
+      setError(message)
+      return message
+    }
     try {
-      replaceScriptWithHistory(renameDatasetColumn(script, sourceIdx, colIdx, value))
+      const renamed = renameDatasetColumn(latestCommittedScriptRef.current, sourceIdx, colIdx, value)
+      clearPendingCellEditsFor(sourceIdx)
+      replaceScriptWithHistory(renamed)
       setDataSourceHistory({})
       setError('')
       setSuccess('Renamed column and updated parameter mappings and executable references. Undo is available.')
@@ -8117,121 +9251,145 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     }
   }
 
-  const addDataRow = (sourceIdx: number) => {
-    const source = (script.data_sources || [])[sourceIdx]
-    if (!source) return
-    const { columns, rows } = parseInlineData(source)
-    const nextRows = [...rows, Array(columns.length).fill('')]
-    mutateDataSource(sourceIdx, current => withInlineDataRows(current, columns, nextRows))
+  const addDataRow = (sourceIdx: number, focusedColumnIndexes?: number[]) => {
+    if (!(latestCommittedScriptRef.current.data_sources || [])[sourceIdx]) return
+    mutateDataSource(sourceIdx, current => addInlineDataRow(current, focusedColumnIndexes))
   }
 
-  const removeDataRow = (sourceIdx: number, rowIdx: number) => {
-    const source = (script.data_sources || [])[sourceIdx]
-    if (!source) return
-    const { columns, rows } = parseInlineData(source)
-    const nextRows = rows.filter((_, idx) => idx !== rowIdx)
-    mutateDataSource(sourceIdx, current => withInlineDataRows(current, columns, nextRows))
+  const removeDataRow = (sourceIdx: number, rowIdx: number, focusedColumnIndexes?: number[]): boolean => {
+    if (!(latestCommittedScriptRef.current.data_sources || [])[sourceIdx]) return false
+    if (!mutateDataSource(sourceIdx, current => removeInlineDataRow(current, rowIdx, focusedColumnIndexes))) return false
+    clearPendingCellEditsFor(sourceIdx)
+    return true
   }
 
-  const pasteDataCells = (sourceIdx: number, paste: DataGridPaste): boolean => {
-    const source = (script.data_sources || [])[sourceIdx]
-    if (!source) return false
-    const { columns, rows } = parseInlineData(source)
-    const nextRows = rows.map(row => [...row])
-    for (const change of paste.changes) {
-      const parsedRowIdx = Number(change.row.id)
-      const rowIdx = Number.isInteger(parsedRowIdx) && parsedRowIdx >= 0 ? parsedRowIdx : change.rowIndex
-      const parsedColIdx = Number(change.column)
-      const colIdx = Number.isInteger(parsedColIdx) && parsedColIdx >= 0 ? parsedColIdx : change.columnIndex
-      if (rowIdx < 0 || colIdx < 0 || colIdx >= columns.length) continue
-      while (nextRows.length <= rowIdx) nextRows.push(Array(columns.length).fill(''))
-      while (nextRows[rowIdx].length < columns.length) nextRows[rowIdx].push('')
-      nextRows[rowIdx][colIdx] = change.value
+  const pasteDataCells = (sourceIdx: number, paste: DataGridPaste, focusedColumnIndexes?: number[]): boolean => {
+    const sourceBefore = (latestCommittedScriptRef.current.data_sources || [])[sourceIdx]
+    if (!sourceBefore) return false
+    const updated = mutateDataSource(sourceIdx, current => pasteInlineDataCells(current, paste, focusedColumnIndexes))
+    if (updated && pendingParameterDataCellEditsRef.current.size > 0) {
+      const parsedBefore = parseInlineData(sourceBefore)
+      const { columns, rows } = parsedBefore
+      const focused = (focusedColumnIndexes || []).filter(colIdx => colIdx >= 0 && colIdx < columns.length)
+      const counts = (sourceBefore.column_row_counts || focused.length > 0)
+        ? effectiveColumnRowCounts(sourceBefore, parsedBefore)
+        : undefined
+      const pasteBaseRow = focused.length > 0
+        ? focused.reduce((max, colIdx) => Math.max(max, counts?.[colIdx] ?? 0), 0)
+        : counts
+          ? (counts.length > 0 ? Math.max(...counts) : rows.length)
+          : rows.length
+      const edits = pendingParameterDataCellEditsRef.current
+      const owners = pendingParameterDataCellEditOwnersRef.current
+      let removed = false
+      for (const change of paste.changes) {
+        const parsedRowIdx = Number(change.row.id)
+        const rowIdx = Number.isInteger(parsedRowIdx) && parsedRowIdx >= 0 ? parsedRowIdx : change.rowIndex
+        const parsedColIdx = Number(change.column)
+        const colIdx = Number.isInteger(parsedColIdx) && parsedColIdx >= 0 ? parsedColIdx : change.columnIndex
+        if (rowIdx < 0 || colIdx < 0 || colIdx >= columns.length) continue
+        const key = parameterDataCellEditKey({ sourceIndex: sourceIdx, rowIndex: rowIdx, columnIndex: colIdx })
+        owners.delete(key)
+        if (edits.delete(key)) {
+          removed = true
+        }
+      }
+      paste.added.forEach((addedRow, addedIdx) => {
+        const targetRowIdx = pasteBaseRow + addedIdx
+        columns.forEach((_, colIdx) => {
+          if (Object.prototype.hasOwnProperty.call(addedRow, String(colIdx))) {
+            const key = parameterDataCellEditKey({ sourceIndex: sourceIdx, rowIndex: targetRowIdx, columnIndex: colIdx })
+            owners.delete(key)
+            if (edits.delete(key)) {
+              removed = true
+            }
+          }
+        })
+      })
+      if (removed) {
+        parameterDataEditGenerationRef.current += 1
+        setPendingParameterDataCellEditCount(edits.size)
+        setPendingParameterDataCellEditRevision(rev => rev + 1)
+      }
     }
-    for (const addedRow of paste.added) {
-      nextRows.push(columns.map((_, colIdx) => addedRow[String(colIdx)] ?? ''))
-    }
-    return mutateDataSource(sourceIdx, current => withInlineDataRows(current, columns, nextRows))
+    return updated
   }
 
   const addDataColumn = (sourceIdx: number) => {
-    const source = (script.data_sources || [])[sourceIdx]
+    const source = (latestCommittedScriptRef.current.data_sources || [])[sourceIdx]
     if (!source) return
-    const { columns, rows } = parseInlineData(source)
+    const parsed = parseInlineData(source)
+    const { columns, rows } = parsed
     const nextColumns = [...columns, `col_${columns.length + 1}`]
-    const nextRows = rows.map(row => [...row, ''])
+    const counts = source.column_row_counts ? [...effectiveColumnRowCounts(source, parsed), 0] : undefined
+    const maxRemaining = counts ? counts.reduce((max, count) => Math.max(max, count), 0) : rows.length
+    const nextRows = rows.slice(0, maxRemaining).map(row => [...row, ''])
+    if (counts) blankInactiveColumnCells(nextRows, counts)
     mutateDataSource(sourceIdx, current => ({
-      ...current,
+      ...withInlineDataRows(current, nextColumns, nextRows, counts),
       columns: !hasHeaderRow(current) ? nextColumns : [],
-      inline_data: stringifyInlineData(current, nextColumns, nextRows),
     }))
   }
 
   const removeDataColumn = (sourceIdx: number, colIdx: number) => {
-    const source = (script.data_sources || [])[sourceIdx]
+    const source = (latestCommittedScriptRef.current.data_sources || [])[sourceIdx]
     if (!source) return
-    const { columns, rows } = parseInlineData(source)
+    const parsed = parseInlineData(source)
+    const { columns, rows } = parsed
     if (columns.length <= 1) return
     const nextColumns = columns.filter((_, idx) => idx !== colIdx)
-    const nextRows = rows.map(row => row.filter((_, idx) => idx !== colIdx))
+    const counts = source.column_row_counts
+      ? effectiveColumnRowCounts(source, parsed).filter((_, idx) => idx !== colIdx)
+      : undefined
+    const rawNextRows = rows.map(row => row.filter((_, idx) => idx !== colIdx))
+    const maxRemaining = counts ? counts.reduce((max, count) => Math.max(max, count), 0) : rawNextRows.length
+    const nextRows = counts ? rawNextRows.slice(0, maxRemaining) : rawNextRows
+    if (counts) blankInactiveColumnCells(nextRows, counts)
     proposeDatasetChange(sourceIdx, current => ({
-      ...current,
+      ...withInlineDataRows(current, nextColumns, nextRows, counts),
       columns: !hasHeaderRow(current) ? nextColumns : [],
-      inline_data: stringifyInlineData(current, nextColumns, nextRows),
     }))
   }
 
-  const autoFixDataSource = (sourceIdx: number) => {
-    const source = (script.data_sources || [])[sourceIdx]
+  const applyHeaderFix = (sourceIdx: number, transform: (cols: string[]) => string[], padRows = false) => {
+    const source = (latestCommittedScriptRef.current.data_sources || [])[sourceIdx]
     if (!source) return
     const parsed = parseInlineData(source)
-    const fixedColumns = normalizeHeaders(parsed.columns)
-    const fixedRows = parsed.rows.map(row => {
+    const fixedColumns = transform(parsed.columns)
+    const counts = source.column_row_counts ? effectiveColumnRowCounts(source, parsed) : undefined
+    const maxRemaining = counts ? counts.reduce((max, count) => Math.max(max, count), 0) : parsed.rows.length
+    const fixedRows = parsed.rows.slice(0, maxRemaining).map(row => {
       const next = [...row]
+      if (!padRows) return next
       while (next.length < fixedColumns.length) next.push('')
       return next.slice(0, fixedColumns.length)
     })
+    if (counts) blankInactiveColumnCells(fixedRows, counts)
     proposeDatasetChange(sourceIdx, current => ({
-      ...current,
+      ...withInlineDataRows(current, fixedColumns, fixedRows, counts),
       columns: !hasHeaderRow(current) ? fixedColumns : [],
-      inline_data: stringifyInlineData(current, fixedColumns, fixedRows),
     }))
   }
-
-  const applyFillHeaders = (sourceIdx: number) => {
-    const source = (script.data_sources || [])[sourceIdx]
-    if (!source) return
-    const parsed = parseInlineData(source)
-    const fixedColumns = fillEmptyHeaders(parsed.columns)
-    proposeDatasetChange(sourceIdx, current => ({
-      ...current,
-      columns: !hasHeaderRow(current) ? fixedColumns : [],
-      inline_data: stringifyInlineData(current, fixedColumns, parsed.rows),
-    }))
-  }
-
-  const applyDedupeHeaders = (sourceIdx: number) => {
-    const source = (script.data_sources || [])[sourceIdx]
-    if (!source) return
-    const parsed = parseInlineData(source)
-    const fixedColumns = dedupeHeaders(parsed.columns)
-    proposeDatasetChange(sourceIdx, current => ({
-      ...current,
-      columns: !hasHeaderRow(current) ? fixedColumns : [],
-      inline_data: stringifyInlineData(current, fixedColumns, parsed.rows),
-    }))
-  }
+  const autoFixDataSource = (sourceIdx: number) => applyHeaderFix(sourceIdx, normalizeHeaders, true)
+  const applyFillHeaders = (sourceIdx: number) => applyHeaderFix(sourceIdx, fillEmptyHeaders)
+  const applyDedupeHeaders = (sourceIdx: number) => applyHeaderFix(sourceIdx, dedupeHeaders)
 
   const applyNormalizeRows = (sourceIdx: number) => {
-    const source = (script.data_sources || [])[sourceIdx]
+    const source = (latestCommittedScriptRef.current.data_sources || [])[sourceIdx]
     if (!source) return
     const parsed = parseInlineData(source)
-    const fixedRows = parsed.rows.map(row => {
+    const counts = source.column_row_counts ? effectiveColumnRowCounts(source, parsed) : undefined
+    const maxRemaining = counts ? counts.reduce((max, count) => Math.max(max, count), 0) : parsed.rows.length
+    const fixedRows = parsed.rows.slice(0, maxRemaining).map(row => {
       const next = [...row]
       while (next.length < parsed.columns.length) next.push('')
       return next.slice(0, parsed.columns.length)
     })
-    proposeDatasetChange(sourceIdx, current => ({ ...current, inline_data: stringifyInlineData(source, parsed.columns, fixedRows) }))
+    if (counts) blankInactiveColumnCells(fixedRows, counts)
+    proposeDatasetChange(sourceIdx, current => ({
+      ...withInlineDataRows(current, parsed.columns, fixedRows, counts),
+      columns: !hasHeaderRow(current) ? parsed.columns : [],
+    }))
   }
 
   const selectAutoParameterCandidate = (candidateId: string, occurrenceIndex = 0) => {
@@ -8255,9 +9413,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const scanForAutoParameters = () => {
-    let sourceScript = script
-    if (jsonDirty || jsonParseMessage) {
-      const parsed = parseScriptJsonDraft(jsonText)
+    let sourceScript = latestCommittedScriptRef.current
+    if (currentAuthoringSourceRef.current.jsonDirty || currentAuthoringSourceRef.current.invalid) {
+      const parsed = parseScriptJsonDraft(currentAuthoringSourceRef.current.jsonText)
       if (!parsed.ok) {
         setParameterCandidates([])
         setActiveAutoParameterCandidateId(null)
@@ -8302,6 +9460,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const applyAutoParameterization = () => {
+    if (structuralEditBlocked()) return
     const selected = parameterCandidates
       .filter(candidate => candidate.selected)
       .map(candidate => ({ ...candidate, varName: sanitizeVarName(candidate.varName) }))
@@ -8313,13 +9472,18 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     }
 
     // Never a link: its rows live in a data pool.
-    const autoSourceName = autoParamsSourceName(script.data_sources)
+    const liveScript = latestCommittedScriptRef.current
+    const autoSourceName = autoParamsSourceName(liveScript.data_sources)
+    const existingAutoSourceIdx = (liveScript.data_sources || []).findIndex(source => source.name === autoSourceName)
+    if (existingAutoSourceIdx >= 0) {
+      clearPendingCellEditsFor(existingAutoSourceIdx)
+    }
     const replacementMap = new Map<string, string>()
     selected.forEach(candidate => {
       replacementMap.set(candidate.id, `{{data.${autoSourceName}.${candidate.varName}}}`)
     })
 
-    pushEditorHistory(script)
+    pushEditorHistory(liveScript)
     setScript(prev => {
       const next = cloneScriptForHistory(prev)
       next.actions = next.actions.map((action, actionIdx) => {
@@ -8364,31 +9528,48 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         if (!mergedColumns.includes(candidate.varName)) mergedColumns.push(candidate.varName)
       })
 
+      const existingCounts = existing ? effectiveColumnRowCounts(existing, existingParsed) : []
+      const existingCleanRows = existingParsed.rows.map(row => [...row])
+      if (existing?.column_row_counts) {
+        blankInactiveColumnCells(existingCleanRows, existingCounts)
+      }
+      const existingActiveRowCount = existing?.column_row_counts
+        ? existingCounts.reduce((max, count) => Math.max(max, count), 0)
+        : existingCleanRows.length
+
       // Build at least `autoParamSeedRows` rows. The first row carries the detected literals;
       // additional rows preserve any existing data and otherwise start blank for the operator to
       // fill, so VUsers can draw distinct values instead of all sending the same seed.
-      const rowCount = Math.max(1, autoParamSeedRows, existingParsed.rows.length)
+      const rowCount = Math.max(1, autoParamSeedRows, existingActiveRowCount)
       const mergedRows: string[][] = Array.from({ length: rowCount }, (_unused, rowIdx) =>
         mergedColumns.map((column, idx) => {
           const selectedMatch = selected.find(candidate => candidate.varName === column)
           if (rowIdx === 0 && selectedMatch) return selectedMatch.value
-          return existingParsed.rows[rowIdx]?.[idx] || ''
+          return existingCleanRows[rowIdx]?.[idx] || ''
         }),
       )
 
-      const sourcePayload: DataSourceConfig = {
+      const mergedCounts = existing?.column_row_counts
+        ? mergedColumns.map(column => {
+            const prevIdx = existingParsed.columns.indexOf(column)
+            const selectedMatch = selected.some(candidate => candidate.varName === column)
+            if (prevIdx >= 0) {
+              const base = existingCounts[prevIdx] ?? existingParsed.rows.length
+              return selectedMatch ? Math.max(base, 1) : base
+            }
+            return rowCount
+          })
+        : undefined
+      const baseAutoSource: DataSourceConfig = {
         ...(existing || EMPTY_DATA_SOURCE),
         name: autoSourceName,
         type: (existing?.type || 'csv'),
         strategy: existing?.strategy || 'sequential',
+        delimiter: existing?.delimiter || 'auto',
         first_row_header: true,
         columns: [],
-        inline_data: stringifyInlineData(
-          { ...(existing || EMPTY_DATA_SOURCE), type: existing?.type || 'csv', delimiter: existing?.delimiter || 'auto', first_row_header: true },
-          mergedColumns,
-          mergedRows,
-        ),
       }
+      const sourcePayload = withInlineDataRows(baseAutoSource, mergedColumns, mergedRows, mergedCounts)
 
       if (!next.data_sources) next.data_sources = []
       if (autoSourceIdx >= 0) next.data_sources[autoSourceIdx] = sourcePayload
@@ -8404,6 +9585,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // Correlations need captured observations the editor lacks, so they're out of scope here.
   const runServerParameterization = async () => {
     if (!scriptId || deepScanning) return
+    if (structuralEditBlocked()) return
     setDeepScanning(true)
     setError('')
     try {
@@ -8443,6 +9625,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const applyObjectDescriptorCandidate = (row: Web2ObjectDescriptorRow, candidate: Web2SelectorCandidate) => {
+    if (structuralEditBlocked()) return
     if (row.actionIndex === null) {
       setError('No generated browser action is available for this imported object descriptor.')
       return
@@ -8455,12 +9638,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
   const commitAssistedScriptTransform = (nextScript: ScriptData, sourceScript: ScriptData) => {
     const drafts = auraEnvelopeDraftsRef.current
-    const draftDiffersFromScript = jsonDirty && !scriptsEqual(script, sourceScript)
+    const liveScript = latestCommittedScriptRef.current
+    const draftDiffersFromScript = jsonDirty && !scriptsEqual(liveScript, sourceScript)
     const relaid = Boolean(drafts?.hasPending()) && (
-      scriptStepLayout(nextScript) !== scriptStepLayout(script)
-      || (draftDiffersFromScript && scriptStepLayout(sourceScript) !== scriptStepLayout(script))
+      scriptStepLayout(nextScript) !== scriptStepLayout(liveScript)
+      || (draftDiffersFromScript && scriptStepLayout(sourceScript) !== scriptStepLayout(liveScript))
     )
-    const documentChanged = !scriptsEqual(nextScript, script) || draftDiffersFromScript
+    const documentChanged = !scriptsEqual(nextScript, liveScript) || draftDiffersFromScript
     replaceScriptWithHistory(nextScript, sourceScript)
     if (relaid && documentChanged) {
       drafts?.detach()
@@ -8473,7 +9657,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setDebuggerBottomTab('problems')
       return
     }
-    const sourceScript = jsonDirty ? currentDraftScript : script
+    const sourceScript = jsonDirty ? currentDraftScript : latestCommittedScriptRef.current
     const result = applyMigrationAssistantSuggestion(sourceScript, suggestion.key)
     commitAssistedScriptTransform(result.script, sourceScript)
     recordAssistantChange(suggestion.title, result.summary)
@@ -8487,7 +9671,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setDebuggerBottomTab('problems')
       return
     }
-    const sourceScript = jsonDirty ? currentDraftScript : script
+    const sourceScript = jsonDirty ? currentDraftScript : latestCommittedScriptRef.current
     if (suggestion.key === 'stabilize_browser_selectors') {
       if (jsonDirty) {
         commitAssistedScriptTransform(sourceScript, sourceScript)
@@ -8508,23 +9692,25 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const insertAuthoringComponent = (component: AuthoringComponent) => {
+    if (structuralEditBlocked()) return
     try {
       // A block keeps its declared init/teardown and data prerequisites. Main
       // actions follow the same explicit placement as individual insertions.
       // A saved block's table steps get result prefixes this script does not use yet.
+      const liveScript = latestCommittedScriptRef.current
       const lists = [component.init || [], component.actions || [], component.teardown || []]
-      const { actions: renamed } = withUniqueResultPrefixes(lists.flat(), takenVariableNames(script))
+      const { actions: renamed } = withUniqueResultPrefixes(lists.flat(), takenVariableNames(liveScript))
       const unique = { ...component, init: renamed.slice(0, lists[0].length), actions: renamed.slice(lists[0].length, lists[0].length + lists[1].length), teardown: renamed.slice(lists[0].length + lists[1].length) }
-      const result = applyAuthoringComponentToScript(script, unique, null)
-      const generated = result.script.actions.slice(script.actions.length)
+      const result = applyAuthoringComponentToScript(liveScript, unique, null)
+      const generated = result.script.actions.slice(liveScript.actions.length)
       const initCount = component.init?.length || 0
       const mainCount = component.actions?.length || 0
-      let next = { ...result.script, actions: [...script.actions],
-        init: [...(script.init || []), ...generated.slice(0, initCount)],
-        teardown: [...(script.teardown || []), ...generated.slice(initCount + mainCount)],
+      let next = { ...result.script, actions: [...liveScript.actions],
+        init: [...(liveScript.init || []), ...generated.slice(0, initCount)],
+        teardown: [...(liveScript.teardown || []), ...generated.slice(initCount + mainCount)],
       }
-      let focus = authorCodeFocus
-      let breakpoints = debugBreakpoints
+      let focus = authorCodeFocusRef.current
+      let breakpoints = debugBreakpointsRef.current
       const insertedAt: NonNullable<typeof focus>[] = []
       for (const [index, action] of generated.slice(initCount, initCount + mainCount).entries()) {
         const inserted = insertAuthorAction(next, action, insertPhase, index ? 'after' : insertPosition, focus)
@@ -8580,13 +9766,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     }, 0)
   }
 
-  // A structural edit rewrites the Source pane, which would lose an unapplied draft.
-  const structuralEditBlocked = () => {
-    if (!jsonDirty && !jsonParseMessage) return false
-    setError('Apply or reset your Source changes first, then change the steps.')
-    return true
-  }
-
   // Breakpoints, the selection, open blocks and pending envelope edits follow
   // their steps through an edit that moved or removed steps.
   const followLocationRemap = (remap: LocationRemap) => {
@@ -8624,7 +9803,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setShowFullScriptJson(false)
   }
 
-  const transactionNameInUse = (name: string) => scriptTransactionNames(script).has(name.trim().toLowerCase())
+  const transactionNameInUse = (name: string) => scriptTransactionNames(latestCommittedScriptRef.current).has(name.trim().toLowerCase())
 
   const wrapSummary = (target: WrapTarget, timing: TransactionTiming) => {
     const rows = `${target.selected} selected ${target.selected === 1 ? 'row' : 'rows'}`
@@ -8635,16 +9814,20 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
   // From the row menu, focus returns to its row; from a button (the selection bar, the bulk list), to that button.
   const beginWrapSelectionInTransaction = (point: { x: number; y: number }, keys: string[] = [...blockSelection], returnKey?: string) => {
-    if (!resolveWrapTarget(script, outlineModel, keys).ok) return
+    const liveScript = latestCommittedScriptRef.current
+    const liveOutline = buildOutlineModel(buildScriptPhaseActionRows(liveScript), { showMarkers: outlineShowMarkers })
+    if (!resolveWrapTarget(liveScript, liveOutline, keys).ok) return
     setTxnNaming({ kind: 'wrap', keys, point, returnKey, opener: returnKey ? null : document.activeElement as HTMLElement | null })
   }
 
   const applyWrapInTransaction = (keys: string[], name: string, timing: TransactionTiming) => {
     if (structuralEditBlocked()) return
-    const resolved = resolveWrapTarget(script, outlineModel, keys)
+    const liveScript = latestCommittedScriptRef.current
+    const liveOutline = buildOutlineModel(buildScriptPhaseActionRows(liveScript), { showMarkers: outlineShowMarkers })
+    const resolved = resolveWrapTarget(liveScript, liveOutline, keys)
     if (!resolved.ok) { setError(resolved.reason); return }
-    const edit = wrapInTransaction(script, resolved.target, name, timing)
-    if (edit.script === script) return
+    const edit = wrapInTransaction(liveScript, resolved.target, name, timing)
+    if (edit.script === liveScript) return
     setScript(edit.script)
     followLocationRemap(edit.remap)
     selectLocation(edit.focus)
@@ -8658,11 +9841,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // Returns the renamed group's row key (its key holds its name), or null.
   const applyRenameTransaction = (groupKey: string, name: string): string | null => {
     if (structuralEditBlocked()) return null
-    const group = outlineModel.groupsByKey.get(groupKey)
+    const liveScript = latestCommittedScriptRef.current
+    const liveOutline = buildOutlineModel(buildScriptPhaseActionRows(liveScript), { showMarkers: outlineShowMarkers })
+    const group = liveOutline.groupsByKey.get(groupKey)
     if (!group) return null
     const parent = group.kind === 'subtransaction' ? splitMeasureName(group.name).parent : ''
-    const next = renameTransaction(script, group, parent ? `${parent}||${name}` : name)
-    if (next === script) return null
+    const next = renameTransaction(liveScript, group, parent ? `${parent}||${name}` : name)
+    if (next === liveScript) return null
     setScript(next)
     setBlockSelection(new Set())
     setSuccess(`Renamed the ${group.kind === 'subtransaction' ? 'sub-transaction' : 'transaction'} to ${name}. Changes are not saved yet.`)
@@ -8672,9 +9857,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
   const applyRemoveTransaction = (groupKey: string) => {
     if (structuralEditBlocked()) return
-    const group = outlineModel.groupsByKey.get(groupKey)
+    const liveScript = latestCommittedScriptRef.current
+    const liveOutline = buildOutlineModel(buildScriptPhaseActionRows(liveScript), { showMarkers: outlineShowMarkers })
+    const group = liveOutline.groupsByKey.get(groupKey)
     if (!group) return
-    const edit = removeTransaction(script, group)
+    const edit = removeTransaction(liveScript, group)
     if (edit.problem) { setError(edit.problem); return }
     setScript(edit.script)
     followLocationRemap(edit.remap)
@@ -8693,7 +9880,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // steps), or one step inside a block.
   const deleteOutlineRows = (keys: string[]) => {
     if (structuralEditBlocked()) return
-    const top = removeTopLevelRows(script, outlineModel, keys)
+    const liveScript = latestCommittedScriptRef.current
+    const liveOutline = buildOutlineModel(buildScriptPhaseActionRows(liveScript), { showMarkers: outlineShowMarkers })
+    const top = removeTopLevelRows(liveScript, liveOutline, keys)
     if (top) {
       if (!top.removed) return
       setScript(top.script)
@@ -8746,13 +9935,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const outlineMenuItems = (keys: string[]): ContextMenuItem[] => {
+    const liveScript = latestCommittedScriptRef.current
     const single = keys.length === 1 ? keys[0] : null
     const group = single ? outlineModel.groupsByKey.get(single) : undefined
     const focus = single ? authorFocusFromKey(single) : null
     const nested = keys.some(key => Boolean(authorFocusFromKey(key)?.stepPath?.length))
-    const wrap = resolveWrapTarget(script, outlineModel, keys)
+    const wrap = resolveWrapTarget(liveScript, outlineModel, keys)
     const topLevelStep = Boolean(focus && !focus.stepPath?.length && !outlineModel.groupsByKey.has(single!))
-    const marker = topLevelStep ? actionTransactionMarker(phaseActionsForScript(script, focus!.phase)[focus!.actionIndex] || ({} as Action)) : null
+    const marker = topLevelStep ? actionTransactionMarker(phaseActionsForScript(liveScript, focus!.phase)[focus!.actionIndex] || ({} as Action)) : null
     const groupWord = group?.kind === 'subtransaction' ? 'sub-transaction' : 'transaction'
     const items: ContextMenuItem[] = [
       { id: 'wrap', label: keys.length > 1 ? `Wrap ${keys.length} rows in transaction…` : 'Wrap in transaction…', disabled: !wrap.ok, reason: wrap.ok ? undefined : wrap.reason },
@@ -9260,58 +10450,41 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     },
   ]
   const handleRunTo = async (target: ScriptDebugBreakpoint) => {
-    if (!replaying) { await handleReplay({ startPaused: false, runTo: target }); return }
-    if (!activeReplaySessionId || browserReplaySession?.status !== 'paused') return
+    const rt = readLiveReplayShortcutRuntime()
+    if (rt.nativeBusy || rt.multi) return
+    if (!rt.run) { await handleReplay({ startPaused: false, runTo: target }); return }
+    if (!rt.id || !rt.paused) return
+    const sid = rt.id
     try {
-      const next = [{ ...target, once: true }, ...debugBreakpoints.filter(bp => !bp.once)]
-      const updated = await performDebugMutation(() => api.updateScriptDebugBreakpoints(activeReplaySessionId, next))
+      const next = [{ ...target, once: true }, ...debugBreakpointsRef.current.filter(bp => !bp.once)]
+      const updated = await performDebugMutation(() => api.updateScriptDebugBreakpoints(sid, next))
       if (!updated) return
       if (updated.session) setDebugBreakpoints(updated.session.breakpoints || [])
-      await performDebugMutation(() => api.resumeScriptDebugSession(activeReplaySessionId))
+      await performDebugMutation(() => api.resumeScriptDebugSession(sid))
     } catch (cause) { setError(getErrorMessage(cause, 'Could not run to the selected action')) }
   }
-  const topbarActionHandlersRef = useRef({
-    activateWorkspaceTab,
-    handleCloseEditor,
-    onReturnToScenario,
-    handlePauseResumeReplay,
-    handleReplay,
-    handleRunTo,
-    handleStepReplay,
-    handleStopReplay,
-    handleSave,
-    openHistory: () => setShowHistory(true),
-    openProblems: () => {
-      if (workspaceTab === 'debug') {
+  const topbarActions = {
+    tab: activateWorkspaceTab,
+    close: handleCloseEditor,
+    ret: onReturnToScenario,
+    pause: handlePauseResumeReplay,
+    run: handleReplay,
+    runTo: handleRunTo,
+    step: handleStepReplay,
+    stop: handleStopReplay,
+    save: handleSave,
+    hist: () => setShowHistory(true),
+    probs: () => {
+      if (workspaceTabRef.current === 'debug') {
         setDebuggerBottomTab('problems')
         setDebugDockExpandNonce(value => value + 1)
       } else {
         setShowAuthorProblems(true)
       }
     },
-    setBreakOnFailure,
-  })
-  topbarActionHandlersRef.current = {
-    activateWorkspaceTab,
-    handleCloseEditor,
-    onReturnToScenario,
-    handlePauseResumeReplay,
-    handleReplay,
-    handleRunTo,
-    handleStepReplay,
-    handleStopReplay,
-    handleSave,
-    openHistory: () => setShowHistory(true),
-    openProblems: () => {
-      if (workspaceTab === 'debug') {
-        setDebuggerBottomTab('problems')
-        setDebugDockExpandNonce(value => value + 1)
-      } else {
-        setShowAuthorProblems(true)
-      }
-    },
-    setBreakOnFailure,
   }
+  const topbarActionHandlersRef = useRef(topbarActions)
+  topbarActionHandlersRef.current = topbarActions
   // The script is renamed in place in the top bar (the outline keeps only the
   // steps); the handler goes through a ref so typing does not rebuild it.
   const renameScriptRef = useRef((name: string) => updateField('name', name))
@@ -9328,6 +10501,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         className="topbar-title-input"
         aria-label="Script name"
         aria-invalid={!script.name.trim() || undefined}
+        disabled={jsonDirty || Boolean(jsonParseMessage)}
         placeholder="Name this script"
         value={script.name}
         title={!script.name.trim() ? 'Script name is required before saving or debugging.' : duplicateScriptName ? duplicateScriptNameNotice : script.name}
@@ -9347,7 +10521,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         label: `${problemCount} issue${problemCount === 1 ? '' : 's'}`,
         // Red only when something blocks; warnings alone (placeholders) do not.
         tone: problemErrorCount > 0 ? 'danger' : problemCount > 0 ? 'warning' : 'success',
-        onClick: () => topbarActionHandlersRef.current.openProblems(),
+        onClick: () => topbarActionHandlersRef.current.probs(),
         ariaLabel: `${problemCount} issue${problemCount === 1 ? '' : 's'}. View script issue ${problemCount === 1 ? 'detail' : 'details'}`,
       },
     ],
@@ -9356,7 +10530,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         value={workspaceTab}
         ariaLabel="Script workspace"
         className="script-mode-switcher script-page-toggle topbar-page-section-toggle"
-        onChange={value => topbarActionHandlersRef.current.activateWorkspaceTab(value)}
+        onChange={value => topbarActionHandlersRef.current.tab(value)}
         options={[
           { value: 'author', label: 'Author' },
           { value: 'debug', label: 'Debug', title: debugWorkspaceStatusLabel || undefined },
@@ -9364,12 +10538,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       />
     ),
     secondaryActions: [
-      { id: 'script-history', label: 'History', ariaLabel: 'Script history', title: scriptId ? 'View script history' : 'Save the script to view its history', disabled: !scriptId, tone: 'secondary', onClick: () => { topbarActionHandlersRef.current.openHistory() } },
-      { id: 'return-to-scenario', label: 'Return to scenario builder', ariaLabel: 'Return to scenario builder', compactLabel: 'Scenario', hidden: !hasReturnToScenario, tone: 'secondary', onClick: () => { topbarActionHandlersRef.current.onReturnToScenario?.() } },
-      { id: 'close-script-editor', label: 'Close', ariaLabel: 'Close script editor', hidden: !hasCloseHandler, tone: 'secondary', onClick: () => { topbarActionHandlersRef.current.handleCloseEditor() } },
-      { id: 'save-script', label: saving ? 'Saving…' : 'Save', title: saveScriptTitle, ariaLabel: 'Save script', disabled: saveScriptDisabled, tone: 'primary', onClick: () => { void topbarActionHandlersRef.current.handleSave() } },
+      { id: 'script-history', label: 'History', ariaLabel: 'Script history', title: scriptId ? 'View script history' : 'Save the script to view its history', disabled: !scriptId, tone: 'secondary', onClick: () => { topbarActionHandlersRef.current.hist() } },
+      { id: 'return-to-scenario', label: 'Return to scenario builder', ariaLabel: 'Return to scenario builder', compactLabel: 'Scenario', hidden: !hasReturnToScenario, tone: 'secondary', onClick: () => { topbarActionHandlersRef.current.ret?.() } },
+      { id: 'close-script-editor', label: 'Close', ariaLabel: 'Close script editor', hidden: !hasCloseHandler, tone: 'secondary', onClick: () => { topbarActionHandlersRef.current.close() } },
+      { id: 'save-script', label: saving ? 'Saving…' : 'Save', title: saveScriptTitle, ariaLabel: 'Save script', disabled: saveScriptDisabled, tone: 'primary', onClick: () => { void topbarActionHandlersRef.current.save() } },
     ],
-  }), [currentDraftScript.name, debugWorkspaceStatusLabel, duplicateScriptName, duplicateScriptNameNotice, hasCloseHandler, hasReturnToScenario, script.name, problemCount, problemErrorCount, saving, saveScriptDisabled, saveScriptTitle, scriptId, workspaceTab])
+  }), [currentDraftScript.name, debugWorkspaceStatusLabel, duplicateScriptName, duplicateScriptNameNotice, hasCloseHandler, hasReturnToScenario, jsonDirty, jsonParseMessage, script.name, problemCount, problemErrorCount, saving, saveScriptDisabled, saveScriptTitle, scriptId, workspaceTab])
   useTopbarContribution(scriptTopbarContribution)
   const [debugIterationCount, setDebugIterationCount] = useState(2)
   // The field's text while it is edited: it may be empty or out of range
@@ -9496,7 +10670,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       title: multiVUserDisabledTitle || 'Step to next action',
       tone: 'secondary',
       disabled: stepReplayDisabled || Boolean(multiVUserDisabledTitle),
-      onClick: () => { void topbarActionHandlersRef.current.handleStepReplay('into') },
+      onClick: () => { void topbarActionHandlersRef.current.step('into') },
     },
     {
       id: 'pause-debug',
@@ -9509,7 +10683,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       title: multiVUserDisabledTitle || (isReplayPaused ? 'Continue debugger' : 'Pause debugger'),
       tone: 'secondary',
       disabled: Boolean(multiVUserDisabledTitle) || !activeReplaySessionId || !replaying || !browserReplaySession || browserReplaySession.status === 'completed' || browserReplaySession.status === 'failed' || browserReplaySession.status === 'stopped',
-      onClick: () => { void topbarActionHandlersRef.current.handlePauseResumeReplay() },
+      onClick: () => { void topbarActionHandlersRef.current.pause() },
     },
     {
       id: 'step-over-debug',
@@ -9521,7 +10695,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       title: multiVUserDisabledTitle || 'Step over the current block (run the rest of it, pause after)',
       tone: 'secondary',
       disabled: stepReplayDisabled || Boolean(multiVUserDisabledTitle),
-      onClick: () => { void topbarActionHandlersRef.current.handleStepReplay('over') },
+      onClick: () => { void topbarActionHandlersRef.current.step('over') },
     },
     {
       id: 'finish-loop-debug',
@@ -9533,7 +10707,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       title: multiVUserDisabledTitle || 'Run to the end of the enclosing loop',
       tone: 'secondary',
       disabled: stepReplayDisabled || Boolean(multiVUserDisabledTitle),
-      onClick: () => { void topbarActionHandlersRef.current.handleStepReplay('loop_end') },
+      onClick: () => { void topbarActionHandlersRef.current.step('loop_end') },
     },
     {
       id: 'stop-debug',
@@ -9545,7 +10719,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       title: 'Stop debugger',
       tone: 'danger',
       disabled: !canStopActiveReplay,
-      onClick: () => { void topbarActionHandlersRef.current.handleStopReplay() },
+      onClick: () => { void topbarActionHandlersRef.current.stop() },
     },
   ], [activeReplaySessionId, browserReplaySession, canStopActiveReplay, isReplayPaused, multiVUserDisabledTitle, nativeReplayBusy, replaying, stepReplayDisabled, workspaceTab])
   const debugSelectedActionKey = authorCodeFocus ? authorCodeFocus.key || `${authorCodeFocus.phase}:${authorCodeFocus.actionIndex}` : activeAction !== null ? `action:${activeAction}` : undefined
@@ -9583,7 +10757,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           ariaLabel: replayGateButton.ariaLabel,
           tone: replayGateButton.tone,
           disabled: replayGateButton.disabled,
-          onClick: () => { void topbarActionHandlersRef.current.handleReplay() },
+          onClick: () => { void topbarActionHandlersRef.current.run() },
         }}
       />
     ) : (
@@ -9667,7 +10841,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 title="Run one iteration through to the end, ignoring breakpoints"
                 onClick={() => {
                   setDebugRunMenuOpen(false)
-                  void topbarActionHandlersRef.current.handleReplay({ startPaused: false, ignoreBreakpoints: true, iterations: 1 })
+                  void topbarActionHandlersRef.current.run({ startPaused: false, ignoreBreakpoints: true, iterations: 1 })
                 }}
               >
                 Run a single iteration
@@ -9682,7 +10856,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 onClick={() => {
                   const iterations = commitDebugIterationDraft()
                   setDebugRunMenuOpen(false)
-                  void topbarActionHandlersRef.current.handleReplay({ startPaused: false, ignoreBreakpoints: true, iterations })
+                  void topbarActionHandlersRef.current.run({ startPaused: false, ignoreBreakpoints: true, iterations })
                 }}
               >
                 <span>Run {debugIterationCount} {debugIterationCount === 1 ? 'iteration' : 'iterations'}</span>
@@ -9696,7 +10870,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 title={!hasEnabledDebugBreakpoint ? 'Set at least one enabled breakpoint to run to a breakpoint' : 'Run and pause at the first enabled breakpoint'}
                 onClick={() => {
                   setDebugRunMenuOpen(false)
-                  void topbarActionHandlersRef.current.handleReplay({ startPaused: false, ignoreBreakpoints: false, iterations: 1 })
+                  void topbarActionHandlersRef.current.run({ startPaused: false, ignoreBreakpoints: false, iterations: 1 })
                 }}
               >
                 Run to breakpoint
@@ -9710,7 +10884,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 title={!replaying && runStartBlockedReason ? runStartBlockedReason : !debugRunToTarget ? 'Select an action to run to' : 'Runs prerequisites; during a paused run, stops at the next matching execution'}
                 onClick={() => {
                   setDebugRunMenuOpen(false)
-                  if (debugRunToTarget) void topbarActionHandlersRef.current.handleRunTo(debugRunToTarget)
+                  if (debugRunToTarget) void topbarActionHandlersRef.current.runTo(debugRunToTarget)
                 }}
               >
                 Run to selected action
@@ -9724,7 +10898,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 title="Start paused before the first action"
                 onClick={() => {
                   setDebugRunMenuOpen(false)
-                  void topbarActionHandlersRef.current.handleReplay({ startPaused: true, ignoreBreakpoints: false, iterations: 1 })
+                  void topbarActionHandlersRef.current.run({ startPaused: true, ignoreBreakpoints: false, iterations: 1 })
                 }}
               >
                 Run in step mode
@@ -9759,7 +10933,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       event.stopPropagation()
                       const iterations = commitDebugIterationDraft()
                       setDebugRunMenuOpen(false)
-                      void topbarActionHandlersRef.current.handleReplay({ startPaused: false, ignoreBreakpoints: true, iterations })
+                      void topbarActionHandlersRef.current.run({ startPaused: false, ignoreBreakpoints: true, iterations })
                     }
                   }}
                 />
@@ -9914,13 +11088,15 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const stepPath = replayEventStepPath(event)
     return { phase: event.phase as ScriptActionPhase, actionIndex: event.action_index ?? 0, stepPath: stepPath.length ? stepPath : undefined }
   }
-  const stepName = (position: StepPosition) => resolveAuthorJsonScopeByKey(script, authorFocusKey(position))?.action.name || 'the step'
+  const stepName = (position: StepPosition) => resolveAuthorJsonScopeByKey(latestCommittedScriptRef.current, authorFocusKey(position))?.action.name || 'the step'
   // Adds to the event's step unless it already has the same check or value; says which.
   const changeEventStep = (event: BrowserReplayEvent, has: (action: Action) => boolean, update: (action: Action) => Action, message: (name: string) => string): boolean => {
+    if (structuralEditBlocked()) return false
+    const liveScript = latestCommittedScriptRef.current
     const position = eventStep(event)
-    const action = position ? resolveAuthorJsonScopeByKey(script, authorFocusKey(position))?.action : undefined
+    const action = position ? resolveAuthorJsonScopeByKey(liveScript, authorFocusKey(position))?.action : undefined
     if (!position || !action || has(action)) return false
-    replaceScriptWithHistory(updateStep(script, position, update))
+    replaceScriptWithHistory(updateStep(liveScript, position, update))
     setSuccess(`${message(stepName(position))} Changes are not saved yet.`)
     setError('')
     return true
@@ -9932,7 +11108,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const responseActions: ResponseActions = {
     offersStatus: checkFamily(script.protocol) === 'http',
     disabledReason: event => !eventStep(event) ? 'This response is not from a step of the script.' : replayStepsInPlace ? '' : jsonDirty || jsonParseMessage ? 'Apply or discard the JSON edits to add from this response.' : 'The steps changed since this replay. Replay again to add from its response.',
-    laterUses: (event, text) => { const position = eventStep(event); return position ? laterUses(script, position, text).length : 0 },
+    laterUses: (event, text) => { const position = eventStep(event); return position ? laterUses(latestCommittedScriptRef.current, position, text).length : 0 },
     // One status check per step: a different status replaces the numeric one
     // the step has rather than adding a check that can never pass with it.
     onStatus: (event, status) => {
@@ -9948,24 +11124,25 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     },
     checkedStatus: event => {
       const position = eventStep(event)
-      const check = position ? resolveAuthorJsonScopeByKey(script, authorFocusKey(position))?.action.assertions?.find(numericStatusCheck) : undefined
+      const check = position ? resolveAuthorJsonScopeByKey(latestCommittedScriptRef.current, authorFocusKey(position))?.action.assertions?.find(numericStatusCheck) : undefined
       return check ? Number(check.expected) : undefined
     },
-    onContains: (event, text) => addCheck(event, { type: checkFamily(script.protocol) === 'http' ? 'text_contains' : 'body_contains', value: text }, name => `Added a check that the response contains it to ${name}.`),
+    onContains: (event, text) => addCheck(event, { type: checkFamily(latestCommittedScriptRef.current.protocol) === 'http' ? 'text_contains' : 'body_contains', value: text }, name => `Added a check that the response contains it to ${name}.`),
     onSave: (event, selection) => {
       if (!selection.boundaries) return false
-      const extractor = savedValue(suggestValueName(event.snapshot?.response_body || '', selection.start, takenVariableNames(script)), selection.boundaries)
+      const extractor = savedValue(suggestValueName(event.snapshot?.response_body || '', selection.start, takenVariableNames(latestCommittedScriptRef.current)), selection.boundaries)
       return changeEventStep(event, action => (action.extractors || []).some(existing => existing.type === 'boundary' && (existing.source || 'body') === 'body' && existing.expression === extractor.expression), action => addCorrelationExtractorIfMissing(action, extractor), name => `Saved it as {{var.${extractor.name}}} on ${name}; it is in the step’s Saved values.`)
     },
     onCorrelate: (event, selection) => {
+      const liveScript = latestCommittedScriptRef.current
       const position = eventStep(event)
       if (!position || !selection.boundaries) return
       // A value the step already saves this way keeps its name.
       const expression = savedValue('', selection.boundaries).expression
-      const saved = resolveAuthorJsonScopeByKey(script, authorFocusKey(position))?.action.extractors?.find(existing => existing.type === 'boundary' && (existing.source || 'body') === 'body' && existing.expression === expression)?.name
-      const taken = new Set(takenVariableNames(script))
+      const saved = resolveAuthorJsonScopeByKey(liveScript, authorFocusKey(position))?.action.extractors?.find(existing => existing.type === 'boundary' && (existing.source || 'body') === 'body' && existing.expression === expression)?.name
+      const taken = new Set(takenVariableNames(liveScript))
       if (saved) taken.delete(saved)
-      setCorrelationReview({ source: position, sourceName: stepName(position), value: selection.text, boundaries: selection.boundaries, suggestedName: saved || suggestValueName(event.snapshot?.response_body || '', selection.start, taken), taken, uses: laterUses(script, position, selection.text) })
+      setCorrelationReview({ source: position, sourceName: stepName(position), value: selection.text, boundaries: selection.boundaries, suggestedName: saved || suggestValueName(event.snapshot?.response_body || '', selection.start, taken), taken, uses: laterUses(liveScript, position, selection.text) })
     },
   }
   // The inspector's failing-extractor tester: the step's extractor named name
@@ -9973,16 +11150,17 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // settings stay), so the failing definition is fixed rather than shadowed.
   // It says why when it cannot (extractorUpdateBlocker).
   const replaceEventExtractor = (event: BrowserReplayEvent, name: string, next: Pick<ScriptExtractorDefinition, 'source' | 'type' | 'expression'>): true | string => {
+    const liveScript = latestCommittedScriptRef.current
     const position = eventStep(event)
-    const action = position ? resolveAuthorJsonScopeByKey(script, authorFocusKey(position))?.action : undefined
+    const action = position ? resolveAuthorJsonScopeByKey(liveScript, authorFocusKey(position))?.action : undefined
     const blocker = extractorUpdateBlocker({
       onStep: Boolean(position),
-      jsonUnapplied: jsonDirty || Boolean(jsonParseMessage),
+      jsonUnapplied: isSourceDraftPending() || Boolean(jsonParseMessage),
       stepsInPlace: effectiveReplayLayoutKey !== null && effectiveReplayLayoutKey === currentLayoutKey && Boolean(action),
       hasExtractor: (action?.extractors || []).some(existing => existing.name === name),
     })
     if (blocker || !position || !replayStepsInPlace) return blocker || 'the step changed since this replay.'
-    replaceScriptWithHistory(updateStep(script, position, step => ({
+    replaceScriptWithHistory(updateStep(liveScript, position, step => ({
       ...step,
       extractors: (step.extractors || []).map(existing => existing.name === name ? { ...existing, ...next, name } : existing),
     })))
@@ -9992,10 +11170,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
   const applyCorrelationReview = (name: string, uses: ValueUse[]) => {
     if (!correlationReview) return
+    if (structuralEditBlocked()) return
     const extractor = correlationReview.extractor
       ? { ...correlationReview.extractor, name }
       : savedValue(name, correlationReview.boundaries!)
-    const result = applyValueCorrelation(script, correlationReview.source, extractor, uses)
+    const result = applyValueCorrelation(latestCommittedScriptRef.current, correlationReview.source, extractor, uses)
     let nextScript = result.script
     const updatedSource = resolveExtractorStepAction(nextScript, correlationReview.source)
     if (updatedSource && !(updatedSource.extractors || []).some(existing => existing.name === extractor.name)) {
@@ -10017,7 +11196,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // through the occurrence review that offers the same text elsewhere.
   const makeFieldParameter = (request: { field: FieldPath; value: string; from: number; to: number }) => {
     if (!activeInspectorScope) return
-    if (jsonDirty || jsonParseMessage) {
+    if (isSourceDraftPending() || jsonParseMessage) {
       setError('Apply or reset your Source changes first, then make the parameter.')
       return
     }
@@ -10041,12 +11220,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // "Add an extractor" for a variable nothing sets: on the nearest earlier step with a response.
   const addExtractorForReference = (name: string) => {
     if (!activeInspectorScope) return
+    if (structuralEditBlocked()) return
+    const liveScript = latestCommittedScriptRef.current
     const { phase, actionIndex } = activeInspectorScope
-    const actions = phaseActionsForScript(script, phase)
+    const actions = phaseActionsForScript(liveScript, phase)
     for (let index = actionIndex - 1; index >= 0; index -= 1) {
       const candidate = actions[index]
       if (!candidate || isSourceFunctionAction(candidate) || isControlAction(candidate) || NO_RESPONSE_ACTION_TYPES.has(candidate.type) || HTTP_RUNTIME_ACTION_TYPES.has(candidate.type) || candidate.type === 'native_javascript' || candidate.type.startsWith('browser_')) continue
-      updatePhaseActionList(phase, list => list.map((action, at) => at === index ? { ...action, extractors: [...(action.extractors || []), { ...defaultExtractorForProtocol(script.protocol), name }] } : action))
+      updatePhaseActionList(phase, list => list.map((action, at) => at === index ? { ...action, extractors: [...(action.extractors || []), { ...defaultExtractorForProtocol(liveScript.protocol), name }] } : action))
       setInspectorFocusSection('checks')
       selectAuthorPhaseIndex(phase, index)
       setSuccess(`Added extractor ${name} to ${candidate.name || `step ${index + 1}`}; set what it captures.`)
@@ -10060,7 +11241,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     linkedColumns: linkedDataPoolColumns,
     onMakeParameter: makeFieldParameter,
     onAddExtractor: addExtractorForReference,
-    onCreateParameter: name => { pushEditorHistory(script); return upsertParameterFromActionEditor({ selectedText: '', requestedName: name, existingName: null }) },
+    onCreateParameter: name => {
+      if (structuralEditBlocked()) return ''
+      pushEditorHistory(latestCommittedScriptRef.current)
+      return upsertParameterFromActionEditor({ selectedText: '', requestedName: name, existingName: null })
+    },
     registerInsertTarget: insert => { referenceInsertTarget.current = insert },
     releaseInsertTarget: insert => { if (referenceInsertTarget.current === insert) referenceInsertTarget.current = null },
   }
@@ -10069,7 +11254,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // breakpoints on the steps they were set on.
   const deleteBlockedStep = (phase: ScriptActionPhase, actionIndex: number, stepPath?: string[]) => {
     // A pending Source draft would put the step back on Apply, or be lost.
-    if (jsonDirty || jsonParseMessage) {
+    if (isSourceDraftPending() || jsonParseMessage) {
       setError('Apply or reset your Source changes first, then delete the blocked step.')
       return
     }
@@ -10080,7 +11265,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // Removes a top-level action, or a step inside a block, keeping each block
   // around it valid (removeNestedAction) and the breakpoints on their steps.
   const removeStepAt = (phase: ScriptActionPhase, actionIndex: number, stepPath?: string[]) => {
-    const currentRoot = phaseActionsForScript(script, phase)[actionIndex]
+    if (structuralEditBlocked()) return false
+    const currentRoot = phaseActionsForScript(latestCommittedScriptRef.current, phase)[actionIndex]
     if (!currentRoot) return false
     const removal = stepPath?.length ? removeNestedAction(currentRoot, stepPath) : null
     if (stepPath?.length && !removal) return false
@@ -10126,14 +11312,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     if (!activeInspectorScope) return
     // The commit below rewrites the Source pane from the committed script,
     // which would discard an unapplied JSON draft.
-    if (jsonDirty || jsonParseMessage) {
+    if (isSourceDraftPending() || jsonParseMessage) {
       setError('Apply or reset your Source changes first, then clear the blocker.')
       return
     }
     const { phase, actionIndex } = activeInspectorScope
     const stepPath = activeInspectorScope.subAction ? authorCodeFocus?.stepPath : undefined
     const targetPath = activeInspectorScope.path.replace(/^script\./, '')
-    let nextScript = updateStep(script, { phase, actionIndex, stepPath }, clearUnexportedHarBodyBlockerOnAction)
+    let nextScript = updateStep(latestCommittedScriptRef.current, { phase, actionIndex, stepPath }, clearUnexportedHarBodyBlockerOnAction)
     const importMeta = nextScript.metadata?.import && typeof nextScript.metadata.import === 'object' && !Array.isArray(nextScript.metadata.import)
       ? { ...(nextScript.metadata.import as Record<string, unknown>) }
       : null
@@ -10710,7 +11896,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       <div className="author-edit-toolbar">
         {/* Selecting an action in the outline leaves the overview. */}
         <button type="button" className="btn btn-sm btn-secondary" aria-pressed={authorOverview} onClick={() => setAuthorOverview(open => !open)}>Overview & bulk</button>
-        <button type="button" className="btn btn-sm btn-primary" onClick={() => addAction(authorCodeFocus?.phase || 'action')}>+ Add Action</button>
+        <button type="button" className="btn btn-sm btn-primary" onClick={() => addAction(authorCodeFocusRef.current?.phase || 'action')}>+ Add Action</button>
       </div>
       {<div hidden={!authorOverview}>{renderBulkActionTools()}</div>}
       <div hidden={authorOverview}>{activeInspectorScope ? renderActionInspectorContent() : <div className="action-list-center-empty"><h2>Select an action to start editing</h2><p>Use the outline to navigate init, actions, teardown, and nested blocks, or add an action.</p></div>}</div>
@@ -10791,14 +11977,16 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     return resolved.scope.action.http_version ? ['request'] : ['request', 'script']
   }
   const switchReplayEventToHTTP3Upgrade = (event: BrowserReplayEvent, scope: HTTP3UpgradeScope) => {
+    if (structuralEditBlocked()) return
     const resolved = replayEventRequestScope(event)
     if (!resolved) return
+    const liveScript = latestCommittedScriptRef.current
     let nextScript: ScriptData
     if (scope === 'script') {
-      nextScript = { ...script, config: { ...script.config, http: { ...script.config.http, version: 'auto+h3' } } }
+      nextScript = { ...liveScript, config: { ...liveScript.config, http: { ...liveScript.config.http, version: 'auto+h3' } } }
     } else {
       const collection = resolved.phase === 'action' ? 'actions' : resolved.phase
-      nextScript = { ...script, [collection]: phaseActionsForScript(script, resolved.phase).map((action, index) => index === resolved.actionIndex
+      nextScript = { ...liveScript, [collection]: phaseActionsForScript(liveScript, resolved.phase).map((action, index) => index === resolved.actionIndex
         ? updateNestedAction(action, resolved.stepPath, leaf => setHTTPActionVersion(leaf, 'auto+h3')) : action) }
     }
     replaceScriptWithHistory(nextScript)
@@ -11308,16 +12496,27 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           nativeReplayTitle={replayGateButton.disabled ? replayGateButton.title : undefined}
           onStartNativeReplay={async () => {
             const replayResourceScope = editorResourceScopeRef.current
-            if (replaying || nativeReplayRunningRef.current || replayStartInFlightRef.current === replayResourceScope) return null
-            const gate = replayStartGateRef.current
+            const liveRt = readLiveReplayShortcutRuntime()
+            if (liveRt.run || liveRt.nativeBusy || replayStartInFlightRef.current === replayResourceScope) return null
+            const gate = readReplayStartGateRef.current()
             if (gate.kind === 'blocked') {
+              replayStartGateRef.current = gate
               goToReplayBlockerRef.current()
               return null
             }
             if (gate.kind === 'save-first') {
               throw new Error('Save the script before running native browser replay.')
             }
-            if (gate.kind === 'waiting' && (gate.cause === 'secrets' || gate.cause === 'save' || gate.cause === 'busy')) return null
+            if (gate.kind === 'waiting') {
+              if (gate.cause === 'json') {
+                const parsed = parseScriptJsonDraft(currentAuthoringSourceRef.current.jsonText)
+                throw new Error(parsed.ok ? gate.reason : parsed.message)
+              }
+              if (gate.cause === 'incomplete' || gate.cause === 'options') {
+                throw new Error(gate.reason)
+              }
+              return null
+            }
             replayStartInFlightRef.current = replayResourceScope
             openSavedRunSeqRef.current += 1
             openingSavedRunIdRef.current = null
@@ -11327,9 +12526,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             setError('')
             setSuccess('')
             try {
+              const wasDirtyBeforeNativeResolve = isLiveScriptEditorDirty()
+              const unflushedDraftAtNativeReplay = currentAuthoringSourceRef.current.script
               const replayDraft = resolveDraft()
               const currentScript = replayDraft.script
-              if (jsonDirty) commitJsonDraft(currentScript)
+              const liveUnsavedNativeReplayEdits = wasDirtyBeforeNativeResolve || isLiveScriptEditorDirty(currentScript)
+              if (latestJsonDirtyRef.current) commitResolvedJsonDraft(currentScript, unflushedDraftAtNativeReplay)
               const variables = parseReplayVariablesText(replayOptions.variablesText)
               const liveTableSeeds = parseLiveTableSandboxSeeds(replayOptions.liveTableSeedsText)
               const runIdProblem = debugRunIdError(replayOptions.runId)
@@ -11421,10 +12623,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   breakpoints: [],
                   iterations: 1,
                   target: nativeTarget,
-                  draft: scriptEditorDirty,
+                  draft: liveUnsavedNativeReplayEdits,
                   dataSourceCount: currentScript.data_sources?.length || 0,
                   failurePolicy: debugContinuesAfterFailure(replayOptions, currentScript) ? 'Continue on error' : 'Stop on error',
-                  inputs: (currentScript.parameters || []).map(p => ({ name: p.name, source: p.data_source || p.type, selection: p.selection || 'default', update: p.update, startRow: p.start_row, seed: p.seed ?? undefined })),
+                  inputs: (currentScript.parameters || []).map(p => ({ name: p.name, source: debugParameterInputSource(p), selection: p.selection || 'default', update: p.update, startRow: p.start_row, seed: p.seed ?? undefined })),
                 }
                 const initialReport = response.session?.report && Array.isArray(response.session.report.events) ? response.session.report : null
                 const initialStatus = response.session?.status
@@ -11552,7 +12754,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     <div className="script-name-panel side-panel-script-name" aria-label="Script identity">
       <label className="script-name-field">
         <span>Script name</span>
-        <input value={script.name} onChange={e => updateField('name', e.target.value)} placeholder="My_Test_Script" aria-invalid={!script.name.trim() || undefined} aria-describedby={scriptNameDescribedBy} />
+        <input value={script.name} disabled={jsonDirty || Boolean(jsonParseMessage)} onChange={e => updateField('name', e.target.value)} placeholder="My_Test_Script" aria-invalid={!script.name.trim() || undefined} aria-describedby={scriptNameDescribedBy} />
       </label>
       {!script.name.trim() && <small id="script-name-required" className="script-name-duplicate">Script name is required before saving or debugging.</small>}
       {duplicateScriptName && <small id="script-name-duplicate" className="script-name-duplicate">{duplicateScriptNameNotice}</small>}
@@ -11765,7 +12967,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const canonicalAuthorParameterType = authorSelectedParameter
     ? canonicalParameterType(authorSelectedParameter.type, parameterCatalogForFocus)
     : ''
-  const rawAuthorParameterType = authorSelectedParameter?.type || 'list'
+  const rawAuthorParameterType = canonicalAuthorParameterType || 'list'
   const authorParameterIsDataBacked = Boolean(authorSelectedParameter) && (rawAuthorParameterType === 'file' || rawAuthorParameterType === 'list')
   const activeAuthorParameterDetailTab: ParameterDetailTab = parameterDetailTab === 'usage'
     ? 'usage'
@@ -12341,7 +13543,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 data-testid="readiness-open-problems"
                 onClick={() => {
                   setDebuggerReadinessOpen(false)
-                  topbarActionHandlersRef.current.openProblems()
+                  topbarActionHandlersRef.current.probs()
                 }}
               >
                 {workspaceTab === 'debug' ? `Open Problems (${problemCount})` : `Open Author Problems (${problemCount})`}
@@ -12446,7 +13648,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   dataInfo={selectedParameterDataInfo}
                   onJumpToLine={(line, path) => {
                     if (path && path !== 'Full script') {
-                      setInspectedUsageFocus({ path: `script.${path}`, focusKey: authorCodeFocus?.key || '' })
+                      setInspectedUsageFocus({ path: `script.${path}`, focusKey: authorCodeFocusRef.current?.key || '' })
                     }
                     setNarrowAuthorPane('editor')
                     setShowFullScriptJson(true)
@@ -12716,7 +13918,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       onFocusCapture={event => handleContextualHelpFieldFocus(event.target)}
       onClickCapture={event => handleContextualHelpFieldFocus(event.target)}
       onKeyDown={event => {
-      if (workspaceTab !== 'author' || jsonDirty || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z' || isTextEntryTarget(event.target)) return
+      if (workspaceTabRef.current !== 'author' || latestJsonDirtyRef.current || currentAuthoringSourceRef.current.jsonDirty || currentAuthoringSourceRef.current.invalid || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z' || isTextEntryTarget(event.target)) return
       event.preventDefault()
       if (event.shiftKey) redoEditorChange(); else undoEditorChange()
     }}>
@@ -12791,13 +13993,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       )}
       {showSavedDiff && <IssueDetailsDialog title="Changes since last save" issues={(() => { const diff = changedDocumentLines(baselineJsonRef.current, jsonDirty ? jsonText : (canonicalScriptJson || formatScriptJsonCached(script))); return diff.removed || diff.added ? [{ id: 'saved-diff', severity: 'info', title: `Changed region starting at line ${diff.line}`, description: `BEFORE\n${diff.removed || '(empty)'}\n\nAFTER\n${diff.added || '(empty)'}` }] : [] })()} onClose={() => setShowSavedDiff(false)} />}
       {showAuthorProblems && <IssueDetailsDialog title="Author Problems" issues={editorIssueDetails} onClose={() => setShowAuthorProblems(false)} />}
-      {datasetChange && <DatasetChangeReview change={datasetChange} affected={(script.parameters || []).filter(parameter => parameter.data_source?.trim().toLowerCase() === datasetChange.before.name.trim().toLowerCase()).map(parameter => parameter.name)} error={datasetChangeError} onApply={applyDatasetChange} onCancel={() => setDatasetChange(null)} />}
+      {datasetChange && <DatasetChangeReview change={datasetChange} affected={(script.parameters || []).filter(parameter => parameterReadsDataset(parameter) && parameter.data_source?.trim().toLowerCase() === datasetChange.before.name.trim().toLowerCase()).map(parameter => parameter.name)} error={datasetChangeError} onApply={applyDatasetChange} onCancel={() => setDatasetChange(null)} />}
       {/* One row of editor furniture in Author mode, matching the right-aligned
           Close editor and History controls on the Debug tab. */}
       {workspaceTab === 'author' ? (
         <div className="script-evidence-states" aria-label="Script evidence states">
-          <TooltipButton type="button" className="btn-icon editor-outline-action-button" onClick={undoEditorChange} disabled={jsonDirty || editorHistory.past.length === 0} title="Undo document change" aria-label="Undo document change"><EditorRailActionIcon kind="undo" /></TooltipButton>
-          <TooltipButton type="button" className="btn-icon editor-outline-action-button" onClick={redoEditorChange} disabled={jsonDirty || editorHistory.future.length === 0} title="Redo document change" aria-label="Redo document change"><EditorRailActionIcon kind="redo" /></TooltipButton>
+          <TooltipButton type="button" className="btn-icon editor-outline-action-button" onClick={undoEditorChange} disabled={jsonDirty || Boolean(jsonParseMessage) || editorHistory.past.length === 0} title="Undo document change" aria-label="Undo document change"><EditorRailActionIcon kind="undo" /></TooltipButton>
+          <TooltipButton type="button" className="btn-icon editor-outline-action-button" onClick={redoEditorChange} disabled={jsonDirty || Boolean(jsonParseMessage) || editorHistory.future.length === 0} title="Redo document change" aria-label="Redo document change"><EditorRailActionIcon kind="redo" /></TooltipButton>
           {hasDocumentChanges && (
             <button type="button" className="btn btn-sm btn-secondary" onClick={() => setShowSavedDiff(true)}>Review changes</button>
           )}
@@ -12968,8 +14170,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               <ParameterizationReview
                 parameterization={serverParameterization}
                 script={script}
-                disabled={saving || validating || replaying || nativeReplayBusy}
+                disabled={saving || validating || replaying || nativeReplayBusy || jsonDirty || Boolean(jsonParseMessage)}
                 onApplied={(applied, diffs) => {
+                  if (structuralEditBlocked()) return
                   replaceScriptWithHistory(applied)
                   recordAssistantChange('Applied server parameterization', `${diffs.length} change${diffs.length === 1 ? '' : 's'}`)
                   setServerParameterization(null)
@@ -13426,7 +14629,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             validating={validating}
             warnings={warnings}
             scriptHasUnsavedEdits={!scriptId || storedSessionSendsScriptBody({ unsavedEdits: scriptEditorDirty, baselineRevision: authoringBaseline?.projection.content_revision })}
-            onPromoteSessionOverrides={update => setScript(prev => ({ ...prev, config: update(prev.config) }))}
+            onPromoteSessionOverrides={update => {
+              if (structuralEditBlocked()) return
+              setScript(prev => ({ ...prev, config: update(prev.config) }))
+            }}
             promoteSessionOverridesBlockedReason={jsonDirty || jsonParseMessage ? 'Apply or reset your Source changes first, then promote the session overrides.' : undefined}
             companionHelpContent={
               <LazyLoadBoundary title="Help companion could not be loaded.">
@@ -13801,7 +15007,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                         openCenterTab('parameter-data')
                       }}
                       onEditInAuthor={() => editInAuthor('runtime-settings')}
-                      onPromoteSessionOverrides={update => setScript(prev => ({ ...prev, config: update(prev.config) }))}
+                      onPromoteSessionOverrides={update => {
+              if (structuralEditBlocked()) return
+              setScript(prev => ({ ...prev, config: update(prev.config) }))
+            }}
                       promoteSessionOverridesBlockedReason={jsonDirty || jsonParseMessage ? 'Apply or reset your Source changes first, then promote the session overrides.' : undefined}
                       onSelectField={runtimeCompanion.setDebugSelectedFieldPath}
                       onActiveGroupChange={runtimeCompanion.setDebugActiveGroupId}
@@ -13868,11 +15077,17 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       </Suspense>
                       </LazyLoadBoundary>
                     )}
+                    {jsonDirty && !jsonParseMessage && (
+                      <div className="script-code-unapplied-banner" role="status">
+                        <span>Apply or discard your DSL JSON edits before changing runtime settings here.</span>
+                      </div>
+                    )}
                     <LazyLoadBoundary title="Runtime settings could not be loaded.">
                       <Suspense fallback={<LoadingState what="runtime settings" />}>
                         <ScriptRuntimeSettingsView
                           hideSave
                           editorMode="author"
+                          readOnly={jsonDirty || Boolean(jsonParseMessage)}
                           {...baselineConfigProps}
                           activeHTTPTransportTab={activeHTTPTransportTab}
                           activeSection={activeRuntimeSettingsSection}
@@ -14162,7 +15377,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   <SourceMappingReviewDocument
                     controller={importReviewController}
                     baselineScript={importBaselineScript || initialScript}
-                    onChangeReview={state => replaceScriptWithHistory(withMappingReviewState(script, state))}
+                    onChangeReview={state => {
+                      if (structuralEditBlocked()) return
+                      replaceScriptWithHistory(withMappingReviewState(latestCommittedScriptRef.current, state))
+                    }}
                     draftDirty={scriptEditorDirty}
                     viewMode={effectiveSourceMappingViewMode}
                     onChangeViewMode={setSourceMappingSubView}
@@ -14222,7 +15440,27 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               key={portalScopeVersion}
               active={effectiveActiveCenterTabId === 'parameter-data'}
               render={() => (
-                <ParameterDataCellDraftProvider onDraftChange={stageParameterDataCellEdit}>
+                <ParameterDataCellDraftProvider
+                  onDraftChange={stageParameterDataCellEdit}
+                  globalResetToken={parameterDataCellGlobalResetToken}
+                  resetTokens={parameterDataCellResetTokens}
+                  getDatasetGeneration={sourceIndex => getDatasetGenerationFor(sourceIndex)}
+                  canCommitDatasetOnUnmount={(sourceIndex, _renderedSource, renderedGeneration) => (
+                    renderResourceScopeVersion === editorResourceScopeVersionRef.current
+                    && getDatasetGenerationFor(sourceIndex) === renderedGeneration
+                  )}
+                  getStagedDraftsForSource={(sourceIndex, visibleColumnIndexes, maxRowCount) => {
+                    const seeded: Record<string, string> = {}
+                    const visibleSet = visibleColumnIndexes ? new Set(visibleColumnIndexes) : null
+                    for (const edit of pendingParameterDataCellEditsRef.current.values()) {
+                      if (edit.sourceIndex !== sourceIndex) continue
+                      if (visibleSet && !visibleSet.has(edit.columnIndex)) continue
+                      if (maxRowCount !== undefined && edit.rowIndex >= maxRowCount) continue
+                      seeded[`${edit.rowIndex}\u0000${edit.columnIndex}`] = edit.value
+                    }
+                    return seeded
+                  }}
+                >
                   {renderStructuredCenterDocument('Data and parameters', (
                     <>
                       <LazyLoadBoundary title="Data and parameters could not be loaded.">
@@ -14245,8 +15483,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                         unboundAliases={unboundAliases}
                         mismatchAliases={mismatchAliases}
                         onMoveDatasetToPool={workspaceTab === 'debug' || !projectId ? undefined : dataPoolLinking.startMove}
-                        moveDatasetBlocker={index => datasetPoolMoveBlocker(script, index, {
-                          hasUnreviewedRawChanges: hasUnreviewedRawDraft(script.data_sources?.[index], parameterRawDrafts) || hasPendingCellEditsFor(index),
+                        moveDatasetBlocker={index => datasetPoolMoveBlocker(latestCommittedScriptRef.current, index, {
+                          hasUnreviewedRawChanges: hasUnreviewedRawDraft(latestCommittedScriptRef.current.data_sources?.[index], parameterRawDrafts) || hasPendingCellEditsFor(index),
                           manageAccess: dataPoolManageAccess,
                         })}
                         sharedDetail={alias => {
@@ -14268,9 +15506,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                                 <Suspense fallback={null}>
                                 <NativeServicesEditor
                                   alias={item.alias}
-                                  disabled={workspaceTab === 'debug'}
+                                  disabled={workspaceTab === 'debug' || jsonDirty || Boolean(jsonParseMessage)}
                                   declarations={script.config.native_services?.live_tables}
-                                  onChange={live_tables => updateField('config.native_services', { ...script.config.native_services, live_tables })}
+                                  onChange={live_tables => {
+                                    if (structuralEditBlocked()) return
+                                    updateField('config.native_services', { ...script.config.native_services, live_tables })
+                                  }}
                                   onOpenRuntimeSettings={() => {
                                     selectRuntimeSettingsSection('script_config')
                                     openCenterTab('runtime-settings')
@@ -14297,7 +15538,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   </> : undefined}
                   onInspectUsage={(path, parameterName, line) => {
                     const match = /^(init|actions|teardown)\[(\d+)\]/.exec(path)
-                    let focusKey = authorCodeFocus?.key || ''
+                    let focusKey = authorCodeFocusRef.current?.key || ''
                     if (match) {
                       const phase = match[1] === 'actions' ? 'action' : match[1] as 'init' | 'teardown'
                       focusKey = `${phase}:${match[2]}`
@@ -14320,7 +15561,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     setSuccess(`Parameter reference: ${path}`)
                   }}
                   onUndoStructure={undoEditorChange}
-                  canUndoStructure={editorHistory.past.length > 0}
+                  canUndoStructure={!jsonDirty && !jsonParseMessage && editorHistory.past.length > 0}
                   onMergeSources={mergeParameterSourceFiles}
                   mergeSummary={parameterMergeSummary}
                   dataEditorMode={dataEditorMode}
@@ -14345,6 +15586,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   onUpdateDataCell={updateDataCell}
                   onUpdateDataColumnName={updateDataColumnName}
                   onUpdateDataSource={updateDataSource}
+                  onReplaceDataSource={replaceDataSourceWithReview}
                   onUpdateParameter={updateParameter}
                   onUpdateParameterDraftName={updatePendingParameterDraftName}
                   onUpdateParameterDraftValue={updatePendingParameterDraftValue}
@@ -14466,7 +15708,13 @@ function useDebouncedLargeScriptSnapshot(
 }
 
 function useScriptEditorState(initialScript?: ScriptData | null, initialBaselineScript?: ScriptData | null) {
-  const [state, dispatch] = useReducer(scriptEditorReducer, initialScript, createScriptEditorState)
+  const [state, rawDispatch] = useReducer(scriptEditorReducer, initialScript, createScriptEditorState)
+  const latestStateRef = useRef(state)
+  latestStateRef.current = state
+  const dispatch = useCallback((event: ScriptEditorEvent) => {
+    latestStateRef.current = scriptEditorReducer(latestStateRef.current, event)
+    rawDispatch(event)
+  }, [])
   const baselineScriptRef = useRef<ScriptData | null>(
     initialBaselineScript && initialBaselineScript !== initialScript
       ? initialBaselineScript
@@ -14486,8 +15734,9 @@ function useScriptEditorState(initialScript?: ScriptData | null, initialBaseline
     const element = typeof document === 'undefined' ? null : document.activeElement
     const field = element?.matches('input, textarea, [contenteditable="true"]') ? element : null
     if (field !== historyFieldRef.current.element || !field) historyFieldRef.current = { element: field, group: historyFieldRef.current.group + 1 }
-    dispatch({ type: 'document/edit', update, time: Date.now(), group: field ? String(historyFieldRef.current.group) : undefined })
-  }, [])
+    const resolved = typeof update === 'function' ? update(latestStateRef.current.documentHistory.script) : update
+    dispatch({ type: 'document/edit', update: resolved, time: Date.now(), group: field ? String(historyFieldRef.current.group) : undefined })
+  }, [dispatch])
   const documentHistory = selectScriptEditorDocument(state)
   const navigation = selectScriptEditorNavigation(state)
   const parametersData = selectScriptEditorParametersData(state)
@@ -14538,5 +15787,6 @@ function useScriptEditorState(initialScript?: ScriptData | null, initialBaseline
     restoreScript: dispatchers.setScript,
     toggleSection,
     closeReplayScreenshot,
+    latestStateRef,
   }
 }

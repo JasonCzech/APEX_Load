@@ -833,9 +833,11 @@ func evaluateBindingDataNeeds(
 			m.cols = cols
 			m.known = known
 			if !known {
-				if sharedSrc, hasShared := sharedByLower[lower]; hasShared && len(sharedSrc.Columns) > 0 {
-					m.cols = append([]string(nil), sharedSrc.Columns...)
-					m.known = true
+				if sharedSrc, hasShared := sharedByLower[lower]; hasShared {
+					if sharedCols := scriptDataSourceColumns(sharedSrc); len(sharedCols) > 0 {
+						m.cols = sharedCols
+						m.known = true
+					}
 				}
 			}
 			return m
@@ -889,9 +891,11 @@ func evaluateBindingDataNeeds(
 			if len(m.cols) > 0 {
 				cols = m.cols
 				known = true
-			} else if sharedSrc, hasShared := sharedByLower[lower]; hasShared && len(sharedSrc.Columns) > 0 {
-				cols = append([]string(nil), sharedSrc.Columns...)
-				known = true
+			} else if sharedSrc, hasShared := sharedByLower[lower]; hasShared {
+				if sharedCols := scriptDataSourceColumns(sharedSrc); len(sharedCols) > 0 {
+					cols = sharedCols
+					known = true
+				}
 			}
 		} else if len(m.cols) > 0 {
 			seen := make(map[string]bool, len(m.cols)+len(cols))
@@ -914,6 +918,13 @@ func evaluateBindingDataNeeds(
 			columns = append(columns, ref.ParameterColumns...)
 		}
 		for _, param := range parameters {
+			if len(param.Values) > 0 {
+				continue
+			}
+			canonicalType := dsl.CanonicalParameterType(param.Type)
+			if canonicalType != "" && canonicalType != "file" && canonicalType != "list" {
+				continue
+			}
 			if strings.ToLower(strings.TrimSpace(param.DataSource)) != lower {
 				continue
 			}
@@ -1055,8 +1066,11 @@ func evaluateBindingDataNeeds(
 	}
 
 	for _, param := range parameters {
+		if len(param.Values) > 0 {
+			continue
+		}
 		canonicalType := dsl.CanonicalParameterType(param.Type)
-		if canonicalType != "file" && canonicalType != "list" {
+		if canonicalType != "" && canonicalType != "file" && canonicalType != "list" {
 			continue
 		}
 		ds := strings.TrimSpace(param.DataSource)
@@ -1070,6 +1084,10 @@ func evaluateBindingDataNeeds(
 		}
 		alias := strings.TrimSpace(m.lb.binding.Alias)
 		if m.lb.binding.AccessMode == "live" {
+			displayType := canonicalType
+			if displayType == "" {
+				displayType = "list"
+			}
 			issues = append(issues, EffectiveInputsIssue{
 				Severity:  effectiveInputsSeverityError,
 				Code:      effectiveInputsIssueLiveParam,
@@ -1079,7 +1097,7 @@ func evaluateBindingDataNeeds(
 				Layer:     m.lb.layer,
 				Message: fmt.Sprintf(
 					"parameter %q reads %q as a %s parameter, but the data binding %q is a live table; bind a read-only data pool or read the table with {{data.%s.<column>}}",
-					param.Name, param.DataSource, canonicalType, alias, alias,
+					param.Name, param.DataSource, displayType, alias, alias,
 				),
 			})
 			continue
@@ -1395,6 +1413,32 @@ func resolveDataPoolBindingColumnsFromPool(pool *storage.SharedDataPool, binding
 }
 
 func scriptDataSourceColumns(ds dsl.DataSource) []string {
+	isInlineDelimited := !ds.IsDataPoolLink() &&
+		!strings.EqualFold(strings.TrimSpace(ds.Type), "jsonl") &&
+		!strings.EqualFold(strings.TrimSpace(ds.Type), "file") &&
+		!strings.EqualFold(strings.TrimSpace(ds.Encoding), "base64") &&
+		strings.TrimSpace(ds.InlineData) != ""
+	if ds.FirstRowHeader && isInlineDelimited {
+		reader := csv.NewReader(strings.NewReader(ds.InlineData))
+		delimiter := dsl.ResolveDataSourceDelimiter(ds, ds.InlineData)
+		reader.Comma = delimiter
+		reader.LazyQuotes = true
+		reader.TrimLeadingSpace = !unicode.IsSpace(delimiter)
+		record, err := reader.Read()
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil
+		}
+		out := make([]string, 0, len(record))
+		for i, cell := range record {
+			if i == 0 {
+				cell = strings.TrimPrefix(cell, "\ufeff")
+			}
+			if trimmed := strings.TrimSpace(cell); trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+		return out
+	}
 	if len(ds.Columns) > 0 {
 		out := make([]string, 0, len(ds.Columns))
 		for _, col := range ds.Columns {
@@ -1404,30 +1448,7 @@ func scriptDataSourceColumns(ds dsl.DataSource) []string {
 		}
 		return out
 	}
-	if !ds.FirstRowHeader || strings.TrimSpace(ds.InlineData) == "" ||
-		strings.EqualFold(strings.TrimSpace(ds.Type), "file") ||
-		strings.EqualFold(strings.TrimSpace(ds.Encoding), "base64") {
-		return nil
-	}
-	reader := csv.NewReader(strings.NewReader(ds.InlineData))
-	delimiter := dsl.ResolveDataSourceDelimiter(ds, ds.InlineData)
-	reader.Comma = delimiter
-	reader.LazyQuotes = true
-	reader.TrimLeadingSpace = !unicode.IsSpace(delimiter)
-	record, err := reader.Read()
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil
-	}
-	out := make([]string, 0, len(record))
-	for i, cell := range record {
-		if i == 0 {
-			cell = strings.TrimPrefix(cell, "\ufeff")
-		}
-		if trimmed := strings.TrimSpace(cell); trimmed != "" {
-			out = append(out, trimmed)
-		}
-	}
-	return out
+	return nil
 }
 
 func buildEffectiveParameters(

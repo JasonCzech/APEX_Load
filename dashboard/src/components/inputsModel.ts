@@ -11,6 +11,7 @@ import type {
 } from '../types/inputs'
 import type { ScriptParameterDefinition } from '../types/scripts'
 import { NON_OVERRIDABLE_FIELDS, hasParameterPatch } from './parameterPatch'
+import { canonicalParameterType, parameterReadsDataset, parameterUsesInlineValues } from './dslParameterCatalog'
 
 export { hasParameterPatch }
 
@@ -202,13 +203,18 @@ export function applyBindingsToNeeds(
 
 /** One-line value summary of a parameter for the list. */
 export function describeParameterValue(parameter: ScriptParameterDefinition): string {
-  if (parameter.type === 'file') {
+  const canonical = canonicalParameterType(parameter.type)
+  if (parameterUsesInlineValues(parameter)) {
+    const rawValues = parameter.values || []
+    if (canonical === 'host') {
+      return rawValues.map(v => v.trim()).find(Boolean) || 'host'
+    }
+    const preview = rawValues.slice(0, 4).join(', ')
+    return rawValues.length > 4 ? `${preview}, … (${rawValues.length} values)` : preview
+  }
+  if (parameterReadsDataset(parameter) && (parameter.data_source || canonical === 'file')) {
     const source = parameter.data_source || 'data source'
     return parameter.column ? `${source} → ${parameter.column}` : source
-  }
-  if (parameter.values && parameter.values.length > 0) {
-    const preview = parameter.values.slice(0, 4).join(', ')
-    return parameter.values.length > 4 ? `${preview}, … (${parameter.values.length} values)` : preview
   }
   return parameter.type || 'list'
 }
@@ -235,7 +241,7 @@ const PARAMETER_EXHAUSTION_LABELS: Record<string, string> = {
 
 /** One-line summary of applicable selection, update, and exhaustion policies (for read-only run tables). */
 export function describeParameterPolicy(parameter: ScriptParameterDefinition): string {
-  const kind = (parameter.type || 'list').trim().toLowerCase()
+  const kind = canonicalParameterType(parameter.type) || 'list'
   const parts: string[] = []
   if (kind === 'file' || kind === 'list' || kind === 'counter') {
     if (parameter.same_line_as) {

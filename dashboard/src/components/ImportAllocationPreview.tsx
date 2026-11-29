@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { request } from '../hooks/apiClient'
 import type { ScriptDefinition } from '../types/scripts'
-import { canonicalParameterType, useDslParameterCatalog } from './dslParameterCatalog'
+import { canonicalParameterType, parameterReadsDataset, useDslParameterCatalog } from './dslParameterCatalog'
 import ImportReviewSectionHeader from './ImportReviewSectionHeader'
 import { allocatesUniqueRows, allocationRowRange } from './parameterAllocationModel'
 import { normalizeParameterDataLookup } from './scriptEditorImportModel'
@@ -37,14 +37,14 @@ export default function ImportAllocationPreview({
   const uniqueDataSources = useMemo(() => {
     const neededSources = new Set(
       uniqueParameters
-        .filter(parameter => (parameter.values?.length ?? 0) === 0)
+        .filter(parameter => parameterReadsDataset(parameter, catalog))
         .map(parameter => normalizeParameterDataLookup(parameter.data_source))
         .filter(Boolean),
     )
     return (script.data_sources || []).filter(source =>
       neededSources.has(normalizeParameterDataLookup(source.name)),
     )
-  }, [script.data_sources, uniqueParameters])
+  }, [catalog, script.data_sources, uniqueParameters])
 
   useEffect(() => {
     requestIdRef.current += 1

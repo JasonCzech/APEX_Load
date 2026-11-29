@@ -586,8 +586,13 @@ func unavailableExternalDataColumnsReferencedByParameters(parameters []dsl.Param
 		changed := false
 		for _, parameter := range parameters {
 			current := cloneUnavailableExternalDataColumns(dependencies[parameter.Name])
-			if columns, ok := blocked[parameter.DataSource]; ok && slicesContain(columns, parameter.Column) {
-				current[parameter.DataSource] = append(current[parameter.DataSource], parameter.Column)
+			if len(parameter.Values) == 0 {
+				switch dsl.CanonicalParameterType(parameter.Type) {
+				case "", "file", "list":
+					if columns, ok := blocked[parameter.DataSource]; ok && slicesContain(columns, parameter.Column) {
+						current[parameter.DataSource] = append(current[parameter.DataSource], parameter.Column)
+					}
+				}
 			}
 			for _, value := range parameter.Values {
 				for source, columns := range blocked {

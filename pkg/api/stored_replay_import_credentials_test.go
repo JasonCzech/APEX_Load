@@ -580,3 +580,68 @@ func TestResolveStoredReplayImportScriptUnmaskedFallbackUntrustedAndBlocksUnsafe
 		t.Fatalf("expected unsafe -javaagent VM flag to be rejected, got err=%v", err)
 	}
 }
+
+func TestResolveStoredReplayImportScriptPreservesAlignedMergedDataSourceCredentialTargets(t *testing.T) {
+	server := recordingTestServer(t)
+	protocolName := registerReplayAPIProtocol(t, func(action *protocol.Action) (*protocol.Result, error) {
+		return &protocol.Result{ActionName: action.Name, Success: true, StatusCode: http.StatusOK}, nil
+	})
+	const (
+		cred1 = "synth-replay-merge-9901"
+		cred2 = "synth-replay-merge-9902"
+	)
+	stored := storeEditableImportedScript(t, server, protocolName, "Bearer orig-9903")
+	stored.Script.DataSources = []dsl.DataSource{
+		{
+			Name:           "users",
+			Type:           "csv",
+			FirstRowHeader: true,
+			InlineData:     "username\nu1\nu2\nu3\nu4\n",
+		},
+		{
+			Name:           "inputs",
+			Type:           "csv",
+			FirstRowHeader: true,
+			InlineData:     "val\n" + cred1 + "\n" + cred2 + "\n",
+		},
+	}
+	stored.Script.Parameters = []dsl.Parameter{
+		{Name: "username", Type: "file", DataSource: "users", Column: "username"},
+		{Name: "p_val", Type: "file", DataSource: "inputs", Column: "val"},
+	}
+	importreview.EnsureScriptImportPreserved(stored.Script, "enterprise_archive")[dsl.ImportPreservedCredentialTargetsMetadataKey] = []any{
+		map[string]any{"field": "data_sources[1].inline_data", "index": 1, "pointer": "val"},
+	}
+
+	mergedCandidate := cloneScriptDefinition(stored.Script)
+	mergedCandidate.Actions[0].Target = "https://staging.example.test/orders"
+	mergedCandidate.DataSources = []dsl.DataSource{{
+		Name:           "merged_parameters",
+		Type:           "csv",
+		FirstRowHeader: true,
+		InlineData:     "username,p_val\nu1," + cred1 + "\nu2," + cred2 + "\nu3,\nu4,\n",
+		ColumnRowCounts: map[string]int{
+			"username": 4,
+			"p_val":    2,
+		},
+	}}
+	mergedCandidate.Parameters = []dsl.Parameter{
+		{Name: "username", Type: "file", DataSource: "merged_parameters", Column: "username"},
+		{Name: "p_val", Type: "file", DataSource: "merged_parameters", Column: "p_val"},
+	}
+
+	prepared, trusted, err := resolveStoredReplayImportScript(mergedCandidate, stored.Script, importreview.PreservedImportEditOptions{})
+	if err != nil || trusted {
+		t.Fatalf("resolveStoredReplayImportScript(mergedCandidate): trusted=%v err=%v, want untrusted prepared candidate", trusted, err)
+	}
+	vals, err := engine.ImportedCredentialValues(prepared)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(prepared) failed (locator clobbered?): %v", err)
+	}
+	joined := strings.Join(vals, "\n")
+	for _, want := range []string{cred1, cred2} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("ImportedCredentialValues(prepared) missing %q: %v", want, vals)
+		}
+	}
+}

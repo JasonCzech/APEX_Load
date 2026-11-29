@@ -149,16 +149,80 @@ export function sortMetricTableRows(
 
 // SharedCursorRef identifies the point the user is hovering, independent of any
 // single chart's array layout: a clock-time label plus the underlying sample
-// timestamp. The timestamp is what makes the shared crosshair line up across
-// charts that were downsampled to different lengths.
+// timestamp (and vusers on Under Load charts). The timestamp is what makes the
+// shared crosshair line up across charts that were downsampled to different
+// lengths.
 export interface SharedCursorRef {
   label?: string | number
   timestampMs?: number
+  vusers?: number
 }
 
 interface CursorResolvablePoint {
   time?: string | number
   timestampMs?: number
+  vusers?: number
+}
+
+// resolveSharedCursorPoint maps a shared hover cursor onto a specific chart's
+// data, returning the matched data point — or undefined if none matches.
+export function resolveSharedCursorPoint<T extends CursorResolvablePoint>(
+  chartData: ReadonlyArray<T>,
+  cursor: SharedCursorRef | null | undefined,
+  options?: { axis?: 'time' | 'vusers' },
+): T | undefined {
+  if (!cursor || chartData.length === 0) return undefined
+
+  if (options?.axis === 'vusers') {
+    const targetVusers = typeof cursor.vusers === 'number' && Number.isFinite(cursor.vusers)
+      ? cursor.vusers
+      : typeof cursor.label === 'number' && Number.isFinite(cursor.label)
+        ? cursor.label
+        : typeof cursor.label === 'string' && cursor.label.trim() !== '' && Number.isFinite(Number(cursor.label))
+          ? Number(cursor.label)
+          : undefined
+    if (targetVusers !== undefined) {
+      const exact = chartData.find(point => point.vusers === targetVusers)
+      if (exact) return exact
+      let bestPoint: T | undefined
+      let bestDelta = Infinity
+      for (const point of chartData) {
+        if (typeof point.vusers !== 'number' || !Number.isFinite(point.vusers)) continue
+        const delta = Math.abs(point.vusers - targetVusers)
+        if (delta < bestDelta) {
+          bestDelta = delta
+          bestPoint = point
+        }
+      }
+      if (bestPoint) return bestPoint
+    }
+  }
+
+  // Fast path: the hovered clock label is present verbatim — the common case
+  // when charts share the same time domain.
+  if (cursor.label !== undefined) {
+    const exact = chartData.find(point => point.time === cursor.label)
+    if (exact) return exact
+  }
+
+  // Otherwise land on the sample closest in time. This covers charts that were
+  // downsampled differently (so the exact hovered label isn't a member) without
+  // borrowing a meaningless positional index.
+  if (typeof cursor.timestampMs === 'number' && Number.isFinite(cursor.timestampMs)) {
+    let bestPoint: T | undefined
+    let bestDelta = Infinity
+    for (const point of chartData) {
+      if (typeof point.timestampMs !== 'number') continue
+      const delta = Math.abs(point.timestampMs - cursor.timestampMs)
+      if (delta < bestDelta) {
+        bestDelta = delta
+        bestPoint = point
+      }
+    }
+    if (bestPoint) return bestPoint
+  }
+
+  return undefined
 }
 
 // resolveSharedCursorTime maps a shared hover cursor onto a specific chart's
@@ -175,32 +239,7 @@ export function resolveSharedCursorTime(
   chartData: ReadonlyArray<CursorResolvablePoint>,
   cursor: SharedCursorRef | null | undefined,
 ): string | number | undefined {
-  if (!cursor || chartData.length === 0) return undefined
-
-  // Fast path: the hovered clock label is present verbatim — the common case
-  // when charts share the same time domain.
-  if (cursor.label !== undefined && chartData.some(point => point.time === cursor.label)) {
-    return cursor.label
-  }
-
-  // Otherwise land on the sample closest in time. This covers charts that were
-  // downsampled differently (so the exact hovered label isn't a member) without
-  // borrowing a meaningless positional index.
-  if (typeof cursor.timestampMs === 'number' && Number.isFinite(cursor.timestampMs)) {
-    let bestTime: string | number | undefined
-    let bestDelta = Infinity
-    for (const point of chartData) {
-      if (typeof point.timestampMs !== 'number') continue
-      const delta = Math.abs(point.timestampMs - cursor.timestampMs)
-      if (delta < bestDelta) {
-        bestDelta = delta
-        bestTime = point.time
-      }
-    }
-    if (bestTime !== undefined) return bestTime
-  }
-
-  return undefined
+  return resolveSharedCursorPoint(chartData, cursor, { axis: 'time' })?.time
 }
 
 export type ChartTimeAxisMode = 'clock' | 'relative'

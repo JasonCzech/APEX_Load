@@ -1,7 +1,6 @@
 import type { ScriptDataSource, ScriptDefinition, ScriptParameterDefinition } from '../types/scripts'
-import { canonicalParameterType, type DslParameterCatalog } from './dslParameterCatalog'
-import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
-import { dataSourceColumns, isDelimitedDataSource, trimGoSpace } from './inlineDataCodec'
+import { canonicalParameterType, parameterReadsDataset, type DslParameterCatalog } from './dslParameterCatalog'
+import { dataSourceColumns, effectiveColumnRowCount, isDelimitedDataSource, trimGoSpace } from './inlineDataCodec'
 import { findDataSourceIndexByName, normalizeParameterDataLookup } from './scriptEditorImportModel'
 import { parseInlineData } from './scriptEditorUtils'
 import { allocatesUniqueRows, autoAllocatesUniqueRows } from './uniqueRowAllocation'
@@ -21,17 +20,17 @@ export interface AllocationPreviewSlice {
 export function allocationValueCount(
   script: ScriptDefinition,
   parameter: ScriptParameterDefinition,
-  catalog: DslParameterCatalog = FALLBACK_DSL_PARAMETER_CATALOG,
+  catalog?: DslParameterCatalog,
 ): number | null {
-  const paramType = canonicalParameterType(parameter.type || 'list', catalog)
-  if (paramType === 'counter') return null
+  const paramType = canonicalParameterType(parameter.type, catalog) || 'list'
+  if (paramType !== 'file' && paramType !== 'list') return null
   if ((parameter.values?.length ?? 0) > 0) {
     return parameter.values!.length
   }
   if (paramType === 'list' && !parameter.data_source?.trim()) {
     return parameter.values?.length ?? 0
   }
-  if ((paramType !== 'file' && paramType !== 'list') || !parameter.data_source?.trim()) {
+  if (!parameter.data_source?.trim()) {
     return null
   }
   const sourceIdx = findDataSourceIndexByName(script.data_sources, parameter.data_source)
@@ -41,10 +40,11 @@ export function allocationValueCount(
   const column = trimGoSpace(parameter.column || '')
   if (isDelimitedDataSource(source)) {
     const parsed = parseInlineData(source)
-    if (!column || !parsed.columns.includes(column)) {
+    const columnIndex = column ? parsed.columns.indexOf(column) : -1
+    if (columnIndex < 0) {
       return null
     }
-    return parsed.rows.length
+    return effectiveColumnRowCount(source, parsed, columnIndex)
   }
   if ((source.type || '').trim().toLowerCase() === 'jsonl') {
     const fields = Object.keys(source.fields || {}).map(trimGoSpace).filter(Boolean)
@@ -60,13 +60,13 @@ export function allocationRowRange(
   parameter: ScriptParameterDefinition,
   blockSize: number,
   vuserOrdinal: number,
-  catalog: DslParameterCatalog = FALLBACK_DSL_PARAMETER_CATALOG,
+  catalog?: DslParameterCatalog,
 ): AllocationRowRange | null {
   if (!Number.isInteger(blockSize) || blockSize <= 0 || !Number.isInteger(vuserOrdinal) || vuserOrdinal < 1) {
     return null
   }
   const ordinal = vuserOrdinal - 1
-  const isCounter = canonicalParameterType(parameter.type || '', catalog) === 'counter'
+  const isCounter = canonicalParameterType(parameter.type, catalog) === 'counter'
   const startBase = isCounter ? (parameter.start ?? 0) : Math.max(1, parameter.start_row ?? 1)
   const start = startBase + ordinal * blockSize
   return {
@@ -78,6 +78,7 @@ export function allocationRowRange(
 export function allocationPreviewSlice(
   script: ScriptDefinition,
   parameter: ScriptParameterDefinition,
+  catalog?: DslParameterCatalog,
 ): AllocationPreviewSlice {
   const byName = new Map(
     (script.parameters || [])
@@ -100,6 +101,7 @@ export function allocationPreviewSlice(
 
   const neededSources = new Set(
     parameters
+      .filter(candidate => parameterReadsDataset(candidate, catalog))
       .map(candidate => normalizeParameterDataLookup(candidate.data_source))
       .filter(Boolean),
   )
@@ -112,11 +114,12 @@ export function allocationPreviewSlice(
 export function allocationPreviewBlocker(
   script: ScriptDefinition,
   parameter: ScriptParameterDefinition,
-  catalog: DslParameterCatalog = FALLBACK_DSL_PARAMETER_CATALOG,
+  catalog?: DslParameterCatalog,
 ): string {
-  const paramType = canonicalParameterType(parameter.type || 'list', catalog)
+  const paramType = canonicalParameterType(parameter.type, catalog) || 'list'
   if (paramType === 'counter') return ''
   if ((parameter.values?.length ?? 0) > 0) return ''
+  if (paramType !== 'file' && paramType !== 'list') return ''
 
   const sourceName = (parameter.data_source || '').trim()
   if (!sourceName) {

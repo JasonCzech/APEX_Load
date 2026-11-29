@@ -183,8 +183,9 @@ function normalizeOptionalString(value: unknown): string | undefined {
   return normalized || undefined
 }
 
-export {
+import {
   detectInlineDataDelimiter,
+  effectiveColumnRowCount,
   parseInlineData,
   resolveInlineDataDelimiter as inferDelimiter,
   stringifyInlineData,
@@ -192,17 +193,31 @@ export {
   validateInlineData,
 } from './inlineDataCodec'
 
+export {
+  detectInlineDataDelimiter,
+  effectiveColumnRowCount,
+  parseInlineData,
+  inferDelimiter,
+  stringifyInlineData,
+  summarizeInlineData,
+  validateInlineData,
+}
+
 export function countUniqueColumnValues(
   parsed: { columns: string[]; rows: string[][] } | null | undefined,
   columnIndexes: number[],
+  source?: Pick<DataSourceConfig, 'column_row_counts'> | null,
 ): number {
   if (!parsed || parsed.rows.length === 0) return 0
   const indexes = columnIndexes.length > 0 ? columnIndexes : parsed.columns.map((_, idx) => idx)
+  const limits = indexes.map(idx => effectiveColumnRowCount(source, parsed, idx))
+  const maxRow = limits.length > 0 ? Math.max(...limits) : 0
   const seen = new Set<string>()
-  for (const row of parsed.rows) {
-    const values = indexes.map(idx => (row[idx] || '').trim())
+  for (let rowIdx = 0; rowIdx < maxRow; rowIdx += 1) {
+    const row = parsed.rows[rowIdx] || []
+    const values = indexes.map((idx, pos) => (rowIdx < limits[pos] ? (row[idx] || '').trim() : ''))
     if (values.every(value => value.length === 0)) continue
-    seen.add(values.join(''))
+    seen.add(values.join('\u0001'))
   }
   return seen.size
 }

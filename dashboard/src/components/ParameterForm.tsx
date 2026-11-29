@@ -198,8 +198,9 @@ export default function ParameterForm({
   sourceLabel,
   fieldActions,
 }: ParameterFormProps) {
-  const canonical = canonicalParameterType(parameter.type, catalog)
-  const typeMeta = parameterTypeMeta(parameter.type, catalog)
+  const rawCanonical = canonicalParameterType(parameter.type, catalog)
+  const canonical = rawCanonical || (mode !== 'author' ? 'list' : '')
+  const typeMeta = parameterTypeMeta(canonical, catalog)
   const parameterName = parameter.name || 'parameter'
   const parameterRecord = parameter as unknown as Record<string, unknown>
   const inheritedRecord = inherited as unknown as Record<string, unknown> | undefined
@@ -244,10 +245,13 @@ export default function ParameterForm({
 
   const ignoredFields = useMemo(() => {
     if (isOverride) return []
-    return inapplicableParameterFields(parameterRecord, catalog).filter(
+    return inapplicableParameterFields(
+      canonical && canonical !== parameterRecord.type ? { ...parameterRecord, type: canonical } : parameterRecord,
+      catalog,
+    ).filter(
       field => field.group !== 'source_owned',
     )
-  }, [catalog, isOverride, parameterRecord])
+  }, [canonical, catalog, isOverride, parameterRecord])
 
   const fieldsByGroup = useMemo(() => {
     const grouped = new Map<DslParameterFieldGroup, DslParameterFieldMeta[]>()

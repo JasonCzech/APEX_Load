@@ -9,6 +9,7 @@ import type { ParameterDataDialogProps } from './ScriptEditorParameterDataDialog
 import { ParameterDataEditor, type DatasetRawDraft } from './ScriptEditorParameterDataSources'
 import { rawDraftKey } from './scriptEditorParameterDataModel'
 import { isDelimitedDataSource } from './inlineDataCodec'
+import { parameterReadsDataset } from './dslParameterCatalog'
 import { datasetRemovalImpact } from './parameterIntegrity'
 import { parseInlineData, summarizeInlineData, validateInlineData } from './scriptEditorUtils'
 import { confirmAction } from './ux/confirmAction'
@@ -25,7 +26,7 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
   const sources = props.script.data_sources || []
   const index = props.index !== undefined && sources[props.index] ? props.index : 0
   const source = sources[index]
-  const parameters = props.script.parameters?.filter(parameter => parameter.data_source?.trim().toLowerCase() === source?.name.trim().toLowerCase()) || []
+  const parameters = props.script.parameters?.filter(parameter => parameterReadsDataset(parameter) && parameter.data_source?.trim().toLowerCase() === source?.name.trim().toLowerCase()) || []
   const blocker = !props.readOnly && props.onMoveDatasetToPool && source ? (props.moveDatasetBlocker?.(index) || '') : ''
   const moveReasonId = `${useId()}-move-reason`
   const requestRemoveDataSource = async (name: string) => {

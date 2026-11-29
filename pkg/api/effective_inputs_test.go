@@ -858,3 +858,49 @@ func TestMaskEffectiveParameterValuesKeepsProjectedValues(t *testing.T) {
 		t.Fatalf("plain value = %q, want it kept", param.Values[2])
 	}
 }
+
+func TestScriptDataSourceColumnsPrefersInlineHeaderOverStaleColumns(t *testing.T) {
+	inlineHeaderWithStaleCols := dsl.DataSource{
+		Name:           "merged_parameters",
+		Type:           "csv",
+		FirstRowHeader: true,
+		Columns:        []string{"stale_a", "stale_b"},
+		InlineData:     "username,region\nalice,US\nbob,CA\n",
+	}
+	got := scriptDataSourceColumns(inlineHeaderWithStaleCols)
+	if len(got) != 2 || got[0] != "username" || got[1] != "region" {
+		t.Fatalf("scriptDataSourceColumns(inlineHeaderWithStaleCols) = %#v, want [username region]", got)
+	}
+
+	externalWithDeclaredCols := dsl.DataSource{
+		Name:           "external_users",
+		Type:           "csv",
+		Path:           "users.csv",
+		FirstRowHeader: true,
+		Columns:        []string{"declared_a", "declared_b"},
+	}
+	gotExternal := scriptDataSourceColumns(externalWithDeclaredCols)
+	if len(gotExternal) != 2 || gotExternal[0] != "declared_a" || gotExternal[1] != "declared_b" {
+		t.Fatalf("scriptDataSourceColumns(externalWithDeclaredCols) = %#v, want [declared_a declared_b]", gotExternal)
+	}
+}
+
+func TestValidateBoundParameterColumnsSkipsValuesOverriddenParameters(t *testing.T) {
+	params := []dsl.Parameter{
+		{Name: "overridden_file", Type: "file", Values: []string{"v1"}, DataSource: "live_orders", Column: "missing"},
+		{Name: "overridden_list", Type: "list", Values: []string{"v2"}, DataSource: "shared_users", Column: "missing"},
+	}
+	bindings := []storage.ScenarioDataPoolBinding{{
+		Alias:      "live_orders",
+		PoolID:     "pool-live",
+		AccessMode: "live",
+	}}
+	shared := []dsl.DataSource{{
+		Name:    "shared_users",
+		Type:    "csv",
+		Columns: []string{"username"},
+	}}
+	if err := validateBoundParameterColumns(params, bindings, shared); err != nil {
+		t.Fatalf("validateBoundParameterColumns falsely rejected Values-overridden parameter: %v", err)
+	}
+}

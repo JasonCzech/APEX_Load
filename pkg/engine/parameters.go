@@ -32,19 +32,20 @@ type ParameterRuntime struct {
 }
 
 type parameterState struct {
-	hasCached  bool
-	cached     string
-	nextIndex  int
-	counter    int
-	seeded     bool
-	random     *rand.Rand
-	javaRandom *javaRandom
-	values     []string
-	loaded     bool
-	lastIndex  int
-	hasRowPick bool
-	rowOffset  int
-	rowStride  int
+	hasCached      bool
+	cached         string
+	nextIndex      int
+	counter        int
+	seeded         bool
+	random         *rand.Rand
+	javaRandom     *javaRandom
+	values         []string
+	loaded         bool
+	sourceResolved bool
+	lastIndex      int
+	hasRowPick     bool
+	rowOffset      int
+	rowStride      int
 }
 
 func NewParameterRuntime(parameters []dsl.Parameter, provider *DataProvider, vuserID int) *ParameterRuntime {
@@ -282,12 +283,17 @@ func (pr *ParameterRuntime) generate(param dsl.Parameter, state *parameterState,
 		return jmeterCounterValue(param, state)
 	}
 	switch dsl.CanonicalParameterType(param.Type) {
-	case "file", "list":
+	case "", "file", "list":
 		if hasSameLineReference(param) {
 			return pr.generateSameLineValue(param, state, visiting)
 		}
 		values, ok := pr.valuesForParameter(param, state)
 		if !ok || len(values) == 0 {
+			if state.sourceResolved && effectiveOnExhaustion(param) == "empty" {
+				state.lastIndex = -1
+				state.hasRowPick = true
+				return "", true
+			}
 			return "", false
 		}
 		value, index, ok := generateSelectedValue(values, param, state)
@@ -295,7 +301,8 @@ func (pr *ParameterRuntime) generate(param dsl.Parameter, state *parameterState,
 			state.lastIndex = index
 			state.hasRowPick = true
 		} else if ok {
-			state.hasRowPick = false
+			state.lastIndex = -1
+			state.hasRowPick = true
 		}
 		return value, ok
 	case "random_number":
@@ -403,11 +410,21 @@ func (pr *ParameterRuntime) generateSameLineValue(param dsl.Parameter, state *pa
 		return "", false
 	}
 	values, ok := pr.valuesForParameter(param, state)
-	if !ok || len(values) == 0 {
-		return "", false
-	}
 	index := referenceState.lastIndex
 	if index < 0 {
+		if (ok || state.sourceResolved) && effectiveOnExhaustion(param) == "empty" {
+			state.lastIndex = -1
+			state.hasRowPick = true
+			return "", true
+		}
+		return "", false
+	}
+	if !ok || len(values) == 0 {
+		if state.sourceResolved && effectiveOnExhaustion(param) == "empty" {
+			state.lastIndex = -1
+			state.hasRowPick = true
+			return "", true
+		}
 		return "", false
 	}
 	if index >= len(values) {
@@ -620,10 +637,11 @@ func (pr *ParameterRuntime) valuesForParameter(param dsl.Parameter, state *param
 	}
 	if len(param.Values) > 0 {
 		var offset int
+		state.sourceResolved = !(dsl.AutoAllocatesUniqueRows(param) && pr.allocation == nil)
 		state.values, offset = pr.applyParameterRowAllocationWithOffset(param.Values, param)
 		state.rowOffset, state.rowStride = offset, 1
 		state.loaded = true
-		return state.values, true
+		return state.values, len(state.values) > 0
 	}
 	if param.DataSource == "" || param.Column == "" || pr.provider == nil {
 		return nil, false
@@ -645,10 +663,11 @@ func (pr *ParameterRuntime) valuesForParameter(param dsl.Parameter, state *param
 		return nil, false
 	}
 	var offset int
+	state.sourceResolved = !(dsl.AutoAllocatesUniqueRows(param) && pr.allocation == nil)
 	state.values, offset = pr.applyParameterRowAllocationWithOffset(values, param)
 	state.rowOffset, state.rowStride = baseOffset+offset*stride, stride
 	state.loaded = true
-	return state.values, true
+	return state.values, len(state.values) > 0
 }
 
 func (pr *ParameterRuntime) applyParameterRowAllocation(values []string, param dsl.Parameter) []string {

@@ -765,3 +765,1329 @@ func TestPruneStaleImportedCredentialTargetsPreservesSiblingsNestedRequestsAndSe
 		}
 	}
 }
+
+func TestPreparePersistentLibraryScriptAlignsDataSourceAndParameterCredentialTargets(t *testing.T) {
+	t.Parallel()
+
+	const (
+		credMerge1  = "synth-merge-cred-9101"
+		credMerge2  = "synth-merge-cred-9102"
+		inlineParam = "synth-inline-param-9103"
+		recSecret   = "synth-recorded-col-9104"
+	)
+
+	rawPrior := &dsl.Script{
+		Name:     "jagged-merge-cred-alignment",
+		Version:  "1.0",
+		Protocol: "http",
+		Config:   dsl.ScriptConfig{BaseURL: "https://api.example.test"},
+		DataSources: []dsl.DataSource{
+			{
+				Name:           "users",
+				Type:           "csv",
+				FirstRowHeader: true,
+				InlineData:     "username\nu1\nu2\nu3\nu4\n",
+			},
+			{
+				Name:           "inputs",
+				Type:           "csv",
+				FirstRowHeader: true,
+				InlineData:     "val\n" + credMerge1 + "\n" + credMerge2 + "\n",
+			},
+			{
+				Name:           "orders",
+				Type:           "csv",
+				FirstRowHeader: true,
+				InlineData:     "order_id\nORD-100\nORD-200\n",
+			},
+			{
+				Name:           "recorded_inputs",
+				Type:           "csv",
+				FirstRowHeader: true,
+				InlineData:     "user,neutral_col\nalice," + recSecret + "\n",
+			},
+		},
+		Parameters: []dsl.Parameter{
+			{Name: "username", Type: "file", DataSource: "users", Column: "username"},
+			{Name: "p_val", Type: "file", DataSource: "inputs", Column: "val"},
+			{Name: "p_inline", Type: "list", Values: []string{inlineParam}},
+		},
+		Actions: []dsl.Action{{
+			Name:   "Call API",
+			Type:   "request",
+			Method: "POST",
+			Target: "/v1/orders",
+			Body:   `{"u":"{{param.username}}","v":"{{param.p_val}}","i":"{{param.p_inline}}","r":"{{data.recorded_inputs.neutral_col}}"}`,
+		}},
+		Metadata: &dsl.ScriptMetadata{
+			Import: &dsl.ImportMetadata{
+				Source: "har",
+				Preserved: map[string]any{
+					dsl.ImportPreservedCredentialPolicyKey: dsl.ImportPreservedCredentialPolicyPreserve,
+					dsl.ImportPreservedCredentialTargetsMetadataKey: []any{
+						map[string]any{"field": "data_sources[1].inline_data", "index": 1, "pointer": "val"},
+						map[string]any{"field": "parameters[2].values", "index": 2},
+					},
+					"recorded_input_secret_columns": []any{"neutral_col"},
+				},
+			},
+		},
+	}
+
+	prior, err := PreparePersistentImportedLibraryScript(rawPrior, nil, "har")
+	if err != nil {
+		t.Fatalf("PreparePersistentImportedLibraryScript: %v", err)
+	}
+
+	// Case A: Merge users (4 rows) + inputs (2 rows) into merged_parameters at data_sources[0],
+	// reorder p_inline to parameters[0], and rename recorded_inputs column neutral_col -> renamed_col.
+	mergedCandidate := CloneScriptDefinition(prior)
+	mergedCandidate.DataSources = []dsl.DataSource{
+		{
+			Name:           "merged_parameters",
+			Type:           "csv",
+			FirstRowHeader: true,
+			InlineData:     "username,p_val\nu1," + credMerge1 + "\nu2," + credMerge2 + "\nu3,\nu4,\n",
+			ColumnRowCounts: map[string]int{
+				"username": 4,
+				"p_val":    2,
+			},
+		},
+		prior.DataSources[2],
+		{
+			Name:           "recorded_inputs",
+			Type:           "csv",
+			FirstRowHeader: true,
+			InlineData:     "user,renamed_col\nalice," + recSecret + "\n",
+		},
+	}
+	mergedCandidate.Parameters = []dsl.Parameter{
+		{Name: "p_inline", Type: "list", Values: []string{inlineParam}},
+		{Name: "username", Type: "file", DataSource: "merged_parameters", Column: "username"},
+		{Name: "p_val", Type: "file", DataSource: "merged_parameters", Column: "p_val"},
+	}
+	mergedCandidate.Actions[0].Body = `{"u":"{{param.username}}","v":"{{param.p_val}}","i":"{{param.p_inline}}","r":"{{data.recorded_inputs.renamed_col}}"}`
+
+	savedMerged, err := PreparePersistentLibraryScript(mergedCandidate, prior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(mergedCandidate): %v", err)
+	}
+
+	vals, err := engine.ImportedCredentialValues(savedMerged)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedMerged): %v", err)
+	}
+	for _, want := range []string{credMerge1, credMerge2, inlineParam} {
+		if !slices.Contains(vals, want) {
+			t.Fatalf("ImportedCredentialValues missing %q after merge/reorder: %v", want, vals)
+		}
+	}
+	if slices.Contains(vals, "ORD-100") || slices.Contains(vals, "u1") {
+		t.Fatalf("ImportedCredentialValues misbound non-credential cells: %v", vals)
+	}
+
+	recCols := ImportPreservedStringSlice(savedMerged.Metadata.Import.Preserved["recorded_input_secret_columns"])
+	if !slices.Equal(recCols, []string{"renamed_col"}) {
+		t.Fatalf("recorded_input_secret_columns = %#v, want [renamed_col]", recCols)
+	}
+
+	// Even without credential_parameter_names (or if p_val is later deleted while merged_parameters keeps p_val),
+	// MaskScriptSecrets must still mask credMerge1, credMerge2, inlineParam, and recSecret.
+	maskedMerged := MaskScriptSecrets(savedMerged)
+	encodedMerged, err := json.Marshal(maskedMerged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{credMerge1, credMerge2, inlineParam, recSecret} {
+		if strings.Contains(string(encodedMerged), secret) {
+			t.Fatalf("MaskScriptSecrets(savedMerged) leaked %q: %s", secret, string(encodedMerged))
+		}
+	}
+
+	// Case B: Delete inputs (data_sources[1]) and p_inline so orders shifts from data_sources[2] to data_sources[1].
+	// Deleted locators must be dropped rather than misbound onto shifted orders.
+	deletedCandidate := CloneScriptDefinition(prior)
+	deletedCandidate.DataSources = []dsl.DataSource{
+		prior.DataSources[0],
+		prior.DataSources[2],
+		prior.DataSources[3],
+	}
+	deletedCandidate.Parameters = []dsl.Parameter{
+		prior.Parameters[0],
+	}
+	deletedCandidate.Actions[0].Body = `{"u":"{{param.username}}"}`
+
+	savedDeleted, err := PreparePersistentLibraryScript(deletedCandidate, prior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(deletedCandidate): %v", err)
+	}
+	if _, hasTargets := savedDeleted.Metadata.Import.Preserved[dsl.ImportPreservedCredentialTargetsMetadataKey]; hasTargets {
+		t.Fatalf("expected deleted data_source/parameter credential targets to be dropped, got %#v", savedDeleted.Metadata.Import.Preserved[dsl.ImportPreservedCredentialTargetsMetadataKey])
+	}
+	deletedVals, err := engine.ImportedCredentialValues(savedDeleted)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedDeleted): %v", err)
+	}
+	if !slices.Equal(deletedVals, []string{recSecret}) {
+		t.Fatalf("expected only surviving recorded_inputs secret %q without misbinding shifted orders, got %v", recSecret, deletedVals)
+	}
+
+	// Case C: Rebind p_val to pre-existing users.username while inputs (data_sources[1]) still exists,
+	// and convert p_inline from inline list to file reading users.username (clearing Values).
+	// Neither edit may taint pre-existing users.username ("u1", "u2") as a credential column.
+	reboundCandidate := CloneScriptDefinition(prior)
+	reboundCandidate.Parameters = []dsl.Parameter{
+		{Name: "username", Type: "file", DataSource: "users", Column: "username"},
+		{Name: "p_val", Type: "file", DataSource: "users", Column: "username"},
+		{Name: "p_inline", Type: "file", DataSource: "users", Column: "username"},
+	}
+	savedRebound, err := PreparePersistentLibraryScript(reboundCandidate, prior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(reboundCandidate): %v", err)
+	}
+	reboundVals, err := engine.ImportedCredentialValues(savedRebound)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedRebound): %v", err)
+	}
+	if slices.Contains(reboundVals, "u1") || slices.Contains(reboundVals, "u2") {
+		t.Fatalf("rebound parameters falsely tainted users.username: %v", reboundVals)
+	}
+	for _, want := range []string{credMerge1, credMerge2, recSecret} {
+		if !slices.Contains(reboundVals, want) {
+			t.Fatalf("ImportedCredentialValues(savedRebound) lost %q: %v", want, reboundVals)
+		}
+	}
+	maskedRebound := MaskScriptSecrets(savedRebound)
+	if !strings.Contains(maskedRebound.DataSources[0].InlineData, "u1") {
+		t.Fatalf("MaskScriptSecrets(savedRebound) falsely masked users.username: %q", maskedRebound.DataSources[0].InlineData)
+	}
+
+	// Case D: Delete inputs (data_sources[1]) AND rebind p_val onto pre-existing users.username.
+	// Because users.username already existed in prior, it must NOT be tainted by deleted inputs' locator.
+	deleteAndRebind := CloneScriptDefinition(prior)
+	deleteAndRebind.DataSources = []dsl.DataSource{
+		prior.DataSources[0],
+		prior.DataSources[2],
+		prior.DataSources[3],
+	}
+	deleteAndRebind.Parameters = []dsl.Parameter{
+		{Name: "username", Type: "file", DataSource: "users", Column: "username"},
+		{Name: "p_val", Type: "file", DataSource: "users", Column: "username"},
+	}
+	savedDeleteAndRebind, err := PreparePersistentLibraryScript(deleteAndRebind, prior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(deleteAndRebind): %v", err)
+	}
+	deleteAndRebindVals, err := engine.ImportedCredentialValues(savedDeleteAndRebind)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedDeleteAndRebind): %v", err)
+	}
+	if !slices.Equal(deleteAndRebindVals, []string{recSecret}) {
+		t.Fatalf("deleteAndRebind tainted non-credential column: got %v, want [%q]", deleteAndRebindVals, recSecret)
+	}
+
+	// Case E: Template-backed {{data.<source>.<col>}} merge and parameterless dataset rename
+	// preserve data_sources[N].inline_data locators without tainting sibling merged columns.
+	const (
+		tmplCred1 = "synth-tmpl-cred-9201"
+		tmplCred2 = "synth-tmpl-cred-9202"
+	)
+	rawTemplatePrior := &dsl.Script{
+		Name:     "template-cred-merge",
+		Version:  "1.0",
+		Protocol: "http",
+		Config:   dsl.ScriptConfig{BaseURL: "https://api.example.test"},
+		DataSources: []dsl.DataSource{
+			{
+				Name:           "creds",
+				Type:           "csv",
+				FirstRowHeader: true,
+				InlineData:     "val\n" + tmplCred1 + "\n" + tmplCred2 + "\n",
+			},
+			{
+				Name:           "regions",
+				Type:           "csv",
+				FirstRowHeader: true,
+				InlineData:     "region\nUS\nCA\nEU\n",
+			},
+		},
+		Actions: []dsl.Action{{
+			Name:   "Call Template API",
+			Type:   "request",
+			Method: "GET",
+			Target: "/v1/items?token={{data.creds.val}}&region={{data.regions.region}}",
+		}},
+		Metadata: &dsl.ScriptMetadata{
+			Import: &dsl.ImportMetadata{
+				Source: "har",
+				Preserved: map[string]any{
+					dsl.ImportPreservedCredentialPolicyKey: dsl.ImportPreservedCredentialPolicyPreserve,
+					dsl.ImportPreservedCredentialTargetsMetadataKey: []any{
+						map[string]any{"field": "data_sources[0].inline_data", "pointer": "val"},
+					},
+				},
+			},
+		},
+	}
+	templatePrior, err := PreparePersistentImportedLibraryScript(rawTemplatePrior, nil, "har")
+	if err != nil {
+		t.Fatalf("PreparePersistentImportedLibraryScript(rawTemplatePrior): %v", err)
+	}
+
+	templateMergedCandidate := CloneScriptDefinition(templatePrior)
+	templateMergedCandidate.DataSources = []dsl.DataSource{{
+		Name:            "merged_parameters",
+		Type:            "csv",
+		FirstRowHeader:  true,
+		InlineData:      "secret_val,region\n" + tmplCred1 + ",US\n" + tmplCred2 + ",CA\n,EU\n",
+		ColumnRowCounts: map[string]int{"secret_val": 2, "region": 3},
+	}}
+	templateMergedCandidate.Actions[0].Target = "/v1/items?region={{data.merged_parameters.region}}&token={{data.merged_parameters.secret_val}}"
+
+	savedTemplateMerged, err := PreparePersistentLibraryScript(templateMergedCandidate, templatePrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(templateMergedCandidate): %v", err)
+	}
+	tmplVals, err := engine.ImportedCredentialValues(savedTemplateMerged)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedTemplateMerged): %v", err)
+	}
+	if !slices.Equal(tmplVals, []string{tmplCred1, tmplCred2}) {
+		t.Fatalf("ImportedCredentialValues(savedTemplateMerged) = %v, want [%q %q]", tmplVals, tmplCred1, tmplCred2)
+	}
+	maskedTemplateMerged := MaskScriptSecrets(savedTemplateMerged)
+	if strings.Contains(maskedTemplateMerged.DataSources[0].InlineData, tmplCred1) ||
+		!strings.Contains(maskedTemplateMerged.DataSources[0].InlineData, "US") {
+		t.Fatalf("unexpected MaskScriptSecrets(savedTemplateMerged) CSV: %q", maskedTemplateMerged.DataSources[0].InlineData)
+	}
+
+	// Deleting creds and introducing an unrelated meta.env template in the same string must NOT taint meta.env.
+	deletedCredsWithNewMeta := CloneScriptDefinition(templatePrior)
+	deletedCredsWithNewMeta.DataSources = []dsl.DataSource{
+		templatePrior.DataSources[1],
+		{
+			Name:           "meta",
+			Type:           "csv",
+			FirstRowHeader: true,
+			InlineData:     "env\nprod\nstaging\n",
+		},
+	}
+	deletedCredsWithNewMeta.Actions[0].Target = "/v1/items?env={{data.meta.env}}&region={{data.regions.region}}"
+	savedDeletedCredsMeta, err := PreparePersistentLibraryScript(deletedCredsWithNewMeta, templatePrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(deletedCredsWithNewMeta): %v", err)
+	}
+	metaVals, err := engine.ImportedCredentialValues(savedDeletedCredsMeta)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedDeletedCredsMeta): %v", err)
+	}
+	if len(metaVals) != 0 {
+		t.Fatalf("deleted creds falsely tainted unrelated meta.env: %v", metaVals)
+	}
+
+	// Parameterless dataset rename (creds -> auth_inputs) with no template change still keeps locator.
+	templatelessPrior := CloneScriptDefinition(templatePrior)
+	templatelessPrior.Actions[0].Target = "/v1/static"
+	templatelessRenamed := CloneScriptDefinition(templatelessPrior)
+	templatelessRenamed.DataSources[0].Name = "auth_inputs"
+	savedTemplatelessRenamed, err := PreparePersistentLibraryScript(templatelessRenamed, templatelessPrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(templatelessRenamed): %v", err)
+	}
+	renamedVals, err := engine.ImportedCredentialValues(savedTemplatelessRenamed)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedTemplatelessRenamed): %v", err)
+	}
+	if !slices.Equal(renamedVals, []string{tmplCred1, tmplCred2}) {
+		t.Fatalf("ImportedCredentialValues(savedTemplatelessRenamed) = %v, want [%q %q]", renamedVals, tmplCred1, tmplCred2)
+	}
+
+	// Case F: Values-overridden file/list credential parameters with residual DataSource (including empty Column)
+	// mask inline Values without redacting unrelated data source columns.
+	valuesOverrideScript := &dsl.Script{
+		Name:     "values-override-residual-datasource",
+		Version:  "1.0",
+		Protocol: "http",
+		Config:   dsl.ScriptConfig{BaseURL: "https://api.example.test"},
+		DataSources: []dsl.DataSource{{
+			Name:           "users",
+			Type:           "csv",
+			FirstRowHeader: true,
+			InlineData:     "username,region\nalice,US\nbob,CA\n",
+		}},
+		Parameters: []dsl.Parameter{
+			{Name: "api_password", Type: "file", Values: []string{"inline-file-secret-1"}, DataSource: "users", Column: "username"},
+			{Name: "auth_token", Type: "list", Values: []string{"inline-list-secret-2"}, DataSource: "users", Column: ""},
+		},
+		Metadata: &dsl.ScriptMetadata{
+			Import: &dsl.ImportMetadata{
+				Source: "har",
+				Preserved: map[string]any{
+					dsl.ImportPreservedCredentialParameterNamesKey: []string{"api_password", "auth_token"},
+				},
+			},
+		},
+	}
+	maskedValuesOverride := MaskScriptSecrets(valuesOverrideScript)
+	if !strings.Contains(maskedValuesOverride.DataSources[0].InlineData, "alice") ||
+		!strings.Contains(maskedValuesOverride.DataSources[0].InlineData, "US") {
+		t.Fatalf("Values-overridden credential parameter falsely redacted users data_source: %q", maskedValuesOverride.DataSources[0].InlineData)
+	}
+	if strings.Contains(maskedValuesOverride.Parameters[0].Values[0], "inline-file-secret-1") ||
+		strings.Contains(maskedValuesOverride.Parameters[1].Values[0], "inline-list-secret-2") {
+		t.Fatalf("Values-overridden credential parameter leaked inline Values: %#v", maskedValuesOverride.Parameters)
+	}
+	overrideVals, err := engine.ImportedCredentialValues(valuesOverrideScript)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(valuesOverrideScript): %v", err)
+	}
+	if slices.Contains(overrideVals, "alice") || slices.Contains(overrideVals, "bob") {
+		t.Fatalf("ImportedCredentialValues collected residual DataSource column when Values overrode it: %v", overrideVals)
+	}
+
+	// Case G: Mixed {{data.*}} and {{var.*}} references in the same string preserve {{var.<src>.<col>}} transitions.
+	mixedRefsPrior := &dsl.Script{
+		ID:       "mixed-data-var-refs",
+		Name:     "Mixed Data and Var Refs",
+		Version:  "1.0.0",
+		Protocol: "http",
+		Config:   dsl.ScriptConfig{BaseURL: "https://api.synthetic.example.test"},
+		DataSources: []dsl.DataSource{
+			{Name: "creds", Type: "csv", FirstRowHeader: true, InlineData: "val\n" + tmplCred1 + "\n"},
+			{Name: "regions", Type: "csv", FirstRowHeader: true, InlineData: "region\nUS\n"},
+		},
+		Actions: []dsl.Action{{
+			Name:   "Mixed Ref Request",
+			Type:   "request",
+			Method: "GET",
+			Target: "/v1/items?region={{data.regions.region}}&token={{var.creds.val}}",
+		}},
+		Metadata: &dsl.ScriptMetadata{
+			Import: &dsl.ImportMetadata{
+				Source: "har",
+				Preserved: map[string]any{
+					dsl.ImportPreservedCredentialPolicyKey: dsl.ImportPreservedCredentialPolicyPreserve,
+					dsl.ImportPreservedCredentialTargetsMetadataKey: []any{
+						map[string]any{"field": "data_sources[0].inline_data", "pointer": "val"},
+					},
+				},
+			},
+		},
+	}
+	mixedPriorSaved, err := PreparePersistentImportedLibraryScript(mixedRefsPrior, nil, "har")
+	if err != nil {
+		t.Fatalf("PreparePersistentImportedLibraryScript(mixedRefsPrior): %v", err)
+	}
+	mixedCandidate := CloneScriptDefinition(mixedPriorSaved)
+	mixedCandidate.DataSources = []dsl.DataSource{{
+		Name:           "merged_parameters",
+		Type:           "csv",
+		FirstRowHeader: true,
+		InlineData:     "region,secret_val\nUS," + tmplCred1 + "\n",
+	}}
+	mixedCandidate.Actions[0].Target = "/v1/items?region={{data.merged_parameters.region}}&token={{var.merged_parameters.secret_val}}"
+	savedMixed, err := PreparePersistentLibraryScript(mixedCandidate, mixedPriorSaved)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(mixedCandidate): %v", err)
+	}
+	mixedVals, err := engine.ImportedCredentialValues(savedMixed)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedMixed): %v", err)
+	}
+	if !slices.Equal(mixedVals, []string{tmplCred1}) {
+		t.Fatalf("ImportedCredentialValues(savedMixed) = %v, want [%q]", mixedVals, tmplCred1)
+	}
+
+	// Case H: 1-to-1 fallback must NOT taint a newly added header-only/external dataset when an inline credential column is deleted,
+	// nor taint a newly added populated dataset when an external/header-only credential column is deleted.
+	deletedInlineWithEmptyMeta := CloneScriptDefinition(mixedPriorSaved)
+	deletedInlineWithEmptyMeta.DataSources = []dsl.DataSource{
+		mixedPriorSaved.DataSources[1],
+		{Name: "meta", Type: "csv", FirstRowHeader: true, InlineData: "env\n"},
+	}
+	deletedInlineWithEmptyMeta.Actions[0].Target = "/v1/items?region={{data.regions.region}}&env={{data.meta.env}}"
+	savedDeletedInlineEmptyMeta, err := PreparePersistentLibraryScript(deletedInlineWithEmptyMeta, mixedPriorSaved)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(deletedInlineWithEmptyMeta): %v", err)
+	}
+	if _, hasTargets := savedDeletedInlineEmptyMeta.Metadata.Import.Preserved[dsl.ImportPreservedCredentialTargetsMetadataKey]; hasTargets {
+		t.Fatalf("deleted inline creds falsely attached credential target to empty meta.env: %#v", savedDeletedInlineEmptyMeta.Metadata.Import.Preserved[dsl.ImportPreservedCredentialTargetsMetadataKey])
+	}
+
+	headerOnlyPrior := CloneScriptDefinition(mixedPriorSaved)
+	headerOnlyPrior.DataSources[0].InlineData = "val\n"
+	deletedHeaderOnlyWithPopulatedMeta := CloneScriptDefinition(headerOnlyPrior)
+	deletedHeaderOnlyWithPopulatedMeta.DataSources = []dsl.DataSource{
+		headerOnlyPrior.DataSources[1],
+		{Name: "meta", Type: "csv", FirstRowHeader: true, InlineData: "val\nprod\nstaging\n"},
+	}
+	deletedHeaderOnlyWithPopulatedMeta.Actions[0].Target = "/v1/items?region={{data.regions.region}}&env={{data.meta.val}}"
+	savedDeletedHeaderPopulated, err := PreparePersistentLibraryScript(deletedHeaderOnlyWithPopulatedMeta, headerOnlyPrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(deletedHeaderOnlyWithPopulatedMeta): %v", err)
+	}
+	headerPopulatedVals, err := engine.ImportedCredentialValues(savedDeletedHeaderPopulated)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedDeletedHeaderPopulated): %v", err)
+	}
+	if len(headerPopulatedVals) != 0 {
+		t.Fatalf("deleted header-only creds falsely tainted populated meta.val: %v", headerPopulatedVals)
+	}
+
+	// Case I: Renaming or merging "recorded_inputs" promotes non-keyword recorded_input_secret_columns
+	// into positional data_sources[N].inline_data locators so redaction survives across renames and merges.
+	recorderPriorRaw := &dsl.Script{
+		ID:       "recorder-rename-merge",
+		Name:     "Recorder Rename and Merge",
+		Version:  "1.0.0",
+		Protocol: "http",
+		Config:   dsl.ScriptConfig{BaseURL: "https://api.synthetic.example.test"},
+		DataSources: []dsl.DataSource{
+			{Name: "regions", Type: "csv", FirstRowHeader: true, InlineData: "region\nUS\nCA\n"},
+			{Name: "recorded_inputs", Type: "csv", FirstRowHeader: true, InlineData: "user,pin\nalice," + recSecret + "\n"},
+		},
+		Actions: []dsl.Action{{
+			Name:   "Sign In",
+			Type:   "request",
+			Method: "POST",
+			Target: "/v1/signin?region={{data.regions.region}}&pin={{data.recorded_inputs.pin}}",
+		}},
+		Metadata: &dsl.ScriptMetadata{
+			Import: &dsl.ImportMetadata{
+				Source: "recorder",
+				Preserved: map[string]any{
+					"recorded_input_secret_columns": []string{"pin"},
+				},
+			},
+		},
+	}
+	recorderPrior, err := PreparePersistentImportedLibraryScript(recorderPriorRaw, nil, "recorder")
+	if err != nil {
+		t.Fatalf("PreparePersistentImportedLibraryScript(recorderPriorRaw): %v", err)
+	}
+	recorderMerged := CloneScriptDefinition(recorderPrior)
+	recorderMerged.DataSources = []dsl.DataSource{{
+		Name:           "merged_parameters",
+		Type:           "csv",
+		FirstRowHeader: true,
+		InlineData:     "region,user,auth_code\nUS,alice," + recSecret + "\nCA,,\n",
+		ColumnRowCounts: map[string]int{
+			"region":    2,
+			"user":      1,
+			"auth_code": 1,
+		},
+	}}
+	recorderMerged.Actions[0].Target = "/v1/signin?region={{data.merged_parameters.region}}&pin={{data.merged_parameters.auth_code}}"
+	savedRecorderMerged, err := PreparePersistentLibraryScript(recorderMerged, recorderPrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(recorderMerged): %v", err)
+	}
+	recMergedVals, err := engine.ImportedCredentialValues(savedRecorderMerged)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedRecorderMerged): %v", err)
+	}
+	if !slices.Equal(recMergedVals, []string{recSecret}) {
+		t.Fatalf("ImportedCredentialValues(savedRecorderMerged) = %v, want [%q]", recMergedVals, recSecret)
+	}
+	maskedRecorderMerged := MaskScriptSecrets(savedRecorderMerged)
+	if strings.Contains(maskedRecorderMerged.DataSources[0].InlineData, recSecret) ||
+		!strings.Contains(maskedRecorderMerged.DataSources[0].InlineData, "US") ||
+		!strings.Contains(maskedRecorderMerged.DataSources[0].InlineData, "alice") {
+		t.Fatalf("MaskScriptSecrets(savedRecorderMerged) = %q, want auth_code masked and US/alice preserved", maskedRecorderMerged.DataSources[0].InlineData)
+	}
+
+	// Case J: Multi-reference transition where credential and non-credential columns share a common
+	// sentinel value ("default") disambiguates by distinct values without cross-tainting the sibling column.
+	sharedSentinelPrior := &dsl.Script{
+		ID:       "shared-sentinel-multi-ref",
+		Name:     "Shared Sentinel Multi-Ref",
+		Version:  "1.0.0",
+		Protocol: "http",
+		Config:   dsl.ScriptConfig{BaseURL: "https://api.synthetic.example.test"},
+		DataSources: []dsl.DataSource{
+			{Name: "creds", Type: "csv", FirstRowHeader: true, InlineData: "secret\ndefault\n" + tmplCred1 + "\n"},
+			{Name: "env", Type: "csv", FirstRowHeader: true, InlineData: "mode\ndefault\nprod\n"},
+		},
+		Actions: []dsl.Action{{
+			Name:   "Shared Sentinel Call",
+			Type:   "request",
+			Method: "GET",
+			Target: "/v1/run?a={{data.creds.secret}}&b={{data.env.mode}}",
+		}},
+		Metadata: &dsl.ScriptMetadata{
+			Import: &dsl.ImportMetadata{
+				Source: "har",
+				Preserved: map[string]any{
+					dsl.ImportPreservedCredentialPolicyKey: dsl.ImportPreservedCredentialPolicyPreserve,
+					dsl.ImportPreservedCredentialTargetsMetadataKey: []any{
+						map[string]any{"field": "data_sources[0].inline_data", "pointer": "secret"},
+					},
+				},
+			},
+		},
+	}
+	sentinelPriorSaved, err := PreparePersistentImportedLibraryScript(sharedSentinelPrior, nil, "har")
+	if err != nil {
+		t.Fatalf("PreparePersistentImportedLibraryScript(sharedSentinelPrior): %v", err)
+	}
+	sentinelMerged := CloneScriptDefinition(sentinelPriorSaved)
+	sentinelMerged.DataSources = []dsl.DataSource{{
+		Name:           "merged",
+		Type:           "csv",
+		FirstRowHeader: true,
+		InlineData:     "col_a,p_mode\ndefault,default\n" + tmplCred1 + ",prod\n",
+	}}
+	sentinelMerged.Actions[0].Target = "/v1/run?a={{data.merged.col_a}}&b={{data.merged.p_mode}}"
+	savedSentinelMerged, err := PreparePersistentLibraryScript(sentinelMerged, sentinelPriorSaved)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(sentinelMerged): %v", err)
+	}
+	sentinelVals, err := engine.ImportedCredentialValues(savedSentinelMerged)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedSentinelMerged): %v", err)
+	}
+	if !slices.Contains(sentinelVals, tmplCred1) || slices.Contains(sentinelVals, "prod") {
+		t.Fatalf("ImportedCredentialValues(savedSentinelMerged) = %v, want %q included and \"prod\" excluded", sentinelVals, tmplCred1)
+	}
+
+	// Case K: Same-name dataset keeping its name ("creds") while renaming + adding a column or renaming two columns
+	// preserves template-backed data_sources[N].inline_data credential locators without tainting sibling columns.
+	sameNamePriorRaw := &dsl.Script{
+		ID:       "same-name-multi-col-rename",
+		Name:     "Same Name Multi Column Rename",
+		Version:  "1.0.0",
+		Protocol: "http",
+		Config:   dsl.ScriptConfig{BaseURL: "https://api.synthetic.example.test"},
+		DataSources: []dsl.DataSource{{
+			Name:           "creds",
+			Type:           "csv",
+			FirstRowHeader: true,
+			InlineData:     "c1,c2\n" + tmplCred1 + ",plain_c2\n",
+		}},
+		Actions: []dsl.Action{{
+			Name:   "Same Name Call",
+			Type:   "request",
+			Method: "GET",
+			Target: "/v1/run?a={{data.creds.c1}}&b={{data.creds.c2}}",
+		}},
+		Metadata: &dsl.ScriptMetadata{
+			Import: &dsl.ImportMetadata{
+				Source: "har",
+				Preserved: map[string]any{
+					dsl.ImportPreservedCredentialPolicyKey: dsl.ImportPreservedCredentialPolicyPreserve,
+					dsl.ImportPreservedCredentialTargetsMetadataKey: []any{
+						map[string]any{"field": "data_sources[0].inline_data", "pointer": "c1"},
+					},
+				},
+			},
+		},
+	}
+	sameNamePrior, err := PreparePersistentImportedLibraryScript(sameNamePriorRaw, nil, "har")
+	if err != nil {
+		t.Fatalf("PreparePersistentImportedLibraryScript(sameNamePriorRaw): %v", err)
+	}
+
+	// K1: Keep dataset name "creds", rename c1 -> col_a, keep c2, and add a new column region.
+	sameNameRenameAdd := CloneScriptDefinition(sameNamePrior)
+	sameNameRenameAdd.DataSources = []dsl.DataSource{{
+		Name:           "creds",
+		Type:           "csv",
+		FirstRowHeader: true,
+		InlineData:     "col_a,c2,region\n" + tmplCred1 + ",plain_c2,US\n",
+	}}
+	sameNameRenameAdd.Actions[0].Target = "/v1/run?a={{data.creds.col_a}}&b={{data.creds.c2}}&r={{data.creds.region}}"
+	savedRenameAdd, err := PreparePersistentLibraryScript(sameNameRenameAdd, sameNamePrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(sameNameRenameAdd): %v", err)
+	}
+	renameAddVals, err := engine.ImportedCredentialValues(savedRenameAdd)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedRenameAdd): %v", err)
+	}
+	if !slices.Equal(renameAddVals, []string{tmplCred1}) {
+		t.Fatalf("ImportedCredentialValues(savedRenameAdd) = %v, want [%q]", renameAddVals, tmplCred1)
+	}
+	maskedRenameAdd := MaskScriptSecrets(savedRenameAdd)
+	if strings.Contains(maskedRenameAdd.DataSources[0].InlineData, tmplCred1) ||
+		!strings.Contains(maskedRenameAdd.DataSources[0].InlineData, "plain_c2") ||
+		!strings.Contains(maskedRenameAdd.DataSources[0].InlineData, "US") {
+		t.Fatalf("MaskScriptSecrets(savedRenameAdd) = %q, want col_a masked and plain_c2/US preserved", maskedRenameAdd.DataSources[0].InlineData)
+	}
+
+	// K2: Keep dataset name "creds" and rename both c1 -> alpha and c2 -> beta simultaneously.
+	sameNameDoubleRename := CloneScriptDefinition(sameNamePrior)
+	sameNameDoubleRename.DataSources = []dsl.DataSource{{
+		Name:           "creds",
+		Type:           "csv",
+		FirstRowHeader: true,
+		InlineData:     "alpha,beta\n" + tmplCred1 + ",plain_c2\n",
+	}}
+	sameNameDoubleRename.Actions[0].Target = "/v1/run?a={{data.creds.alpha}}&b={{data.creds.beta}}"
+	savedDoubleRename, err := PreparePersistentLibraryScript(sameNameDoubleRename, sameNamePrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(savedDoubleRename): %v", err)
+	}
+	doubleRenameVals, err := engine.ImportedCredentialValues(savedDoubleRename)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedDoubleRename): %v", err)
+	}
+	if !slices.Equal(doubleRenameVals, []string{tmplCred1}) {
+		t.Fatalf("ImportedCredentialValues(savedDoubleRename) = %v, want [%q]", doubleRenameVals, tmplCred1)
+	}
+	maskedDoubleRename := MaskScriptSecrets(savedDoubleRename)
+	if strings.Contains(maskedDoubleRename.DataSources[0].InlineData, tmplCred1) ||
+		!strings.Contains(maskedDoubleRename.DataSources[0].InlineData, "plain_c2") {
+		t.Fatalf("MaskScriptSecrets(savedDoubleRename) = %q, want alpha masked and plain_c2 preserved", maskedDoubleRename.DataSources[0].InlineData)
+	}
+
+	// Case L: Replacing all columns of "recorded_inputs" at equal width (diffCount == 2) without parameter/template
+	// transitions drops the deleted secret column rather than positionally tainting the new non-secret columns.
+	recMultiPriorRaw := &dsl.Script{
+		ID:       "recorded-inputs-multi-replace",
+		Name:     "Recorded Inputs Multi Replace",
+		Version:  "1.0.0",
+		Protocol: "http",
+		Config:   dsl.ScriptConfig{BaseURL: "https://api.synthetic.example.test"},
+		DataSources: []dsl.DataSource{{
+			Name:           "recorded_inputs",
+			Type:           "csv",
+			FirstRowHeader: true,
+			InlineData:     "pin,note\n" + recSecret + ",memo\n",
+		}},
+		Actions: []dsl.Action{{
+			Name:   "Static Ping",
+			Type:   "request",
+			Method: "GET",
+			Target: "/v1/ping",
+		}},
+		Metadata: &dsl.ScriptMetadata{
+			Import: &dsl.ImportMetadata{
+				Source: "recorder",
+				Preserved: map[string]any{
+					"recorded_input_secret_columns": []string{"pin"},
+				},
+			},
+		},
+	}
+	recMultiPrior, err := PreparePersistentImportedLibraryScript(recMultiPriorRaw, nil, "recorder")
+	if err != nil {
+		t.Fatalf("PreparePersistentImportedLibraryScript(recMultiPriorRaw): %v", err)
+	}
+	recMultiReplaced := CloneScriptDefinition(recMultiPrior)
+	recMultiReplaced.DataSources = []dsl.DataSource{{
+		Name:           "recorded_inputs",
+		Type:           "csv",
+		FirstRowHeader: true,
+		InlineData:     "region,tier\nUS,gold\n",
+	}}
+	savedRecMultiReplaced, err := PreparePersistentLibraryScript(recMultiReplaced, recMultiPrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(recMultiReplaced): %v", err)
+	}
+	if _, hasRecCols := savedRecMultiReplaced.Metadata.Import.Preserved["recorded_input_secret_columns"]; hasRecCols {
+		t.Fatalf("expected recorded_input_secret_columns to be dropped on diffCount==2 replacement, got %#v", savedRecMultiReplaced.Metadata.Import.Preserved["recorded_input_secret_columns"])
+	}
+	recMultiVals, err := engine.ImportedCredentialValues(savedRecMultiReplaced)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedRecMultiReplaced): %v", err)
+	}
+	if len(recMultiVals) != 0 {
+		t.Fatalf("ImportedCredentialValues(savedRecMultiReplaced) falsely tainted replaced recorded_inputs columns: %v", recMultiVals)
+	}
+	maskedRecMulti := MaskScriptSecrets(savedRecMultiReplaced)
+	if !strings.Contains(maskedRecMulti.DataSources[0].InlineData, "US") ||
+		!strings.Contains(maskedRecMulti.DataSources[0].InlineData, "gold") {
+		t.Fatalf("MaskScriptSecrets(savedRecMultiReplaced) falsely masked replaced columns: %q", maskedRecMulti.DataSources[0].InlineData)
+	}
+
+	// Case M: Extracting or splitting a credential column out of a surviving dataset ("recorded_inputs" or "creds")
+	// aligns the moved column onto the destination dataset without dropping the locator or tainting surviving columns.
+	recExtractCand := CloneScriptDefinition(recorderPrior)
+	recExtractCand.DataSources = []dsl.DataSource{
+		recorderPrior.DataSources[0],
+		{Name: "recorded_inputs", Type: "csv", FirstRowHeader: true, InlineData: "user\nalice\n"},
+		{Name: "auth_pins", Type: "csv", FirstRowHeader: true, InlineData: "pin\n" + recSecret + "\n"},
+	}
+	recExtractCand.Actions[0].Target = "/v1/signin?region={{data.regions.region}}&pin={{data.auth_pins.pin}}"
+	savedRecExtract, err := PreparePersistentLibraryScript(recExtractCand, recorderPrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(recExtractCand): %v", err)
+	}
+	if _, hasRecCols := savedRecExtract.Metadata.Import.Preserved["recorded_input_secret_columns"]; hasRecCols {
+		t.Fatalf("expected recorded_input_secret_columns cleared when pin moved out, got %#v", savedRecExtract.Metadata.Import.Preserved["recorded_input_secret_columns"])
+	}
+	recExtractVals, err := engine.ImportedCredentialValues(savedRecExtract)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedRecExtract): %v", err)
+	}
+	if !slices.Equal(recExtractVals, []string{recSecret}) {
+		t.Fatalf("ImportedCredentialValues(savedRecExtract) = %v, want [%q]", recExtractVals, recSecret)
+	}
+	maskedRecExtract := MaskScriptSecrets(savedRecExtract)
+	if strings.Contains(maskedRecExtract.DataSources[2].InlineData, recSecret) ||
+		!strings.Contains(maskedRecExtract.DataSources[1].InlineData, "alice") {
+		t.Fatalf("MaskScriptSecrets(savedRecExtract) = (%q, %q), want auth_pins.pin masked and recorded_inputs.user preserved", maskedRecExtract.DataSources[1].InlineData, maskedRecExtract.DataSources[2].InlineData)
+	}
+
+	// M2: Split "pin" from "recorded_inputs" across both "recorded_inputs.new_pin" and "auth_pins.pin".
+	const recSplitSecret = "synth-rec-split-8821"
+	recSplitPriorRaw := &dsl.Script{
+		ID:       "recorder-split-pin",
+		Name:     "Recorder Split Pin",
+		Version:  "1.0.0",
+		Protocol: "http",
+		Config:   dsl.ScriptConfig{BaseURL: "https://api.synthetic.example.test"},
+		DataSources: []dsl.DataSource{{
+			Name:           "recorded_inputs",
+			Type:           "csv",
+			FirstRowHeader: true,
+			InlineData:     "user,pin\nalice," + recSecret + "\nbob," + recSplitSecret + "\n",
+		}},
+		Actions: []dsl.Action{
+			{Name: "Step 1", Type: "request", Method: "POST", Target: "/v1/one?pin={{data.recorded_inputs.pin}}"},
+			{Name: "Step 2", Type: "request", Method: "POST", Target: "/v1/two?pin={{data.recorded_inputs.pin}}"},
+		},
+		Metadata: &dsl.ScriptMetadata{
+			Import: &dsl.ImportMetadata{
+				Source: "recorder",
+				Preserved: map[string]any{
+					"recorded_input_secret_columns": []string{"pin"},
+				},
+			},
+		},
+	}
+	recSplitPrior, err := PreparePersistentImportedLibraryScript(recSplitPriorRaw, nil, "recorder")
+	if err != nil {
+		t.Fatalf("PreparePersistentImportedLibraryScript(recSplitPriorRaw): %v", err)
+	}
+	recSplitCand := CloneScriptDefinition(recSplitPrior)
+	recSplitCand.DataSources = []dsl.DataSource{
+		{Name: "recorded_inputs", Type: "csv", FirstRowHeader: true, InlineData: "user,new_pin\nalice," + recSecret + "\n"},
+		{Name: "auth_pins", Type: "csv", FirstRowHeader: true, InlineData: "pin\n" + recSplitSecret + "\n"},
+	}
+	recSplitCand.Actions[0].Target = "/v1/one?pin={{data.recorded_inputs.new_pin}}"
+	recSplitCand.Actions[1].Target = "/v1/two?pin={{data.auth_pins.pin}}"
+	savedRecSplit, err := PreparePersistentLibraryScript(recSplitCand, recSplitPrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(recSplitCand): %v", err)
+	}
+	if gotRecCols := ImportPreservedStringSlice(savedRecSplit.Metadata.Import.Preserved["recorded_input_secret_columns"]); !slices.Equal(gotRecCols, []string{"new_pin"}) {
+		t.Fatalf("recorded_input_secret_columns after split = %#v, want [new_pin]", gotRecCols)
+	}
+	if rawSplitTargets, err := json.Marshal(savedRecSplit.Metadata.Import.Preserved[dsl.ImportPreservedCredentialTargetsMetadataKey]); err != nil || strings.Contains(string(rawSplitTargets), "_split_cross_dataset") {
+		t.Fatalf("split marker leaked into preserved metadata: %s (err=%v)", string(rawSplitTargets), err)
+	}
+	recSplitVals, err := engine.ImportedCredentialValues(savedRecSplit)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedRecSplit): %v", err)
+	}
+	if !slices.Contains(recSplitVals, recSecret) || !slices.Contains(recSplitVals, recSplitSecret) || slices.Contains(recSplitVals, "alice") {
+		t.Fatalf("ImportedCredentialValues(savedRecSplit) = %v, want %q and %q without alice", recSplitVals, recSecret, recSplitSecret)
+	}
+
+	// M3: Extract c1 out of surviving "creds" (keeping c2) into "auth_pins.c1".
+	sameNameExtract := CloneScriptDefinition(sameNamePrior)
+	sameNameExtract.DataSources = []dsl.DataSource{
+		{Name: "creds", Type: "csv", FirstRowHeader: true, InlineData: "c2\nplain_c2\n"},
+		{Name: "auth_pins", Type: "csv", FirstRowHeader: true, InlineData: "c1\n" + tmplCred1 + "\n"},
+	}
+	sameNameExtract.Actions[0].Target = "/v1/run?a={{data.auth_pins.c1}}&b={{data.creds.c2}}"
+	savedSameNameExtract, err := PreparePersistentLibraryScript(sameNameExtract, sameNamePrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(sameNameExtract): %v", err)
+	}
+	extractVals, err := engine.ImportedCredentialValues(savedSameNameExtract)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedSameNameExtract): %v", err)
+	}
+	if !slices.Equal(extractVals, []string{tmplCred1}) {
+		t.Fatalf("ImportedCredentialValues(savedSameNameExtract) = %v, want [%q]", extractVals, tmplCred1)
+	}
+
+	// M4: Split "pin" from "recorded_inputs" WITHOUT renaming or removing "pin" on "recorded_inputs"
+	// (Step 1 stays on recorded_inputs.pin, Step 2 moves to auth_pins.backup_pin).
+	recKeepPinSplitCand := CloneScriptDefinition(recSplitPrior)
+	recKeepPinSplitCand.DataSources = []dsl.DataSource{
+		{Name: "recorded_inputs", Type: "csv", FirstRowHeader: true, InlineData: "user,pin\nalice," + recSecret + "\n"},
+		{Name: "auth_pins", Type: "csv", FirstRowHeader: true, InlineData: "backup_pin\n" + recSplitSecret + "\n"},
+	}
+	recKeepPinSplitCand.Actions[0].Target = "/v1/one?pin={{data.recorded_inputs.pin}}"
+	recKeepPinSplitCand.Actions[1].Target = "/v1/two?pin={{data.auth_pins.backup_pin}}"
+	savedRecKeepPinSplit, err := PreparePersistentLibraryScript(recKeepPinSplitCand, recSplitPrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(recKeepPinSplitCand): %v", err)
+	}
+	if gotRecCols := ImportPreservedStringSlice(savedRecKeepPinSplit.Metadata.Import.Preserved["recorded_input_secret_columns"]); !slices.Equal(gotRecCols, []string{"pin"}) {
+		t.Fatalf("recorded_input_secret_columns after keep-pin split = %#v, want [pin]", gotRecCols)
+	}
+	keepPinSplitVals, err := engine.ImportedCredentialValues(savedRecKeepPinSplit)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedRecKeepPinSplit): %v", err)
+	}
+	if !slices.Contains(keepPinSplitVals, recSecret) || !slices.Contains(keepPinSplitVals, recSplitSecret) || slices.Contains(keepPinSplitVals, "alice") {
+		t.Fatalf("ImportedCredentialValues(savedRecKeepPinSplit) = %v, want %q and %q without alice", keepPinSplitVals, recSecret, recSplitSecret)
+	}
+	maskedRecKeepPinSplit := MaskScriptSecrets(savedRecKeepPinSplit)
+	if strings.Contains(maskedRecKeepPinSplit.DataSources[0].InlineData, recSecret) ||
+		strings.Contains(maskedRecKeepPinSplit.DataSources[1].InlineData, recSplitSecret) ||
+		!strings.Contains(maskedRecKeepPinSplit.DataSources[0].InlineData, "alice") {
+		t.Fatalf("MaskScriptSecrets(savedRecKeepPinSplit) = (%q, %q), want both pin/backup_pin masked and alice preserved", maskedRecKeepPinSplit.DataSources[0].InlineData, maskedRecKeepPinSplit.DataSources[1].InlineData)
+	}
+
+	// M5: Non-recorder data_sources[N].inline_data split keeping creds.c1 while splitting row 2 into auth_pins.c1.
+	const tmplSplitSecret = "synth-tmpl-split-9942"
+	credsSplitPriorRaw := &dsl.Script{
+		ID:       "creds-keep-c1-split",
+		Name:     "Creds Keep C1 Split",
+		Version:  "1.0.0",
+		Protocol: "http",
+		Config:   dsl.ScriptConfig{BaseURL: "https://api.synthetic.example.test"},
+		DataSources: []dsl.DataSource{{
+			Name:           "creds",
+			Type:           "csv",
+			FirstRowHeader: true,
+			InlineData:     "c1,c2\n" + tmplCred1 + ",plain_1\n" + tmplSplitSecret + ",plain_2\n",
+		}},
+		Actions: []dsl.Action{
+			{Name: "One", Type: "request", Method: "GET", Target: "/v1/one?a={{data.creds.c1}}&b={{data.creds.c2}}"},
+			{Name: "Two", Type: "request", Method: "GET", Target: "/v1/two?a={{data.creds.c1}}"},
+		},
+		Metadata: &dsl.ScriptMetadata{
+			Import: &dsl.ImportMetadata{
+				Source: "har",
+				Preserved: map[string]any{
+					dsl.ImportPreservedCredentialPolicyKey: dsl.ImportPreservedCredentialPolicyPreserve,
+					dsl.ImportPreservedCredentialTargetsMetadataKey: []any{
+						map[string]any{"field": "data_sources[0].inline_data", "pointer": "c1"},
+					},
+				},
+			},
+		},
+	}
+	credsSplitPrior, err := PreparePersistentImportedLibraryScript(credsSplitPriorRaw, nil, "har")
+	if err != nil {
+		t.Fatalf("PreparePersistentImportedLibraryScript(credsSplitPriorRaw): %v", err)
+	}
+	credsSplitCand := CloneScriptDefinition(credsSplitPrior)
+	credsSplitCand.DataSources = []dsl.DataSource{
+		{Name: "creds", Type: "csv", FirstRowHeader: true, InlineData: "c1,c2\n" + tmplCred1 + ",plain_1\n"},
+		{Name: "auth_pins", Type: "csv", FirstRowHeader: true, InlineData: "c1\n" + tmplSplitSecret + "\n"},
+	}
+	credsSplitCand.Actions[1].Target = "/v1/two?a={{data.auth_pins.c1}}"
+	savedCredsSplit, err := PreparePersistentLibraryScript(credsSplitCand, credsSplitPrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(credsSplitCand): %v", err)
+	}
+	credsSplitVals, err := engine.ImportedCredentialValues(savedCredsSplit)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedCredsSplit): %v", err)
+	}
+	if !slices.Contains(credsSplitVals, tmplCred1) || !slices.Contains(credsSplitVals, tmplSplitSecret) || slices.Contains(credsSplitVals, "plain_1") {
+		t.Fatalf("ImportedCredentialValues(savedCredsSplit) = %v, want %q and %q without plain_1", credsSplitVals, tmplCred1, tmplSplitSecret)
+	}
+
+	// M6: Rebinding p_val away from untouched inputs.val onto a brand-new unrelated dataset must NOT taint the new dataset.
+	reboundNewDS := CloneScriptDefinition(prior)
+	reboundNewDS.DataSources = append(slices.Clone(prior.DataSources), dsl.DataSource{
+		Name:           "countries",
+		Type:           "csv",
+		FirstRowHeader: true,
+		InlineData:     "code\nUS\nCA\n",
+	})
+	reboundNewDS.Parameters = []dsl.Parameter{
+		prior.Parameters[0],
+		{Name: "p_val", Type: "file", DataSource: "countries", Column: "code"},
+		prior.Parameters[2],
+	}
+	savedReboundNewDS, err := PreparePersistentLibraryScript(reboundNewDS, prior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(reboundNewDS): %v", err)
+	}
+	reboundNewVals, err := engine.ImportedCredentialValues(savedReboundNewDS)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedReboundNewDS): %v", err)
+	}
+	if slices.Contains(reboundNewVals, "US") || slices.Contains(reboundNewVals, "CA") {
+		t.Fatalf("reboundNewDS falsely tainted countries.code: %v", reboundNewVals)
+	}
+
+	// M6b: Trimming a row from inputs.val (leaving credMerge1) while rebinding p_val to new countries.code must NOT taint countries.code.
+	reboundTrimmedInputs := CloneScriptDefinition(reboundNewDS)
+	reboundTrimmedInputs.DataSources[1].InlineData = "val\n" + credMerge1 + "\n"
+	savedReboundTrimmed, err := PreparePersistentLibraryScript(reboundTrimmedInputs, prior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(reboundTrimmedInputs): %v", err)
+	}
+	trimmedVals, err := engine.ImportedCredentialValues(savedReboundTrimmed)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedReboundTrimmed): %v", err)
+	}
+	if !slices.Contains(trimmedVals, credMerge1) || slices.Contains(trimmedVals, "US") || slices.Contains(trimmedVals, "CA") {
+		t.Fatalf("reboundTrimmedInputs values = %v, want %q kept and US/CA untainted", trimmedVals, credMerge1)
+	}
+
+	// M6c: Deleting inputs (data_sources[1]) while rebinding p_val to new countries.code must NOT taint countries.code.
+	reboundDeletedInputs := CloneScriptDefinition(prior)
+	reboundDeletedInputs.DataSources = []dsl.DataSource{
+		prior.DataSources[0],
+		prior.DataSources[2],
+		prior.DataSources[3],
+		{Name: "countries", Type: "csv", FirstRowHeader: true, InlineData: "code\nUS\nCA\n"},
+	}
+	reboundDeletedInputs.Parameters = []dsl.Parameter{
+		prior.Parameters[0],
+		{Name: "p_val", Type: "file", DataSource: "countries", Column: "code"},
+		prior.Parameters[2],
+	}
+	savedReboundDeleted, err := PreparePersistentLibraryScript(reboundDeletedInputs, prior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(reboundDeletedInputs): %v", err)
+	}
+	reboundDeletedVals, err := engine.ImportedCredentialValues(savedReboundDeleted)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedReboundDeleted): %v", err)
+	}
+	if slices.Contains(reboundDeletedVals, "US") || slices.Contains(reboundDeletedVals, "CA") {
+		t.Fatalf("reboundDeletedInputs falsely tainted countries.code: %v", reboundDeletedVals)
+	}
+
+	// M6d: Untouched header-only inputs.val with p_val rebound to new empty meta.env must NOT attach a locator to meta.env.
+	emptyInputsPrior := CloneScriptDefinition(prior)
+	emptyInputsPrior.DataSources[1].InlineData = "val\n"
+	emptyInputsRebound := CloneScriptDefinition(emptyInputsPrior)
+	emptyInputsRebound.DataSources = append(slices.Clone(emptyInputsPrior.DataSources), dsl.DataSource{
+		Name: "meta", Type: "csv", FirstRowHeader: true, InlineData: "env\n",
+	})
+	emptyInputsRebound.Parameters[1] = dsl.Parameter{Name: "p_val", Type: "file", DataSource: "meta", Column: "env"}
+	savedEmptyRebound, err := PreparePersistentLibraryScript(emptyInputsRebound, emptyInputsPrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(emptyInputsRebound): %v", err)
+	}
+	if rawTargets, err := json.Marshal(savedEmptyRebound.Metadata.Import.Preserved[dsl.ImportPreservedCredentialTargetsMetadataKey]); err != nil || strings.Contains(string(rawTargets), `"pointer":"env"`) {
+		t.Fatalf("emptyInputsRebound falsely attached credential target to meta.env: %s (err=%v)", string(rawTargets), err)
+	}
+
+	// M6e: Trimming or renaming recorded_inputs.pin -> pin_v2 while rebinding a neutral parameter p_pin to new countries.code must NOT taint countries.code.
+	recParamPriorRaw := &dsl.Script{
+		ID:       "recorder-param-rebind",
+		Name:     "Recorder Param Rebind",
+		Version:  "1.0.0",
+		Protocol: "http",
+		Config:   dsl.ScriptConfig{BaseURL: "https://api.synthetic.example.test"},
+		DataSources: []dsl.DataSource{{
+			Name:           "recorded_inputs",
+			Type:           "csv",
+			FirstRowHeader: true,
+			InlineData:     "user,pin\nalice," + recSecret + "\nbob," + recSplitSecret + "\n",
+		}},
+		Parameters: []dsl.Parameter{
+			{Name: "p_pin", Type: "file", DataSource: "recorded_inputs", Column: "pin"},
+		},
+		Actions: []dsl.Action{{
+			Name:   "Call",
+			Type:   "request",
+			Method: "POST",
+			Target: "/v1/auth?pin={{data.recorded_inputs.pin}}&p={{param.p_pin}}",
+		}},
+		Metadata: &dsl.ScriptMetadata{
+			Import: &dsl.ImportMetadata{
+				Source: "recorder",
+				Preserved: map[string]any{
+					"recorded_input_secret_columns": []string{"pin"},
+				},
+			},
+		},
+	}
+	recParamPrior, err := PreparePersistentImportedLibraryScript(recParamPriorRaw, nil, "recorder")
+	if err != nil {
+		t.Fatalf("PreparePersistentImportedLibraryScript(recParamPriorRaw): %v", err)
+	}
+	// Subcase 1: trim bob,recSplitSecret from recorded_inputs.pin and rebind p_pin -> countries.code.
+	recTrimmedRebind := CloneScriptDefinition(recParamPrior)
+	recTrimmedRebind.DataSources = []dsl.DataSource{
+		{Name: "recorded_inputs", Type: "csv", FirstRowHeader: true, InlineData: "user,pin\nalice," + recSecret + "\n"},
+		{Name: "countries", Type: "csv", FirstRowHeader: true, InlineData: "code\nUS\nCA\n"},
+	}
+	recTrimmedRebind.Parameters[0] = dsl.Parameter{Name: "p_pin", Type: "file", DataSource: "countries", Column: "code"}
+	savedRecTrimmedRebind, err := PreparePersistentLibraryScript(recTrimmedRebind, recParamPrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(recTrimmedRebind): %v", err)
+	}
+	recTrimmedVals, err := engine.ImportedCredentialValues(savedRecTrimmedRebind)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedRecTrimmedRebind): %v", err)
+	}
+	if !slices.Equal(recTrimmedVals, []string{recSecret}) {
+		t.Fatalf("recTrimmedRebind values = %v, want [%q] without US/CA", recTrimmedVals, recSecret)
+	}
+
+	// Subcase 2: rename recorded_inputs.pin -> pin_v2 (via action template) and rebind p_pin -> countries.code.
+	recRenamedRebind := CloneScriptDefinition(recParamPrior)
+	recRenamedRebind.DataSources = []dsl.DataSource{
+		{Name: "recorded_inputs", Type: "csv", FirstRowHeader: true, InlineData: "user,pin_v2\nalice," + recSecret + "\n"},
+		{Name: "countries", Type: "csv", FirstRowHeader: true, InlineData: "code\nUS\nCA\n"},
+	}
+	recRenamedRebind.Parameters[0] = dsl.Parameter{Name: "p_pin", Type: "file", DataSource: "countries", Column: "code"}
+	recRenamedRebind.Actions[0].Target = "/v1/auth?pin={{data.recorded_inputs.pin_v2}}&p={{param.p_pin}}"
+	savedRecRenamedRebind, err := PreparePersistentLibraryScript(recRenamedRebind, recParamPrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(recRenamedRebind): %v", err)
+	}
+	recRenamedVals, err := engine.ImportedCredentialValues(savedRecRenamedRebind)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedRecRenamedRebind): %v", err)
+	}
+	if !slices.Equal(recRenamedVals, []string{recSecret}) {
+		t.Fatalf("recRenamedRebind values = %v, want [%q] without US/CA", recRenamedVals, recSecret)
+	}
+
+	// Case M7: Simultaneous cross-dataset parameter rebind + action template split preserves BOTH destination locators
+	// (when source dataset is deleted, when source dataset survives, and for recorded_inputs).
+	const (
+		simSec0 = "synth-sim-sec-7000"
+		simSec1 = "synth-sim-sec-7001"
+		simSec2 = "synth-sim-sec-7002"
+	)
+	simPriorRaw := &dsl.Script{
+		ID:       "sim-param-and-template-split",
+		Name:     "Simultaneous Param and Template Split",
+		Version:  "1.0.0",
+		Protocol: "http",
+		Config:   dsl.ScriptConfig{BaseURL: "https://api.synthetic.example.test"},
+		DataSources: []dsl.DataSource{{
+			Name:           "creds",
+			Type:           "csv",
+			FirstRowHeader: true,
+			InlineData:     "user,val\nalice," + simSec0 + "\nbob," + simSec1 + "\ncarol," + simSec2 + "\n",
+		}},
+		Parameters: []dsl.Parameter{
+			{Name: "p_val", Type: "file", DataSource: "creds", Column: "val"},
+		},
+		Actions: []dsl.Action{{
+			Name:   "Auth",
+			Type:   "request",
+			Method: "POST",
+			Target: "/v1/auth?a={{param.p_val}}&b={{data.creds.val}}",
+		}},
+		Metadata: &dsl.ScriptMetadata{
+			Import: &dsl.ImportMetadata{
+				Source: "har",
+				Preserved: map[string]any{
+					dsl.ImportPreservedCredentialPolicyKey: dsl.ImportPreservedCredentialPolicyPreserve,
+					dsl.ImportPreservedCredentialTargetsMetadataKey: []any{
+						map[string]any{"field": "data_sources[0].inline_data", "pointer": "val"},
+					},
+				},
+			},
+		},
+	}
+	simPrior, err := PreparePersistentImportedLibraryScript(simPriorRaw, nil, "har")
+	if err != nil {
+		t.Fatalf("PreparePersistentImportedLibraryScript(simPriorRaw): %v", err)
+	}
+
+	// M7a: Delete creds, split p_val -> param_vals.col_a and action template -> api_vals.col_b.
+	simDeletedCand := CloneScriptDefinition(simPrior)
+	simDeletedCand.DataSources = []dsl.DataSource{
+		{Name: "param_vals", Type: "csv", FirstRowHeader: true, InlineData: "col_a\n" + simSec1 + "\n"},
+		{Name: "api_vals", Type: "csv", FirstRowHeader: true, InlineData: "col_b\n" + simSec2 + "\n"},
+	}
+	simDeletedCand.Parameters[0] = dsl.Parameter{Name: "p_val", Type: "file", DataSource: "param_vals", Column: "col_a"}
+	simDeletedCand.Actions[0].Target = "/v1/auth?a={{param.p_val}}&b={{data.api_vals.col_b}}"
+	savedSimDeleted, err := PreparePersistentLibraryScript(simDeletedCand, simPrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(simDeletedCand): %v", err)
+	}
+	simDeletedVals, err := engine.ImportedCredentialValues(savedSimDeleted)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedSimDeleted): %v", err)
+	}
+	if !slices.Contains(simDeletedVals, simSec1) || !slices.Contains(simDeletedVals, simSec2) {
+		t.Fatalf("ImportedCredentialValues(savedSimDeleted) = %v, want %q and %q", simDeletedVals, simSec1, simSec2)
+	}
+	maskedSimDeleted := MaskScriptSecrets(savedSimDeleted)
+	if strings.Contains(maskedSimDeleted.DataSources[0].InlineData, simSec1) ||
+		strings.Contains(maskedSimDeleted.DataSources[1].InlineData, simSec2) {
+		t.Fatalf("MaskScriptSecrets(savedSimDeleted) leaked split secrets: (%q, %q)", maskedSimDeleted.DataSources[0].InlineData, maskedSimDeleted.DataSources[1].InlineData)
+	}
+
+	// M7b: Keep creds (alice,simSec0) while splitting p_val -> param_vals.col_a and template -> api_vals.col_b.
+	simKeptCand := CloneScriptDefinition(simPrior)
+	simKeptCand.DataSources = []dsl.DataSource{
+		{Name: "creds", Type: "csv", FirstRowHeader: true, InlineData: "user,val\nalice," + simSec0 + "\n"},
+		{Name: "param_vals", Type: "csv", FirstRowHeader: true, InlineData: "col_a\n" + simSec1 + "\n"},
+		{Name: "api_vals", Type: "csv", FirstRowHeader: true, InlineData: "col_b\n" + simSec2 + "\n"},
+	}
+	simKeptCand.Parameters[0] = dsl.Parameter{Name: "p_val", Type: "file", DataSource: "param_vals", Column: "col_a"}
+	simKeptCand.Actions[0].Target = "/v1/auth?a={{param.p_val}}&b={{data.api_vals.col_b}}"
+	savedSimKept, err := PreparePersistentLibraryScript(simKeptCand, simPrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(simKeptCand): %v", err)
+	}
+	simKeptVals, err := engine.ImportedCredentialValues(savedSimKept)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedSimKept): %v", err)
+	}
+	if !slices.Contains(simKeptVals, simSec0) || !slices.Contains(simKeptVals, simSec1) || !slices.Contains(simKeptVals, simSec2) || slices.Contains(simKeptVals, "alice") {
+		t.Fatalf("ImportedCredentialValues(savedSimKept) = %v, want %q/%q/%q without alice", simKeptVals, simSec0, simSec1, simSec2)
+	}
+
+	// M7c: Simultaneous parameter + template split out of recorded_inputs (keeping recorded_inputs.pin).
+	recSimCand := CloneScriptDefinition(recParamPrior)
+	recSimCand.DataSources = []dsl.DataSource{
+		{Name: "recorded_inputs", Type: "csv", FirstRowHeader: true, InlineData: "user,pin\nalice," + simSec0 + "\n"},
+		{Name: "param_vals", Type: "csv", FirstRowHeader: true, InlineData: "col_a\n" + recSecret + "\n"},
+		{Name: "api_vals", Type: "csv", FirstRowHeader: true, InlineData: "col_b\n" + recSplitSecret + "\n"},
+	}
+	recSimCand.Parameters[0] = dsl.Parameter{Name: "p_pin", Type: "file", DataSource: "param_vals", Column: "col_a"}
+	recSimCand.Actions[0].Target = "/v1/auth?pin={{data.api_vals.col_b}}&p={{param.p_pin}}"
+	savedRecSim, err := PreparePersistentLibraryScript(recSimCand, recParamPrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(recSimCand): %v", err)
+	}
+	recSimVals, err := engine.ImportedCredentialValues(savedRecSim)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedRecSim): %v", err)
+	}
+	if !slices.Contains(recSimVals, simSec0) || !slices.Contains(recSimVals, recSecret) || !slices.Contains(recSimVals, recSplitSecret) || slices.Contains(recSimVals, "alice") {
+		t.Fatalf("ImportedCredentialValues(savedRecSim) = %v, want %q/%q/%q without alice", recSimVals, simSec0, recSecret, recSplitSecret)
+	}
+
+	// M8a & M8b: Dotted data source name ("auth.csv") template transitions ({{data.auth.csv.tok_a}})
+	// across (a) column rename + merge into merged_parameters and (b) move into pre-existing shared_env.
+	dottedSec := "dotted-tok-secret-v1"
+	dottedPriorRaw := &dsl.Script{
+		Name:     "dotted-source-template-transition",
+		Version:  "1.0",
+		Protocol: "http",
+		Config:   dsl.ScriptConfig{BaseURL: "https://api.example.test"},
+		DataSources: []dsl.DataSource{
+			{Name: "auth.csv", Type: "csv", FirstRowHeader: true, InlineData: "tok_a\n" + dottedSec + "\n"},
+			{Name: "shared_env", Type: "csv", FirstRowHeader: true, InlineData: "region\nUS\n"},
+		},
+		Actions: []dsl.Action{{
+			Type:   "GET",
+			Name:   "AuthCheck",
+			Target: "/v1/auth?t={{data.auth.csv.tok_a}}&r={{data.shared_env.region}}",
+		}},
+		Metadata: &dsl.ScriptMetadata{
+			Import: &dsl.ImportMetadata{
+				Source: "har",
+				Preserved: map[string]any{
+					dsl.ImportPreservedCredentialPolicyKey: dsl.ImportPreservedCredentialPolicyPreserve,
+					dsl.ImportPreservedCredentialTargetsMetadataKey: []any{
+						map[string]any{"field": "data_sources[0].inline_data", "pointer": "tok_a"},
+					},
+				},
+			},
+		},
+	}
+	dottedPrior, err := PreparePersistentImportedLibraryScript(dottedPriorRaw, nil, "har")
+	if err != nil {
+		t.Fatalf("PreparePersistentImportedLibraryScript(dottedPriorRaw): %v", err)
+	}
+
+	dottedMergedCand := CloneScriptDefinition(dottedPrior)
+	dottedMergedCand.DataSources = []dsl.DataSource{
+		{Name: "merged_parameters", Type: "csv", FirstRowHeader: true, InlineData: "auth_tok,region\n" + dottedSec + ",US\n"},
+	}
+	dottedMergedCand.Actions[0].Target = "/v1/auth?t={{data.merged_parameters.auth_tok}}&r={{data.merged_parameters.region}}"
+	savedDottedMerged, err := PreparePersistentLibraryScript(dottedMergedCand, dottedPrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(dottedMergedCand): %v", err)
+	}
+	dottedMergedVals, err := engine.ImportedCredentialValues(savedDottedMerged)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedDottedMerged): %v", err)
+	}
+	if !slices.Contains(dottedMergedVals, dottedSec) || slices.Contains(dottedMergedVals, "US") {
+		t.Fatalf("ImportedCredentialValues(savedDottedMerged) = %v, want %q without US", dottedMergedVals, dottedSec)
+	}
+
+	dottedPreExistingCand := CloneScriptDefinition(dottedPrior)
+	dottedPreExistingCand.DataSources = []dsl.DataSource{
+		{Name: "shared_env", Type: "csv", FirstRowHeader: true, InlineData: "region,tok_a\nUS," + dottedSec + "\n"},
+	}
+	dottedPreExistingCand.Actions[0].Target = "/v1/auth?t={{data.shared_env.tok_a}}&r={{data.shared_env.region}}"
+	savedDottedPreExisting, err := PreparePersistentLibraryScript(dottedPreExistingCand, dottedPrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(dottedPreExistingCand): %v", err)
+	}
+	dottedPreExistingVals, err := engine.ImportedCredentialValues(savedDottedPreExisting)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedDottedPreExisting): %v", err)
+	}
+	if !slices.Contains(dottedPreExistingVals, dottedSec) || slices.Contains(dottedPreExistingVals, "US") {
+		t.Fatalf("ImportedCredentialValues(savedDottedPreExisting) = %v, want %q without US", dottedPreExistingVals, dottedSec)
+	}
+
+	// M8c: Prefix collision ("creds" CSV column "csv.tok" alongside "creds.csv" file source) + spaced column rename ("api token")
+	// and MaskScriptDataSourceCredentials preserving quoted empty 1-column rows and spaced quoted cells.
+	spacedSec := "spaced-col-secret-v1"
+	spacedPriorRaw := &dsl.Script{
+		Name:     "spaced-column-and-prefix-collision",
+		Version:  "1.0",
+		Protocol: "http",
+		Config:   dsl.ScriptConfig{BaseURL: "https://api.example.test"},
+		DataSources: []dsl.DataSource{
+			{Name: "creds", Type: "csv", FirstRowHeader: true, InlineData: "csv.tok\n" + spacedSec + "\n"},
+			{Name: "creds.csv", Type: "file", InlineData: "raw-file-payload"},
+		},
+		Actions: []dsl.Action{{
+			Type:   "GET",
+			Name:   "SpacedAuth",
+			Target: "/v1/auth?t={{data.creds.csv.tok}}",
+		}},
+		Metadata: &dsl.ScriptMetadata{
+			Import: &dsl.ImportMetadata{
+				Source: "har",
+				Preserved: map[string]any{
+					dsl.ImportPreservedCredentialPolicyKey: dsl.ImportPreservedCredentialPolicyPreserve,
+					dsl.ImportPreservedCredentialTargetsMetadataKey: []any{
+						map[string]any{"field": "data_sources[0].inline_data", "pointer": "csv.tok"},
+					},
+				},
+			},
+		},
+	}
+	spacedPrior, err := PreparePersistentImportedLibraryScript(spacedPriorRaw, nil, "har")
+	if err != nil {
+		t.Fatalf("PreparePersistentImportedLibraryScript(spacedPriorRaw): %v", err)
+	}
+	spacedCand := CloneScriptDefinition(spacedPrior)
+	spacedCand.DataSources = []dsl.DataSource{
+		{Name: "merged_parameters", Type: "csv", FirstRowHeader: true, InlineData: "val code,region\n" + spacedSec + ",US\n"},
+	}
+	spacedCand.Actions[0].Target = "/v1/auth?t={{data.merged_parameters.val code}}"
+	savedSpaced, err := PreparePersistentLibraryScript(spacedCand, spacedPrior)
+	if err != nil {
+		t.Fatalf("PreparePersistentLibraryScript(spacedCand): %v", err)
+	}
+	spacedVals, err := engine.ImportedCredentialValues(savedSpaced)
+	if err != nil {
+		t.Fatalf("ImportedCredentialValues(savedSpaced): %v", err)
+	}
+	if !slices.Contains(spacedVals, spacedSec) || slices.Contains(spacedVals, "US") {
+		t.Fatalf("ImportedCredentialValues(savedSpaced) = %v, want %q without US", spacedVals, spacedSec)
+	}
+
+	projectedSpacedCSV, sensitiveCSV, okCSV := ProjectScriptDataSourceTable(dsl.DataSource{
+		Name:           "users",
+		Type:           "csv",
+		FirstRowHeader: true,
+		InlineData:     "user, password\nalice, \"sec1,sec2\"\n",
+	}, nil, false)
+	if !okCSV || !sensitiveCSV || strings.Contains(projectedSpacedCSV, "sec1") || strings.Contains(projectedSpacedCSV, "sec2") {
+		t.Fatalf("ProjectScriptDataSourceTable leaked spaced quoted secret: (%q, %v, %v)", projectedSpacedCSV, sensitiveCSV, okCSV)
+	}
+	projectedZeroCSV, sensitiveZero, okZero := ProjectScriptDataSourceTable(dsl.DataSource{
+		Name:            "credentials",
+		Type:            "csv",
+		FirstRowHeader:  true,
+		InlineData:      "region\n\"\"\n",
+		ColumnRowCounts: map[string]int{"region": 0},
+	}, nil, true)
+	if !okZero || !sensitiveZero || projectedZeroCSV != "region\n\"\"\n" {
+		t.Fatalf("ProjectScriptDataSourceTable zero-row = (%q, %v, %v), want (\"region\\n\\\"\\\"\\n\", true, true)", projectedZeroCSV, sensitiveZero, okZero)
+	}
+}

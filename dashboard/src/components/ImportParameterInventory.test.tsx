@@ -284,4 +284,135 @@ describe('ImportParameterInventory', () => {
     const heading = Array.from(container.querySelectorAll('h3')).find(el => el.textContent === 'Preview unique data allocation')
     expect(heading).toBeUndefined()
   })
+
+  it('resolves jagged column_row_counts, case-insensitive source names, exact column case, and zero-row columns consistently', async () => {
+    const script: ScriptDefinition = {
+      ...baseScript,
+      data_sources: [
+        {
+          name: 'merged_parameters',
+          type: '' as 'csv',
+          strategy: 'sequential',
+          first_row_header: true,
+          inline_data: 'username,region,empty_col\nalice,US,\nbob,CA,\ncarol,,\ndave,,\n',
+          column_row_counts: { username: 4, region: 2, empty_col: 0 },
+        },
+        {
+          name: 'external_users',
+          type: 'csv',
+          path: 'fixtures/external_users.csv',
+          strategy: 'sequential',
+          first_row_header: true,
+          inline_data: '',
+        },
+      ],
+      parameters: [
+        { name: 'region_ok', type: 'file', data_source: 'MERGED_PARAMETERS', column: 'region' },
+        { name: 'list_backed_ok', type: 'list', data_source: 'merged_parameters', column: 'username' },
+        { name: 'list_backed_bad', type: 'list', data_source: 'merged_parameters', column: 'MissingCol' },
+        { name: 'region_wrong_case', type: 'file', data_source: 'merged_parameters', column: 'Region' },
+        { name: 'missing_col', type: 'file', data_source: 'merged_parameters', column: '' },
+        { name: 'zero_rows', type: 'file', data_source: 'merged_parameters', column: 'empty_col' },
+        { name: 'external_user', type: 'file', data_source: 'external_users', column: 'username' },
+        { name: 'file_with_inline_values', type: 'file', values: ['ov_1', 'ov_2', 'ov_3'], data_source: 'merged_parameters', column: '' },
+        { name: 'mixed_case_file', type: ' File ', data_source: 'merged_parameters', column: 'region' },
+        { name: 'omitted_type_param', type: '   ', data_source: 'merged_parameters', column: 'username' },
+      ],
+    }
+    await renderInventory(script)
+
+    const regionOkEditor = await openEditor('region_ok')
+    expect(regionOkEditor.textContent).toContain('2 available rows')
+    expect(regionOkEditor.textContent).toContain('Sample: US, CA')
+    const selectionSelect = labelControl(regionOkEditor, 'Selection for region_ok') as HTMLSelectElement
+    await act(async () => {
+      selectionSelect.value = 'same_line_as'
+      selectionSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const sameRowSelect = labelControl(regionOkEditor, 'Same row as for region_ok') as HTMLSelectElement
+    expect(Array.from(sameRowSelect.querySelectorAll('option')).map(o => o.value)).toContain('omitted_type_param')
+    await act(async () => {
+      selectionSelect.value = 'sequential'
+      selectionSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    const mixedCaseEditor = await openEditor('mixed_case_file')
+    expect(mixedCaseEditor.textContent).toContain('2 available rows')
+    expect(mixedCaseEditor.textContent).toContain('Sample: US, CA')
+
+    // Canonicalizes ' File ' into 'file' and whitespace '   ' into 'list' in Type filter, grouping, and Edit form.
+    const typeSelect = Array.from(container.querySelectorAll('select')).find(sel =>
+      sel.closest('label')?.textContent?.startsWith('Type'),
+    ) as HTMLSelectElement
+    expect(Array.from(typeSelect.options).map(o => o.value)).toEqual(['', 'file', 'list'])
+    const omittedEditor = await openEditor('omitted_type_param')
+    const omittedSelection = labelControl(omittedEditor, 'Selection for omitted_type_param') as HTMLSelectElement
+    expect(omittedSelection).toBeDefined()
+    expect(labelControl(omittedEditor, 'Column for omitted_type_param')).toBeDefined()
+    await act(async () => {
+      omittedSelection.value = 'random'
+      omittedSelection.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const applyListBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent === 'Apply list') as HTMLButtonElement
+    expect(applyListBtn).toBeDefined()
+    await act(async () => applyListBtn.click())
+    const omittedSettingsCall = apiMock.request.mock.calls.find(([path]) => path === '/scripts/import/settings')
+    expect(omittedSettingsCall).toBeDefined()
+    expect(JSON.parse(omittedSettingsCall![1].body as string)).toEqual({
+      script,
+      category: 'parameters:list',
+      changes: [{ path: 'selection', parameter: 'omitted_type_param', value: 'random' }],
+    })
+    apiMock.request.mockClear()
+
+    // Filtering by source 'merged_parameters' excludes Values-overridden file_with_inline_values.
+    const sourceSelect = Array.from(container.querySelectorAll('select')).find(sel =>
+      sel.closest('label')?.textContent?.startsWith('Source'),
+    ) as HTMLSelectElement
+    await act(async () => {
+      sourceSelect.value = 'merged_parameters'
+      sourceSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const sourceFilteredNames = Array.from(container.querySelectorAll('tbody tr th[scope="row"]')).map(th => th.firstChild?.textContent)
+    expect(sourceFilteredNames).not.toContain('file_with_inline_values')
+    expect(sourceFilteredNames).toContain('mixed_case_file')
+    await act(async () => {
+      sourceSelect.value = ''
+      sourceSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    const listOkEditor = await openEditor('list_backed_ok')
+    expect(listOkEditor.textContent).toContain('4 available rows')
+    expect(listOkEditor.textContent).toContain('Sample: alice, bob')
+
+    const wrongCaseEditor = await openEditor('region_wrong_case')
+    expect(wrongCaseEditor.textContent).toContain('Unknown available rows')
+    expect(wrongCaseEditor.textContent).toContain('Sample: Select a declared column')
+
+    const missingColEditor = await openEditor('missing_col')
+    expect(missingColEditor.textContent).toContain('Unknown available rows')
+    expect(missingColEditor.textContent).toContain('Sample: Select a declared column')
+
+    const zeroRowsEditor = await openEditor('zero_rows')
+    expect(zeroRowsEditor.textContent).toContain('0 available rows')
+    expect(zeroRowsEditor.textContent).toContain('Sample: No rows')
+
+    const externalEditor = await openEditor('external_user')
+    expect(externalEditor.textContent).toContain('Unknown available rows')
+    expect(externalEditor.textContent).toContain('Sample: Unavailable until loaded')
+
+    const attentionToggle = Array.from(container.querySelectorAll('input[type="checkbox"]')).find(input =>
+      input.closest('label')?.textContent?.includes('Definition issues (3)'),
+    ) as HTMLInputElement
+    expect(attentionToggle).toBeDefined()
+    await act(async () => attentionToggle.click())
+    const visibleRows = Array.from(container.querySelectorAll('tbody tr th[scope="row"]')).map(th => th.firstChild?.textContent)
+    expect(visibleRows).toEqual(['region_wrong_case', 'missing_col', 'list_backed_bad'])
+
+    const sourcesTab = Array.from(container.querySelectorAll('[role="tab"]')).find(el => el.textContent?.includes('Data sources')) as HTMLElement
+    await act(async () => sourcesTab.click())
+    expect(container.textContent).toContain('0–4')
+    expect(container.textContent).toContain('Unavailable until loaded')
+    expect(container.textContent).toContain('region_ok, list_backed_ok, list_backed_bad, region_wrong_case, missing_col, zero_rows, mixed_case_file, omitted_type_param')
+  })
 })

@@ -17,6 +17,18 @@ func TestScriptDataReferencesFindsTemplatesParametersAndTableSteps(t *testing.T)
 				Column:     "iban",
 			},
 			{
+				Name:       "omitted_type",
+				Type:       "",
+				DataSource: "accounts",
+				Column:     "routing",
+			},
+			{
+				Name:       "generated_token",
+				Type:       "random_string",
+				DataSource: "stale_source",
+				Column:     "ignored_col",
+			},
+			{
 				Name:   "static",
 				Type:   "list",
 				Values: []string{"a", "b"},
@@ -41,9 +53,9 @@ func TestScriptDataReferencesFindsTemplatesParametersAndTableSteps(t *testing.T)
 	want := []DataAliasReference{
 		{
 			Alias:            "accounts",
-			Columns:          []string{"iban"},
-			ParameterColumns: []string{"iban"},
-			ColumnSpellings:  []string{"iban"},
+			Columns:          []string{"iban", "routing"},
+			ParameterColumns: []string{"iban", "routing"},
+			ColumnSpellings:  []string{"iban", "routing"},
 		},
 		{
 			Alias:              "users",

@@ -9,10 +9,16 @@ import type {
   ScriptDebugLogLevel,
   ScriptDebugSession,
 } from '../types/replay'
-import type { ScriptDefinition } from '../types/scripts'
+import type { ScriptDefinition, ScriptParameterDefinition } from '../types/scripts'
+import { parameterReadsDataset, parameterUsesInlineValues } from './dslParameterCatalog'
 import { formatReplayTime, parseReplayVariablesText } from './scriptEditorUtils'
 import { formatConcurrencyVUserLabel } from './debugConcurrencyModel'
 import type { ReplayActivityItem } from './scriptEditorState'
+
+export function debugParameterInputSource(parameter: ScriptParameterDefinition): string {
+  if (parameterUsesInlineValues(parameter)) return 'Inline values'
+  return parameterReadsDataset(parameter) && parameter.data_source ? parameter.data_source : parameter.type
+}
 
 interface BrowserHTTPConversionReview {
   browserActionCount: number

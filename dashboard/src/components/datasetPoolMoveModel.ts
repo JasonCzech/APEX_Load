@@ -1,5 +1,5 @@
 import type { ScriptActionDefinition, ScriptDataSource, ScriptDefinition } from '../types/scripts'
-import { isDelimitedDataSource, parseInlineData } from './inlineDataCodec'
+import { isDelimitedDataSource, parseInlineData, summarizeColumnRowRange } from './inlineDataCodec'
 import { tableStepNameProblem } from './linkedDatasetModel'
 import { normalizeParameterDataLookup } from './scriptEditorImportModel'
 import { isReferenceableColumnName, rowsToCSV } from './ux/dataRowGridModel'
@@ -90,8 +90,12 @@ export function datasetPoolMoveBlocker(
   ) {
     return 'Rename the columns first: data pool columns use letters, numbers, underscores and hyphens, and each name once.'
   }
-  if (rows.length === 0) {
+  const range = summarizeColumnRowRange(source)
+  if (rows.length === 0 || range.max === 0) {
     return 'Add at least one row before moving this dataset.'
+  }
+  if (range.jagged) {
+    return 'Columns in this dataset have different row counts. Give every column the same number of rows before moving it to a data pool.'
   }
   return ''
 }
@@ -99,9 +103,10 @@ export function datasetPoolMoveBlocker(
 /** The dataset as a comma-separated file with a header row, for importDataPoolRows. */
 export function datasetPoolCSV(source: ScriptDataSource): { columns: string[]; csv: string; rows: number } {
   const { columns, rows } = parseInlineData(source)
+  const activeRows = rows.slice(0, summarizeColumnRowRange(source).max)
   const csv = rowsToCSV(
     columns,
-    rows.map(row => Object.fromEntries(columns.map((column, at) => [column, row[at] ?? '']))),
+    activeRows.map(row => Object.fromEntries(columns.map((column, at) => [column, row[at] ?? '']))),
   )
-  return { columns, csv, rows: rows.length }
+  return { columns, csv, rows: activeRows.length }
 }

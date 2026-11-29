@@ -6,7 +6,7 @@ import type {
   ScriptDebugSavedRunHeader,
   ReplayRuntimeSnapshot,
 } from '../types/replay'
-import type { ScriptDefinition, ScriptParameterDefinition } from '../types/scripts'
+import type { ScriptDefinition } from '../types/scripts'
 import type { ReplayOptionsState } from './scriptEditorState'
 import { compareRuns, eventLocation, readProfiles, safeProfile, variablesAt, type DebugRunRecord } from './debuggerExperience'
 import { buildMultiVUserRunDiff, findConcurrencyOnlyFailures } from './debugConcurrencySummaryModel'
@@ -23,7 +23,9 @@ import { HTTPResponseContentEvidence } from './HTTPResponseContentEvidence'
 import { HTTPNetworkTraceEvidence } from './HTTPNetworkTraceEvidence'
 import SnapshotBodyPreview from './SnapshotBodyPreview'
 import SnapshotTextPreview from './SnapshotTextPreview'
-import { dataSourceColumns, hasHeaderRow, parseInlineRecords, resolveInlineDataDelimiter } from './inlineDataCodec'
+import { canonicalParameterType, parameterReadsDataset, parameterUsesInlineValues } from './dslParameterCatalog'
+import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
+import { parseFirstDataSourceValue } from './scriptEditorParameterDataModel'
 import InspectorHeaderTable from './InspectorHeaderTable'
 import { isPasswordLikeFieldName, MASKED_VALUE } from './inspectorHeadersModel'
 import type { RuntimeInspectionMode } from './debugRuntimeState'
@@ -48,21 +50,6 @@ function collectScriptAuthoredVariables(script?: ScriptDefinition): Map<string, 
   return result
 }
 
-function parseFirstDataSourceValue(script: ScriptDefinition, parameter: ScriptParameterDefinition): string | undefined {
-  const source = script.data_sources?.find(item => item.name === parameter.data_source)
-  if (!source?.inline_data || !['csv', 'dat'].includes(source.type) || source.encoding === 'base64' || source.inline_data.length > 1024 * 1024) return undefined
-  const rows = parseInlineRecords(source.inline_data, resolveInlineDataDelimiter(source), 4)
-  if (!rows.length) return undefined
-  const columns = dataSourceColumns(source)
-  const colIndex = parameter.column ? columns.indexOf(parameter.column.trim()) : 0
-  if (colIndex < 0) return undefined
-  const dataRows = rows.slice(hasHeaderRow(source) ? 1 : 0)
-  const targetRow = dataRows[Math.max(0, (parameter.start_row ?? 1) - 1)] ?? dataRows[0]
-  const raw = targetRow?.[colIndex]
-  if (raw === undefined) return undefined
-  return /\[REDACTED\]|\[MASKED\]|<redacted>/i.test(raw) ? '[REDACTED]' : raw.trim()
-}
-
 function collectScriptParameters(script?: ScriptDefinition): Map<string, { configuredValue: string | undefined; provenance: string; type: string }> {
   const result = new Map<string, { configuredValue: string | undefined; provenance: string; type: string }>()
   if (!script?.parameters?.length) return result
@@ -70,24 +57,31 @@ function collectScriptParameters(script?: ScriptDefinition): Map<string, { confi
     const rawName = parameter.name?.trim()
     if (!rawName) continue
     const key = `param.${rawName}`
+    const canonicalType = canonicalParameterType(parameter.type, FALLBACK_DSL_PARAMETER_CATALOG) || 'list'
     const paramType = (parameter.type || 'list').trim() || 'list'
-    const protectedParam = isSensitiveCredentialPreviewName(rawName) || isSensitiveCredentialPreviewName(parameter.column || '') || /\[REDACTED\]|\[MASKED\]|<redacted>/i.test(JSON.stringify(parameter))
-    const provenance = parameter.values?.length
+    const usesInlineValues = parameterUsesInlineValues(parameter, FALLBACK_DSL_PARAMETER_CATALOG)
+    const readsDataset = parameterReadsDataset(parameter, FALLBACK_DSL_PARAMETER_CATALOG)
+    const protectedParam = isSensitiveCredentialPreviewName(rawName) || (readsDataset && isSensitiveCredentialPreviewName(parameter.column || '')) || /\[REDACTED\]|\[MASKED\]|<redacted>/i.test(JSON.stringify(parameter))
+    const provenance = usesInlineValues
       ? 'Inline values'
-      : parameter.data_source
+      : readsDataset && parameter.data_source
         ? `Data source (${parameter.data_source}${parameter.column ? `.${parameter.column}` : ''})`
         : `${paramType} generator`
     let configuredValue: string | undefined
     if (protectedParam) {
       configuredValue = '[REDACTED]'
-    } else if (parameter.values?.length) {
-      const idx = Math.max(0, (parameter.start_row ?? 1) - 1)
-      configuredValue = parameter.values[idx] ?? parameter.values[0]
-    } else if (parameter.type === 'file' && parameter.data_source) {
+    } else if (usesInlineValues) {
+      if (canonicalType === 'host') {
+        configuredValue = parameter.values?.map(v => v.trim()).find(Boolean)
+      } else {
+        const idx = Math.max(0, (parameter.start_row ?? 1) - 1)
+        configuredValue = parameter.values![idx] ?? parameter.values![0]
+      }
+    } else if (readsDataset && parameter.data_source) {
       configuredValue = parseFirstDataSourceValue(script, parameter)
-    } else if (parameter.type === 'counter') {
+    } else if (canonicalType === 'counter') {
       configuredValue = String(parameter.start ?? 1)
-    } else if (parameter.type === 'current_iteration' || parameter.type === 'vuser_id') {
+    } else if (canonicalType === 'current_iteration' || canonicalType === 'vuser_id') {
       configuredValue = '1'
     } else if (parameter.type) {
       configuredValue = `Generated (${parameter.type})`
