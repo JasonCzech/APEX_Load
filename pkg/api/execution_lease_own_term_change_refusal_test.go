@@ -4,10 +4,11 @@ package api
 // leading must not end leadership through any term end of the controller's
 // own. An in-place rotation that steps down because its commit answer was an
 // error or came too late, and an ambiguous idle release whose release failed
-// too (the row keeps naming the controller's own token), are not losses; only
-// another controller seen holding the lease, or the exemption's window
-// passing, makes the refusal block contention. A genuine mismatch still
-// blocks, and genuine losses set no exemption.
+// too (the row keeps naming the controller's own token), are not losses. Since
+// review round 16 neither are the other term ends of its own (a renewal
+// outage, a watchdog step-down, a recovery or acquire-callback failure): only
+// another controller holding the lease, read from the lease row's last owner,
+// makes the refusal block contention. A genuine mismatch still blocks.
 
 import (
 	"context"
@@ -92,12 +93,6 @@ func waitForQueuedReleases(t *testing.T, leadership *executionLeadership) {
 	})
 }
 
-func ownTermChangeExempt(leadership *executionLeadership) bool {
-	leadership.mu.Lock()
-	defer leadership.mu.Unlock()
-	return leadership.recontendingAfterOwnTermChange
-}
-
 func rotateTermForTest(t *testing.T, leadership *executionLeadership) {
 	t.Helper()
 	generation, owner, _, ok := leadership.executionGeneratorClaim()
@@ -143,38 +138,31 @@ func checkAmbiguousIdleReleaseHoldingOwnToken(t *testing.T, store *storage.SQLit
 	if leadership.IsLeader() {
 		t.Fatal("led while the row still names the old token")
 	}
-	if server.wrappingKey.mismatchError() != nil || !ownTermChangeExempt(leadership) {
-		t.Fatalf("mismatch %v, exempt %v: the replica's own stale token ended its leadership and the leading refusal now blocks contention, although no other controller held the lease",
-			server.wrappingKey.mismatchError(), ownTermChangeExempt(leadership))
+	if server.wrappingKey.mismatchError() != nil || server.wrappingKey.leadingRefusal() == nil {
+		t.Fatalf("mismatch %v, leading refusal %v: the replica's own stale token ended its leadership and the leading refusal now blocks contention, although no other controller held the lease",
+			server.wrappingKey.mismatchError(), server.wrappingKey.leadingRefusal())
 	}
 	// The old token expires (here: released); the next attempt wins.
 	if err := faults.SQLiteStore.ReleaseSchedulerLease(executionLeaseName, oldOwner); err != nil {
 		t.Fatal(err)
 	}
 	leadership.tick()
-	if !leadership.IsLeader() || server.wrappingKey.mismatchError() != nil || server.wrappingKey.leadingRefusal() == nil {
-		t.Fatalf("leader %v, mismatch %v, leading refusal %v; want reacquired with the refusal still a leading one",
-			leadership.IsLeader(), server.wrappingKey.mismatchError(), server.wrappingKey.leadingRefusal())
-	}
-	if ownTermChangeExempt(leadership) {
-		t.Fatal("the exemption outlived the reacquisition")
-	}
+	assertReacquiredUnderTheRefusal(t, server, leadership, "the row's last owner was the replica's own ended term")
 }
 
-func TestAmbiguousOwnTermEndExemptionEndsAfterItsWindow(t *testing.T) {
-	server, leadership, faults := ownTermChangeFixture(t, "own-term-window")
-	ambiguousIdleReleaseWithFailedRelease(t, leadership, faults)
+func TestAmbiguousOwnTermEndThenAPeerIsALoss(t *testing.T) {
+	// Review round 16: the replica's own stale token held the row; once it
+	// expired another controller led and let go before this replica's next
+	// attempt.
+	server, leadership, faults := ownTermChangeFixture(t, "own-term-ambiguous-peer")
+	oldOwner := ambiguousIdleReleaseWithFailedRelease(t, leadership, faults)
 	leadership.tick()
-	expireOwnTermChangeExemption(t, leadership)
-	// The window has passed: whatever holds the row now, the normal rule
-	// applies and the leading refusal blocks contention.
+	if err := faults.SQLiteStore.ReleaseSchedulerLease(executionLeaseName, oldOwner); err != nil {
+		t.Fatal(err)
+	}
+	peerHoldsThenReleases(t, faults.SQLiteStore, "own-term-ambiguous-peer-controller/peer/1")
 	leadership.tick()
-	if leadership.IsLeader() || !errors.Is(server.wrappingKey.mismatchError(), errInstallationWrappingKeyRefused) {
-		t.Fatalf("leader %v, mismatch %v; want the refusal to block once the window passed", leadership.IsLeader(), server.wrappingKey.mismatchError())
-	}
-	if ownTermChangeExempt(leadership) {
-		t.Fatal("the exemption outlived its window")
-	}
+	assertRefusalBlocks(t, server, leadership, "another controller led after the replica's own token expired")
 }
 
 func TestRotationThatStepsDownIsNotALossUnderARefusal(t *testing.T) {
@@ -188,10 +176,7 @@ func checkRotationThatStepsDownIsNotALoss(t *testing.T, newStore func(*testing.T
 		rotateTermForTest(t, leadership)
 		faults.rotateAmbiguous.Store(false)
 		leadership.tick()
-		if !leadership.IsLeader() || server.wrappingKey.mismatchError() != nil {
-			t.Fatalf("leader %v, mismatch %v: an ambiguous rotation (this replica's own term change, no peer) turned the leading refusal into a block",
-				leadership.IsLeader(), server.wrappingKey.mismatchError())
-		}
+		assertReacquiredUnderTheRefusal(t, server, leadership, "an ambiguous rotation is this replica's own term change, with no peer")
 	})
 	t.Run("an answer that cannot be trusted", func(t *testing.T) {
 		server, leadership, faults := ownTermChangeFixtureOn(t, newStore(t), "own-term-rotation-garbled")
@@ -199,10 +184,7 @@ func checkRotationThatStepsDownIsNotALoss(t *testing.T, newStore func(*testing.T
 		rotateTermForTest(t, leadership)
 		faults.rotateGarbled.Store(false)
 		leadership.tick()
-		if !leadership.IsLeader() || server.wrappingKey.mismatchError() != nil {
-			t.Fatalf("leader %v, mismatch %v: a rotation this replica chose not to use turned the leading refusal into a block",
-				leadership.IsLeader(), server.wrappingKey.mismatchError())
-		}
+		assertReacquiredUnderTheRefusal(t, server, leadership, "a rotation this replica chose not to use, with no peer")
 	})
 	t.Run("a peer taking the lease afterwards is a loss", func(t *testing.T) {
 		server, leadership, faults := ownTermChangeFixtureOn(t, newStore(t), "own-term-rotation-peer")
@@ -215,52 +197,159 @@ func checkRotationThatStepsDownIsNotALoss(t *testing.T, newStore func(*testing.T
 			t.Fatalf("peer acquisition: %v %v", acquired, err)
 		}
 		leadership.tick()
-		if leadership.IsLeader() || ownTermChangeExempt(leadership) {
-			t.Fatalf("leader %v, exempt %v; want the peer's hold to end the exemption", leadership.IsLeader(), ownTermChangeExempt(leadership))
-		}
+		assertRefusalBlocks(t, server, leadership, "the peer holds the lease")
 		if err := faults.SQLiteStore.ReleaseSchedulerLease(executionLeaseName, peer); err != nil {
 			t.Fatal(err)
 		}
 		leadership.tick()
-		if leadership.IsLeader() || !errors.Is(server.wrappingKey.mismatchError(), errInstallationWrappingKeyRefused) {
-			t.Fatalf("leader %v, mismatch %v; want the refusal to block contention after the lease was lost to the peer", leadership.IsLeader(), server.wrappingKey.mismatchError())
-		}
+		assertRefusalBlocks(t, server, leadership, "the lease was lost to the peer")
+	})
+	t.Run("a peer that led and released afterwards is a loss", func(t *testing.T) {
+		server, leadership, faults := ownTermChangeFixtureOn(t, newStore(t), "own-term-rotation-peer-gap")
+		faults.rotateGarbled.Store(true)
+		rotateTermForTest(t, leadership)
+		faults.rotateGarbled.Store(false)
+		peerHoldsThenReleases(t, faults.SQLiteStore, "own-term-rotation-peer-gap-controller/peer/1")
+		leadership.tick()
+		assertRefusalBlocks(t, server, leadership, "another controller led between the rotation and the reacquisition")
 	})
 }
 
-func TestOwnTermChangeExemptionNeverLetsAMismatchedKeyContend(t *testing.T) {
+func TestGenuineMismatchNeverContendsAfterAnOwnTermChange(t *testing.T) {
 	server, leadership, faults := ownTermChangeFixture(t, "own-term-mismatch")
-	ambiguousIdleReleaseWithFailedRelease(t, leadership, faults)
+	oldOwner := ambiguousIdleReleaseWithFailedRelease(t, leadership, faults)
+	if err := faults.SQLiteStore.ReleaseSchedulerLease(executionLeaseName, oldOwner); err != nil {
+		t.Fatal(err)
+	}
 	server.wrappingKey.record(errInstallationWrappingKeyMismatch)
 	leadership.tick()
-	if leadership.IsLeader() || ownTermChangeExempt(leadership) {
-		t.Fatalf("leader %v, exempt %v; want a genuine mismatch to block contention and end the exemption", leadership.IsLeader(), ownTermChangeExempt(leadership))
+	if leadership.IsLeader() || !errors.Is(server.wrappingKey.mismatchError(), errInstallationWrappingKeyMismatch) {
+		t.Fatalf("leader %v, mismatch %v; want a genuine mismatch to block contention although the row's last owner is this replica's own", leadership.IsLeader(), server.wrappingKey.mismatchError())
 	}
-	leadership.withLeaderBit(func(leading bool) {
+	leadership.withLeadingForRefusal(func(leading bool) {
 		if leading {
 			t.Error("still counted as leading after the mismatch")
 		}
 	})
 }
 
-func TestGenuineLossesSetNoOwnTermChangeExemption(t *testing.T) {
+// Review round 16, L1: a loss of this replica's own, with no other
+// controller holding the lease since, leaves a leading refusal a leading one.
+func TestOwnLossesWithoutAPeerKeepALeadingRefusal(t *testing.T) {
+	recontend := func(t *testing.T, server *Server, leadership *executionLeadership, why string) {
+		t.Helper()
+		waitForQueuedReleases(t, leadership)
+		leadership.mu.Lock()
+		leadership.acquireNotBefore = time.Time{}
+		leadership.mu.Unlock()
+		leadership.tick()
+		assertReacquiredUnderTheRefusal(t, server, leadership, why)
+	}
 	t.Run("recovery failure", func(t *testing.T) {
-		_, leadership, _ := ownTermChangeFixture(t, "own-term-recovery-failure")
+		server, leadership, _ := ownTermChangeFixture(t, "own-loss-recovery-failure")
 		if !leadership.relinquishAfterRecoveryFailure(time.Minute) {
 			t.Fatal("did not step down")
 		}
-		if ownTermChangeExempt(leadership) {
-			t.Fatal("a recovery failure set the own-term-change exemption")
-		}
+		recontend(t, server, leadership, "a recovery failure is no loss to another controller")
 	})
 	t.Run("acquire callback failure", func(t *testing.T) {
-		_, leadership, _ := ownTermChangeFixture(t, "own-term-acquire-failure")
+		server, leadership, _ := ownTermChangeFixture(t, "own-loss-acquire-failure")
 		leadership.mu.Lock()
 		generation := leadership.generation
 		leadership.mu.Unlock()
 		leadership.failAcquireCallback(leadershipCallbackEvent{kind: leadershipCallbackAcquire, generation: generation})
-		if leadership.IsLeader() || ownTermChangeExempt(leadership) {
-			t.Fatalf("leader %v, exempt %v; want a plain loss", leadership.IsLeader(), ownTermChangeExempt(leadership))
+		if leadership.IsLeader() {
+			t.Fatal("did not step down")
 		}
+		recontend(t, server, leadership, "an acquire-callback failure is no loss to another controller")
 	})
+	// The local deadline passes before the database's expiry: until the row
+	// expires (here: released) it still names the old token, which decides
+	// nothing either way.
+	expireOwnToken := func(t *testing.T, server *Server, leadership *executionLeadership, store *storage.SQLiteStore, token string) {
+		t.Helper()
+		leadership.tick()
+		if leadership.IsLeader() || server.wrappingKey.mismatchError() != nil {
+			t.Fatalf("leader %v, mismatch %v while the row still names the old token", leadership.IsLeader(), server.wrappingKey.mismatchError())
+		}
+		if err := store.ReleaseSchedulerLease(executionLeaseName, token); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("renewal outage past the local deadline", func(t *testing.T) {
+		server, leadership, faults, refuse := idleReleaseRefusalFixture(t, "own-loss-renewal-outage")
+		refuse.Store(true)
+		waitFor(t, "the leading refusal", func() bool { return server.wrappingKey.leadingRefusal() != nil })
+		token := leadership.executionFenceToken()
+		faults.fail.Store(true)
+		leadership.mu.Lock()
+		leadership.localLeaseDeadline = time.Now().Add(-time.Second)
+		leadership.mu.Unlock()
+		leadership.tick() // the renewal fails past the deadline: steps down
+		if leadership.IsLeader() {
+			t.Fatal("did not step down")
+		}
+		faults.fail.Store(false)
+		waitForQueuedReleases(t, leadership)
+		expireOwnToken(t, server, leadership, faults.SQLiteStore, token)
+		recontend(t, server, leadership, "no other controller ever held the lease")
+	})
+	t.Run("watchdog step-down", func(t *testing.T) {
+		server, leadership, faults := ownTermChangeFixture(t, "own-loss-watchdog")
+		token := leadership.executionFenceToken()
+		leadership.mu.Lock()
+		leadership.localLeaseDeadline = time.Now().Add(-time.Second)
+		leadership.mu.Unlock()
+		if leadership.IsLeader() {
+			t.Fatal("an expired lease still leads")
+		}
+		waitForQueuedReleases(t, leadership)
+		expireOwnToken(t, server, leadership, faults.SQLiteStore, token)
+		recontend(t, server, leadership, "a lease that expired locally is no loss to another controller")
+	})
+	t.Run("then a peer", func(t *testing.T) {
+		server, leadership, faults := ownTermChangeFixture(t, "own-loss-then-peer")
+		if !leadership.relinquishAfterRecoveryFailure(time.Minute) {
+			t.Fatal("did not step down")
+		}
+		waitForQueuedReleases(t, leadership)
+		peerHoldsThenReleases(t, faults.SQLiteStore, "own-loss-then-peer-controller/peer/1")
+		leadership.mu.Lock()
+		leadership.acquireNotBefore = time.Time{}
+		leadership.mu.Unlock()
+		leadership.tick()
+		assertRefusalBlocks(t, server, leadership, "another controller held the lease after the recovery failure")
+	})
+}
+
+// A restarted incarnation of this controller (same controller ID, another
+// process nonce) is another controller for the rule; a token of this
+// process is not, unless its predecessor is unknown.
+func TestLeaseOwnerClassificationForTheRefusalRule(t *testing.T) {
+	store := testCanaryStore(t)
+	before := newExecutionLeadership(store, "restarted-controller")
+	after := newExecutionLeadership(store, "restarted-controller")
+	before.mu.Lock()
+	earlier := before.nextLeaseOwnerIDLocked()
+	before.mu.Unlock()
+	after.mu.Lock()
+	defer after.mu.Unlock()
+	own := after.nextLeaseOwnerIDLocked()
+	tainted := after.nextLeaseOwnerIDLocked()
+	after.taintLeaseTokenLocked(tainted)
+	for _, c := range []struct {
+		owner string
+		peer  bool
+	}{{"", false}, {own, false}, {earlier, true}, {"other-controller/nonce/1", true}, {tainted, true}} {
+		if got := after.peerLeaseOwnerLocked(c.owner); got != c.peer {
+			t.Errorf("peerLeaseOwnerLocked(%q) = %v, want %v", c.owner, got, c.peer)
+		}
+	}
+	after.taintedLeaseAttempts = nil
+	for range maxTaintedLeaseAttempts + 1 {
+		after.taintLeaseTokenLocked(after.nextLeaseOwnerIDLocked())
+	}
+	if !after.taintedAllLeaseAttempts || after.taintedLeaseAttempts != nil || !after.peerLeaseOwnerLocked(own) {
+		t.Fatalf("a full taint set did not taint every own token: all %v, set %d", after.taintedAllLeaseAttempts, len(after.taintedLeaseAttempts))
+	}
 }

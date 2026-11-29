@@ -6355,6 +6355,15 @@ func (o *sqliteStoreOverlay) OnboardEntraUser(a0 context.Context, a1 storage.Ent
 	return o.base().OnboardEntraUser(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) OpenPreparation(a0 string) (*storage.Preparation, error) {
+	if fake, ok := o.fake.(interface {
+		OpenPreparation(string) (*storage.Preparation, error)
+	}); ok {
+		return fake.OpenPreparation(a0)
+	}
+	return o.base().OpenPreparation(a0)
+}
+
 func (o *sqliteStoreOverlay) PatchGeneratorMetadata(a0 string, a1 storage.GeneratorMetadataPatch) (*storage.GeneratorMetadata, error) {
 	if fake, ok := o.fake.(interface {
 		PatchGeneratorMetadata(string, storage.GeneratorMetadataPatch) (*storage.GeneratorMetadata, error)

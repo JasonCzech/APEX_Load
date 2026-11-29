@@ -172,13 +172,15 @@ var errExecutionTermChangedMidRequest = errors.New("the controller's execution t
 // HA-20 term rotation or idle term release of this controller's own, or a
 // lease lost mid-request. Nothing was admitted under that term, and a retry is
 // evaluated under the term current then, so it is 503 with Retry-After: 1,
-// never a conflict. While this controller still leads (its own term change,
-// leadsAcrossOwnTermChange) the retry is served here: code
-// start_admission_temporarily_unavailable. Otherwise it is code
-// not_execution_leader with requireExecutionLeader's message, which a retry
-// against the active controller resolves.
+// never a conflict. While this controller still leads (leadsHere: its own
+// term rotation, whose loss cleanup keeps the leader bit) the retry is served
+// here: code start_admission_temporarily_unavailable. Otherwise, after an
+// idle term release of its own until its next lease tick reacquires, or after
+// a lost lease, it is code not_execution_leader with requireExecutionLeader's
+// message, which a retry against the active controller resolves (and which
+// the leader gate answers here too until this controller leads again).
 func writeExecutionTermEnded(w http.ResponseWriter, leadership *executionLeadership, testID string) {
-	if leadership.leadsAcrossOwnTermChange() {
+	if leadership.leadsHere() {
 		writeStartAdmissionTemporarilyUnavailable(w, testID, errExecutionTermChangedMidRequest)
 		return
 	}

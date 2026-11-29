@@ -42,8 +42,10 @@ const metricsStreamExecutionGenerationFencedMessage = "metrics stream execution 
 //     Another controller may take the lease then, which is why that release
 //     waits for archive work (it lives on this controller's private staging).
 //     The release is not a loss of leadership for a refusal of the wrapping
-//     key seen while leading: the reacquisition after it is exempt
-//     (recontendingAfterOwnTermChange).
+//     key seen while leading: the row's last owner stays this controller's
+//     own token, so the reacquisition does not turn that refusal into a
+//     block unless another controller holds the lease first
+//     (executionLeadership.tick).
 //   - Otherwise, when every active run is one the new term can take over, the
 //     term is rotated in place (rotateLapsedExecutionTermLocked): the lease
 //     moves to a fresh owner token one generation higher without ever being
@@ -51,7 +53,7 @@ const metricsStreamExecutionGenerationFencedMessage = "metrics stream execution 
 //     runs are handed to the new term and adopted at the new generation, and
 //     the rest follow the ordinary loss path. A rotation that steps down
 //     because its commit answer was an error or came too late is not a loss
-//     of leadership either (recontendingAfterOwnTermChange).
+//     of leadership either: the row keeps naming one of its own tokens.
 //
 // Both local start staging and the durable transaction must agree before the
 // old term ends. Runs still live on generators that did not lapse block both
@@ -393,11 +395,12 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 		// over runs can be adopted within their grace.
 		l.releaseUnusedTokenAfterLossLocked(newOwner)
 		if steppedDown {
-			l.releaseUnusedTokenAfterLossLocked(owner)
 			// This replica ended its own term; nobody took the lease from it.
-			// A refusal of its wrapping key seen while it led must not block
-			// the reacquisition (recontendingAfterOwnTermChange).
-			l.markOwnTermChangeLocked()
+			// The row names the old or the rotated token (both its own, the
+			// rotated one following the old), so a refusal of its wrapping key
+			// seen while it led does not block the reacquisition
+			// (executionLeadership.tick).
+			l.releaseUnusedTokenAfterLossLocked(owner)
 		}
 		l.mu.Unlock()
 		slog.Warn("execution generation rotation failed; stepping down", "generation", generation, "error", err)
@@ -413,11 +416,12 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 	if !sameTerm || !valid {
 		// The watchdog stepped down meanwhile, or the answer came too late to
 		// trust: never use the rotated term. Release its exact token.
-		if sameTerm && l.transitionToFollowerLocked() {
-			// Its own choice not to use a term that committed: not a loss of
-			// leadership (recontendingAfterOwnTermChange). A watchdog
-			// step-down meanwhile (!sameTerm) is one, as for a renewal.
-			l.markOwnTermChangeLocked()
+		if sameTerm {
+			// Its own choice not to use a term that committed. Like a watchdog
+			// step-down meanwhile (!sameTerm), it leaves the row naming this
+			// replica's own token, so it is no loss of leadership for a refusal
+			// seen while leading (executionLeadership.tick).
+			l.transitionToFollowerLocked()
 		}
 		// The database moved the row off the old token: refuse it locally
 		// too, so a late fenced write carrying it never locks the row a
@@ -574,18 +578,12 @@ func (l *executionLeadership) releaseIdleExecutionTerm(ctx context.Context, gene
 	if l.durableGeneration == generation && l.leaseOwnerID == owner {
 		steppedDown = l.transitionToFollowerLocked()
 	}
-	if steppedDown {
-		// Ending the term here is not a loss of leadership: the next tick
-		// contends again at once. Until the exemption ends this replica
-		// still counts as leading for the wrapping-key refusal rule, so a
-		// refusal of its active key seen while it led does not block the
-		// reacquisition (recontendingAfterOwnTermChange): only another
-		// controller seen holding the lease, or the exemption's window
-		// passing, makes it a loss. An ambiguous commit below whose release
-		// fails too leaves this replica's own token on the row; that is not
-		// another controller.
-		l.markOwnTermChangeLocked()
-	}
+	// Ending the term here is not a loss of leadership: the next tick
+	// contends again at once, and the row's last owner is this replica's own
+	// token (an ambiguous commit below whose release fails too keeps it on the
+	// row until it expires), so a refusal of its active key seen while it led
+	// does not block the reacquisition; another controller holding the lease
+	// first does (executionLeadership.tick).
 	if err == nil {
 		// The database no longer holds the term: refuse the token locally at
 		// once, as releaseLeaseToken does, so a write still carrying it cannot

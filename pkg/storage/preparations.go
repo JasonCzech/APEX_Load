@@ -215,6 +215,19 @@ func (s *SQLiteStore) CreatePreparation(p Preparation) (*Preparation, error) {
 	}
 	return &p, nil
 }
+
+// OpenPreparation returns the test's open preparation (preparing or ready),
+// or sql.ErrNoRows when it has none. CreatePreparation keeps at most one open
+// per test; it does not depend on created_at, which each controller stamps
+// from its own clock.
+func (s *SQLiteStore) OpenPreparation(testID string) (*Preparation, error) {
+	var id string
+	if err := s.db.QueryRow(`SELECT id FROM preparations WHERE test_id=? AND state IN `+preparationOpenIn+` ORDER BY created_at DESC,id DESC LIMIT 1`, joinArgs([]any{testID}, preparationOpenArgs)...).Scan(&id); err != nil {
+		return nil, err
+	}
+	return s.GetPreparation(id)
+}
+
 func (s *SQLiteStore) GetPreparation(id string) (*Preparation, error) {
 	var body, owner string
 	if err := s.db.QueryRow(`SELECT payload,owner_fence FROM preparations WHERE id=?`, id).Scan(&body, &owner); err != nil {

@@ -88,14 +88,21 @@ Start for the other passing refusals of the start: 503 with code
 state changed or could not be read while the start was evaluated, when a
 required secret is missing or its provider is unavailable, when the start's
 write fell inside the controller's lease headroom, or when the controller's
-execution term changed while the request was evaluated (in an HA deployment,
-a term rotation or idle term release of its own). If the controller no
-longer leads at all by then (another controller took the lease mid-request),
-Prepare and Start answer 503 with code `not_execution_leader` and
-`Retry-After: 1` instead: retry against the active controller. In each case the
-test is unchanged and startable, so retry after that delay. A preparation that
-answer left behind is discarded, so a retry with the same `Idempotency-Key`
-creates a fresh one. Other refusals of the start (409) fail the preparation. A
+execution term changed while the request was evaluated and the controller
+leads under its next term (in an HA deployment, a term rotation of its own).
+If the controller does not lead when it answers (another controller took the
+lease mid-request, or an idle term release of its own ended the term and its
+next lease renewal, normally within 10 seconds, has not taken the lease back
+yet), Prepare and Start answer 503 with code `not_execution_leader` and
+`Retry-After: 1` instead: retry, against the active controller if another one
+leads. In each case the test is unchanged and startable, so retry after that
+delay. A preparation such an answer leaves behind is discarded while its term
+still holds the lease; when that term ended at the start's own write, its
+fence refuses the discard, and the preparation stays `preparing` until the next
+Prepare of the test under the term current then discards it (with the same
+`Idempotency-Key`, another one, or none, provided no run of that controller is
+bound to it). Either way the retry creates a fresh preparation. Other refusals
+of the start (409) fail the preparation. A
 storage failure in Prepare's own reads and writes before the start (the
 `Idempotency-Key` lookup, the execution revision, the capacity pool, creating
 or renewing the preparation) is answered the same 503, and reading or

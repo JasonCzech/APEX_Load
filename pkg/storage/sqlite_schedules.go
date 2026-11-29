@@ -1639,7 +1639,11 @@ func (s *SQLiteStore) TryAcquireSchedulerLeaseTermContext(ctx context.Context, n
 // was sent. Before the insert can wait for the row, the source subquery's
 // WHERE sets this statement's lock_timeout to the caller's deadline, never
 // above an operator-configured lock_timeout, and leaves it unchanged when
-// the caller has no deadline.
+// the caller has no deadline. The last parameter is the owner the caller's
+// plain read found: an existing row is updated only while it still names that
+// owner, so the owner the row named before a successful acquisition is known
+// exactly (SchedulerLease.PreviousOwnerID). A row that changed hands since the
+// read is not acquired; the next attempt reads it again.
 const postgresSchedulerLeaseUpsert = `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at)
 SELECT ?, ?, 1, lease_clock.now, lease_clock.now + CAST(? AS BIGINT) * INTERVAL '1 microsecond', lease_clock.now
 FROM (SELECT clock_timestamp() AS now) AS lease_clock
@@ -1659,6 +1663,7 @@ ON CONFLICT (name) DO UPDATE SET (owner_id, generation, acquired_at, expires_at,
 WHERE (scheduler_leases.expires_at <= clock_timestamp() OR scheduler_leases.owner_id = EXCLUDED.owner_id)
 	AND scheduler_leases.generation > 0
 	AND (scheduler_leases.owner_id = EXCLUDED.owner_id OR scheduler_leases.generation < ?)
+	AND scheduler_leases.owner_id = ?
 RETURNING name, owner_id, generation, acquired_at, expires_at, updated_at`
 
 // postgresSchedulerLeaseRead reads the lease row and the database clock
@@ -1677,6 +1682,12 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermPostgres(ctx context.Context, 
 	if found && current.ownerID != ownerID && current.expiresAt.After(current.databaseNow) {
 		return false, nil, nil
 	}
+	// The owner the row names now ("" for no row): the upsert takes the row
+	// only while it still names it (postgresSchedulerLeaseUpsert).
+	previousOwner := ""
+	if found {
+		previousOwner = current.ownerID
+	}
 	ttlMicros := int64((ttl + time.Microsecond - 1) / time.Microsecond)
 	lockBudget := func() int64 {
 		if deadline, ok := ctx.Deadline(); ok {
@@ -1690,7 +1701,7 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermPostgres(ctx context.Context, 
 		return s.db.leasePoolFor(name).QueryRowContext(ctx, postgresSchedulerLeaseUpsert,
 			name, ownerID, ttlMicros,
 			lockTimeoutMillis, lockTimeoutMillis, strconv.FormatInt(lockTimeoutMillis, 10),
-			ttlMicros, maxLeaseGeneration).
+			ttlMicros, maxLeaseGeneration, previousOwner).
 			Scan(&lease.Name, &lease.OwnerID, &storedGeneration, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt)
 	}
 	// A takeover of an expired lease first waits only briefly for the row
@@ -1735,6 +1746,7 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermPostgres(ctx context.Context, 
 		return false, nil, fmt.Errorf("scheduler lease %q has invalid generation %d", name, storedGeneration)
 	}
 	lease.Generation = uint64(storedGeneration)
+	lease.PreviousOwnerID, lease.PreviousOwnerKnown = previousOwner, true
 	return true, &lease, nil
 }
 
@@ -1779,6 +1791,12 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermSQLite(ctx context.Context, na
 	now, err := preciseDatabaseTimeContext(ctx, tx, s.db.dialect)
 	if err != nil {
 		return false, nil, fmt.Errorf("read scheduler database clock: %w", err)
+	}
+	// The owner the row names before this acquisition, in the same
+	// transaction: SQLite serializes it with the write below.
+	previousOwner := ""
+	if err := tx.QueryRowContext(ctx, `SELECT owner_id FROM scheduler_leases WHERE name = ?`, name).Scan(&previousOwner); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, nil, err
 	}
 	expiresAt := now.Add(ttl)
 	result, err := tx.ExecContext(ctx, `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at)
@@ -1829,6 +1847,7 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermSQLite(ctx context.Context, na
 		return false, nil, fmt.Errorf("scheduler lease %q has invalid generation %d", name, storedGeneration)
 	}
 	lease.Generation = uint64(storedGeneration)
+	lease.PreviousOwnerID, lease.PreviousOwnerKnown = previousOwner, true
 	if err := tx.Commit(); err != nil {
 		return false, nil, err
 	}

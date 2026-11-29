@@ -195,8 +195,10 @@ func reacquireLeadership(t *testing.T, leadership *executionLeadership) {
 
 // Lease review L: a leader whose background recheck saw its active key
 // refused contended again as soon as it lost the lease. The refusal becomes
-// the contention block once leadership is lost, and clears when a recheck
-// accepts the key.
+// the contention block once leadership is lost to another controller (since
+// review round 16: once the lease row's last owner is another controller's;
+// an own release alone is no such loss), and clears when a recheck accepts
+// the key.
 func TestRefusalSeenWhileLeadingBlocksContentionOnceTheLeaseIsLost(t *testing.T) {
 	ctx := context.Background()
 	store := testCanaryStore(t)
@@ -231,12 +233,19 @@ func TestRefusalSeenWhileLeadingBlocksContentionOnceTheLeaseIsLost(t *testing.T)
 	refuse.Store(true)
 	waitFor(t, "the leading refusal", func() bool { return server.wrappingKey.leadingRefusal() != nil })
 	leadership.relinquish()
+	const peer = "recheck-peer-controller/peer/1"
+	if acquired, _, err := store.TryAcquireSchedulerLeaseTerm(executionLeaseName, peer, time.Now(), time.Minute); err != nil || !acquired {
+		t.Fatalf("peer acquisition: %v %v", acquired, err)
+	}
+	if err := store.ReleaseSchedulerLease(executionLeaseName, peer); err != nil {
+		t.Fatal(err)
+	}
 	leadership.mu.Lock()
 	leadership.acquireNotBefore = time.Time{}
 	leadership.mu.Unlock()
 	leadership.tick()
 	if leadership.IsLeader() {
-		t.Fatal("a controller whose active key is refused, not leading, acquired the lease")
+		t.Fatal("a controller whose active key is refused, not leading, acquired the lease after another controller held it")
 	}
 	if check := server.metadataStoreReadiness(ctx); check.Status != readinessStatusNotReady || check.Details["reason"] != "wrapping_key_refused" {
 		t.Fatalf("readiness = %+v; want not ready once the leadership is lost", check)

@@ -416,23 +416,35 @@ mismatch: it says nothing about which key the installation knows. The rules:
   installation refuses this controller's wrapping key` (in the recheck), reports
   `not_ready` (`reason: wrapping_key_refused`), and rechecks from every 30
   seconds backing off to every 4 minutes. It contends once a check succeeds. A
-  refusal does not use up a requested rebind.
+  refusal does not use up a requested rebind. (A refusal the recheck sees
+  between two terms of the controller's own counts as one seen while leading,
+  below.)
 - A leading controller whose active key becomes refused keeps leading: the
   periodic check (below) or the background recheck reports `degraded` (`reason:
   wrapping_key_refused`), no mismatch is recorded, and no run is handed off. A
-  takeover by that controller would hold the continue-policy runs. A refusal
-  the background recheck saw while leading blocks contention once that
-  leadership is lost, as above: once another controller holds the lease.
-  Ending its own term is not such a loss: releasing an idle term to recover
-  load generators whose execution epoch lapsed, or an in-place term rotation
-  that steps down because the database's answer to its commit was an error
-  or came too late. The controller contends again at its next lease renewals,
-  and the refusal blocks only once a contention attempt finds another
-  controller holding the lease, or one lease TTL plus one renewal interval
-  (40 seconds by default) has passed since the term ended without the
-  controller winning the lease back. A database error on those attempts, or
-  the lease still held by the controller's own ended term (its release
-  failed too; it expires within a TTL), does not end that window early.
+  takeover by that controller would hold the continue-policy runs. Such a
+  refusal, seen by the background recheck while the controller leads (or
+  after it ended a term of its own, while it knows of no other controller
+  holding the lease since), blocks contention once another controller has held
+  the lease. The controller decides that whenever it contends without leading,
+  from the lease row's last owner: the database reports the owner the row
+  named before an acquisition, in the same transaction, and after an attempt
+  refused because the lease is held the controller reads the holder, within
+  that attempt's time. If the last owner is another controller (an earlier run
+  of the same controller counts as one; after a restart no refusal is
+  remembered and the start-up check decides), or an attempt of the
+  controller's own whose predecessor it could not learn (a database error lost
+  that attempt's answer), the refusal becomes the block above, and a lease
+  just acquired is released unused. If the last owner is the controller's own
+  term, it contends and leads again, readiness still degraded: ending a term of
+  its own (releasing an idle term to recover load generators whose execution
+  epoch lapsed, or an in-place term rotation that steps down because the
+  database's answer to its commit was an error or came too late), a renewal
+  outage past its local deadline, a failed recovery and the like are no loss
+  while no other controller took the lease, however long ago the term ended.
+  An attempt that fails with a database error, or a holder read that fails or
+  runs out of time, decides nothing; the next attempt, one renewal interval
+  later (10 seconds by default), does.
 - The periodic check never blocks contention: a follower whose active key
   becomes refused after it was verified keeps contending (blocking it could
   leave no leader if every controller's key were refused) and reports

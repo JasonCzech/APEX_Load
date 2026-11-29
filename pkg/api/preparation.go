@@ -399,6 +399,39 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		}
 		return discarded, err
 	}
+	if !replay && canDiscard && term.ownerID != "" {
+		// A preparation an ended execution term left preparing (its
+		// prepare-only start was refused when that term ended, so its own
+		// discard and failed transition were refused by the ended term's
+		// fence, or the controller restarted) could never prepare or be
+		// cancelled, and would refuse this new one as open until its TTL.
+		// Discard it, as the replay branch below does: fenced by this request's
+		// term, so only while the lease still names it and only a preparation
+		// of another owner fence (never one live under the current term), and
+		// only when no run of this controller is bound to it.
+		var open *storage.Preparation
+		err := sql.ErrNoRows
+		if finder, ok := store.(interface {
+			OpenPreparation(string) (*storage.Preparation, error)
+		}); ok {
+			open, err = finder.OpenPreparation(id)
+		}
+		switch {
+		case err == nil && open.State == "preparing" && open.OwnerFence != "" && open.OwnerFence != term.ownerID && !s.runner.preparationBound(id, open.ID):
+			// Not discarded without an error: it changed meanwhile, and the
+			// create below answers.
+			if _, err := discard(open); errors.Is(err, errExecutionTermChangedMidRequest) {
+				writeExecutionTermEnded(w, s.runner.leadership, id)
+				return
+			} else if err != nil {
+				writeStartAdmissionTemporarilyUnavailable(w, id, admissionStoreUnavailable("discard the ended term's preparation", err))
+				return
+			}
+		case err != nil && !errors.Is(err, sql.ErrNoRows):
+			writeStartAdmissionTemporarilyUnavailable(w, id, admissionStoreUnavailable("load the open preparation", err))
+			return
+		}
+	}
 	p, err := create()
 	if err != nil {
 		writePreparationCreateRefusal(w, s.runner.leadership, id, err)
@@ -488,7 +521,9 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 			// evaluated: the start admitted nothing, so it is answered like
 			// the passing refusals. The discard and the failed transition
 			// are both fenced by that ended term, so the preparation stays
-			// preparing under it and the retry with the same key discards it.
+			// preparing under it; the next Prepare under the term current
+			// then (the retry with the same key, or one with another or no
+			// key) discards it.
 			termChanged := errors.Is(err, errNotExecutionLeader)
 			if noGenerator || termChanged || startAdmissionTemporarilyUnavailable(err) {
 				if discarded, _ := discard(p); !discarded {
