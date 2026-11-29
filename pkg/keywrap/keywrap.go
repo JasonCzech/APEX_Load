@@ -40,29 +40,12 @@ var ErrKeyServiceRefused = errors.New("the key service refuses the wrapping key 
 // Retrying does not change it.
 var ErrEnvelopeUnusable = errors.New("the wrapped key cannot be opened: the key that sealed it is refused, or the envelope lacks a binding its key requires")
 
-// ErrKeyServiceThrottled reports that the key service throttled the call (a
-// rate or request quota of the account, vault or key): a condition every
-// caller of that key service shares. Retrying later may succeed.
-var ErrKeyServiceThrottled = errors.New("the key service throttled the call")
-
 // envelopeUnusable marks err as ErrEnvelopeUnusable, keeping its message.
 type envelopeUnusable struct{ error }
 
 func (e envelopeUnusable) Unwrap() error { return e.error }
 
 func (e envelopeUnusable) Is(target error) bool { return target == ErrEnvelopeUnusable }
-
-// KeyServiceStatus reports the HTTP status with which a key service answered
-// the call err describes, when it answered at all (an unreachable service, a
-// credential that could not be obtained, or a call cut short report none).
-// For a key ring, pass the key's own error (KeyRingError.Active).
-func KeyServiceStatus(err error) (int, bool) {
-	var answered interface{ KeyServiceStatus() int }
-	if errors.As(err, &answered) {
-		return answered.KeyServiceStatus(), true
-	}
-	return 0, false
-}
 
 // KeyRingError is a key ring's unwrap failure: Active is the active key's own
 // error, Previous each previous key's, in order. It reads (Error, errors.Is)

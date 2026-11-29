@@ -452,14 +452,6 @@ type TestRunner struct {
 	// acquire-time run adoption (Phase A) has finished. The generator epoch
 	// keeper waits for it instead of for the whole reconcile.
 	runAdoptionDoneGeneration atomic.Uint64
-	// runAdoptionHandoff is the execution generation Phase A handed off
-	// because this controller could not use its wrapping key
-	// (handOffRunAdoption); the epoch keeper never claims it.
-	runAdoptionHandoff atomic.Uint64
-	// continuityKeyUnverified is set while the server contends with a
-	// wrapping key it could not verify against the installation: a run whose
-	// key material the key does not open then counts against the key.
-	continuityKeyUnverified atomic.Bool
 	// interruptedRunHeldHook, when set, is called after a run is held as an
 	// interrupted run, so the server's settle loop for this term sees it even
 	// if it had already finished (holdInterruptedDistributedRun).
