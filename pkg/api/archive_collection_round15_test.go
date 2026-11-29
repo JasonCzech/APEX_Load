@@ -53,7 +53,7 @@ func allowanceState(budget *remoteArchiveTransferBudget) (remaining int64, dropp
 // on. Only one of the two is dropped. (Review round 15, L1.)
 func TestReplacedRefusalWaitsForATransferringSiblingThatDoesNotFit(t *testing.T) {
 	budget := &remoteArchiveTransferBudget{remaining: 100}
-	a, b := budget.replacedSourceShare(nil), budget.replacedSourceShare(nil)
+	a, b := budget.replacedSourceShare(context.Background()), budget.replacedSourceShare(context.Background())
 	a.enterTransfer()
 	b.enterTransfer()
 	if err := a.reserve(60); err != nil {
@@ -94,7 +94,7 @@ func TestReplacedRefusalWaitsForATransferringSiblingThatDoesNotFit(t *testing.T)
 // 30 + 20), and B goes on once A's bytes are back. (Review round 15, L1.)
 func TestReplacedRefusalsWaitingOnEachOtherDoomTheLargest(t *testing.T) {
 	budget := &remoteArchiveTransferBudget{remaining: 100}
-	a, b := budget.replacedSourceShare(nil), budget.replacedSourceShare(nil)
+	a, b := budget.replacedSourceShare(context.Background()), budget.replacedSourceShare(context.Background())
 	a.enterTransfer()
 	b.enterTransfer()
 	_ = a.reserve(60)
@@ -127,7 +127,7 @@ func TestReplacedRefusalsWaitingOnEachOtherDoomTheLargest(t *testing.T) {
 // share. (Review round 15, L1.)
 func TestReplacedRefusalVictimIsTheLargest(t *testing.T) {
 	budget := &remoteArchiveTransferBudget{remaining: 10}
-	a, c, s := budget.replacedSourceShare(nil), budget.replacedSourceShare(nil), budget.replacedSourceShare(nil)
+	a, c, s := budget.replacedSourceShare(context.Background()), budget.replacedSourceShare(context.Background()), budget.replacedSourceShare(context.Background())
 	a.enterTransfer()
 	c.enterTransfer()
 	s.enterTransfer()
@@ -166,7 +166,7 @@ func TestReplacedRefusalVictimIsTheLargest(t *testing.T) {
 // waited for. (Review round 15, L1.)
 func TestReplacedRefusalStopsWaitingForASiblingThatFinished(t *testing.T) {
 	budget := &remoteArchiveTransferBudget{remaining: 100}
-	a, b, idle := budget.replacedSourceShare(nil), budget.replacedSourceShare(nil), budget.replacedSourceShare(nil)
+	a, b, idle := budget.replacedSourceShare(context.Background()), budget.replacedSourceShare(context.Background()), budget.replacedSourceShare(context.Background())
 	a.enterTransfer()
 	b.enterTransfer()
 	_ = a.reserve(60)
@@ -199,7 +199,7 @@ func TestReplacedRefusalStopsWaitingForASiblingThatFinished(t *testing.T) {
 func TestReplacedRefusalWaitEndsWithItsContext(t *testing.T) {
 	budget := &remoteArchiveTransferBudget{remaining: 100}
 	ctx, cancel := context.WithCancel(context.Background())
-	a, b := budget.replacedSourceShare(nil), budget.replacedSourceShare(ctx)
+	a, b := budget.replacedSourceShare(context.Background()), budget.replacedSourceShare(ctx)
 	a.enterTransfer()
 	b.enterTransfer()
 	_ = a.reserve(60)

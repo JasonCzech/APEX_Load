@@ -256,12 +256,10 @@ func verifyInstallationWrappingKeyStatus(ctx context.Context, store installation
 						"ended_run_tokens", found.staleRefused, "authoring_receipt_key", found.receiptRefused, "opened", found.opened)
 				}
 			}
-			swapped, err := storeInstallationKeyCanaries(ctx, store, raw, nil, active)
-			if err != nil {
+			// Whether this swap or a concurrent writer's won, the next pass
+			// re-reads the set and judges the key against it.
+			if _, err := storeInstallationKeyCanaries(ctx, store, raw, nil, active); err != nil {
 				return status, activeKeyRefusal(err)
-			}
-			if !swapped {
-				continue
 			}
 			continue
 		}
@@ -329,7 +327,7 @@ func loadInstallationKeyCanaries(store installationKeyCanaryStore) (string, inst
 		var wrapped keywrap.WrappedKey
 		if json.Unmarshal([]byte(legacy), &wrapped) != nil || strings.TrimSpace(wrapped.Ciphertext) == "" {
 			// Unreadable: no key opens it, so only a REBIND replaces it.
-			return "", installationKeyCanaries{Canaries: []keywrap.WrappedKey{{Ciphertext: unreadableKeyCanary}}}, nil
+			return "", installationKeyCanaries{Canaries: []keywrap.WrappedKey{{Ciphertext: unreadableKeyCanary}}}, nil //nolint:nilerr // an unreadable legacy canary is a canary no key opens, not a read error
 		}
 		encoded, err := json.Marshal(installationKeyCanaries{Canaries: []keywrap.WrappedKey{wrapped}})
 		if err != nil {
@@ -344,7 +342,7 @@ func loadInstallationKeyCanaries(store installationKeyCanaryStore) (string, inst
 	}
 	if err := json.Unmarshal([]byte(raw), &set); err != nil {
 		// Unreadable: no key opens it, so only a REBIND replaces it.
-		return raw, installationKeyCanaries{Canaries: []keywrap.WrappedKey{{Ciphertext: unreadableKeyCanary}}}, nil
+		return raw, installationKeyCanaries{Canaries: []keywrap.WrappedKey{{Ciphertext: unreadableKeyCanary}}}, nil //nolint:nilerr // an unreadable canary set is a canary no key opens, not a read error
 	}
 	return raw, set, nil
 }

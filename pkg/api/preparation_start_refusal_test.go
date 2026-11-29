@@ -169,7 +169,7 @@ func TestPreparationStartRefusedForAPassingReasonIsRetryable(t *testing.T) {
 // preparation with 409, as before: the same key keeps answering with it.
 func TestPreparationStartRefusedForAFinalReasonFailsThePreparation(t *testing.T) {
 	server, store, testID := newPreparationStartFaultServer(t)
-	fault := error(storage.ErrTestStartIdentityChanged)
+	var fault error = storage.ErrTestStartIdentityChanged
 	store.fault.Store(&fault)
 	refused := postPreparation(server, testID, "prepare-final")
 	if refused.Code != http.StatusConflict || refused.Header().Get("Retry-After") != "" {

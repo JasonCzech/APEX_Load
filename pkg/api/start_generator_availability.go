@@ -447,7 +447,7 @@ func (tr *TestRunner) startGeneratorAvailabilityError() error {
 	generation, owner, _, err := tr.generatorExecutionClaim()
 	if err != nil {
 		// Leadership is checked, and reported, by the start path itself.
-		return nil
+		return nil //nolint:nilerr // no execution claim is a leadership refusal, which the start path reports itself
 	}
 	if targets, unusable := backend.noUsableGeneratorForTerm(generation, owner); unusable {
 		return &noUsableGeneratorError{targets: targets, generation: generation}

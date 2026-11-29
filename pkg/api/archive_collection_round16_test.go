@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -14,7 +15,7 @@ import (
 // not it holds bytes. (Review round 16, A1.)
 func TestReplacedRefusalWaitsForAWaiterWhoseChunkFitsNow(t *testing.T) {
 	budget := &remoteArchiveTransferBudget{remaining: 30}
-	a, b := budget.replacedSourceShare(nil), budget.replacedSourceShare(nil)
+	a, b := budget.replacedSourceShare(context.Background()), budget.replacedSourceShare(context.Background())
 	a.enterTransfer()
 	b.enterTransfer()
 	budget.mu.Lock()
@@ -45,7 +46,7 @@ func TestReplacedRefusalWaitsForAWaiterWhoseChunkFitsNow(t *testing.T) {
 	}
 	// A woken waiter that holds nothing is waited for too: d, holding 10 and
 	// waiting for 100, would otherwise be doomed as the largest.
-	d := budget.replacedSourceShare(nil)
+	d := budget.replacedSourceShare(context.Background())
 	budget.mu.Unlock()
 	d.enterTransfer()
 	budget.mu.Lock()
@@ -69,7 +70,7 @@ func TestReplacedWokenWaiterSurvivesASiblingQueuedOnTheLock(t *testing.T) {
 	const rounds = 200
 	for round := range rounds {
 		budget := &remoteArchiveTransferBudget{remaining: 100}
-		a, b, c := budget.replacedSourceShare(nil), budget.replacedSourceShare(nil), budget.replacedSourceShare(nil)
+		a, b, c := budget.replacedSourceShare(context.Background()), budget.replacedSourceShare(context.Background()), budget.replacedSourceShare(context.Background())
 		a.enterTransfer()
 		b.enterTransfer()
 		c.enterTransfer()

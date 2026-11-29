@@ -535,7 +535,7 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 					// Answer with the gate's own refusal, not the admission
 					// annotation a start write may have joined to it.
 					var generatorErr *noUsableGeneratorError
-					answer := error(errNoUsableGenerator)
+					var answer error = errNoUsableGenerator
 					if errors.As(err, &generatorErr) {
 						answer = generatorErr
 					}

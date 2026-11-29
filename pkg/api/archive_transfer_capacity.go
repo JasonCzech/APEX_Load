@@ -336,7 +336,7 @@ func (l *archiveTransferLease) contains(path string) (bool, error) {
 	}
 	relative, err := filepath.Rel(absRoot, absPath)
 	if err != nil {
-		return false, nil
+		return false, nil //nolint:nilerr // a path that cannot be made relative to the lease directory (another volume) is not inside it
 	}
 	return relative != "." && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)), nil
 }

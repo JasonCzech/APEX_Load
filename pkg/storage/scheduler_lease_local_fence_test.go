@@ -22,7 +22,7 @@ import (
 // test asserts whichever branch its server takes.
 func TestPostgresBoundFenceLimitsShape(t *testing.T) {
 	args := postgresBoundFenceArgs(5*time.Second, "owner", "lease")
-	if len(args) != 4 || args[0] != int64(5000) || args[1] != int64(5000+postgresFenceServerSlack.Milliseconds()) || args[2] != "owner" || args[3] != "lease" {
+	if len(args) != 4 || args[0] != int64(5000) || args[1] != 5000+postgresFenceServerSlack.Milliseconds() || args[2] != "owner" || args[3] != "lease" {
 		t.Fatalf("args = %#v, want remaining ms, remaining+slack ms, writer owner, lease name", args)
 	}
 	query := postgresSchedulerLeaseBoundFenceQuery

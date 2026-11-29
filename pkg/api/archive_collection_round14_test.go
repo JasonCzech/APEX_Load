@@ -22,7 +22,7 @@ import (
 // fits. (Review round 14, finding 4.)
 func TestReplacedSourceRefusalWaitsForASiblingsDrop(t *testing.T) {
 	budget := &remoteArchiveTransferBudget{remaining: 100}
-	a, b := budget.replacedSourceShare(nil), budget.replacedSourceShare(nil)
+	a, b := budget.replacedSourceShare(context.Background()), budget.replacedSourceShare(context.Background())
 	if err := a.reserve(60); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestReplacedSourceRefusalWaitsForASiblingsDrop(t *testing.T) {
 // never dooms. (Review round 14, finding 4.)
 func TestReplacedSourceRefusalAfterAnUnrefundedDrop(t *testing.T) {
 	budget := &remoteArchiveTransferBudget{remaining: 100}
-	a, b := budget.replacedSourceShare(nil), budget.replacedSourceShare(nil)
+	a, b := budget.replacedSourceShare(context.Background()), budget.replacedSourceShare(context.Background())
 	_ = a.reserve(60)
 	_ = b.reserve(30)
 	if err := a.reserve(20); err == nil {

@@ -131,7 +131,7 @@ func TestAdmissionStoreUnavailableKeepsDeterministicAnswers(t *testing.T) {
 	var typeTarget struct{ N int }
 	typeErr := json.Unmarshal([]byte(`{"N":"x"}`), &typeTarget)
 	var invalidErr error = &json.InvalidUnmarshalError{Type: reflect.TypeOf(0)}
-	_, unsupportedErr := json.Marshal(make(chan int))
+	var unsupportedErr error = &json.UnsupportedTypeError{Type: reflect.TypeOf(make(chan int))}
 	for _, tc := range []struct {
 		name string
 		err  error
