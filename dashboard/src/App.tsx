@@ -320,6 +320,30 @@ function viewForMonitorCategory(categoryId: MonitorCategoryId): AppView {
   return { page: "monitoring" };
 }
 
+function projectScope(projectID?: string) {
+  return projectID ? { projectId: projectID } : {};
+}
+
+const DETAILS_ORIGIN_STORAGE_KEY = "apexload.commandCenterDetailsRun";
+
+function readDetailsOriginRunId(): string {
+  try {
+    return typeof window === "undefined" ? "" : window.sessionStorage.getItem(DETAILS_ORIGIN_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function writeDetailsOriginRunId(testId?: string): void {
+  try {
+    if (typeof window === "undefined") return;
+    if (testId) window.sessionStorage.setItem(DETAILS_ORIGIN_STORAGE_KEY, testId);
+    else window.sessionStorage.removeItem(DETAILS_ORIGIN_STORAGE_KEY);
+  } catch {
+    // sessionStorage can be unavailable in restricted contexts.
+  }
+}
+
 function syncHelpHashForPage(page: AppView["page"]) {
   if ((page === "docs" || page === "swagger") && typeof window !== "undefined") {
     window.dispatchEvent(new Event("apexload:help-hash-sync"));
@@ -349,7 +373,7 @@ function AppShell({
   );
   // Keep the cockpit mounted during a same-run details visit so staged load,
   // filters, and graph choices survive the return. Release it on other routes.
-  const [detailsOrigin, setDetailsOrigin] = useState<{ testId: string; projectId?: string; routeKey: string } | null>(null);
+  const [detailsOrigin, setDetailsOrigin] = useState<{ testId: string; projectId?: string; routeKey: string; focusTarget?: "live-tables" } | null>(null);
   const retainedCommandCenter = view.page === "test" && detailsOrigin?.testId === view.testId
     && detailsOrigin.projectId === view.projectId;
   const commandCenterTestId = view.page === "command-center" ? view.testId : retainedCommandCenter ? detailsOrigin.testId : undefined;
@@ -357,7 +381,8 @@ function AppShell({
     && (!view.testId || view.testId === detailsOrigin.testId) && view.projectId === detailsOrigin.projectId;
   useEffect(() => {
     if (!returningCommandCenter && !retainedCommandCenter) setDetailsOrigin(null);
-  }, [returningCommandCenter, retainedCommandCenter]);
+    if (view.page !== "test") writeDetailsOriginRunId();
+  }, [returningCommandCenter, retainedCommandCenter, view.page]);
   const viewRef = useRef(view);
   const renderedViewRef = useRef(view);
   renderedViewRef.current = view;
@@ -2347,24 +2372,28 @@ function AppShell({
     [activeApplication?.id, activeProject?.id, runGuarded, setActiveRelease],
   );
 
-  const navigateToTest = useCallback(
-    (id: string, tab?: TestWorkspaceTabID, projectID = activeProject?.id) => {
-      const next: Extract<AppView, { page: "test" }> = {
-        page: "test",
-        testId: id,
-        ...(tab ? { tab } : {}),
-        ...(projectID ? { projectId: projectID } : {}),
-      };
+  const openRecentView = useCallback(
+    (kind: "test" | "script", id: string, next: AppView) => {
       setGuardedView(next, () => {
         void addRecent({
-          kind: "test",
+          kind,
           id,
           name: id,
           route: viewToLocationHash(next),
         }).then(reloadRecents);
       });
     },
-    [activeProject?.id, reloadRecents, setGuardedView],
+    [reloadRecents, setGuardedView],
+  );
+  const navigateToTest = useCallback(
+    (id: string, tab?: TestWorkspaceTabID, projectID = activeProject?.id) =>
+      openRecentView("test", id, {
+        page: "test",
+        testId: id,
+        ...(tab ? { tab } : {}),
+        ...projectScope(projectID),
+      }),
+    [activeProject?.id, openRecentView],
   );
   const handleTestWorkspaceTabChange = useCallback(
     (tab: TestWorkspaceTabID | undefined, options: { replace: boolean }) => {
@@ -2419,28 +2448,20 @@ function AppShell({
         navigateToTest(id, "archive", projectID);
         return;
       }
-      const next: Extract<AppView, { page: "report" }> = {
+      openRecentView("test", id, {
         page: "report",
         testId: id,
-        ...(projectID ? { projectId: projectID } : {}),
-      };
-      setGuardedView(next, () => {
-        void addRecent({
-          kind: "test",
-          id,
-          name: id,
-          route: viewToLocationHash(next),
-        }).then(reloadRecents);
+        ...projectScope(projectID),
       });
     },
-    [activeProject?.id, navigateToTest, reloadRecents, runReportEnabled, setGuardedView],
+    [activeProject?.id, navigateToTest, openRecentView, runReportEnabled],
   );
   const navigateToCommandCenter = useCallback(
     (id?: string, projectID = activeProject?.id) => {
       setGuardedView({
         page: "command-center",
         ...(id ? { testId: id } : {}),
-        ...(projectID ? { projectId: projectID } : {}),
+        ...projectScope(projectID),
         // Switching runs inside Command Center keeps the analysis view open.
         ...(id && viewRef.current.page === "command-center" && viewRef.current.ccView ? { ccView: viewRef.current.ccView } : {}),
       });
@@ -2458,11 +2479,11 @@ function AppShell({
       if (request !== openRunRequestRef.current || sourceView !== viewRef.current) return;
       const status = testStatusesRef.current[id] || test.status;
       if (["COMPLETE", "FAILED", "ABORTED"].includes(status)) openCompletedRun(id, projectID);
-      else navigateToTest(id, undefined, projectID);
+      else navigateToCommandCenter(id, projectID);
     }).catch(() => {
-      if (request === openRunRequestRef.current && sourceView === viewRef.current) navigateToTest(id, undefined, projectID);
+      if (request === openRunRequestRef.current && sourceView === viewRef.current) navigateToCommandCenter(id, projectID);
     });
-  }, [activeProject?.id, navigateToTest, openCompletedRun, testApi]);
+  }, [activeProject?.id, navigateToCommandCenter, openCompletedRun, testApi]);
   const terminalRouteStatus = routeTestScopeResolution?.key === routeTestScopeKey
     ? testStatuses[routeTestID || ""] || routeTestScopeResolution?.test?.status || ""
     : "";
@@ -2478,24 +2499,26 @@ function AppShell({
   }, [view, terminalRouteStatus, routeAssetScopeBlocked, runReportEnabled, runGuarded]);
   const activePage = navPageForAppView(view);
 
-  const navigateToScriptEdit = (scriptId: string, projectID = activeProject?.id) => {
-    const next: Extract<AppView, { page: "scripts" }> = {
+  const navigateToScriptEdit = (scriptId: string, projectID = activeProject?.id) =>
+    openRecentView("script", scriptId, {
       page: "scripts",
       mode: "edit",
       scriptId,
-      ...(projectID ? { projectId: projectID } : {}),
-    };
-    setGuardedView(next, () => {
-      void addRecent({
-        kind: "script",
-        id: scriptId,
-        name: scriptId,
-        route: viewToLocationHash(next),
-      }).then(reloadRecents);
+      ...projectScope(projectID),
     });
-  };
-  const navigateToScenarioBuilder = () =>
-    setGuardedView({ page: "tests", scenarioView: "builder" });
+  const navigateToScenario = (
+    scenarioView: "builder" | "inspect",
+    scenarioId?: string,
+    projectID = activeProject?.id,
+  ) =>
+    setGuardedView({
+      page: "tests",
+      scenarioView,
+      ...(scenarioId ? { scenarioId } : {}),
+      ...projectScope(projectID),
+    });
+  const navigateToScenarioInspect = (scenarioId: string, projectID?: string) =>
+    navigateToScenario("inspect", scenarioId, projectID);
   const navigateToNewTestForScenario = (
     scenarioId: string,
     projectID = activeProject?.id,
@@ -2503,7 +2526,7 @@ function AppShell({
     setGuardedView({
       page: "new-test",
       scenarioId,
-      ...(projectID ? { projectId: projectID } : {}),
+      ...projectScope(projectID),
     });
   };
 
@@ -3185,9 +3208,11 @@ function AppShell({
     }
   }, [view]);
 
+  const currentRouteHash = viewToLocationHash(view);
+
   useDesktopRoutePersistence({
     enabled: desktopSurface,
-    route: viewToLocationHash(view),
+    route: currentRouteHash,
     restoreRoute: useCallback(
       (route) => setGuardedView(parseAppViewFromHash(route), undefined, {
         preserveUnscopedWorkspace: true,
@@ -4108,7 +4133,7 @@ function AppShell({
                   runningTests={activeTopbarRuns}
                   onQuickAction={handleDesktopQuickAction}
                   onOpenRecent={handleOpenRecent}
-                  onOpenRun={navigateToTest}
+                  onOpenRun={openRun}
                   onTogglePin={handleTogglePin}
                   onClearRecents={handleClearRecents}
                   onReveal={handleRevealFolder}
@@ -4141,6 +4166,7 @@ function AppShell({
                   runControlsReadOnlyReason={effectiveAccessReady && !canManageTests ? "Your role in this project can watch this run but not control it. A project editor or admin can pause, stop or adjust it." : undefined}
                   runViewMemory={commandRunViewMemory.current}
                   testId={commandCenterTestId}
+                  currentHash={currentRouteHash}
                   active={view.page === "command-center"}
                   history={commandCenterTestId ? metricsHistory[commandCenterTestId] || [] : []}
                   statusOverride={
@@ -4162,10 +4188,13 @@ function AppShell({
                   }}
                   thresholdAlerts={thresholdAlerts}
                   onAcknowledgeThresholdAlert={acknowledgeThresholdAlertByKey}
-                  onOpenExecution={id => {
-                    setDetailsOrigin({ testId: id, projectId: activeProject?.id, routeKey: routeBoundaryKey });
+                  onOpenExecution={(id, focusTarget) => {
+                    writeDetailsOriginRunId(id);
+                    setDetailsOrigin({ testId: id, projectId: activeProject?.id, routeKey: routeBoundaryKey, ...(focusTarget ? { focusTarget } : {}) });
                     navigateToTest(id, "overview");
                   }}
+                  onEditScript={navigateToScriptEdit}
+                  onOpenScenario={navigateToScenarioInspect}
                   onOpenArchive={openCompletedRun}
                   onOpenRootCause={runReportEnabled ? id => setGuardedView({page: "report", testId: id, section: "diagnostics", focus: "root-cause", ...reportProjectScope}) : undefined}
                   onOpenResults={() => handleNavigate("results")}
@@ -4213,17 +4242,22 @@ function AppShell({
                   onSelectTest={openRun}
                   onOpenCommandCenter={navigateToCommandCenter}
                   onCreateRelease={createAndSelectRelease}
-                  onOpenScenarioBuilder={navigateToScenarioBuilder}
+                  onOpenScenarioBuilder={() => navigateToScenario("builder")}
                 />
               )}
               {view.page === "test" && !routeAssetScopeBlocked && (
                 <TestExecution
                   canManageTests={canManageTests}
                   testId={view.testId}
+                  currentHash={currentRouteHash}
                   history={metricsHistory[view.testId] || []}
                   initialWorkspaceTabId={view.tab}
+                  fromCommandCenter={retainedCommandCenter || readDetailsOriginRunId() === view.testId}
+                  focusTarget={retainedCommandCenter ? detailsOrigin?.focusTarget ?? null : null}
+                  onFocusTargetHandled={() => setDetailsOrigin(current => current?.focusTarget ? { ...current, focusTarget: undefined } : current)}
                   onBack={navigateBackFromTest}
                   onEditScript={navigateToScriptEdit}
+                  onOpenScenario={navigateToScenarioInspect}
                   onWorkspaceTabChange={handleTestWorkspaceTabChange}
                   onSelectTest={openRun}
                   onOpenCommandCenter={navigateToCommandCenter}

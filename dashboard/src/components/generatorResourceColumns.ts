@@ -8,6 +8,7 @@ export interface GeneratorResourceColumns {
   /** Process memory in MB, for a generator that reports no container memory share. */
   memoryMb?: number
   network?: number
+  networkUnit?: 'kbps' | 'retrans/s'
   disk?: number
   gc?: number
 }
@@ -22,6 +23,7 @@ export function generatorResourceColumns(resources?: SystemResources): Generator
     memoryMb: memory === undefined ? resources.mem_process_mb : undefined,
     // A reported zero is a value; only a generator reporting no throughput falls back to retransmits.
     network: reportsThroughput ? (resources.net_sent_kbps || 0) + (resources.net_recv_kbps || 0) : resources.tcp_retransmits_per_sec,
+    networkUnit: reportsThroughput ? 'kbps' : resources.tcp_retransmits_per_sec !== undefined ? 'retrans/s' : undefined,
     disk: resources.disk_io_time_pct,
     gc: resources.gc_pause_ms,
   }

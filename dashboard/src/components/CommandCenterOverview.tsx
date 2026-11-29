@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Release, TestSummary } from '../types'
 import StatusBadge from './StatusBadge'
+import { topbarRunStatusLabel } from '../appTopbar'
 import { commandRunHealth, commandRunThroughput, commandRunTiming, commandRunWaiting, commandRunWaitReason, filterCommandRuns } from './commandCenterOverviewModel'
 import { recordedTime } from './runReport/executionPresentation'
 import LibraryPagination from './LibraryPagination'
@@ -57,7 +58,7 @@ export default function CommandCenterOverview(props: CommandCenterOverviewProps)
       <p>{runs.length} active {runs.length === 1 ? 'run' : 'runs'} · {runs.length - waiting} executing or paused · {waiting} waiting or scheduled</p>
       <div className="command-overview-filters">
         <label>Find a run<input type="search" autoComplete="off" value={search} onChange={event => setSearch(event.target.value)} placeholder="Name or run reference" /></label>
-        <label>Status<select value={status} onChange={event => setStatus(event.target.value)}><option value="all">All statuses</option>{[...new Set([...statuses, ...(status === 'all' ? [] : [status])])].map(value => <option key={value} value={value}>{value}</option>)}</select></label>
+        <label>Status<select value={status} onChange={event => setStatus(event.target.value)}><option value="all">All statuses</option>{[...new Set([...statuses, ...(status === 'all' ? [] : [status])])].map(value => <option key={value} value={value}>{topbarRunStatusLabel(value) || value}</option>)}</select></label>
         <label>Sort runs<select value={sort} onChange={event => setSort(event.target.value)}><option value="attention">Needs attention first</option><option value="recent">Most recent first</option><option value="name">Name</option></select></label>
         {(search || status !== 'all') && <button className="btn btn-secondary" type="button" onClick={() => { setSearch(''); setStatus('all') }}>Clear filters</button>}
       </div>
@@ -65,19 +66,21 @@ export default function CommandCenterOverview(props: CommandCenterOverviewProps)
       {filtered.length === 0 && <p role="status">No runs match these filters.</p>}
       {visible.length > 0 && <div className="command-overview-table"><table>
         <caption>Run health and live metrics. Elapsed and remaining time leave out pauses, which a run makes up.</caption>
-        <thead><tr><th scope="col">Run</th><th scope="col">Status / health</th><th scope="col">Current / planned VU</th><th scope="col">Throughput (last sample)</th><th scope="col">Error % (run to date)</th><th scope="col">Elapsed / remaining</th><th scope="col">Metrics updated</th></tr></thead>
+        <thead><tr><th scope="col">Run</th><th scope="col">Status / health</th><th scope="col">Current / planned VU</th><th scope="col">Throughput (last sample)</th><th scope="col">P95 (ms)</th><th scope="col">Error % (run to date)</th><th scope="col">Elapsed / remaining</th><th scope="col">Metrics updated</th></tr></thead>
         <tbody>{visible.map(run => {
           const health = commandRunHealth(run, now)
           const timing = commandRunTiming(run, now)
           const metricTime = recordedTime(run.live_metrics?.timestamp)
           const waitingRun = commandRunWaiting(run)
           const throughput = commandRunThroughput(run)
+          const errorPct = waitingRun ? '—' : number(health.errorPct, 2)
           return <tr key={run.id}>
             <td data-label="Run"><button type="button" className="command-overview-run" onClick={() => onSelectRun(run.id)} aria-label={`Open ${run.name} (${run.ref_key || run.id})`}><strong>{run.name}</strong><small>{run.ref_key || run.id}</small></button>{waitingRun && <small>{commandRunWaitReason(run)}</small>}</td>
             <td data-label="Status / health"><StatusBadge status={run.status} /><small className={health.priority < 2 ? 'command-overview-warning' : ''}>{health.label}</small></td>
             <td data-label="Current / planned VU">{waitingRun ? 'Not started' : number(run.live_metrics?.active_vusers)} / {number(run.total_vusers)}</td>
             <td data-label="Throughput (last sample)">{health.hasSamples && !waitingRun ? `${number(throughput.rate, 1)} ${throughput.unit}` : '—'}</td>
-            <td data-label="Error % (run to date)">{waitingRun ? '—' : number(health.errorPct, 2)}</td>
+            <td data-label="P95 (ms)">{waitingRun ? '—' : number(run.live_metrics?.p95_ms, 1)}</td>
+            <td data-label="Error % (run to date)">{errorPct === '—' ? '—' : `${errorPct}%`}</td>
             <td data-label="Elapsed / remaining">{timing.elapsed}<small>{timing.remaining}{run.termination_mode === 'iterations' ? '' : ' remaining'}</small></td>
             <td data-label="Metrics updated">{waitingRun || metricTime === undefined ? 'Unavailable' : new Date(metricTime).toLocaleTimeString()}</td>
           </tr>

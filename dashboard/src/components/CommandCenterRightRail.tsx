@@ -320,9 +320,9 @@ export default function CommandCenterRightRail({
               <div className="settings-companion-card-header">
                 <div className="settings-companion-card-heading">
                   {displayedTopic.eyebrow && (
-                    <h3 className="settings-companion-eyebrow">{displayedTopic.eyebrow}</h3>
+                    <p className="settings-companion-eyebrow">{displayedTopic.eyebrow}</p>
                   )}
-                  <strong>{displayedTopic.title}</strong>
+                  <h3 className="settings-companion-title">{displayedTopic.title}</h3>
                 </div>
               </div>
 
