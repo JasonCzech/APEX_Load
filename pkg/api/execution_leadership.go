@@ -170,16 +170,30 @@ type executionLeadership struct {
 	contendGate func() bool
 	// beforeContend, when set, runs before contendGate when a replica that
 	// is not leading is about to contend (tick), and nowhere else: the
-	// lead-time gate checks stay free of its side effects.
+	// lead-time gate checks stay free of its side effects. It does not run
+	// for the re-contention that follows this replica's own idle term
+	// release (recontendingAfterIdleRelease).
 	beforeContend func()
-	tickMu        sync.Mutex
+	// recontendingAfterIdleRelease is set when releaseIdleExecutionTerm ends
+	// this replica's term only to bump the generation, and cleared when the
+	// next contention attempt resolves (won or not) or on relinquish (guarded
+	// by mu). Until then the replica counts as leading for withLeaderBit and
+	// beforeContend is skipped: the release is not a loss of leadership, so a
+	// refusal of the wrapping key seen while leading must not turn into a
+	// block of the reacquisition (review round 14). If that attempt does not
+	// win the lease (another controller took it, or the store failed), the
+	// leadership is lost and the next contention runs beforeContend.
+	recontendingAfterIdleRelease bool
+	tickMu                       sync.Mutex
 }
 
 // withLeaderBit runs fn with l.mu held, telling it whether this replica holds
 // the leader bit: it leads, including while the loss cleanup of its own
 // earlier term drains (a same-process rotation or reacquire), when IsLeader
-// reports false. Under l.mu it cannot interleave with tick's pre-contention
-// hook, gate and acquisition. fn must not call back into l.
+// reports false, and from its own idle term release until the reacquisition
+// that follows it resolves (recontendingAfterIdleRelease). Under l.mu it
+// cannot interleave with tick's pre-contention hook, gate and acquisition.
+// fn must not call back into l.
 func (l *executionLeadership) withLeaderBit(fn func(leading bool)) {
 	if l == nil {
 		fn(false)
@@ -187,7 +201,7 @@ func (l *executionLeadership) withLeaderBit(fn func(leading bool)) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	fn(l.leader.Load())
+	fn(l.leader.Load() || l.recontendingAfterIdleRelease)
 }
 
 // setBeforeContend installs beforeContend.
@@ -376,7 +390,18 @@ func (l *executionLeadership) tick() {
 		l.mu.Unlock()
 		return
 	}
-	if !l.leader.Load() && l.beforeContend != nil {
+	if !l.leader.Load() && l.recontendingAfterIdleRelease {
+		// This attempt is the reacquisition after this replica's own idle
+		// release: skip beforeContend, and end the exemption once the attempt
+		// has resolved, however it resolved (l.mu is released on every return
+		// below; a won lease has set the leader bit by then, so the replica
+		// never stops counting as leading in between).
+		defer func() {
+			l.mu.Lock()
+			l.recontendingAfterIdleRelease = false
+			l.mu.Unlock()
+		}()
+	} else if !l.leader.Load() && l.beforeContend != nil {
 		l.beforeContend()
 	}
 	if !l.leader.Load() && l.contendGate != nil && !l.contendGate() {
@@ -609,6 +634,7 @@ func (l *executionLeadership) relinquish() {
 	}
 	l.mu.Lock()
 	l.transitionToFollowerLocked()
+	l.recontendingAfterIdleRelease = false
 	l.waitLeadershipCleanupLocked(true)
 	l.mu.Unlock()
 	// Serialize with a term change in flight (a same-process rotation or idle

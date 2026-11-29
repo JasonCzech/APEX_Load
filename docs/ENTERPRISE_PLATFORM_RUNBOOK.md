@@ -422,7 +422,11 @@ mismatch: it says nothing about which key the installation knows. The rules:
   wrapping_key_refused`), no mismatch is recorded, and no run is handed off. A
   takeover by that controller would hold the continue-policy runs. A refusal
   the background recheck saw while leading blocks contention once that
-  leadership is lost, as above.
+  leadership is lost, as above. Releasing an idle term to recover load
+  generators whose execution epoch lapsed is not such a loss: the controller
+  contends again at its next lease renewal, and the refusal blocks only if
+  that attempt does not win the lease (another controller took it, or the
+  database failed).
 - The periodic check never blocks contention: a follower whose active key
   becomes refused after it was verified keeps contending (blocking it could
   leave no leader if every controller's key were refused) and reports

@@ -648,8 +648,9 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 	// admission, rotation), and a refusal seen while leading must not end
 	// that leadership. Only when a replica that is not leading is about to
 	// contend does a refusal the recheck saw while it led become that block,
-	// as a refusal seen while not leading is. (The periodic check never
-	// blocks contention.)
+	// as a refusal seen while not leading is; the reacquisition right after
+	// its own idle term release is not such a contention (tick). (The
+	// periodic check never blocks contention.)
 	s.leadership.setContendGate(func() bool { return s.wrappingKey.mismatchError() == nil })
 	s.leadership.setBeforeContend(func() {
 		if refusal := s.wrappingKey.leadingRefusal(); refusal != nil {
@@ -826,7 +827,8 @@ func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store insta
 				// recorded, and leadership is left alone. "Leading" is holding
 				// the leader bit, decided and recorded under the leadership's
 				// lock, so a term rotation's own loss cleanup counts as leading
-				// and tick cannot contend between the two. Not leading, it keeps
+				// and tick cannot contend between the two; so does the gap after
+				// its own idle term release (withLeaderBit). Not leading, it keeps
 				// the controller from contending (below).
 				leading, first := false, false
 				s.leadership.withLeaderBit(func(holds bool) {

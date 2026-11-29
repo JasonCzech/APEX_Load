@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"reflect"
@@ -157,7 +158,7 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			writePreparationStoreUnavailable(w, id, "cannot read preparation", err)
+			writePreparationReadFailure(w, id, err)
 			return
 		}
 		writeJSON(w, 200, safePreparation(p))
@@ -173,7 +174,7 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			writePreparationStoreUnavailable(w, id, "cannot read preparation", err)
+			writePreparationReadFailure(w, id, err)
 			return
 		}
 		if p.State == "cancelled" || p.State == "expired" || p.State == "failed" {
@@ -301,7 +302,10 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 			writeStartAdmissionTemporarilyUnavailable(w, id, err)
 			return
 		}
-		if err != nil || p.TestID != id || p.ExecutionRevision != revision || p.OwnerFence != term.ownerID || p.State != "ready" || req.Revision != p.Revision || !s.runner.preparationReservationValid(id, p) {
+		// A retry of a renewal whose commit succeeded but whose answer was
+		// lost finds the row one revision on: it is answered as that renewal.
+		replay := err == nil && preparationRenewalReplayed(p, req.Revision, time.Duration(req.TTLSeconds)*time.Second, time.Now())
+		if err != nil || p.TestID != id || p.ExecutionRevision != revision || p.OwnerFence != term.ownerID || p.State != "ready" || (req.Revision != p.Revision && !replay) || !s.runner.preparationReservationValid(id, p) {
 			writeError(w, 409, "preparation changed or lost its reservation")
 			return
 		}
@@ -311,6 +315,11 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			writeError(w, 409, err.Error())
+			return
+		}
+		if replay {
+			s.recordAuditEvent(r, "test.preparation.renew", "success", "test", id, project, map[string]any{"replayed": true})
+			writeJSON(w, 200, safePreparation(p))
 			return
 		}
 		next, err := store.RenewPreparation(p.ID, p.Revision, p.OwnerFence, time.Duration(req.TTLSeconds)*time.Second)
@@ -484,6 +493,35 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 202, safePreparation(p))
 }
 
+// preparationRenewalReplayWindow bounds how long after a renewal committed a
+// retry of it (same revision, same TTL) is answered as that renewal: long
+// enough for a client retrying a lost answer, short enough that a client
+// renewing much later from a stale read gets 409 and reads the preparation
+// again.
+const preparationRenewalReplayWindow = time.Minute
+
+// preparationRenewalReplayed reports whether p, read for a renewal of
+// revision with ttl, is the outcome of exactly that renewal, committed with
+// its answer lost: p is ready one revision on, with the requested TTL, its
+// last transition was a renewal and it was renewed within
+// preparationRenewalReplayWindow of now. Only two transitions leave a row
+// ready: the ready transition, which sets the expiry to ReadyAt plus the TTL
+// exactly, and a renewal of a ready row, which moves it later. The caller
+// checks the test, execution revision, owner and reservation as for a
+// renewal.
+func preparationRenewalReplayed(p *storage.Preparation, revision int64, ttl time.Duration, now time.Time) bool {
+	if p == nil || p.State != "ready" || revision <= 0 || p.Revision != revision+1 || ttl <= 0 ||
+		time.Duration(p.TTLSeconds)*time.Second != ttl || p.ReadyAt.IsZero() || p.ExpiresAt.IsZero() {
+		return false
+	}
+	renewedAt := p.ExpiresAt.Add(-ttl)
+	if !renewedAt.After(p.ReadyAt) {
+		return false
+	}
+	age := now.Sub(renewedAt)
+	return age >= -preparationRenewalReplayWindow && age <= preparationRenewalReplayWindow
+}
+
 // writePreparationCreateRefusal answers a CreatePreparation that failed:
 // its deterministic refusals (a conflicting or invalid preparation, a run
 // that is not queued, a missing test or project) keep their 409, and a
@@ -502,6 +540,18 @@ func writePreparationCreateRefusal(w http.ResponseWriter, testID string, err err
 // store's deterministic answers.
 func preparationStoreFailureTransient(err error) bool {
 	return err != nil && startAdmissionTemporarilyUnavailable(admissionStoreUnavailable("preparation store", err))
+}
+
+// writePreparationReadFailure answers a failed read of a test's latest
+// preparation: a storage failure that may pass is retryable (503
+// preparation_store_unavailable); a deterministic answer (a record that
+// cannot be decoded) is not, so it is a 500 with its cause logged.
+func writePreparationReadFailure(w http.ResponseWriter, testID string, err error) {
+	if !preparationStoreFailureTransient(err) {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writePreparationStoreUnavailable(w, testID, "cannot read preparation", err)
 }
 
 // writePreparationStoreUnavailable answers a read or cancellation of a
@@ -654,6 +704,8 @@ func (tr *TestRunner) awaitPreparedStart(test *ManagedTest) error {
 	}
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
+	// expiresAt is the expiry the latest read of the preparation showed.
+	expiresAt := p.ExpiresAt
 	for {
 		select {
 		case <-ctx.Done():
@@ -661,8 +713,12 @@ func (tr *TestRunner) awaitPreparedStart(test *ManagedTest) error {
 		case <-ticker.C:
 			current, err := store.GetPreparation(p.ID)
 			if err != nil {
-				return err
+				if endErr := tr.preparedReadyReadFailure(test, err, expiresAt, time.Now()); endErr != nil {
+					return endErr
+				}
+				continue
 			}
+			expiresAt = current.ExpiresAt
 			if !tr.isExecutionLeader() {
 				return errNotExecutionLeader
 			}
@@ -698,6 +754,38 @@ func (tr *TestRunner) awaitPreparedStart(test *ManagedTest) error {
 		}
 	}
 }
+
+// preparedReadyReadFailure decides what the ready loop of test does when a
+// read of its preparation failed with err: nil keeps waiting (the next tick
+// reads it again), anything else ends the wait with that error. A
+// deterministic store answer ends it. A storage failure says nothing about
+// the preparation, so it keeps waiting, but not past expiresAt, the expiry
+// the latest successful read showed (the wait still ends on time; the row
+// cannot be moved to expired meanwhile), nor once this replica stopped
+// leading, nor when the run must give way (preparedRunGeneratorLapse: an
+// HA-20 rotation is not held up by a store that fails some reads). Ended so,
+// the preparation is not moved; the run's end fails it (LatestPreparation).
+func (tr *TestRunner) preparedReadyReadFailure(test *ManagedTest, err error, expiresAt, now time.Time) error {
+	if !preparationStoreFailureTransient(err) {
+		return err
+	}
+	if !tr.isExecutionLeader() {
+		return errNotExecutionLeader
+	}
+	if lapseErr := tr.preparedRunGeneratorLapse(test); lapseErr != nil {
+		return lapseErr
+	}
+	if !expiresAt.After(now) {
+		// The cause stays out of the run's error, as storage failures do.
+		slog.Warn("prepared run ends: its preparation expired while it could not be read", "error", err)
+		return errPreparationExpiredUnread
+	}
+	return nil
+}
+
+// errPreparationExpiredUnread ends a prepared run's wait whose preparation
+// reached its expiry while every read of it failed in storage.
+var errPreparationExpiredUnread = errors.New("preparation expired while it could not be read")
 
 func (tr *TestRunner) consumePreparation(id string, opts StartTestOptions) error {
 	if err := tr.validateRetiredExecution(id, opts.PreparationID); err != nil {
@@ -992,6 +1080,15 @@ func (tr *TestRunner) watchPreparation(preparation, id string) {
 			if p.State == "ready" && time.Now().After(nextReadinessCheck) {
 				nextReadinessCheck = time.Now().Add(time.Second)
 				current, revisionErr := tr.preparationRevision(id)
+				if revisionErr != nil && startAdmissionTemporarilyUnavailable(revisionErr) {
+					// The revision's inputs could not be read for a passing
+					// reason (a storage failure, admissionStoreUnavailable):
+					// that proves no change, so the check is retried at the
+					// next one instead of failing the ready preparation and
+					// releasing its reservations. It still expires on time
+					// (above).
+					continue
+				}
 				if revisionErr != nil || current != p.ExecutionRevision || !tr.preparationReservationValid(id, p) {
 					if _, err = tr.transitionPreparation(p.ID, "ready", "failed", p.Revision, p.OwnerFence, nil); err == nil {
 						tr.cancelPreparationExecution(id, preparation)

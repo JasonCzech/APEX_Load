@@ -67,7 +67,7 @@ are rejected explicitly (currently Java Vuser and shakeout preparation).
 
 Readiness defaults to 30 minutes from the ready transition; API/CLI callers can choose 5 minutes to 4 hours. Renewal rechecks the execution revision, reservation, ownership and collector readiness. Provisioning itself also has the requested TTL deadline.
 
-Distributed preparation requires both `prepare_v1` and `prepare_readiness_v1` from every selected generator. Its durable allocation records the staged group/peer/VUser reservations before readiness is published. A separate control-plane RPC checks the immutable allocation, unstarted execution groups, execution generation, supervision lease and peak-capacity claim. Periodic checks refresh the existing generator stage deadline without runtime preflight, user code, protocol initialization or target probes. Missing, expired, drained or changed reservations fail readiness; an expired assignment cannot be recreated by a check. Start and renewal repeat the check. Revision or controller-ownership loss invalidates preparation and follows ordinary fenced cleanup. Older peers reject this requested preparation capability while ordinary Start remains compatible.
+Distributed preparation requires both `prepare_v1` and `prepare_readiness_v1` from every selected generator. Its durable allocation records the staged group/peer/VUser reservations before readiness is published. A separate control-plane RPC checks the immutable allocation, unstarted execution groups, execution generation, supervision lease and peak-capacity claim. Periodic checks refresh the existing generator stage deadline without runtime preflight, user code, protocol initialization or target probes. Missing, expired, drained or changed reservations fail readiness; an expired assignment cannot be recreated by a check. A storage failure while a ready preparation is checked, or while its prepared run reads it, fails nothing: the check is repeated, and the preparation still expires on time. Start and renewal repeat the check. Revision or controller-ownership loss invalidates preparation and follows ordinary fenced cleanup. Older peers reject this requested preparation capability while ordinary Start remains compatible.
 
 Local HTTP/TCP counters and real in-process gRPC transport test the preparation boundary, including HTTP init, gRPC reflection, WebSocket, SQL, network, browser navigation and Kafka staging (the native Kafka profile has its own build-tag check). Deterministic Kubernetes/Azure/ECS provider tests cover cancellation and cleanup. These tests do not establish live cloud production acceptance.
 
@@ -93,10 +93,19 @@ answer left behind is discarded, so a retry with the same `Idempotency-Key`
 creates a fresh one. Other refusals of the start (409) fail the preparation. A
 storage failure in Prepare's own reads and writes before the start (the
 `Idempotency-Key` lookup, the execution revision, the capacity pool, creating
-or renewing the preparation) is answered the same 503 with nothing created or
-changed, and reading or cancelling a preparation answers 503 with code
-`preparation_store_unavailable` and `Retry-After: 1`; conflicts, missing
-records and invalid requests keep their 4xx answers. If
+or renewing the preparation) is answered the same 503, and reading or
+cancelling a preparation answers 503 with code `preparation_store_unavailable`
+and `Retry-After: 1`. A database error can hide a write that committed, so
+the 503 does not promise that nothing changed; the retry is safe all the same.
+A create retried with the same `Idempotency-Key` is answered with the
+preparation the first attempt created (without a key, the retry finds that
+preparation open and gets 409; read it with GET). A renewal retried with the
+same `revision` and `ttl_seconds` within a minute is answered 200 with the
+preparation the first attempt renewed, although its revision has moved on. A
+repeated cancel answers with the cancelled preparation. Conflicts, missing
+records and invalid requests keep their 4xx answers, and a stored record that
+cannot be decoded is an error retrying does not fix (409, or 500 when reading
+or cancelling), never a 503. If
 the controller's term changed meanwhile, the preparation stays `preparing`
 under the old term, and the retry with the same key still gets a fresh one
 (the controller discards the old term's preparation first). Only if the
