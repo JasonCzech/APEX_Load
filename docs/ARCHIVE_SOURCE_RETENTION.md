@@ -224,15 +224,24 @@ arrives in time, but it is still recorded as not collected when its fetch
 fails or runs out of that time, or when its copy cannot be saved to the
 collection cache; its staged files are then discarded, never merged.
 
-When collection required every source, every export status of an archive
-missing a replaced source carries `N replaced generator archive(s) were not
-collected; complete export cannot be verified` (a count, never generator
-names). A final best-effort attempt, which does not require every source,
-carries `not all generator archives were required; complete export cannot be
-verified` instead. An archive recovered from retained sources carries
-`archive recovered from retained generator sources; controller-only timeline
-and telemetry evidence may be unavailable`, with the replaced-source text
-appended only when that recovery required every source.
+The export status every export of the archive carries depends on where it
+was staged:
+
+- The controller's own archive stage of a run that ends `COMPLETE` requires
+  every source that was not replaced. When it misses a replaced source, it
+  carries `N replaced generator archive(s) were not collected; complete
+  export cannot be verified` (a count, never generator names).
+- The controller's own archive stage of a run that does not end `COMPLETE`
+  (failed, aborted, or failed closed by an evacuation) requires no source and
+  carries `not all generator archives were required; complete export cannot
+  be verified`, with no replaced-source count.
+- Every attempt of the collection retry worker is a recovery and carries
+  `archive recovered from retained generator sources; controller-only
+  timeline and telemetry evidence may be unavailable`. Its attempts before
+  the final one require every source that was not replaced and append
+  `; N replaced generator archive(s) were not collected; complete export
+  cannot be verified` when they miss a replaced source. Its final cache-only
+  pass requires no source and carries the recovery text alone.
 
 The replaced set is recorded with the collection intent
 (`replaced_sources_json`), so the retry worker and a successor controller apply
