@@ -37,3 +37,17 @@ func TestPostgresLeaderRenewalThatFollowsAnotherTermStepsDown(t *testing.T) {
 	store, _, _ := openContentRefreshPostgres(t)
 	checkLeaderRenewalThatFollowsAnotherTerm(t, store)
 }
+
+// Review round 18 on PostgreSQL: the renewal after a lost takeover answer
+// counts that takeover, and an ended term's token is refused by the local
+// fence while the row still names it.
+func TestPostgresRenewalThatFollowsAnotherTermAfterALostAnswerAndTheLocalFence(t *testing.T) {
+	t.Run("lost takeover answer", func(t *testing.T) {
+		store, _, _ := openContentRefreshPostgres(t)
+		checkLostTakeoverRenewalAnswerIsCountedByTheNextRenewal(t, store)
+	})
+	t.Run("local fence", func(t *testing.T) {
+		store, _, _ := openContentRefreshPostgres(t)
+		checkRenewalThatFollowsAnotherTermRefusesTheTokenLocally(t, store)
+	})
+}

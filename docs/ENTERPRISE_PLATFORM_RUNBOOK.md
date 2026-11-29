@@ -299,6 +299,8 @@ row still names its token: if the lease expired in the database before the
 controller's own deadline and another controller held it meanwhile, the
 renewal does not carry the term on under a later generation; the controller
 steps down (ordinary loss handling), releases the lease, and contends afresh.
+Its writes fenced by the lease owner alone are refused from that step-down on,
+although the row names its token until the release.
 Local runs and default `fail` policy distributed runs stop; armed `continue`
 policy distributed runs can be handed off to a successor within the bounded
 adoption grace.
@@ -435,16 +437,27 @@ mismatch: it says nothing about which key the installation knows. The rules:
   from the lease row's last owner: the database reports the owner the row
   named before an acquisition, in the same transaction, and after an attempt
   refused because the lease is held the controller reads the holder, within
-  that attempt's time (also while no refusal is recorded yet, so that a
-  holder of its own, such as an ended term of its own whose release failed,
-  keeps a refusal seen next a leading one). If the last owner is another
-  controller (an earlier run of the same controller counts as one; after a
-  restart no refusal is remembered and the start-up check decides), or an
-  attempt of the controller's own whose predecessor it could not learn (a
-  database error lost that attempt's answer), the refusal becomes the block
-  above, and a lease just acquired is released unused. If the last owner is
-  the controller's own term, it contends and leads again, readiness still
-  degraded: ending a term of its own (releasing an idle term to recover load
+  that attempt's time (also before any refusal is recorded, while the row's
+  last known owner is the controller's own, so that a holder of its own, such
+  as an ended term of its own whose release failed, keeps a refusal seen next
+  a leading one). If the last owner is another controller (an earlier run of
+  the same controller counts as one; after a restart no refusal is remembered
+  and the start-up check decides), or an attempt of the controller's own
+  whose predecessor it could not learn (a database error lost the answer of an
+  attempt made while not leading; a lost answer to a leading controller's
+  renewal is not counted), the refusal becomes the block above, and a lease
+  just acquired is released unused. A leading controller's renewal that the
+  database answers by taking the row over from another controller (its expiry
+  in the database passed before the controller's local deadline) ends the term
+  and counts as another controller's too, also when that answer is too late to
+  use or the term ended meanwhile, and when a later renewal finds the row's
+  generation moved on after an earlier renewal's answer was lost. Known
+  limitation: when such a takeover's answer is lost and the term then ends
+  without another successful renewal (for example a renewal outage past the
+  local deadline), the takeover is not detected and the refusal stays a
+  leading one, because a lost renewal answer cannot be told from an ordinary
+  renewal outage, which is no loss. If the last owner is the controller's own
+  term, it contends and leads again, readiness still degraded: ending a term of its own (releasing an idle term to recover load
   generators whose execution epoch lapsed, or an in-place term rotation that
   steps down because the database's answer to its commit was an error or came
   too late), a renewal outage past its local deadline, a failed recovery and

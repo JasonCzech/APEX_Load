@@ -143,7 +143,8 @@ type executionLeadership struct {
 	localDeadlineOwnerID string
 	localDeadlineAttempt uint64
 	// localDeadlineRevoked is set when a renewal of that token was refused
-	// because the database row names another owner.
+	// because the database row names another owner, or answered by taking
+	// the row over from another owner (renewalFollowsAnotherTermLocked).
 	localDeadlineRevoked bool
 	// refusedLeaseAttemptsThrough refuses this process's tokens up to that
 	// attempt that never became current (refuseOwnLeaseTokenLocked).
@@ -553,6 +554,8 @@ func (l *executionLeadership) Run(ctx context.Context) {
 // A leader's renewal that the store answers by taking an expired row over
 // from another owner (renewalFollowsAnotherTermLocked) ends the term: the
 // replica steps down and releases the token instead of leading on under it.
+// That owner counts for the refusal rule, and the token is refused by the
+// local fence, even when the answer is stale or too late to be used.
 func (l *executionLeadership) tick() {
 	if l == nil || l.store == nil {
 		return
@@ -643,6 +646,27 @@ func (l *executionLeadership) tick() {
 			}
 			refusalBlocked = l.lastLeaseOwnerDecision(peer, true)
 		}
+	}
+	followsAnotherTerm := false
+	if wasLeader && acquired && !bootstrapToken && leaseTerm != nil && l.renewalFollowsAnotherTermLocked(leaseOwnerID, leaseTerm) {
+		// A renewal that took the row over from another owner, decided here
+		// before any exit below (a stale, too-late or invalid answer is never
+		// installed either, but the row may still name this token after that
+		// owner). A previous owner that is this token itself, with the
+		// generation moved on, is an earlier takeover of this token whose
+		// answer was lost: who held the row before it is unknown, so it counts
+		// as another controller's (a leader mints no token while it leads).
+		followsAnotherTerm = true
+		peer := !leaseTerm.PreviousOwnerKnown || leaseTerm.PreviousOwnerID == leaseOwnerID || l.peerLeaseOwnerLocked(leaseTerm.PreviousOwnerID)
+		if peer {
+			l.taintLeaseTokenLocked(leaseOwnerID)
+		}
+		l.lastLeaseOwnerDecision(peer, true)
+		// Another owner held the row during this term, so the term's token
+		// may no longer pass the owner-only fence locally, though the row
+		// names it again until the release queued behind the loss cleanup
+		// (which writes nothing under it), as after a committed rotation.
+		l.revokeLocalDeadlineLocked(leaseOwnerID)
 	}
 	staleResponse := l.generation != transitionGeneration || l.leaseOwnerID != leaseOwnerID || (wasLeader && !l.leader.Load())
 	releaseNow := false
@@ -753,7 +777,7 @@ func (l *executionLeadership) tick() {
 		return
 	}
 	l.mu.Lock()
-	if wasLeader && !bootstrapToken && l.renewalFollowsAnotherTermLocked(leaseOwnerID, leaseTerm) {
+	if followsAnotherTerm {
 		// The renewal took the row over instead of renewing it: the database
 		// expiry passed before this replica's local deadline, and another
 		// owner held the row in between (the row's generation moved on, or it
@@ -761,13 +785,7 @@ func (l *executionLeadership) tick() {
 		// it would continue under a generation another controller's fenced
 		// writes may already have used. Step down (the ordinary loss
 		// cleanup) and release the exact token after it, never installing
-		// the term. For the wrapping-key refusal rule the row now names this
-		// token after that owner.
-		peer := !leaseTerm.PreviousOwnerKnown || l.peerLeaseOwnerLocked(leaseTerm.PreviousOwnerID)
-		if peer {
-			l.taintLeaseTokenLocked(leaseOwnerID)
-		}
-		l.lastLeaseOwnerDecision(peer, true)
+		// the term. The refusal rule and the local fence were decided above.
 		steppedDown := l.transitionToFollowerLocked()
 		releaseNow := !l.releaseAfterPendingLossLocked(leaseOwnerID)
 		termGeneration := l.durableGeneration
