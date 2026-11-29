@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -42,12 +43,12 @@ func TestPreparedRunGeneratorLapseNamesALapsedParticipant(t *testing.T) {
 	}
 }
 
-// Review round 3, M2: a "ready" preparation keeps its prepared run
-// INITIALIZING in the ready loop, which blocks the HA-20 term rotation (and so
-// keeps the start gate closed) for up to its TTL. Once no generator accepts
-// the term the prepared run cannot start: the loop fails it and its
-// preparation instead of waiting out the TTL.
-func TestReadyPreparationFailsWhenItsGeneratorsLapse(t *testing.T) {
+// Review rounds 3 and 4, M2: a "ready" preparation keeps its prepared run
+// INITIALIZING in the ready loop. A closed start gate alone (which can be
+// transient) does not fail it; an HA-20 rotation that must not wait for it
+// does (preparedWaitAbort): the loop then fails the run and its preparation
+// within a tick instead of waiting out the TTL.
+func TestReadyPreparationGivesWayToARotationButNotToATransientGateClosure(t *testing.T) {
 	t.Setenv("APEXLOAD_PREPARATION_PROJECTS", "proj-a")
 	server, _ := newTimeslotServer(t)
 	backend := &preparedReadyBackend{result: make(chan error, 1)}
@@ -68,10 +69,10 @@ func TestReadyPreparationFailsWhenItsGeneratorsLapse(t *testing.T) {
 		server.runner.mu.Unlock()
 	})
 	// Installed before anything runs (the ready loop reads it concurrently);
-	// it reports no usable generator once lapsed is set.
-	var lapsed atomic.Bool
+	// it reports no usable generator once closed is set.
+	var closed atomic.Bool
 	server.runner.generatorAvailabilityOverride = func() error {
-		if lapsed.Load() {
+		if closed.Load() {
 			return &noUsableGeneratorError{targets: 1, generation: 1}
 		}
 		return nil
@@ -94,17 +95,77 @@ func TestReadyPreparationFailsWhenItsGeneratorsLapse(t *testing.T) {
 		preparationID = p.ID
 		return p.State == "ready"
 	}, "the preparation to be ready")
-	// The generators let the term's generation lapse: no generator is usable.
-	lapsed.Store(true)
+	waitForCondition(t, 5*time.Second, func() bool {
+		server.runner.mu.RLock()
+		defer server.runner.mu.RUnlock()
+		return server.runner.tests[run.ID].preparedWaiting
+	}, "the prepared run to wait in the ready loop")
+	// The gate closes (a keeper pass found no usable generator): the prepared
+	// run keeps waiting.
+	closed.Store(true)
 	select {
 	case err := <-backend.result:
-		if err == nil || !strings.Contains(err.Error(), "prepared run cannot start") {
-			t.Fatalf("ready loop returned %v, want the prepared run failed for its lapsed generators", err)
+		t.Fatalf("a closed start gate ended the ready loop: %v", err)
+	case <-time.After(time.Second):
+	}
+	if p, err := store.GetPreparation(preparationID); err != nil || p.State != "ready" {
+		t.Fatalf("preparation while the gate is closed = %+v (%v), want ready", p, err)
+	}
+	// A rotation asks the prepared run to give way.
+	server.runner.mu.Lock()
+	server.runner.tests[run.ID].preparedWaitAbort = "prepared run cannot start: the execution term rotates"
+	server.runner.mu.Unlock()
+	select {
+	case err := <-backend.result:
+		if err == nil || !strings.Contains(err.Error(), "the execution term rotates") {
+			t.Fatalf("ready loop returned %v, want the rotation's reason", err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("the ready preparation kept waiting after its generators lapsed")
+		t.Fatal("the ready preparation kept waiting after a rotation asked it to give way")
 	}
 	if p, err := store.GetPreparation(preparationID); err != nil || p.State != "failed" {
-		t.Fatalf("preparation after the lapse = %+v (%v), want failed", p, err)
+		t.Fatalf("preparation after giving way = %+v (%v), want failed", p, err)
+	}
+	server.runner.mu.RLock()
+	waiting := server.runner.tests[run.ID].preparedWaiting
+	server.runner.mu.RUnlock()
+	if waiting {
+		t.Fatal("the run still counts as waiting in the ready loop")
+	}
+}
+
+// Review round 4, M2: a rotation refused only because of a prepared run
+// waiting for its consume (here on the healthy generator gen-b) asks it to
+// give way, and rotates once it has failed. A lapse on gen-a is never held up
+// for the preparation's TTL.
+func TestLapseRotationIsNotHeldUpByAPreparedRunOnAHealthyGenerator(t *testing.T) {
+	runner, store, _, generation, owner := rotationTestRunner(t)
+	test := &ManagedTest{ID: "prepared-on-b", Name: "prepared-on-b", Status: "INITIALIZING", preparationID: "prep-b", preparedWaiting: true,
+		GeneratorShards: []GeneratorShardSummary{{Group: "g", Target: "gen-b:9091", VUsers: 1}}}
+	if err := store.SaveTest(&storage.TestRecord{ID: test.ID, Name: test.ID, Status: test.Status, StartTime: time.Now(), Groups: []any{}}); err != nil {
+		t.Fatal(err)
+	}
+	runner.mu.Lock()
+	runner.tests[test.ID] = test
+	runner.mu.Unlock()
+	renewalErr := expiredTargetEpochError(generation, "gen-a:9091")
+	if runner.recoverExpiredGeneratorEpoch(context.Background(), generation, owner, renewalErr) {
+		t.Fatal("rotated over a prepared run still waiting in its ready loop")
+	}
+	runner.mu.RLock()
+	abort := test.preparedWaitAbort
+	runner.mu.RUnlock()
+	if !strings.Contains(abort, "prepared run cannot start") {
+		t.Fatalf("prepared run was not asked to give way (abort %q)", abort)
+	}
+	// Its ready loop fails it.
+	runner.mu.Lock()
+	test.Status, test.preparedWaiting = "FAILED", false
+	runner.mu.Unlock()
+	if err := store.SaveTest(&storage.TestRecord{ID: test.ID, Name: test.ID, Status: "FAILED", StartTime: time.Now(), Groups: []any{}}); err != nil {
+		t.Fatal(err)
+	}
+	if !runner.recoverExpiredGeneratorEpoch(context.Background(), generation, owner, renewalErr) {
+		t.Fatal("the lapse did not rotate once the prepared run had given way")
 	}
 }

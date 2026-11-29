@@ -158,10 +158,41 @@ func (tr *TestRunner) fleetIdleForExecutionTermReleaseLocked() bool {
 // touched reports whether any active run has a live participant on a lapsed
 // generator, that is, whether the lapse affects running work at all.
 func (tr *TestRunner) termRotationRunsLocked(generation uint64, expired map[string]struct{}) (handoff []*ManagedTest, permitted []string, touched bool, ok bool) {
+	handoff, permitted, _, touched, ok = tr.termRotationRunsWithPreparedLocked(generation, expired)
+	if ok && len(tr.preparedRunsWaitingLocked()) > 0 {
+		return nil, nil, false, false
+	}
+	return handoff, permitted, touched, ok
+}
+
+// preparedRunsWaitingLocked lists the prepared runs waiting in the ready loop
+// for their consume (INITIALIZING, preparedWaiting). The caller holds tr.mu.
+func (tr *TestRunner) preparedRunsWaitingLocked() []*ManagedTest {
+	waiting := make([]*ManagedTest, 0)
+	for _, test := range tr.tests {
+		if test != nil && test.Status == "INITIALIZING" && test.preparedWaiting {
+			waiting = append(waiting, test)
+		}
+	}
+	return waiting
+}
+
+// termRotationRunsWithPreparedLocked is termRotationRunsLocked that does not
+// count a prepared run waiting in the ready loop as a start in flight: it
+// lists those separately (prepared). Such a run holds no load, only its
+// placement; it cannot be handed over, and the rotation must not wait out its
+// preparation's TTL, so the caller fails it before rotating (review round 4,
+// M2).
+func (tr *TestRunner) termRotationRunsWithPreparedLocked(generation uint64, expired map[string]struct{}) (handoff []*ManagedTest, permitted []string, prepared []*ManagedTest, touched bool, ok bool) {
 	handoff = make([]*ManagedTest, 0)
 	permitted = make([]string, 0)
+	prepared = make([]*ManagedTest, 0)
 	for _, test := range tr.tests {
 		if test == nil {
+			continue
+		}
+		if test.Status == "INITIALIZING" && test.preparedWaiting {
+			prepared = append(prepared, test)
 			continue
 		}
 		switch test.Status {
@@ -170,11 +201,11 @@ func (tr *TestRunner) termRotationRunsLocked(generation uint64, expired map[stri
 		case "DRAFT", "PENDING", "QUEUED", "SHAKEOUT_REVIEW", "COMPLETE", "FAILED", "ABORTED", "SCHEDULED", "RESERVED":
 			if test.remoteClient != nil || len(test.remoteClientsByTarget) != 0 ||
 				len(test.remoteArchiveClientsByTarget) != 0 || test.remoteLifecycleCancel != nil {
-				return nil, nil, false, false
+				return nil, nil, nil, false, false
 			}
 		case "RUNNING", "PAUSED", "STOPPING":
 			if test.remoteFinalizing {
-				return nil, nil, false, false
+				return nil, nil, nil, false, false
 			}
 			if liveParticipantOnLapsedGeneratorLocked(test, expired) {
 				touched = true
@@ -185,14 +216,14 @@ func (tr *TestRunner) termRotationRunsLocked(generation uint64, expired map[stri
 				continue
 			}
 			if !participantsAllOnLapsedGeneratorsLocked(test, expired) {
-				return nil, nil, false, false
+				return nil, nil, nil, false, false
 			}
 			permitted = append(permitted, test.ID)
 		default:
-			return nil, nil, false, false
+			return nil, nil, nil, false, false
 		}
 	}
-	return handoff, permitted, touched, true
+	return handoff, permitted, prepared, touched, true
 }
 
 // liveParticipantOnLapsedGeneratorLocked reports whether any live generator
@@ -248,8 +279,21 @@ func (tr *TestRunner) rotateLapsedExecutionTermLocked(ctx context.Context, gener
 	for target := range expired {
 		evidence[target] = struct{}{}
 	}
-	handoff, permitted, touched, ok := tr.termRotationRunsLocked(generation, evidence)
+	handoff, permitted, prepared, touched, ok := tr.termRotationRunsWithPreparedLocked(generation, evidence)
 	if !ok || (requireImpact && len(permitted) > 0 && !touched) {
+		return false
+	}
+	if len(prepared) > 0 {
+		// Prepared runs waiting for their consume hold the old term's
+		// placement and cannot be handed over. Fail them (their ready loops
+		// end within a tick); the keeper's next pass rotates. A lapse is never
+		// held up for a preparation's TTL, whichever generators the prepared
+		// runs are on.
+		for _, test := range prepared {
+			if test.preparedWaitAbort == "" {
+				test.preparedWaitAbort = fmt.Sprintf("prepared run cannot start: execution generation %d lapsed on a load generator and the execution term rotates", generation)
+			}
+		}
 		return false
 	}
 	// Loss teardown reads continuityHandoff: a marked run keeps its generators

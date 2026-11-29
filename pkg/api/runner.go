@@ -643,6 +643,12 @@ type ManagedTest struct {
 	ScriptSourcedRedactionDroppedGroups []string               `json:"script_sourced_redaction_dropped_groups,omitempty"`
 	Activity                            *ObjectActivitySummary `json:"activity,omitempty"`
 	preparationID                       string
+	// preparedWaiting is set while the prepared run waits in the ready loop
+	// for its consume; preparedWaitAbort, when set, makes that loop fail the
+	// run and its preparation with this reason (an HA-20 rotation that must
+	// not wait for it). Both protected by tr.mu.
+	preparedWaiting   bool
+	preparedWaitAbort string
 	// Immutable controller-resolved placement, protected by tr.mu. Preparations
 	// retain the authored assignment in their revision while provisioned targets
 	// are used for execution.

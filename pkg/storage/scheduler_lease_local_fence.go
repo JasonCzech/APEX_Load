@@ -244,21 +244,39 @@ func (tx *storeTx) statementContext(ctx context.Context) context.Context {
 // leaseDeadlineError marks a statement error caused by the writer's own
 // lease deadline as ErrSchedulerLeaseLocalDeadline (LocalDeadlineError;
 // retryable: the term may still go on), keeping the original error as its
-// cause. That is an error after the deadline ended the transaction, and in a
-// bound transaction on PostgreSQL any cancellation by a server-side limit the
-// bound fence set: those limits never end legitimate work before the
-// deadline, so such an error is the deadline (or an operator's lower limit),
-// never a plain database failure. QueryRowContext cannot be wrapped (a
-// *sql.Row carries only its own error); its errors at the deadline are
-// context or ErrTxDone errors, which callers already retry.
+// cause. That is an error after the deadline ended the transaction, and on
+// PostgreSQL a cancellation by one of the server-side limits the bound fence
+// set (lockOrStatementTimeoutFromFence). An operator's lower limit or a
+// cancel that fires before the deadline is reported as itself. A COMMIT
+// error is never passed here (see storeTx.Commit). QueryRowContext cannot be
+// wrapped (a *sql.Row carries only its own error); its errors at the
+// deadline are context or ErrTxDone errors, which callers already retry.
 func (tx *storeTx) leaseDeadlineError(err error) error {
 	if err == nil || errors.Is(err, ErrSchedulerLeaseLocalDeadline) {
 		return err
 	}
-	if tx.fenceDeadlineExceeded() || (tx.leaseFence() != nil && tx.dialect == storeDialectPostgres && postgresLockOrStatementTimeout(err)) {
+	if tx.fenceDeadlineExceeded() || tx.lockOrStatementTimeoutFromFence(err) {
 		return localDeadlineError(err)
 	}
 	return err
+}
+
+// postgresServerLimitSlack is how early, by this process's clock, a
+// server-side limit the bound fence set may fire and still count as the
+// fence's own. Those limits start no earlier than the bind and are rounded up
+// to whole milliseconds, so they fire at or after the deadline; the slack
+// only absorbs timer granularity.
+const postgresServerLimitSlack = 10 * time.Millisecond
+
+// lockOrStatementTimeoutFromFence reports whether err is a PostgreSQL
+// cancellation by a limit the bound fence set: a lock, statement, idle or
+// transaction timeout that fired once the fence's deadline (less the
+// slack) had passed. None of those limits fires earlier, so one that fires
+// earlier is an operator's lower setting or a cancel.
+func (tx *storeTx) lockOrStatementTimeoutFromFence(err error) bool {
+	fence := tx.leaseFence()
+	return fence != nil && tx.dialect == storeDialectPostgres && postgresLockOrStatementTimeout(err) &&
+		!time.Now().Before(fence.deadline.Add(-postgresServerLimitSlack))
 }
 
 // fenceDeadlineExceeded reports whether the transaction's lease deadline has

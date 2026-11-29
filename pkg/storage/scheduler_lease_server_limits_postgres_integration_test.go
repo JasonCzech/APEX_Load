@@ -6,6 +6,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -95,7 +97,8 @@ func TestPostgresFencedTransactionCarriesItsLocalDeadlineServerSide(t *testing.T
 	var owner string
 	var generation int64
 	var expiresAt, now time.Time
-	if err := rawTx.QueryRowContext(context.Background(), rewriteSQL(postgresSchedulerLeaseBoundFenceQuery, storeDialectPostgres), postgresBoundFenceArgs(400*time.Millisecond, leaseName)...).Scan(&owner, &generation, &expiresAt, &now); err != nil {
+	var tag string
+	if err := rawTx.QueryRowContext(context.Background(), rewriteSQL(postgresSchedulerLeaseBoundFenceQuery, storeDialectPostgres), postgresBoundFenceArgs(400*time.Millisecond, "owner-a", leaseName)...).Scan(&owner, &generation, &expiresAt, &now, &tag); err != nil {
 		t.Fatal(err)
 	}
 	if owner != "owner-a" || uint64(generation) != term.Generation {
@@ -214,40 +217,89 @@ func TestPostgresBoundFenceDoesNotFailLegitimateWorkBeforeTheDeadline(t *testing
 	})
 }
 
-// A server-side timeout inside a bound fenced transaction (here an
-// operator's lower statement_timeout) is marked as the local deadline:
-// retryable, never a plain database failure.
-func TestPostgresBoundFenceMarksServerTimeoutsAsTheLocalDeadline(t *testing.T) {
+// Review round 4, L3: a server-side timeout inside a bound fenced transaction
+// is marked as the local deadline only when the fence's own limit caused it
+// (it fires at or after the deadline). An operator's lower statement_timeout
+// that fires before the deadline surfaces as itself.
+func TestPostgresBoundFenceMarksOnlyItsOwnServerTimeoutsAsTheLocalDeadline(t *testing.T) {
 	f := newSlowLeaseHolderFixture(t)
 	const leaseName = testExecutionLeaseName
 	acquired, term, err := f.a.TryAcquireSchedulerLeaseTerm(leaseName, "owner-a", time.Time{}, 30*time.Second)
 	if err != nil || !acquired {
 		t.Fatalf("acquire = (%v, %v)", acquired, err)
 	}
-	unregister := f.a.RegisterSchedulerLeaseLocalDeadline(localDeadlineFor(leaseName, "owner-a", time.Now().Add(20*time.Second)))
-	defer unregister()
-	tx, err := f.a.beginExecutionLeaseTermTransactionContext(context.Background(), leaseName, "owner-a", term.Generation)
-	if err != nil || tx == nil {
-		t.Fatalf("begin fenced transaction = (%v, %v)", tx, err)
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`SET LOCAL statement_timeout = '200ms'`); err != nil {
-		t.Fatal(err)
-	}
-	_, err = tx.Exec(`SELECT pg_sleep(2)`)
-	if !errors.Is(err, ErrSchedulerLeaseLocalDeadline) || !postgresLockOrStatementTimeout(err) {
-		t.Fatalf("statement ended by a server-side timeout = %v, want it marked as the local deadline with its cause", err)
-	}
-	var marked *LocalDeadlineError
-	if !errors.As(err, &marked) {
-		t.Fatalf("error %v is not the store's local-deadline annotation", err)
-	}
+
+	t.Run("operator's lower limit", func(t *testing.T) {
+		unregister := f.a.RegisterSchedulerLeaseLocalDeadline(localDeadlineFor(leaseName, "owner-a", time.Now().Add(20*time.Second)))
+		defer unregister()
+		tx, err := f.a.beginExecutionLeaseTermTransactionContext(context.Background(), leaseName, "owner-a", term.Generation)
+		if err != nil || tx == nil {
+			t.Fatalf("begin fenced transaction = (%v, %v)", tx, err)
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`SET LOCAL statement_timeout = '200ms'`); err != nil {
+			t.Fatal(err)
+		}
+		_, err = tx.Exec(`SELECT pg_sleep(2)`)
+		if !postgresLockOrStatementTimeout(err) || errors.Is(err, ErrSchedulerLeaseLocalDeadline) {
+			t.Fatalf("statement ended by an operator's lower statement_timeout = %v, want the plain timeout", err)
+		}
+	})
+
+	t.Run("the fence's own limit", func(t *testing.T) {
+		unregister := f.a.RegisterSchedulerLeaseLocalDeadline(localDeadlineFor(leaseName, "owner-a", time.Now().Add(time.Second)))
+		defer unregister()
+		tx, err := f.a.beginExecutionLeaseTermTransactionContext(context.Background(), leaseName, "owner-a", term.Generation)
+		if err != nil || tx == nil {
+			t.Fatalf("begin fenced transaction = (%v, %v)", tx, err)
+		}
+		defer tx.Rollback()
+		// The statement context ends at the deadline; the server's own
+		// statement_timeout (time left plus the slack) would end it too.
+		_, err = tx.ExecContext(context.Background(), `SELECT pg_sleep(5)`)
+		var marked *LocalDeadlineError
+		if !errors.Is(err, ErrSchedulerLeaseLocalDeadline) || !errors.As(err, &marked) {
+			t.Fatalf("statement ended at the fence's deadline = %v, want the store's local-deadline annotation", err)
+		}
+	})
 }
 
-// holdLeaseRowAsTransaction locks the lease row in a transaction begun now
-// on its own connection and leaves it open, as a fenced transaction of a
-// holder that then froze. It returns the connection and transaction.
-func holdLeaseRowAsTransaction(t *testing.T, f slowLeaseHolderFixture, leaseName string) (*sql.Conn, *sql.Tx) {
+// holdLeaseRowAsFencedTransaction runs the store's fence query for owner on
+// its own connection, so the transaction holds the lease row and carries the
+// fence tag (bound by remaining when it is positive, else unbound), and
+// leaves it open, as a fenced writer that then froze.
+func holdLeaseRowAsFencedTransaction(t *testing.T, f slowLeaseHolderFixture, leaseName, owner string, remaining time.Duration) *sql.Tx {
+	t.Helper()
+	conn, err := f.raw.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	tx, err := conn.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback() })
+	var rowOwner, tag string
+	var generation int64
+	var expiresAt, now time.Time
+	if remaining > 0 {
+		err = tx.QueryRowContext(context.Background(), rewriteSQL(postgresSchedulerLeaseBoundFenceQuery, storeDialectPostgres), postgresBoundFenceArgs(remaining, owner, leaseName)...).Scan(&rowOwner, &generation, &expiresAt, &now, &tag)
+	} else {
+		err = tx.QueryRowContext(context.Background(), rewriteSQL(postgresSchedulerLeaseFenceQuery, storeDialectPostgres), owner, leaseName).Scan(&rowOwner, &generation, &expiresAt, &now, &tag)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(tag, postgresFenceTagPrefix) {
+		t.Fatalf("fence tag = %q", tag)
+	}
+	return tx
+}
+
+// holdLeaseRowAsPlainTransaction locks the lease row in an untagged
+// transaction (not a fenced writer: a renewal, a contender or anything else).
+func holdLeaseRowAsPlainTransaction(t *testing.T, f slowLeaseHolderFixture, leaseName string) *sql.Tx {
 	t.Helper()
 	conn, err := f.raw.Conn(context.Background())
 	if err != nil {
@@ -262,52 +314,115 @@ func holdLeaseRowAsTransaction(t *testing.T, f slowLeaseHolderFixture, leaseName
 	if _, err := tx.ExecContext(context.Background(), `SELECT 1 FROM scheduler_leases WHERE name = $1 FOR UPDATE`, leaseName); err != nil {
 		t.Fatal(err)
 	}
-	return conn, tx
+	return tx
 }
 
-// Review round 3, H1: a frozen or partitioned holder that keeps the lease row
-// locked inside a fenced transaction after its lease expired is evicted by
-// the successor's acquisition, which then acquires promptly.
-func TestPostgresAcquisitionEvictsAnExpiredHolderThatKeepsTheRowLocked(t *testing.T) {
-	f := newSlowLeaseHolderFixture(t)
-	const leaseName = testExecutionLeaseName
-	if acquired, _, err := f.a.TryAcquireSchedulerLeaseTerm(leaseName, "owner-a", time.Time{}, time.Second); err != nil || !acquired {
-		t.Fatalf("acquire = (%v, %v)", acquired, err)
-	}
-	_, holder := holdLeaseRowAsTransaction(t, f, leaseName)
-	time.Sleep(1300 * time.Millisecond) // the lease expires; the holder stays frozen
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	started := time.Now()
-	acquired, lease, err := f.a.TryAcquireSchedulerLeaseTermContext(ctx, leaseName, "owner-b", time.Time{}, 30*time.Second)
-	if err != nil || !acquired || lease == nil || lease.OwnerID != "owner-b" {
-		t.Fatalf("takeover from a frozen expired holder = (%v, %+v, %v) after %v, want acquired", acquired, lease, err, time.Since(started))
-	}
-	if elapsed := time.Since(started); elapsed > postgresTakeoverLockProbe+3*time.Second {
-		t.Fatalf("takeover took %v, want about the lock probe (%v)", elapsed, postgresTakeoverLockProbe)
-	}
-	if _, err := holder.ExecContext(context.Background(), `SELECT 1`); err == nil {
-		t.Fatal("the evicted holder's transaction still works")
-	}
-}
-
-// A holder whose lease has not expired is never terminated, nor is a
-// transaction that began after the lease expired (a contender's acquisition),
-// nor the acquirer's own.
-func TestPostgresEvictionSparesLiveHoldersAndContenders(t *testing.T) {
+// The fence tag is transaction-local: the backend's own application_name
+// returns when the fenced transaction ends.
+func TestPostgresFenceTagIsTransactionLocal(t *testing.T) {
 	f := newSlowLeaseHolderFixture(t)
 	const leaseName = testExecutionLeaseName
 	if acquired, _, err := f.a.TryAcquireSchedulerLeaseTerm(leaseName, "owner-a", time.Time{}, 30*time.Second); err != nil || !acquired {
 		t.Fatalf("acquire = (%v, %v)", acquired, err)
 	}
-	_, live := holdLeaseRowAsTransaction(t, f, leaseName)
-	if evicted, err := f.a.evictExpiredSchedulerLeaseHolder(context.Background(), leaseName, "owner-b"); err != nil || evicted != 0 {
-		t.Fatalf("eviction of an unexpired lease's holder = (%d, %v), want none", evicted, err)
+	conn, err := f.raw.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	if acquired, _, err := f.a.TryAcquireSchedulerLeaseTermContext(ctx, leaseName, "owner-b", time.Time{}, 30*time.Second); err != nil || acquired {
-		t.Fatalf("takeover of an unexpired lease = (%v, %v), want refused", acquired, err)
+	defer conn.Close()
+	var before string
+	if err := conn.QueryRowContext(context.Background(), `SELECT current_setting('application_name')`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := conn.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var owner, tag string
+	var generation int64
+	var expiresAt, now time.Time
+	if err := tx.QueryRowContext(context.Background(), rewriteSQL(postgresSchedulerLeaseFenceQuery, storeDialectPostgres), "owner-a", leaseName).Scan(&owner, &generation, &expiresAt, &now, &tag); err != nil {
+		t.Fatal(err)
+	}
+	var during string
+	if err := tx.QueryRowContext(context.Background(), `SELECT current_setting('application_name')`).Scan(&during); err != nil {
+		t.Fatal(err)
+	}
+	if during != tag || !strings.HasPrefix(during, postgresFenceTagPrefix) || len(during) > 63 {
+		t.Fatalf("application_name inside the fenced transaction = %q (tag %q)", during, tag)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	var after string
+	if err := conn.QueryRowContext(context.Background(), `SELECT current_setting('application_name')`).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after != before {
+		t.Fatalf("application_name after the fenced transaction = %q, want %q", after, before)
+	}
+}
+
+// Review rounds 3 and 4: a frozen or partitioned fenced writer that keeps the
+// lease row locked after its lease expired is evicted by the successor's
+// acquisition, which then acquires promptly, whether the writer's
+// transaction began before the expiry (bound) or after it (unbound, a
+// leaderless window).
+func TestPostgresAcquisitionEvictsAnExpiredFencedHolderThatKeepsTheRowLocked(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		beforeExpiry bool
+		remaining    time.Duration
+	}{
+		{"bound, began before the expiry", true, 500 * time.Millisecond},
+		{"unbound, began after the expiry", false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSlowLeaseHolderFixture(t)
+			const leaseName = testExecutionLeaseName
+			if acquired, _, err := f.a.TryAcquireSchedulerLeaseTerm(leaseName, "owner-a", time.Time{}, time.Second); err != nil || !acquired {
+				t.Fatalf("acquire = (%v, %v)", acquired, err)
+			}
+			var holder *sql.Tx
+			if tc.beforeExpiry {
+				holder = holdLeaseRowAsFencedTransaction(t, f, leaseName, "owner-a", tc.remaining)
+			}
+			time.Sleep(1300 * time.Millisecond) // the lease expires
+			if !tc.beforeExpiry {
+				holder = holdLeaseRowAsFencedTransaction(t, f, leaseName, "owner-a", 0)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			started := time.Now()
+			acquired, lease, err := f.b.TryAcquireSchedulerLeaseTermContext(ctx, leaseName, "owner-b", time.Time{}, 30*time.Second)
+			if err != nil || !acquired || lease == nil || lease.OwnerID != "owner-b" {
+				t.Fatalf("takeover from a frozen expired holder = (%v, %+v, %v) after %v, want acquired", acquired, lease, err, time.Since(started))
+			}
+			if elapsed := time.Since(started); elapsed > postgresTakeoverLockProbe+3*time.Second {
+				t.Fatalf("takeover took %v, want about the lock probe (%v)", elapsed, postgresTakeoverLockProbe)
+			}
+			if _, err := holder.ExecContext(context.Background(), `SELECT 1`); err == nil {
+				t.Fatal("the evicted holder's transaction still works")
+			}
+		})
+	}
+}
+
+// Eviction spares every backend that is not an expired fenced writer of this
+// lease by another owner: the holder of an unexpired lease, a fenced writer
+// whose own deadline has not passed, an untagged transaction (a renewal
+// stalled in COMMIT, a contender), and a fenced writer of the acquirer's own
+// token. When it terminates nothing, the takeover keeps waiting for the rest
+// of its budget (review round 4, L2) and gets the row once the holder ends.
+func TestPostgresEvictionSparesEverythingButExpiredFencedWriters(t *testing.T) {
+	f := newSlowLeaseHolderFixture(t)
+	const leaseName = testExecutionLeaseName
+	if acquired, _, err := f.a.TryAcquireSchedulerLeaseTerm(leaseName, "owner-a", time.Time{}, 30*time.Second); err != nil || !acquired {
+		t.Fatalf("acquire = (%v, %v)", acquired, err)
+	}
+	live := holdLeaseRowAsFencedTransaction(t, f, leaseName, "owner-a", 0)
+	if evicted, err := f.b.evictExpiredSchedulerLeaseHolder(context.Background(), leaseName, "owner-b"); err != nil || evicted != 0 {
+		t.Fatalf("eviction of an unexpired lease's holder = (%d, %v), want none", evicted, err)
 	}
 	if _, err := live.ExecContext(context.Background(), `SELECT 1`); err != nil {
 		t.Fatalf("the live holder was terminated: %v", err)
@@ -316,22 +431,159 @@ func TestPostgresEvictionSparesLiveHoldersAndContenders(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The lease expires; a transaction that begins afterwards and locks the
-	// row is a contender, not the expired holder.
+	// The lease expires.
 	if acquired, _, err := f.a.TryAcquireSchedulerLeaseTerm(leaseName, "owner-a", time.Time{}, time.Second); err != nil || !acquired {
 		t.Fatalf("renew = (%v, %v)", acquired, err)
 	}
 	time.Sleep(1300 * time.Millisecond)
-	_, contender := holdLeaseRowAsTransaction(t, f, leaseName)
-	if evicted, err := f.a.evictExpiredSchedulerLeaseHolder(context.Background(), leaseName, "owner-b"); err != nil || evicted != 0 {
-		t.Fatalf("eviction of a contender = (%d, %v), want none", evicted, err)
+	spared := map[string]*sql.Tx{
+		// A writer whose local deadline the database has not reached yet.
+		"fenced writer before its deadline": holdLeaseRowAsFencedTransaction(t, f, leaseName, "owner-a", 20*time.Second),
 	}
-	// The expired lease's own owner never evicts on its own behalf.
-	if evicted, err := f.a.evictExpiredSchedulerLeaseHolder(context.Background(), leaseName, "owner-a"); err != nil || evicted != 0 {
-		t.Fatalf("eviction for the lease's own owner = (%d, %v), want none", evicted, err)
+	if evicted, err := f.b.evictExpiredSchedulerLeaseHolder(context.Background(), leaseName, "owner-b"); err != nil || evicted != 0 {
+		t.Fatalf("eviction of a writer before its deadline = (%d, %v), want none", evicted, err)
 	}
-	if _, err := contender.ExecContext(context.Background(), `SELECT 1`); err != nil {
-		t.Fatalf("the contender was terminated: %v", err)
+	if err := spared["fenced writer before its deadline"].Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	// One holder at a time: each takes the row lock.
+	for name, hold := range map[string]func() *sql.Tx{
+		"untagged transaction":                  func() *sql.Tx { return holdLeaseRowAsPlainTransaction(t, f, leaseName) },
+		"fenced writer of the acquirer's token": func() *sql.Tx { return holdLeaseRowAsFencedTransaction(t, f, leaseName, "owner-b", 0) },
+	} {
+		tx := hold()
+		if evicted, err := f.b.evictExpiredSchedulerLeaseHolder(context.Background(), leaseName, "owner-b"); err != nil || evicted != 0 {
+			t.Fatalf("eviction with a %s = (%d, %v), want none", name, evicted, err)
+		}
+		if _, err := tx.ExecContext(context.Background(), `SELECT 1`); err != nil {
+			t.Fatalf("the %s was terminated: %v", name, err)
+		}
+		if err := tx.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// An untagged holder that ends after the probe: the takeover waits for it.
+	plain := holdLeaseRowAsPlainTransaction(t, f, leaseName)
+	released := make(chan struct{})
+	go func() {
+		defer close(released)
+		time.Sleep(postgresTakeoverLockProbe + time.Second)
+		_ = plain.Rollback()
+	}()
+	defer func() { <-released }()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	started := time.Now()
+	acquired, lease, err := f.b.TryAcquireSchedulerLeaseTermContext(ctx, leaseName, "owner-b", time.Time{}, 30*time.Second)
+	if err != nil || !acquired || lease == nil || lease.OwnerID != "owner-b" {
+		t.Fatalf("takeover behind an untagged holder = (%v, %+v, %v) after %v, want acquired once it ends", acquired, lease, err, time.Since(started))
+	}
+}
+
+// Review round 4, M1: replicas that connect as different database roles.
+// The holder's tag is visible to the evictor without any privilege; with
+// pg_signal_backend the evictor terminates it, without it the termination is
+// refused with 42501 (which the store logs once, naming the grant) rather
+// than skipped silently.
+func TestPostgresEvictionAcrossDatabaseRoles(t *testing.T) {
+	databaseURL := strings.TrimSpace(os.Getenv("APEXLOAD_TEST_POSTGRES_URL"))
+	if databaseURL == "" {
+		t.Skip("APEXLOAD_TEST_POSTGRES_URL is not set")
+	}
+	ctx := context.Background()
+	admin, err := sql.Open("pgx", databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	suffix := strconv.FormatInt(time.Now().UnixNano(), 10)
+	schema := "evict_roles_" + suffix
+	holderRole := "evict_holder_" + suffix
+	evictorRole := "evict_evictor_" + suffix
+	mustExec := func(q string) {
+		t.Helper()
+		if _, err := admin.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	mustExec("CREATE ROLE " + holderRole + " LOGIN PASSWORD 'evict'")
+	mustExec("CREATE ROLE " + evictorRole + " LOGIN PASSWORD 'evict'")
+	mustExec("CREATE SCHEMA " + schema)
+	t.Cleanup(func() {
+		_, _ = admin.ExecContext(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		_, _ = admin.ExecContext(ctx, "DROP ROLE "+holderRole)
+		_, _ = admin.ExecContext(ctx, "DROP ROLE "+evictorRole)
+	})
+	mustExec("CREATE TABLE " + schema + ".scheduler_leases (name TEXT PRIMARY KEY, owner_id TEXT, generation BIGINT, acquired_at TIMESTAMPTZ, expires_at TIMESTAMPTZ, updated_at TIMESTAMPTZ)")
+	mustExec("GRANT USAGE ON SCHEMA " + schema + " TO " + holderRole + ", " + evictorRole)
+	mustExec("GRANT SELECT, UPDATE ON " + schema + ".scheduler_leases TO " + holderRole + ", " + evictorRole)
+	mustExec("INSERT INTO " + schema + ".scheduler_leases VALUES ('lease', 'owner-a', 1, clock_timestamp(), clock_timestamp() + interval '1 second', clock_timestamp())")
+	asRole := func(role string) *sql.DB {
+		parsed, err := url.Parse(databaseURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed.User = url.UserPassword(role, "evict")
+		q := parsed.Query()
+		q.Set("search_path", schema)
+		parsed.RawQuery = q.Encode()
+		db, err := sql.Open("pgx", parsed.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		return db
+	}
+	holderDB, evictorDB := asRole(holderRole), asRole(evictorRole)
+	hold := func() *sql.Tx {
+		tx, err := holderDB.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tx.Rollback() })
+		var owner, tag string
+		var generation int64
+		var expiresAt, now time.Time
+		if err := tx.QueryRowContext(ctx, rewriteSQL(postgresSchedulerLeaseFenceQuery, storeDialectPostgres), "owner-a", "lease").Scan(&owner, &generation, &expiresAt, &now, &tag); err != nil {
+			t.Fatal(err)
+		}
+		return tx
+	}
+	evict := func() (int, error) {
+		rows, err := evictorDB.QueryContext(ctx, rewriteSQL(postgresEvictExpiredLeaseHolder, storeDialectPostgres), "lease", "owner-b", "owner-b")
+		if err != nil {
+			return 0, err
+		}
+		defer rows.Close()
+		n := 0
+		for rows.Next() {
+			n++
+		}
+		return n, rows.Err()
+	}
+	holder := hold()
+	time.Sleep(1300 * time.Millisecond) // the lease expires
+	if n, err := evict(); !postgresInsufficientPrivilege(err) {
+		t.Fatalf("eviction across roles without pg_signal_backend = (%d, %v), want 42501 (the holder is found, its termination refused)", n, err)
+	}
+	if _, err := holder.ExecContext(ctx, `SELECT 1`); err != nil {
+		t.Fatalf("the holder was terminated without the privilege: %v", err)
+	}
+	mustExec("GRANT pg_signal_backend TO " + evictorRole)
+	if n, err := evict(); err != nil || n != 1 {
+		t.Fatalf("eviction across roles with pg_signal_backend = (%d, %v), want the holder terminated", n, err)
+	}
+	waitForCondition := func() bool {
+		_, err := holder.ExecContext(ctx, `SELECT 1`)
+		return err != nil
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !waitForCondition() {
+		if time.Now().After(deadline) {
+			t.Fatal("the evicted holder's transaction still works")
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
