@@ -17,18 +17,20 @@ import (
 // dashboard stage's build output at pkg/api/static in the Go build stage.
 var dashboardCopyLine = regexp.MustCompile(`(?m)^[ \t]*COPY[ \t]+(--[^ \t]+[ \t]+)*--from=dashboard-builder[ \t]+(--[^ \t]+[ \t]+)*/src/pkg/api/static/?[ \t]+(\./)?pkg/api/static/?[ \t]*$`)
 
-// imageBuildProfiles are the go build environments of the two images
-// (Dockerfile and Dockerfile.controller, standard and enterprise tag
-// profiles): an embed behind a build constraint is only seen under the
-// right GOOS, CGO_ENABLED and tags.
+// imageBuildProfiles are the go build environments of every release image
+// built from the repository root with this .dockerignore (see the image
+// matrix in .github/workflows/release.yml): an embed behind a build
+// constraint is only seen under the right GOOS, CGO_ENABLED and tags.
 var imageBuildProfiles = []struct {
-	name, cgo, tags string
-	packages        []string
+	name, dockerfile, cgo, tags string
+	packages                    []string
 }{
-	{"Dockerfile standard", "0", "", []string{"./cmd/generator", "./cmd/controller"}},
-	{"Dockerfile enterprise", "0", "jms_solace_real,jms_servicebus_real,kafka_real,eventhubs_real", []string{"./cmd/generator", "./cmd/controller"}},
-	{"Dockerfile.controller standard", "1", "analytics_duckdb", []string{"./cmd/controller"}},
-	{"Dockerfile.controller enterprise", "1", "analytics_duckdb,jms_solace_real,jms_servicebus_real,kafka_real,eventhubs_real", []string{"./cmd/controller"}},
+	{"generator standard", "Dockerfile", "0", "", []string{"./cmd/generator"}},
+	{"generator enterprise", "Dockerfile", "0", "jms_solace_real,jms_servicebus_real,kafka_real,eventhubs_real", []string{"./cmd/generator"}},
+	{"controller standard", "Dockerfile.controller", "1", "analytics_duckdb", []string{"./cmd/controller"}},
+	{"controller enterprise", "Dockerfile.controller", "1", "analytics_duckdb,jms_solace_real,jms_servicebus_real,kafka_real,eventhubs_real", []string{"./cmd/controller"}},
+	{"browser generator", "Dockerfile.browser-generator", "0", "", []string{"./cmd/generator"}},
+	{"java vuser runner", "runners/java_vuser/Dockerfile", "0", "", []string{"./cmd/apexload-java-vuser-runner"}},
 }
 
 type ignoreRule struct {
@@ -156,21 +158,18 @@ func TestImageBuildContextKeepsEmbeddedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules := readIgnoreRules(t, filepath.Join(root, ".dockerignore"))
-	// pkg/api/static is left out of the context on purpose: both images
-	// build the dashboard in their own stage and copy it to this path. Hold
-	// every Dockerfile to that, so the exemption cannot hide a real gap.
+	// pkg/api/static is left out of the context on purpose: an image that
+	// embeds it builds the dashboard in its own stage and copies it to this
+	// path. The exemption applies only to a profile whose Dockerfile has that
+	// copy, so it cannot hide a gap in any other image.
 	const generatedInImage = "pkg/api/static/"
-	for _, dockerfile := range []string{"Dockerfile", "Dockerfile.controller"} {
-		data, err := os.ReadFile(filepath.Join(root, dockerfile))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !dashboardCopyLine.Match(data) {
-			t.Fatalf("%s no longer copies the dashboard build into %s; the embedded files there would be missing from the image", dockerfile, generatedInImage)
-		}
-	}
-	var output []byte
+	checked := 0
 	for _, profile := range imageBuildProfiles {
+		data, err := os.ReadFile(filepath.Join(root, profile.dockerfile))
+		if err != nil {
+			t.Fatalf("%s: %v", profile.name, err)
+		}
+		copiesDashboard := dashboardCopyLine.Match(data)
 		args := []string{"list", "-deps", "-f", "{{if not .Standard}}{{.Dir}}\t{{join .EmbedFiles \"\\t\"}}{{end}}"}
 		if profile.tags != "" {
 			args = append(args, "-tags", profile.tags)
@@ -180,35 +179,36 @@ func TestImageBuildContextKeepsEmbeddedFiles(t *testing.T) {
 			list := exec.Command("go", append(args, profile.packages...)...)
 			list.Dir = root
 			list.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+arch, "CGO_ENABLED="+profile.cgo)
-			out, err := list.Output()
+			output, err := list.Output()
 			if err != nil {
 				t.Fatalf("go list (%s, %s): %v", profile.name, arch, err)
 			}
-			output = append(output, out...)
-		}
-	}
-	checked := 0
-	for _, line := range strings.Split(string(output), "\n") {
-		fields := strings.Split(line, "\t")
-		dir := fields[0]
-		if dir == "" || !strings.HasPrefix(dir, root+string(filepath.Separator)) {
-			continue // module cache
-		}
-		for _, file := range fields[1:] {
-			if file == "" {
-				continue
-			}
-			rel, err := filepath.Rel(root, filepath.Join(dir, file))
-			if err != nil {
-				t.Fatal(err)
-			}
-			rel = filepath.ToSlash(rel)
-			if strings.HasPrefix(rel, generatedInImage) {
-				continue
-			}
-			checked++
-			if excluded(rules, rel) {
-				t.Errorf("%s is embedded by %s but .dockerignore drops it from the image build context", rel, filepath.ToSlash(strings.TrimPrefix(dir, root+string(filepath.Separator))))
+			for _, line := range strings.Split(string(output), "\n") {
+				fields := strings.Split(line, "\t")
+				dir := fields[0]
+				if dir == "" || !strings.HasPrefix(dir, root+string(filepath.Separator)) {
+					continue // module cache
+				}
+				for _, file := range fields[1:] {
+					if file == "" {
+						continue
+					}
+					rel, err := filepath.Rel(root, filepath.Join(dir, file))
+					if err != nil {
+						t.Fatal(err)
+					}
+					rel = filepath.ToSlash(rel)
+					if strings.HasPrefix(rel, generatedInImage) {
+						if !copiesDashboard {
+							t.Errorf("%s (%s) embeds %s, but %s does not copy the dashboard build into %s", profile.name, arch, rel, profile.dockerfile, generatedInImage)
+						}
+						continue
+					}
+					checked++
+					if excluded(rules, rel) {
+						t.Errorf("%s (%s): %s is embedded by %s but .dockerignore drops it from the image build context", profile.name, arch, rel, filepath.ToSlash(strings.TrimPrefix(dir, root+string(filepath.Separator))))
+					}
+				}
 			}
 		}
 	}
