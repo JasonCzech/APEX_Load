@@ -626,21 +626,32 @@ again from its reuse; the time between the evacuation and the reuse (its
 reuse gap) is not required. Reuse gaps are kept in the source ledger and its
 HA checkpoint, merged when they overlap (a successor's clock can be behind
 its predecessor's), and capped at 128 per generator: past that the shortest
-gap counts as required again, which can only add unknown time. A successor
-cuts every restored gap at its restore, just before the adoption, in its own
-clock, so a predecessor whose clock was ahead cannot make time after the
-adoption not required; a gap the predecessor recorded before the adoption is
-in the predecessor's clock, like its spans, and can be off by at most the
-skew between the two controllers. Time no observation covers, time no generator was
-required for, an unclassified or `unscored` interval, and time before an HA
-adoption are unknown, never healthy. A run is distributed when it has a
+gap counts as required again, which can only add unknown time. Time no
+observation covers, time no generator was required for, and an unclassified
+or `unscored` interval are unknown, never healthy.
+
+Time before an HA adoption depends on the predecessor's telemetry
+checkpoint. When the successor restores it, the time the predecessor observed
+up to its last checkpoint stays observed, and its reuse gaps stay not
+required. The takeover gap, from that checkpoint to the adoption, which
+neither controller observed, is unknown. The restored spans and gaps are in
+the predecessor's clock. The successor cuts every one at its restore, just
+before the adoption, in its own clock, so a predecessor whose clock was ahead
+can never make time after the adoption observed or not required. Before the
+adoption, a predecessor clock that was ahead can still count up to that skew
+of the takeover gap as observed (overstated by at most the skew, like a
+backward clock step below); one that was behind only adds unknown time.
+Without a restored checkpoint (none was written, it is unreadable, or it
+predates the adopted execution term) the run is unknown before the adoption.
+
+A run is distributed when it has a
 source ledger, clients or a durable generator placement (a local run's
 runtime-resource placement, which names the controller's own process, is
 not one), so one finalized without its source ledger (after a restart, or by
 a controller that never executed it) is unknown throughout, never observed
-throughout, and one adopted mid-run is unknown before the adoption. Either
-way `observer_lost` (`ledger_lost` or `adopted`) says observed time is a lower
-bound, live and at finalize. Each source records `required_ms`, the time it
+throughout. `observer_lost` (`ledger_lost` for a lost ledger, `adopted`
+after any adoption) says observed time is a lower bound (within the
+clock-skew and clock-step bounds stated here), live and at finalize. Each source records `required_ms`, the time it
 had to be observed, and `unknown_ms`, the part of that it was not;
 `source_requirements` marks coverage that records them (coverage written
 before them lists only each source's observed time). Spans are timed by the controller's
