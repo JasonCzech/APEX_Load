@@ -400,10 +400,10 @@ def e2_then_start(probe: bool) -> Callable:
             try:
                 run.wait_edge(10)
                 attempt_test = test_id = run.create_test(f"halab-after-partition-{len(attempts) + 1}", duration=30)
-                before = run.test(test_id).get("status") or ""
+                before = run.status_anywhere(test_id)
                 phase = "start"
                 status, body = run.start_test(test_id)
-                after = (run.test(test_id).get("status") or "") if status not in (200, 202) else "started"
+                after = run.status_anywhere(test_id) if status not in (200, 202) else "started"
             except LabError as err:
                 status, body, after = 0, str(err), ""
             code = body.get("code", "") if isinstance(body, dict) else ""
