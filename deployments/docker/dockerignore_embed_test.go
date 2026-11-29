@@ -4,6 +4,7 @@
 package docker
 
 import (
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -35,6 +36,60 @@ var imageBuildProfiles = []struct {
 	{"controller enterprise", "Dockerfile.controller", "1", "analytics_duckdb,jms_solace_real,jms_servicebus_real,kafka_real,eventhubs_real", []string{"./cmd/controller"}},
 	{"browser generator", "Dockerfile.browser-generator", "0", "", []string{"./cmd/generator"}},
 	{"java vuser runner", "runners/java_vuser/Dockerfile", "0", "", []string{"./cmd/apexload-java-vuser-runner"}},
+	{"java host broker", "runners/java_vuser/Dockerfile.broker", "0", "", []string{"./cmd/apexload-java-host-broker"}},
+	{"java host facade", "runners/java_vuser/Dockerfile.facade", "0", "", []string{"./cmd/apexload-java-host-facade"}},
+	{"java host supervisor", "runners/java_vuser/Dockerfile.supervisor", "0", "", []string{"./cmd/apexload-java-host-supervisor"}},
+}
+
+// rootContextGoBuild matches a Dockerfile that copies the whole repository
+// root (so the root .dockerignore applies) and compiles Go in it.
+var (
+	rootContextCopy = regexp.MustCompile(`(?m)^[ \t]*COPY[ \t]+(--[^ \t]+[ \t]+)*\.[ \t]+\.[ \t]*$`)
+	goBuildLine     = regexp.MustCompile(`(?m)\bgo build\b`)
+)
+
+// TestEveryRootContextGoImageHasAProfile keeps imageBuildProfiles complete:
+// a new Dockerfile that builds Go from the repository root fails here until
+// it is listed, so its embedded files are checked too.
+func TestEveryRootContextGoImageHasAProfile(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiled := map[string]bool{}
+	for _, profile := range imageBuildProfiles {
+		profiled[profile.dockerfile] = true
+	}
+	skip := map[string]bool{".git": true, "node_modules": true, "_retired": true, ".claude": true, "review-worktrees": true, ".state": true}
+	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if skip[entry.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasPrefix(entry.Name(), "Dockerfile") {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if !rootContextCopy.Match(data) || !goBuildLine.Match(data) {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, path)
+		if !profiled[filepath.ToSlash(rel)] {
+			t.Errorf("%s builds Go from the repository root but has no entry in imageBuildProfiles", filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 type ignoreRule struct {

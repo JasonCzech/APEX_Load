@@ -359,7 +359,8 @@ def e2_then_start(probe: bool) -> Callable:
     startable. A 500, any other answer, a start request that got no answer, or a refused test whose
     status is not the one it had before the request (right after the answer or at the end of the
     watch: failed, or started anyway) is a failure. When the pre-start status could not be read,
-    the refused test must still be in a not-yet-started state (QUEUED, RESERVED, SCHEDULED) at the
+    the refused test must still be in a not-yet-started state (QUEUED, RESERVED, SCHEDULED, DRAFT,
+    PENDING) at the
     end; a status read that fails (right after the answer or at the end) is judged by the other read,
     and an attempt whose status could not be read at all is judged on its HTTP answer alone. A 409
     counts as wrong on purpose: the start gate is meant to answer the no-usable-generator state
