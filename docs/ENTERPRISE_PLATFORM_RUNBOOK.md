@@ -699,6 +699,38 @@ the gap). Verify terminal archive completeness; partial or missing generator
 evidence cannot become a complete result merely because execution reached a
 terminal status.
 
+Each failover record's unobserved gap (`last_observed_at` to `adopted_at`,
+`gap_seconds`) starts at the latest moment a controller is known, from the
+store, to have observed the run: normally the newest live-metrics sample the
+lost leader persisted, so the gap is at most one metrics tick longer than the
+outage. When the store has no newer observation it starts at the previous
+failover's adoption (a leader lost before its first sample), then at the run's
+start. A leader lost after the load finished (while it collected archives) has
+its last sample at the end of the load, so the gap includes the archive
+collection time. Both ends are read from different controllers' clocks: a
+lost leader whose clock ran ahead records a gap of `0.0 s`, never a negative
+one. Every adoption records a gap; a record with none (`n/a` in the report,
+"Not recorded" in the dashboard) was written by an older release.
+
+A run that ends keeps, in `tests.continuity_checkpoint_json`, only what a
+finished run still needs: its failover history (report, API, comparisons),
+its participant targets (an archive collection retry still pending reads
+them), and the sealed pinned secrets (a support bundle's redaction opens
+them). The sealed run-supervision token, the adoption intents and the
+per-generator stop proofs are dropped in the run's terminal status
+transaction. A failed-closed evacuation journal left in the column is kept
+as it is. Rows of runs that ended before this release are not rewritten.
+
+A run aborted by a controller, for example a fail-policy run that a
+gracefully stopped leader stops on a rolling restart, sends a `test_aborted`
+notification. Subscribe webhooks to `test_aborted` (Settings → Integrations →
+Notifications) to be told; its `aborted_by` condition is `user`,
+`controller_shutdown`, `controller_failover` or `controller`. Webhooks with
+no event filter already receive it.
+
+`scripts/ha-failover-harness.sh` waits on `/api/v1/system/health` for each
+controller before it starts the run.
+
 The archived HA design record (`docs/archive/plans/HA_RUN_CONTINUITY_2026-10-19.md`)
 preserves historical decisions, protocol details, and measured controller-failover
 results. Follow the [node storage recovery procedure](ARCHIVE_SOURCE_RETENTION.md#node-storage-recovery)

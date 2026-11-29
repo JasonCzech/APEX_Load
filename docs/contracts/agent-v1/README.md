@@ -178,6 +178,7 @@ A notification webhook with format `cloudevents` posts each event in CloudEvents
 | `threshold_alert` | `com.apexload.threshold.alert.v1` |
 | `rca_analysis_completed` | `com.apexload.rca.completed.v1` |
 | `run_validity` | `com.apexload.run.validity.v1` |
+| `test_aborted` | `com.apexload.test.aborted.v1` (`data.event.conditions` holds `aborted_by=<origin>`) |
 | anything else | `com.apexload.<type with dots>.v1` |
 
 - **Envelope:** `source` is `/apexload/projects/<project>` and `subject` is `tests/<test id>`.
