@@ -477,6 +477,24 @@ func (l *executionLeadership) tick() {
 		return
 	}
 	l.mu.Lock()
+	if !wasLeader && l.contendGate != nil && !l.contendGate() {
+		// The gate closed while the acquisition was in flight (it can take up
+		// to a TTL): this replica may no longer contend, so it must not lead.
+		// A step-down requested meanwhile found it not leading and did
+		// nothing, and later ticks would not consult the gate again while it
+		// led. Never install the term; release its exact token, after any
+		// pending loss cleanup, and refuse it locally.
+		l.refuseOwnLeaseTokenLocked(leaseOwnerID)
+		releaseNow := !l.releaseAfterPendingLossLocked(leaseOwnerID)
+		l.mu.Unlock()
+		if releaseNow {
+			if releaseErr := l.releaseLeaseToken(leaseOwnerID); releaseErr != nil {
+				slog.Warn("failed to release an execution lease acquired while this replica may not contend", "owner", leaseOwnerID, "err", releaseErr)
+			}
+		}
+		slog.Warn("execution lease acquired while this replica may no longer contend; released it", "owner", leaseOwnerID)
+		return
+	}
 	acquiredLeadership := l.installLeaseTermLocked(leaseOwnerID, leaseTerm, localLeaseDeadline)
 	l.mu.Unlock()
 	if acquiredLeadership {

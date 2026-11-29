@@ -484,14 +484,14 @@ func (tr *TestRunner) failBoundPreparation(test *ManagedTest) bool {
 	return true
 }
 
-// errPreparationInProgress refuses an ordinary start of a run whose
-// preparation is still claiming it.
 // errPreparationAbortedTermRotation refuses the consume of a preparation
 // whose prepared run an HA-20 term rotation asked to give way: the run and
 // its preparation are failed, so the consume can never succeed. A new
 // preparation can be created.
 var errPreparationAbortedTermRotation = errors.New("preparation aborted: the execution term rotated after a load generator lapse; create a new preparation")
 
+// errPreparationInProgress refuses an ordinary start of a run whose
+// preparation is still claiming it.
 var errPreparationInProgress = errors.New("test has a preparation in progress; start it with its preparation_id or wait for the preparation to finish")
 
 // awaitPreparedStart is placed after immutable staging/reservation but before

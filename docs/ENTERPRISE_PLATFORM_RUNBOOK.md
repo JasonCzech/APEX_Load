@@ -163,6 +163,37 @@ requests and its WebSocket connection to that controller for the session's
 lifetime. The example deployment does not configure this affinity. A controller
 failure ends its local debugger sessions.
 
+#### Starts while no load generator accepts the execution term
+
+Generators accept work only for the leader's current execution term. If they
+let that term lapse, the leader refuses new starts before any admission work
+until a generator accepts its term again. This happens, for example, after a
+database outage that spans two lease renewals, or a network cut between the
+leader and its generators. The leader rebinds the term itself, usually within
+a few seconds.
+
+While it does, a start answers `503` with code `load_generators_unavailable`
+and `Retry-After: 5`. The test is unchanged and can be started again; it is not
+recorded as failed.
+
+Start paths and what each does with that answer:
+
+- A start through the API or CLI (`POST /api/v1/tests/{id}/start`) returns
+  the 503 to the caller, who retries after `Retry-After`.
+- A scheduled start is retried by the controller. The occurrence stays
+  `queued` with reason `start_retrying` until a generator accepts the term.
+- A CI run start returns the 503 to the CI caller and is also retried in the
+  background by the queued-CI recovery.
+- An execution plan entry keeps its test `QUEUED` and is started later. A
+  sequential plan's entry stays `running`. A parallel plan's entry shows
+  "waiting to be admitted" until it starts.
+- Preparing a run (`POST /api/v1/tests/{id}/preparation`) returns the 503. A
+  preparation the refusal left behind is discarded, so a retry with the same
+  `Idempotency-Key` creates a fresh one.
+- Starting a ready preparation whose run had to give way to the term rotation
+  answers `409` with code `preparation_aborted_term_rotation` and no
+  `Retry-After`. That preparation has failed; create a new one.
+
 #### PostgreSQL role privileges for lease takeover
 
 A controller that froze or lost its network while inside a fenced write can
@@ -174,13 +205,17 @@ session when it takes over:
   only, with an `application_name` of the form
   `apexload-fence/<lease>/<owner>/<deadline>`. `<lease>` identifies this
   installation's lease table and lease, so installations that share a
-  database in different schemas never match each other. Monitoring that
-  selects controller sessions by `application_name` (default
-  `apexload-controller`)
-  therefore sees such a session under the mark while the fenced transaction
-  runs; the session's own name returns when it ends. `application_name` is
-  the only `pg_stat_activity` column every role can read, which is why the
-  mark lives there.
+  database in different schemas never match each other.
+- The mark carries the transaction's deadline, so its value changes with every
+  fenced transaction, and the session's own name (default
+  `apexload-controller`) returns when the transaction ends. Tools that group or
+  filter by `application_name` therefore see one distinct value per fenced
+  transaction. Examples are RDS Performance Insights, Datadog Database
+  Monitoring's `app` tag, and `log_line_prefix` with `%a`. Filters that select
+  controller sessions should also match the `apexload-fence/` prefix.
+  `application_name` is the only `pg_stat_activity` column every role can
+  read, which is why the mark lives there, and a mark that also kept the
+  session's own name would not fit its 63 bytes.
 - The deadline is the controller's own local lease deadline when its store
   knows it; past that, the controller refuses to commit, so nothing it could
   still commit is lost. Otherwise the deadline is the lease's expiry. In that
