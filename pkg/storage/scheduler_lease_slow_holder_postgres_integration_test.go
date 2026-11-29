@@ -274,7 +274,7 @@ func TestPostgresSchedulerLeaseUpsertCarriesItsOwnLockTimeout(t *testing.T) {
 		err := f.a.db.QueryRowContext(ctx, postgresSchedulerLeaseUpsert,
 			leaseName, "owner-a", int64(30_000_000),
 			lockTimeoutMillis, lockTimeoutMillis, fmt.Sprint(lockTimeoutMillis),
-			int64(30_000_000), maxLeaseGeneration).
+			int64(30_000_000), maxLeaseGeneration, "owner-a").
 			Scan(&name, &owner, &generation, &acquiredAt, &expiresAt, &updatedAt)
 		return time.Since(started), err
 	}
@@ -299,7 +299,7 @@ func TestPostgresSchedulerLeaseUpsertCarriesItsOwnLockTimeout(t *testing.T) {
 	var name, owner string
 	err = conn.QueryRowContext(context.Background(), rewriteSQL(postgresSchedulerLeaseUpsert, storeDialectPostgres),
 		leaseName, "owner-a", int64(30_000_000), int64(5000), int64(5000), "5000",
-		int64(30_000_000), maxLeaseGeneration).Scan(&name, &owner, new(int64), new(time.Time), new(time.Time), new(time.Time))
+		int64(30_000_000), maxLeaseGeneration, "owner-a").Scan(&name, &owner, new(int64), new(time.Time), new(time.Time), new(time.Time))
 	if elapsed := time.Since(started); err == nil || elapsed > 2*time.Second {
 		t.Fatalf("upsert with operator lock_timeout 200ms and budget 5s = %v after %s, want the operator's 200ms", err, elapsed)
 	}

@@ -1125,6 +1125,13 @@ type SchedulerLease struct {
 	AcquiredAt time.Time `json:"acquired_at"`
 	ExpiresAt  time.Time `json:"expires_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	// PreviousOwnerID is the owner token the row named just before the
+	// acquisition or renewal that returned this term, read in the same
+	// transaction (TryAcquireSchedulerLeaseTermContext), or "" when that
+	// acquisition created the row. PreviousOwnerKnown reports whether the
+	// store answered it. Neither is stored or serialized.
+	PreviousOwnerID    string `json:"-"`
+	PreviousOwnerKnown bool   `json:"-"`
 }
 
 type SharedDataPool struct {

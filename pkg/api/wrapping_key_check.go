@@ -646,20 +646,22 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 	// recheck), the controller does not contend again until a check passes.
 	// The gate has no side effect: the leader consults it too (recovery,
 	// admission, rotation), and a refusal seen while leading must not end
-	// that leadership. Only when a replica that is not leading is about to
-	// contend does a refusal the recheck saw while it led become that block,
-	// as a refusal seen while not leading is; the reacquisition after a term
-	// change of its own (an idle term release, a rotation that stepped down)
-	// is not such a contention until another controller is seen holding the
-	// lease or the exemption's window passes (tick). (The
-	// periodic check never blocks contention.)
+	// that leadership. Such a refusal becomes that block once another
+	// controller has held the lease, which the leadership decides from the
+	// lease row's last owner when this replica, not leading, contends
+	// (executionLeadership.tick): a term end of its own (an idle term release,
+	// a rotation that stepped down, a renewal outage, a recovery failure) with
+	// no other controller after it is not one. (The periodic check never
+	// blocks contention.)
 	s.leadership.setContendGate(func() bool { return s.wrappingKey.mismatchError() == nil })
-	s.leadership.setBeforeContend(func() {
-		if refusal := s.wrappingKey.leadingRefusal(); refusal != nil {
-			s.wrappingKey.record(refusal)
-			s.wrappingKey.recordLeadingRefusal(nil)
-		}
-	})
+	s.leadership.setLeadingRefusalHooks(
+		func() bool { return s.wrappingKey.leadingRefusal() != nil },
+		func() {
+			if refusal := s.wrappingKey.leadingRefusal(); refusal != nil {
+				s.wrappingKey.record(refusal)
+				s.wrappingKey.recordLeadingRefusal(nil)
+			}
+		})
 	store, ok := s.store.(installationKeyCanaryStore)
 	if !ok || store == nil {
 		return true
@@ -826,14 +828,16 @@ func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store insta
 			if errors.Is(err, errInstallationWrappingKeyRefused) && s.leadership != nil {
 				// While leading, a refusal of the active key is treated like the
 				// periodic check's: readiness is degraded, no mismatch is
-				// recorded, and leadership is left alone. "Leading" is holding
-				// the leader bit, decided and recorded under the leadership's
-				// lock, so a term rotation's own loss cleanup counts as leading
-				// and tick cannot contend between the two; so does the gap after
-				// a term change of its own (withLeaderBit). Not leading, it keeps
-				// the controller from contending (below).
+				// recorded, and leadership is left alone. "Leading" is decided
+				// and recorded under the leadership's lock, so tick cannot
+				// contend between the two: holding the leader bit (a term
+				// rotation's own loss cleanup counts), or, between terms, a
+				// lease row whose last owner this replica knows of is its own
+				// (withLeadingForRefusal); tick turns the refusal into the block
+				// at contention once another controller has held the lease. Not
+				// leading, it keeps the controller from contending (below).
 				leading, first := false, false
-				s.leadership.withLeaderBit(func(holds bool) {
+				s.leadership.withLeadingForRefusal(func(holds bool) {
 					if !holds {
 						return
 					}

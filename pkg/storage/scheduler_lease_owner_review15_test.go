@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -28,11 +29,25 @@ func checkSchedulerLeaseOwnerAndPreparationOwnerFence(t *testing.T, s *SQLiteSto
 		t.Fatalf("holder without a row = (%q, %v, %v), want none", owner, found, err)
 	}
 	const first, second = "lease-owner-a/n/1", "lease-owner-b/n/1"
-	if acquired, _, err := s.TryAcquireSchedulerLeaseTermContext(ctx, ExecutionLeaseName, first, time.Time{}, time.Minute); err != nil || !acquired {
-		t.Fatalf("acquire = (%v, %v)", acquired, err)
+	// Review round 16: every acquisition and renewal reports the owner the
+	// row named before it, read in its own transaction.
+	acquire := func(owner, wantPrevious string) {
+		t.Helper()
+		acquired, term, err := s.TryAcquireSchedulerLeaseTermContext(ctx, ExecutionLeaseName, owner, time.Time{}, time.Minute)
+		if err != nil || !acquired || term == nil {
+			t.Fatalf("acquire %q = (%v, %+v, %v)", owner, acquired, term, err)
+		}
+		if !term.PreviousOwnerKnown || term.PreviousOwnerID != wantPrevious {
+			t.Fatalf("acquire %q: previous owner (%q, known %v), want %q", owner, term.PreviousOwnerID, term.PreviousOwnerKnown, wantPrevious)
+		}
 	}
+	acquire(first, "")
+	acquire(first, first) // a renewal
 	if owner, found, err := s.SchedulerLeaseOwnerContext(ctx, ExecutionLeaseName); err != nil || !found || owner != first {
 		t.Fatalf("holder = (%q, %v, %v), want %q", owner, found, err, first)
+	}
+	if acquired, term, err := s.TryAcquireSchedulerLeaseTermContext(ctx, ExecutionLeaseName, "lease-owner-c/n/1", time.Time{}, time.Minute); err != nil || acquired || term != nil {
+		t.Fatalf("acquire of a held lease = (%v, %+v, %v), want refused", acquired, term, err)
 	}
 	if err := s.ReleaseSchedulerLeaseContext(ctx, ExecutionLeaseName, first); err != nil {
 		t.Fatal(err)
@@ -41,9 +56,8 @@ func checkSchedulerLeaseOwnerAndPreparationOwnerFence(t *testing.T, s *SQLiteSto
 	if owner, found, err := s.SchedulerLeaseOwnerContext(ctx, ExecutionLeaseName); err != nil || !found || owner != first {
 		t.Fatalf("holder after release = (%q, %v, %v), want %q", owner, found, err, first)
 	}
-	if acquired, _, err := s.TryAcquireSchedulerLeaseTermContext(ctx, ExecutionLeaseName, second, time.Time{}, time.Minute); err != nil || !acquired {
-		t.Fatalf("second acquire = (%v, %v)", acquired, err)
-	}
+	// The released row still names first: second takes it over from first.
+	acquire(second, first)
 	if err := s.SaveTest(&TestRecord{ID: "owner-fence-test", Name: "owner fence", ProjectID: DefaultProjectID, Status: "QUEUED"}); err != nil {
 		t.Fatal(err)
 	}
@@ -53,9 +67,16 @@ func checkSchedulerLeaseOwnerAndPreparationOwnerFence(t *testing.T, s *SQLiteSto
 	if !errors.Is(err, ErrPreparationOwnerFenceNotHeld) || !errors.Is(err, ErrPreparationConflict) {
 		t.Fatalf("create under an ended term = %v, want ErrPreparationOwnerFenceNotHeld (an ErrPreparationConflict)", err)
 	}
+	if _, err := s.OpenPreparation("owner-fence-test"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("open preparation without one = %v, want sql.ErrNoRows", err)
+	}
 	preparation.OwnerFence = second
-	if _, err := s.CreatePreparation(preparation); err != nil {
+	created, err := s.CreatePreparation(preparation)
+	if err != nil {
 		t.Fatalf("create under the current term: %v", err)
+	}
+	if open, err := s.OpenPreparation("owner-fence-test"); err != nil || open.ID != created.ID || open.OwnerFence != second || open.State != "preparing" {
+		t.Fatalf("open preparation = %+v, %v; want %s preparing under %q", open, err, created.ID, second)
 	}
 	preparation.ID, preparation.IdempotencyKey = "owner-fence-prep-2", "k2"
 	if _, err := s.CreatePreparation(preparation); !errors.Is(err, ErrPreparationConflict) || errors.Is(err, ErrPreparationOwnerFenceNotHeld) {
