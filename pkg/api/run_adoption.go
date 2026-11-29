@@ -57,21 +57,30 @@ const (
 	runAdoptionStepFloor = 5 * time.Second
 	// runAdoptionPrepBudget is the preparation window of one Phase A pass:
 	// every run is prepared (its key material opened, its live tables and
-	// rendezvous restored, its adoption intent persisted) within it, at most
-	// runAdoptionPrepWorkers at once, before the claims, which then get the
-	// whole runAdoptionClaimBudget. A run not prepared when it ends is held
-	// (or, when no run was prepared because this controller cannot use its
-	// key, the pass hands leadership off). The window, the claims, the
-	// steps' floor and the acquisition delay fit inside the generators'
-	// adoption grace: 10 + 15 + 5 s leave 15 s of the default 45 s for the
-	// lease to lapse and be acquired, and the reload before Phase A.
-	runAdoptionPrepBudget  = 10 * time.Second
-	runAdoptionPrepWorkers = 16
+	// rendezvous restored, its adoption intent persisted) within it, before
+	// the claims, which then get the whole runAdoptionClaimBudget. A run not
+	// prepared when it ends is held. The window, the claims, the steps' floor
+	// and the acquisition delay fit inside the generators' adoption grace:
+	// 10 + 15 + 5 s leave 15 s of the default 45 s for the lease to lapse and
+	// be acquired, and the reload before Phase A.
+	runAdoptionPrepBudget = 10 * time.Second
+	// runAdoptionPrepWorkers bounds how many runs are prepared at once: one
+	// worker per candidate, at most this many. Preparation waits on the key
+	// service, not on the store: each run makes a few short writes (its
+	// execution term, its intent, its live-table claims), which a 20-connection
+	// PostgreSQL pool, or SQLite's single writer, serves in milliseconds; and
+	// 64 calls in flight stay inside the request rates Key Vault and KMS
+	// grant a key (throttles are retried). With c key calls a run at latency
+	// l, a pass prepares about 64 x floor(10 s / (c x l)) runs.
+	runAdoptionPrepWorkers = 64
 	// A key-service step of a run's preparation that fails transiently is
 	// retried until the window ends, the delay starting at
 	// runAdoptionKeyRetryDelay and doubling up to runAdoptionKeyRetryMaxDelay.
 	runAdoptionKeyRetryDelay    = 200 * time.Millisecond
 	runAdoptionKeyRetryMaxDelay = time.Second
+	// runAdoptionHoldRetryMaxDelay caps the backoff of a hold write retried
+	// in the background (retryRunAdoptionHold).
+	runAdoptionHoldRetryMaxDelay = 5 * time.Second
 	// runAdoptionKeeperWait bounds how long the epoch keeper defers to
 	// reconcile before claiming anyway (orphans are then fenced, runs fail):
 	// the preparation and claim budgets and a margin.
@@ -617,10 +626,11 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 type runAdoptionPrep struct {
 	test     *ManagedTest
 	stopping bool
-	// evacuation is set for a run under an evacuation journal (rollback for
-	// a rollback, rollForward for a roll-forward or restart), which is held
-	// as an interrupted evacuation.
-	evacuation  bool
+	// rollback and rollForward name the run's evacuation journal (a rollback,
+	// or a roll-forward or restart) for its hold reason. Whether the run is
+	// held as an interrupted evacuation is decided from its checkpoint when
+	// it is held (holdDeferredRunAdoption): a committed evacuation promoted
+	// here has no journal any more.
 	rollback    bool
 	rollForward bool
 	candidate   *runAdoptionCandidate
@@ -678,10 +688,8 @@ func (tr *TestRunner) unstartedRunAdoptionPrep(test *ManagedTest) runAdoptionPre
 	_, _, rollback := tr.evacuationRollbackGuard(test, raw)
 	_, _, rollForward := tr.evacuationRollForwardGuard(test, raw)
 	_, restartErr := tr.evacuationRestartGuard(test, raw)
-	_, committed := committedRunEvacuationCheckpoint(raw, test.ID)
 	return runAdoptionPrep{test: test, stopping: test.Status == "STOPPING",
-		evacuation: rollback || rollForward || restartErr == nil || committed,
-		rollback:   rollback, rollForward: rollForward || restartErr == nil,
+		rollback: rollback, rollForward: rollForward || restartErr == nil,
 		unavailable: fmt.Errorf("%w (the window ended before the run's preparation began)", errRunAdoptionPrepDeadline)}
 }
 
@@ -755,8 +763,7 @@ func (tr *TestRunner) prepareRunAdoptionCandidate(ctx context.Context, b *distri
 	tr.mu.RUnlock()
 	_, committed := committedRunEvacuationCheckpoint(raw, test.ID)
 	prep := runAdoptionPrep{test: test, stopping: stopping,
-		evacuation: rollback != nil || rollForward != nil || restart != nil || committed,
-		rollback:   rollback != nil, rollForward: rollForward != nil || restart != nil}
+		rollback: rollback != nil, rollForward: rollForward != nil || restart != nil}
 	fatal := func(err error) runAdoptionPrep {
 		if ctx.Err() != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
 			// The window ended the step: the run is held, the pass goes on. A
@@ -935,7 +942,12 @@ func (tr *TestRunner) holdDeferredRunAdoption(prep runAdoptionPrep, term executi
 	} else {
 		slog.Warn("run adoption key material could not be opened within the preparation window; holding the run as interrupted", "test_id", test.ID, "error", prep.unavailable)
 	}
-	if prep.evacuation {
+	tr.mu.RLock()
+	journal := interruptedRunEvacuation(test.continuityCheckpoint)
+	tr.mu.RUnlock()
+	if journal {
+		// Still under its evacuation journal: the journal's participants may
+		// run, and the evacuation hold keeps it reachable by its attestation.
 		message := fmt.Sprintf("controller failover could not open the run's key material in time (%v)", prep.unavailable)
 		switch {
 		case permanent && prep.rollback:
@@ -949,10 +961,42 @@ func (tr *TestRunner) holdDeferredRunAdoption(prep runAdoptionPrep, term executi
 	tr.mu.RLock()
 	reason := test.Error
 	tr.mu.RUnlock()
-	if err := tr.holdInterruptedDistributedRun(test, keyMismatchHoldReason(prep.stopping, reason, prep.unavailable)); err != nil {
-		return fmt.Errorf("hold unadoptable run %s: %w", test.ID, err)
+	detail := keyMismatchHoldReason(prep.stopping, reason, prep.unavailable)
+	if err := tr.holdInterruptedDistributedRun(test, detail); err != nil {
+		// The run is offered to no generator either way. Its hold is written
+		// in the background, so a store that failed once does not re-run
+		// every run's key calls in a fresh pass.
+		slog.Warn("could not record a run's interrupted hold; retrying in the background", "test_id", test.ID, "error", err)
+		tr.retryRunAdoptionHold(test, term, detail)
 	}
 	return nil
+}
+
+// retryRunAdoptionHold writes a Phase A hold that could not be written,
+// backing off from executionPlanRetryInitialDelay up to
+// runAdoptionHoldRetryMaxDelay, until it is written, the run is held or
+// settled otherwise, the term is no longer this process's, or the runner
+// shuts down.
+func (tr *TestRunner) retryRunAdoptionHold(test *ManagedTest, term executionLeaseTerm, detail string) {
+	go func() {
+		delay := executionPlanRetryInitialDelay
+		for {
+			timer := time.NewTimer(delay)
+			<-timer.C
+			delay = min(2*delay, runAdoptionHoldRetryMaxDelay)
+			tr.mu.RLock()
+			pending := !tr.shuttingDown && tr.tests[test.ID] == test && runAdoptionStatus(test.Status) && !interruptedDistributedRunLocked(test)
+			tr.mu.RUnlock()
+			if !pending || !tr.executionLeaseTermLocallyCurrent(term) {
+				return
+			}
+			err := tr.holdInterruptedDistributedRun(test, detail)
+			if err == nil {
+				return
+			}
+			slog.Warn("could not record a run's interrupted hold; retrying", "test_id", test.ID, "error", err, "retry_in", delay)
+		}
+	}()
 }
 
 // secureAdoptedRuns re-establishes generator run leases and supervision for

@@ -47,19 +47,6 @@ func (e envelopeUnusable) Unwrap() error { return e.error }
 
 func (e envelopeUnusable) Is(target error) bool { return target == ErrEnvelopeUnusable }
 
-// KeyRingError is a key ring's unwrap failure: Active is the active key's own
-// error, Previous each previous key's, in order. It reads (Error, errors.Is)
-// as the joined errors, permanent only as joinKeyRingUnwrapErrors decides.
-type KeyRingError struct {
-	Active   error
-	Previous []error
-	joined   error
-}
-
-func (e *KeyRingError) Error() string { return e.joined.Error() }
-
-func (e *KeyRingError) Unwrap() error { return e.joined }
-
 type WrappedKey struct {
 	Ciphertext string         `json:"ciphertext"`
 	Metadata   map[string]any `json:"metadata"`

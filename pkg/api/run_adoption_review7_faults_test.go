@@ -1,9 +1,10 @@
 package api
 
-// Review round 7 regressions for HA-03 and HA-05: which key-service failures
-// prove this controller's own key fault (and hand the term off), which are a
-// run's own (held), which are shared by every controller (held), and the one
-// hand-off per fault episode.
+// Review round 7 and 8 regressions for HA-03 and HA-05: key-service failures
+// are retried through the preparation window and then hold the run; failures
+// of the run's own key material (another key sealed it, the key that sealed
+// it is refused, an unbound envelope) hold it at once; the background recheck
+// steps down on every mismatch. (Round 8 removed the key-fault hand-off.)
 
 import (
 	"bytes"
@@ -18,11 +19,10 @@ import (
 	"github.com/jasonczech/apexload/pkg/keywrap"
 )
 
-// answeredKeyError is a key-service answer with an HTTP status.
-type answeredKeyError struct {
-	status int
-	text   string
-}
+// answeredKeyError is a key-service answer, by its text alone: adoption
+// retries every key-service failure that is not a refusal of the key or a
+// rejection of the envelope.
+type answeredKeyError struct{ text string }
 
 func (e answeredKeyError) Error() string { return e.text }
 
@@ -139,11 +139,11 @@ func TestRunAdoptionUnboundEnvelopeHoldsTheRun(t *testing.T) {
 // then the runs are held; the controller keeps leading.
 func TestRunAdoptionTransientKeyServiceErrorsAreRetriedThenHeld(t *testing.T) {
 	for name, err := range map[string]error{
-		"throttled":            answeredKeyError{status: 400, text: "AWS KMS Decrypt returned 400 (ThrottlingException)"},
-		"failing":              answeredKeyError{status: 503, text: "Azure Key Vault unwrapkey returned 503"},
-		"bad signature":        answeredKeyError{status: 400, text: "AWS KMS Decrypt returned 400 (InvalidSignatureException)"},
-		"expired token":        answeredKeyError{status: 400, text: "AWS KMS Decrypt returned 400 (ExpiredTokenException)"},
-		"azure unauthorized":   answeredKeyError{status: 401, text: "Azure Key Vault unwrapkey returned 401"},
+		"throttled":            answeredKeyError{text: "AWS KMS Decrypt returned 400 (ThrottlingException)"},
+		"failing":              answeredKeyError{text: "Azure Key Vault unwrapkey returned 503"},
+		"bad signature":        answeredKeyError{text: "AWS KMS Decrypt returned 400 (InvalidSignatureException)"},
+		"expired token":        answeredKeyError{text: "AWS KMS Decrypt returned 400 (ExpiredTokenException)"},
+		"azure unauthorized":   answeredKeyError{text: "Azure Key Vault unwrapkey returned 401"},
 		"credential not found": errors.New("authenticate Azure Key Vault wrapping key: no workload identity"),
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -72,7 +72,7 @@ func TestKeyServiceRefusalsArePermanentAndOutagesAreNot(t *testing.T) {
 // this caller's (ErrKeyServiceRefused) only when the ACTIVE key is refused;
 // when the active key rejected the envelope and the key that sealed it is
 // refused, or the envelope lacks a binding, it is the envelope's
-// (ErrEnvelopeUnusable). The active key's own error stays inspectable.
+// (ErrEnvelopeUnusable).
 func TestKeyRingRefusalIsPermanentOnlyWhenNoKeyCanStillOpen(t *testing.T) {
 	refused := &kmsStatusError{operation: "Decrypt", status: 400, errorType: "DisabledException"}
 	authentication := fmt.Errorf("%w: wrapped key belongs to a different KMS key", ErrUnwrapAuthentication)
@@ -96,10 +96,6 @@ func TestKeyRingRefusalIsPermanentOnlyWhenNoKeyCanStillOpen(t *testing.T) {
 			if errors.Is(err, ErrKeyServiceRefused) != tc.refused || errors.Is(err, ErrEnvelopeUnusable) != tc.envelope || errors.Is(err, ErrUnwrapAuthentication) != tc.auth {
 				t.Fatalf("joined = %v: refused %v, envelope %v, authentication %v; want %v, %v, %v", err,
 					errors.Is(err, ErrKeyServiceRefused), errors.Is(err, ErrEnvelopeUnusable), errors.Is(err, ErrUnwrapAuthentication), tc.refused, tc.envelope, tc.auth)
-			}
-			var ring *KeyRingError
-			if !errors.As(err, &ring) || ring.Active != tc.errs[0] || len(ring.Previous) != len(tc.errs)-1 {
-				t.Fatalf("joined = %#v; want the active key's own error kept", err)
 			}
 		})
 	}

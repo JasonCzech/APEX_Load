@@ -881,6 +881,17 @@ func (s *Server) metadataStoreReadiness(ctx context.Context) SystemReadinessChec
 			Details: details,
 		}
 	}
+	if errors.Is(s.wrappingKey.mismatchError(), errInstallationWrappingKeyRefused) {
+		// The key service refuses the active key itself: this controller
+		// refuses execution leadership until a recheck succeeds.
+		details["reason"] = "wrapping_key_refused"
+		return SystemReadinessCheck{
+			Name:    "metadata_store",
+			Status:  readinessStatusNotReady,
+			Message: "the key service refuses this controller's active wrapping key (disabled, deleted, or not usable by this controller's identity); see the controller log" + rebindNote,
+			Details: details,
+		}
+	}
 	if s.wrappingKey.mismatchError() != nil {
 		// Encrypted records sealed by the other controllers cannot be opened
 		// here, and this controller refuses execution leadership.
@@ -906,6 +917,11 @@ func (s *Server) metadataStoreReadiness(ctx context.Context) SystemReadinessChec
 		// The key service could not be reached for the transient grace: the
 		// controller contends unverified and completes the check later.
 		degraded = append(degraded, degradation{"wrapping_key_unverified", "the wrapping key is not verified against this installation yet; do not rotate it"})
+	}
+	if s.wrappingKey.unreachableError() != nil {
+		// The periodic check could not seal and open with the active key: a
+		// takeover now would hold the continue-policy runs.
+		degraded = append(degraded, degradation{"wrapping_key_unreachable", "the active wrapping key could not be used at the last periodic check; a takeover by this controller would hold continue-policy runs"})
 	}
 	if status.canarySetFull {
 		degraded = append(degraded, degradation{"wrapping_key_canary_set_full", "the wrapping key canary set is full; reset it with " + wrappingKeyRebindEnvVar + " before rotating"})

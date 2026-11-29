@@ -206,8 +206,8 @@ func (w *KeyRingWrapper) UnwrapKey(ctx context.Context, wrapped WrappedKey, aad 
 }
 
 // joinKeyRingUnwrapErrors joins the ring's errors (errs[0] the active key's)
-// into a KeyRingError that reads as permanent only when no key could still
-// open the envelope:
+// into one that reads as permanent only when no key could still open the
+// envelope:
 //   - every key rejected it: ErrUnwrapAuthentication;
 //   - the active key is refused by its key service and every other key
 //     rejected or refused it: ErrKeyServiceRefused (this caller's active key);
@@ -227,10 +227,8 @@ func joinKeyRingUnwrapErrors(errs []error) error {
 			}
 		}
 	}
-	ringErr := &KeyRingError{Active: errs[0], Previous: append([]error(nil), errs[1:]...)}
 	if allAuthentication {
-		ringErr.joined = errors.Join(errs...)
-		return ringErr
+		return errors.Join(errs...)
 	}
 	activeRefused := allPermanent && errors.Is(errs[0], ErrKeyServiceRefused)
 	masked := make([]error, len(errs))
@@ -241,11 +239,11 @@ func joinKeyRingUnwrapErrors(errs []error) error {
 		}
 		masked[i] = each
 	}
-	ringErr.joined = errors.Join(masked...)
+	joined := errors.Join(masked...)
 	if allPermanent && !activeRefused {
-		ringErr.joined = envelopeUnusable{ringErr.joined}
+		return envelopeUnusable{joined}
 	}
-	return ringErr
+	return joined
 }
 
 // azureStatusError is a non-2xx Key Vault answer. It carries only the

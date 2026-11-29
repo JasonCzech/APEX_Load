@@ -512,7 +512,14 @@ func (h *interruptedRunEvacuationHold) persist() error {
 	h.mu.Unlock()
 	tr.mu.Lock()
 	if tr.tests[test.ID] != test || isTerminalTestStatus(test.Status) || !interruptedRunEvacuation(test.continuityCheckpoint) {
+		stranded := tr.tests[test.ID] == test && !isTerminalTestStatus(test.Status) && test.executionCtx == nil &&
+			!interruptedDistributedRunLocked(test) && !interruptedRunEvacuation(test.continuityCheckpoint)
 		tr.mu.Unlock()
+		if stranded {
+			// Nothing this term runs or holds: the hold is not written, but
+			// the run must not vanish from view silently.
+			slog.Warn("an interrupted evacuation hold was not recorded: the run's checkpoint is no longer an evacuation journal, and the run has no runtime and no interrupted hold", "test_id", test.ID, "reason", reason)
+		}
 		h.forget()
 		return nil
 	}
