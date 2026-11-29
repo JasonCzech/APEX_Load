@@ -52,6 +52,56 @@ func TestPredecessorAheadObservedSpansAreCutAtTheRestore(t *testing.T) {
 	}
 }
 
+// A predecessor whose clock is ahead assigns a source (a replacement placed
+// just before it died) at a time after the successor's restore. The restore
+// moves that assignment back to the restore, so after the adoption the source
+// is required and the time it was not observed is unknown; an earlier
+// assignment and the retirements are kept. (Review round 10.)
+func TestPredecessorAheadAssignmentIsMovedBackToTheRestore(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	start := now.Add(-8 * time.Minute)
+	run := &ManagedTest{ID: "skew-assign", executionGeneration: 3, initialArchiveProvenance: &RunArchiveProvenance{RunIncarnation: "incarnation-1"}}
+	ledger := telemetrySourceLedgerLocked(run)
+	ledger.assign("gen-1", start)
+	// Predecessor clock +5 min: gen-2 placed 1 min before the real "now".
+	ledger.assign("gen-2", now.Add(4*time.Minute))
+	// gen-3 retired (by its terminal publication) in the predecessor's future.
+	ledger.assign("gen-3", start)
+	ledger.retire("gen-3", now.Add(3*time.Minute))
+	ledger.coverage = map[string]*coverageSpans{"gen-1": {spans: [][2]int64{{start.UnixMilli(), now.Add(-time.Minute).UnixMilli()}}}}
+	cp := captureTelemetryCheckpointLocked(run)
+	raw, err := json.Marshal(cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, _, err := decodeTelemetryCheckpoint(string(raw), cp.Revision, run, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adoptedAt := time.Now()
+	_, requirements, _ := restored.coverageSnapshot()
+	if got := requirements["gen-2"].assignedAtMs; got < now.UnixMilli() || got > adoptedAt.UnixMilli() {
+		t.Fatalf("gen-2 restored assignment %d, want at the restore (%d..%d)", got, now.UnixMilli(), adoptedAt.UnixMilli())
+	}
+	if got := requirements["gen-1"].assignedAtMs; got != start.UnixMilli() {
+		t.Fatalf("gen-1 restored assignment %d, want %d", got, start.UnixMilli())
+	}
+	if got := requirements["gen-3"].retiredAtMs; got != now.Add(3*time.Minute).UnixMilli() {
+		t.Fatalf("gen-3 restored retirement %d, want it kept", got)
+	}
+	// The successor adopts gen-1 and gen-2 and observes only gen-1 (gen-2's
+	// stream never delivers).
+	restored.assign("gen-1", adoptedAt)
+	restored.assign("gen-2", adoptedAt)
+	end := now.Add(10 * time.Minute)
+	restored.coverage["gen-1"].add(adoptedAt.UnixMilli(), end.UnixMilli())
+	observed, requirements, _ := restored.coverageSnapshot()
+	_, known := telemetryCoverageOver(observed, requiredTelemetrySources(observed, requirements, nil, start, end), false, start, end)
+	if k := known.within(adoptedAt.UnixMilli(), end.UnixMilli()); k > 0 {
+		t.Fatalf("%s after the adoption counted observed although gen-2 was never observed (its restored assignment is in the predecessor's future clock)", time.Duration(k)*time.Millisecond)
+	}
+}
+
 // With a restored checkpoint, the time the predecessor observed before the
 // adoption stays observed, and the takeover gap after its last checkpoint is
 // unknown, as the retention doc states. (Review round 9.)
