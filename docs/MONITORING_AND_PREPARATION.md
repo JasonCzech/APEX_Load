@@ -85,9 +85,12 @@ execution term, Prepare and Start answer 503 with code
 `load_generators_unavailable` and `Retry-After: 5`. The test is unchanged and
 startable, so retry after that delay. A preparation that answer left behind is
 discarded, so a retry with the same `Idempotency-Key` creates a fresh one. If
-the discard fails (for example the controller's term ended meanwhile), the
-preparation is marked `failed` instead, and that key keeps answering with it:
-retry with a new `Idempotency-Key`. See
+the controller's term changed meanwhile, the preparation stays `preparing`
+under the old term, and the retry with the same key still gets a fresh one
+(the controller discards the old term's preparation first). Only if the
+discard fails while the term is current (for example on a database error) is
+the preparation marked `failed` instead; that key then keeps answering with
+it, so retry with a new `Idempotency-Key`. See
 "Starts while no load generator accepts the execution term" in the Enterprise
 Platform Runbook for which start paths retry by themselves. In an HA
 deployment, when a load generator lets the controller's execution term lapse

@@ -5,7 +5,6 @@ package storage
 import (
 	"errors"
 	"net/url"
-	"strconv"
 	"testing"
 	"time"
 )
@@ -48,8 +47,7 @@ func openRaceStore(t *testing.T, label string) *PostgresStore {
 func raceStoreLockWaiters(t *testing.T, store *PostgresStore) int {
 	t.Helper()
 	var waiting int
-	if err := store.db.QueryRow(`SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND (application_name = current_setting('application_name')
-		OR left(application_name, ` + strconv.Itoa(len(postgresFenceTagPrefix)+13) + `) IN (SELECT '` + postgresFenceTagPrefix + `' || ` + postgresFenceLeaseIdentity("name") + ` || '/' FROM scheduler_leases))`).Scan(&waiting); err != nil {
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND ` + postgresOwnSessionCondition("application_name", "current_setting('application_name')")).Scan(&waiting); err != nil {
 		// Error, not Fatal: a race hook may call this off the test goroutine.
 		t.Errorf("count lock waiters: %v", err)
 	}

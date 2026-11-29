@@ -189,8 +189,11 @@ Start paths and what each does with that answer:
   "waiting to be admitted" until it starts.
 - Preparing a run (`POST /api/v1/tests/{id}/preparation`) returns the 503. A
   preparation the refusal left behind is discarded, so a retry with the same
-  `Idempotency-Key` creates a fresh one. If the discard fails, it is marked
-  `failed` instead, and the retry needs a new `Idempotency-Key`.
+  `Idempotency-Key` creates a fresh one. That also holds after a term change,
+  because the old term's preparation is discarded on the retry. Only a discard
+  that fails while the term is current (for example on a database error)
+  leaves the preparation marked `failed`, and the retry then needs a new
+  `Idempotency-Key`.
 - Starting a ready preparation whose run had to give way to the term rotation
   answers `409` with code `preparation_aborted_term_rotation` and no
   `Retry-After`. That preparation has failed; create a new one.
