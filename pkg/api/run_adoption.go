@@ -1537,12 +1537,12 @@ func (tr *TestRunner) installAdoptedRun(b *distributedExecutionBackend, candidat
 		PriorGeneration: candidate.checkpoint.ExecutionGeneration, Generation: generation, AdoptedAt: adoptedAt,
 		AdoptedGenerators: len(adopted), CompletedGenerators: len(completed),
 	}
+	// The gap starts at the latest durable observation of the run, never at
+	// this replica's possibly stale copy, and every adoption records one.
+	observed := tr.failoverGapStart(test, candidate.checkpoint, adoptedAt)
+	failover.LastObservedAt = &observed
+	failover.GapSeconds = adoptedAt.Sub(observed).Seconds()
 	tr.mu.Lock()
-	if test.LiveMetrics != nil && !test.LiveMetrics.Timestamp.IsZero() && test.LiveMetrics.Timestamp.Before(adoptedAt) {
-		observed := test.LiveMetrics.Timestamp.UTC()
-		failover.LastObservedAt = &observed
-		failover.GapSeconds = adoptedAt.Sub(observed).Seconds()
-	}
 	err := tr.installRunAdoptionHandlesLocked(b, test, all, candidate.checkpoint.Shards, candidate.newToken)
 	if err == nil {
 		test.remoteArchiveClientsByTarget = archives

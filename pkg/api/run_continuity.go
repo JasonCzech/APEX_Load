@@ -66,8 +66,12 @@ type RunFailover struct {
 	PriorGeneration uint64    `json:"prior_generation"`
 	Generation      uint64    `json:"generation"`
 	AdoptedAt       time.Time `json:"adopted_at"`
-	// LastObservedAt is the newest live-metrics sample persisted before the
-	// failover; the controller has no observations between it and AdoptedAt.
+	// LastObservedAt is the latest durable observation of the run before the
+	// failover, normally the newest live-metrics sample the lost term
+	// persisted (failoverGapStart has the fallback order); the controller has
+	// no observations between it and AdoptedAt. Every adoption since HA-02
+	// sets it; GapSeconds is then AdoptedAt minus it, and is omitted from the
+	// JSON when it is zero. Records written before HA-02 may have neither.
 	LastObservedAt      *time.Time `json:"last_observed_at,omitempty"`
 	GapSeconds          float64    `json:"gap_seconds,omitempty"`
 	AdoptedGenerators   int        `json:"adopted_generators"`
