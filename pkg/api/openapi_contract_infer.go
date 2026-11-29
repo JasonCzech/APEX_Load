@@ -1257,7 +1257,12 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 			// being passed the request, so the call-graph walk never enters it.
 			analysis.jsonResponse = true
 			analysis.statuses[http.StatusConflict] = true
-		case "writeNoUsableGenerator", "writeStartAdmissionTemporarilyUnavailable":
+		case "writePreparationCreateRefusal":
+			// A refused preparation create: 409, or 503 for a storage failure.
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusConflict] = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
+		case "writeNoUsableGenerator", "writeStartAdmissionTemporarilyUnavailable", "writePreparationStoreUnavailable":
 			// Write a retryable start refusal (503 with Retry-After) without
 			// being passed the request, so the call-graph walk never enters
 			// them.

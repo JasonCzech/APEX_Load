@@ -82,11 +82,11 @@ func (tr *TestRunner) preparationRevision(id string) (string, error) {
 			snapshot.Bindings = &storage.MonitorBindings{Sources: []storage.MonitorBinding{}}
 		}
 		if err != nil {
-			return "", err
+			return "", admissionStoreUnavailable("load monitor bindings", err)
 		}
 		sources, err := store.ListMonitorSources(project)
 		if err != nil {
-			return "", err
+			return "", admissionStoreUnavailable("load monitor sources", err)
 		}
 		for _, source := range sources {
 			for _, binding := range snapshot.Bindings.Sources {
@@ -96,7 +96,7 @@ func (tr *TestRunner) preparationRevision(id string) (string, error) {
 						if connections, ok := tr.testStore.(storage.ELKConnectionStore); ok {
 							c, e := connections.GetELKConnection(source.ConnectionID)
 							if e != nil {
-								return "", e
+								return "", admissionStoreUnavailable("load Elastic connection", e)
 							}
 							snapshot.Connections = append(snapshot.Connections, c.Revision)
 						}
@@ -105,7 +105,7 @@ func (tr *TestRunner) preparationRevision(id string) (string, error) {
 						if connections, ok := tr.testStore.(storage.PrometheusConnectionStore); ok {
 							c, e := connections.GetPrometheusConnection(source.ConnectionID)
 							if e != nil {
-								return "", e
+								return "", admissionStoreUnavailable("load Prometheus connection", e)
 							}
 							snapshot.Connections = append(snapshot.Connections, c.Revision)
 						}
@@ -114,7 +114,7 @@ func (tr *TestRunner) preparationRevision(id string) (string, error) {
 						if connections, ok := tr.testStore.(storage.DynatraceConnectionStore); ok {
 							c, e := connections.GetDynatraceConnection(source.ConnectionID)
 							if e != nil {
-								return "", e
+								return "", admissionStoreUnavailable("load Dynatrace connection", e)
 							}
 							snapshot.Connections = append(snapshot.Connections, c.Revision)
 						}
@@ -157,7 +157,7 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			writeError(w, 503, "cannot read preparation")
+			writePreparationStoreUnavailable(w, id, "cannot read preparation", err)
 			return
 		}
 		writeJSON(w, 200, safePreparation(p))
@@ -168,8 +168,12 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodDelete {
 		p, err := store.LatestPreparation(id)
-		if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, 404, "preparation not found")
+			return
+		}
+		if err != nil {
+			writePreparationStoreUnavailable(w, id, "cannot read preparation", err)
 			return
 		}
 		if p.State == "cancelled" || p.State == "expired" || p.State == "failed" {
@@ -178,6 +182,10 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		}
 		next, err := store.TransitionPreparation(p.ID, p.State, "cancelled", p.Revision, p.OwnerFence, nil)
 		if err != nil {
+			if preparationStoreFailureTransient(err) {
+				writePreparationStoreUnavailable(w, id, "cannot cancel preparation", err)
+				return
+			}
 			writeError(w, 409, err.Error())
 			return
 		}
@@ -224,6 +232,10 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 	}
 	s.runner.mu.RUnlock()
 	if err := s.runner.validateRetiredExecution(id, req.PreparationID); err != nil {
+		if startAdmissionTemporarilyUnavailable(err) {
+			writeStartAdmissionTemporarilyUnavailable(w, id, err)
+			return
+		}
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
@@ -234,6 +246,10 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		}
 		pool, loadErr := s.store.GetFleetPool(assignment.PoolID)
 		if loadErr != nil {
+			if err := admissionStoreUnavailable("load capacity pool", loadErr); startAdmissionTemporarilyUnavailable(err) {
+				writeStartAdmissionTemporarilyUnavailable(w, id, err)
+				return
+			}
 			writeError(w, 422, "capacity pool unavailable")
 			return
 		}
@@ -263,6 +279,10 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 	}
 	revision, err := s.runner.preparationRevision(id)
 	if err != nil {
+		if startAdmissionTemporarilyUnavailable(err) {
+			writeStartAdmissionTemporarilyUnavailable(w, id, err)
+			return
+		}
 		writeError(w, 409, err.Error())
 		return
 	}
@@ -277,16 +297,28 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.PreparationID != "" {
 		p, err := store.GetPreparation(req.PreparationID)
+		if err := admissionStoreUnavailable("load preparation", err); startAdmissionTemporarilyUnavailable(err) {
+			writeStartAdmissionTemporarilyUnavailable(w, id, err)
+			return
+		}
 		if err != nil || p.TestID != id || p.ExecutionRevision != revision || p.OwnerFence != term.ownerID || p.State != "ready" || req.Revision != p.Revision || !s.runner.preparationReservationValid(id, p) {
 			writeError(w, 409, "preparation changed or lost its reservation")
 			return
 		}
 		if err = s.runner.validatePreparedMonitorReadiness(id); err != nil {
+			if startAdmissionTemporarilyUnavailable(err) {
+				writeStartAdmissionTemporarilyUnavailable(w, id, err)
+				return
+			}
 			writeError(w, 409, err.Error())
 			return
 		}
 		next, err := store.RenewPreparation(p.ID, p.Revision, p.OwnerFence, time.Duration(req.TTLSeconds)*time.Second)
 		if err != nil {
+			if err := admissionStoreUnavailable("renew preparation", err); startAdmissionTemporarilyUnavailable(err) {
+				writeStartAdmissionTemporarilyUnavailable(w, id, err)
+				return
+			}
 			writeError(w, 409, err.Error())
 			return
 		}
@@ -303,7 +335,8 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		}); ok {
 			used, err := lookup.PreparationIdempotencyKeyUsed(id, key)
 			if err != nil {
-				writeError(w, 409, err.Error())
+				// The lookup answers only "used" or a storage failure.
+				writeStartAdmissionTemporarilyUnavailable(w, id, admissionStoreUnavailable("look up the Idempotency-Key", err))
 				return
 			}
 			replay = used
@@ -344,7 +377,7 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 	}
 	p, err := create()
 	if err != nil {
-		writeError(w, 409, err.Error())
+		writePreparationCreateRefusal(w, id, err)
 		return
 	}
 	if replay && canDiscard && p.State == "preparing" && p.OwnerFence != term.ownerID && !s.runner.preparationBound(id, p.ID) {
@@ -355,7 +388,9 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		// the current term.
 		discarded, err := discard(p)
 		if err != nil {
-			writeError(w, 409, err.Error())
+			// The discard answers "not discarded" for every refusal; an
+			// error is a storage failure.
+			writeStartAdmissionTemporarilyUnavailable(w, id, admissionStoreUnavailable("discard the ended term's preparation", err))
 			return
 		}
 		if !discarded {
@@ -367,7 +402,7 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if p, err = create(); err != nil {
-			writeError(w, 409, err.Error())
+			writePreparationCreateRefusal(w, id, err)
 			return
 		}
 	}
@@ -447,6 +482,40 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAuditEvent(r, "test.preparation.create", "started", "test", id, project, map[string]any{"preparation_id": p.ID, "execution_revision": revision})
 	writeJSON(w, 202, safePreparation(p))
+}
+
+// writePreparationCreateRefusal answers a CreatePreparation that failed:
+// its deterministic refusals (a conflicting or invalid preparation, a run
+// that is not queued, a missing test or project) keep their 409, and a
+// storage failure is answered as a retryable start admission (503), with
+// nothing created.
+func writePreparationCreateRefusal(w http.ResponseWriter, testID string, err error) {
+	if marked := admissionStoreUnavailable("create preparation", err); startAdmissionTemporarilyUnavailable(marked) {
+		writeStartAdmissionTemporarilyUnavailable(w, testID, marked)
+		return
+	}
+	writeError(w, http.StatusConflict, err.Error())
+}
+
+// preparationStoreFailureTransient reports whether err, from a preparation
+// store call, is a storage failure that may pass rather than one of the
+// store's deterministic answers.
+func preparationStoreFailureTransient(err error) bool {
+	return err != nil && startAdmissionTemporarilyUnavailable(admissionStoreUnavailable("preparation store", err))
+}
+
+// writePreparationStoreUnavailable answers a read or cancellation of a
+// preparation that failed in storage: 503 with Retry-After, the cause hidden
+// from the client and logged under the ref.
+func writePreparationStoreUnavailable(w http.ResponseWriter, testID, message string, err error) {
+	w.Header().Set("Retry-After", "1")
+	ref := logServerError(w, http.StatusServiceUnavailable, err, "code", "preparation_store_unavailable", "test_id", testID)
+	writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+		"error":   message,
+		"code":    "preparation_store_unavailable",
+		"test_id": testID,
+		"ref":     ref,
+	})
 }
 
 // preparedRunGeneratorLapse reports why a prepared run waiting for its
@@ -754,7 +823,7 @@ func (tr *TestRunner) validatePreparedMonitorReadiness(id string) error {
 	}
 	bindings, err := tr.resolvedTestMonitorBindings(record)
 	if err != nil {
-		return err
+		return admissionStoreUnavailable("load monitor bindings", err)
 	}
 	if !runMonitoringEnabled(record.ProjectID) {
 		for _, binding := range bindings.Sources {
@@ -776,7 +845,7 @@ func (tr *TestRunner) validatePreparedMonitorReadiness(id string) error {
 	}
 	sources, err := monitorStore.ListMonitorSources(record.ProjectID)
 	if err != nil {
-		return err
+		return admissionStoreUnavailable("load monitor sources", err)
 	}
 	if err := tr.validateSelectedMonitorRules(bindings, sources, goals); err != nil {
 		return err

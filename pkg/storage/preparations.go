@@ -11,6 +11,30 @@ import (
 
 var ErrPreparationConflict = errors.New("preparation changed, expired, or was already consumed")
 
+// ErrPreparationRefused marks CreatePreparation's deterministic refusals of
+// the request itself (an invalid capacity policy, identity or TTL, a project
+// mismatch, a run that is not queued): retrying it unchanged cannot succeed.
+// Callers tell these apart from a storage failure, which may pass.
+var ErrPreparationRefused = errors.New("preparation refused")
+
+// preparationRefusedError is a CreatePreparation refusal that keeps its own
+// message (or its cause's) and matches ErrPreparationRefused.
+type preparationRefusedError struct {
+	message string
+	cause   error
+}
+
+func (e *preparationRefusedError) Error() string {
+	if e.message == "" && e.cause != nil {
+		return e.cause.Error()
+	}
+	return e.message
+}
+
+func (e *preparationRefusedError) Is(target error) bool { return target == ErrPreparationRefused }
+
+func (e *preparationRefusedError) Unwrap() error { return e.cause }
+
 type Preparation struct {
 	Capacity          compute.CapacityPolicy      `json:"capacity,omitempty"`
 	ID                string                      `json:"id"`
@@ -107,10 +131,10 @@ func (s *SQLiteStore) DiscardPreparation(id string, revision int64, owner, calle
 
 func (s *SQLiteStore) CreatePreparation(p Preparation) (*Preparation, error) {
 	if err := p.Capacity.Validate(); err != nil {
-		return nil, err
+		return nil, &preparationRefusedError{cause: err}
 	}
 	if p.ID == "" || p.TestID == "" || p.ProjectID == "" || len(p.ExecutionRevision) != 64 || len(p.IdempotencyKey) < 1 || len(p.IdempotencyKey) > 128 || p.ExpiresAt.Sub(p.CreatedAt) < 5*time.Minute || p.ExpiresAt.Sub(p.CreatedAt) > 4*time.Hour {
-		return nil, errors.New("invalid preparation identity or TTL")
+		return nil, &preparationRefusedError{message: "invalid preparation identity or TTL"}
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -125,7 +149,7 @@ func (s *SQLiteStore) CreatePreparation(p Preparation) (*Preparation, error) {
 		return nil, err
 	}
 	if owner != p.ProjectID {
-		return nil, errors.New("preparation project mismatch")
+		return nil, &preparationRefusedError{message: "preparation project mismatch"}
 	}
 	var existingID string
 	err = tx.QueryRow(`SELECT id FROM preparations WHERE test_id=? AND idempotency_key=?`, p.TestID, p.IdempotencyKey).Scan(&existingID)
@@ -143,7 +167,7 @@ func (s *SQLiteStore) CreatePreparation(p Preparation) (*Preparation, error) {
 		return nil, err
 	}
 	if status != "QUEUED" && status != "PENDING" {
-		return nil, errors.New("only queued runs may be prepared")
+		return nil, &preparationRefusedError{message: "only queued runs may be prepared"}
 	}
 	if p.OwnerFence != "" {
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, ExecutionLeaseName, p.OwnerFence)
