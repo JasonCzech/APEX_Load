@@ -730,7 +730,8 @@ func (tr *TestRunner) persistTelemetryCheckpoint(test *ManagedTest) {
 // assigned holds the targets the topology it adopts assigns, ran every target
 // the run's last durable continuity record says ran or may have run part of
 // the run (assigned included), and retired the generators the record calls
-// fenced and replaced that the adopted topology does not assign.
+// fenced and replaced, or (a restart's journal) proven absent, that the
+// adopted topology does not assign.
 type adoptedSourceTopology struct {
 	assigned map[string]bool
 	ran      map[string]bool
@@ -748,12 +749,30 @@ func newAdoptedSourceTopology(checkpoint runContinuityCheckpoint, recorded strin
 		ran[target] = true
 	}
 	topology.ran = ran
-	for _, target := range append(slices.Clone(checkpoint.ArchiveTargets), fenced) {
+	for _, target := range append(slices.Clone(checkpoint.ArchiveTargets), fenced, absentRestartSource(recorded)) {
 		if target = strings.TrimSpace(target); target != "" && !topology.assigned[target] {
 			topology.retired[target] = true
 		}
 	}
 	return topology
+}
+
+// absentRestartSource is the source of a restart's journal (recorded) that
+// an earlier term's epoch claim proved holds no live assignment for the run
+// and that was not fenced since (a fenced source is continuityParticipants'
+// fenced already), otherwise "". The restart moves its share away, so a
+// topology that does not assign it retires it: it is not left required for
+// the rest of the run. continuityParticipants keeps reporting only fenced
+// sources, so the collection retry's required set is unchanged.
+func absentRestartSource(recorded string) string {
+	if _, _, err := decodeRunContinuityCheckpoint(recorded); err == nil {
+		return ""
+	}
+	var guard runEvacuationCheckpoint
+	if json.Unmarshal([]byte(recorded), &guard) != nil || guard.SourceAbsentAt.IsZero() || !guard.SourceFencedAt.IsZero() {
+		return ""
+	}
+	return strings.TrimSpace(guard.Source)
 }
 
 // adoptedSources is the topology the candidate adopts (its checkpoint, a

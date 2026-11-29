@@ -22,7 +22,7 @@ import (
 // fits. (Review round 14, finding 4.)
 func TestReplacedSourceRefusalWaitsForASiblingsDrop(t *testing.T) {
 	budget := &remoteArchiveTransferBudget{remaining: 100}
-	a, b := budget.replacedSourceShare(), budget.replacedSourceShare()
+	a, b := budget.replacedSourceShare(nil), budget.replacedSourceShare(nil)
 	if err := a.reserve(60); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestReplacedSourceRefusalWaitsForASiblingsDrop(t *testing.T) {
 // never dooms. (Review round 14, finding 4.)
 func TestReplacedSourceRefusalAfterAnUnrefundedDrop(t *testing.T) {
 	budget := &remoteArchiveTransferBudget{remaining: 100}
-	a, b := budget.replacedSourceShare(), budget.replacedSourceShare()
+	a, b := budget.replacedSourceShare(nil), budget.replacedSourceShare(nil)
 	_ = a.reserve(60)
 	_ = b.reserve(30)
 	if err := a.reserve(20); err == nil {
@@ -191,9 +191,10 @@ func waitRound14(ctx context.Context, ch <-chan struct{}) error {
 
 // Two replaced sources fetch concurrently under a 1 MiB collection ceiling:
 // gen-3 (small) charges its first chunk, then gen-2 (larger than the
-// ceiling) is refused, then gen-3 sends its next chunk while gen-2 is still
-// being dropped. gen-3 fits once gen-2's bytes go back, so only gen-2 is
-// recorded as not collected. (Review round 14, finding 4.)
+// ceiling) runs out of room: it waits for gen-3, which is still transferring
+// (round 15), or is refused. gen-3 then sends the rest of its archive, so
+// only gen-2, which does not fit even alone, is recorded as not collected.
+// (Review round 14, finding 4.)
 func TestConcurrentReplacedTransfersDropOnlyTheOneThatDoesNotFit(t *testing.T) {
 	tr, _, run, backend := collectionCacheFixture(t, "gen-1", "gen-2", "gen-3")
 	gen2 := run.remoteClientsByTarget["gen-2"].(*archiveStreamingFakeClient)
@@ -203,6 +204,9 @@ func TestConcurrentReplacedTransfersDropOnlyTheOneThatDoesNotFit(t *testing.T) {
 	declareTransactionCount(t, gen3)
 	gen3Charged, gen2Refused := make(chan struct{}), make(chan struct{})
 	var chargedOnce, refusedOnce sync.Once
+	// gen-3 is held before its second chunk until this fires, so the first
+	// share to run out of room is gen-2.
+	setReplacedReservationWaitHook(t, func() { refusedOnce.Do(func() { close(gen2Refused) }) })
 	large := &chunkedTransactionsClient{archiveStreamingFakeClient: gen2,
 		beforeChunk: func(ctx context.Context, i int) error {
 			if i == 0 {
@@ -236,7 +240,7 @@ func TestConcurrentReplacedTransfersDropOnlyTheOneThatDoesNotFit(t *testing.T) {
 	select {
 	case <-gen2Refused:
 	default:
-		t.Fatal("gen-2 was never refused: the fixture did not exercise the shared allowance")
+		t.Fatal("gen-2 never ran out of room: the fixture did not exercise the shared allowance")
 	}
 	manifest, err := loadRunArchiveManifestFromRecord(record)
 	if err != nil {

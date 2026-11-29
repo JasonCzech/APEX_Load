@@ -223,28 +223,56 @@ not replaced stays required.
 A replaced archive is fetched only after every required source of the attempt
 has been fetched, and the replaced phase may use at most half of the
 attempt's remaining time, so the merge and publication keep the rest.
-Replaced archives fetch their manifests and archives concurrently, through
-the same eight transfer slots as every source of the attempt. Each then
-fetches its HARs and interactions and decides its collection-cache save one
-source at a time, after giving its transfer slot back: a source waiting for
-that step, or holding it, never holds a transfer slot, so stalled manifests or
-optional fetches never keep a reachable replaced archive from being asked,
-however many replaced sources there are. The source holding the step keeps it
-through all of its optional fetches and its cache save: each optional fetch
-has its own timeout (a cached copy that fails is fetched live instead), a
-source whose live fetch stalls past its timeout is asked for no more live
-evidence, and the save may wait for the collection cache's capacity lock. The
-replaced phase's deadline bounds the whole step. A replaced archive is merged
-like any other when it arrives in time, but it is still recorded as not
-collected when its fetch fails or runs out of that time, or when its copy
-cannot be saved to the collection cache; its staged files are then discarded,
-never merged, and the transfer, HAR and interaction allowances it took go back
-before the next replaced archive reserves its optional evidence, so no other
-source's HAR is omitted for an allowance the archive does not use. A replaced
-archive whose transfer is refused by the shared transfer allowance is dropped
-the same way, and a sibling whose transfer is refused while that drop is
-still handing its bytes back waits for it and tries again, so two replaced
-archives are never both dropped where one of them fits.
+Replaced archives ask for their manifests concurrently, without a transfer
+slot, so stalled manifests, however many, never keep a reachable replaced
+archive's manifest from being asked. Each then takes one of the attempt's
+eight transfer slots for its archive transfer only, and gives it back when
+that transfer ends. An archive transfer has its own timeout (two to thirty
+minutes, from the generator RPC timeout), so eight slow archive streams can
+keep a ninth replaced archive's transfer, though not its manifest, waiting
+until one of them ends or the replaced phase's deadline passes. Each archive
+then fetches its HARs and interactions and decides its collection-cache save
+one source at a time, after giving its transfer slot back: a source waiting
+for that step, or holding it, never holds a transfer slot, so optional
+fetches never keep a replaced archive from being asked or transferred. The
+source holding the step keeps it through all of its optional fetches and its
+cache save: each optional fetch has its own timeout (a cached copy that fails
+is fetched live instead), a source whose live fetch stalls past its timeout
+is asked for no more live evidence, and the save may wait for the collection
+cache's capacity lock. The replaced phase's deadline bounds the whole step. A
+replaced archive is merged like any other when it arrives in time, but it is
+still recorded as not collected when its fetch fails or runs out of that
+time, or when its copy cannot be saved to the collection cache; its staged
+files are then discarded, never merged, and the transfer, HAR and interaction
+allowances it took go back before the next replaced archive reserves its
+optional evidence, so no other source's HAR is omitted for an allowance the
+archive does not use.
+
+Replaced archives share the attempt's transfer allowance chunk by chunk; the
+allowance cannot know an archive's size before it has streamed. A replaced
+archive whose chunk is refused by it is dropped the same way, but only when
+waiting cannot help:
+
+- A chunk refused while another replaced archive's drop is still handing its
+  bytes back waits for that drop to end and tries again.
+- A chunk that would not fit even if every other replaced archive still in
+  its archive transfer were dropped drops its archive.
+- Otherwise, while another replaced archive in its archive transfer holds
+  bytes and is still streaming, the refused archive waits, keeping its
+  transfer slot if it holds one, until that one ends its transfer (keeping its bytes, and the
+  refused chunk is decided again on what is left) or is dropped (handing them
+  back). The wait is bounded by the replaced phase's deadline.
+- When every other replaced archive in its transfer that holds bytes is
+  itself waiting for room, the largest of them (what it holds plus the chunk
+  it asks for) is dropped, one at a time, and the rest decide again once its
+  bytes are back.
+
+So two replaced archives never wait for each other, and of the archives
+competing for room at the same time, the last whose refused chunk fits alone
+is never dropped for room. A survivor whose later chunks do not fit once it
+is alone is still dropped, and an archive that already ended its transfer is
+not waited for, even if it is dropped later (for example at its cache save);
+its bytes then go back to archives still transferring.
 
 The export status every export of the archive carries depends on where it
 was staged:

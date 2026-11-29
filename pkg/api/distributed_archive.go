@@ -543,20 +543,37 @@ type remoteArchiveTransferBudget struct {
 	// it charged there, so the charge can be handed back (sourceShare).
 	parent  *remoteArchiveTransferBudget
 	charged int64
+
 	// dropOnRefusal marks a replaced source's share of the required
 	// allowance (replacedSourceShare): a refused reservation drops that
-	// source, so the refusal dooms the share, and the allowance counts it as
-	// dropping until settle, after its bytes went back (or could not).
+	// source. The fields after it are guarded by the allowance's mu.
 	dropOnRefusal bool
-	doomed        bool
-	settled       bool
-	// dropping counts the doomed shares not yet settled (allowance only),
-	// and dropSettled is closed when one settles: a reservation refused
-	// while a share is dropping waits for it and tries again, so a sibling
-	// is never refused for bytes that are about to be handed back.
-	dropping    int
-	dropSettled chan struct{}
+	// ctx bounds the share's waits for room: the replaced phase's deadline.
+	ctx context.Context
+	// contending is set while the share's archive transfer runs, from
+	// enterTransfer to settle: only then may a sibling wait for it.
+	contending, transferEnded bool
+	// waitingFor is what the share's blocked reservation needs (0 while it
+	// is not waiting for room).
+	waitingFor int64
+	// doomed is set when a refusal dropped the share; dropEnded once settle
+	// ended that drop.
+	doomed, dropEnded bool
+
+	// The allowance's own fields (guarded by its mu): contenders are the
+	// replaced shares whose archive transfer runs, dropping counts the doomed
+	// shares whose drop has not ended, and changed is closed (then replaced)
+	// whenever room may have appeared or a share stopped contending, so a
+	// waiting reservation decides again.
+	contenders map[*remoteArchiveTransferBudget]struct{}
+	dropping   int
+	changed    chan struct{}
 }
+
+// replacedReservationWaitTestHook, when set by a test, runs (under the
+// allowance's lock) each time a replaced share's reservation starts waiting
+// for room.
+var replacedReservationWaitTestHook func()
 
 // errRemoteArchiveTotalExceeded is the refusal of a transfer allowance.
 var errRemoteArchiveTotalExceeded = fmt.Errorf("remote archive total size limit of %d bytes was exceeded", remoteArchiveTotalMaxBytes)
@@ -579,14 +596,53 @@ func (b *remoteArchiveTransferBudget) sourceShare() *remoteArchiveTransferBudget
 }
 
 // replacedSourceShare is a replaced source's sourceShare of the required
-// allowance, whose refused reservation drops the source: until settle, a
-// sibling's refused reservation waits for its bytes to go back.
-func (b *remoteArchiveTransferBudget) replacedSourceShare() *remoteArchiveTransferBudget {
+// allowance b, whose refused reservation drops the source (reserveReplaced).
+// ctx bounds its waits for room.
+func (b *remoteArchiveTransferBudget) replacedSourceShare(ctx context.Context) *remoteArchiveTransferBudget {
 	share := b.sourceShare()
 	if share != nil {
 		share.dropOnRefusal = true
+		share.ctx = ctx
 	}
 	return share
+}
+
+// changedLocked is the channel the next change closes; b is the allowance
+// and its mu is held.
+func (b *remoteArchiveTransferBudget) changedLocked() <-chan struct{} {
+	if b.changed == nil {
+		b.changed = make(chan struct{})
+	}
+	return b.changed
+}
+
+// notifyLocked wakes every reservation waiting on the allowance b (mu held).
+func (b *remoteArchiveTransferBudget) notifyLocked() {
+	if b.changed != nil {
+		close(b.changed)
+		b.changed = nil
+	}
+}
+
+// enterTransfer marks the start of a replaced share's archive transfer: until
+// settle, a sibling refused for room may wait for this share to finish its
+// transfer or be dropped. It is a no-op for any other budget, and once the
+// share's transfer ended or a refusal doomed it.
+func (b *remoteArchiveTransferBudget) enterTransfer() {
+	if b == nil || b.parent == nil || !b.dropOnRefusal {
+		return
+	}
+	root := b.parent
+	root.mu.Lock()
+	defer root.mu.Unlock()
+	if b.contending || b.transferEnded || b.doomed {
+		return
+	}
+	b.contending = true
+	if root.contenders == nil {
+		root.contenders = map[*remoteArchiveTransferBudget]struct{}{}
+	}
+	root.contenders[b] = struct{}{}
 }
 
 // refund hands everything this share charged back to its parent. The caller
@@ -602,34 +658,35 @@ func (b *remoteArchiveTransferBudget) refund() {
 	b.parent.release(charged)
 }
 
-// settle ends a doomed share's drop once its bytes were refunded (or, when
-// its files could not be removed, are kept charged): reservations waiting on
-// it try again. It is a no-op for a share that was not doomed or already
-// settled, so every exit of the source's fetch may call it.
+// settle ends a replaced share's archive transfer and, when a refusal doomed
+// it, its drop, once its bytes were refunded (or, when its files could not be
+// removed, are kept charged): reservations waiting for room decide again.
+// Every exit of the source's fetch may call it; each part ends once, and it
+// is a no-op for any other budget.
 func (b *remoteArchiveTransferBudget) settle() {
-	if b == nil || b.parent == nil {
-		return
-	}
-	b.mu.Lock()
-	pending := b.doomed && !b.settled
-	if pending {
-		b.settled = true
-	}
-	b.mu.Unlock()
-	if !pending {
+	if b == nil || b.parent == nil || !b.dropOnRefusal {
 		return
 	}
 	root := b.parent
-	for root.parent != nil {
-		root = root.parent
-	}
 	root.mu.Lock()
-	root.dropping--
-	if root.dropSettled != nil {
-		close(root.dropSettled)
-		root.dropSettled = nil
+	defer root.mu.Unlock()
+	changed := false
+	if !b.transferEnded {
+		b.transferEnded = true
+		if b.contending {
+			b.contending = false
+			delete(root.contenders, b)
+			changed = true
+		}
 	}
-	root.mu.Unlock()
+	if b.doomed && !b.dropEnded {
+		b.dropEnded = true
+		root.dropping--
+		changed = true
+	}
+	if changed {
+		root.notifyLocked()
+	}
 }
 
 func (b *remoteArchiveTransferBudget) reserve(size int64) error {
@@ -637,31 +694,17 @@ func (b *remoteArchiveTransferBudget) reserve(size int64) error {
 		return fmt.Errorf("archive transfer size cannot be negative")
 	}
 	if b.parent != nil && b.dropOnRefusal {
-		b.mu.Lock()
-		doomed := b.doomed
-		b.mu.Unlock()
-		if doomed {
-			return errRemoteArchiveTotalExceeded
-		}
-		err := b.reserveFor(size, true)
-		if err != nil {
-			// The allowance counted this share as dropping when it refused.
-			b.mu.Lock()
-			b.doomed = true
-			b.mu.Unlock()
-		}
-		return err
+		return b.reserveReplaced(size)
 	}
-	return b.reserveFor(size, false)
+	return b.reserveFor(size)
 }
 
 // reserveFor charges size up the chain to the allowance. A refusal while a
-// doomed share is still dropping waits for it to settle and tries again; a
-// refusal with none dropping is final, and when doom is set the allowance
-// counts the refused share as dropping.
-func (b *remoteArchiveTransferBudget) reserveFor(size int64, doom bool) error {
+// doomed share is still dropping waits for that drop to end and tries again;
+// a refusal with none dropping is final.
+func (b *remoteArchiveTransferBudget) reserveFor(size int64) error {
 	if b.parent != nil {
-		if err := b.parent.reserveFor(size, doom); err != nil {
+		if err := b.parent.reserveFor(size); err != nil {
 			return err
 		}
 		b.mu.Lock()
@@ -673,21 +716,126 @@ func (b *remoteArchiveTransferBudget) reserveFor(size int64, doom bool) error {
 	defer b.mu.Unlock()
 	for size > b.remaining {
 		if b.dropping == 0 {
-			if doom {
-				b.dropping++
-			}
 			return errRemoteArchiveTotalExceeded
 		}
-		if b.dropSettled == nil {
-			b.dropSettled = make(chan struct{})
-		}
-		settled := b.dropSettled
+		changed := b.changedLocked()
 		b.mu.Unlock()
-		<-settled
+		<-changed
 		b.mu.Lock()
 	}
 	b.remaining -= size
 	return nil
+}
+
+// reserveReplaced charges a replaced share's reservation to the allowance
+// (its parent). When size does not fit, the share waits while a doomed share
+// is still dropping, and otherwise refusalVictimLocked decides: the share
+// waits for a sibling still transferring, or the share or a waiting sibling
+// is doomed. A doomed share's reservations are refused from then on, and the
+// allowance counts it as dropping until settle. A wait ends when the
+// allowance changes, or with ctx's error when ctx ends first.
+func (b *remoteArchiveTransferBudget) reserveReplaced(size int64) error {
+	root := b.parent
+	root.mu.Lock()
+	defer root.mu.Unlock()
+	defer func() { b.waitingFor = 0 }()
+	for {
+		if b.doomed {
+			return errRemoteArchiveTotalExceeded
+		}
+		if size <= root.remaining {
+			root.remaining -= size
+			b.mu.Lock()
+			b.charged += size
+			b.mu.Unlock()
+			return nil
+		}
+		if root.dropping == 0 {
+			switch victim := root.refusalVictimLocked(b, size); victim {
+			case nil:
+			case b:
+				b.doomed = true
+				root.dropping++
+				return errRemoteArchiveTotalExceeded
+			default:
+				victim.doomed = true
+				root.dropping++
+				root.notifyLocked()
+			}
+		}
+		changed := root.changedLocked()
+		b.waitingFor = size
+		if hook := replacedReservationWaitTestHook; hook != nil {
+			hook()
+		}
+		root.mu.Unlock()
+		var done <-chan struct{}
+		if b.ctx != nil {
+			done = b.ctx.Done()
+		}
+		select {
+		case <-changed:
+			root.mu.Lock()
+		case <-done:
+			root.mu.Lock()
+			if b.doomed {
+				return errRemoteArchiveTotalExceeded
+			}
+			return b.ctx.Err()
+		}
+	}
+}
+
+// refusalVictimLocked decides a replaced share s's reservation of size that
+// does not fit the allowance b while no doomed share is dropping (b's mu
+// held). It returns nil when s should wait, or the share to doom:
+//   - s itself when size does not fit even if every other contending share
+//     were dropped and handed back what it holds;
+//   - nil while another contending share holding bytes is still
+//     transferring (not waiting for room): it will either finish its
+//     transfer, after which s decides again on what is left, or be dropped,
+//     which hands its bytes back;
+//   - otherwise every other contending share holding bytes waits for room
+//     too, so waiting longer cannot help and one is doomed: the largest,
+//     what it holds plus what it asks for (s on a tie). A waiting share
+//     whose reservation would not fit even alone is always the largest,
+//     and a smaller archive is likelier to fit once it is alone.
+//
+// One share is doomed at a time, and every refused reservation waits for
+// that drop to end before it decides again, so the last contending share
+// whose reservation fits alone is never doomed for room.
+func (b *remoteArchiveTransferBudget) refusalVictimLocked(s *remoteArchiveTransferBudget, size int64) *remoteArchiveTransferBudget {
+	charges := make(map[*remoteArchiveTransferBudget]int64, len(b.contenders)+1)
+	var held int64
+	for share := range b.contenders {
+		share.mu.Lock()
+		charges[share] = share.charged
+		share.mu.Unlock()
+		if share != s {
+			held += charges[share]
+		}
+	}
+	if size > b.remaining+held {
+		return s
+	}
+	for share := range b.contenders {
+		if share != s && share.waitingFor == 0 && charges[share] > 0 {
+			return nil
+		}
+	}
+	victim := s
+	s.mu.Lock()
+	largest := s.charged + size
+	s.mu.Unlock()
+	for share := range b.contenders {
+		if share == s || share.waitingFor == 0 {
+			continue
+		}
+		if total := charges[share] + share.waitingFor; total > largest {
+			victim, largest = share, total
+		}
+	}
+	return victim
 }
 
 // reserveOptional takes size from an optional-evidence allowance before its
@@ -705,6 +853,8 @@ func (b *remoteArchiveTransferBudget) reserveOptional(size int64) (*remoteArchiv
 	return &remoteArchiveTransferBudget{remaining: size, lease: b.lease}, nil
 }
 
+// release hands size back up the chain. Room that appears at the allowance
+// wakes reservations waiting for it.
 func (b *remoteArchiveTransferBudget) release(size int64) {
 	if b == nil || size <= 0 {
 		return
@@ -719,6 +869,7 @@ func (b *remoteArchiveTransferBudget) release(size int64) {
 	}
 	b.mu.Lock()
 	b.remaining += size
+	b.notifyLocked()
 	b.mu.Unlock()
 }
 
@@ -990,7 +1141,7 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 			// required and optional, so dropping it hands all of them back.
 			sourceBudget, sourceHARs, sourceHARTransfer, sourceInteractions := budget, harBudget, harTransfer, interactionsTransfer
 			if isReplaced {
-				sourceBudget = budget.replacedSourceShare()
+				sourceBudget = budget.replacedSourceShare(fetchCtx)
 				// Whatever ends this fetch, a refusal that doomed the share
 				// stops holding up its siblings' reservations.
 				defer sourceBudget.settle()
@@ -1024,18 +1175,44 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 				sourceBudget.settle()
 				return true
 			}
-			select {
-			case semaphore <- struct{}{}:
-			case <-fetchCtx.Done():
-				if dropReplaced("waiting for a transfer slot", fetchCtx.Err()) {
-					send(remoteArchiveFetchResult{index: index, missing: true})
-					return
+			// holdsSlot is touched only by this goroutine (the fetch calls
+			// beforeTransfer synchronously).
+			holdsSlot := false
+			acquireTransferSlot := func(waitCtx context.Context) error {
+				select {
+				case semaphore <- struct{}{}:
+					holdsSlot = true
+					return nil
+				case <-waitCtx.Done():
+					return waitCtx.Err()
 				}
-				send(remoteArchiveFetchResult{index: index, err: fetchCtx.Err()})
+			}
+			releaseTransferSlot := func() {
+				if holdsSlot {
+					holdsSlot = false
+					<-semaphore
+				}
+			}
+			defer releaseTransferSlot()
+			// A required source holds its transfer slot from its manifest on.
+			// A replaced source asks for its manifest without one and takes a
+			// slot only for its archive transfer (beforeTransfer), so replaced
+			// sources whose manifests stall, however many, never keep a
+			// reachable one from being asked. Only while it holds the slot do
+			// its siblings that are refused room wait for it (enterTransfer).
+			var beforeTransfer func(context.Context) error
+			if isReplaced {
+				beforeTransfer = func(waitCtx context.Context) error {
+					if err := acquireTransferSlot(waitCtx); err != nil {
+						return fmt.Errorf("wait for a transfer slot: %w", err)
+					}
+					sourceBudget.enterTransfer()
+					return nil
+				}
+			} else if err := acquireTransferSlot(fetchCtx); err != nil {
+				send(remoteArchiveFetchResult{index: index, err: err})
 				return
 			}
-			releaseTransferSlot := sync.OnceFunc(func() { <-semaphore })
-			defer releaseTransferSlot()
 			var client archiveArtifactClient = clients[target]
 			var cached *cachedArchiveSource
 			var err error
@@ -1054,29 +1231,36 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 					client = cached
 				}
 			}
-			bundle, missing, err := b.fetchRemoteArchiveBundleTargetForSource(fetchCtx, client, test.ID, target, sourceIdentities[target], index, transferStageRoot, requireAll && !isReplaced, sourceBudget)
+			bundle, missing, err := b.fetchRemoteArchiveBundleTargetBeforeTransfer(fetchCtx, client, test.ID, target, sourceIdentities[target], index, transferStageRoot, requireAll && !isReplaced, sourceBudget, beforeTransfer)
 			if err != nil && dropReplaced("fetch", err) {
 				bundle, missing, err = remoteArchiveBundle{}, true, nil
 			}
+			if isReplaced {
+				// The archive transfer is over, and its failure decided: the
+				// source gives its slot back, and its siblings refused room
+				// stop waiting for it.
+				releaseTransferSlot()
+				sourceBudget.settle()
+			}
 			if isReplaced && err == nil && !missing {
-				// Replaced sources fetch their manifests and archives
-				// concurrently, through the transfer slots, but reserve their
+				// Replaced sources fetch their manifests concurrently, and
+				// their archives through the transfer slots, but reserve their
 				// optional evidence and decide their cache save one at a
 				// time: a source dropped at its save hands its HAR and
 				// interaction allowances back before the next one reserves,
 				// so no sibling's HAR is refused for an allowance the archive
-				// does not use. A source gives its transfer slot back before
-				// it waits for this step, so sources waiting here, or a
-				// source holding it, never keep another replaced source's
-				// manifest or archive from being asked; and no source waits
-				// for a transfer slot while it holds this step, so neither
-				// wait can block the other. The holder keeps the step through
+				// does not use. A source gave its transfer slot back when its
+				// archive transfer ended, before it waits for this step, so
+				// sources waiting here, or a source holding it, never keep
+				// another replaced source's manifest or archive from being
+				// asked; and no source waits for a transfer slot while it
+				// holds this step, so neither wait can block the other. The
+				// holder keeps the step through
 				// its optional fetches (each bounded by its own timeout, and
 				// after one live fetch stalls past its timeout the source is
 				// asked for no more live evidence) and its cache save (which
 				// may wait for the cache's capacity lock); the replaced
 				// phase's deadline bounds all of it.
-				releaseTransferSlot()
 				select {
 				case optionalSlot <- struct{}{}:
 					defer func() { <-optionalSlot }()
@@ -1187,6 +1371,14 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundleTarget(ctx context
 	return b.fetchRemoteArchiveBundleTargetForSource(ctx, client, testID, target, "", index, transferStageRoot, requireAll, budget)
 }
 func (b *distributedExecutionBackend) fetchRemoteArchiveBundleTargetForSource(ctx context.Context, client archiveArtifactClient, testID, target, sourceIdentity string, index int, transferStageRoot string, requireAll bool, budget *remoteArchiveTransferBudget) (remoteArchiveBundle, bool, error) {
+	return b.fetchRemoteArchiveBundleTargetBeforeTransfer(ctx, client, testID, target, sourceIdentity, index, transferStageRoot, requireAll, budget, nil)
+}
+
+// fetchRemoteArchiveBundleTargetBeforeTransfer fetches one source's archive;
+// beforeTransfer, when set, runs once its manifest was validated and before
+// its archive files are fetched (a replaced source takes its transfer slot
+// there), and its error ends the fetch.
+func (b *distributedExecutionBackend) fetchRemoteArchiveBundleTargetBeforeTransfer(ctx context.Context, client archiveArtifactClient, testID, target, sourceIdentity string, index int, transferStageRoot string, requireAll bool, budget *remoteArchiveTransferBudget, beforeTransfer func(context.Context) error) (remoteArchiveBundle, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return remoteArchiveBundle{}, false, err
 	}
@@ -1270,6 +1462,11 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundleTargetForSource(ct
 		paths = append(paths, documentsPath)
 		names = append(names, manifest.BrowserDocumentsFile)
 		labels = append(labels, "browser documents")
+	}
+	if beforeTransfer != nil {
+		if err := beforeTransfer(targetCtx); err != nil {
+			return remoteArchiveBundle{}, false, fmt.Errorf("fetch archive from %s: %w", target, err)
+		}
 	}
 	for i := range paths {
 		if _, err := fetchRemoteArchiveArtifactFileForSource(targetCtx, client, testID, names[i], sourceIdentity, paths[i], remoteArchiveArtifactMaxBytes, budget); err != nil {
