@@ -80,8 +80,15 @@ runs without preparations; while a preparation is in progress it answers 409
 window or a timeslot holds the run back, the preparation fails with 409 and the
 run stays queued for ordinary Start or a later Prepare. If peak pod capacity is
 unavailable once preparation has begun, the preparation and the run fail rather
-than waiting in the queue. In an HA deployment, when a load generator lets the
-controller's execution term lapse and the controller rotates the term, a ready
+than waiting in the queue. While no load generator accepts the controller's
+execution term, Prepare and Start answer 503 with code
+`load_generators_unavailable` and `Retry-After: 5`. The test is unchanged and
+startable, so retry after that delay. A preparation that answer left behind is
+discarded, so a retry with the same `Idempotency-Key` creates a fresh one. See
+"Starts while no load generator accepts the execution term" in the Enterprise
+Platform Runbook for which start paths retry by themselves. In an HA
+deployment, when a load generator lets the controller's execution term lapse
+and the controller rotates the term, a ready
 preparation's run is failed so the rotation is not held up: its preparation
 moves to `failed`, and a Start that consumes it answers 409
 `preparation_aborted_term_rotation` (no `Retry-After`); create a new

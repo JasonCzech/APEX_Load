@@ -421,6 +421,17 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 	l.transitionToFollowerLocked()
 	l.leaseAttempt = nextAttempt
 	l.leaseOwnerID = newOwner
+	if l.contendGate != nil && !l.contendGate() {
+		// The gate closed meanwhile (for example the installation refused
+		// this replica's wrapping key): the new term opens a new leadership
+		// epoch, which this replica may no longer take. The old term has
+		// ended above; release the rotated token after its loss cleanup and
+		// stay a follower.
+		l.releaseUnusedTokenAfterLossLocked(newOwner)
+		l.mu.Unlock()
+		slog.Warn("execution generation rotated while this replica may no longer contend; released the new term", "previous_generation", generation)
+		return true
+	}
 	l.installLeaseTermLocked(newOwner, lease, localLeaseDeadline)
 	l.mu.Unlock()
 	slog.Info("execution generation rotated to rebind generators whose epoch lapsed", "previous_generation", generation, "generation", lease.Generation, "handed_over_runs", len(permitted))
