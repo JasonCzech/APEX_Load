@@ -93,6 +93,10 @@ func TestReplacedAnchoredCopyNotCollectedIsRetiredOnEveryRoot(t *testing.T) {
 	if dirExists(cachedCopyDir(rootA, run, intent.IntentToken, "gen-1")) {
 		t.Fatal("A's collected gen-1 copy was not retired")
 	}
+	// Nothing is left on A for a later pass to rediscover. (Review round 6.)
+	if tokenDir := filepath.Join(rootA, "_collection", run.ID, intent.IntentToken); dirExists(tokenDir) {
+		t.Fatalf("empty token directory left behind on A: %s", tokenDir)
+	}
 }
 
 // On one root: a replaced source anchored by an earlier attempt but dropped

@@ -308,7 +308,12 @@ type telemetryCheckpoint struct {
 	// Evacuated lists, sorted, the Requirements sources an evacuation
 	// retired (telemetrySourceRequirement.evacuated). An older checkpoint
 	// has none.
-	Evacuated            []string `json:",omitempty"`
+	Evacuated []string `json:",omitempty"`
+	// RequirementGaps are, per Requirements source, the sorted, disjoint
+	// spans between an evacuation and the source's reuse
+	// (telemetrySourceRequirement.gaps). An older checkpoint has none: each
+	// source's requirement is then one interval, as before.
+	RequirementGaps      map[string][][2]int64 `json:",omitempty"`
 	Cursors              []durableCoverage
 	Collections          []TelemetryCollectionEvidence
 	CollectionsTruncated bool
@@ -371,6 +376,12 @@ func captureTelemetryCheckpointLocked(test *ManagedTest) telemetryCheckpoint {
 		if r.evacuated {
 			cp.Evacuated = append(cp.Evacuated, source)
 		}
+		if len(r.gaps) > 0 {
+			if cp.RequirementGaps == nil {
+				cp.RequirementGaps = map[string][][2]int64{}
+			}
+			cp.RequirementGaps[source] = append([][2]int64(nil), r.gaps...)
+		}
 	}
 	sort.Strings(cp.Evacuated)
 	for source, c := range l.cursors {
@@ -415,6 +426,14 @@ func telemetryCheckpointWithinBounds(cp *telemetryCheckpoint) bool {
 		len(cp.Windows) > maxTelemetrySourceEpochs || len(cp.Groups) > maxTelemetrySourceEpochs ||
 		len(cp.Coverage) > maxTelemetrySourceEpochs || len(cp.Requirements) > maxTelemetrySourceEpochs || len(cp.Cursors) > maxTelemetrySourceEpochs {
 		return false
+	}
+	if len(cp.RequirementGaps) > maxTelemetrySourceEpochs {
+		return false
+	}
+	for _, gaps := range cp.RequirementGaps {
+		if len(gaps) > maxTelemetrySourceRanges {
+			return false
+		}
 	}
 	for _, js := range cp.JointStreams {
 		if len(js.AcceptedRanges) > maxTelemetrySourceRanges || len(js.IgnoredRanges) > maxTelemetrySourceRanges || len(js.DroppedRanges) > maxTelemetrySourceRanges ||
@@ -555,6 +574,21 @@ func decodeTelemetryCheckpoint(raw string, revision int64, test *ManagedTest, mi
 	}
 	for source, r := range cp.Requirements {
 		l.requirements[source] = &telemetrySourceRequirement{assignedAtMs: r[0], retiredAtMs: r[1]}
+	}
+	if len(cp.RequirementGaps) > maxTelemetrySourceEpochs {
+		return nil, a, fmt.Errorf("invalid requirement gaps")
+	}
+	for source, gaps := range cp.RequirementGaps {
+		requirement := l.requirements[source]
+		if requirement == nil || len(gaps) == 0 || len(gaps) > maxTelemetrySourceRanges {
+			return nil, a, fmt.Errorf("invalid requirement gaps")
+		}
+		for i, gap := range gaps {
+			if gap[0] <= 0 || gap[1] <= gap[0] || i > 0 && gap[0] < gaps[i-1][1] {
+				return nil, a, fmt.Errorf("invalid requirement gaps")
+			}
+		}
+		requirement.gaps = append([][2]int64(nil), gaps...)
 	}
 	for i, source := range cp.Evacuated {
 		requirement := l.requirements[source]
