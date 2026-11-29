@@ -561,11 +561,16 @@ func decodeTelemetryCheckpoint(raw string, revision int64, test *ManagedTest, mi
 		}
 		l.epochs[key] = &r
 	}
-	// Restored observed spans and requirement gaps end no later than this
-	// restore, which precedes the adoption, in this controller's clock: a
-	// predecessor whose clock was ahead cannot make time after the adoption
-	// observed, or not required, for a generator this controller has not
-	// observed itself. The cut only adds unknown time.
+	// Restored observed spans and requirement gaps end, and restored
+	// assignments start, no later than this restore, which precedes the
+	// adoption, in this controller's clock: a predecessor whose clock was
+	// ahead cannot make time after the adoption observed, or not required,
+	// for a generator this controller has not observed itself. The cut only
+	// adds unknown time. Restored cursors need no cut: the adoption's new
+	// execution generation replaces each one before it could bridge a
+	// receipt-time window (observe), and the joint-stream and collection
+	// windows are evidence bounds and generator-clock windows, not this
+	// coverage account.
 	restoredAtMs := time.Now().UnixMilli()
 	for source, d := range cp.Coverage {
 		if len(d.Spans) > maxTelemetryCoverageSpans {
@@ -590,7 +595,16 @@ func decodeTelemetryCheckpoint(raw string, revision int64, test *ManagedTest, mi
 		l.coverage[source] = &coverageSpans{spans, d.Truncated}
 	}
 	for source, r := range cp.Requirements {
-		l.requirements[source] = &telemetrySourceRequirement{assignedAtMs: r[0], retiredAtMs: r[1]}
+		// An assignment the predecessor stamped after this restore (its clock
+		// ahead) is moved back to the restore, so the source is required from
+		// the adoption on; assign keeps the first assignment, so the adoption
+		// cannot correct it later. A retirement is kept: a later one only adds
+		// required time.
+		assignedAtMs := r[0]
+		if assignedAtMs > restoredAtMs {
+			assignedAtMs = restoredAtMs
+		}
+		l.requirements[source] = &telemetrySourceRequirement{assignedAtMs: assignedAtMs, retiredAtMs: r[1]}
 	}
 	if len(cp.RequirementGaps) > maxTelemetrySourceEpochs {
 		return nil, a, fmt.Errorf("invalid requirement gaps")

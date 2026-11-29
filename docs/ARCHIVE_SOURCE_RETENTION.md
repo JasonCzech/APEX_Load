@@ -634,10 +634,13 @@ Time before an HA adoption depends on the predecessor's telemetry
 checkpoint. When the successor restores it, the time the predecessor observed
 up to its last checkpoint stays observed, and its reuse gaps stay not
 required. The takeover gap, from that checkpoint to the adoption, which
-neither controller observed, is unknown. The restored spans and gaps are in
-the predecessor's clock. The successor cuts every one at its restore, just
-before the adoption, in its own clock, so a predecessor whose clock was ahead
-can never make time after the adoption observed or not required. Before the
+neither controller observed, is unknown. The restored spans, gaps,
+assignment and retirement times are in the predecessor's clock. The successor
+cuts every span and gap at its restore, just before the adoption, in its own
+clock, and moves an assignment stamped after the restore back to it; a
+retirement stamped after the restore is kept, which only adds required time.
+So a predecessor whose clock was ahead can never make time after the adoption
+observed or not required. Before the
 adoption, a predecessor clock that was ahead can still count up to that skew
 of the takeover gap as observed (overstated by at most the skew, like a
 backward clock step below); one that was behind only adds unknown time.
