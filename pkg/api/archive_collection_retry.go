@@ -271,28 +271,30 @@ func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distr
 	return collectionErr
 }
 
-// continuityAssignedTargets lists the targets that hold an assignment in a
-// run's last durable continuity record: an armed checkpoint's shards or,
-// for an interrupted evacuation's journal, every topology it names (prior,
-// next, roll-forward and restart) except a source it had positively fenced.
-// A run without continuity has none.
-// uncommittedFencedEvacuationSource is the source the run's durable
-// evacuation guard (raw, the test row's continuity column) records as
-// positively fenced by an evacuation that never committed its replacement
-// (it failed closed, or is still in progress), or "" when the column holds a
-// continuity checkpoint, nothing, a guard whose source was not fenced, or a
-// committed one (whose commit rewrote the run's topology already).
-func uncommittedFencedEvacuationSource(raw string) string {
+// fencedEvacuationGuardSource is the source that an evacuation guard still in
+// the run's continuity column (raw) records as positively fenced, or "" when
+// the column holds a continuity checkpoint, nothing, an unreadable record or
+// a guard whose source was not fenced. A guard stays in the column only while
+// its evacuation is in progress or after it failed closed, whether before or
+// after its replacement commit was recorded: a completed evacuation, or a
+// successor's roll-forward, replaces the guard with a continuity checkpoint.
+// Either way the fenced source never runs the run again.
+func fencedEvacuationGuardSource(raw string) string {
 	if _, _, err := decodeRunContinuityCheckpoint(raw); err == nil {
 		return ""
 	}
 	var guard runEvacuationCheckpoint
-	if json.Unmarshal([]byte(raw), &guard) != nil || guard.SourceFencedAt.IsZero() || !guard.ReplacementCommittedAt.IsZero() {
+	if json.Unmarshal([]byte(raw), &guard) != nil || guard.SourceFencedAt.IsZero() {
 		return ""
 	}
 	return strings.TrimSpace(guard.Source)
 }
 
+// continuityAssignedTargets lists the targets that hold an assignment in a
+// run's last durable continuity record: an armed checkpoint's shards or,
+// for an interrupted evacuation's journal, every topology it names (prior,
+// next, roll-forward and restart) except a source it had positively fenced.
+// A run without continuity has none.
 func continuityAssignedTargets(raw string) map[string]bool {
 	assigned := map[string]bool{}
 	add := func(shards map[string][]GeneratorShardSummary) {
