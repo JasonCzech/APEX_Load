@@ -25,7 +25,7 @@ function formatClientMs(value: number | undefined): string {
  * and provisional live browser intelligence (findings, interactions and
  * journeys) while the run is active or finalizing.
  */
-export default function CommandCenterBrowserGroups({ testId, groups, metrics, rateWindow, requestsCounted, inRunRequestRate }: {
+export default function CommandCenterBrowserGroups({ testId, groups, metrics, rateWindow, requestsCounted, inRunRequestRate, onOpenScenarioSettings }: {
   /** When set, polls provisional live browser intelligence for this run. */
   testId?: string
   groups: CommandGroup[]
@@ -36,6 +36,8 @@ export default function CommandCenterBrowserGroups({ testId, groups, metrics, ra
   requestsCounted: boolean
   /** The run's Requests/s, which other groups share, includes these groups' page requests. */
   inRunRequestRate: boolean
+  /** Opens Scenario inspect so operators can check Runtime settings › Errors, logging & diagnostics. */
+  onOpenScenarioSettings?: () => void
 }) {
   const vitals = useMemo(() => buildBrowserComparison(metrics?.browser_documents, 'live-history'), [metrics?.browser_documents])
   const client = metrics?.browser
@@ -141,7 +143,17 @@ export default function CommandCenterBrowserGroups({ testId, groups, metrics, ra
             : vitals.state === 'ready'
               // The summary's presence means page timing capture is on.
               ? 'Page timings are captured, but no page load has been measured yet.'
-              : <>For p75 by group, turn on page timings and Web Vitals in the browser script&apos;s or scenario group&apos;s Runtime settings › Errors, logging &amp; diagnostics.</>}
+              : <>
+                  For p75 by group, turn on page timings and Web Vitals in the browser script&apos;s or scenario group&apos;s Runtime settings › Errors, logging &amp; diagnostics.
+                  {onOpenScenarioSettings && (
+                    <>
+                      {' '}
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenScenarioSettings}>
+                        Open scenario runtime settings
+                      </button>
+                    </>
+                  )}
+                </>}
         </p>
       ) : (
         <p>{vitals.state === 'invalid' || vitals.state === 'unsupported'

@@ -4269,6 +4269,15 @@
   color: var(--text-muted);
 }
 
+.advanced-section-actions,
+.tx-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
 .advanced-state-badge {
   flex: 0 0 auto;
   border: 1px solid var(--border);

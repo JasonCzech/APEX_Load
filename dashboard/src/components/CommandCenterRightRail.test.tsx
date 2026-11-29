@@ -198,6 +198,9 @@ describe('CommandCenterRightRail', () => {
 
     const helpPanel = container.querySelector('[data-testid="command-center-panel-help"]')
     expect(helpPanel?.textContent).toContain('Target TPS')
+    expect(helpPanel?.querySelector('p.settings-companion-eyebrow')?.textContent).toContain('OPS View')
+    expect(helpPanel?.querySelector('h3.settings-companion-title')?.textContent?.trim()).not.toBe('')
+    expect(helpPanel?.querySelector('h3.settings-companion-eyebrow')).toBeNull()
     const docLink = helpPanel?.querySelector<HTMLAnchorElement>('a.related-link')
     expect(docLink?.getAttribute('href')).toContain('projectId=proj-1')
     expect(container.querySelector('[aria-label="1 active error signature"]')).not.toBeNull()

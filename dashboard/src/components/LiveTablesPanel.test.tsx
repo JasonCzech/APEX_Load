@@ -162,7 +162,7 @@ it('shows project-only attachment references without fetching values or attribut
   expect(container.textContent).not.toContain('92345')
   expect(container.textContent).not.toContain('never-disclose')
   const link = container.querySelector('a')!
-  expect(link.getAttribute('href')).toBe('#/shared-assets?section=test-data&resourceId=shared%2Ftable&projectId=project')
+  expect(link.getAttribute('href')).toBe('#/shared-assets?section=test-data&kind=live&resourceId=shared%2Ftable&returnTo=%23%2Fdashboard%3FprojectId%3Dproject&projectId=project')
   expect(container.querySelector('dl')).toBeNull()
   expect(request).toHaveBeenCalledTimes(1)
 })

@@ -2119,13 +2119,13 @@ describe('TestExecutionCharts context menu', () => {
     expect(drawer?.textContent).toContain('6 Graphs')
     expect(drawer?.textContent).not.toContain('Role View')
     expect(drawer?.textContent).not.toContain('Graph preset')
-    expect(drawer?.textContent).toContain('Display Time')
+    expect(drawer?.textContent).toContain('Display time')
     expect(drawer?.textContent).toContain('Cursor Labels')
     expect(drawer?.textContent).not.toContain('Network latency')
     expect(drawer?.textContent).not.toContain('Removed')
     expect(container.querySelector('.btn-expand')?.hasAttribute('disabled')).toBe(false)
-    expect(buttonByText('Clock Time')?.getAttribute('aria-pressed')).toBe('true')
-    expect(buttonByText('Relative Time')?.getAttribute('aria-pressed')).toBe('false')
+    expect(buttonByText('Clock time')?.getAttribute('aria-pressed')).toBe('true')
+    expect(buttonByText('Relative time')?.getAttribute('aria-pressed')).toBe('false')
     expect(buttonByText('Standard')?.getAttribute('aria-pressed')).toBe('true')
     expect(buttonByText('6 Graphs')?.getAttribute('aria-pressed')).toBe('false')
     const cursorLabelToggle = container.querySelector<HTMLInputElement>('input[aria-label="Show cursor labels on graphs"]')
@@ -2162,11 +2162,11 @@ describe('TestExecutionCharts context menu', () => {
     expect(hiddenTooltips.every(tooltip => tooltip.getAttribute('data-content-hidden') === 'true')).toBe(true)
 
     await act(async () => {
-      buttonByText('Relative Time')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      buttonByText('Relative time')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(buttonByText('Clock Time')?.getAttribute('aria-pressed')).toBe('false')
-    expect(buttonByText('Relative Time')?.getAttribute('aria-pressed')).toBe('true')
+    expect(buttonByText('Clock time')?.getAttribute('aria-pressed')).toBe('false')
+    expect(buttonByText('Relative time')?.getAttribute('aria-pressed')).toBe('true')
     expect(window.localStorage.getItem('apexload.execution.chartTimeAxisMode')).toBe('relative')
 
     await act(async () => {
@@ -3676,9 +3676,9 @@ describe('TestExecutionCharts right-rail details readout', () => {
     })
     expect(onClearHeldCursor).toHaveBeenCalledTimes(1)
 
-    // Portaled controls display Seconds, Relative Time, and cursor label helper note.
+    // Portaled controls display Seconds, Relative time, and cursor label helper note.
     const secondsBtn = Array.from(controlsHost.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Seconds')!
-    const relativeBtn = Array.from(controlsHost.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Relative Time')!
+    const relativeBtn = Array.from(controlsHost.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Relative time')!
     expect(secondsBtn).toBeDefined()
     expect(relativeBtn).toBeDefined()
     await act(async () => {
@@ -3760,7 +3760,7 @@ describe('TestExecutionCharts right-rail details readout', () => {
       )
     })
 
-    const relativeBtn = Array.from(controlsHost.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Relative Time')!
+    const relativeBtn = Array.from(controlsHost.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Relative time')!
     await act(async () => {
       relativeBtn.click()
     })

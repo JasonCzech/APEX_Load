@@ -1,7 +1,7 @@
 import TelemetryPolicy from './TelemetryPolicy'
 import RuntimeResourceReservations from './RuntimeResourceReservations'
 import RunInputsSummary from './RunInputsSummary'
-import { useMemo, useState } from 'react'
+import { isValidElement, useMemo, useState, type ReactNode } from 'react'
 
 import {
   GeneratorShardSummary,
@@ -29,9 +29,12 @@ interface Props {
   error: string
   loading: boolean
   onReload: () => Promise<void>
+  onEditScript?: (scriptId: string, projectId?: string) => void
+  onOpenScenario?: (scenarioId: string, projectId?: string) => void
 }
 
-type DefinitionEntry = [string, string | number | boolean | null | undefined]
+type DefinitionValue = string | number | boolean | null | undefined
+type DefinitionEntry = [string, DefinitionValue | ReactNode]
 
 const COPY_TIMEOUT_MS = 1500
 
@@ -82,7 +85,7 @@ function renderDefinitions(entries: DefinitionEntry[]) {
       {entries.map(([label, value]) => (
         <div className="manifest-definition" key={label}>
           <dt>{label}</dt>
-          <dd>{formatValue(value)}</dd>
+          <dd>{isValidElement(value) ? value : formatValue(value as string | number | boolean | null | undefined)}</dd>
         </div>
       ))}
     </dl>
@@ -99,7 +102,7 @@ function renderJSONDetails(label: string, value: unknown) {
   )
 }
 
-function configurationEntries(config: TestRunManifestConfiguration): DefinitionEntry[] {
+function configurationEntries(config: TestRunManifestConfiguration): Array<[string, DefinitionValue]> {
   return [
     ['Status', config.status],
     ['Duration', config.duration],
@@ -200,7 +203,7 @@ function renderJavaHostPlacement(shard: GeneratorShardSummary) {
   ])
 }
 
-export default function TestExecutionManifestCard({ manifest, error, loading, onReload, compact = false }: Props) {
+export default function TestExecutionManifestCard({ manifest, error, loading, onReload, compact = false, onEditScript, onOpenScenario }: Props) {
   const [copyStatus, setCopyStatus] = useState('')
   const [downloadError, setDownloadError] = useState('')
 
@@ -347,8 +350,27 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
         <details className="manifest-json-details">
           <summary>View technical record</summary>
           <div className="manifest-two-column">
-            <div className="manifest-section"><h4>Run identity</h4>{renderDefinitions([['Application', manifest.identity.application_id], ['Release', manifest.identity.release_id], ['Scenario', manifest.identity.scenario_id], ['Created', formatDate(manifest.identity.created_at)]])}</div>
-            <div className="manifest-section"><h4>Scripts & groups</h4>{renderDefinitions((manifest.scripts || []).map(script => [script.group_name, `${script.script_name || script.script_id || 'Unnamed script'}${script.script_version ? ` · version ${script.script_version}` : ''} · ${script.protocol || 'Not recorded'} · ${script.vusers ?? 0} VUsers`]))}</div>
+            <div className="manifest-section"><h4>Run identity</h4>{renderDefinitions([
+              ['Application', manifest.identity.application_id],
+              ['Release', manifest.identity.release_id],
+              ['Scenario', manifest.identity.scenario_id && onOpenScenario ? (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenScenario(manifest.identity.scenario_id!, manifest.identity.project_id)}>
+                  {manifest.identity.scenario_id}
+                </button>
+              ) : manifest.identity.scenario_id],
+              ['Created', formatDate(manifest.identity.created_at)],
+            ])}</div>
+            <div className="manifest-section"><h4>Scripts & groups</h4>{renderDefinitions((manifest.scripts || []).map(script => [
+              script.group_name,
+              <span>
+                {script.script_id && onEditScript ? (
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => onEditScript(script.script_id!, manifest.identity.project_id)}>
+                    {script.script_name || script.script_id}
+                  </button>
+                ) : (script.script_name || script.script_id || 'Unnamed script')}
+                {script.script_version ? ` · version ${script.script_version}` : ''} · {script.protocol || 'Not recorded'} · {script.vusers ?? 0} VUsers
+              </span>,
+            ]))}</div>
           </div>
           {renderEffectiveRuntime(manifest)}
           <pre className="manifest-raw">{jsonText}</pre>
@@ -359,7 +381,11 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
         {renderDefinitions([
           ['Application', manifest.identity.application_id],
           ['Release', manifest.identity.release_id],
-          ['Scenario', manifest.identity.scenario_id],
+          ['Scenario', manifest.identity.scenario_id && onOpenScenario ? (
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenScenario(manifest.identity.scenario_id!, manifest.identity.project_id)}>
+              {manifest.identity.scenario_id}
+            </button>
+          ) : manifest.identity.scenario_id],
           ['Project', manifest.identity.project_id],
           ['Folder', manifest.identity.folder_id],
           ['Created', formatDate(manifest.identity.created_at)],
@@ -405,7 +431,13 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
                 <tr key={`${script.group_name}-${script.script_id}`}>
                   <td>{script.group_name}</td>
                   <td>
-                    <strong>{script.script_name || script.script_id || 'Unnamed script'}</strong>
+                    {script.script_id && onEditScript ? (
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => onEditScript(script.script_id!, manifest.identity.project_id)}>
+                        <strong>{script.script_name || script.script_id}</strong>
+                      </button>
+                    ) : (
+                      <strong>{script.script_name || script.script_id || 'Unnamed script'}</strong>
+                    )}
                     {script.script_id && <span>{script.script_id}</span>}
                     {script.script_version && <span>{`Version ${script.script_version}${script.script_saved_at ? `, saved ${formatDate(script.script_saved_at)}` : ''}`}</span>}
                   </td>

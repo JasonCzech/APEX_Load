@@ -619,8 +619,8 @@ describe('CommandCenterPrototype', () => {
     vi.spyOn(shelf, 'getBoundingClientRect').mockReturnValue({ top: 60 } as DOMRect)
     await scrollPage()
     expect(shelf.classList.contains('compact')).toBe(true)
-    // The essentials, each named: load, throughput in the page's unit, time and errors.
-    expect(Array.from(shelf.querySelectorAll('[role="group"][aria-label="Run summary"] strong')).map(label => label.textContent)).toEqual(['Load', expect.stringMatching(/^(Requests\/s|TPS)$/), 'Time', 'Errors'])
+    // The essentials, each named: load, throughput in the page's unit, P95, time and errors.
+    expect(Array.from(shelf.querySelectorAll('[role="group"][aria-label="Run summary"] strong')).map(label => label.textContent)).toEqual(['Load', expect.stringMatching(/^(Requests\/s|TPS)$/), 'P95', 'Time', 'Errors'])
     // Every control stays within reach; only the summary pills fold into one line.
     expect(Array.from(shelf.querySelectorAll('button')).map(button => button.textContent)).toEqual(expect.arrayContaining(['Pause', 'Stop', 'Abort', 'Run notes']))
     expect(shelf.querySelectorAll('[aria-label="Run summary"]')).toHaveLength(1)
@@ -1039,7 +1039,7 @@ describe('CommandCenterPrototype', () => {
 
     const initialTestPollCalls = testPollCalls
     expect(initialTestPollCalls).toBeGreaterThanOrEqual(1)
-    expect(container.textContent).not.toContain('Open Results Archive')
+    expect(container.textContent).not.toContain('Open results archive')
 
     archiveReady = true
     await act(async () => {
@@ -1050,7 +1050,7 @@ describe('CommandCenterPrototype', () => {
     await flush()
 
     expect(testPollCalls).toBeGreaterThan(initialTestPollCalls)
-    expect(container.textContent).toContain('Open Results Archive')
+    expect(container.textContent).toContain('Open results archive')
 
     const completedTestPollCalls = testPollCalls
 
@@ -1118,7 +1118,7 @@ describe('CommandCenterPrototype', () => {
     await flush()
 
     expect(testPollCalls).toBe(callsAtTimeout + 1)
-    expect(container.textContent).toContain('Open Results Archive')
+    expect(container.textContent).toContain('Open results archive')
     expect(container.textContent).not.toContain('Check again')
   })
 
@@ -1623,28 +1623,32 @@ describe('CommandCenterPrototype', () => {
     expect(sampleCount()).toBe(400)
   })
 
-  it('defaults to operations and returns from analysis without changing the selected run', async () => {
-    await renderPrototype()
+  it('renders unified OPS View with exported load plan chart, syncs ?view=wall, and aliases legacy routeView="analysis"', async () => {
+    const onRouteViewChange = vi.fn()
+    const liveTest = buildLiveVuserTest()
+    await act(async () => {
+      root.render(<CommandCenterPrototype testId={liveTest.id} initialTest={liveTest} onRouteViewChange={onRouteViewChange} />)
+    })
 
     expect(container.querySelector('[aria-label="Run operations"]')).not.toBeNull()
-    expect(container.querySelector('[aria-label="Command Center analysis Ops view"]')).toBeNull()
+    expect(container.querySelector('[data-chart-definition="command-observed-load"]')).not.toBeNull()
+    expect(container.querySelector('.command-center-experience-switch')).toBeNull()
 
-    await click(buttonNamed('Open analysis'))
+    await click(buttonNamed('Graph Wall'))
 
-    expect(container.querySelector('[aria-label="Command Center analysis Ops view"]')).not.toBeNull()
-    expect(container.textContent).toContain('Target Transition')
-    expect(buttonNamed('OPS VIEW').getAttribute('aria-pressed')).toBe('true')
-
-    await click(buttonNamed('GRAPH WALL'))
-
+    expect(onRouteViewChange).toHaveBeenLastCalledWith('wall')
     expect(container.querySelector('[aria-label="Runtime graph wall"]')).not.toBeNull()
-    expect(buttonNamed('GRAPH WALL').getAttribute('aria-pressed')).toBe('true')
 
-    await click(buttonNamed('Back to operations'))
     await click(buttonNamed('OPS View'))
 
+    expect(onRouteViewChange).toHaveBeenLastCalledWith(undefined)
     expect(container.querySelector('[aria-label="Run operations"]')).not.toBeNull()
-    expect(container.querySelector('[aria-label="Command Center analysis Ops view"]')).toBeNull()
+
+    await act(async () => {
+      root.render(<CommandCenterPrototype testId={liveTest.id} initialTest={liveTest} routeView="analysis" onRouteViewChange={onRouteViewChange} />)
+    })
+
+    expect(container.querySelector('[aria-label="Run operations"]')).not.toBeNull()
   })
 
   it('switches between the OPS View and Graph Wall variants from the sidebar', async () => {
@@ -1674,7 +1678,7 @@ describe('CommandCenterPrototype', () => {
     expect(opsPrimaryColumn?.querySelector('[aria-label="Command center run tables"]')).not.toBeNull()
     expect(opsPrimaryColumn?.querySelector('.command-runtime-graphs')).toBeNull()
     expect(opsPrimaryColumn?.textContent).toContain('Groups')
-    expect(opsPrimaryColumn?.textContent).toContain('Error Details')
+    expect(opsPrimaryColumn?.textContent).toContain('Error details')
     expect(opsPrimaryColumn?.textContent).toContain('Infrastructure')
     expect(opsLoadModelRow?.querySelector('.command-group-panel')).toBe(opsCentralGroupPanel)
     expect(opsLoadModelPanel?.textContent).toContain('Load model')
@@ -1716,7 +1720,7 @@ describe('CommandCenterPrototype', () => {
     expect(graphSwitchPanel).not.toBeNull()
     expect(graphSidebar?.querySelector('.command-group-panel')).toBeNull()
     expect(graphSelectionPanel).not.toBeNull()
-    expect(graphSelectionPanel?.textContent).toContain('Group Selection')
+    expect(graphSelectionPanel?.textContent).toContain('Group selection')
     expect(graphSelectionPanel?.textContent).toContain('3 / 3 groups visible')
     const selectedGroupButtons = graphSelectionPanel?.querySelectorAll('.command-group-select-toggle[data-state="selected"]')
     expect(selectedGroupButtons).toHaveLength(3)
@@ -1730,8 +1734,8 @@ describe('CommandCenterPrototype', () => {
     expect(graphDisplayOptions?.textContent).toContain('2x2')
     expect(graphDisplayOptions?.textContent).toContain('3x3')
     expect(graphOptionsPanel?.textContent).not.toContain('Role View')
-    expect(graphDisplayOptions?.textContent).toContain('Display Time')
-    expect(graphDisplayOptions?.textContent).toContain('Time Units')
+    expect(graphDisplayOptions?.textContent).toContain('Display time')
+    expect(graphDisplayOptions?.textContent).toContain('Time units')
     expect(buttonWithin(graphDisplayOptions!, 'Milliseconds').getAttribute('aria-pressed')).toBe('true')
     expect(buttonWithin(graphDisplayOptions!, 'Seconds').getAttribute('aria-pressed')).toBe('false')
     await click(buttonWithin(graphDisplayOptions!, 'Seconds'))
@@ -1814,9 +1818,9 @@ describe('CommandCenterPrototype', () => {
 
     await click(buttonNamed('Configure Graphs'))
     graphOptionsPanel = container.querySelector('.charts-config-drawer')
-    await click(buttonWithin(graphDisplayOptions!, 'Relative Time'))
+    await click(buttonWithin(graphDisplayOptions!, 'Relative time'))
 
-    expect(buttonWithin(graphDisplayOptions!, 'Relative Time').getAttribute('aria-pressed')).toBe('true')
+    expect(buttonWithin(graphDisplayOptions!, 'Relative time').getAttribute('aria-pressed')).toBe('true')
 
     expect(buttonWithin(graphDisplayOptions!, '3x3').getAttribute('aria-pressed')).toBe('true')
     expect(runtimeGraphs?.querySelector('.chart-metrics-table')).toBeNull()
@@ -2395,7 +2399,7 @@ describe('CommandCenterPrototype', () => {
     // Each row says whose share of the transaction it is.
     expect([...tableWorkspace!.querySelectorAll('th')].map(header => header.textContent?.trim())).toEqual(expect.arrayContaining([expect.stringMatching(/^Group/)]))
 
-    await click(tabNamed('Error Details'))
+    await click(tabNamed('Error details'))
 
     expect(tableWorkspace?.textContent).toContain('HTTP 401 token refresh race')
     expect(tableWorkspace?.textContent).toContain('Request body')
@@ -2566,7 +2570,7 @@ describe('CommandCenterPrototype', () => {
 
   it('activates error and evidence rows with Enter and Space', async () => {
     await renderPrototype()
-    await click(tabNamed('Error Details'))
+    await click(tabNamed('Error details'))
 
     let errorRows = Array.from(container.querySelectorAll<HTMLTableRowElement>('.command-error-table tbody tr'))
     expect(errorRows.length).toBeGreaterThan(1)
@@ -2626,7 +2630,7 @@ describe('CommandCenterPrototype', () => {
     await act(async () => {
       root.render(<CommandCenterPrototype testId="live-vuser-1" initialTest={stableRun} history={[]} />)
     })
-    await click(tabNamed('Error Details'))
+    await click(tabNamed('Error details'))
     await flush()
 
     const errorRows = Array.from(container.querySelectorAll<HTMLTableRowElement>('.command-error-table tbody tr'))
@@ -2761,7 +2765,7 @@ describe('CommandCenterPrototype', () => {
     })
 
     const summaryMetrics = Array.from(container.querySelectorAll<HTMLElement>('.command-metric-pill'))
-    expect(summaryMetrics[0].querySelector('span')?.textContent).toBe('Observed / Target Load')
+    expect(summaryMetrics[0].querySelector('span')?.textContent).toBe('Observed / target load')
     expect(summaryMetrics[0].querySelector('strong')?.textContent).toBe('42 / 50 VU')
     const errorRateMetric = summaryMetrics
       .find(metric => metric.querySelector('span')?.textContent === 'Transaction error rate (run to date)')
@@ -2799,7 +2803,7 @@ describe('CommandCenterPrototype', () => {
 
     const groupLoad = container.querySelector('[aria-label="Group load and health"]')!
     const headers = Array.from(groupLoad.querySelectorAll('[role="columnheader"]')).map(header => header.textContent)
-    expect(headers).toEqual(['Group', 'Current VUsers', 'Target', 'Requests/s (last sample)', 'ART', 'Error rate (requests, run to date)'])
+    expect(headers).toEqual(['Group', 'Current VUsers', 'Target', 'Requests/s (last sample)', 'ART · P95', 'Error rate (requests, run to date)'])
     const inventory = Array.from(groupLoad.querySelectorAll('[role="row"]')).find(row => row.textContent?.includes('Inventory'))!
     const cells = inventory.querySelectorAll('[role="cell"]')
     expect(cells[3].textContent).toBe('30.0')
@@ -2807,14 +2811,18 @@ describe('CommandCenterPrototype', () => {
 
     const groupsTable = container.querySelector('[role="tabpanel"][aria-label="Groups"]')!
     expect(Array.from(groupsTable.querySelectorAll('th:not([hidden])')).map(header => header.textContent?.replace(/[▲▼·]$/, ''))).toEqual([
-      'Group', 'Current VUsers', 'Target VUsers', 'Requests/s (last sample)', 'Request error rate (run to date)', 'P95',
+      'Group', 'Current VUsers', 'Target VUsers', 'Requests/s (last sample)', 'Request error rate (run to date)', 'P95 (ms)',
     ])
     expect(groupsTable.textContent).toContain('attempts, failures and error rates are run to date')
     // Only the name column is fixed; the rest can be chosen one by one.
     const pickers = Array.from(groupsTable.querySelectorAll<HTMLInputElement>('.command-column-picker input'))
     expect(pickers.slice(0, 2).map(input => [input.parentElement?.textContent, input.disabled])).toEqual([['Group', true], ['Protocol', false]])
     await click(pickers[1])
-    expect(groupsTable.querySelector<HTMLTableCellElement>('th[aria-label="Protocol sort"]')?.hidden).toBe(false)
+    const protocolHeader = Array.from(groupsTable.querySelectorAll<HTMLTableCellElement>('th')).find(th => th.textContent?.includes('Protocol'))
+    expect(protocolHeader?.hidden).toBe(false)
+    expect(protocolHeader?.getAttribute('scope')).toBe('col')
+    expect(protocolHeader?.getAttribute('aria-sort')).toBeNull()
+    expect(protocolHeader?.getAttribute('aria-label')).toBeNull()
   })
 
   it('shows the highest cumulative group error rate only for multi-group runs', async () => {
@@ -2857,7 +2865,7 @@ describe('CommandCenterPrototype', () => {
     })
 
     const summaryMetrics = Array.from(container.querySelectorAll<HTMLElement>('.command-metric-pill'))
-    expect(summaryMetrics[0].querySelector('span')?.textContent).toBe('Observed / Target Load')
+    expect(summaryMetrics[0].querySelector('span')?.textContent).toBe('Observed / target load')
     expect(summaryMetrics[0].querySelector('strong')?.textContent).toBe('67 / 75 VU')
     const overall = summaryMetrics.find(metric => metric.querySelector('span')?.textContent === 'Transaction error rate (run to date)')
     const highest = summaryMetrics.find(metric => metric.querySelector('span')?.textContent === 'Highest transaction error rate (run to date)')
@@ -2890,9 +2898,10 @@ describe('CommandCenterPrototype', () => {
     await renderPrototype()
     const preset = container.querySelector<HTMLInputElement>('.command-column-preset input')!
     expect(container.querySelector('.command-scenario-table.essential-metrics')).not.toBeNull()
-    const p99 = Array.from(container.querySelectorAll<HTMLInputElement>('.command-column-picker input')).find(input => input.parentElement?.textContent === 'P99')!
+    const p99 = Array.from(container.querySelectorAll<HTMLInputElement>('.command-column-picker input')).find(input => input.parentElement?.textContent === 'P99 (ms)')!
     await click(p99)
-    expect(container.querySelector<HTMLTableCellElement>('th[aria-label="P99 sort"]')?.hidden).toBe(false)
+    const p99Header = Array.from(container.querySelectorAll<HTMLTableCellElement>('th')).find(th => th.textContent?.includes('P99 (ms)'))
+    expect(p99Header?.hidden).toBe(false)
     // Six default columns, the fixture's browser group's journeys, and P99.
     expect(container.querySelectorAll('thead th:not([hidden])').length).toBe(8)
     await click(preset)
@@ -2901,7 +2910,7 @@ describe('CommandCenterPrototype', () => {
     await click(buttonNamed('OPS View'))
     expect(inputByLabel('Filter command center table rows').value).toBe('Checkout')
     expect(container.querySelector<HTMLInputElement>('.command-column-preset input')?.checked).toBe(true)
-    await click(tabNamed('Error Details'))
+    await click(tabNamed('Error details'))
     expect(inputByLabel('Filter command center table rows').value).toBe('')
     await changeTextInput(inputByLabel('Filter command center table rows'), 'not-an-error')
     expect(container.textContent).toContain('No matching errors')
@@ -2916,7 +2925,7 @@ describe('CommandCenterPrototype', () => {
     await act(async () => root.render(<CommandCenterPrototype testId={run.id} initialTest={run} />))
     expect(container.querySelector('[aria-label="Capacity snapshot"]')?.textContent).toContain('Telemetry unavailable')
     expect(container.querySelector('[aria-label="Capacity snapshot"]')?.textContent).not.toContain('10 / 12')
-    await click(tabNamed('Error Details'))
+    await click(tabNamed('Error details'))
     expect(container.textContent).toContain('No errors recorded.')
     expect(container.querySelector('.command-evidence-panel')).toBeNull()
     const pending = { ...run, live_metrics: { ...run.live_metrics!, total_errors: 3 } }
@@ -2984,7 +2993,7 @@ describe('CommandCenterPrototype', () => {
     await act(async () => {
       root.render(<CommandCenterPrototype testId="run-a" initialTest={withEvidencePattern('run-a', 'Run A')} history={[]} />)
     })
-    await click(tabNamed('Error Details'))
+    await click(tabNamed('Error details'))
     await flush()
     expect(container.textContent).toContain('RUN A EVIDENCE')
     // The row is titled by its example, with the signature that groups it beneath.
@@ -3063,7 +3072,7 @@ describe('CommandCenterPrototype', () => {
     await act(async () => {
       root.render(<CommandCenterPrototype testId="live-vuser-1" initialTest={firstSnapshot} history={[]} />)
     })
-    await click(tabNamed('Error Details'))
+    await click(tabNamed('Error details'))
     await flush()
     expect(evidenceCalls).toBe(1)
     expect(container.textContent).toContain('EVIDENCE VERSION 1')
@@ -3213,7 +3222,7 @@ describe('CommandCenterPrototype', () => {
 
     expect(container.textContent).toContain('Historical run snapshot')
     expect(container.textContent).toContain('Live pause, stop, abort, and scaling controls are unavailable.')
-    expect(container.textContent).toContain('Open Results Archive')
+    expect(container.textContent).toContain('Open results archive')
     expect(container.textContent).not.toContain('Pause')
     expect(container.textContent).not.toContain('Stop')
     expect(container.textContent).not.toContain('Abort')
@@ -3222,7 +3231,7 @@ describe('CommandCenterPrototype', () => {
     expect(container.textContent).toContain('50 VUsers')
     expect(container.querySelector('[aria-label="Command center run tables"]')).not.toBeNull()
 
-    const archiveButton = buttonNamed('Open Results Archive')
+    const archiveButton = buttonNamed('Open results archive')
     expect(archiveButton.className).toContain('btn-primary')
 
     await click(archiveButton)
@@ -3304,7 +3313,7 @@ describe('CommandCenterPrototype', () => {
     expect(container.textContent).toContain('Historical run snapshot')
     expect(container.textContent).toContain('Historical results can be opened from the Results folder')
     expect(container.textContent).toContain('Open Results')
-    expect(container.textContent).not.toContain('Open Results Archive')
+    expect(container.textContent).not.toContain('Open results archive')
 
     await click(buttonNamed('Open Results'))
 
@@ -4023,5 +4032,139 @@ describe('CommandCenterPrototype', () => {
     const opsHelpPanel = reopenedOpsRail.querySelector('[data-testid="command-center-panel-help"]')
     expect(opsHelpPanel).not.toBeNull()
     expect(opsHelpPanel?.textContent?.length).toBeGreaterThan(20)
+  })
+
+  it('handles start capacity shortfall, shakeout review gates, infra network units, script/scenario links, and sort announcements', async () => {
+    const startFetchCalls: Array<{ body?: string }> = []
+    const queuedTest = {
+      ...buildLiveVuserTest(),
+      id: 'queued-conflict-run',
+      status: 'QUEUED' as const,
+      scenario_id: 'scen-99',
+      project_id: 'proj-99',
+      live_metrics: {
+        ...buildLiveVuserTest().live_metrics!,
+        generator_resources: {
+          'gen-1': {
+            timestamp: '2026-06-08T13:10:00Z',
+            generator_id: 'gen-1',
+            target: 'http://target',
+            region: 'eastus',
+            active_vusers: 25,
+            tps: 10,
+            error_pct: 0,
+            p95_ms: 40,
+            p99_ms: 80,
+            saturation_state: 'clear',
+            resources: { cpu_process_pct: 22, cpu_free_pct: 78, mem_process_mb: 512, mem_free_mb: 1024, disk_read_kbps: 1, disk_write_kbps: 1, tcp_retransmits_per_sec: 1.5, disk_io_time_pct: 5, gc_pause_ms: 4 } as NonNullable<NonNullable<TestSummary['live_metrics']>['resources']>,
+          },
+          'gen-2': {
+            timestamp: '2026-06-08T13:10:00Z',
+            generator_id: 'gen-2',
+            target: 'http://target',
+            region: 'westus',
+            active_vusers: 25,
+            tps: 10,
+            error_pct: 0,
+            p95_ms: 42,
+            p99_ms: 82,
+            saturation_state: 'clear',
+            resources: { cpu_process_pct: 30, cpu_free_pct: 70, mem_process_mb: 512, mem_free_mb: 1024, container_cpu_usage_pct: 30, container_memory_usage_pct: 55, net_sent_kbps: 100, net_recv_kbps: 50, disk_read_kbps: 1, disk_write_kbps: 1, disk_io_time_pct: 6, gc_pause_ms: 5 },
+          },
+        },
+        latency: {
+          targets: [{ timestamp: '2026-06-08T13:10:00Z', name: 'api', endpoint: 'http://target', ip: '10.0.0.1', latency_ms: 12, jitter_ms: 2, probe_total_ms: 18, last_success: true, dns_ms: 1, connect_ms: 4, ttfb_ms: 10 }],
+        },
+      },
+    }
+    let attempt = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(requestUrl(input), 'http://localhost')
+      if (url.pathname === `/api/v1/tests/${queuedTest.id}/start`) {
+        startFetchCalls.push({ body: typeof init?.body === 'string' ? init.body : undefined })
+        attempt += 1
+        if (attempt === 1) {
+          return new Response(JSON.stringify({ code: 'capacity_shortfall', error: 'Short on workers', capacity_advisory: { total_vusers: 200 } }), { status: 409, headers: { 'Content-Type': 'application/json' } })
+        }
+        if (attempt === 2) {
+          return new Response(JSON.stringify({ code: 'script_shakeout_failed', error: 'Shakeout returned 503', script_shakeout: { summary: 'Shakeout returned 503' } }), { status: 409, headers: { 'Content-Type': 'application/json' } })
+        }
+        if (attempt === 3) {
+          return new Response(JSON.stringify({ code: 'capacity_shortfall', error: 'Capacity dropped after shakeout', capacity_advisory: { total_vusers: 200 } }), { status: 409, headers: { 'Content-Type': 'application/json' } })
+        }
+        return jsonResponse({ test: { ...queuedTest, status: 'INITIALIZING' } })
+      }
+      return jsonResponse({})
+    })
+
+    const onEditScript = vi.fn()
+    const onOpenScenario = vi.fn()
+    await act(async () => {
+      root.render(
+        <CommandCenterPrototype
+          testId={queuedTest.id}
+          initialTest={queuedTest}
+          onEditScript={onEditScript}
+          onOpenScenario={onOpenScenario}
+        />,
+      )
+    })
+
+    await click(buttonNamed('Scenario'))
+    expect(onOpenScenario).toHaveBeenCalledWith('scen-99', 'proj-99')
+
+    await click(buttonNamed('Start run'))
+    await click(buttonWithin(container.querySelector('[role="dialog"]')!, 'Start run'))
+    await flush()
+    expect(container.textContent).toContain('Projected capacity shortfall')
+    expect(container.textContent).toContain('200 projected VUsers')
+    await click(buttonNamed('Start anyway'))
+    await flush()
+    expect(JSON.parse(startFetchCalls[1].body || '{}')).toEqual({ override_capacity_shortfall: true })
+    expect(container.textContent).toContain('Shakeout review required')
+    await click(buttonNamed('Dismiss'))
+    expect(container.textContent).not.toContain('Shakeout review required')
+    await click(buttonNamed('Continue full load'))
+    await flush()
+    expect(JSON.parse(startFetchCalls[2].body || '{}')).toEqual({ override_script_shakeout_failure: true })
+    expect(container.textContent).toContain('Projected capacity shortfall')
+    await click(buttonNamed('Start anyway'))
+    await flush()
+    expect(JSON.parse(startFetchCalls[3].body || '{}')).toEqual({
+      override_capacity_shortfall: true,
+      override_script_shakeout_failure: true,
+    })
+
+    // Verify Group Load ART · P95 header & Open script menuitem + Infrastructure units
+    const runningCopy = { ...queuedTest, status: 'RUNNING' as const }
+    await act(async () => {
+      root.render(
+        <CommandCenterPrototype
+          testId={runningCopy.id}
+          initialTest={runningCopy}
+          onEditScript={onEditScript}
+          onOpenScenario={onOpenScenario}
+        />,
+      )
+    })
+    await click(container.querySelector<HTMLButtonElement>('button[aria-label="Live Checkout group actions"]')!)
+    await click(buttonWithin(document.body, 'Open script'))
+    expect(onEditScript).toHaveBeenCalledWith(runningCopy.groups[0].script_id, 'proj-99')
+
+    await click(tabNamed('Infrastructure'))
+    const infraPanel = container.querySelector('[role="tabpanel"][aria-label="Infrastructure details"]')!
+    expect(container.querySelector('.command-table-surface [role="status"]')).toBeTruthy()
+    expect(infraPanel.textContent).toContain('1.5 retrans/s')
+    expect(infraPanel.textContent).toContain('150.0 kbps')
+    expect(infraPanel.textContent).toContain('12.0 ms')
+    const routeRow = Array.from(infraPanel.querySelectorAll('tbody tr')).find(row => row.textContent?.includes('Route'))!
+    expect(routeRow.querySelectorAll('td')[4].textContent).toBe('—')
+    expect(routeRow.querySelectorAll('td')[7].textContent).toBe('—')
+    expect(routeRow.querySelectorAll('td')[8].textContent).toBe('—')
+
+    // Sorting announces human-readable label in a pre-mounted status live region
+    const generatorHeaderBtn = Array.from(infraPanel.querySelectorAll<HTMLButtonElement>('thead th button')).find(btn => btn.textContent?.includes('Generator'))!
+    await click(generatorHeaderBtn)
+    expect(container.querySelector('.command-table-surface [role="status"]')?.textContent).toContain('Sorted infrastructure by Generator, ascending.')
   })
 })

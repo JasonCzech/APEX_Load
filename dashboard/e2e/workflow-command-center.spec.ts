@@ -116,7 +116,7 @@ test('active load observations expire without updates and fresh telemetry clears
   await expect(notice).toHaveCount(0)
   await page.clock.fastForward(6000)
   await expect(notice).toContainText('current load and recovery are unconfirmed')
-  await expect(page.getByRole('region', { name: 'Command center run controls' })).toContainText('Observed / Target Load')
+  await expect(page.getByRole('region', { name: 'Command center run controls' })).toContainText('Observed / target load')
   await expect(page.getByRole('region', { name: 'Command center run controls' })).not.toContainText('connected to live run data')
   await page.setViewportSize({ width: 1280, height: 950 })
   await page.screenshot({ path: testInfo.outputPath('active-observation-stale.png'), fullPage: true })
@@ -154,7 +154,6 @@ const exportTest = test.extend<{ exportRun: LiveRun }>({
 exportTest('analysis load exports retain run identity and keep observed samples on the run clock', async ({ page, exportRun: run }) => {
  exportTest.setTimeout(150_000)
  await page.goto(`/#/command-center/${run.testId}`)
- await page.getByRole('button', { name: 'Open analysis', exact: true }).click()
  const card = page.locator('[data-chart-definition="command-observed-load"]')
  await expect(card).toBeVisible()
  const csvDownload = page.waitForEvent('download')
@@ -186,7 +185,7 @@ exportTest('analysis load exports retain run identity and keep observed samples 
  await expect(openRun).toBeFocused()
  expect(await activeCard.evaluate(element => element.matches(':focus-within'))).toBe(true)
  await page.keyboard.press('Enter')
- await expect(page).toHaveURL(new RegExp(`#/test/${run.testId}`))
+ await expect(page).toHaveURL(new RegExp(`#/command-center/${run.testId}`))
 })
 
 exportTest('pause waits for controller confirmation and preserves running state when proof is rejected', async ({ page, exportRun: run }, testInfo) => {
