@@ -108,6 +108,58 @@ func writeNoUsableGenerator(w http.ResponseWriter, testID string, err error) {
 	})
 }
 
+// startAdmissionTemporarilyUnavailable reports whether a start was refused
+// for a passing reason that left the test unchanged and startable: admission
+// evidence changed or could not be read while the start was evaluated, a
+// required secret's provider was unavailable, or the start write fell inside
+// this replica's fence headroom while its term goes on (HA-19). The client is
+// told to retry (HTTP 503, Retry-After).
+func startAdmissionTemporarilyUnavailable(err error) bool {
+	return errors.Is(err, errStartAdmissionEvidenceStale) || retryableStartSecretRequirement(err) ||
+		errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline)
+}
+
+// writeStartAdmissionTemporarilyUnavailable answers a start refused with an
+// error startAdmissionTemporarilyUnavailable accepts: 503 with Retry-After 1
+// and code start_admission_temporarily_unavailable. The client gets the retry
+// guidance; underlying provider or storage failures are hidden from it and
+// logged under the ref, while a pure admission race is a designed retry with
+// nothing more to log.
+func writeStartAdmissionTemporarilyUnavailable(w http.ResponseWriter, testID string, err error) {
+	w.Header().Set("Retry-After", "1")
+	ref := errorReferenceFor(w)
+	clientMessage := err.Error()
+	var requirementErr *startSecretRequirementError
+	switch {
+	case errors.As(err, &requirementErr):
+		clientMessage = requirementErr.Error()
+		if requirementErr.cause != nil {
+			ref = logServerError(w, http.StatusServiceUnavailable, requirementErr.cause, "code", "start_admission_temporarily_unavailable", "test_id", testID)
+		}
+	case errors.Is(err, errStartAdmissionEvidenceStale):
+		if errors.Is(err, errRunPolicyStoreUnavailable) {
+			clientMessage = "analysis policy store unavailable"
+		} else {
+			clientMessage = errStartAdmissionEvidenceStale.Error()
+		}
+		if err != errStartAdmissionEvidenceStale {
+			ref = logServerError(w, http.StatusServiceUnavailable, err, "code", "start_admission_temporarily_unavailable", "test_id", testID)
+		}
+	case errors.Is(err, storage.ErrSchedulerLeaseLocalDeadline):
+		// The store's annotation carries the statement error it relabelled.
+		clientMessage = storage.ErrSchedulerLeaseLocalDeadline.Error()
+		if err != storage.ErrSchedulerLeaseLocalDeadline {
+			ref = logServerError(w, http.StatusServiceUnavailable, err, "code", "start_admission_temporarily_unavailable", "test_id", testID)
+		}
+	}
+	writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+		"error":   clientMessage,
+		"code":    "start_admission_temporarily_unavailable",
+		"test_id": testID,
+		"ref":     ref,
+	})
+}
+
 // generatorEpochFleetState is, for one exact term, the outcome of the epoch
 // keeper's latest renewal pass over the configured fleet, and every generator
 // known to have let the term's generation lapse.

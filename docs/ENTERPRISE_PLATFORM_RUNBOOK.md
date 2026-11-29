@@ -187,7 +187,9 @@ Start paths and what each does with that answer:
 - An execution plan entry keeps its test `QUEUED` and is started later. A
   sequential plan's entry stays `running`. A parallel plan's entry shows
   "waiting to be admitted" until it starts.
-- Preparing a run (`POST /api/v1/tests/{id}/preparation`) returns the 503. A
+- Preparing a run (`POST /api/v1/tests/{id}/preparation`) returns the 503, as
+  it does `start_admission_temporarily_unavailable` (`Retry-After: 1`) for a
+  start refused because admission state changed. A
   preparation the refusal left behind is discarded, so a retry with the same
   `Idempotency-Key` creates a fresh one. That also holds after a term change,
   because the old term's preparation is discarded on the retry. Only a discard

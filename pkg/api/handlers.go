@@ -470,35 +470,8 @@ func (s *Server) handleStartTest(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		if errors.Is(err, errStartAdmissionEvidenceStale) || retryableStartSecretRequirement(err) {
-			w.Header().Set("Retry-After", "1")
-			// The client gets the retry guidance. Underlying provider or storage
-			// failures are hidden from it and logged under the ref; a pure
-			// admission race is a designed retry with nothing more to log.
-			ref := errorReferenceFor(w)
-			clientMessage := err.Error()
-			var requirementErr *startSecretRequirementError
-			if errors.As(err, &requirementErr) {
-				clientMessage = requirementErr.Error()
-				if requirementErr.cause != nil {
-					ref = logServerError(w, http.StatusServiceUnavailable, requirementErr.cause, "code", "start_admission_temporarily_unavailable", "test_id", id)
-				}
-			} else if errors.Is(err, errStartAdmissionEvidenceStale) {
-				if errors.Is(err, errRunPolicyStoreUnavailable) {
-					clientMessage = "analysis policy store unavailable"
-				} else {
-					clientMessage = errStartAdmissionEvidenceStale.Error()
-				}
-				if err != errStartAdmissionEvidenceStale {
-					ref = logServerError(w, http.StatusServiceUnavailable, err, "code", "start_admission_temporarily_unavailable", "test_id", id)
-				}
-			}
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-				"error":   clientMessage,
-				"code":    "start_admission_temporarily_unavailable",
-				"test_id": id,
-				"ref":     ref,
-			})
+		if startAdmissionTemporarilyUnavailable(err) {
+			writeStartAdmissionTemporarilyUnavailable(w, id, err)
 			return
 		}
 		if errors.Is(err, errPreparationInProgress) {

@@ -252,6 +252,12 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.runner.validateStartSecretRequirements(id); err != nil {
+		// A secret requirement Start would retry (a missing secret, a
+		// provider outage) gets Start's answer.
+		if startAdmissionTemporarilyUnavailable(err) {
+			writeStartAdmissionTemporarilyUnavailable(w, id, err)
+			return
+		}
 		writeError(w, 409, err.Error())
 		return
 	}
@@ -404,12 +410,36 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		actorType, actorSubject, actorName := s.resolveAuditActor(r)
 		opts := StartTestOptions{prepareOnly: true, actor: testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorName}}
 		if err = s.runner.startTestWithOptionsAndExpectedTerm(id, opts, &term); err != nil {
-			_, _ = store.TransitionPreparation(p.ID, "preparing", "failed", p.Revision, p.OwnerFence, nil)
 			s.runner.mu.Lock()
 			if test != nil && test.preparationID == p.ID && (test.Status == "QUEUED" || test.Status == "PENDING") {
 				test.preparationID = ""
 			}
 			s.runner.mu.Unlock()
+			// A start refused for a passing reason left the test unchanged
+			// and startable, and the preparation never prepared anything:
+			// discard it, as for the gate above, so the client's retry with
+			// the same Idempotency-Key (Retry-After) gets a fresh one. Its
+			// answer is the start handler's for the same refusal.
+			noGenerator := errors.Is(err, errNoUsableGenerator)
+			if noGenerator || startAdmissionTemporarilyUnavailable(err) {
+				if discarded, _ := discard(p); !discarded {
+					_, _ = store.TransitionPreparation(p.ID, "preparing", "failed", p.Revision, p.OwnerFence, nil)
+				}
+				if noGenerator {
+					// Answer with the gate's own refusal, not the admission
+					// annotation a start write may have joined to it.
+					var generatorErr *noUsableGeneratorError
+					answer := error(errNoUsableGenerator)
+					if errors.As(err, &generatorErr) {
+						answer = generatorErr
+					}
+					writeNoUsableGenerator(w, id, answer)
+				} else {
+					writeStartAdmissionTemporarilyUnavailable(w, id, err)
+				}
+				return
+			}
+			_, _ = store.TransitionPreparation(p.ID, "preparing", "failed", p.Revision, p.OwnerFence, nil)
 			writeError(w, 409, err.Error())
 			return
 		}
