@@ -637,15 +637,35 @@ func (s *Server) handleUnpinComparisonBaseline(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, maskManagedTest(test))
 }
 
+// runStopRecordRetryMessage is the client message of a stop, abort or CI
+// abort answered 503 because the run's interrupted hold, or who stopped a
+// held run, could not be recorded yet.
+const runStopRecordRetryMessage = "the run's interrupted hold or who stopped it could not be recorded yet; retry the request"
+
+// writeRunStopRecordRetry answers a stop, abort or CI abort that failed with
+// errRunAdoptionHoldStopRetry: 503 with Retry-After and code
+// run_stop_record_retry. The store's failure is logged under the ref, never
+// sent to the client; prefix (the CI abort's "failed to abort CI run: ")
+// leads the generic message.
+func writeRunStopRecordRetry(w http.ResponseWriter, prefix string, err error) {
+	w.Header().Set("Retry-After", "5")
+	ref := logServerError(w, http.StatusServiceUnavailable, err, "code", "run_stop_record_retry")
+	writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+		"error": prefix + runStopRecordRetryMessage,
+		"code":  "run_stop_record_retry",
+		"ref":   ref,
+	})
+}
+
 // writeStopError answers a failed stop or abort: a stop of a run whose
-// interrupted hold could not be written yet (503 with Retry-After), or one
-// that reached a replica that is not the execution leader (503), is
-// retryable; anything else is a bad request, as before.
+// interrupted hold, or a held run's stopped-by actor, could not be written
+// yet (503 with Retry-After, its cause logged under a ref), or one that
+// reached a replica that is not the execution leader (503), is retryable;
+// anything else is a bad request, as before.
 func writeStopError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errRunAdoptionHoldStopRetry):
-		w.Header().Set("Retry-After", "5")
-		writeError(w, http.StatusServiceUnavailable, err.Error())
+		writeRunStopRecordRetry(w, "", err)
 	case errors.Is(err, errNotExecutionLeader):
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 	default:

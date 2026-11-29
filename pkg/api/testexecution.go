@@ -2985,6 +2985,13 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 			}
 			return err
 		}
+		// The same for a run under its evacuation journal, whose deferral
+		// is an interrupted evacuation hold: written now with the stop's
+		// actor (its reason kept), or the caller retries.
+		if handled, err := tr.stopRunWithPendingEvacuationHoldLocked(test, actor); handled {
+			tr.mu.Unlock()
+			return err
+		}
 	}
 	if interruptedDistributedRunLocked(test) || interruptedEvacuationAwaitingProofLocked(test) {
 		// Already held as interrupted: its outcome is decided by the

@@ -269,8 +269,12 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 	tr.mu.RUnlock()
 	// A run an earlier pass of this term deferred, whose hold is still being
 	// written, is that hold's: the earlier pass offered it to no generator,
-	// so it is not adopted now (runAdoptionHoldRetry).
-	tests = slices.DeleteFunc(tests, tr.runAdoptionHoldPending)
+	// so it is not adopted now (runAdoptionHoldRetry, or the evacuation hold
+	// of a run under its journal). The hold's retry writes it while this
+	// term lasts; the next term decides a run whose hold was never written.
+	tests = slices.DeleteFunc(tests, func(test *ManagedTest) bool {
+		return tr.runAdoptionHoldPending(test) || tr.runEvacuationHoldPending(test)
+	})
 	if len(tests) == 0 {
 		return nil
 	}
@@ -720,8 +724,9 @@ func (tr *TestRunner) holdsGeneratorExecutionTerm(generation uint64, ownerID str
 
 // retryRunAdoptionKeyAccess runs step, retrying it while it fails with
 // errRunAdoptionKeyAccess (a key service that cannot be reached or
-// throttles) or errRunAdoptionStoreUnavailable (a metadata store that cannot
-// serve the run's live tables or rendezvous) until ctx ends, the delay doubling from runAdoptionKeyRetryDelay
+// throttles), errRunAdoptionStoreUnavailable (a metadata store that cannot
+// serve the run's live tables or rendezvous) or errRunAdoptionLiveTableBusy (a
+// live table the run uses that is still busy) until ctx ends, the delay doubling from runAdoptionKeyRetryDelay
 // up to runAdoptionKeyRetryMaxDelay. Any other error is returned at once; a
 // step the window ended before it began is not run (errRunAdoptionPrepDeadline).
 func retryRunAdoptionKeyAccess(ctx context.Context, step func() error) error {
@@ -733,7 +738,7 @@ func retryRunAdoptionKeyAccess(ctx context.Context, step func() error) error {
 			return fmt.Errorf("%w (the window ended before the key-service step began)", errRunAdoptionPrepDeadline)
 		}
 		err := step()
-		if err == nil || !(errors.Is(err, errRunAdoptionKeyAccess) || errors.Is(err, errRunAdoptionStoreUnavailable)) || ctx.Err() != nil {
+		if err == nil || !runAdoptionStepRetryable(err) || ctx.Err() != nil {
 			return err
 		}
 		select {
@@ -743,6 +748,13 @@ func retryRunAdoptionKeyAccess(ctx context.Context, step func() error) error {
 		}
 		delay = min(2*delay, runAdoptionKeyRetryMaxDelay)
 	}
+}
+
+// runAdoptionStepRetryable reports whether err, from a preparation step, is
+// one retrying can change: a key service or metadata store that cannot
+// answer, or a live table that is still busy.
+func runAdoptionStepRetryable(err error) bool {
+	return errors.Is(err, errRunAdoptionKeyAccess) || errors.Is(err, errRunAdoptionStoreUnavailable) || errors.Is(err, errRunAdoptionLiveTableBusy)
 }
 
 // prepareRunAdoptionCandidate opens one candidate's key material, restores
@@ -838,7 +850,7 @@ func (tr *TestRunner) prepareRunAdoptionCandidate(ctx context.Context, b *distri
 		// or the checkpoint.
 		decodeErr = fmt.Errorf("%w (%s)", errRunAdoptionPrepDeadline, strings.TrimPrefix(decodeErr.Error(), errRunAdoptionKeyAccess.Error()+": "))
 	}
-	if errors.Is(decodeErr, errRunAdoptionKeyAccess) || errors.Is(decodeErr, errRunAdoptionStoreUnavailable) || errors.Is(decodeErr, errRunAdoptionPrepDeadline) ||
+	if runAdoptionStepRetryable(decodeErr) || errors.Is(decodeErr, errRunAdoptionPrepDeadline) ||
 		errors.Is(decodeErr, errRunAdoptionKeyMismatch) || errors.Is(decodeErr, errRunAdoptionKeyRefused) {
 		// The checkpoint topology still identifies possible live work, and
 		// key material this controller could not open cannot turn it into a
@@ -852,12 +864,12 @@ func (tr *TestRunner) prepareRunAdoptionCandidate(ctx context.Context, b *distri
 			// Nothing was adopted. The journal's participants may still run, so
 			// keep the run STOPPING as a non-rollback successor would.
 			tr.dropRunRendezvous(test.ID, term)
-			tr.holdInterruptedRunEvacuation(test, term, fmt.Sprintf("controller failover could not use the evacuation journal's prior checkpoint (%v)", decodeErr))
+			tr.holdDeferredRunEvacuation(test, term, fmt.Sprintf("controller failover could not use the evacuation journal's prior checkpoint (%v)", decodeErr))
 			return prep
 		}
 		if rollForward != nil || restart != nil {
 			tr.dropRunRendezvous(test.ID, term)
-			tr.holdInterruptedRunEvacuation(test, term, fmt.Sprintf("controller failover could not use the evacuation journal's next checkpoint (%v)", decodeErr))
+			tr.holdDeferredRunEvacuation(test, term, fmt.Sprintf("controller failover could not use the evacuation journal's next checkpoint (%v)", decodeErr))
 			return prep
 		}
 		if stopping {
@@ -969,7 +981,7 @@ func (tr *TestRunner) holdDeferredRunAdoption(prep runAdoptionPrep, term executi
 		case permanent && prep.rollForward:
 			message = fmt.Sprintf("controller failover could not use the evacuation journal's next checkpoint (%v)", prep.unavailable)
 		}
-		tr.holdInterruptedRunEvacuation(test, term, message)
+		tr.holdDeferredRunEvacuation(test, term, message)
 		return nil
 	}
 	tr.mu.RLock()

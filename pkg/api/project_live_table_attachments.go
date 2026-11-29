@@ -209,7 +209,10 @@ func (s *projectLiveTableService) executeAttachment(ctx context.Context, run *ru
 		digest := sha256.Sum256([]byte(req.Cursor))
 		req.Cursor = prefix + hex.EncodeToString(digest[:])
 	}
-	result, err := rt.table.Execute(ctx, req)
+	// A wait ends when a later term supersedes the actor: its term ended.
+	operationCtx, stop := rt.operationContext(ctx)
+	result, err := rt.table.Execute(operationCtx, req)
+	stop()
 	if !s.tr.projectLiveTableTermCurrent(run.projectTerm) {
 		return livetable.Result{}, &livetable.Error{Code: livetable.CodeUnavailable, Message: "project table owner changed before response", OutcomeUnknown: req.Operation != livetable.OpRead && req.Operation != livetable.OpReadColumn}
 	}

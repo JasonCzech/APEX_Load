@@ -555,12 +555,20 @@ run:
   (5xx), and a credential the service rejects or that cannot be obtained (an
   expired token or bad signature, Azure Key Vault 401, a missing workload
   identity). A metadata-store error while the run's live tables or rendezvous
-  are listed, claimed or read, or its project tables attached (a store
-  restarting or failing over, a statement or connect timeout), is retried the
-  same way and holds the run if it lasts the window; the store's answer about
-  that state itself (missing, claimed by another term, closed, corrupt, over its
-  recovery limit, changed under the restore, or its project gone) ends the run
-  as before.
+  are listed, claimed or read, its project tables attached, or the project's
+  live table policy or the run initiator's permission to write those tables
+  read (a store restarting or failing over, a statement or connect timeout), is
+  retried the same way and holds the run if it lasts the window; the store's
+  answer about that state itself (missing, claimed by another term, closed,
+  corrupt, over its recovery limit, changed under the restore, its project
+  gone, live tables disabled for the domain, or the initiator no longer active
+  or allowed) ends the run as before. A live table this controller cannot
+  restore yet for a reason that ends on its own is retried the same way: a
+  project table still served by this process's actor of an ended term (a term
+  rotation in the same process; the calls waiting in that actor end at once,
+  so it drains within a retry), being checkpointed for an idle release, or with
+  an operation still in flight, and live table recovery memory held for the
+  moment by other runs being prepared.
 - A failure that retrying cannot change holds the run at once: its key material
   was sealed by another key (its key id names a key that is not configured, or
   the key rejects it), the ciphertext lacks its KMS encryption context, or the
@@ -575,20 +583,28 @@ run:
   hold itself cannot be written (the metadata store failed), it is retried in
   the background while that leader's term lasts and until shutdown; meanwhile
   the run shows `RUNNING` with no runtime, and a later takeover pass of the same
-  term leaves it to that hold. An operator stop or CI abort of such a run writes
-  the hold at once, as a stopping run, with the stop's actor: it then ends
-  `ABORTED` (a run whose outcome was already decided `FAILED` keeps it). If that
-  write fails too, the stop answers `503` with `Retry-After`, and the background
-  retry writes the stop (with its actor) once the store answers; retrying the
-  stop is safe. A stop that arrives once the retry can no longer write the hold
-  (its term ended, or the controller is shutting down) takes the ordinary stop
-  path.
+  term leaves it to that hold (the hold is never written over a run that has a
+  runtime). An operator stop or CI abort of such a run writes the hold at once,
+  as a stopping run, with the stop's actor. An operator stop then ends it
+  `ABORTED`, except that a run whose outcome was already decided `FAILED` keeps
+  `FAILED`; a CI abort records its reason and ends it `ABORTED`. A run still
+  under its evacuation journal is held as an interrupted evacuation instead: a
+  stop or CI abort writes that hold at once with the stop's actor and, as for an
+  already-held run, changes nothing else (the hold's reason is kept, a CI
+  abort's reason is not recorded, and the attestation or the generators' proof
+  decides the outcome). If that write fails too, the stop answers `503` with
+  `Retry-After`, and the background retry writes the hold (with the stop's
+  actor) once the store answers; retrying the stop is safe. A stop that arrives
+  once the retry can no longer write the hold (its term ended, or the
+  controller is shutting down) takes the ordinary stop path.
 - A stop, abort or CI abort of a run that is already held (as interrupted, or
   as an interrupted evacuation) answers successfully and changes nothing but
   who stopped it, if no one was recorded yet: no stop reaches the generators,
   and the held reason, with its decided outcome, is kept. If recording who
   stopped it fails, the request answers `503` with `Retry-After`; nothing else
-  changed. A stop or abort that reaches a replica that is not the execution
+  changed. These `503` answers carry the code `run_stop_record_retry` and a
+  `ref`; the store's error is in the controller log under that ref, not in the
+  answer. A stop or abort that reaches a replica that is not the execution
   leader answers `503`; retry it against the leader. A CI abort that fails for
   any other reason answers `409`.
 

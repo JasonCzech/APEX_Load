@@ -587,7 +587,8 @@ func (tr *TestRunner) restoreRunLiveTables(ctx context.Context, test *ManagedTes
 	}
 	if err := tr.liveTableBudgetError(test.ProjectID, run.budget, replacing); err != nil {
 		tr.liveTablesMu.Unlock()
-		return err
+		// Other preparations' recovery reservations end with them.
+		return markedError{err: err, mark: errRunAdoptionLiveTableBusy}
 	}
 	tr.liveTablesRecoveryReserved += run.budget
 	if tr.liveTablesRecoveryByProject == nil {

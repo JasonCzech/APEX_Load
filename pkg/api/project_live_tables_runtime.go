@@ -210,6 +210,34 @@ func (s *projectLiveTableService) unreserve(project string, budget int64) {
 		delete(s.tr.liveTablesRecoveryByProject, project)
 	}
 }
+
+// retirePriorTermActorLocked removes prior, the actor of another term than
+// the caller's, from the map so the caller can load its own, once nothing
+// uses it. An actor of the current term is never removed for a caller whose
+// term ended after it was captured (storage.ErrLiveTableFenced). An ended
+// term's actor still serving its last calls (an HA-20 rotation in this
+// process) has its waits ended now, so its pins drain within a retry rather
+// than at their own deadlines (errRunAdoptionLiveTableBusy). The caller holds
+// liveTablesMu.
+func (s *projectLiveTableService) retirePriorTermActorLocked(prior *projectLiveTableRuntime) error {
+	if s.tr.projectLiveTableTermCurrent(prior.term) {
+		return storage.ErrLiveTableFenced
+	}
+	ready := false
+	select {
+	case <-prior.ready:
+		ready = true
+	default:
+	}
+	prior.supersedeLocked()
+	if !ready || prior.pins != 0 {
+		return liveTableBusyError("project table prior owner is draining")
+	}
+	prior.evicting = true
+	delete(s.tr.projectLiveTables, prior.instanceID)
+	return nil
+}
+
 func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expected string) (*projectLiveTableRuntime, error) {
 	term, err := s.require(ctx, project)
 	if err != nil {
@@ -231,23 +259,15 @@ func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expe
 	}
 	s.tr.liveTablesMu.Lock()
 	if prior := s.tr.projectLiveTables[d.CurrentInstanceID]; prior != nil && prior.term != term {
-		ready := false
-		select {
-		case <-prior.ready:
-			ready = true
-		default:
-		}
-		if !ready || prior.pins != 0 {
+		if err := s.retirePriorTermActorLocked(prior); err != nil {
 			s.tr.liveTablesMu.Unlock()
-			return nil, errors.New("project table prior owner is draining")
+			return nil, err
 		}
-		prior.evicting = true
-		delete(s.tr.projectLiveTables, d.CurrentInstanceID)
 	}
 	if rt := s.tr.projectLiveTables[d.CurrentInstanceID]; rt != nil && rt.term == term {
 		if rt.evicting {
 			s.tr.liveTablesMu.Unlock()
-			return nil, errors.New("project live table is checkpointing for idle release")
+			return nil, liveTableBusyError("project live table is checkpointing for idle release")
 		}
 		ready := rt.ready
 		s.tr.liveTablesMu.Unlock()
@@ -270,7 +290,7 @@ func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expe
 		rt.mu.Unlock()
 		if !rt.table.Stats().Unavailable {
 			if !s.pin(rt) {
-				return nil, errors.New("project table changed during acquisition")
+				return nil, liveTableBusyError("project table changed during acquisition")
 			}
 			return rt, nil
 		}
@@ -280,7 +300,7 @@ func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expe
 		s.tr.liveTablesMu.Lock()
 		if s.tr.projectLiveTables[rt.instanceID] != rt || rt.pins != 0 {
 			s.tr.liveTablesMu.Unlock()
-			return nil, errors.New("project table recovery is waiting for in-flight operations")
+			return nil, liveTableBusyError("project table recovery is waiting for in-flight operations")
 		}
 		rt.evicting = true
 		delete(s.tr.projectLiveTables, rt.instanceID)
@@ -296,11 +316,12 @@ func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expe
 			return nil, errors.Join(err, cleanupErr)
 		}
 		if err = s.reserve(project, budget); err != nil {
-			return nil, err
+			// Other preparations' recovery reservations end with them.
+			return nil, markedError{err: err, mark: errRunAdoptionLiveTableBusy}
 		}
 	}
 	defer s.unreserve(project, budget)
-	rt := &projectLiveTableRuntime{term: term, definition: *d, budget: 0, projectID: project, instanceID: d.CurrentInstanceID, ready: make(chan struct{}), attachments: map[string]storage.ProjectLiveTableAttachment{}, lastUsed: time.Now()}
+	rt := &projectLiveTableRuntime{term: term, definition: *d, budget: 0, projectID: project, instanceID: d.CurrentInstanceID, ready: make(chan struct{}), superseded: make(chan struct{}), attachments: map[string]storage.ProjectLiveTableAttachment{}, lastUsed: time.Now()}
 	s.tr.liveTablesMu.Lock()
 	if existing := s.tr.projectLiveTables[d.CurrentInstanceID]; existing != nil && existing.term == term {
 		s.tr.liveTablesMu.Unlock()
