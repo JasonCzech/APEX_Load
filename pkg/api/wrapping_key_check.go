@@ -222,7 +222,9 @@ func verifyInstallationWrappingKeyStatus(ctx context.Context, store installation
 		if rebind {
 			swapped, err := storeInstallationKeyCanaries(ctx, store, raw, nil, active)
 			if err != nil {
-				return status, err
+				// A refused active key is not a completed check: the rebind
+				// waits for a check that can seal.
+				return status, activeKeyRefusal(err)
 			}
 			if !swapped {
 				continue
@@ -232,6 +234,11 @@ func verifyInstallationWrappingKeyStatus(ctx context.Context, store installation
 			continue
 		}
 		if len(set.Canaries) == 0 {
+			// The active key alone first: in a ring, its refusal would read as
+			// an outage when another key fails transiently.
+			if err := activeWrappingKeyRoundTrip(ctx, active); err != nil {
+				return status, activeKeyRefusal(fmt.Errorf("use the active wrapping key: %w", err))
+			}
 			if probe != nil {
 				found, err := probe(ctx, wrapper)
 				if err != nil {
@@ -505,6 +512,38 @@ type wrappingKeyCheck struct {
 	unreachable error
 	watching    bool
 	health      time.Duration
+	// refusedWhileLeading is a refusal of the active key the background
+	// recheck saw while this controller led: like the periodic check, it
+	// degrades readiness and leaves leadership alone.
+	refusedWhileLeading error
+}
+
+// leadingRefusal is the refusal the background recheck saw while leading,
+// or nil.
+func (c *wrappingKeyCheck) leadingRefusal() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.refusedWhileLeading
+}
+
+func (c *wrappingKeyCheck) recordLeadingRefusal(err error) {
+	c.mu.Lock()
+	c.refusedWhileLeading = err
+	c.mu.Unlock()
+}
+
+// wrappingKeyCondition names the kind of a check's refusal, for logging each
+// kind once.
+func wrappingKeyCondition(err error) string {
+	switch {
+	case errors.Is(err, errInstallationWrappingKeyRefused):
+		return "refused"
+	case errors.Is(err, errInstallationWrappingKeyUnverified):
+		return "unverified"
+	case errors.Is(err, errInstallationWrappingKeyMismatch):
+		return "mismatch"
+	}
+	return ""
 }
 
 // unreachableError is the last periodic active-key check's failure, or nil.
@@ -621,7 +660,7 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 	var transientSince time.Time
 	mismatchSeen := false
 	delay := time.Second
-	reported := false
+	reported := ""
 	var refusedWait time.Duration
 	for {
 		status, err := verifyInstallationWrappingKeyStatus(ctx, store, s.runner.continuityKeyWrapper, rebind, s.installationSealedDataProbe)
@@ -642,7 +681,7 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 				// only repeat the warning.
 				s.recheckInstallationWrappingKey(ctx, store, false)
 			}
-			if reported {
+			if reported != "" {
 				slog.Info("the configured wrapping key now matches this installation; contending for execution leadership")
 			}
 			s.watchActiveWrappingKey(ctx)
@@ -653,7 +692,8 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 			mismatchSeen, transientSince = true, time.Time{}
 			s.wrappingKey.record(err)
 			refused := errors.Is(err, errInstallationWrappingKeyRefused)
-			if !reported {
+			if condition := wrappingKeyCondition(err); condition != reported {
+				// Each distinct condition is logged once.
 				message, remediation := "refusing execution leadership: wrapping key mismatch", wrappingKeyMismatchGuidance
 				switch {
 				case refused:
@@ -664,7 +704,7 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 				slog.Error(message,
 					"error", boundedtext.TruncateUTF8(scrub.Value(err.Error(), scrub.Policy{}), 2048),
 					"remediation", remediation)
-				reported = true
+				reported = condition
 			}
 			wait = s.wrappingKey.mismatchRetry()
 			if refused {
@@ -768,9 +808,23 @@ func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store insta
 				s.wrappingKey.rebindUsed = true
 				s.wrappingKey.mu.Unlock()
 			}
+			if errors.Is(err, errInstallationWrappingKeyRefused) && s.leadership != nil && s.leadership.IsLeader() {
+				// While leading, a refusal of the active key is treated like the
+				// periodic check's: readiness is degraded, no mismatch is
+				// recorded, and leadership is left alone. Not leading, it keeps
+				// the controller from contending (below).
+				if s.wrappingKey.leadingRefusal() == nil {
+					slog.Error("the key service refuses this controller's active wrapping key; continue-policy runs this controller would adopt at a takeover would be held",
+						"error", boundedtext.TruncateUTF8(scrub.Value(err.Error(), scrub.Policy{}), 2048),
+						"remediation", wrappingKeyRefusedGuidance)
+				}
+				s.wrappingKey.recordLeadingRefusal(err)
+				continue
+			}
 			if errors.Is(err, errInstallationWrappingKeyMismatch) {
-				first := s.wrappingKey.mismatchError() == nil
+				first := wrappingKeyCondition(s.wrappingKey.mismatchError()) != wrappingKeyCondition(err)
 				s.wrappingKey.record(err)
+				s.wrappingKey.recordLeadingRefusal(nil)
 				if first {
 					remediation := wrappingKeyMismatchGuidance
 					switch {
@@ -783,10 +837,13 @@ func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store insta
 						"error", boundedtext.TruncateUTF8(scrub.Value(err.Error(), scrub.Policy{}), 2048),
 						"remediation", remediation)
 				}
-				// On every refusal, not only the first: a term acquired while the
+				// On every mismatch, not only the first: a term acquired while the
 				// mismatch was being recorded (the contend gate had passed) is
-				// given up at the next check. It is a no-op while not leading.
-				s.stepDownForWrappingKeyMismatch()
+				// given up at the next check. It is a no-op while not leading. A
+				// refusal reaches here only while not leading.
+				if !errors.Is(err, errInstallationWrappingKeyRefused) {
+					s.stepDownForWrappingKeyMismatch()
+				}
 				continue
 			}
 			if err != nil {
@@ -799,6 +856,7 @@ func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store insta
 				slog.Info("verified the wrapping key against this installation")
 			}
 			s.wrappingKey.record(nil)
+			s.wrappingKey.recordLeadingRefusal(nil)
 			s.recordWrappingKeyStatus(status)
 			switch {
 			case status.previousUnrecorded == 0:

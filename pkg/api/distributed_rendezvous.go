@@ -138,7 +138,7 @@ func (tr *TestRunner) prepareGroupRendezvous(ctx context.Context, test *ManagedT
 			return claimErr
 		})
 		if e != nil {
-			return e
+			return runAdoptionStoreError(e)
 		}
 		var snapshot rendezvous.Snapshot
 		if e = json.Unmarshal(r.Snapshot, &snapshot); e != nil {

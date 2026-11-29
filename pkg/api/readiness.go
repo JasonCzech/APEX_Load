@@ -918,7 +918,13 @@ func (s *Server) metadataStoreReadiness(ctx context.Context) SystemReadinessChec
 		// controller contends unverified and completes the check later.
 		degraded = append(degraded, degradation{"wrapping_key_unverified", "the wrapping key is not verified against this installation yet; do not rotate it"})
 	}
-	if s.wrappingKey.unreachableError() != nil {
+	unreachable := s.wrappingKey.unreachableError()
+	if refusal := s.wrappingKey.leadingRefusal(); refusal != nil || errors.Is(unreachable, keywrap.ErrKeyServiceRefused) {
+		// While contending or leading, a refusal of the active key (seen by
+		// the periodic check or the background recheck) degrades readiness;
+		// not contending, it is not ready (above).
+		degraded = append(degraded, degradation{"wrapping_key_refused", "the key service refuses this controller's active wrapping key; a takeover by this controller would hold continue-policy runs"})
+	} else if unreachable != nil {
 		// The periodic check could not seal and open with the active key: a
 		// takeover now would hold the continue-policy runs.
 		degraded = append(degraded, degradation{"wrapping_key_unreachable", "the active wrapping key could not be used at the last periodic check; a takeover by this controller would hold continue-policy runs"})

@@ -540,7 +540,7 @@ func (tr *TestRunner) restoreRunLiveTables(ctx context.Context, test *ManagedTes
 	}
 	records, err := state.ListLiveTablesForRun(ctx, test.ID, test.ProjectID)
 	if err != nil {
-		return err
+		return runAdoptionStoreError(err)
 	}
 	normalized, err := normalizeDataPoolBindingIntent(test.DataPools)
 	if err != nil {
@@ -627,14 +627,14 @@ func (tr *TestRunner) restoreRunLiveTables(ctx context.Context, test *ManagedTes
 			return unrecoverableLiveTableRestore(errors.New("live table is not recoverable"))
 		}
 		if err := state.ClaimLiveTable(ctx, record.ID, liveStorageTerm(term)); err != nil {
-			return err
+			return runAdoptionStoreError(err)
 		}
 		recovery, err := state.ReadLiveTableRecovery(ctx, record.ID, test.ProjectID)
 		if errors.Is(err, storage.ErrLiveTableCorrupt) {
 			return unrecoverableLiveTableRestore(err)
 		}
 		if err != nil {
-			return err
+			return runAdoptionStoreError(err)
 		}
 		recoveryBytes += len(recovery.Checkpoint) + len(record.SeedMetadata)
 		for _, entry := range recovery.Entries {

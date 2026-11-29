@@ -73,17 +73,30 @@ func reconciledInterruptedRunHoldReason(status, reason string) string {
 // leads the recorded error. Any runtime and generator handles a failed
 // adoption bound to the run are released; a later proof of this term redials.
 func (tr *TestRunner) holdInterruptedDistributedRun(test *ManagedTest, detail string) error {
+	return tr.holdInterruptedDistributedRunUnder(test, detail, nil, nil)
+}
+
+// holdInterruptedDistributedRunUnder is holdInterruptedDistributedRun under
+// term's fence when term is set (it fails once the term is not this
+// process's), and only while wanted (called with tr.mu held) reports the
+// hold is still wanted, when set.
+func (tr *TestRunner) holdInterruptedDistributedRunUnder(test *ManagedTest, detail string, term *executionLeaseTerm, wanted func(*ManagedTest) bool) error {
 	message := interruptedDistributedStopReason
 	if detail = strings.TrimSpace(withoutInterruptedDistributedStopReason(detail)); detail != "" {
 		message = boundedtext.TruncateUTF8(scrub.Value(detail, scrub.Policy{}), 1024) + "; " + interruptedDistributedStopReason
 	}
 	tr.mu.Lock()
-	if tr.tests[test.ID] != test || !runAdoptionStatus(test.Status) {
-		// Replaced, removed or already terminal: nothing is left to hold.
+	if tr.tests[test.ID] != test || !runAdoptionStatus(test.Status) || (wanted != nil && !wanted(test)) {
+		// Replaced, removed, already terminal, or no longer wanted: nothing
+		// is left to hold.
 		tr.mu.Unlock()
 		return nil
 	}
-	if err := tr.claimTestExecutionFence(test); err != nil {
+	claim := tr.claimTestExecutionFence
+	if term != nil {
+		claim = func(test *ManagedTest) error { return tr.claimTestExecutionFenceWithTerm(test, *term) }
+	}
+	if err := claim(test); err != nil {
 		tr.mu.Unlock()
 		return err
 	}

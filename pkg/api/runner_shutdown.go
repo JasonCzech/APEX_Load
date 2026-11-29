@@ -28,6 +28,7 @@ func (tr *TestRunner) beginShutdown() {
 	tr.mu.Lock()
 	tr.shuttingDown = true
 	tr.mu.Unlock()
+	tr.stopRunAdoptionHoldRetries()
 	tr.stopProjectLiveTableLeadership()
 	// The archive worker's context is canceled immediately afterward by the
 	// server. Close its retained directory stream without delaying listener
