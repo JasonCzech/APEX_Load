@@ -664,6 +664,18 @@ func (s *Server) handleUnpinComparisonBaseline(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, maskManagedTest(test))
 }
 
+// writeStopError answers a failed stop or abort: a stop of a run whose
+// interrupted hold could not be written yet is retryable (503 with
+// Retry-After); anything else is a bad request, as before.
+func writeStopError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errRunAdoptionHoldStopRetry) {
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	writeError(w, http.StatusBadRequest, err.Error())
+}
+
 func (s *Server) handleStopTest(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
@@ -671,7 +683,7 @@ func (s *Server) handleStopTest(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	actorType, actorSubject, actorDisplayName := s.resolveAuditActor(r)
 	if err := s.runner.StopTestAsActor(id, testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName}); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeStopError(w, err)
 		return
 	}
 	projectID := ""
@@ -694,7 +706,7 @@ func (s *Server) handleAbortTest(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	actorType, actorSubject, actorDisplayName := s.resolveAuditActor(r)
 	if err := s.runner.AbortTestAsActor(id, testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName}); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeStopError(w, err)
 		return
 	}
 	projectID := ""

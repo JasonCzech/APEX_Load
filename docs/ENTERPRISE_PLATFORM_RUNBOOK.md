@@ -406,17 +406,25 @@ Vault 403 or 404; AWS KMS `AccessDeniedException`, `DisabledException`,
 or pending deletion, or the controller's identity may not use it. That is not a
 mismatch: it says nothing about which key the installation knows. The rules:
 
-- A controller that is not leading does not contend while its active key is
-  refused: it logs `refusing execution leadership: the key service refuses the
-  active wrapping key` (at start-up) or `the installation refuses this
-  controller's wrapping key` (on a later check), reports `not_ready` (`reason:
-  wrapping_key_refused`), and rechecks from every 30 seconds backing off to
-  every 4 minutes. It contends once a check succeeds. A refusal does not use up
-  a requested rebind.
+- Two checks keep a controller that is not leading from contending while its
+  active key is refused: the start-up check, and the background recheck (which
+  runs while a start-up check could not complete, or a previous key's canary
+  is not recorded yet). The controller logs `refusing execution leadership: the
+  key service refuses the active wrapping key` (at start-up) or `the
+  installation refuses this controller's wrapping key` (in the recheck), reports
+  `not_ready` (`reason: wrapping_key_refused`), and rechecks from every 30
+  seconds backing off to every 4 minutes. It contends once a check succeeds. A
+  refusal does not use up a requested rebind.
 - A leading controller whose active key becomes refused keeps leading: the
   periodic check (below) or the background recheck reports `degraded` (`reason:
   wrapping_key_refused`), no mismatch is recorded, and no run is handed off. A
-  takeover by that controller would hold the continue-policy runs.
+  takeover by that controller would hold the continue-policy runs. A refusal
+  the background recheck saw while leading blocks contention once that
+  leadership is lost, as above.
+- The periodic check never blocks contention: a follower whose active key
+  becomes refused after it was verified keeps contending (blocking it could
+  leave no leader if every controller's key were refused) and reports
+  `degraded` (`reason: wrapping_key_refused`).
 - A key the installation does not know (a mismatch) is different: a leading
   controller steps down, as described below.
 
@@ -506,8 +514,9 @@ reasons, in order: `wrapping_key_rebind_set`, `wrapping_key_unverified`,
 `wrapping_key_unreachable`, `wrapping_key_canary_set_full`,
 `wrapping_key_previous_unrecorded`; the first that applies is the reason, and the
 message names every one that applies. `wrapping_key_refused` is therefore
-`not_ready` for a controller kept from contending and `degraded` for one that
-contends or leads.
+`not_ready` for a controller the start-up check or the background recheck keeps
+from contending, and `degraded` for one that contends or leads (the periodic
+check, or a recheck while leading).
 
 Once a controller contends, it seals and opens a random value with its active key
 every 5 minutes (two key-service calls). While that fails (the key service
@@ -515,8 +524,9 @@ stopped answering, a permission was removed, the key was disabled after
 start-up), the check is repeated from every 30 seconds backing off to every 5
 minutes and `metadata_store` is `degraded` (`reason: wrapping_key_refused` for a
 refusal, `wrapping_key_unreachable` otherwise): a takeover by that controller
-now would hold the continue-policy runs. It does not affect leadership. The check sees only the active key; a previous key that
-stopped working is not noticed until a takeover needs it.
+now would hold the continue-policy runs. It affects neither leadership nor
+contention. The check sees only the active key; a previous key that stopped
+working is not noticed until a takeover needs it.
 
 During a takeover the new leader prepares every orphaned run (opens its key
 material and records its adoption intent), one run per worker, up to 64 at a
@@ -543,9 +553,12 @@ run:
   (5xx), and a credential the service rejects or that cannot be obtained (an
   expired token or bad signature, Azure Key Vault 401, a missing workload
   identity). A metadata-store error while the run's live tables or rendezvous
-  are listed, claimed or read (a store restarting or failing over) is retried
-  the same way; an answer about that state itself (missing, claimed by another
-  term, closed, corrupt) ends the run as before.
+  are listed, claimed or read, or its project tables attached (a store
+  restarting or failing over, a statement or connect timeout), is retried the
+  same way and holds the run if it lasts the window; the store's answer about
+  that state itself (missing, claimed by another term, closed, corrupt, over its
+  recovery limit, changed under the restore, or its project gone) ends the run
+  as before.
 - A failure that retrying cannot change holds the run at once: its key material
   was sealed by another key (its key id names a key that is not configured, or
   the key rejects it), the ciphertext lacks its KMS encryption context, or the
@@ -558,10 +571,14 @@ run:
   `STOPPING` until its generators confirm its work stopped (or an administrator
   attests it); it then ends `FAILED`, or `ABORTED` for an operator stop. When the
   hold itself cannot be written (the metadata store failed), it is retried in
-  the background until it lands; meanwhile the run shows `RUNNING` with no
-  runtime, a later takeover pass of the same leader leaves it to that hold, and
-  an operator stop or CI abort of it is accepted and recorded on the hold, so
-  the run ends `ABORTED`. The
+  the background while that leader's term lasts and until shutdown; meanwhile
+  the run shows `RUNNING` with no runtime, and a later takeover pass of the same
+  term leaves it to that hold. An operator stop or CI abort of such a run writes
+  the hold at once, as a stopping run, with the stop's actor: it then ends
+  `ABORTED` (a run whose outcome was already decided `FAILED` keeps it). If that
+  write fails too, the stop answers `503` with `Retry-After`: retry it. A stop
+  that arrives once the retry can no longer write the hold (its term ended, or
+  the controller is shutting down) takes the ordinary stop path. The
   runs that were prepared are claimed, and recovery completes: a key-service
   fault never keeps admission closed, and the takeover is neither retried nor
   handed to another controller for runs that could not be prepared.

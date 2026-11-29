@@ -944,10 +944,14 @@ func (tr *TestRunner) holdDeferredRunAdoption(prep runAdoptionPrep, term executi
 	test := prep.test
 	tr.dropRunRendezvous(test.ID, term)
 	permanent := errors.Is(prep.unavailable, errRunAdoptionKeyMismatch) || errors.Is(prep.unavailable, errRunAdoptionKeyRefused)
-	if permanent {
+	store := errors.Is(prep.unavailable, errRunAdoptionStoreUnavailable)
+	switch {
+	case permanent:
 		slog.Warn("run adoption key material cannot be opened with this controller's wrapping key; holding the run as interrupted", "test_id", test.ID, "error", prep.unavailable)
-	} else {
-		slog.Warn("run adoption key material could not be opened within the preparation window; holding the run as interrupted", "test_id", test.ID, "error", prep.unavailable)
+	case store:
+		slog.Warn("the run's adoption state could not be read from the metadata store within the preparation window; holding the run as interrupted", "test_id", test.ID, "error", prep.unavailable)
+	default:
+		slog.Warn("the run could not be prepared for adoption within the preparation window; holding the run as interrupted", "test_id", test.ID, "error", prep.unavailable)
 	}
 	tr.mu.RLock()
 	journal := interruptedRunEvacuation(test.continuityCheckpoint)
@@ -955,7 +959,10 @@ func (tr *TestRunner) holdDeferredRunAdoption(prep runAdoptionPrep, term executi
 	if journal {
 		// Still under its evacuation journal: the journal's participants may
 		// run, and the evacuation hold keeps it reachable by its attestation.
-		message := fmt.Sprintf("controller failover could not open the run's key material in time (%v)", prep.unavailable)
+		message := fmt.Sprintf("controller failover could not prepare the run for adoption in time (%v)", prep.unavailable)
+		if store {
+			message = fmt.Sprintf("controller failover could not read the run's adoption state from the metadata store in time (%v)", prep.unavailable)
+		}
 		switch {
 		case permanent && prep.rollback:
 			message = fmt.Sprintf("controller failover could not use the evacuation journal's prior checkpoint (%v)", prep.unavailable)

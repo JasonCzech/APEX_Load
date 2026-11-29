@@ -704,7 +704,7 @@ func (tr *TestRunner) restoreRunLiveTables(ctx context.Context, test *ManagedTes
 			interruptedFinalization = true
 			final, err := seedStore.GetLiveTableFinalization(ctx, record.ID, test.ProjectID)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return err
+				return runAdoptionStoreError(err)
 			}
 			rt.final = final
 		}
@@ -718,7 +718,7 @@ func (tr *TestRunner) restoreRunLiveTables(ctx context.Context, test *ManagedTes
 			return err
 		}
 	} else if err := tr.projectLiveTableService().attachRun(ctx, test, run, normalized, true); err != nil {
-		return err
+		return runAdoptionStoreError(err)
 	}
 	if run.budget > liveTableRunBudget {
 		return errors.New("live table recovery run budget exceeded")
