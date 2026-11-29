@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -163,9 +164,14 @@ func (c *collectionSourceCache) evictReplacedLocked(ctx context.Context, need in
 	if !ok || c.tr == nil || need <= 0 {
 		return false, nil
 	}
+	// Only a source of the intent's stored replaced set can be evicted
+	// (DeleteRunArchiveCollectionSource refuses any other). One this
+	// collection knows as replaced but whose stage-time record failed is
+	// recorded first; if that fails too, it stays cached and is not counted.
+	stored := c.storedReplacedLocked()
 	sizes := map[string]int64{}
 	for target, anchor := range c.intent.CachedSources {
-		if !c.replaced[target] {
+		if !c.replaced[target] || !stored[target] {
 			continue
 		}
 		bytes, err := size(target, anchor)
@@ -207,6 +213,46 @@ func (c *collectionSourceCache) evictReplacedLocked(ctx context.Context, need in
 		}
 	}
 	return evicted, nil
+}
+
+// storedReplacedLocked returns the intent's stored replaced set, first adding
+// the cached sources this collection knows as replaced but the store does not
+// list yet (their stage-time record failed). A failed addition leaves the set
+// as stored. The caller holds c.mu.
+func (c *collectionSourceCache) storedReplacedLocked() map[string]bool {
+	stored := make(map[string]bool, len(c.intent.ReplacedSources))
+	for _, target := range c.intent.ReplacedSources {
+		stored[target] = true
+	}
+	next := append([]string(nil), c.intent.ReplacedSources...)
+	for target := range c.intent.CachedSources {
+		if c.replaced[target] && !stored[target] {
+			next = append(next, target)
+		}
+	}
+	if len(next) == len(c.intent.ReplacedSources) {
+		return stored
+	}
+	recorder, ok := c.store.(runArchiveReplacedSourceStore)
+	if !ok || c.tr == nil {
+		return stored
+	}
+	slices.Sort(next)
+	var saved bool
+	err := c.tr.trackDurableWrite(func() error {
+		var err error
+		saved, err = recorder.RecordRunArchiveCollectionReplacedSources(c.intent.TestID, c.intent.IntentToken, next, c.lease, c.owner)
+		return err
+	})
+	if err != nil || !saved {
+		slog.Warn("replaced archive sources could not be recorded before an eviction; they stay cached", "test_id", c.intent.TestID, "error", err)
+		return stored
+	}
+	c.intent.ReplacedSources = next
+	for _, target := range next {
+		stored[target] = true
+	}
+	return stored
 }
 
 // localTargetBytes is what target's cached copies take on this root.

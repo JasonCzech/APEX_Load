@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -39,8 +40,12 @@ func collectionCacheCleanupContextError(ctx context.Context) error {
 // Discover local copies, not global SQL jobs: controllers may use independent
 // staging roots. SQL anchors remain available to every controller until normal
 // test retention removes them. A local copy of an expected source that no
-// anchor names is pruned (pruneUnanchoredCollectionTargets); other unanchored
-// entries are left alone.
+// anchor names is pruned (pruneUnanchoredCollectionTargets); once a resolved
+// intent's publication is confirmed, every copy the archive collected and
+// every replaced source's copy is retired (another source's uncollected copy
+// is kept); and the directory of a collection whose test is gone, or whose
+// test's current intent has another token, is reclaimed
+// (reclaimOrphanCollectionCache).
 func discoverCollectionCacheCleanupCandidates(ctx context.Context, root *os.Root) ([]collectionCacheCleanupCandidate, error) {
 	// Match the physical-admission entry bound so a valid admitted cache cannot
 	// strand later candidates behind a smaller discovery limit.
@@ -143,7 +148,10 @@ func (tr *TestRunner) retirePublishedCollectionCaches(ctx context.Context) error
 func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *os.Root, candidate collectionCacheCleanupCandidate) error {
 	intent, err := tr.archiveCollectionStore().GetRunArchiveCollection(candidate.testID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		// Reclaimed only when the test itself is gone (its intent went with
+		// it); a test row that no longer matches the intent's run identity
+		// keeps its copies, so a stale identity never grants deletion.
+		return tr.reclaimOrphanCollectionCache(ctx, root, candidate)
 	}
 	if err != nil {
 		return err
@@ -152,7 +160,7 @@ func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *
 	// copies on this root are pruned below. Published copies are retired only
 	// for a resolved one.
 	if intent == nil || intent.IntentToken != candidate.token {
-		return nil
+		return tr.reclaimOrphanCollectionCache(ctx, root, candidate)
 	}
 	lockCtx, cancel := context.WithTimeout(ctx, time.Second)
 	release, err := lockArchivePublicationSource(lockCtx, candidate.testID)
@@ -247,11 +255,23 @@ func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *
 	}
 	sort.Strings(targets)
 	for _, target := range targets {
-		if !localTargets[target] || !confirmed[target] {
+		if !localTargets[target] {
 			continue
 		}
 		if err := collectionCacheCleanupContextError(ctx); err != nil {
 			return err
+		}
+		if !confirmed[target] {
+			// Anchored but not collected by the published archive. A replaced
+			// source's copy (dropped by its deadline, its slot or a failed
+			// load) is never read again and is removed. Any other source's
+			// copy may hold evidence the archive lacks and is kept.
+			if slices.Contains(intent.ReplacedSources, target) {
+				if err := removeUncollectedCollectionCopy(ctx, tokenRoot, target, intent.CachedSources[target]); err != nil {
+					return err
+				}
+			}
+			continue
 		}
 		source, err := cache.load(ctx, target)
 		if err != nil {
@@ -287,6 +307,113 @@ func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *
 			return err
 		}
 	}
+	return nil
+}
+
+// removeUncollectedCollectionCopy removes this root's copies of target, an
+// anchored source the confirmed publication did not collect, under the cache
+// capacity lock. The caller holds the run's publication source lock.
+func removeUncollectedCollectionCopy(ctx context.Context, tokenRoot *os.Root, target string, anchor storage.RunArchiveCollectionSource) error {
+	name := sha256BytesHex([]byte(target))
+	info, err := tokenRoot.Lstat(filepath.Join(name, anchor.ReceiptSHA256))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("anchored collection source is not a directory")
+	}
+	unlock, err := lockArchiveNamespace(ctx, "_collection_locks", "capacity.lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := collectionCacheCleanupContextError(ctx); err != nil {
+		return err
+	}
+	if err := tokenRoot.RemoveAll(name); err != nil {
+		return err
+	}
+	return syncOpenedArchiveDirectory(tokenRoot)
+}
+
+// collectionCacheOrphaned says no collection can read the candidate's
+// directory again: its test is gone (deleting a test deletes its intent), or
+// the test's current intent carries another token. A test that still exists
+// without a matching current intent (its run identity changed) is not
+// orphaned here: a mismatched identity never grants deletion.
+func (tr *TestRunner) collectionCacheOrphaned(candidate collectionCacheCleanupCandidate) (bool, error) {
+	intent, err := tr.archiveCollectionStore().GetRunArchiveCollection(candidate.testID)
+	if err == nil {
+		return intent != nil && intent.IntentToken != candidate.token, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	if _, err := tr.testStore.GetTest(candidate.testID); errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	} else if err != nil {
+		return false, err
+	}
+	return false, nil
+}
+
+// reclaimOrphanCollectionCache removes this root's cache directory of an
+// orphaned collection (collectionCacheOrphaned). It waits for nothing; a run
+// whose source lock is busy is left for the next pass.
+func (tr *TestRunner) reclaimOrphanCollectionCache(ctx context.Context, root *os.Root, candidate collectionCacheCleanupCandidate) error {
+	if orphaned, err := tr.collectionCacheOrphaned(candidate); err != nil || !orphaned {
+		return err
+	}
+	lockCtx, cancel := context.WithTimeout(ctx, time.Second)
+	release, err := lockArchivePublicationSource(lockCtx, candidate.testID)
+	cancel()
+	if errors.Is(err, context.DeadlineExceeded) && collectionCacheCleanupContextError(ctx) == nil {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer release()
+	// Reload after waiting: deletion authority holds only if it still does.
+	if orphaned, err := tr.collectionCacheOrphaned(candidate); err != nil || !orphaned {
+		return err
+	}
+	testRoot, err := openArchiveChildDirectoryAt(root, candidate.testID, false, 0)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer testRoot.Close()
+	info, err := testRoot.Lstat(candidate.token)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(info, candidate.identity) {
+		return errors.New("collection cache directory changed after discovery")
+	}
+	unlock, err := lockArchiveNamespace(ctx, "_collection_locks", "capacity.lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := collectionCacheCleanupContextError(ctx); err != nil {
+		return err
+	}
+	if err := testRoot.RemoveAll(candidate.token); err != nil {
+		return err
+	}
+	if err := syncOpenedArchiveDirectory(testRoot); err != nil {
+		return err
+	}
+	_ = root.Remove(candidate.testID) // only when empty
 	return nil
 }
 
@@ -456,14 +583,9 @@ func (tr *TestRunner) confirmCollectionCachePublication(ctx context.Context, int
 		}
 		collected[source.Target] = source.Collected
 	}
-	eligible := false
-	for target := range localTargets {
-		if collected[target] {
-			eligible = true
-			break
-		}
-	}
-	if !eligible {
+	// The publication is confirmed: no attempt reads this intent's copies
+	// again, whether their sources were collected or not.
+	if len(localTargets) == 0 {
 		return nil, nil
 	}
 	if localRoot != nil {

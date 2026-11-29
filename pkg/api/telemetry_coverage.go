@@ -347,6 +347,14 @@ func (l *telemetrySourceLedger) assign(source string, at time.Time) {
 	if requirement.assignedAtMs == 0 {
 		requirement.assignedAtMs = at.UnixMilli()
 	}
+	if requirement.evacuated {
+		// An evacuated source assigned again (reused as a replacement) is a
+		// participant again: it is no longer replaced, and it is required
+		// until it retires anew. A retirement by its own terminal publication
+		// keeps its boundary.
+		requirement.evacuated = false
+		requirement.retiredAtMs = 0
+	}
 }
 
 // retire records that source is no longer required after at.
