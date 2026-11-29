@@ -20,9 +20,9 @@ import (
 // PostgreSQL 16, so the 17 branch is pinned by shape here; the integration
 // test asserts whichever branch its server takes.
 func TestPostgresBoundFenceLimitsShape(t *testing.T) {
-	args := postgresBoundFenceArgs(5*time.Second, "lease")
-	if len(args) != 3 || args[0] != int64(5000) || args[1] != int64(5000+postgresFenceServerSlack.Milliseconds()) || args[2] != "lease" {
-		t.Fatalf("args = %#v, want remaining ms, remaining+slack ms, lease name", args)
+	args := postgresBoundFenceArgs(5*time.Second, "owner", "lease")
+	if len(args) != 4 || args[0] != int64(5000) || args[1] != int64(5000+postgresFenceServerSlack.Milliseconds()) || args[2] != "owner" || args[3] != "lease" {
+		t.Fatalf("args = %#v, want remaining ms, remaining+slack ms, writer owner, lease name", args)
 	}
 	query := postgresSchedulerLeaseBoundFenceQuery
 	for _, part := range []string{
@@ -36,8 +36,20 @@ func TestPostgresBoundFenceLimitsShape(t *testing.T) {
 			t.Errorf("bound fence query lacks %q", part)
 		}
 	}
-	if strings.Count(query, "?") != 3 {
-		t.Fatalf("bound fence query has %d parameters, want 3", strings.Count(query, "?"))
+	if strings.Count(query, "?") != 4 {
+		t.Fatalf("bound fence query has %d parameters, want 4", strings.Count(query, "?"))
+	}
+	// Both fence queries tag the transaction once they hold the row.
+	for name, q := range map[string]string{"bound": query, "unbound": postgresSchedulerLeaseFenceQuery} {
+		if !strings.Contains(q, "set_config('application_name', '"+postgresFenceTagPrefix+"' || left(md5(locked.name), 8)") {
+			t.Errorf("%s fence query does not tag its transaction", name)
+		}
+	}
+	if strings.Count(postgresSchedulerLeaseFenceQuery, "?") != 2 {
+		t.Fatalf("fence query has %d parameters, want 2", strings.Count(postgresSchedulerLeaseFenceQuery, "?"))
+	}
+	if n := strings.Count(postgresEvictExpiredLeaseHolder, "?"); n != 3 {
+		t.Fatalf("eviction query has %d parameters, want 3", n)
 	}
 }
 

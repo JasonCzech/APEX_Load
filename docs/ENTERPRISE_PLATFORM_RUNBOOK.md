@@ -163,6 +163,40 @@ requests and its WebSocket connection to that controller for the session's
 lifetime. The example deployment does not configure this affinity. A controller
 failure ends its local debugger sessions.
 
+#### PostgreSQL role privileges for lease takeover
+
+A controller that froze or lost its network while inside a fenced write can
+keep the execution lease's row locked after its lease expired. Its writes can
+no longer commit, but the lock would block the successor. The successor
+therefore ends that controller's database session when it takes over:
+
+- Each fenced transaction marks its session, for the rest of the transaction
+  only, with an `application_name` of the form
+  `apexload-fence/<lease>/<owner>/<deadline>`.
+- A takeover that cannot lock the lease row within one second calls
+  `pg_terminate_backend` on sessions so marked. It does so only when all of
+  these hold: the mark names the same lease and another owner, the mark's
+  deadline has passed by the database clock, and the lease row is expired.
+- Renewals, other acquisitions and every other session carry no mark and are
+  never ended. A takeover that ends nothing keeps waiting for the lock, as
+  before.
+
+Required privileges:
+
+- Finding the session needs none: `application_name` is visible in
+  `pg_stat_activity` to every role.
+- Ending it needs either that every controller replica connects as the same
+  database role (the default), or `GRANT pg_signal_backend TO <role>` for each
+  controller role when replicas use different roles. `pg_signal_backend` cannot
+  end superuser sessions, so the controllers must not connect as a superuser.
+- Without the privilege, the controller logs once
+  (`cannot terminate an expired scheduler lease holder ...`, naming the grant)
+  and waits for the frozen session to end on its own. On PostgreSQL 16 and
+  earlier that is the server's idle limit for the frozen transaction: about as
+  long again as the lease time the frozen controller had left when its fenced
+  write began (on PostgreSQL 17 and later, `transaction_timeout` ends it at
+  the controller's own deadline).
+
 
 ## Enterprise Platform Architecture Runbook
 

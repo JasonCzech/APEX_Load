@@ -420,12 +420,17 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 }
 
 // preparedRunGeneratorLapse reports why a prepared run waiting for its
-// consume can no longer start: no load generator accepts the execution term
-// (the HA-20 start gate is closed), or a generator its placement uses let the
-// term's generation lapse. nil while the placement is still usable.
+// consume can no longer start: an HA-20 rotation asked it to give way
+// (preparedWaitAbort), or a generator its placement uses let the term's
+// generation lapse. nil while the placement is still usable. A closed start
+// gate alone does not fail it: that can be transient (a keeper pass that
+// timed out), and the placement may still hold.
 func (tr *TestRunner) preparedRunGeneratorLapse(test *ManagedTest) error {
-	if err := tr.startGeneratorAvailabilityError(); err != nil {
-		return fmt.Errorf("prepared run cannot start: %w", err)
+	tr.mu.RLock()
+	abort := test.preparedWaitAbort
+	tr.mu.RUnlock()
+	if abort != "" {
+		return errors.New(abort)
 	}
 	backend, ok := tr.resolveBackend(test).(*distributedExecutionBackend)
 	if !ok {
@@ -529,6 +534,15 @@ func (tr *TestRunner) awaitPreparedStart(test *ManagedTest) error {
 	if err != nil {
 		return err
 	}
+	tr.mu.Lock()
+	test.preparedWaiting = true
+	tr.mu.Unlock()
+	defer func() {
+		tr.mu.Lock()
+		test.preparedWaiting = false
+		test.preparedWaitAbort = ""
+		tr.mu.Unlock()
+	}()
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {

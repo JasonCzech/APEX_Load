@@ -1637,22 +1637,53 @@ type schedulerLeaseFenceRow struct {
 // is returned from the scan without a re-check, so clock_timestamp() in the
 // locking SELECT's own target list could predate the wait. The materialized
 // CTE hands the row out only once LockRows has locked it, and the outer
-// projection evaluates the clock then.
-const postgresSchedulerLeaseFenceQuery = `WITH locked AS MATERIALIZED (
-	SELECT owner_id, generation, expires_at FROM scheduler_leases WHERE name = ? FOR UPDATE
+// projection evaluates the clock then. The outer projection also tags the
+// transaction (postgresFenceTag) with the writer's deadline: the row's expiry
+// when the row names the writer, else now (the fence refuses it).
+//
+// Parameters: the writer's owner token, the lease name.
+var postgresSchedulerLeaseFenceQuery = `WITH fence_writer AS MATERIALIZED (
+	SELECT CAST(? AS TEXT) AS writer_owner
+), locked AS MATERIALIZED (
+	SELECT name, owner_id, generation, expires_at FROM scheduler_leases WHERE name = ? FOR UPDATE
 )
-SELECT owner_id, generation, expires_at, clock_timestamp() FROM locked`
+SELECT locked.owner_id, locked.generation, locked.expires_at, clock_timestamp(), ` +
+	postgresFenceTag("CASE WHEN locked.owner_id = fence_writer.writer_owner THEN locked.expires_at ELSE statement_timestamp() END") + `
+FROM locked, fence_writer`
+
+// postgresFenceTagPrefix starts the application_name of every PostgreSQL
+// fenced transaction once it holds a lease row (postgresFenceTag).
+const postgresFenceTagPrefix = "apexload-fence/"
+
+// postgresFenceTag is the projection that tags a fenced transaction, once it
+// holds the lease row's lock, with set_config('application_name', ..., true):
+// "apexload-fence/<lease hash>/<writer owner hash>/<deadline ms>", the hashes
+// the first 8 and 16 hex digits of md5, the deadline the epoch milliseconds
+// (database clock) after which the writer's fence refuses its writes. It is
+// transaction-local, so the backend's own application_name returns when the
+// transaction ends. An acquirer that finds the lease expired and cannot get
+// the row lock evicts exactly the backends so tagged for the same lease,
+// another owner and a deadline already passed (evictExpiredSchedulerLeaseHolder):
+// the frozen or partitioned fenced writers, never a renewal, a contender or
+// an unrelated transaction. application_name is visible in pg_stat_activity
+// to every role, so finding them needs no privilege. It uses locked.name and
+// fence_writer.writer_owner from the fence query. The tag is at most 54
+// characters (application_name keeps 63).
+func postgresFenceTag(deadline string) string {
+	return `set_config('application_name', '` + postgresFenceTagPrefix + `' || left(md5(locked.name), 8) || '/' || left(md5(fence_writer.writer_owner), 16) || '/' || CAST(floor(extract(epoch FROM (` + deadline + `)) * 1000) AS BIGINT), true)`
+}
 
 // postgresSchedulerLeaseBoundFenceQuery is postgresSchedulerLeaseFenceQuery for
 // a writer bound by its local lease deadline. In the same round trip, before
 // the row lock is requested, it sets server-side limits that end the
 // transaction's work at or after that deadline, never before it, so they
 // cannot fail legitimate work the writer still has time for. No limit is ever
-// raised above an operator's lower setting.
+// raised above an operator's lower setting. Once it holds the row it tags the
+// transaction with that deadline (postgresFenceTag).
 //
 // Parameters: the time left in milliseconds (remaining), the per-statement
-// limit in milliseconds (remaining plus postgresFenceServerSlack), and the
-// lease name.
+// limit in milliseconds (remaining plus postgresFenceServerSlack), the
+// writer's owner token, and the lease name.
 //
 //   - lock_timeout = remaining. Every lock wait of the transaction starts no
 //     earlier than now, so none ends before the deadline; this statement's own
@@ -1671,11 +1702,11 @@ SELECT owner_id, generation, expires_at, clock_timestamp() FROM locked`
 // writer's next statement after its deadline is refused client side, but a
 // holder that has stopped sends none. That case is ended by the successor:
 // an acquirer that finds the lease expired by the database clock and cannot
-// get the row lock terminates the expired holder's backend
+// get the row lock terminates the tagged holder whose deadline has passed
 // (evictExpiredSchedulerLeaseHolder). The worst case for a frozen holder is
 // therefore bounded by the successor's acquisition attempt.
-const postgresSchedulerLeaseBoundFenceQuery = `WITH fence_params AS MATERIALIZED (
-	SELECT CAST(? AS BIGINT) AS remaining_ms, CAST(? AS BIGINT) AS statement_ms,
+var postgresSchedulerLeaseBoundFenceQuery = `WITH fence_params AS MATERIALIZED (
+	SELECT CAST(? AS BIGINT) AS remaining_ms, CAST(? AS BIGINT) AS statement_ms, CAST(? AS TEXT) AS writer_owner,
 		CASE WHEN CAST(current_setting('server_version_num') AS INTEGER) >= 170000
 			THEN (SELECT CAST(setting AS BIGINT) FROM pg_settings WHERE name = 'transaction_timeout')
 		END AS transaction_ms
@@ -1686,12 +1717,16 @@ const postgresSchedulerLeaseBoundFenceQuery = `WITH fence_params AS MATERIALIZED
 		set_config('idle_in_transaction_session_timeout', (SELECT CASE WHEN CAST(setting AS BIGINT) > 0 AND CAST(setting AS BIGINT) < fence_params.statement_ms THEN setting ELSE CAST(fence_params.statement_ms AS TEXT) END FROM pg_settings WHERE name = 'idle_in_transaction_session_timeout'), true) AS idle_limit
 	FROM fence_params
 ), locked AS MATERIALIZED (
-	SELECT scheduler_leases.owner_id, scheduler_leases.generation, scheduler_leases.expires_at
+	SELECT scheduler_leases.name, scheduler_leases.owner_id, scheduler_leases.generation, scheduler_leases.expires_at
 	FROM scheduler_leases, fence_limits
 	WHERE scheduler_leases.name = ? AND fence_limits.transaction_limit IS NOT NULL AND fence_limits.lock_limit IS NOT NULL AND fence_limits.statement_limit IS NOT NULL AND fence_limits.idle_limit IS NOT NULL
 	FOR UPDATE OF scheduler_leases
+), fence_writer AS MATERIALIZED (
+	SELECT writer_owner, remaining_ms FROM fence_params
 )
-SELECT owner_id, generation, expires_at, clock_timestamp() FROM locked`
+SELECT locked.owner_id, locked.generation, locked.expires_at, clock_timestamp(), ` +
+	postgresFenceTag("statement_timestamp() + fence_writer.remaining_ms * INTERVAL '1 millisecond'") + `
+FROM locked, fence_writer`
 
 // postgresFenceServerSlack is added to the time left for the restarting
 // per-statement limits, so a statement or idle gap that begins at the moment
@@ -1700,8 +1735,8 @@ SELECT owner_id, generation, expires_at, clock_timestamp() FROM locked`
 const postgresFenceServerSlack = 500 * time.Millisecond
 
 // postgresBoundFenceArgs are the parameters of postgresSchedulerLeaseBoundFenceQuery.
-func postgresBoundFenceArgs(remaining time.Duration, leaseName string) []any {
-	return []any{postgresTimeoutMilliseconds(remaining), postgresTimeoutMilliseconds(remaining + postgresFenceServerSlack), leaseName}
+func postgresBoundFenceArgs(remaining time.Duration, writerOwner, leaseName string) []any {
+	return []any{postgresTimeoutMilliseconds(remaining), postgresTimeoutMilliseconds(remaining + postgresFenceServerSlack), writerOwner, leaseName}
 }
 
 // lockSchedulerLeaseRowForFence reads the lease row for a fenced write,
@@ -1729,18 +1764,20 @@ func lockSchedulerLeaseRowForFence(ctx context.Context, tx *storeTx, dialect sto
 	}
 	if dialect == storeDialectPostgres {
 		var err error
+		var tag string // the transaction's fence tag (postgresFenceTag), not used here
 		if bound > 0 {
-			err = tx.QueryRowContext(ctx, postgresSchedulerLeaseBoundFenceQuery, postgresBoundFenceArgs(bound, leaseName)...).Scan(&row.ownerID, &row.generation, &row.expiresAt, &row.databaseNow)
+			err = tx.QueryRowContext(ctx, postgresSchedulerLeaseBoundFenceQuery, postgresBoundFenceArgs(bound, leaseOwnerID, leaseName)...).Scan(&row.ownerID, &row.generation, &row.expiresAt, &row.databaseNow, &tag)
 		} else {
-			err = tx.QueryRowContext(ctx, postgresSchedulerLeaseFenceQuery, leaseName).Scan(&row.ownerID, &row.generation, &row.expiresAt, &row.databaseNow)
+			err = tx.QueryRowContext(ctx, postgresSchedulerLeaseFenceQuery, leaseOwnerID, leaseName).Scan(&row.ownerID, &row.generation, &row.expiresAt, &row.databaseNow, &tag)
 		}
 		if errors.Is(err, sql.ErrNoRows) {
 			return row, false, nil
 		}
-		if err != nil && (tx.fenceDeadlineExceeded() || (bound > 0 && postgresLockOrStatementTimeout(err))) {
+		if err != nil && (tx.fenceDeadlineExceeded() || tx.lockOrStatementTimeoutFromFence(err)) {
 			// The writer's own deadline ended the lock wait (client side, or
-			// a server-side limit set above, or an operator's lower one):
-			// retryable, not a lease loss and not a database failure.
+			// the server-side limit set above): retryable, not a lease loss.
+			// An operator's lower limit or a cancel before the deadline is
+			// reported as itself.
 			return row, false, localDeadlineError(err)
 		}
 		if err != nil {

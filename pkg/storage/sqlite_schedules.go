@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -1693,22 +1694,26 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermPostgres(ctx context.Context, 
 			Scan(&lease.Name, &lease.OwnerID, &storedGeneration, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt)
 	}
 	// A takeover of an expired lease first waits only briefly for the row
-	// lock: an expired holder that keeps it (frozen or partitioned inside a
-	// fenced transaction) is then evicted, and the upsert retried with the
-	// rest of the budget.
+	// lock: an expired fenced writer that keeps it (frozen or partitioned) is
+	// then evicted, and the upsert keeps waiting for the rest of its budget,
+	// whether or not anything was evicted (another holder may simply be about
+	// to finish).
 	takeover := found && current.ownerID != ownerID
-	firstLock := lockBudget()
+	budget := lockBudget()
+	probed := false
+	firstLock := budget
 	if takeover && s.db.dialect == storeDialectPostgres {
 		probe := postgresTimeoutMilliseconds(postgresTakeoverLockProbe)
-		if firstLock == 0 || firstLock > probe {
-			firstLock = probe
+		if budget == 0 || budget > probe {
+			firstLock, probed = probe, true
 		}
 	}
 	err = upsert(firstLock)
-	if takeover && postgresLockNotAvailable(err) {
-		if evicted, evictErr := s.evictExpiredSchedulerLeaseHolder(ctx, name, ownerID); evictErr != nil {
-			err = errors.Join(err, evictErr)
-		} else if evicted > 0 && ctx.Err() == nil {
+	if probed && postgresLockNotAvailable(err) && ctx.Err() == nil {
+		if _, evictErr := s.evictExpiredSchedulerLeaseHolder(ctx, name, ownerID); evictErr != nil {
+			slog.Warn("could not look for an expired scheduler lease holder to evict", "lease", name, "err", evictErr)
+		}
+		if ctx.Err() == nil {
 			err = upsert(lockBudget())
 		}
 	}

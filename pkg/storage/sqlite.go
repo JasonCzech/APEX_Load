@@ -728,9 +728,10 @@ func (tx *storeTx) Commit() error {
 		_ = observedTxEnd(tx, tx.tx.Rollback, QueryOperationRollback, "ROLLBACK")
 		return ErrSchedulerLeaseLocalDeadline
 	}
-	// A COMMIT the server refused because a bound fence's limit had already
-	// ended the session is the deadline, not a database failure.
-	return tx.leaseDeadlineError(observedTxEnd(tx, tx.tx.Commit, QueryOperationCommit, "COMMIT"))
+	// A COMMIT that was sent reports the database's outcome as it is, never
+	// relabelled: it may be ambiguous, and only the refusal above is known
+	// to have rolled back.
+	return observedTxEnd(tx, tx.tx.Commit, QueryOperationCommit, "COMMIT")
 }
 
 func (tx *storeTx) Rollback() error {
