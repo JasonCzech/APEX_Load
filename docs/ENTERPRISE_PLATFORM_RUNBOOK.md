@@ -311,6 +311,39 @@ Local runs and default `fail` policy distributed runs stop; armed `continue`
 policy distributed runs can be handed off to a successor within the bounded
 adoption grace.
 
+The hand-off is the same on every way a term ends: a graceful shutdown, a
+step-down because the lease could not be renewed before the controller's
+local deadline (the watchdog, or renewals failing with an error), a renewal
+refused because another controller holds the lease, a failed acquire-time
+recovery (a panic included), a wrapping-key refusal, and an in-place term
+rotation. The old leader detaches every run whose adoption checkpoint is
+armed for the term that ended, without sending its generators a stop, and the
+generators keep the load running under their orphan grace for the next
+leader's adoption claim (this controller's own next term, if no other takes
+the lease first). It logs `execution leadership ended; continue-policy runs
+left to their generators for the next leader's adoption, without a stop` with
+the number of runs. Every other run is stopped as before: fail-policy and
+local runs, and a continue-policy run that is stopping, finalizing, under an
+evacuation journal, or whose checkpoint is not armed for that term yet (an
+adoption still in progress), because a successor could not prove the token its
+generators hold. A stop that the generators refuse because their execution
+term already lapsed is still logged as an error for those runs.
+
+#### Requests that reach a follower
+
+A request only the execution leader serves (starting, stopping, aborting,
+creating or deleting runs, execution-plan and schedule changes, capacity
+bindings and allocations, reverse generator connections, and the other
+execution mutations) that reaches a replica that is not the admitted leader
+(a follower, or a new leader still recovering) answers `503` with
+`Retry-After: 1` and the body
+`{"error": "...", "code": "not_execution_leader"}` (a start also names its
+`test_id`). Retry it, against the active controller if another one leads; the
+request changed nothing. The replica's access log records each such refusal
+at `INFO` (`http request` with `status=503` and `code=not_execution_leader`),
+never at `ERROR` or as an internal server error; every other `5xx` is still
+logged at `ERROR`. Reads are served by every replica.
+
 The execution owner gates scenario and execution-plan materialization, queued-run
 promotion/reconciliation, provisioning recovery, usage-accounting cadence,
 archive finalization recovery, and retention mutations. Scenario occurrence and
@@ -664,7 +697,8 @@ run:
   changed. These `503` answers carry the code `run_stop_record_retry` and a
   `ref`; the store's error is in the controller log under that ref, not in the
   answer. A stop or abort that reaches a replica that is not the execution
-  leader answers `503`; retry it against the leader. A CI abort that fails for
+  leader answers `503` with code `not_execution_leader` and `Retry-After: 1`;
+  retry it against the leader. A CI abort that fails for
   any other reason answers `409`.
 
 The runs that were prepared are claimed, and recovery completes: a key-service
@@ -688,7 +722,25 @@ periodic check above) and a previous key only at start-up and while its canary
 is being recorded; the key-service latency is not checked.
 
 Inspect `/api/v1/system/execution-readiness` for recovery/admission state and the
-run's continuity history for adopted generations and observation gaps. Missing
+run's continuity history for adopted generations and observation gaps. Every
+replica's answer also names the lease as the lease store records it, under
+`execution_lease`: `state` (`held`; `expired` once the last holder's term
+ended or lapsed and no controller holds it yet; `absent` when no controller
+ever held it; `unavailable` when the lease store could not be read), `holder`
+(the controller identity: `APEXLOAD_CONTROLLER_ID`, or the host name and an
+instance ID; never the owner token that fences its writes), `holder_is_self`,
+`generation` (the term), `acquired_at`, `expires_at` and `observed_at`. Give
+every replica its own `APEXLOAD_CONTROLLER_ID`, or leave it unset, so the
+holder names one controller. The route is unauthenticated, so it names the
+leader's controller identity (its host name, or `APEXLOAD_CONTROLLER_ID`) to
+any caller that can reach it, as the ingress and load-balancer health checks
+must. The lease row is read at most once a second,
+with a 500 ms bound, and the read never changes the readiness status: a
+follower answering while the leader recovers, or while the lease store is
+unreachable, answers exactly as before with `state` `unavailable` in the
+second case. The same values are exported as `apexload_execution_leader`,
+`apexload_execution_lease_observed`, `apexload_execution_lease_generation` and
+`apexload_execution_lease_holder` (see [Observability integrations](OBSERVABILITY_INTEGRATIONS.md)). Missing
 observations remain gaps, not zero load. Autonomous generator-driven phases
 (`ramp_up`, `target_duration`, `ramp_down`, pre/post resource baselines, and
 duration completion) continue through the orphan gap, whereas controller-driven
