@@ -2,6 +2,7 @@ package storage
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -41,9 +42,20 @@ func TestPostgresBoundFenceLimitsShape(t *testing.T) {
 	}
 	// Both fence queries tag the transaction once they hold the row.
 	for name, q := range map[string]string{"bound": query, "unbound": postgresSchedulerLeaseFenceQuery} {
-		if !strings.Contains(q, "set_config('application_name', '"+postgresFenceTagPrefix+"' || left(md5(locked.name), 8)") {
-			t.Errorf("%s fence query does not tag its transaction", name)
+		if !strings.Contains(q, "set_config('application_name', '"+postgresFenceTagPrefix+"' || "+postgresFenceLeaseIdentity("locked.name")) {
+			t.Errorf("%s fence query does not tag its transaction with the installation's lease identity", name)
 		}
+	}
+	// The eviction matches the same identity of the lease row it read.
+	if !strings.Contains(postgresEvictExpiredLeaseHolder, postgresFenceLeaseIdentity("name")+" AS lease_hash") {
+		t.Error("eviction does not match on the installation's lease identity")
+	}
+	// The unbound fence gives its transaction an idle limit.
+	if !strings.Contains(postgresSchedulerLeaseFenceQuery, "set_config('idle_in_transaction_session_timeout'") {
+		t.Error("the unbound fence sets no idle limit")
+	}
+	if postgresFenceServerSlackMillis != strconv.FormatInt(postgresFenceServerSlack.Milliseconds(), 10) {
+		t.Fatalf("slack millis %q != %v", postgresFenceServerSlackMillis, postgresFenceServerSlack)
 	}
 	if strings.Count(postgresSchedulerLeaseFenceQuery, "?") != 2 {
 		t.Fatalf("fence query has %d parameters, want 2", strings.Count(postgresSchedulerLeaseFenceQuery, "?"))

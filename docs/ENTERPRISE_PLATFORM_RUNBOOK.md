@@ -166,13 +166,20 @@ failure ends its local debugger sessions.
 #### PostgreSQL role privileges for lease takeover
 
 A controller that froze or lost its network while inside a fenced write can
-keep the execution lease's row locked after its lease expired. Its writes can
-no longer commit, but the lock would block the successor. The successor
-therefore ends that controller's database session when it takes over:
+keep the execution lease's row locked after its lease expired, which would
+block the successor. The successor therefore ends that controller's database
+session when it takes over:
 
 - Each fenced transaction marks its session, for the rest of the transaction
   only, with an `application_name` of the form
-  `apexload-fence/<lease>/<owner>/<deadline>`.
+  `apexload-fence/<lease>/<owner>/<deadline>`. `<lease>` identifies this
+  installation's lease table and lease, so installations that share a
+  database in different schemas never match each other.
+- The deadline is the controller's own local lease deadline when its store
+  knows it; past that, the controller refuses to commit, so nothing it could
+  still commit is lost. Otherwise the deadline is the lease's expiry. In that
+  case a write that was slow but still alive is rolled back, and the
+  controller sees a failed write, as for any lost database session.
 - A takeover that cannot lock the lease row within one second calls
   `pg_terminate_backend` on sessions so marked. It does so only when all of
   these hold: the mark names the same lease and another owner, the mark's
@@ -191,12 +198,12 @@ Required privileges:
   end superuser sessions, so the controllers must not connect as a superuser.
 - Without the privilege, the controller logs once
   (`cannot terminate an expired scheduler lease holder ...`, naming the grant)
-  and waits for the frozen session to end on its own. On PostgreSQL 16 and
-  earlier that is the server's idle limit for the frozen transaction: about as
-  long again as the lease time the frozen controller had left when its fenced
-  write began (on PostgreSQL 17 and later, `transaction_timeout` ends it at
-  the controller's own deadline).
-
+  and waits for the frozen session to end on its own. The fenced transaction's
+  idle limit ends it on the server: the time left until its deadline plus half
+  a second, counted from its last statement. That is up to about as long
+  again as the time the frozen controller had left. On PostgreSQL 17 and
+  later, `transaction_timeout` ends a fenced transaction with a known local
+  deadline at that deadline.
 
 ## Enterprise Platform Architecture Runbook
 

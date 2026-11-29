@@ -1639,38 +1639,59 @@ type schedulerLeaseFenceRow struct {
 // CTE hands the row out only once LockRows has locked it, and the outer
 // projection evaluates the clock then. The outer projection also tags the
 // transaction (postgresFenceTag) with the writer's deadline: the row's expiry
-// when the row names the writer, else now (the fence refuses it).
+// when the row names the writer, else now (the fence refuses it). And it
+// gives the transaction an idle limit of the time left until that deadline
+// plus postgresFenceServerSlack (never shortening an operator's lower value),
+// so a frozen holder of an unbound fence also ends server side.
 //
 // Parameters: the writer's owner token, the lease name.
 var postgresSchedulerLeaseFenceQuery = `WITH fence_writer AS MATERIALIZED (
 	SELECT CAST(? AS TEXT) AS writer_owner
 ), locked AS MATERIALIZED (
 	SELECT name, owner_id, generation, expires_at FROM scheduler_leases WHERE name = ? FOR UPDATE
+), fence_deadline AS MATERIALIZED (
+	SELECT CASE WHEN locked.owner_id = fence_writer.writer_owner THEN locked.expires_at ELSE statement_timestamp() END AS deadline
+	FROM locked, fence_writer
 )
 SELECT locked.owner_id, locked.generation, locked.expires_at, clock_timestamp(), ` +
-	postgresFenceTag("CASE WHEN locked.owner_id = fence_writer.writer_owner THEN locked.expires_at ELSE statement_timestamp() END") + `
-FROM locked, fence_writer`
+	postgresFenceTag("fence_deadline.deadline") + `,
+	set_config('idle_in_transaction_session_timeout', (SELECT CASE WHEN CAST(setting AS BIGINT) > 0 AND CAST(setting AS BIGINT) < idle.limit_ms THEN setting ELSE CAST(idle.limit_ms AS TEXT) END
+		FROM pg_settings, (SELECT CAST(ceil(greatest(extract(epoch FROM (fence_deadline.deadline - clock_timestamp())), 0) * 1000) AS BIGINT) + ` + postgresFenceServerSlackMillis + ` AS limit_ms) AS idle
+		WHERE pg_settings.name = 'idle_in_transaction_session_timeout'), true)
+FROM locked, fence_writer, fence_deadline`
 
 // postgresFenceTagPrefix starts the application_name of every PostgreSQL
 // fenced transaction once it holds a lease row (postgresFenceTag).
 const postgresFenceTagPrefix = "apexload-fence/"
 
+// postgresFenceLeaseIdentity is the SQL for the lease's identity in a fence
+// tag: the first 12 hex digits of md5 of the scheduler_leases table's oid
+// and the lease name. The table is the one this installation's search_path
+// resolves, so installations sharing a database in different schemas (a
+// supported layout) never match each other's tags. name is the SQL for the
+// lease name.
+func postgresFenceLeaseIdentity(name string) string {
+	return `left(md5(CAST(CAST(to_regclass('scheduler_leases') AS oid) AS TEXT) || '/' || ` + name + `), 12)`
+}
+
 // postgresFenceTag is the projection that tags a fenced transaction, once it
 // holds the lease row's lock, with set_config('application_name', ..., true):
-// "apexload-fence/<lease hash>/<writer owner hash>/<deadline ms>", the hashes
-// the first 8 and 16 hex digits of md5, the deadline the epoch milliseconds
+// "apexload-fence/<lease identity>/<writer owner hash>/<deadline ms>", the
+// lease identity postgresFenceLeaseIdentity, the owner hash the first 16 hex
+// digits of md5 of the writer's token, the deadline the epoch milliseconds
 // (database clock) after which the writer's fence refuses its writes. It is
 // transaction-local, so the backend's own application_name returns when the
 // transaction ends. An acquirer that finds the lease expired and cannot get
-// the row lock evicts exactly the backends so tagged for the same lease,
-// another owner and a deadline already passed (evictExpiredSchedulerLeaseHolder):
-// the frozen or partitioned fenced writers, never a renewal, a contender or
-// an unrelated transaction. application_name is visible in pg_stat_activity
-// to every role, so finding them needs no privilege. It uses locked.name and
-// fence_writer.writer_owner from the fence query. The tag is at most 54
-// characters (application_name keeps 63).
+// the row lock evicts exactly the backends so tagged for the same lease of
+// the same installation, another owner and a deadline already passed
+// (evictExpiredSchedulerLeaseHolder): the frozen or partitioned fenced
+// writers, never a renewal, a contender or an unrelated transaction.
+// application_name is visible in pg_stat_activity to every role, so finding
+// them needs no privilege. It uses locked.name and fence_writer.writer_owner
+// from the fence query. The tag is at most 58 characters (application_name
+// keeps 63).
 func postgresFenceTag(deadline string) string {
-	return `set_config('application_name', '` + postgresFenceTagPrefix + `' || left(md5(locked.name), 8) || '/' || left(md5(fence_writer.writer_owner), 16) || '/' || CAST(floor(extract(epoch FROM (` + deadline + `)) * 1000) AS BIGINT), true)`
+	return `set_config('application_name', '` + postgresFenceTagPrefix + `' || ` + postgresFenceLeaseIdentity("locked.name") + ` || '/' || left(md5(fence_writer.writer_owner), 16) || '/' || CAST(floor(extract(epoch FROM (` + deadline + `)) * 1000) AS BIGINT), true)`
 }
 
 // postgresSchedulerLeaseBoundFenceQuery is postgresSchedulerLeaseFenceQuery for
@@ -1734,6 +1755,10 @@ FROM locked, fence_writer`
 // it (timer granularity, the round trip of the bind itself).
 const postgresFenceServerSlack = 500 * time.Millisecond
 
+// postgresFenceServerSlackMillis is postgresFenceServerSlack in milliseconds
+// for SQL text (TestPostgresBoundFenceLimitsShape keeps the two equal).
+const postgresFenceServerSlackMillis = "500"
+
 // postgresBoundFenceArgs are the parameters of postgresSchedulerLeaseBoundFenceQuery.
 func postgresBoundFenceArgs(remaining time.Duration, writerOwner, leaseName string) []any {
 	return []any{postgresTimeoutMilliseconds(remaining), postgresTimeoutMilliseconds(remaining + postgresFenceServerSlack), writerOwner, leaseName}
@@ -1768,7 +1793,7 @@ func lockSchedulerLeaseRowForFence(ctx context.Context, tx *storeTx, dialect sto
 		if bound > 0 {
 			err = tx.QueryRowContext(ctx, postgresSchedulerLeaseBoundFenceQuery, postgresBoundFenceArgs(bound, leaseOwnerID, leaseName)...).Scan(&row.ownerID, &row.generation, &row.expiresAt, &row.databaseNow, &tag)
 		} else {
-			err = tx.QueryRowContext(ctx, postgresSchedulerLeaseFenceQuery, leaseOwnerID, leaseName).Scan(&row.ownerID, &row.generation, &row.expiresAt, &row.databaseNow, &tag)
+			err = tx.QueryRowContext(ctx, postgresSchedulerLeaseFenceQuery, leaseOwnerID, leaseName).Scan(&row.ownerID, &row.generation, &row.expiresAt, &row.databaseNow, &tag, &tag)
 		}
 		if errors.Is(err, sql.ErrNoRows) {
 			return row, false, nil
