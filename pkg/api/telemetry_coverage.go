@@ -358,11 +358,33 @@ func (l *telemetrySourceLedger) assign(source string, at time.Time) {
 		// evacuation and its reuse, when it ran nothing, stays not required.
 		// A retirement by its own terminal publication keeps its boundary.
 		if reusedAt := at.UnixMilli(); reusedAt > requirement.retiredAtMs {
-			requirement.gaps = append(requirement.gaps, [2]int64{requirement.retiredAtMs, reusedAt})
+			requirement.gaps = normalizedRequirementGaps(append(requirement.gaps, [2]int64{requirement.retiredAtMs, reusedAt}))
 		}
 		requirement.evacuated = false
 		requirement.retiredAtMs = 0
 	}
+}
+
+// normalizedRequirementGaps returns gaps sorted and disjoint (a clock step,
+// or a successor whose clock is behind, can record a gap that overlaps or
+// precedes an earlier one), at most maxTelemetrySourceRanges of them: past
+// that, the shortest gaps are dropped, their time counted as required again,
+// so coverage may report more unknown time but never less than it should.
+func normalizedRequirementGaps(gaps [][2]int64) [][2]int64 {
+	normalized := unionSpans(append([][2]int64(nil), gaps...))
+	for len(normalized) > maxTelemetrySourceRanges {
+		shortest := 0
+		for i, gap := range normalized {
+			if gap[1]-gap[0] < normalized[shortest][1]-normalized[shortest][0] {
+				shortest = i
+			}
+		}
+		normalized = append(normalized[:shortest], normalized[shortest+1:]...)
+	}
+	if len(normalized) == 0 {
+		return nil
+	}
+	return normalized
 }
 
 // retire records that source is no longer required after at.
