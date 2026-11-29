@@ -509,6 +509,11 @@ func (tr *TestRunner) finalizeInterruptedDistributedRun(ctx context.Context, tes
 	}
 	fenceErr := tr.claimTestExecutionFence(test)
 	status, prior := interruptedRunOutcome(withoutInterruptedDistributedStopReason(withoutEvacuationIntervention(test.Error)))
+	if status == "ABORTED" && fenceErr == nil {
+		// The run was held after its controller was lost (see
+		// noteFailoverAbortOriginLocked).
+		noteFailoverAbortOriginLocked(test)
+	}
 	tr.mu.Unlock()
 	if fenceErr != nil {
 		return fenceErr

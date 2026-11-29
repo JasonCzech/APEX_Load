@@ -45,6 +45,9 @@ var supportedNotificationEvents = map[string]struct{}{
 	"test_resumed":  {},
 	"test_failed":   {},
 	"test_complete": {},
+	// A run that ended ABORTED, by a user or by the controller (its
+	// aborted_by condition says which; test_aborted_notification.go).
+	notificationEventTestAborted: {},
 
 	"telemetry_degraded":  {},
 	"telemetry_breached":  {},
@@ -494,7 +497,10 @@ func buildDynatraceNotificationPayload(webhook NotificationWebhookSettings, even
 		// A failed telemetry acceptance verdict is an error; an
 		// inconclusive one is an alert.
 		eventType = "ERROR_EVENT"
-	} else if event.Type == "telemetry_degraded" || event.Type == "fleet_alert" || event.Type == "fleet_degraded" || event.Type == "threshold_alert" || event.Type == "telemetry_acceptance" || event.Type == notificationEventRunValidity {
+	} else if event.Type == "telemetry_degraded" || event.Type == "fleet_alert" || event.Type == "fleet_degraded" || event.Type == "threshold_alert" || event.Type == "telemetry_acceptance" || event.Type == notificationEventRunValidity ||
+		(event.Type == notificationEventTestAborted && strings.EqualFold(event.Severity, "warning")) {
+		// A run the controller aborted (shutdown, failover) is an alert; one
+		// a user stopped is information.
 		eventType = "CUSTOM_ALERT"
 	}
 	payload := map[string]any{
@@ -545,6 +551,13 @@ func buildGrafanaNotificationPayload(event NotificationEvent) map[string]any {
 	}
 	if event.Type == notificationEventRunValidity && strings.TrimSpace(event.Status) != "" {
 		tags = append(tags, "validity:"+event.Status)
+	}
+	if event.Type == notificationEventTestAborted {
+		for _, condition := range event.Conditions {
+			if origin, ok := strings.CutPrefix(condition, "aborted_by="); ok {
+				tags = append(tags, "aborted_by:"+origin)
+			}
+		}
 	}
 	text := fmt.Sprintf("APEX Load %s: %s", humanizeNotificationEvent(event.Type), fallbackNotificationValue(event.TestName))
 	if strings.TrimSpace(event.Summary) != "" {

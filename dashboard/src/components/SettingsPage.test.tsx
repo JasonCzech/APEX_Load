@@ -3724,6 +3724,58 @@ describe('SettingsPage', () => {
     }))
   })
 
+  it('lets a webhook subscribe to aborted runs (HA-18)', async () => {
+    apiMock.updateSystemSettings.mockImplementation(async (settings) => settings)
+    const baseline = await apiMock.getSystemSettings()
+    apiMock.getSystemSettings.mockResolvedValue({
+      ...baseline,
+      notifications: {
+        webhooks: [{
+          name: 'Run outcomes',
+          enabled: true,
+          url: 'https://hooks.slack.test/services/T000/B000/abc123',
+          format: 'slack' as const,
+          events: ['test_complete', 'test_failed'],
+          api_token: '',
+          entity_selector: '',
+        }],
+      },
+    })
+
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} />)
+    })
+    await flushPromises()
+    await selectTopLevelSettingsTab('Integrations')
+    const integrationsSection = container.querySelector('#settings-section-integrations')
+    if (!integrationsSection) throw new Error('integrations section missing')
+    await selectSettingsSubnav(integrationsSection, 'Notifications')
+    const webhookCard = integrationsSection.querySelector('.settings-notification-webhook-card')
+    const abortedCheckbox = webhookCard?.querySelector<HTMLInputElement>('input[data-testid="notification-webhook-0-event-test_aborted"]')
+    if (!abortedCheckbox) throw new Error('test_aborted is not a selectable event')
+    expect(abortedCheckbox.closest('label')?.textContent).toContain('Test Aborted')
+    expect(abortedCheckbox.checked).toBe(false)
+    expect(abortedCheckbox.disabled).toBe(false)
+
+    await act(async () => {
+      abortedCheckbox.click()
+    })
+    const saveButton = findButton('Save pending settings')
+    if (!saveButton) throw new Error('save button missing')
+    await act(async () => {
+      saveButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+
+    expect(apiMock.updateSystemSettings).toHaveBeenCalledWith(expect.objectContaining({
+      notifications: {
+        webhooks: [expect.objectContaining({
+          events: expect.arrayContaining(['test_complete', 'test_failed', 'test_aborted']),
+        })],
+      },
+    }))
+  })
+
   it('saves Dynatrace notification metadata through system settings', async () => {
     apiMock.updateSystemSettings.mockImplementation(async (settings) => settings)
 

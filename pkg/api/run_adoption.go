@@ -1670,6 +1670,12 @@ func (tr *TestRunner) bindRunAdoptionOutcome(b *distributedExecutionBackend, tes
 			ledger.retireAtAdoption(target, adoptedAt)
 		}
 		test.adoptedResume = &adoptedRunResume{generation: generation, ownerID: ownerID, completed: cloneClientMap(completed), adoptedAt: adoptedAt, finishStatus: status, finishMessage: message, finishTargets: append([]string(nil), targets...)}
+		if status == "ABORTED" {
+			// The stop reached the lost leader, not this one: its
+			// test_aborted notification is the failover's unless stopped_by
+			// names a user.
+			noteFailoverAbortOriginLocked(test)
+		}
 	}
 	tr.mu.Unlock()
 	if err != nil {
