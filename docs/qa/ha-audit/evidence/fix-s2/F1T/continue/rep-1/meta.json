@@ -1,0 +1,68 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": false,
+  "leader_stable": true,
+  "load": "continuous",
+  "skip": [
+   "I6"
+  ],
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "extra_tests": [
+  "5da6eb08-02cf-4307-a200-3e8f26676eb7"
+ ],
+ "finished_utc": "2026-11-29T20:29:17.075+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-29T20:12:45.468158175Z",
+   "id": "sha256:702de772528daf9177f78cb463c8f2689c87019870fcd8ca5bae74a1c4cb97c5",
+   "tag": "apexload-halab-controller:1651dba12"
+  },
+  "generator": {
+   "created": "2026-11-29T20:15:14.540732508Z",
+   "id": "sha256:bb658cb3afec870c2c074aa6141a1e7adc81f2bb1ce896a1daf03c0ef7f95b24",
+   "tag": "apexload-halab-generator:1651dba12"
+  }
+ },
+ "instance": 3,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {
+  "first_run_ended_seconds_after_postgres_back": 75.8,
+  "first_run_error": "",
+  "first_run_status": "COMPLETE",
+  "generation_at_end": 2,
+  "lease_renewed_ago_when_postgres_returned": 23.241,
+  "seconds_from_postgres_back_to_first_accepted_start": 75.9,
+  "start_attempts_after_outage": [
+   {
+    "answer": "",
+    "http": 200,
+    "seconds_after_postgres_back": 75.9,
+    "test_status_after": "started"
+   }
+  ]
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "F1T",
+ "seed": 20261127,
+ "started_utc": "2026-11-29T20:25:33.532+00:00",
+ "t0": 1795983946.562067,
+ "test_id": "c08435c7-862d-4983-b1bb-150ddc09fc24",
+ "title": "PostgreSQL down for exactly two lease renewals (15 s), lease kept",
+ "tooling_commit": "1651dba12",
+ "tooling_dirty": true,
+ "tooling_sha256": "0d6a049f1ed0a56f"
+}

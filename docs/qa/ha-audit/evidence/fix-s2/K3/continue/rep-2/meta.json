@@ -1,0 +1,52 @@
+{
+ "expect": {
+  "convergence_bound": 240,
+  "leader_loss": true,
+  "load": "stops",
+  "skip": [
+   "I7"
+  ],
+  "stop_bound": 87,
+  "terminal": [
+   "FAILED"
+  ]
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-11-29T20:57:12.937+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-29T20:12:45.468158175Z",
+   "id": "sha256:702de772528daf9177f78cb463c8f2689c87019870fcd8ca5bae74a1c4cb97c5",
+   "tag": "apexload-halab-controller:1651dba12"
+  },
+  "generator": {
+   "created": "2026-11-29T20:15:14.540732508Z",
+   "id": "sha256:bb658cb3afec870c2c074aa6141a1e7adc81f2bb1ce896a1daf03c0ef7f95b24",
+   "tag": "apexload-halab-generator:1651dba12"
+  }
+ },
+ "instance": 4,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {
+  "wrapping_keys": "different"
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 2,
+ "runner_error": "",
+ "scenario": "K3",
+ "seed": 20261127,
+ "started_utc": "2026-11-29T20:37:23.837+00:00",
+ "t0": 1795984655.318296,
+ "test_id": "c9671aad-b2b8-49a4-9680-f096bcbef74d",
+ "title": "Each controller has a different wrapping key",
+ "tooling_commit": "1651dba12",
+ "tooling_dirty": true,
+ "tooling_sha256": "0d6a049f1ed0a56f"
+}
