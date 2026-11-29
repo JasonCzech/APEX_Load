@@ -170,11 +170,13 @@ let that term lapse, the leader refuses new starts before any admission work
 until a generator accepts its term again. This happens, for example, after a
 network cut between the leader and its generators, or a database outage that
 ends too late for the leader to renew its lease before the generators' term
-runs out. (A leader whose renewal fails retries every 2 seconds instead of
-waiting for the next 10-second renewal, so a database outage that spans two
-renewals but ends a few seconds before the lease would expire usually leaves
-the term in place.) The leader rebinds the term itself, usually within a few
-seconds.
+runs out. (A leader whose renewal fails with an error retries every 2 seconds
+instead of waiting for the next 10-second renewal, so a database outage that
+refuses connections, spans two renewals and ends a few seconds before the
+lease would expire usually leaves the term in place. A renewal that hangs
+instead, for example on a network path that drops packets, waits up to the
+leader's local lease deadline before it is retried, so the term usually
+lapses.) The leader rebinds the term itself, usually within a few seconds.
 
 While it does, a start answers `503` with code `load_generators_unavailable`
 and `Retry-After: 5`. The test is unchanged and can be started again; it is not
