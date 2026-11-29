@@ -820,18 +820,36 @@ func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store insta
 				s.wrappingKey.rebindUsed = true
 				s.wrappingKey.mu.Unlock()
 			}
-			if errors.Is(err, errInstallationWrappingKeyRefused) && s.leadership != nil && s.leadership.IsLeader() {
+			if errors.Is(err, errInstallationWrappingKeyRefused) && s.leadership != nil {
 				// While leading, a refusal of the active key is treated like the
 				// periodic check's: readiness is degraded, no mismatch is
-				// recorded, and leadership is left alone. Not leading, it keeps
+				// recorded, and leadership is left alone. "Leading" is holding
+				// the leader bit, decided and recorded under the leadership's
+				// lock, so a term rotation's own loss cleanup counts as leading
+				// and tick cannot contend between the two. Not leading, it keeps
 				// the controller from contending (below).
-				if s.wrappingKey.leadingRefusal() == nil {
-					slog.Error("the key service refuses this controller's active wrapping key; continue-policy runs this controller would adopt at a takeover would be held",
-						"error", boundedtext.TruncateUTF8(scrub.Value(err.Error(), scrub.Policy{}), 2048),
-						"remediation", wrappingKeyRefusedGuidance)
+				leading, first := false, false
+				s.leadership.withLeaderBit(func(holds bool) {
+					if !holds {
+						return
+					}
+					leading = true
+					first = s.wrappingKey.leadingRefusal() == nil
+					s.wrappingKey.recordLeadingRefusal(err)
+					if errors.Is(s.wrappingKey.mismatchError(), errInstallationWrappingKeyRefused) {
+						// Recorded while the bit was briefly clear: it is this
+						// leader's refusal, not a block.
+						s.wrappingKey.record(nil)
+					}
+				})
+				if leading {
+					if first {
+						slog.Error("the key service refuses this controller's active wrapping key; continue-policy runs this controller would adopt at a takeover would be held",
+							"error", boundedtext.TruncateUTF8(scrub.Value(err.Error(), scrub.Policy{}), 2048),
+							"remediation", wrappingKeyRefusedGuidance)
+					}
+					continue
 				}
-				s.wrappingKey.recordLeadingRefusal(err)
-				continue
 			}
 			if errors.Is(err, errInstallationWrappingKeyMismatch) {
 				first := wrappingKeyCondition(s.wrappingKey.mismatchError()) != wrappingKeyCondition(err)

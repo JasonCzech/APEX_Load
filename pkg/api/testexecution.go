@@ -3438,7 +3438,8 @@ func (tr *TestRunner) recordHeldRunStopActorLocked(test *ManagedTest, actor test
 	}
 	if err := tr.saveManagedTestRecord(test); err != nil {
 		restoreTestStoppedByActor(test, snapshot)
-		return fmt.Errorf("persist stopped-by actor: %w", err)
+		// The hold and its outcome are untouched: the caller retries.
+		return fmt.Errorf("%w: persist stopped-by actor: %w", errRunAdoptionHoldStopRetry, err)
 	}
 	return nil
 }

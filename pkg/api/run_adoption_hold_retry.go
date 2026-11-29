@@ -125,7 +125,11 @@ func (tr *TestRunner) retryRunAdoptionHold(entry *runAdoptionHoldRetry, stop <-c
 		if stopped {
 			tr.mu.Lock()
 			err = tr.writeRunAdoptionStopHoldLocked(entry)
+			held := err == nil && interruptedDistributedRunLocked(entry.test)
 			tr.mu.Unlock()
+			if held {
+				tr.notifyInterruptedRunHeld()
+			}
 		} else {
 			// The detail is read under tr.mu: a stop recorded meanwhile is
 			// written by the stop's own path (with its actor) instead.

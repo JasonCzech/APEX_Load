@@ -586,12 +586,15 @@ run:
 - A stop, abort or CI abort of a run that is already held (as interrupted, or
   as an interrupted evacuation) answers successfully and changes nothing but
   who stopped it, if no one was recorded yet: no stop reaches the generators,
-  and the held reason, with its decided outcome, is kept. A stop or abort that
-  reaches a replica that is not the execution leader answers `503`; retry it
-  against the leader. The
-  runs that were prepared are claimed, and recovery completes: a key-service
-  fault never keeps admission closed, and the takeover is neither retried nor
-  handed to another controller for runs that could not be prepared.
+  and the held reason, with its decided outcome, is kept. If recording who
+  stopped it fails, the request answers `503` with `Retry-After`; nothing else
+  changed. A stop or abort that reaches a replica that is not the execution
+  leader answers `503`; retry it against the leader. A CI abort that fails for
+  any other reason answers `409`.
+
+The runs that were prepared are claimed, and recovery completes: a key-service
+fault never keeps admission closed, and the takeover is neither retried nor
+handed to another controller for runs that could not be prepared.
 
 Known limitation: a key-service fault on the new leader holds every
 continue-policy run it affects, and those runs end `FAILED` (or `ABORTED` for an

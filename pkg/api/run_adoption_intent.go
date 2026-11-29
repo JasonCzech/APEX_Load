@@ -76,6 +76,30 @@ func runAdoptionStoreError(err error) error {
 	return storeUnavailableError{err}
 }
 
+// markedError is err that also reads (errors.Is) as mark, keeping err's
+// message.
+type markedError struct {
+	err, mark error
+}
+
+func (e markedError) Error() string   { return e.err.Error() }
+func (e markedError) Unwrap() []error { return []error{e.err, e.mark} }
+
+// runAdoptionKeyMarker classifies a key-material failure as
+// runAdoptionUnwrapError does (mismatch, refused, or key access), keeping its
+// message, for paths that also serve outside adoption.
+func runAdoptionKeyMarker(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, keywrap.ErrUnwrapAuthentication) || errors.Is(err, keywrap.ErrEnvelopeUnusable):
+		return markedError{err: err, mark: errRunAdoptionKeyMismatch}
+	case errors.Is(err, keywrap.ErrKeyServiceRefused):
+		return markedError{err: err, mark: errRunAdoptionKeyRefused}
+	}
+	return markedError{err: err, mark: errRunAdoptionKeyAccess}
+}
+
 // runAdoptionKeyServiceError classifies a key-service failure other than an
 // authentication failure.
 func runAdoptionKeyServiceError(what string, err error) error {
