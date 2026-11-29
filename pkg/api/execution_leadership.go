@@ -538,10 +538,20 @@ func (l *executionLeadership) installLeaseTermLocked(leaseOwnerID string, leaseT
 	if onAcquire != nil {
 		acquireCallback := onAcquire
 		onAcquire = func() {
+			// The contend gate may have closed while this term waited for an
+			// earlier term's loss cleanup (a step-down requested then found
+			// the replica not admitted and did nothing): do not recover or
+			// admit under it.
+			l.mu.Lock()
+			refused := l.generation == acquireGeneration && l.stepDownForClosedContendGateLocked()
+			l.mu.Unlock()
+			if refused {
+				return
+			}
 			acquireCallback()
 			var onAdmit func()
 			l.mu.Lock()
-			if l.generation == acquireGeneration && l.leader.Load() {
+			if l.generation == acquireGeneration && l.leader.Load() && !l.stepDownForClosedContendGateLocked() {
 				l.reconciling.Store(false)
 				onAdmit = l.onAdmit
 			}
@@ -1126,8 +1136,32 @@ func (l *executionLeadership) completeLossCallback() {
 	if l.pendingLoss > 0 {
 		l.pendingLoss--
 	}
+	if l.pendingLoss == 0 && !l.reconciling.Load() {
+		// Admission would open now for a term reacquired while the cleanup
+		// drained; the contend gate may have closed meanwhile. (A term still
+		// reconciling is checked by its acquire callback instead.)
+		l.stepDownForClosedContendGateLocked()
+	}
 	if l.lossDone != nil {
 		l.lossDone.Broadcast()
 	}
 	l.mu.Unlock()
+}
+
+// stepDownForClosedContendGateLocked steps down a leading replica whose
+// contend gate has closed, as relinquishAfterRecoveryFailure does: loss
+// cleanup first, then the exact token is released. It reports whether it
+// stepped down. It runs where admission is about to open (after loss cleanup,
+// around the acquire callback), the window in which a step-down requested by
+// the gate's owner found the replica not admitted and did nothing. l.mu must
+// be held.
+func (l *executionLeadership) stepDownForClosedContendGateLocked() bool {
+	if !l.leader.Load() || l.contendGate == nil || l.contendGate() {
+		return false
+	}
+	leaseOwnerID := l.leaseOwnerID
+	l.transitionToFollowerLocked()
+	l.releaseTokenAfterLossLocked(leaseOwnerID)
+	slog.Warn("execution leadership stepped down before admission: this replica may no longer contend", "owner", leaseOwnerID)
+	return true
 }

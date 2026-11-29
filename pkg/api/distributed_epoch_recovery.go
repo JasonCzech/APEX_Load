@@ -407,6 +407,10 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 		if sameTerm {
 			l.transitionToFollowerLocked()
 		}
+		// The database moved the row off the old token: refuse it locally
+		// too, so a late fenced write carrying it never locks the row a
+		// successor may hold.
+		l.revokeLocalDeadlineLocked(owner)
 		l.releaseUnusedTokenAfterLossLocked(newOwner)
 		l.mu.Unlock()
 		return true
@@ -426,7 +430,9 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 		// this replica's wrapping key): the new term opens a new leadership
 		// epoch, which this replica may no longer take. The old term has
 		// ended above; release the rotated token after its loss cleanup and
-		// stay a follower.
+		// stay a follower. The old token is refused locally as the database
+		// now refuses it.
+		l.revokeLocalDeadlineLocked(owner)
 		l.releaseUnusedTokenAfterLossLocked(newOwner)
 		l.mu.Unlock()
 		slog.Warn("execution generation rotated while this replica may no longer contend; released the new term", "previous_generation", generation)
@@ -436,6 +442,16 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 	l.mu.Unlock()
 	slog.Info("execution generation rotated to rebind generators whose epoch lapsed", "previous_generation", generation, "generation", lease.Generation, "handed_over_runs", len(permitted))
 	return true
+}
+
+// revokeLocalDeadlineLocked makes the local-deadline provider refuse token
+// when it is the one it currently answers for: a rotation committed, so the
+// database row no longer names it, but no new term was installed here. l.mu
+// must be held.
+func (l *executionLeadership) revokeLocalDeadlineLocked(token string) {
+	if token != "" && l.localDeadlineOwnerID == token {
+		l.localDeadlineRevoked = true
+	}
 }
 
 // termRotatable reports whether rotateExecutionTerm could rotate the exact
