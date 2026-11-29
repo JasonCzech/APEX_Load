@@ -358,10 +358,13 @@ def e2_then_start(probe: bool) -> Callable:
     admission refusal, or a not-yet-admitted leader during the rotation) that leaves its test
     startable. A 500, any other answer, a start request that got no answer, or a refused test whose
     status is not the one it had before the request (right after the answer or at the end of the
-    watch: failed, or started anyway) is a failure. A 409 counts
-    as wrong on purpose: the start gate is meant to answer the no-usable-generator state with 503
-    before placement can report "0 available VUsers". Attempts the lab itself could not set up
-    (creating the test failed) are recorded, not judged.
+    watch: failed, or started anyway) is a failure. When the pre-start status could not be read,
+    the refused test must still be in a not-yet-started state (QUEUED, RESERVED, SCHEDULED) at the
+    end; a status read that fails right after the answer is judged by the status at the end. A 409
+    counts as wrong on purpose: the start gate is meant to answer the no-usable-generator state
+    with 503 before placement can report "0 available VUsers". Attempts the lab itself could not
+    set up (creating the test failed) are recorded, not judged. An attempt's time is taken just
+    before its start request.
     """
     def inject(run) -> None:
         run.at(run.profile["fault_at"])
@@ -402,8 +405,12 @@ def e2_then_start(probe: bool) -> Callable:
                 attempt_test = test_id = run.create_test(f"halab-after-partition-{len(attempts) + 1}", duration=30)
                 before = run.status_anywhere(test_id) or (time.sleep(1) or run.status_anywhere(test_id)) or run.last_created_status
                 phase = "start"
+                # Time the attempt by the start request itself, not by the setup before it.
+                since = round(time.time() - restored, 1)
                 status, body = run.start_test(test_id)
-                after = run.status_anywhere(test_id) if status not in (200, 202) else "started"
+                after = "started"
+                if status not in (200, 202):
+                    after = run.status_anywhere(test_id) or (time.sleep(1) or run.status_anywhere(test_id))
             except LabError as err:
                 status, body, after = 0, str(err), ""
             code = body.get("code", "") if isinstance(body, dict) else ""
@@ -449,16 +456,17 @@ def e2_then_start(probe: bool) -> Callable:
         # The pre-start status comes from a read, or else from the create answer. If neither is known,
         # the refused test must at least be unchanged between the answer and the end of the watch and
         # never have started.
-        started_or_ended = {"INITIALIZING", "STARTING", "RUNNING", "PAUSED", "STOPPING", "COMPLETE", "FAILED", "ABORTED"}
+        # A new test is QUEUED (or RESERVED/SCHEDULED for a reserved or scheduled one) until it starts.
+        not_started = {"QUEUED", "RESERVED", "SCHEDULED"}
 
         def refused_wrongly(a: dict) -> bool:
             if a["http"] != 503:
                 return True
-            before = a.get("test_status_before")
+            before, after, at_end = a.get("test_status_before"), a["test_status_after"], a.get("test_status_at_end")
             if before:
-                return a["test_status_after"] != before or a.get("test_status_at_end") != before
-            return (a["test_status_after"] != a.get("test_status_at_end")
-                    or a["test_status_after"] in started_or_ended or a.get("test_status_at_end") in started_or_ended)
+                # An unreadable status right after the answer is judged by the status at the end alone.
+                return (after not in ("", before)) or at_end != before
+            return at_end not in not_started or (after not in ("", at_end))
 
         wrong = [a for a in refused if not (a["http"] == 0 and a.get("phase") == "create") and refused_wrongly(a)]
         if started_after is None:

@@ -175,14 +175,17 @@ func TestImageBuildContextKeepsEmbeddedFiles(t *testing.T) {
 		if profile.tags != "" {
 			args = append(args, "-tags", profile.tags)
 		}
-		list := exec.Command("go", append(args, profile.packages...)...)
-		list.Dir = root
-		list.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED="+profile.cgo)
-		out, err := list.Output()
-		if err != nil {
-			t.Fatalf("go list (%s): %v", profile.name, err)
+		// Release images are built for both architectures.
+		for _, arch := range []string{"amd64", "arm64"} {
+			list := exec.Command("go", append(args, profile.packages...)...)
+			list.Dir = root
+			list.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+arch, "CGO_ENABLED="+profile.cgo)
+			out, err := list.Output()
+			if err != nil {
+				t.Fatalf("go list (%s, %s): %v", profile.name, arch, err)
+			}
+			output = append(output, out...)
 		}
-		output = append(output, out...)
 	}
 	checked := 0
 	for _, line := range strings.Split(string(output), "\n") {
