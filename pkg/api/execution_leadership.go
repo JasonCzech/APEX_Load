@@ -27,6 +27,9 @@ const executionLeaseName = storage.ExecutionLeaseName
 const (
 	defaultExecutionLeaseTTL   = 30 * time.Second
 	defaultExecutionLeaseRenew = 10 * time.Second
+	// executionLeaseRenewRetryMax bounds the delay before a leader retries a
+	// renewal that failed (renewRetryInterval).
+	executionLeaseRenewRetryMax = 2 * time.Second
 	// minExecutionLeaseCallTimeout is the shortest wait a renewal is given,
 	// however close the current local deadline is.
 	minExecutionLeaseCallTimeout = time.Second
@@ -522,7 +525,25 @@ func (l *executionLeadership) Run(ctx context.Context) {
 			}
 		}
 	}()
-	l.tick()
+	// A leader whose renewal failed retries on a short timer as well as the
+	// renewal ticker (HA-20): after a store outage that spans two renewals the
+	// next tick can come after the generators' execution epoch has lapsed,
+	// although the store is back several seconds earlier. Renewing as soon as
+	// it answers lets the epoch keeper extend the epoch under the same term.
+	var retryTimer *time.Timer
+	var retryC <-chan time.Time
+	armRetry := func(soon bool) {
+		if retryTimer != nil {
+			retryTimer.Stop()
+			retryTimer, retryC = nil, nil
+		}
+		if soon {
+			retryTimer = time.NewTimer(l.renewRetryInterval())
+			retryC = retryTimer.C
+		}
+	}
+	defer armRetry(false)
+	armRetry(l.tick())
 	ticker := time.NewTicker(l.renew)
 	defer ticker.Stop()
 	for {
@@ -530,12 +551,33 @@ func (l *executionLeadership) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			l.tick()
+			armRetry(l.tick())
+		case <-retryC:
+			armRetry(l.tick())
 		}
 	}
 }
 
+// renewRetryInterval is the delay before a leader retries a renewal that
+// failed: a fifth of the renewal interval, at most
+// executionLeaseRenewRetryMax.
+func (l *executionLeadership) renewRetryInterval() time.Duration {
+	interval := l.renew / 5
+	if interval <= 0 {
+		interval = l.renew
+	}
+	if interval > executionLeaseRenewRetryMax {
+		interval = executionLeaseRenewRetryMax
+	}
+	if interval <= 0 {
+		interval = executionLeaseRenewRetryMax
+	}
+	return interval
+}
+
 // tick performs a single acquire/renew attempt and updates leadership state.
+// It reports retrySoon when a renewal failed while this replica still leads
+// under the same term, so Run retries before the next renewal tick.
 //
 // It also applies the wrapping-key refusal rule (owner decision): a refusal
 // of the active wrapping key seen while leading only degrades readiness and
@@ -556,9 +598,9 @@ func (l *executionLeadership) Run(ctx context.Context) {
 // replica steps down and releases the token instead of leading on under it.
 // That owner counts for the refusal rule, and the token is refused by the
 // local fence, even when the answer is stale or too late to be used.
-func (l *executionLeadership) tick() {
+func (l *executionLeadership) tick() (retrySoon bool) {
 	if l == nil || l.store == nil {
-		return
+		return false
 	}
 	l.tickMu.Lock()
 	defer l.tickMu.Unlock()
@@ -567,11 +609,11 @@ func (l *executionLeadership) tick() {
 	l.mu.Lock()
 	if !l.leader.Load() && requestStartedAt.Before(l.acquireNotBefore) {
 		l.mu.Unlock()
-		return
+		return false
 	}
 	if !l.leader.Load() && l.contendGate != nil && !l.contendGate() {
 		l.mu.Unlock()
-		return
+		return false
 	}
 	// bootstrapToken: a token minted while leading, which continues no term
 	// of its own (renewalFollowsAnotherTermLocked does not apply).
@@ -682,7 +724,7 @@ func (l *executionLeadership) tick() {
 		}
 	}
 	if staleResponse {
-		return
+		return false
 	}
 	if err != nil {
 		// A transient store error must not immediately surrender leadership
@@ -711,7 +753,9 @@ func (l *executionLeadership) tick() {
 			slog.Warn("execution leadership lost after lease renewal errors", "owner", leaseOwnerID)
 		}
 		slog.Warn("execution lease renewal failed", "owner", leaseOwnerID, "err", err)
-		return
+		// Still leading under this term: retry soon rather than on the next
+		// renewal tick (Run).
+		return heldByThisEpoch
 	}
 	if !acquired {
 		// Another token holds an unexpired lease. We are not the leader, and
@@ -755,7 +799,7 @@ func (l *executionLeadership) tick() {
 		if steppedDown {
 			slog.Info("execution leadership relinquished to another replica", "owner", leaseOwnerID)
 		}
-		return
+		return false
 	}
 	localLeaseDeadline := requestStartedAt.Add(l.ttl)
 	_, generationAwareStore := l.store.(executionLeaseTermStore)
@@ -774,7 +818,7 @@ func (l *executionLeadership) tick() {
 		if steppedDown {
 			slog.Warn("execution leadership response arrived after the conservative local deadline", "owner", leaseOwnerID)
 		}
-		return
+		return false
 	}
 	l.mu.Lock()
 	if followsAnotherTerm {
@@ -799,7 +843,7 @@ func (l *executionLeadership) tick() {
 			slog.Warn("execution leadership lost: the lease expired in the database and another owner held it before this renewal", "owner", leaseOwnerID,
 				"generation", termGeneration, "renewed_generation", leaseTerm.Generation, "previous_owner", leaseTerm.PreviousOwnerID)
 		}
-		return
+		return false
 	}
 	if !wasLeader && (refusalBlocked || (l.contendGate != nil && !l.contendGate())) {
 		// This replica may not lead under the acquired term: a leading
@@ -819,13 +863,14 @@ func (l *executionLeadership) tick() {
 			}
 		}
 		slog.Warn("execution lease acquired while this replica may no longer contend; released it", "owner", leaseOwnerID)
-		return
+		return false
 	}
 	acquiredLeadership := l.installLeaseTermLocked(leaseOwnerID, leaseTerm, localLeaseDeadline)
 	l.mu.Unlock()
 	if acquiredLeadership {
 		slog.Info("execution leadership acquired", "owner", leaseOwnerID)
 	}
+	return false
 }
 
 // renewalFollowsAnotherTermLocked reports whether a renewal of this

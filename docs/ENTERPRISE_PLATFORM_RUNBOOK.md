@@ -168,9 +168,13 @@ failure ends its local debugger sessions.
 Generators accept work only for the leader's current execution term. If they
 let that term lapse, the leader refuses new starts before any admission work
 until a generator accepts its term again. This happens, for example, after a
-database outage that spans two lease renewals, or a network cut between the
-leader and its generators. The leader rebinds the term itself, usually within
-a few seconds.
+network cut between the leader and its generators, or a database outage that
+ends too late for the leader to renew its lease before the generators' term
+runs out. (A leader whose renewal fails retries every 2 seconds instead of
+waiting for the next 10-second renewal, so a database outage that spans two
+renewals but ends a few seconds before the lease would expire usually leaves
+the term in place.) The leader rebinds the term itself, usually within a few
+seconds.
 
 While it does, a start answers `503` with code `load_generators_unavailable`
 and `Retry-After: 5`. The test is unchanged and can be started again; it is not
