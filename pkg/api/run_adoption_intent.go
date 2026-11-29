@@ -59,13 +59,18 @@ func (e storeUnavailableError) Unwrap() error { return e.error }
 func (e storeUnavailableError) Is(target error) bool { return target == errRunAdoptionStoreUnavailable }
 
 // runAdoptionStoreError marks err, from restoring a run's adoption state from
-// the store, as errRunAdoptionStoreUnavailable unless it is an answer about
-// the state itself (missing, fenced by another term, closed, corrupt) or the
-// caller's context ending.
+// the store, as errRunAdoptionStoreUnavailable unless it is the store's
+// answer about the state itself: missing, fenced by another term, closed,
+// corrupt, over its recovery limit, changed under the restore, or its project
+// gone. A context error is marked too (a statement's own timeout, or a
+// connect timeout, while the preparation window is still open): the window's
+// retry stops, and the pass tells a window that ended apart, by the window's
+// own context.
 func runAdoptionStoreError(err error) error {
 	if err == nil || errors.Is(err, sql.ErrNoRows) || errors.Is(err, storage.ErrLiveTableFenced) ||
 		errors.Is(err, storage.ErrLiveTableClosed) || errors.Is(err, storage.ErrLiveTableCorrupt) ||
-		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		errors.Is(err, storage.ErrLiveTableLimit) || errors.Is(err, storage.ErrLiveTableConflict) ||
+		errors.Is(err, storage.ErrOwnedProjectNotFound) || errors.Is(err, errRunAdoptionStoreUnavailable) {
 		return err
 	}
 	return storeUnavailableError{err}

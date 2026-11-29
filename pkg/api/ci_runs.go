@@ -906,6 +906,10 @@ func (s *Server) handleAbortCIRun(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(err, errNotExecutionLeader) {
 				status = http.StatusServiceUnavailable
 			}
+			if errors.Is(err, errRunAdoptionHoldStopRetry) {
+				w.Header().Set("Retry-After", "5")
+				status = http.StatusServiceUnavailable
+			}
 			writeError(w, status, "failed to abort CI run: "+err.Error())
 			return
 		}
@@ -2360,13 +2364,20 @@ func normalizeCIAbortReason(reason string) string {
 	}
 }
 
+// ciAbortReasonFromError reads the CI abort reason a run's error records: the
+// word after "ci abort reason: ", up to the first separator, since a held or
+// finalized run appends its own detail ("ci abort reason: timed_out; ...").
 func ciAbortReasonFromError(testError string) string {
 	const prefix = "ci abort reason: "
 	trimmed := strings.TrimSpace(testError)
 	if !strings.HasPrefix(trimmed, prefix) {
 		return ""
 	}
-	return normalizeCIAbortReason(strings.TrimPrefix(trimmed, prefix))
+	reason := strings.TrimPrefix(trimmed, prefix)
+	if end := strings.IndexAny(reason, "; ,\t\n("); end >= 0 {
+		reason = reason[:end]
+	}
+	return normalizeCIAbortReason(reason)
 }
 
 func ciRunTerminal(status string) bool {

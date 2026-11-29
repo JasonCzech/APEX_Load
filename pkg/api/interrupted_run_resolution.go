@@ -76,15 +76,21 @@ func (tr *TestRunner) holdInterruptedDistributedRun(test *ManagedTest, detail st
 	return tr.holdInterruptedDistributedRunUnder(test, detail, nil, nil)
 }
 
+// interruptedDistributedHoldMessage is the stored reason of a run held as
+// interrupted with detail.
+func interruptedDistributedHoldMessage(detail string) string {
+	if detail = strings.TrimSpace(withoutInterruptedDistributedStopReason(detail)); detail != "" {
+		return boundedtext.TruncateUTF8(scrub.Value(detail, scrub.Policy{}), 1024) + "; " + interruptedDistributedStopReason
+	}
+	return interruptedDistributedStopReason
+}
+
 // holdInterruptedDistributedRunUnder is holdInterruptedDistributedRun under
 // term's fence when term is set (it fails once the term is not this
 // process's), and only while wanted (called with tr.mu held) reports the
 // hold is still wanted, when set.
 func (tr *TestRunner) holdInterruptedDistributedRunUnder(test *ManagedTest, detail string, term *executionLeaseTerm, wanted func(*ManagedTest) bool) error {
-	message := interruptedDistributedStopReason
-	if detail = strings.TrimSpace(withoutInterruptedDistributedStopReason(detail)); detail != "" {
-		message = boundedtext.TruncateUTF8(scrub.Value(detail, scrub.Policy{}), 1024) + "; " + interruptedDistributedStopReason
-	}
+	message := interruptedDistributedHoldMessage(detail)
 	tr.mu.Lock()
 	if tr.tests[test.ID] != test || !runAdoptionStatus(test.Status) || (wanted != nil && !wanted(test)) {
 		// Replaced, removed, already terminal, or no longer wanted: nothing
@@ -121,10 +127,15 @@ func (tr *TestRunner) holdInterruptedDistributedRunUnder(test *ManagedTest, deta
 	for _, client := range archives {
 		_ = client.Close()
 	}
+	tr.notifyInterruptedRunHeld()
+	return nil
+}
+
+// notifyInterruptedRunHeld tells the server's settle loop a run was held.
+func (tr *TestRunner) notifyInterruptedRunHeld() {
 	if hook := tr.interruptedRunHeldHook.Load(); hook != nil && *hook != nil {
 		(*hook)()
 	}
-	return nil
 }
 
 // retryHeldAdoptedRunResolution is one stop-proof retry for a run Phase B held

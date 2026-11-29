@@ -643,8 +643,17 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 		return true
 	}
 	// Once the installation refuses this controller's key (a background
-	// recheck), the controller does not contend again until a check passes.
-	s.leadership.setContendGate(func() bool { return s.wrappingKey.mismatchError() == nil })
+	// recheck), the controller does not contend again until a check passes. A
+	// refusal the recheck saw while leading becomes that block once the
+	// leadership is lost, as a refusal seen while not leading is. (The
+	// periodic check never blocks contention.)
+	s.leadership.setContendGate(func() bool {
+		if refusal := s.wrappingKey.leadingRefusal(); refusal != nil {
+			s.wrappingKey.record(refusal)
+			s.wrappingKey.recordLeadingRefusal(nil)
+		}
+		return s.wrappingKey.mismatchError() == nil
+	})
 	store, ok := s.store.(installationKeyCanaryStore)
 	if !ok || store == nil {
 		return true

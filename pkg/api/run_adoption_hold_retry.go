@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 )
@@ -13,8 +15,9 @@ import (
 //     pass that deferred it offered it to no generator, so its generators may
 //     already be fenced, and only the hold, resolved by the settle loop or an
 //     attestation, can end it safely;
-//   - an operator stop or CI abort of the run is recorded on the retry
-//     (requestRunAdoptionHoldStop), so the hold ends it ABORTED.
+//   - an operator stop or CI abort of the run writes the hold at once, as a
+//     stopping run (stopRunWithPendingHoldLocked); when that write fails the
+//     caller gets a retryable error and the stop is also left on the retry.
 //
 // It writes only under its own term's fence, and only while the run still has
 // no runtime, no adoption pending and no hold.
@@ -25,7 +28,7 @@ type runAdoptionHoldRetry struct {
 	stopping bool
 	reason   string
 	// stopRequested and stopReason (a CI abort reason, or empty for an
-	// operator stop) are set by requestRunAdoptionHoldStop; guarded by
+	// operator stop) are set by stopRunWithPendingHoldLocked; guarded by
 	// runAdoptionHoldMu.
 	stopRequested bool
 	stopReason    string
@@ -36,9 +39,21 @@ type runAdoptionHoldRetry struct {
 // runAdoptionHoldMu.
 func (r *runAdoptionHoldRetry) detailLocked() string {
 	if r.stopRequested {
-		return keyMismatchHoldReason(true, r.stopReason, r.cause)
+		return runAdoptionHoldStopDetail(r.reason, r.stopReason, r.cause)
 	}
 	return keyMismatchHoldReason(r.stopping, r.reason, r.cause)
+}
+
+// runAdoptionHoldStopDetail is the hold reason of a run stopped while its hold
+// was pending, decided as the ordinary stop path decides it: an operator stop
+// keeps the run's own reason (a run already stopping keeps its decided
+// outcome, a fail-closed FAILED included; a running run becomes an operator
+// stop, ABORTED), and a CI abort records "ci abort reason: <reason>".
+func runAdoptionHoldStopDetail(reason, abortReason string, cause error) string {
+	if abortReason != "" {
+		reason = "ci abort reason: " + abortReason
+	}
+	return keyMismatchHoldReason(true, reason, cause)
 }
 
 // startRunAdoptionHoldRetry registers a hold retry for test under term unless
@@ -74,6 +89,19 @@ func (tr *TestRunner) startRunAdoptionHoldRetry(test *ManagedTest, term executio
 func (tr *TestRunner) retryRunAdoptionHold(entry *runAdoptionHoldRetry, stop <-chan struct{}) {
 	defer tr.runAdoptionHoldWG.Done()
 	defer tr.forgetRunAdoptionHold(entry)
+	defer func() {
+		tr.runAdoptionHoldMu.Lock()
+		stopped := entry.stopRequested
+		tr.runAdoptionHoldMu.Unlock()
+		tr.mu.RLock()
+		held := interruptedDistributedRunLocked(entry.test) || isTerminalTestStatus(entry.test.Status)
+		tr.mu.RUnlock()
+		if stopped && !held {
+			// The caller was told to retry; a later stop takes the
+			// ordinary path, or the next term holds the run.
+			slog.Warn("a run's interrupted hold retry ended with a stop request it could not write", "test_id", entry.test.ID)
+		}
+	}()
 	delay := executionPlanRetryInitialDelay
 	for {
 		timer := time.NewTimer(delay)
@@ -130,25 +158,55 @@ func (tr *TestRunner) runAdoptionHoldPending(test *ManagedTest) bool {
 	return entry != nil && entry.test == test && tr.executionLeaseTermLocallyCurrent(entry.term)
 }
 
-// requestRunAdoptionHoldStop records an operator stop (abortReason empty) or
-// CI abort of test on its pending hold retry, which then writes the hold at
-// once as a stopping run: the classifier ends it ABORTED once its generators
-// confirm they stopped, or an administrator attests it. It reports whether a
-// retry took the request.
-func (tr *TestRunner) requestRunAdoptionHoldStop(test *ManagedTest, abortReason string) bool {
+// errRunAdoptionHoldStopRetry answers a stop of a run whose interrupted hold
+// is pending when the stopping hold could not be written: the caller retries
+// (HTTP 503 with Retry-After).
+var errRunAdoptionHoldStopRetry = errors.New("the run's interrupted hold could not be recorded yet; retry the stop")
+
+// stopRunWithPendingHoldLocked stops test, whose Phase A hold is still being
+// written by a retry, by writing that hold now as a stopping run under the
+// retry's term fence, with the stopped-by actor in the same write; the
+// classifier ends it ABORTED (or keeps a decided FAILED) once its generators
+// confirm they stopped. It reports whether it handled the stop: it does not
+// when no retry of this term is pending for the run, the hold is no longer
+// wanted, or the retries are shut down, and the ordinary stop path runs. A
+// write that fails returns errRunAdoptionHoldStopRetry and leaves the stop on
+// the retry. The caller holds tr.mu; held reports a hold written now.
+func (tr *TestRunner) stopRunWithPendingHoldLocked(test *ManagedTest, abortReason string, actor testCreationActor) (handled, held bool, err error) {
 	tr.runAdoptionHoldMu.Lock()
 	entry := tr.runAdoptionHolds[test.ID]
-	if entry == nil || entry.test != test {
-		tr.runAdoptionHoldMu.Unlock()
-		return false
-	}
-	entry.stopRequested, entry.stopReason = true, abortReason
+	stopped := tr.runAdoptionHoldStopped
 	tr.runAdoptionHoldMu.Unlock()
+	if entry == nil || entry.test != test || stopped || !runAdoptionHoldWantedLocked(test) || !tr.executionLeaseTermLocallyCurrent(entry.term) {
+		return false, false, nil
+	}
+	if err := tr.claimTestExecutionFenceWithTerm(test, entry.term); err != nil {
+		return false, false, nil
+	}
+	detail := runAdoptionHoldStopDetail(entry.reason, abortReason, entry.cause)
+	previousStatus, previousError := test.Status, test.Error
+	actorSnapshot, actorChanged := applyTestStoppedByActor(test, actor)
+	test.Status, test.Error = "STOPPING", interruptedDistributedHoldMessage(detail)
+	if writeErr := tr.saveManagedTestRecord(test); writeErr != nil {
+		test.Status, test.Error = previousStatus, previousError
+		if actorChanged {
+			restoreTestStoppedByActor(test, actorSnapshot)
+		}
+		tr.runAdoptionHoldMu.Lock()
+		entry.stopRequested, entry.stopReason = true, abortReason
+		tr.runAdoptionHoldMu.Unlock()
+		select {
+		case entry.wake <- struct{}{}:
+		default:
+		}
+		return true, false, fmt.Errorf("%w: %w", errRunAdoptionHoldStopRetry, writeErr)
+	}
+	// The retry sees the hold and ends.
 	select {
 	case entry.wake <- struct{}{}:
 	default:
 	}
-	return true
+	return true, true, nil
 }
 
 // stopRunAdoptionHoldRetries ends every hold retry; none starts afterwards.
