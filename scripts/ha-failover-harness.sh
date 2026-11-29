@@ -123,7 +123,7 @@ for n in 1 2; do
   sleep 4   # c1 boots first and should win the lease
 done
 for n in 1 2; do
-  for _ in $(seq 1 40); do curl -sf "http://127.0.0.1:1808$n/api/v1/health" >/dev/null 2>&1 && break; sleep 1; done
+  for _ in $(seq 1 40); do curl -sf "http://127.0.0.1:1808$n/api/v1/system/health" >/dev/null 2>&1 && break; sleep 1; done
 done
 sleep 5
 LEADER=""
