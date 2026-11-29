@@ -220,61 +220,54 @@ func TestKeptCopyReadsThePublishedManifestOnce(t *testing.T) {
 
 func keptVerdictsOf(tr *TestRunner) int {
 	count := 0
-	keptCollectionCacheVerdicts.Range(func(key, _ any) bool {
-		if key.(keptCollectionCacheVerdict).runner == tr {
-			count++
-		}
+	tr.collectionCacheVerdicts.Range(func(_, _ any) bool {
+		count++
 		return true
 	})
 	return count
 }
 
 // A remembered verdict is replaced, not added to, when its collection's copies
-// change, and goes with the collection's directory. (Review round 7.)
+// change, and goes when its collection's directory is gone, whoever removed
+// it. (Review rounds 7 and 8.)
 func TestKeptVerdictsStayOnePerCollection(t *testing.T) {
 	tr, _, copyA := keptCopyOnRootA(t)
 	ctx := context.Background()
 	if err := tr.retirePublishedCollectionCaches(ctx); err != nil || keptVerdictsOf(tr) != 1 {
 		t.Fatalf("first pass: %v, %d verdicts", err, keptVerdictsOf(tr))
 	}
-	intent := &storage.RunArchiveCollectionIntent{TestID: "t", IntentToken: "tok"}
-	other := keptCollectionCacheKey(tr, intent, "abc", map[string]bool{"gen-9": true})
-	keptCollectionCacheVerdicts.Store(other, struct{}{}) // another collection's verdict
-	defer forgetKeptCollectionCacheVerdicts(tr, "t", "tok")
-	// Another copy set for the same collection: the next pass reads the
-	// manifest again and replaces the verdict.
 	var collection keptCollectionCacheVerdict
-	keptCollectionCacheVerdicts.Range(func(key, _ any) bool {
-		if v := key.(keptCollectionCacheVerdict); v.runner == tr && v.testID != "t" {
-			collection = v
-		}
+	tr.collectionCacheVerdicts.Range(func(key, _ any) bool {
+		collection = key.(keptCollectionCacheVerdict)
 		return true
 	})
-	keptCollectionCacheVerdicts.Delete(collection)
+	// Another copy set for the same collection: the next pass reads the
+	// manifest again and replaces the verdict.
+	tr.collectionCacheVerdicts.Delete(collection)
 	stale := collection
 	stale.copies = "stale"
-	keptCollectionCacheVerdicts.Store(stale, struct{}{})
+	tr.collectionCacheVerdicts.Store(stale, struct{}{})
+	// A collection with no directory on this root (removed elsewhere).
+	gone := keptCollectionCacheKey(&storage.RunArchiveCollectionIntent{TestID: "t", IntentToken: "tok"}, "abc", map[string]bool{"gen-9": true})
+	tr.collectionCacheVerdicts.Store(gone, struct{}{})
 	if err := tr.retirePublishedCollectionCaches(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := keptCollectionCacheVerdicts.Load(stale); ok || keptVerdictsOf(tr) != 2 {
-		t.Fatalf("stale verdict kept: %v, %d verdicts", ok, keptVerdictsOf(tr))
+	_, staleKept := tr.collectionCacheVerdicts.Load(stale)
+	_, goneKept := tr.collectionCacheVerdicts.Load(gone)
+	if staleKept || goneKept || keptVerdictsOf(tr) != 1 {
+		t.Fatalf("stale kept %v, gone kept %v, %d verdicts", staleKept, goneKept, keptVerdictsOf(tr))
 	}
-	// The collection's directory goes: so does its verdict; the other stays.
-	root, err := os.OpenRoot(filepath.Join(os.Getenv("APEXLOAD_ARCHIVE_DIR"), "_collection"))
-	if err != nil {
+	// Another controller sharing the root removes the collection's directory:
+	// the next pass forgets its verdict.
+	if err := os.RemoveAll(filepath.Dir(copyA)); err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
-	if err := os.RemoveAll(copyA); err != nil {
+	if err := tr.retirePublishedCollectionCaches(ctx); err != nil {
 		t.Fatal(err)
 	}
-	candidate := collectionCacheCleanupCandidate{testID: collection.testID, token: collection.token}
-	if err := tr.removeEmptyCollectionDirectories(ctx, root, candidate); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := keptCollectionCacheVerdicts.Load(other); !ok || keptVerdictsOf(tr) != 1 {
-		t.Fatalf("after removal: other kept %v, %d verdicts", ok, keptVerdictsOf(tr))
+	if got := keptVerdictsOf(tr); got != 0 {
+		t.Fatalf("%d verdicts after the directory went", got)
 	}
 }
 
@@ -293,6 +286,8 @@ func TestCollectionCleanupWarningIsRateLimited(t *testing.T) {
 		{second, 60 * time.Minute, true},
 		{second, 61 * time.Minute, false},
 		{second, 2*time.Hour + time.Minute, true},
+		{nil, 2*time.Hour + 2*time.Minute, false}, // a clean pass
+		{second, 2*time.Hour + 3*time.Minute, true},
 	} {
 		if got := warning.shouldLog(step.err, now.Add(step.at)); got != step.want {
 			t.Fatalf("%v at %s: log=%v, want %v", step.err, step.at, got, step.want)

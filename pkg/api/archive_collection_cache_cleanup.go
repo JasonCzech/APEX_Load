@@ -8,13 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -115,6 +115,7 @@ func (tr *TestRunner) retirePublishedCollectionCaches(ctx context.Context) error
 	}
 	path, err := resolveArchiveDirectoryRoot(resolveArchiveRoot(), false)
 	if os.IsNotExist(err) {
+		tr.forgetGoneCollectionCacheVerdicts(nil)
 		return nil
 	}
 	if err != nil {
@@ -127,12 +128,17 @@ func (tr *TestRunner) retirePublishedCollectionCaches(ctx context.Context) error
 	defer archiveRoot.Close()
 	root, err := openArchiveChildDirectoryAt(archiveRoot, "_collection", false, 0)
 	if os.IsNotExist(err) {
+		tr.forgetGoneCollectionCacheVerdicts(nil)
 		return nil
 	}
 	if err != nil {
 		return err
 	}
 	defer root.Close()
+	// Whoever removed a collection's directory during or before this pass
+	// (this pass, another controller sharing the root, an operator), its
+	// remembered verdict goes too.
+	defer tr.forgetGoneCollectionCacheVerdicts(root)
 	candidates, scanErr := discoverCollectionCacheCleanupCandidates(ctx, root)
 	failures := []error{scanErr}
 	for _, candidate := range candidates {
@@ -324,16 +330,14 @@ func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *
 
 // removeEmptyCollectionDirectories removes the candidate's token directory and
 // then its test directory, each only when empty, under the cache capacity
-// lock. A removed token directory takes its remembered verdict with it.
+// lock.
 func (tr *TestRunner) removeEmptyCollectionDirectories(ctx context.Context, root *os.Root, candidate collectionCacheCleanupCandidate) error {
 	unlock, err := lockArchiveNamespace(ctx, "_collection_locks", "capacity.lock")
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	if root.Remove(filepath.Join(candidate.testID, candidate.token)) == nil {
-		forgetKeptCollectionCacheVerdicts(tr, candidate.testID, candidate.token)
-	}
+	_ = root.Remove(filepath.Join(candidate.testID, candidate.token))
 	_ = root.Remove(candidate.testID)
 	return nil
 }
@@ -438,7 +442,7 @@ func (tr *TestRunner) reclaimOrphanCollectionCache(ctx context.Context, root *os
 	if err := testRoot.RemoveAll(candidate.token); err != nil {
 		return err
 	}
-	forgetKeptCollectionCacheVerdicts(tr, candidate.testID, candidate.token)
+	tr.forgetKeptCollectionCacheVerdicts(candidate.testID, candidate.token)
 	if err := syncOpenedArchiveDirectory(testRoot); err != nil {
 		return err
 	}
@@ -508,22 +512,20 @@ func pruneUnanchoredCollectionTargets(ctx context.Context, tokenRoot *os.Root, i
 	return true, errors.Join(failures...)
 }
 
-// keptCollectionCacheVerdicts remembers, in this process, publications whose
-// manifest was read and left nothing retirable on this root: a root that only
-// keeps a copy (another source the archive did not collect) then reads that
-// manifest once, not every pass. A new publication (another manifest digest),
-// another set of local copies or another replaced set is read again. It
-// keeps at most one verdict per collection directory (a new verdict replaces
-// the old one) and forgets it when that directory is removed, so it is
-// bounded by the directories on disk.
-var keptCollectionCacheVerdicts sync.Map
-
+// keptCollectionCacheVerdict is a key of TestRunner.collectionCacheVerdicts:
+// a publication whose manifest was read and left nothing retirable on this
+// root. A root that only keeps a copy (another source the archive did not
+// collect) then reads that manifest once, not every pass. A new publication
+// (another manifest digest), another set of local copies or another replaced
+// set is read again. The runner keeps at most one verdict per collection
+// (a new verdict replaces the old one), and each cleanup pass drops the
+// verdict of every collection whose directory is no longer on this root,
+// whoever removed it; the verdicts die with the runner.
 type keptCollectionCacheVerdict struct {
-	runner                          *TestRunner
 	testID, token, manifest, copies string
 }
 
-func keptCollectionCacheKey(tr *TestRunner, intent *storage.RunArchiveCollectionIntent, manifestSHA256 string, localTargets map[string]bool) keptCollectionCacheVerdict {
+func keptCollectionCacheKey(intent *storage.RunArchiveCollectionIntent, manifestSHA256 string, localTargets map[string]bool) keptCollectionCacheVerdict {
 	copies := make([]string, 0, len(localTargets)+len(intent.ReplacedSources)+1)
 	for target := range localTargets {
 		copies = append(copies, target)
@@ -531,28 +533,49 @@ func keptCollectionCacheKey(tr *TestRunner, intent *storage.RunArchiveCollection
 	sort.Strings(copies)
 	copies = append(copies, "\x00")
 	copies = append(copies, intent.ReplacedSources...)
-	return keptCollectionCacheVerdict{runner: tr, testID: intent.TestID, token: intent.IntentToken, manifest: strings.ToLower(manifestSHA256), copies: strings.Join(copies, "\x00")}
+	return keptCollectionCacheVerdict{testID: intent.TestID, token: intent.IntentToken, manifest: strings.ToLower(manifestSHA256), copies: strings.Join(copies, "\x00")}
 }
 
-// forgetKeptCollectionCacheVerdicts drops the remembered verdicts of a
-// collection whose directory is gone.
-func forgetKeptCollectionCacheVerdicts(tr *TestRunner, testID, token string) {
-	keptCollectionCacheVerdicts.Range(func(key, _ any) bool {
-		if verdict := key.(keptCollectionCacheVerdict); verdict.runner == tr && verdict.testID == testID && verdict.token == token {
-			keptCollectionCacheVerdicts.Delete(key)
+// forgetKeptCollectionCacheVerdicts drops the remembered verdicts of one
+// collection.
+func (tr *TestRunner) forgetKeptCollectionCacheVerdicts(testID, token string) {
+	tr.collectionCacheVerdicts.Range(func(key, _ any) bool {
+		if verdict := key.(keptCollectionCacheVerdict); verdict.testID == testID && verdict.token == token {
+			tr.collectionCacheVerdicts.Delete(key)
 		}
 		return true
 	})
 }
 
-// collectionCleanupWarning rate-limits the cleanup's warning: an error is
-// logged when it differs from the last one logged, or an hour after it.
+// forgetGoneCollectionCacheVerdicts drops the verdict of every collection
+// whose token directory is no longer under root (nil: no cache root at all).
+func (tr *TestRunner) forgetGoneCollectionCacheVerdicts(root *os.Root) {
+	tr.collectionCacheVerdicts.Range(func(key, _ any) bool {
+		verdict := key.(keptCollectionCacheVerdict)
+		if root == nil {
+			tr.collectionCacheVerdicts.Delete(key)
+		} else if _, err := root.Lstat(filepath.Join(verdict.testID, verdict.token)); errors.Is(err, fs.ErrNotExist) {
+			tr.collectionCacheVerdicts.Delete(key)
+		}
+		return true
+	})
+}
+
+// collectionCleanupWarning rate-limits the cleanup's warning: a fault is
+// logged when it differs from the last one logged, an hour after it, or
+// after a clean pass.
 type collectionCleanupWarning struct {
 	last string
 	at   time.Time
 }
 
+// shouldLog records one pass's result (nil: a clean pass, never logged) and
+// says whether to log it.
 func (w *collectionCleanupWarning) shouldLog(err error, now time.Time) bool {
+	if err == nil {
+		*w = collectionCleanupWarning{}
+		return false
+	}
 	text := err.Error()
 	if text == w.last && now.Sub(w.at) < time.Hour {
 		return false
@@ -611,8 +634,8 @@ func (tr *TestRunner) confirmCollectionCachePublication(ctx context.Context, int
 	}
 	// This publication was already read and leaves nothing to retire here:
 	// do not read its manifest again on every pass.
-	verdict := keptCollectionCacheKey(tr, intent, record.ManifestSHA256, localTargets)
-	if _, kept := keptCollectionCacheVerdicts.Load(verdict); kept {
+	verdict := keptCollectionCacheKey(intent, record.ManifestSHA256, localTargets)
+	if _, kept := tr.collectionCacheVerdicts.Load(verdict); kept {
 		return nil, nil
 	}
 	var data []byte
@@ -684,8 +707,8 @@ func (tr *TestRunner) confirmCollectionCachePublication(ctx context.Context, int
 		}
 	}
 	if !retirable {
-		forgetKeptCollectionCacheVerdicts(tr, intent.TestID, intent.IntentToken)
-		keptCollectionCacheVerdicts.Store(verdict, struct{}{})
+		tr.forgetKeptCollectionCacheVerdicts(intent.TestID, intent.IntentToken)
+		tr.collectionCacheVerdicts.Store(verdict, struct{}{})
 		return nil, nil
 	}
 	if localRoot != nil {
@@ -757,7 +780,7 @@ func (tr *TestRunner) runCollectionCacheCleanup(ctx context.Context) {
 		attempt, cancel := context.WithTimeout(ctx, archiveFinalizationAttemptTimeout)
 		err := tr.retirePublishedCollectionCaches(attempt)
 		cancel()
-		if err != nil && ctx.Err() == nil && warning.shouldLog(err, time.Now()) {
+		if ctx.Err() == nil && warning.shouldLog(err, time.Now()) {
 			slog.Warn("archive collection cache cleanup incomplete (repeats are logged at most hourly)", "error", err)
 		}
 		select {

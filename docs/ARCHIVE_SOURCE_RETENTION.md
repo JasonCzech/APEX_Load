@@ -207,15 +207,32 @@ through the same terminal-incarnation and integrity fences instead of being repl
 
 ### Replaced generator archives
 
-In a run with `assignment.tolerate_generator_loss`, a generator that was fenced
-and replaced by evacuation is a replaced source. Its archive is optional: when
-it cannot be fetched (the generator died with it), collection continues with
-the other sources and the run keeps its outcome, normally `COMPLETE`, instead
-of failing at the archive stage. The manifest's source coverage records the
-source as not collected, and every export status carries
-`N replaced generator archive(s) were not collected; complete export cannot be
-verified` (a count, never generator names). A replaced archive that is fetched
-is merged like any other. Every generator that was not replaced stays required.
+A generator that was fenced and replaced by evacuation in a distributed run is
+a replaced source: one lost and evacuated under
+`assignment.tolerate_generator_loss`, or one an operator evacuated
+(`POST /api/v1/fleet/generators/{id}/evacuate`) in any distributed run. Its
+archive is optional: when it cannot be fetched (the generator died with it),
+collection continues with the other sources and the run keeps its outcome,
+normally `COMPLETE`, instead of failing at the archive stage. The manifest's
+source coverage records the source as not collected. Every generator that was
+not replaced stays required.
+
+A replaced archive is fetched only after every required source of the attempt
+has been fetched, and may use at most half of the attempt's remaining time, so
+the merge and publication keep the rest. It is merged like any other when it
+arrives in time, but it is still recorded as not collected when its fetch
+fails or runs out of that time, or when its copy cannot be saved to the
+collection cache; its staged files are then discarded, never merged.
+
+When collection required every source, every export status of an archive
+missing a replaced source carries `N replaced generator archive(s) were not
+collected; complete export cannot be verified` (a count, never generator
+names). A final best-effort attempt, which does not require every source,
+carries `not all generator archives were required; complete export cannot be
+verified` instead. An archive recovered from retained sources carries
+`archive recovered from retained generator sources; controller-only timeline
+and telemetry evidence may be unavailable`, with the replaced-source text
+appended only when that recovery required every source.
 
 The replaced set is recorded with the collection intent
 (`replaced_sources_json`), so the retry worker and a successor controller apply
@@ -226,8 +243,12 @@ is not required for telemetry coverage; see `telemetry_coverage` below.
 
 A cached copy of a replaced source is the only cache evidence that can be
 removed before publication confirms it. When a required source does not fit
-the per-run ceiling, this run's cached replaced sources are evicted first
-(their SQL anchors, then their directories). Cleanup also removes a copy whose
+the frozen per-run ceiling (`APEXLOAD_ARCHIVE_COLLECTION_MAX_BYTES`), this
+run's cached replaced sources are evicted first (their SQL anchors, then their
+directories); when it does not fit this root's aggregate limit
+(`APEXLOAD_ARCHIVE_COLLECTION_CACHE_MAX_BYTES`), only this run's replaced
+copies on this root are evicted, since only they free this root's room.
+Cleanup also removes a copy whose
 anchor is gone (an eviction on another root, or one whose directory removal
 failed), the copy of a replaced source the published archive did not collect,
 and this root's cache directory for a deleted test or a superseded intent
@@ -235,8 +256,10 @@ token. Empty token and test directories go with their last copy. A root whose
 remaining copies are all ones the published archive did not collect reads the
 published manifest once and then remembers, in memory, that nothing there is
 retirable until the catalog record or the copies change; a restart reads it
-again. Repeated cleanup faults are logged when the error changes and at most
-hourly otherwise.
+again. That memory holds at most one verdict per collection, and each pass
+forgets the verdict of a collection whose directory is gone from this root,
+whoever removed it. Repeated cleanup faults are logged when the error changes,
+after a clean pass, and at most hourly otherwise.
 
 Upgrade caveat: the replaced set, the source ledger's evacuation flags
 (`Evacuated`) and reuse gaps (`RequirementGaps`) are new checkpoint and intent
@@ -603,7 +626,12 @@ again from its reuse; the time between the evacuation and the reuse (its
 reuse gap) is not required. Reuse gaps are kept in the source ledger and its
 HA checkpoint, merged when they overlap (a successor's clock can be behind
 its predecessor's), and capped at 128 per generator: past that the shortest
-gap counts as required again, which can only add unknown time. Time no observation covers, time no generator was
+gap counts as required again, which can only add unknown time. A successor
+cuts every restored gap at its restore, just before the adoption, in its own
+clock, so a predecessor whose clock was ahead cannot make time after the
+adoption not required; a gap the predecessor recorded before the adoption is
+in the predecessor's clock, like its spans, and can be off by at most the
+skew between the two controllers. Time no observation covers, time no generator was
 required for, an unclassified or `unscored` interval, and time before an HA
 adoption are unknown, never healthy. A run is distributed when it has a
 source ledger, clients or a durable generator placement (a local run's

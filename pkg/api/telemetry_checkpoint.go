@@ -578,19 +578,26 @@ func decodeTelemetryCheckpoint(raw string, revision int64, test *ManagedTest, mi
 	if len(cp.RequirementGaps) > maxTelemetrySourceEpochs {
 		return nil, a, fmt.Errorf("invalid requirement gaps")
 	}
+	// A restored gap ends no later than this restore, which precedes the
+	// adoption, in this controller's clock: a predecessor whose clock was
+	// ahead cannot make time after the adoption not required, which this
+	// controller observes itself. The cut only adds required time.
+	restoredAtMs := time.Now().UnixMilli()
 	for source, gaps := range cp.RequirementGaps {
 		requirement := l.requirements[source]
 		if requirement == nil || len(gaps) == 0 || len(gaps) > maxTelemetrySourceRanges {
 			return nil, a, fmt.Errorf("invalid requirement gaps")
 		}
+		restored := make([][2]int64, 0, len(gaps))
 		for _, gap := range gaps {
 			if gap[0] <= 0 || gap[1] <= gap[0] {
 				return nil, a, fmt.Errorf("invalid requirement gaps")
 			}
+			restored = append(restored, [2]int64{gap[0], min(gap[1], restoredAtMs)})
 		}
 		// Order and overlap are normalised, not refused: a writer whose clock
-		// stepped back records them so.
-		requirement.gaps = normalizedRequirementGaps(gaps)
+		// stepped back records them so. A gap the cut leaves empty is dropped.
+		requirement.gaps = normalizedRequirementGaps(restored)
 	}
 	for i, source := range cp.Evacuated {
 		requirement := l.requirements[source]
