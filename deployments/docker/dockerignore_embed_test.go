@@ -17,16 +17,20 @@ import (
 // dashboard stage's build output at pkg/api/static in the Go build stage.
 var dashboardCopyLine = regexp.MustCompile(`(?m)^[ \t]*COPY[ \t]+(--[^ \t]+[ \t]+)*--from=dashboard-builder[ \t]+(--[^ \t]+[ \t]+)*/src/pkg/api/static/?[ \t]+(\./)?pkg/api/static/?[ \t]*$`)
 
-// imageBuildProfiles are the go build environments of every release image
-// built from the repository root with this .dockerignore (see the image
-// matrix in .github/workflows/release.yml): an embed behind a build
-// constraint is only seen under the right GOOS, CGO_ENABLED and tags.
+// imageBuildProfiles are the go build environments of every image built
+// from the repository root with this .dockerignore: the release matrix
+// (.github/workflows/release.yml), plus the controller built from the plain
+// Dockerfile by the CI containers job, compose.yaml and the multi-project
+// stack. An embed behind a build constraint is only seen under the right
+// GOOS, CGO_ENABLED and tags.
 var imageBuildProfiles = []struct {
 	name, dockerfile, cgo, tags string
 	packages                    []string
 }{
 	{"generator standard", "Dockerfile", "0", "", []string{"./cmd/generator"}},
 	{"generator enterprise", "Dockerfile", "0", "jms_solace_real,jms_servicebus_real,kafka_real,eventhubs_real", []string{"./cmd/generator"}},
+	{"controller via Dockerfile standard", "Dockerfile", "0", "", []string{"./cmd/controller"}},
+	{"controller via Dockerfile enterprise", "Dockerfile", "0", "jms_solace_real,jms_servicebus_real,kafka_real,eventhubs_real", []string{"./cmd/controller"}},
 	{"controller standard", "Dockerfile.controller", "1", "analytics_duckdb", []string{"./cmd/controller"}},
 	{"controller enterprise", "Dockerfile.controller", "1", "analytics_duckdb,jms_solace_real,jms_servicebus_real,kafka_real,eventhubs_real", []string{"./cmd/controller"}},
 	{"browser generator", "Dockerfile.browser-generator", "0", "", []string{"./cmd/generator"}},

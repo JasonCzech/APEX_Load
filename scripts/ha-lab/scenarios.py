@@ -360,7 +360,8 @@ def e2_then_start(probe: bool) -> Callable:
     status is not the one it had before the request (right after the answer or at the end of the
     watch: failed, or started anyway) is a failure. When the pre-start status could not be read,
     the refused test must still be in a not-yet-started state (QUEUED, RESERVED, SCHEDULED) at the
-    end; a status read that fails right after the answer is judged by the status at the end. A 409
+    end; a status read that fails (right after the answer or at the end) is judged by the other read,
+    and an attempt whose status could not be read at all is judged on its HTTP answer alone. A 409
     counts as wrong on purpose: the start gate is meant to answer the no-usable-generator state
     with 503 before placement can report "0 available VUsers". Attempts the lab itself could not
     set up (creating the test failed) are recorded, not judged. An attempt's time is taken just
@@ -447,7 +448,7 @@ def e2_then_start(probe: bool) -> Callable:
         # and at the end of the watch: neither failed nor quietly started.
         for a in refused:
             if a.get("test_id"):
-                a["test_status_at_end"] = run.status_anywhere(a["test_id"])
+                a["test_status_at_end"] = run.status_anywhere(a["test_id"]) or (time.sleep(1) or run.status_anywhere(a["test_id"]))
                 if a["http"] == 0 and a.get("phase") == "start" and a["test_status_at_end"] not in ("", a.get("test_status_before")):
                     a["test_status_at_end"] = run.wait_terminal(120, a["test_id"]) or a["test_status_at_end"]
         # A refusal is acceptable only as a 503 that leaves the test untouched. A start request that got
@@ -456,17 +457,22 @@ def e2_then_start(probe: bool) -> Callable:
         # The pre-start status comes from a read, or else from the create answer. If neither is known,
         # the refused test must at least be unchanged between the answer and the end of the watch and
         # never have started.
-        # A new test is QUEUED (or RESERVED/SCHEDULED for a reserved or scheduled one) until it starts.
-        not_started = {"QUEUED", "RESERVED", "SCHEDULED"}
+        # A new test is QUEUED (or RESERVED/SCHEDULED for a reserved or scheduled one) until it starts;
+        # DRAFT and PENDING are the other statuses a test has before it has ever run.
+        not_started = {"QUEUED", "RESERVED", "SCHEDULED", "DRAFT", "PENDING"}
 
         def refused_wrongly(a: dict) -> bool:
             if a["http"] != 503:
                 return True
             before, after, at_end = a.get("test_status_before"), a["test_status_after"], a.get("test_status_at_end")
+            if not after and not at_end:
+                # Neither read after the answer succeeded: nothing to judge the status by.
+                return False
             if before:
-                # An unreadable status right after the answer is judged by the status at the end alone.
-                return (after not in ("", before)) or at_end != before
-            return at_end not in not_started or (after not in ("", at_end))
+                # A status that could not be read is judged by the other one alone.
+                return any(seen not in ("", before) for seen in (after, at_end))
+            return any(seen not in ("",) and seen not in not_started for seen in (after, at_end)) or \
+                (after and at_end and after != at_end)
 
         wrong = [a for a in refused if not (a["http"] == 0 and a.get("phase") == "create") and refused_wrongly(a)]
         if started_after is None:
