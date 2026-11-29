@@ -218,7 +218,7 @@ var allowedLabelAcronyms = map[string]bool{
 	"VUser": true, "VUsers": true, "JVM": true, "JVMs": true, "JDK": true, "JAR": true,
 	"Java": true, "JavaScript": true, "gRPC": true, "RPC": true, "Protobuf": true,
 	"WebSocket": true, "SQL": true, "DSN": true, "LDAP": true, "DN": true, "SMTP": true,
-	"Appium": true, "WebDriver": true, "HAR": true, "SLA": true, "EPT": true,
+	"Appium": true, "WebDriver": true, "HAR": true, "SLA": true, "SLAs": true, "EPT": true,
 	"Salesforce": true, "Aura": true, "JWT": true, "OAuth": true, "SASL": true,
 	"SAS": true, "JMS": true, "JMSReplyTo": true, "Solace": true, "VPN": true,
 	"Kafka": true, "Schema": true, "Registry": true, "Event": true, "Hubs": true,

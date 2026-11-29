@@ -1062,6 +1062,9 @@ func applyRuntimeOverridesLayer(script *dsl.Script, overrides *RuntimeSettingsOv
 	if overrides.Results != nil {
 		script.Config.Results = *cloneViaJSON(overrides.Results)
 	}
+	if overrides.TransactionSLA != nil {
+		script.Config.TransactionSLA = cloneViaJSON(overrides.TransactionSLA)
+	}
 	if overrides.Log != nil {
 		script.Config.Log = replaceLogSection(script.Config.Log, overrides.Log)
 	} else if overrides.LogLevel != "" {
@@ -1140,6 +1143,7 @@ func cloneRuntimeSettings(overrides *RuntimeSettingsOverride) *RuntimeSettingsOv
 		clone.ThinkTime = &thinkTime
 	}
 	clone.ErrorHandling = cloneErrorHandlingConfig(overrides.ErrorHandling)
+	clone.TransactionSLA = cloneViaJSON(overrides.TransactionSLA)
 	clone.Results = cloneViaJSON(overrides.Results)
 	clone.Log = cloneLogConfig(overrides.Log)
 	clone.RunLogic = cloneRunLogicConfig(overrides.RunLogic)
@@ -1525,6 +1529,9 @@ func mergeRuntimeSettings(base *RuntimeSettingsOverride, group *RuntimeSettingsO
 	if group.Results != nil {
 		merged.Results = cloneViaJSON(group.Results)
 	}
+	if group.TransactionSLA != nil {
+		merged.TransactionSLA = cloneViaJSON(group.TransactionSLA)
+	}
 	if group.WebSocket != nil {
 		merged.WebSocket = cloneViaJSON(group.WebSocket)
 	}
@@ -1637,6 +1644,7 @@ var allowedScriptConfigOverrideSections = map[string]bool{
 	"pacing":            true,
 	"think_time":        true,
 	"error_handling":    true,
+	"transaction_sla":   true,
 	"log":               true,
 	"run_logic":         true,
 	"http":              true,
@@ -2073,10 +2081,17 @@ func applyRuntimeOverridesPartial(script *dsl.Script, overrides *RuntimeSettings
 			}
 			continue
 		}
+		if strings.HasPrefix(path, "transaction_sla.transactions.") {
+			applyTransactionSLAPathOverride(&script.Config, &srcCfg, path)
+			continue
+		}
 		if err := applyLogPreservingConfigOverrideField(&script.Config, &srcCfg, path); err != nil {
 			return err
 		}
 		reconcileDefaultHeaderOverride(&script.Config.HTTP, &srcCfg.HTTP, path)
+		if path == "transaction_sla" || path == "transaction_sla.transactions" {
+			reconcileTransactionSLACase(&script.Config.TransactionSLA, script)
+		}
 	}
 	syncHTTPCacheOverrideToSimulateCache(&script.Config, &srcCfg, normalized)
 	// Setting one half of a credential pair replaces the credential source,
@@ -2195,6 +2210,124 @@ func removeDefaultHeaderMapCopies(dst *dsl.HTTPConfig, name, keepMapKey string) 
 	}
 }
 
+// applyTransactionSLAPathOverride applies one "transaction_sla.transactions.<name>"
+// path using field-level merging and case-insensitive key matching. When the
+// source layer omits <name> from its map, that path means "this row no longer
+// overrides that name" and leaves any lower layer's entry intact.
+func applyTransactionSLAPathOverride(dstCfg, srcCfg *dsl.ScriptConfig, canonicalPath string) {
+	if dstCfg == nil || srcCfg == nil {
+		return
+	}
+	rawName := strings.TrimSpace(strings.TrimPrefix(canonicalPath, "transaction_sla.transactions."))
+	if rawName == "" {
+		return
+	}
+	if srcCfg.TransactionSLA == nil || len(srcCfg.TransactionSLA.Transactions) == 0 {
+		return
+	}
+	var matchedKeys []string
+	for k := range srcCfg.TransactionSLA.Transactions {
+		if strings.EqualFold(strings.TrimSpace(k), rawName) {
+			matchedKeys = append(matchedKeys, k)
+		}
+	}
+	if len(matchedKeys) == 0 {
+		// Listed path with no value clears this row's override so lower layers win.
+		return
+	}
+	if dstCfg.TransactionSLA == nil {
+		dstCfg.TransactionSLA = &dsl.TransactionSLAConfig{}
+	}
+	if dstCfg.TransactionSLA.Transactions == nil {
+		dstCfg.TransactionSLA.Transactions = make(map[string]dsl.TransactionSLATarget)
+	}
+	if len(matchedKeys) > 1 {
+		// Ambiguous case-variant keys in one override layer: remove any lower-layer
+		// copy and preserve all variants verbatim so script validation rejects the
+		// collision rather than one key overwriting the other.
+		for k := range dstCfg.TransactionSLA.Transactions {
+			if strings.EqualFold(strings.TrimSpace(k), rawName) {
+				delete(dstCfg.TransactionSLA.Transactions, k)
+			}
+		}
+		for _, k := range matchedKeys {
+			dstCfg.TransactionSLA.Transactions[k] = cloneSLATarget(srcCfg.TransactionSLA.Transactions[k])
+		}
+		return
+	}
+	srcEntry := srcCfg.TransactionSLA.Transactions[matchedKeys[0]]
+	targetKey := rawName
+	var merged dsl.TransactionSLATarget
+	for k, existing := range dstCfg.TransactionSLA.Transactions {
+		if strings.EqualFold(strings.TrimSpace(k), rawName) {
+			targetKey = k
+			merged = cloneSLATarget(existing)
+			break
+		}
+	}
+	merged.Disabled = srcEntry.Disabled
+	if srcEntry.ThresholdMs != nil {
+		v := *srcEntry.ThresholdMs
+		merged.ThresholdMs = &v
+	}
+	if srcEntry.RequiredMetPct != nil {
+		v := *srcEntry.RequiredMetPct
+		merged.RequiredMetPct = &v
+	}
+	dstCfg.TransactionSLA.Transactions[targetKey] = merged
+}
+
+// reconcileTransactionSLACase rewrites any transaction_sla.transactions map key
+// whose lowercase spelling matches an emitting transaction in script to that
+// script's canonical spelling. Colliding case variants in the same map are left
+// verbatim so validation rejects them.
+func reconcileTransactionSLACase(sla **dsl.TransactionSLAConfig, script *dsl.Script) {
+	if sla == nil || *sla == nil || len((*sla).Transactions) == 0 || script == nil {
+		return
+	}
+	emitting := dsl.EmittingTransactionNameSet(script)
+	if len(emitting) == 0 {
+		return
+	}
+	variants := make(map[string][]string, len((*sla).Transactions))
+	for k := range (*sla).Transactions {
+		lower := strings.ToLower(strings.TrimSpace(k))
+		variants[lower] = append(variants[lower], k)
+	}
+	rewritten := make(map[string]dsl.TransactionSLATarget, len((*sla).Transactions))
+	changed := false
+	for k, v := range (*sla).Transactions {
+		lower := strings.ToLower(strings.TrimSpace(k))
+		if len(variants[lower]) > 1 {
+			rewritten[k] = v
+			continue
+		}
+		targetKey := k
+		if canonical, ok := emitting[lower]; ok && canonical != k {
+			targetKey = canonical
+			changed = true
+		}
+		rewritten[targetKey] = v
+	}
+	if changed {
+		(*sla).Transactions = rewritten
+	}
+}
+
+func cloneSLATarget(target dsl.TransactionSLATarget) dsl.TransactionSLATarget {
+	var cp dsl.TransactionSLATarget
+	cp.Disabled = target.Disabled
+	if target.ThresholdMs != nil {
+		v := *target.ThresholdMs
+		cp.ThresholdMs = &v
+	}
+	if target.RequiredMetPct != nil {
+		v := *target.RequiredMetPct
+		cp.RequiredMetPct = &v
+	}
+	return cp
+}
+
 // syncHTTPCacheOverrideToSimulateCache keeps a partial layer's HTTP cache
 // override authoritative over a lower layer's browser_emulation simulate_cache.
 // The engine lets a set simulate_cache replace http.cache_enabled, so a layer
@@ -2256,6 +2389,9 @@ func overrideToScriptConfig(overrides *RuntimeSettingsOverride) dsl.ScriptConfig
 	cfg.BaseURL = overrides.BaseURL
 	if overrides.Results != nil {
 		cfg.Results = *cloneViaJSON(overrides.Results)
+	}
+	if overrides.TransactionSLA != nil {
+		cfg.TransactionSLA = cloneViaJSON(overrides.TransactionSLA)
 	}
 	if overrides.WebSocket != nil {
 		cfg.WebSocket = *cloneViaJSON(overrides.WebSocket)
@@ -2551,6 +2687,9 @@ func effectiveLegacyOverrideFields(o *RuntimeSettingsOverride) []string {
 	if o.ErrorHandling != nil {
 		fields = append(fields, "error_handling")
 	}
+	if o.TransactionSLA != nil {
+		fields = append(fields, "transaction_sla")
+	}
 	if o.Log != nil {
 		fields = append(fields, "log")
 	} else if o.LogLevel != "" {
@@ -2810,6 +2949,10 @@ func mergeRuntimeSettingsPartial(base, group *RuntimeSettingsOverride) *RuntimeS
 			}
 			continue
 		}
+		if strings.HasPrefix(path, "transaction_sla.transactions.") {
+			applyTransactionSLAPathOverride(&mergedCfg, &baseSrcCfg, path)
+			continue
+		}
 		_ = applyLogPreservingConfigOverrideField(&mergedCfg, &baseSrcCfg, path)
 	}
 
@@ -2821,6 +2964,10 @@ func mergeRuntimeSettingsPartial(base, group *RuntimeSettingsOverride) *RuntimeS
 			if group != nil {
 				_ = applyJavaVuserOverrideField(&mergedJavaCfg, group.JavaVuser, path)
 			}
+			continue
+		}
+		if strings.HasPrefix(path, "transaction_sla.transactions.") {
+			applyTransactionSLAPathOverride(&mergedCfg, &groupSrcCfg, path)
 			continue
 		}
 		_ = applyLogPreservingConfigOverrideField(&mergedCfg, &groupSrcCfg, path)
@@ -2870,6 +3017,9 @@ func mergeRuntimeSettingsPartial(base, group *RuntimeSettingsOverride) *RuntimeS
 	if touchedSections["error_handling"] {
 		errorHandling := mergedCfg.ErrorHandling
 		merged.ErrorHandling = &errorHandling
+	}
+	if touchedSections["transaction_sla"] && mergedCfg.TransactionSLA != nil {
+		merged.TransactionSLA = cloneViaJSON(mergedCfg.TransactionSLA)
 	}
 	if touchedSections["log"] {
 		merged.Log = cloneLogConfig(&mergedCfg.Log)

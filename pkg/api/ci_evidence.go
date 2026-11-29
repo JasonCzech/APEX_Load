@@ -192,6 +192,9 @@ func mergeCIRunArchiveEvidence(response *ciRunResponse, evidence *ciValidatedArc
 	response.SLAEvaluated = response.SLAEvaluated || manifest.SLAEvaluated
 	response.SLABreached = response.SLABreached || manifest.SLABreached
 	response.SLADetails = compactNonEmptyStrings(append(response.SLADetails, manifest.SLADetails...)...)
+	if len(manifest.TransactionResponseTimeSLAResults) > 0 {
+		response.TransactionResponseTimeSLAResults = append([]TransactionResponseTimeSLAResult(nil), manifest.TransactionResponseTimeSLAResults...)
+	}
 	response.validityUnavailable = evidence.ValidityUnavailable
 	if evidence.Validity != nil {
 		validity := *evidence.Validity

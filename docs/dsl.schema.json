@@ -10846,6 +10846,9 @@
         "think_time": {
           "$ref": "#/$defs/ThinkTimeConfig"
         },
+        "transaction_sla": {
+          "$ref": "#/$defs/TransactionSLAConfig"
+        },
         "web_runtime": {
           "$ref": "#/$defs/WebRuntimeConfig"
         },
@@ -10998,6 +11001,28 @@
       },
       "type": "object"
     },
+    "TransactionSLAConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "default_required_met_pct": {
+          "exclusiveMinimum": 0,
+          "maximum": 100,
+          "type": "number"
+        },
+        "default_threshold_ms": {
+          "exclusiveMinimum": 0,
+          "maximum": 3600000,
+          "type": "number"
+        },
+        "transactions": {
+          "additionalProperties": {
+            "$ref": "#/$defs/TransactionSLATarget"
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "TransactionSLARule": {
       "additionalProperties": false,
       "properties": {
@@ -11096,6 +11121,25 @@
         "comparator",
         "threshold"
       ],
+      "type": "object"
+    },
+    "TransactionSLATarget": {
+      "additionalProperties": false,
+      "properties": {
+        "disabled": {
+          "type": "boolean"
+        },
+        "required_met_pct": {
+          "exclusiveMinimum": 0,
+          "maximum": 100,
+          "type": "number"
+        },
+        "threshold_ms": {
+          "exclusiveMinimum": 0,
+          "maximum": 3600000,
+          "type": "number"
+        }
+      },
       "type": "object"
     },
     "WaitCondition": {

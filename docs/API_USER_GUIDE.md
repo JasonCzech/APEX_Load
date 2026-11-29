@@ -527,7 +527,7 @@ Control endpoints:
 - `DELETE /api/v1/tests/{id}` — Delete a run record.
 - `GET /api/v1/tests/{id}/metrics` — Current metrics snapshot.
 - `GET /api/v1/tests/{id}/errors/evidence` — Live error evidence for a running test. Query params: `signature` (required — error pattern key), `action` (optional filter), `limit` (1–100, default 20). Response: `{test_id, signature, evidence:[]}` where each item carries `id`, `signature`, `action`, `group`, `timestamp`, `duration_ms`, `status`, `status_code`, `error_message`, and optional `snapshot`.
-- `GET /api/v1/tests/{id}/sla-status` — SLA gate status for a run.
+- `GET /api/v1/tests/{id}/sla-status` — SLA gate status for a run (includes `transaction_response_time_sla_results` with per-transaction thresholds, `required_met_pct`, provenance sources, and `not_observed` status for explicitly configured zero-sample transactions).
 - `POST /api/v1/tests/{id}/comparison-baseline/pin` — Pin a run as its release comparison baseline.
 - `DELETE /api/v1/tests/{id}/comparison-baseline/pin` — Remove the pinned comparison baseline.
 

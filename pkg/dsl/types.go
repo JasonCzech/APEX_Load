@@ -250,6 +250,32 @@ type ScriptConfig struct {
 	RunLogic         RunLogicConfig          `json:"run_logic,omitempty"`
 	Observability    ObservabilityConfig     `json:"observability,omitempty"`
 	Log              LogConfig               `json:"log,omitempty"`
+	TransactionSLA   *TransactionSLAConfig   `json:"transaction_sla,omitempty"`
+}
+
+const (
+	FeatureTransactionSLAV1             = "transaction_sla_v1"
+	DefaultTransactionSLARequiredMetPct = 95.0
+	MaxTransactionSLAThresholdMs        = 3_600_000.0
+	MaxTransactionSLAEntries            = 256
+	MaxTransactionSLANameBytes          = 256
+)
+
+// TransactionSLAConfig configures per-transaction response-time SLAs owned by
+// the script and optionally overridden at scenario, group, test, or CLI level.
+type TransactionSLAConfig struct {
+	DefaultThresholdMs    *float64                        `json:"default_threshold_ms,omitempty" jsonschema:"exclusiveMinimum=0,maximum=3600000"`
+	DefaultRequiredMetPct *float64                        `json:"default_required_met_pct,omitempty" jsonschema:"exclusiveMinimum=0,maximum=100"`
+	Transactions          map[string]TransactionSLATarget `json:"transactions,omitempty"`
+}
+
+// TransactionSLATarget overrides response-time SLA evaluation for one named
+// transaction. Setting Disabled to true excludes the transaction even when a
+// default threshold or blanket SLA is active.
+type TransactionSLATarget struct {
+	ThresholdMs    *float64 `json:"threshold_ms,omitempty" jsonschema:"exclusiveMinimum=0,maximum=3600000"`
+	RequiredMetPct *float64 `json:"required_met_pct,omitempty" jsonschema:"exclusiveMinimum=0,maximum=100"`
+	Disabled       bool     `json:"disabled,omitempty"`
 }
 
 // ResultsConfig controls optional retained run evidence. It is deliberately

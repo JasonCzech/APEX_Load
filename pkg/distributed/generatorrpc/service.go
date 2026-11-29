@@ -1868,7 +1868,7 @@ func runtimeAdvertisementWithCapacities(ctx context.Context, requireHealthy bool
 	names := protocol.List()
 	sort.Strings(names)
 	available := make([]string, 0, len(names))
-	features := []string{dsl.FeatureParallelLoopControlV1, dsl.FeatureOpenArrivalV2, dsl.FeatureDataJSONLV1, dsl.FeatureLLMInferenceV1, dsl.FeaturePropertyAnalyticsV1, FeaturePreparationV1, FeaturePreparationReadinessV1, dsl.FeatureLRFidelityV1, FeatureEvacuationAssignmentStateV1, FeatureSecretBundleV1, FeatureSecretBundleRequiredOnlyV1, FeatureSecretBundleBoundValuesV1, FeatureRunSupervisionV1, FeatureMessageDetailCaptureV1, FeatureControlParallelV1, FeatureMessageDetailControlParallelV1}
+	features := []string{dsl.FeatureParallelLoopControlV1, dsl.FeatureOpenArrivalV2, dsl.FeatureDataJSONLV1, dsl.FeatureLLMInferenceV1, dsl.FeaturePropertyAnalyticsV1, dsl.FeatureTransactionSLAV1, FeaturePreparationV1, FeaturePreparationReadinessV1, dsl.FeatureLRFidelityV1, FeatureEvacuationAssignmentStateV1, FeatureSecretBundleV1, FeatureSecretBundleRequiredOnlyV1, FeatureSecretBundleBoundValuesV1, FeatureRunSupervisionV1, FeatureMessageDetailCaptureV1, FeatureControlParallelV1, FeatureMessageDetailControlParallelV1}
 	if http3ExecutionError() == nil {
 		// Only a generator whose operator enabled HTTP/3 and whose build
 		// carries the transport may receive exact-3 work.
@@ -2610,7 +2610,8 @@ func (s *Service) metricsBatchForAssignment(testID string, assignment assignedTe
 		for _, row := range groupRows {
 			transactionResponseTimeSLA = append(transactionResponseTimeSLA, &pb.TransactionResponseTimeSLACompliance{
 				Group: row.Group, Transaction: row.Transaction, ThresholdMs: row.ThresholdMs,
-				TotalCount: row.TotalCount, EligibleSuccessCount: row.EligibleSuccessCount,
+				RequiredMetPct: row.RequiredMetPct,
+				TotalCount:     row.TotalCount, EligibleSuccessCount: row.EligibleSuccessCount,
 				ExcludedErrorCount: row.ExcludedErrorCount, MissedCount: row.MissedCount,
 			})
 		}

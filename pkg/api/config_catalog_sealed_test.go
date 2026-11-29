@@ -124,7 +124,12 @@ func TestConfigCatalogSealedMarkerMatchesRuntimeOverrideLifecycle(t *testing.T) 
 		case dsl.ConfigFieldTypeStringList:
 			plainValue, shaped = []any{plain}, []any{[]any{userinfoURL}, []any{"probe-user:Hunter2Plain@probe.example.test:9092"}}
 		case dsl.ConfigFieldTypeKeyValueMap, dsl.ConfigFieldTypeObject:
-			plainValue, shaped = map[string]any{"probe": plain}, []any{map[string]any{"Authorization": bearer}, map[string]any{"password": "Hunter2Plain"}}
+			if entry.Path == "config.transaction_sla.transactions" {
+				plainValue = map[string]any{"probe": map[string]any{"threshold_ms": 500.0, "required_met_pct": 95.0}}
+				shaped = nil
+			} else {
+				plainValue, shaped = map[string]any{"probe": plain}, []any{map[string]any{"Authorization": bearer}, map[string]any{"password": "Hunter2Plain"}}
+			}
 		default:
 			continue // selects, numbers, booleans and object lists carry no sealed leaf of their own
 		}

@@ -675,13 +675,20 @@ func NewMultiGroup(cfg MultiGroupConfig) (*MultiGroupEngine, error) {
 		throughputCap.Set(mge.groups[i].ThroughputCapTPS, mge.groups[i].ThroughputCapEnabled)
 		mge.groups[i].throughputCap = throughputCap
 	}
-	slaThresholds := make(map[string]float64)
+	slaJudges := make(map[string]*dsl.TransactionSLAJudge)
 	for _, group := range cfg.Groups {
-		if group.TransactionResponseTimeSLAMs > 0 {
-			slaThresholds[group.Name] = group.TransactionResponseTimeSLAMs
+		var slaCfg *dsl.TransactionSLAConfig
+		if group.Script != nil {
+			slaCfg = group.Script.Config.TransactionSLA
+		}
+		if judge := dsl.NewTransactionSLAJudgeFromScriptConfig(slaCfg, group.TransactionResponseTimeSLAMs); judge != nil {
+			trimmedGroupName := strings.TrimSpace(group.Name)
+			if trimmedGroupName != "" {
+				slaJudges[trimmedGroupName] = judge
+			}
 		}
 	}
-	mge.metrics.SetTransactionResponseTimeSLAThresholds(slaThresholds)
+	mge.metrics.SetTransactionResponseTimeSLAJudges(slaJudges)
 	if cfg.JointProjection != nil {
 		protocols := make(map[string]string, len(cfg.Groups))
 		for _, group := range cfg.Groups {

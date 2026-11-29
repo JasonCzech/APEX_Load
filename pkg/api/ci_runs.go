@@ -181,9 +181,10 @@ type ciRunResponse struct {
 	TestID               string                       `json:"test_id"`
 	Status               string                       `json:"status"`
 	Outcome              string                       `json:"outcome"`
-	SLAEvaluated         bool                         `json:"sla_evaluated"`
-	SLABreached          bool                         `json:"sla_breached"`
-	SLADetails           []string                     `json:"sla_details,omitempty"`
+	SLAEvaluated                      bool                               `json:"sla_evaluated"`
+	SLABreached                       bool                               `json:"sla_breached"`
+	SLADetails                        []string                           `json:"sla_details,omitempty"`
+	TransactionResponseTimeSLAResults []TransactionResponseTimeSLAResult `json:"transaction_response_time_sla_results,omitempty"`
 	Transactions         int64                        `json:"transactions"`
 	Errors               int64                        `json:"errors"`
 	TPS                  float64                      `json:"tps"`
@@ -988,7 +989,8 @@ func validateCIRunRequest(req ciRunCreateRequest, policy storage.GitHubActionsPo
 			return fmt.Errorf("execution.variables[%q] is invalid or too large", key)
 		}
 	}
-	if req.Goals.RequireSLA && !req.Goals.evaluated() {
+	hasScriptSLA := script != nil && dsl.TransactionSLAConfigHasJudgedTarget(script.Config.TransactionSLA)
+	if req.Goals.RequireSLA && !req.Goals.evaluated() && !hasScriptSLA {
 		return fmt.Errorf("goals.require_sla is true but no SLA threshold was supplied")
 	}
 	if err := validateCIGoals(req.Goals); err != nil {
@@ -2185,6 +2187,11 @@ func (s *Server) evaluateCIRunResponse(ctx context.Context, test *ManagedTest) (
 		breached, details := ciLiveSLABreach(test.LiveMetrics.GoalStatus)
 		response.SLABreached = response.SLABreached || breached
 		response.SLADetails = compactNonEmptyStrings(append(response.SLADetails, details...)...)
+		if len(test.LiveMetrics.TransactionResponseTimeSLA) > 0 {
+			rows := append([]TransactionResponseTimeSLAResult(nil), test.LiveMetrics.TransactionResponseTimeSLA...)
+			enrichTransactionResponseTimeSLASources(rows, test)
+			response.TransactionResponseTimeSLAResults = rows
+		}
 		if test.LiveMetrics.Telemetry != nil {
 			scrubber := newManagedTestTelemetryTextScrubber(test)
 			scrubbedTel := scrubLiveTelemetryHealth(test.LiveMetrics.Telemetry, scrubber)

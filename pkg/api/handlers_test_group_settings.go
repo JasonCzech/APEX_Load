@@ -721,20 +721,25 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 			iterations = nil
 		}
 	}
+	var scenarioSLABlanket *float64
+	if test.GoalConfig != nil {
+		scenarioSLABlanket = cloneFloat64Ptr(test.GoalConfig.TransactionResponseTimeSLAMs)
+	}
 	entry := CreateGroupEntry{
-		Name:                         oldGroup.Name,
-		ScriptID:                     oldGroup.ScriptID,
-		Role:                         oldGroup.Role,
-		VUsers:                       oldGroup.VUsers,
-		RampUp:                       oldGroup.RampUp,
-		RampDown:                     oldGroup.RampDown,
-		StartOffset:                  oldGroup.StartOffset,
-		Stages:                       cloneLoadStages(oldGroup.Stages),
-		Iterations:                   iterations,
-		RuntimeSettings:              merged,
-		Assignment:                   cloneGeneratorAssignmentSettings(oldGroup.Assignment),
-		InitStrategy:                 oldGroup.Initialization,
-		TransactionResponseTimeSLAMs: cloneFloat64Ptr(oldGroup.TransactionResponseTimeSLAMs),
+		Name:                                 oldGroup.Name,
+		ScriptID:                             oldGroup.ScriptID,
+		Role:                                 oldGroup.Role,
+		VUsers:                               oldGroup.VUsers,
+		RampUp:                               oldGroup.RampUp,
+		RampDown:                             oldGroup.RampDown,
+		StartOffset:                          oldGroup.StartOffset,
+		Stages:                               cloneLoadStages(oldGroup.Stages),
+		Iterations:                           iterations,
+		RuntimeSettings:                      merged,
+		Assignment:                           cloneGeneratorAssignmentSettings(oldGroup.Assignment),
+		InitStrategy:                         oldGroup.Initialization,
+		TransactionResponseTimeSLAMs:         cloneFloat64Ptr(oldGroup.TransactionResponseTimeSLAMs),
+		scenarioTransactionResponseTimeSLAMs: scenarioSLABlanket,
 		dataBindings:                 cloneScenarioDataPoolBindings(test.DataPools),
 		runtimeSecretScope:           test.ID,
 		iterationCompletion:          test.TerminationMode == dsl.TerminationIterations,
@@ -2184,6 +2189,8 @@ func runtimeSettingsFieldValue(settings *RuntimeSettingsOverride, field string) 
 		return settings.BaseURL
 	case "results":
 		return nilIfNilPointer(settings.Results)
+	case "transaction_sla":
+		return nilIfNilPointer(settings.TransactionSLA)
 	case "log":
 		return nilIfNilPointer(settings.Log)
 	case "run_logic":

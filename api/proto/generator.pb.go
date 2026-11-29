@@ -5142,6 +5142,7 @@ type TransactionResponseTimeSLACompliance struct {
 	EligibleSuccessCount int64                  `protobuf:"varint,5,opt,name=eligible_success_count,json=eligibleSuccessCount,proto3" json:"eligible_success_count,omitempty"`
 	ExcludedErrorCount   int64                  `protobuf:"varint,6,opt,name=excluded_error_count,json=excludedErrorCount,proto3" json:"excluded_error_count,omitempty"`
 	MissedCount          int64                  `protobuf:"varint,7,opt,name=missed_count,json=missedCount,proto3" json:"missed_count,omitempty"`
+	RequiredMetPct       float64                `protobuf:"fixed64,8,opt,name=required_met_pct,json=requiredMetPct,proto3" json:"required_met_pct,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -5221,6 +5222,13 @@ func (x *TransactionResponseTimeSLACompliance) GetExcludedErrorCount() int64 {
 func (x *TransactionResponseTimeSLACompliance) GetMissedCount() int64 {
 	if x != nil {
 		return x.MissedCount
+	}
+	return 0
+}
+
+func (x *TransactionResponseTimeSLACompliance) GetRequiredMetPct() float64 {
+	if x != nil {
+		return x.RequiredMetPct
 	}
 	return 0
 }
@@ -11210,7 +11218,7 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\x1a>\n" +
 	"\x10ByQuicErrorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\"\xad\x02\n" +
+	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\"\xd7\x02\n" +
 	"$TransactionResponseTimeSLACompliance\x12\x14\n" +
 	"\x05group\x18\x01 \x01(\tR\x05group\x12 \n" +
 	"\vtransaction\x18\x02 \x01(\tR\vtransaction\x12!\n" +
@@ -11219,7 +11227,8 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"totalCount\x124\n" +
 	"\x16eligible_success_count\x18\x05 \x01(\x03R\x14eligibleSuccessCount\x120\n" +
 	"\x14excluded_error_count\x18\x06 \x01(\x03R\x12excludedErrorCount\x12!\n" +
-	"\fmissed_count\x18\a \x01(\x03R\vmissedCount\"=\n" +
+	"\fmissed_count\x18\a \x01(\x03R\vmissedCount\x12(\n" +
+	"\x10required_met_pct\x18\b \x01(\x01R\x0erequiredMetPct\"=\n" +
 	"\x0fTDigestCentroid\x12\x12\n" +
 	"\x04mean\x18\x01 \x01(\x01R\x04mean\x12\x16\n" +
 	"\x06weight\x18\x02 \x01(\x01R\x06weight\"\xcc\x01\n" +

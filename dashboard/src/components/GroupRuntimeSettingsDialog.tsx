@@ -79,6 +79,7 @@ const FIELD_SUMMARY_LABELS: Record<(typeof COMMAND_CENTER_PATCH_FIELD_KEYS)[numb
   browser_config: 'Browser config',
   browser_emulation: 'Browser emulation',
   java_vuser: 'Java VUser',
+  transaction_sla: 'Transaction SLAs',
   soap: 'SOAP',
   kafka: PROTOCOL_OVERRIDE_TAB_LABELS.kafka,
   jms: PROTOCOL_OVERRIDE_TAB_LABELS.jms,

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	pb "github.com/jasonczech/apexload/api/proto"
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/internal/grpcclient"
 	"github.com/jasonczech/apexload/pkg/protocol"
@@ -284,6 +285,7 @@ type TransactionResponseTimeSLACompliance struct {
 	Group                string
 	Transaction          string
 	ThresholdMs          float64
+	RequiredMetPct       float64
 	TotalCount           int64
 	EligibleSuccessCount int64
 	ExcludedErrorCount   int64
@@ -2182,7 +2184,11 @@ func transactionResponseTimeSLAFromProto(rows []*pb.TransactionResponseTimeSLACo
 		if row == nil {
 			continue
 		}
-		out = append(out, TransactionResponseTimeSLACompliance{Group: row.GetGroup(), Transaction: row.GetTransaction(), ThresholdMs: row.GetThresholdMs(), TotalCount: row.GetTotalCount(), EligibleSuccessCount: row.GetEligibleSuccessCount(), ExcludedErrorCount: row.GetExcludedErrorCount(), MissedCount: row.GetMissedCount()})
+		pct := row.GetRequiredMetPct()
+		if pct <= 0 {
+			pct = dsl.DefaultTransactionSLARequiredMetPct
+		}
+		out = append(out, TransactionResponseTimeSLACompliance{Group: row.GetGroup(), Transaction: row.GetTransaction(), ThresholdMs: row.GetThresholdMs(), RequiredMetPct: pct, TotalCount: row.GetTotalCount(), EligibleSuccessCount: row.GetEligibleSuccessCount(), ExcludedErrorCount: row.GetExcludedErrorCount(), MissedCount: row.GetMissedCount()})
 	}
 	return out
 }

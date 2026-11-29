@@ -15,6 +15,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/api/testexec"
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/storage"
 	grpcCodes "google.golang.org/grpc/codes"
 	grpcStatus "google.golang.org/grpc/status"
@@ -1772,8 +1773,8 @@ func rebuildRemoteTransactionResponseTimeSLA(test *ManagedTest) {
 		}
 		for _, row := range rows {
 			group, transaction := strings.TrimSpace(row.Group), strings.TrimSpace(row.Transaction)
-			threshold, configured := effectiveTransactionResponseTimeSLAForTestGroup(test, group)
-			if !configured || transaction == "" || math.IsNaN(row.ThresholdMs) || math.IsInf(row.ThresholdMs, 0) || math.Abs(row.ThresholdMs-threshold) > 0.000001 {
+			policy, configured := transactionSLAPolicyForTestGroup(test, group)
+			if !configured {
 				continue
 			}
 			if row.TotalCount < 0 || row.EligibleSuccessCount < 0 || row.ExcludedErrorCount < 0 || row.MissedCount < 0 ||
@@ -1781,13 +1782,31 @@ func rebuildRemoteTransactionResponseTimeSLA(test *ManagedTest) {
 				row.ExcludedErrorCount != row.TotalCount-row.EligibleSuccessCount {
 				continue
 			}
-			key := group + "\x00" + transaction
+			if transaction == "" {
+				if row.TotalCount == 0 && policy.DefaultThresholdMs != nil && !math.IsNaN(row.ThresholdMs) && !math.IsInf(row.ThresholdMs, 0) && math.Abs(row.ThresholdMs-*policy.DefaultThresholdMs) <= 0.000001 {
+					// Trailing unobserved group-default row; emitted by remoteTransactionResponseTimeSLAResults.
+					continue
+				}
+				continue
+			}
+			threshold, reqPct, _, _, active := policy.Lookup(transaction)
+			if !active || math.IsNaN(row.ThresholdMs) || math.IsInf(row.ThresholdMs, 0) || math.Abs(row.ThresholdMs-threshold) > 0.000001 {
+				continue
+			}
+			if row.RequiredMetPct > 0 && math.Abs(row.RequiredMetPct-reqPct) > 0.000001 {
+				continue
+			}
+			if row.TotalCount == 0 {
+				// Trailing unobserved configured transaction row from a shard; emitted when truly unobserved across all shards.
+				continue
+			}
+			key := group + "\x00" + strings.ToLower(transaction)
 			acc := test.remoteTransactionResponseTimeSLA[key]
 			if acc == nil {
 				if len(test.remoteTransactionResponseTimeSLA) >= maxDistributedMetricSeries {
 					continue
 				}
-				acc = &transactionResponseTimeSLAAccumulator{}
+				acc = &transactionResponseTimeSLAAccumulator{displayName: transaction, thresholdMs: threshold, requiredMetPct: reqPct}
 				test.remoteTransactionResponseTimeSLA[key] = acc
 			}
 			acc.total = saturatingMetricCountAdd(acc.total, row.TotalCount)
@@ -1810,18 +1829,28 @@ func mergeRemoteTransactionResponseTimeSLALegacyTarget(test *ManagedTest, target
 		if len(parts) != 2 {
 			continue
 		}
-		if _, configured := effectiveTransactionResponseTimeSLAForTestGroup(test, parts[0]); !configured {
+		policy, configured := transactionSLAPolicyForTestGroup(test, parts[0])
+		if !configured {
 			continue
 		}
-		acc := test.remoteTransactionResponseTimeSLA[key]
+		thr, pct, _, _, active := policy.Lookup(parts[1])
+		if !active {
+			continue
+		}
+		source := legacy[key]
+		lowerKey := parts[0] + "\x00" + strings.ToLower(parts[1])
+		acc := test.remoteTransactionResponseTimeSLA[lowerKey]
 		if acc == nil {
 			if len(test.remoteTransactionResponseTimeSLA) >= maxDistributedMetricSeries {
 				continue
 			}
-			acc = &transactionResponseTimeSLAAccumulator{}
-			test.remoteTransactionResponseTimeSLA[key] = acc
+			displayTx := source.displayName
+			if displayTx == "" {
+				displayTx = parts[1]
+			}
+			acc = &transactionResponseTimeSLAAccumulator{displayName: displayTx, thresholdMs: thr, requiredMetPct: pct}
+			test.remoteTransactionResponseTimeSLA[lowerKey] = acc
 		}
-		source := legacy[key]
 		acc.total = saturatingMetricCountAdd(acc.total, source.total)
 		acc.eligible = saturatingMetricCountAdd(acc.eligible, source.eligible)
 		acc.excluded = saturatingMetricCountAdd(acc.excluded, source.excluded)
@@ -1841,12 +1870,54 @@ func effectiveTransactionResponseTimeSLAForTestGroup(test *ManagedTest, groupNam
 		if strings.TrimSpace(test.Groups[index].Name) != strings.TrimSpace(groupName) {
 			continue
 		}
+		if test.Groups[index].ResolvedTransactionSLA != nil {
+			if test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs != nil && *test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs > 0 {
+				return *test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs, true
+			}
+			return 0, false
+		}
 		if test.Groups[index].TransactionResponseTimeSLAMs != nil {
 			return *test.Groups[index].TransactionResponseTimeSLAMs, true
 		}
 		return defaultMs, defaultMs > 0
 	}
 	return 0, false
+}
+
+func transactionSLAPolicyForTestGroup(test *ManagedTest, groupName string) (dsl.ResolvedTransactionSLAPolicy, bool) {
+	if test == nil {
+		return dsl.ResolvedTransactionSLAPolicy{}, false
+	}
+	var defaultMs *float64
+	if test.GoalConfig != nil && test.GoalConfig.TransactionResponseTimeSLAMs != nil {
+		defaultMs = test.GoalConfig.TransactionResponseTimeSLAMs
+	}
+	for index := range test.Groups {
+		if strings.TrimSpace(test.Groups[index].Name) != strings.TrimSpace(groupName) {
+			continue
+		}
+		g := test.Groups[index]
+		if g.ResolvedTransactionSLA != nil && g.ResolvedTransactionSLA.ToScriptConfig() != nil {
+			return *g.ResolvedTransactionSLA, true
+		}
+		threshold := g.TransactionResponseTimeSLAMs
+		thrSrc := dsl.TransactionSLASourceGroupDefault
+		if threshold == nil {
+			threshold = defaultMs
+			thrSrc = dsl.TransactionSLASourceScenarioDefault
+		}
+		if threshold != nil && *threshold > 0 {
+			thr := *threshold
+			return dsl.ResolvedTransactionSLAPolicy{
+				DefaultThresholdMs:          &thr,
+				DefaultRequiredMetPct:       dsl.DefaultTransactionSLARequiredMetPct,
+				DefaultThresholdSource:      thrSrc,
+				DefaultRequiredMetPctSource: dsl.TransactionSLASourceBuiltin,
+			}, true
+		}
+		return dsl.ResolvedTransactionSLAPolicy{}, false
+	}
+	return dsl.ResolvedTransactionSLAPolicy{}, false
 }
 
 func accumulateRemoteTransactionResponseTimeSLALegacy(test *ManagedTest, target string, transactions []generatorrpc.TransactionMetric) {
@@ -1862,28 +1933,35 @@ func accumulateRemoteTransactionResponseTimeSLALegacy(test *ManagedTest, target 
 		test.remoteTransactionResponseTimeSLALegacyByTarget[target] = legacy
 	}
 	for _, transaction := range transactions {
-		threshold, configured := effectiveTransactionResponseTimeSLAForTestGroup(test, transaction.Group)
-		name := strings.TrimSpace(transaction.Name)
-		group := strings.TrimSpace(transaction.Group)
-		if !configured || name == "" {
+		policy, configured := transactionSLAPolicyForTestGroup(test, transaction.Group)
+		if !configured {
 			continue
 		}
-		key := group + "\x00" + name
+		judge := dsl.NewTransactionSLAJudgeFromResolved(policy, 0)
+		decision := judge.JudgeSample(true, transaction.Name, transaction.Success, transaction.DurationMs, nil)
+		if decision.Judgement != dsl.TransactionSLAExcludedError &&
+			decision.Judgement != dsl.TransactionSLAMet &&
+			decision.Judgement != dsl.TransactionSLAMissed {
+			continue
+		}
+		group := strings.TrimSpace(transaction.Group)
+		key := group + "\x00" + strings.ToLower(decision.Transaction)
 		acc := legacy[key]
 		if acc == nil {
 			if len(legacy) >= maxDistributedMetricSeries {
 				continue
 			}
-			acc = &transactionResponseTimeSLAAccumulator{}
+			acc = &transactionResponseTimeSLAAccumulator{displayName: decision.Transaction, thresholdMs: decision.ThresholdMs, requiredMetPct: decision.RequiredMetPct}
 			legacy[key] = acc
 		}
 		acc.total++
-		if !transaction.Success {
+		switch decision.Judgement {
+		case dsl.TransactionSLAExcludedError:
 			acc.excluded++
-			continue
-		}
-		acc.eligible++
-		if transaction.DurationMs > threshold {
+		case dsl.TransactionSLAMet:
+			acc.eligible++
+		case dsl.TransactionSLAMissed:
+			acc.eligible++
 			acc.missed++
 		}
 	}
@@ -1907,20 +1985,47 @@ func remoteTransactionResponseTimeSLAResults(test *ManagedTest) []TransactionRes
 	sort.Strings(keys)
 	results := make([]TransactionResponseTimeSLAResult, 0, len(keys))
 	observedGroups := make(map[string]bool)
+	observedTx := make(map[string]bool, len(keys))
 	for _, key := range keys {
 		parts := strings.SplitN(key, "\x00", 2)
-		threshold, configured := effectiveTransactionResponseTimeSLAForTestGroup(test, parts[0])
+		acc := test.remoteTransactionResponseTimeSLA[key]
+		displayTx := acc.displayName
+		if displayTx == "" {
+			displayTx = parts[1]
+		}
+		policy, configured := transactionSLAPolicyForTestGroup(test, parts[0])
 		if !configured {
 			continue
 		}
+		thr, pct, thrSrc, pctSrc, active := policy.Lookup(displayTx)
+		if !active {
+			continue
+		}
 		observedGroups[parts[0]] = true
-		results = append(results, buildTransactionResponseTimeSLAResult(parts[0], parts[1], threshold, test.remoteTransactionResponseTimeSLA[key]))
+		observedTx[parts[0]+"\x00"+strings.ToLower(displayTx)] = true
+		results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(parts[0], displayTx, thr, pct, thrSrc, pctSrc, acc, false))
 	}
 	for _, group := range test.Groups {
 		name := strings.TrimSpace(group.Name)
-		threshold, configured := effectiveTransactionResponseTimeSLAForTestGroup(test, name)
-		if configured && !observedGroups[name] {
-			results = append(results, buildTransactionResponseTimeSLAResult(name, "", threshold, nil))
+		policy, configured := transactionSLAPolicyForTestGroup(test, name)
+		if !configured {
+			continue
+		}
+		for _, entry := range policy.ConfiguredTransactionTargets() {
+			normName := dsl.NormalizeTransactionSLAMetricName(entry.Name)
+			if normName == "" || observedTx[name+"\x00"+strings.ToLower(normName)] {
+				continue
+			}
+			pct := policy.DefaultRequiredMetPct
+			pctSrc := policy.DefaultRequiredMetPctSource
+			if entry.RequiredMetPct != nil && *entry.RequiredMetPct > 0 {
+				pct = *entry.RequiredMetPct
+				pctSrc = entry.RequiredMetPctSource
+			}
+			results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(name, normName, *entry.ThresholdMs, pct, entry.ThresholdSource, pctSrc, nil, true))
+		}
+		if !observedGroups[name] && policy.DefaultThresholdMs != nil && *policy.DefaultThresholdMs > 0 {
+			results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(name, "", *policy.DefaultThresholdMs, policy.DefaultRequiredMetPct, policy.DefaultThresholdSource, policy.DefaultRequiredMetPctSource, nil, false))
 		}
 	}
 	sort.Slice(results, func(i, j int) bool {

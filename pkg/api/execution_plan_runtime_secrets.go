@@ -473,6 +473,9 @@ func validateExecutionPlanRuntimeOverrideApplies(overrides *RuntimeSettingsOverr
 		if err != nil {
 			return err
 		}
+		if slaIssues := dsl.ValidateTransactionSLAOverrideIssues(script.Config.TransactionSLA); len(slaIssues) > 0 {
+			return fmt.Errorf("runtime_overrides is invalid: %s", strings.Join(slaIssues, "; "))
+		}
 		applied[protocol] = script
 		baseline := map[string]bool{}
 		for _, issue := range dsl.ValidateScriptIssues(executionPlanDryRunScript(protocol)) {
@@ -535,7 +538,14 @@ func executionPlanDryRun(protocol string, preset map[string]any, overrides *Runt
 	if err := applyRuntimeOverrides(script, cloneRuntimeSettings(overrides)); err != nil {
 		return nil, nil, fmt.Errorf("runtime_overrides cannot be applied: %w", err)
 	}
-	return script, dsl.ValidateScriptIssues(script), nil
+	// Transaction SLA overrides are validated by ValidateTransactionSLAOverrideIssues
+	// so empty non-disabled re-enable entries ({"disabled": false}) survive before
+	// inheritance folds in scenario/script defaults.
+	savedSLA := script.Config.TransactionSLA
+	script.Config.TransactionSLA = nil
+	issues := dsl.ValidateScriptIssues(script)
+	script.Config.TransactionSLA = savedSLA
+	return script, issues, nil
 }
 
 // executionPlanScriptWith returns a copy of script with each config path in
@@ -1050,8 +1060,9 @@ var jsonUnmarshalerType = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
 // letter case as one name (HTTP header names, gRPC metadata keys), so
 // case-variant keys there collide like struct fields.
 var executionPlanCaseInsensitiveMaps = map[string]bool{
-	"http.default_headers": true,
-	"grpc.metadata":        true,
+	"http.default_headers":       true,
+	"grpc.metadata":              true,
+	"transaction_sla.transactions": true,
 }
 
 func (level executionPlanRowLevel) concrete() reflect.Type {
@@ -1488,13 +1499,14 @@ func maskExecutionPlansForResponse(plans []*storage.ExecutionPlan) []*storage.Ex
 // write records on each entry that has overrides. Schema 1 added the native
 // protocol sections (runtimeProtocolOverrideSections) and the java_vuser
 // startup_timeout_ms, action_timeout_ms, param_left_brace and
-// param_right_brace fields. Rows written before it (schema 0) were validated
-// and executed with those keys ignored, and keep that meaning.
+// param_right_brace fields. Schema 2 added transaction_sla. Rows written before
+// a schema version were validated and executed with its keys ignored, and keep
+// that meaning.
 //
 // soap and override_fields are deliberately not gated by the marker: they
 // were added before it existed, so rows saved with them earlier in the
 // program are legitimately schema 0 and still apply them.
-const executionPlanRuntimeOverridesSchema = 1
+const executionPlanRuntimeOverridesSchema = 2
 
 // executionPlanSchema1JavaVuserFields are the java_vuser fields schema 1 added.
 var executionPlanSchema1JavaVuserFields = []string{"startup_timeout_ms", "action_timeout_ms", "param_left_brace", "param_right_brace"}
@@ -1524,12 +1536,17 @@ func prepareExecutionPlanEntryRuntimeOverrides(overrides *RuntimeSettingsOverrid
 				// Refused by the create path exactly as before.
 				continue
 			}
-			if canonical == "java_vuser" {
-				listsJavaSection = true
+			if schema < 1 {
+				if canonical == "java_vuser" {
+					listsJavaSection = true
+				}
+				javaField, isJava := strings.CutPrefix(canonical, "java_vuser.")
+				if isRuntimeProtocolOverrideSection(overrideFieldTopSection(canonical)) ||
+					isJava && slices.Contains(executionPlanSchema1JavaVuserFields, javaField) {
+					unknown = append(unknown, canonical)
+				}
 			}
-			javaField, isJava := strings.CutPrefix(canonical, "java_vuser.")
-			if isRuntimeProtocolOverrideSection(overrideFieldTopSection(canonical)) ||
-				isJava && slices.Contains(executionPlanSchema1JavaVuserFields, javaField) {
+			if schema < 2 && overrideFieldTopSection(canonical) == "transaction_sla" {
 				unknown = append(unknown, canonical)
 			}
 		}
@@ -1542,28 +1559,36 @@ func prepareExecutionPlanEntryRuntimeOverrides(overrides *RuntimeSettingsOverrid
 		// lists the whole java_vuser section (which then applied without the
 		// fields schema 1 added). A v1 row loses any value it holds.
 		v1Row := len(overrides.OverrideFields) == 0
-		for _, key := range runtimeProtocolOverrideSections {
-			field := runtimeProtocolOverrideField(overrides, key)
-			if v1Row && !field.IsZero() {
-				dropped = append(dropped, key)
+		if schema < 1 {
+			for _, key := range runtimeProtocolOverrideSections {
+				field := runtimeProtocolOverrideField(overrides, key)
+				if v1Row && !field.IsZero() {
+					dropped = append(dropped, key)
+				}
+				field.Set(reflect.Zero(field.Type()))
 			}
-			field.Set(reflect.Zero(field.Type()))
-		}
-		if jv := overrides.JavaVuser; jv != nil && (v1Row || listsJavaSection) {
-			for name, set := range map[string]bool{
-				"startup_timeout_ms": jv.StartupTimeoutMs != 0,
-				"action_timeout_ms":  jv.ActionTimeoutMs != 0,
-				"param_left_brace":   jv.ParamLeftBrace != "",
-				"param_right_brace":  jv.ParamRightBrace != "",
-			} {
-				if set {
-					dropped = append(dropped, "java_vuser."+name)
+			if jv := overrides.JavaVuser; jv != nil && (v1Row || listsJavaSection) {
+				for name, set := range map[string]bool{
+					"startup_timeout_ms": jv.StartupTimeoutMs != 0,
+					"action_timeout_ms":  jv.ActionTimeoutMs != 0,
+					"param_left_brace":   jv.ParamLeftBrace != "",
+					"param_right_brace":  jv.ParamRightBrace != "",
+				} {
+					if set {
+						dropped = append(dropped, "java_vuser."+name)
+					}
 				}
 			}
+			if jv := overrides.JavaVuser; jv != nil {
+				jv.StartupTimeoutMs, jv.ActionTimeoutMs = 0, 0
+				jv.ParamLeftBrace, jv.ParamRightBrace = "", ""
+			}
 		}
-		if jv := overrides.JavaVuser; jv != nil {
-			jv.StartupTimeoutMs, jv.ActionTimeoutMs = 0, 0
-			jv.ParamLeftBrace, jv.ParamRightBrace = "", ""
+		if schema < 2 && overrides.TransactionSLA != nil {
+			if v1Row {
+				dropped = append(dropped, "transaction_sla")
+			}
+			overrides.TransactionSLA = nil
 		}
 		sort.Strings(dropped)
 	}

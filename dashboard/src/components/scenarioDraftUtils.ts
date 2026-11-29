@@ -160,6 +160,7 @@ export function buildRuntimeSettingsDraft(row?: RuntimeSettingsOverride): Scenar
     base_url: settings?.base_url,
     env: cloneValue(settings?.env),
     redaction_rules: cloneValue(settings?.redaction_rules),
+    transaction_sla: cloneValue(settings?.transaction_sla) ?? undefined,
   })
 }
 

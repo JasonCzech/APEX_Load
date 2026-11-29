@@ -153,7 +153,7 @@ describe('every stored row key survives the wire-to-draft converters', () => {
     java_vuser: { jdk_home: '/jdk' }, base_url: 'https://example.test', env: { A: '1' }, redaction_rules: [{ pattern: 'x' }],
     soap: { version: '1.2' }, kafka: { topic: 't' }, jms: { destination: 'q' }, eventhubs: { event_hub: 'h' },
     grpc: { authority: 'a' }, database: { max_rows: 1 }, network: { host: 'h' }, appium: { element_timeout_ms: 1 },
-    java_http: { codec: 'json' },
+    java_http: { codec: 'json' }, transaction_sla: { default_threshold_ms: 500 },
   }
 
   it('lists a value for every key', () => {

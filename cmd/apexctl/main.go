@@ -155,7 +155,28 @@ func runTest() {
 			slaSummary = apiResult.SLASummary
 		}
 	} else {
-
+		if args.runtimeOverrides != nil && (args.runtimeOverrides.parsed.TransactionSLA != nil || len(args.runtimeOverrides.parsed.OverrideFields) > 0) {
+			filteredSLA := dsl.FilterTransactionSLAConfigByOverrideFields(args.runtimeOverrides.parsed.TransactionSLA, args.runtimeOverrides.parsed.OverrideFields)
+			if issues := dsl.ValidateTransactionSLAOverrideIssues(filteredSLA); len(issues) > 0 {
+				fmt.Fprintf(os.Stderr, "error: invalid transaction SLA overrides: %s\n", strings.Join(issues, "; "))
+				os.Exit(exitCodeUsageOrConfiguration)
+			}
+			resolvedSLA := dsl.ResolveTransactionSLAPolicy(
+				script.Config.TransactionSLA,
+				dsl.TransactionSLALayer{},
+				dsl.TransactionSLALayer{
+					Config:         args.runtimeOverrides.parsed.TransactionSLA,
+					OverrideFields: args.runtimeOverrides.parsed.OverrideFields,
+				},
+				nil,
+				nil,
+			)
+			script.Config.TransactionSLA = resolvedSLA.ToScriptConfig()
+			if issues := dsl.ValidateTransactionSLAConfigIssues(script.Config.TransactionSLA); len(issues) > 0 {
+				fmt.Fprintf(os.Stderr, "error: invalid transaction SLA overrides: %s\n", strings.Join(issues, "; "))
+				os.Exit(exitCodeUsageOrConfiguration)
+			}
+		}
 		eng, err := newCLIRunEngine(script, args.vusers, args.duration, args.rampUp, cliRedaction)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error creating engine: %s\n", scrubCLIText(err.Error(), cliRedaction))
@@ -196,7 +217,7 @@ func runTest() {
 		out := map[string]any{
 			"status": testRunOutcome(args.api != "", apiTestStatus(apiResult), slaSummary != nil && slaSummary.Breached, runErr),
 		}
-		if slaSummary != nil && slaSummary.Evaluated {
+		if slaSummary != nil && (slaSummary.Evaluated || slaSummary.Breached) {
 			out["sla_evaluated"] = true
 			out["sla_breached"] = slaSummary.Breached
 			if len(slaSummary.Details) > 0 {
@@ -205,6 +226,9 @@ func runTest() {
 		}
 		if slaSummary != nil && len(slaSummary.TransactionRuleResults) > 0 {
 			out["transaction_rule_results"] = slaSummary.TransactionRuleResults
+		}
+		if slaSummary != nil && len(slaSummary.TransactionResponseTimeSLAResults) > 0 {
+			out["transaction_response_time_sla_results"] = slaSummary.TransactionResponseTimeSLAResults
 		}
 		if slaSummary != nil && slaSummary.Breached {
 			if runErr != nil {
@@ -310,14 +334,20 @@ func runTest() {
 			fmt.Println(line)
 		}
 	}
-	if slaSummary != nil && slaSummary.Evaluated {
-		status := "passing"
+	if slaSummary != nil && (slaSummary.Evaluated || slaSummary.Breached || len(slaSummary.TransactionResponseTimeSLAResults) > 0) {
+		status := "not evaluated"
+		if slaSummary.Evaluated {
+			status = "passing"
+		}
 		if slaSummary.Breached {
 			status = "breached"
 		}
 		fmt.Printf("  SLA:          %s\n", status)
 		for _, detail := range slaSummary.Details {
 			fmt.Printf("    - %s\n", detail)
+		}
+		for _, row := range slaSummary.TransactionResponseTimeSLAResults {
+			fmt.Printf("    - %s / %s: <= %.0f ms (>= %.6g%%) [%s]\n", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), row.ThresholdMs, row.RequiredMetPct, row.Status)
 		}
 	}
 	if evidenceErr != nil {

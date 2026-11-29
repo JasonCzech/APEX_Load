@@ -834,6 +834,7 @@ message TransactionResponseTimeSLACompliance {
   int64 eligible_success_count = 5;
   int64 excluded_error_count = 6;
   int64 missed_count = 7;
+  double required_met_pct = 8;
 }
 
 message TDigestCentroid {

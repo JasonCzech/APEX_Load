@@ -490,7 +490,7 @@ func pdfTransactionResponseTimeSLALines(lines *[]string, rows []TransactionRespo
 	if len(rows) == 0 {
 		return
 	}
-	*lines = append(*lines, "Transaction response-time SLA (95% of successful samples required)")
+	*lines = append(*lines, "Transaction response-time SLA")
 	for _, row := range rows {
 		transaction := firstNonEmptyReportText(row.Transaction, "No named transaction observed")
 		*lines = append(*lines, fmt.Sprintf("- %s / %s: %d total, %d eligible, %d excluded errors, %d missed (%.2f%%); %.2f%% met, %.2f%% required; threshold %.0f ms - %s",

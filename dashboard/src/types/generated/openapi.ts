@@ -1139,6 +1139,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -2036,6 +2041,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -7105,8 +7115,10 @@ export interface operations {
                 "missed_count"?: number;
                 "missed_pct"?: number;
                 "required_met_pct"?: number;
+                "required_met_pct_source"?: string;
                 "status"?: string;
                 "threshold_ms"?: number;
+                "threshold_source"?: string;
                 "total_count"?: number;
                 "transaction"?: string;
               }>;
@@ -8020,6 +8032,10 @@ export interface operations {
               "p95_ms"?: number;
               "p99_ms"?: number;
               "percentile_quality"?: string;
+              "response_time_sla_met_pct"?: (number) | null;
+              "response_time_sla_ms"?: (number) | null;
+              "response_time_sla_required_met_pct"?: (number) | null;
+              "response_time_sla_status"?: string;
               "result"?: string;
               "result_kind"?: string;
               "sla_ms"?: number;
@@ -8344,8 +8360,10 @@ export interface operations {
               "missed_count"?: number;
               "missed_pct"?: number;
               "required_met_pct"?: number;
+              "required_met_pct_source"?: string;
               "status"?: string;
               "threshold_ms"?: number;
+              "threshold_source"?: string;
               "total_count"?: number;
               "transaction"?: string;
             }>;
@@ -8861,6 +8879,15 @@ export interface operations {
               "std_ms"?: number;
               "type"?: string;
             }) | null;
+            "transaction_sla"?: ({
+              "default_required_met_pct"?: (number) | null;
+              "default_threshold_ms"?: (number) | null;
+              "transactions"?: Record<string, {
+                "disabled"?: boolean;
+                "required_met_pct"?: (number) | null;
+                "threshold_ms"?: (number) | null;
+              }>;
+            }) | null;
             "web_runtime"?: ({
               "additional_attributes"?: Record<string, string>;
               "content_checks"?: Array<{
@@ -9096,6 +9123,7 @@ export interface operations {
                 "run_logic"?: (Record<string, unknown>) | null;
                 "soap"?: (Record<string, unknown>) | null;
                 "think_time"?: (Record<string, unknown>) | null;
+                "transaction_sla"?: (Record<string, unknown>) | null;
                 "web_runtime"?: (Record<string, unknown>) | null;
                 "websocket"?: (Record<string, unknown>) | null;
               }) | null;
@@ -9429,6 +9457,11 @@ export interface operations {
                 "multiplier"?: number;
                 "std_ms"?: number;
                 "type"?: string;
+              }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
               }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
@@ -9958,6 +9991,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -10826,6 +10864,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -11596,6 +11639,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -12342,6 +12390,21 @@ export interface operations {
             }) | null;
             "test_id": string;
             "tps": number;
+            "transaction_response_time_sla_results"?: Array<{
+              "eligible_success_count": number;
+              "excluded_error_count": number;
+              "group": string;
+              "met_pct": number;
+              "missed_count": number;
+              "missed_pct": number;
+              "required_met_pct": number;
+              "required_met_pct_source"?: string;
+              "status": string;
+              "threshold_ms": number;
+              "threshold_source"?: string;
+              "total_count": number;
+              "transaction": string;
+            }>;
             "transactions": number;
             "validity"?: ({
               "enforced": boolean;
@@ -17988,6 +18051,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -18919,6 +18987,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -19666,6 +19739,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -20376,6 +20454,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -20989,6 +21072,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -21667,6 +21755,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -22350,6 +22443,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -23027,6 +23125,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -24080,6 +24183,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -24212,6 +24320,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -24882,6 +24991,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -25627,6 +25741,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -26137,6 +26256,7 @@ export interface operations {
                   "sapgui"?: Record<string, unknown>;
                   "soap"?: Record<string, unknown>;
                   "think_time"?: Record<string, unknown>;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: Record<string, unknown>;
                   "websocket"?: Record<string, unknown>;
                 };
@@ -26891,6 +27011,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -27434,6 +27559,7 @@ export interface operations {
                   "sapgui"?: Record<string, unknown>;
                   "soap"?: Record<string, unknown>;
                   "think_time"?: Record<string, unknown>;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: Record<string, unknown>;
                   "websocket"?: Record<string, unknown>;
                 };
@@ -27652,6 +27778,7 @@ export interface operations {
                   "sapgui"?: Record<string, unknown>;
                   "soap"?: Record<string, unknown>;
                   "think_time"?: Record<string, unknown>;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: Record<string, unknown>;
                   "websocket"?: Record<string, unknown>;
                 };
@@ -28161,6 +28288,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -28818,6 +28946,15 @@ export interface operations {
                 "std_ms"?: number;
                 "type": string;
               }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, {
+                  "disabled"?: boolean;
+                  "required_met_pct"?: (number) | null;
+                  "threshold_ms"?: (number) | null;
+                }>;
+              }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<{
@@ -29323,6 +29460,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -29727,6 +29869,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -30384,6 +30527,15 @@ export interface operations {
                 "std_ms"?: number;
                 "type": string;
               }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, {
+                  "disabled"?: boolean;
+                  "required_met_pct"?: (number) | null;
+                  "threshold_ms"?: (number) | null;
+                }>;
+              }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<{
@@ -30890,6 +31042,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -31230,6 +31387,7 @@ export interface operations {
                   "sapgui"?: Record<string, unknown>;
                   "soap"?: Record<string, unknown>;
                   "think_time"?: Record<string, unknown>;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: Record<string, unknown>;
                   "websocket"?: Record<string, unknown>;
                 };
@@ -31852,6 +32010,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -32350,6 +32513,7 @@ export interface operations {
                   "sapgui"?: Record<string, unknown>;
                   "soap"?: Record<string, unknown>;
                   "think_time"?: Record<string, unknown>;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: Record<string, unknown>;
                   "websocket"?: Record<string, unknown>;
                 };
@@ -32972,6 +33136,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -33840,6 +34009,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -35741,6 +35915,7 @@ export interface operations {
               "sapgui"?: Record<string, unknown>;
               "soap"?: Record<string, unknown>;
               "think_time"?: Record<string, unknown>;
+              "transaction_sla"?: (Record<string, unknown>) | null;
               "web_runtime"?: Record<string, unknown>;
               "websocket"?: Record<string, unknown>;
             };
@@ -36346,6 +36521,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -36639,6 +36819,7 @@ export interface operations {
                   "sapgui"?: Record<string, unknown>;
                   "soap"?: Record<string, unknown>;
                   "think_time"?: Record<string, unknown>;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: Record<string, unknown>;
                   "websocket"?: Record<string, unknown>;
                 };
@@ -37170,6 +37351,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -37465,6 +37651,7 @@ export interface operations {
                   "sapgui"?: Record<string, unknown>;
                   "soap"?: Record<string, unknown>;
                   "think_time"?: Record<string, unknown>;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: Record<string, unknown>;
                   "websocket"?: Record<string, unknown>;
                 };
@@ -37687,6 +37874,7 @@ export interface operations {
               "sapgui"?: Record<string, unknown>;
               "soap"?: Record<string, unknown>;
               "think_time"?: Record<string, unknown>;
+              "transaction_sla"?: (Record<string, unknown>) | null;
               "web_runtime"?: Record<string, unknown>;
               "websocket"?: Record<string, unknown>;
             };
@@ -38680,6 +38868,15 @@ export interface operations {
                 "std_ms"?: number;
                 "type": string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, {
+                  "disabled"?: boolean;
+                  "required_met_pct"?: (number) | null;
+                  "threshold_ms"?: (number) | null;
+                }>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<{
@@ -39806,6 +40003,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -40565,6 +40767,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -42550,6 +42757,21 @@ export interface operations {
             }) | null;
             "test_id": string;
             "tps": number;
+            "transaction_response_time_sla_results"?: Array<{
+              "eligible_success_count": number;
+              "excluded_error_count": number;
+              "group": string;
+              "met_pct": number;
+              "missed_count": number;
+              "missed_pct": number;
+              "required_met_pct": number;
+              "required_met_pct_source"?: string;
+              "status": string;
+              "threshold_ms": number;
+              "threshold_source"?: string;
+              "total_count": number;
+              "transaction": string;
+            }>;
             "transactions": number;
             "validity"?: ({
               "enforced": boolean;
@@ -46258,6 +46480,7 @@ export interface operations {
               "run_logic"?: (Record<string, unknown>) | null;
               "soap"?: (Record<string, unknown>) | null;
               "think_time"?: (Record<string, unknown>) | null;
+              "transaction_sla"?: (Record<string, unknown>) | null;
               "web_runtime"?: (Record<string, unknown>) | null;
               "websocket"?: (Record<string, unknown>) | null;
             }) | null;
@@ -46602,6 +46825,11 @@ export interface operations {
               "std_ms"?: number;
               "type"?: string;
             }) | null;
+            "transaction_sla"?: ({
+              "default_required_met_pct"?: (number) | null;
+              "default_threshold_ms"?: (number) | null;
+              "transactions"?: Record<string, Record<string, unknown>>;
+            }) | null;
             "web_runtime"?: ({
               "additional_attributes"?: Record<string, string>;
               "content_checks"?: Array<Record<string, unknown>>;
@@ -46845,6 +47073,7 @@ export interface operations {
                 "run_logic"?: (Record<string, unknown>) | null;
                 "soap"?: (Record<string, unknown>) | null;
                 "think_time"?: (Record<string, unknown>) | null;
+                "transaction_sla"?: (Record<string, unknown>) | null;
                 "web_runtime"?: (Record<string, unknown>) | null;
                 "websocket"?: (Record<string, unknown>) | null;
               }) | null;
@@ -47187,6 +47416,11 @@ export interface operations {
                 "multiplier"?: number;
                 "std_ms"?: number;
                 "type"?: string;
+              }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
               }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
@@ -47912,6 +48146,13 @@ export interface operations {
                 "ramp_up"?: string;
                 "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
+                "resolved_transaction_sla"?: ({
+                  "default_required_met_pct": number;
+                  "default_required_met_pct_source"?: string;
+                  "default_threshold_ms"?: (number) | null;
+                  "default_threshold_source"?: string;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -47945,6 +48186,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -49607,8 +49849,10 @@ export interface operations {
                   "missed_count": number;
                   "missed_pct": number;
                   "required_met_pct": number;
+                  "required_met_pct_source"?: string;
                   "status": string;
                   "threshold_ms": number;
+                  "threshold_source"?: string;
                   "total_count": number;
                   "transaction": string;
                 }>;
@@ -49984,6 +50228,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -51280,6 +51529,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -51776,6 +52030,15 @@ export interface operations {
               "std_ms"?: number;
               "type"?: string;
             }) | null;
+            "transaction_sla"?: ({
+              "default_required_met_pct"?: (number) | null;
+              "default_threshold_ms"?: (number) | null;
+              "transactions"?: Record<string, {
+                "disabled"?: boolean;
+                "required_met_pct"?: (number) | null;
+                "threshold_ms"?: (number) | null;
+              }>;
+            }) | null;
             "web_runtime"?: ({
               "additional_attributes"?: Record<string, string>;
               "content_checks"?: Array<{
@@ -52148,6 +52411,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -52805,6 +53069,15 @@ export interface operations {
                 "std_ms"?: number;
                 "type": string;
               }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, {
+                  "disabled"?: boolean;
+                  "required_met_pct"?: (number) | null;
+                  "threshold_ms"?: (number) | null;
+                }>;
+              }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<{
@@ -53310,6 +53583,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -54354,6 +54632,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -54866,6 +55149,7 @@ export interface operations {
                   "sapgui"?: Record<string, unknown>;
                   "soap"?: Record<string, unknown>;
                   "think_time"?: Record<string, unknown>;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: Record<string, unknown>;
                   "websocket"?: Record<string, unknown>;
                 };
@@ -55488,6 +55772,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -56588,6 +56877,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -57092,6 +57386,15 @@ export interface operations {
               "multiplier"?: number;
               "std_ms"?: number;
               "type"?: string;
+            }) | null;
+            "transaction_sla"?: ({
+              "default_required_met_pct"?: (number) | null;
+              "default_threshold_ms"?: (number) | null;
+              "transactions"?: Record<string, {
+                "disabled"?: boolean;
+                "required_met_pct"?: (number) | null;
+                "threshold_ms"?: (number) | null;
+              }>;
             }) | null;
             "web_runtime"?: ({
               "additional_attributes"?: Record<string, string>;
@@ -58525,6 +58828,13 @@ export interface operations {
               "ramp_up"?: string;
               "replaced_script_source_types"?: Record<string, string>;
               "replaced_script_sources"?: Array<string>;
+              "resolved_transaction_sla"?: ({
+                "default_required_met_pct": number;
+                "default_required_met_pct_source"?: string;
+                "default_threshold_ms"?: (number) | null;
+                "default_threshold_source"?: string;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
                 "global_iterations"?: number;
@@ -58843,6 +59153,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -60033,8 +60348,10 @@ export interface operations {
                 "missed_count": number;
                 "missed_pct": number;
                 "required_met_pct": number;
+                "required_met_pct_source"?: string;
                 "status": string;
                 "threshold_ms": number;
+                "threshold_source"?: string;
                 "total_count": number;
                 "transaction": string;
               }>;
@@ -63275,8 +63592,10 @@ export interface operations {
                 "missed_count": number;
                 "missed_pct": number;
                 "required_met_pct": number;
+                "required_met_pct_source"?: string;
                 "status": string;
                 "threshold_ms": number;
+                "threshold_source"?: string;
                 "total_count": number;
                 "transaction": string;
               }>;
@@ -64135,6 +64454,15 @@ export interface operations {
                 "multiplier"?: number;
                 "std_ms"?: number;
                 "type": string;
+              }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, {
+                  "disabled"?: boolean;
+                  "required_met_pct"?: (number) | null;
+                  "threshold_ms"?: (number) | null;
+                }>;
               }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
@@ -67303,6 +67631,7 @@ export interface operations {
                 "run_logic"?: (Record<string, unknown>) | null;
                 "soap"?: (Record<string, unknown>) | null;
                 "think_time"?: (Record<string, unknown>) | null;
+                "transaction_sla"?: (Record<string, unknown>) | null;
                 "web_runtime"?: (Record<string, unknown>) | null;
                 "websocket"?: (Record<string, unknown>) | null;
               }) | null;
@@ -67636,6 +67965,11 @@ export interface operations {
                 "multiplier"?: number;
                 "std_ms"?: number;
                 "type"?: string;
+              }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
               }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
@@ -68190,6 +68524,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -68523,6 +68858,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -68981,6 +69321,7 @@ export interface operations {
                 "run_logic"?: (Record<string, unknown>) | null;
                 "soap"?: (Record<string, unknown>) | null;
                 "think_time"?: (Record<string, unknown>) | null;
+                "transaction_sla"?: (Record<string, unknown>) | null;
                 "web_runtime"?: (Record<string, unknown>) | null;
                 "websocket"?: (Record<string, unknown>) | null;
               }) | null;
@@ -69314,6 +69655,11 @@ export interface operations {
                 "multiplier"?: number;
                 "std_ms"?: number;
                 "type"?: string;
+              }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
               }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
@@ -69868,6 +70214,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -70201,6 +70548,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -72856,6 +73208,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -73361,6 +73718,15 @@ export interface operations {
               "std_ms"?: number;
               "type"?: string;
             }) | null;
+            "transaction_sla"?: ({
+              "default_required_met_pct"?: (number) | null;
+              "default_threshold_ms"?: (number) | null;
+              "transactions"?: Record<string, {
+                "disabled"?: boolean;
+                "required_met_pct"?: (number) | null;
+                "threshold_ms"?: (number) | null;
+              }>;
+            }) | null;
             "web_runtime"?: ({
               "additional_attributes"?: Record<string, string>;
               "content_checks"?: Array<{
@@ -73694,6 +74060,13 @@ export interface operations {
               "ramp_up"?: string;
               "replaced_script_source_types"?: Record<string, string>;
               "replaced_script_sources"?: Array<string>;
+              "resolved_transaction_sla"?: ({
+                "default_required_met_pct": number;
+                "default_required_met_pct_source"?: string;
+                "default_threshold_ms"?: (number) | null;
+                "default_threshold_source"?: string;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
                 "global_iterations"?: number;
@@ -74012,6 +74385,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -75131,6 +75509,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -75911,6 +76294,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -77007,6 +77395,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -80021,6 +80414,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -82765,6 +83163,21 @@ export interface operations {
             }) | null;
             "test_id": string;
             "tps": number;
+            "transaction_response_time_sla_results"?: Array<{
+              "eligible_success_count": number;
+              "excluded_error_count": number;
+              "group": string;
+              "met_pct": number;
+              "missed_count": number;
+              "missed_pct": number;
+              "required_met_pct": number;
+              "required_met_pct_source"?: string;
+              "status": string;
+              "threshold_ms": number;
+              "threshold_source"?: string;
+              "total_count": number;
+              "transaction": string;
+            }>;
             "transactions": number;
             "validity"?: ({
               "enforced": boolean;
@@ -86604,8 +87017,10 @@ export interface operations {
                 "missed_count": number;
                 "missed_pct": number;
                 "required_met_pct": number;
+                "required_met_pct_source"?: string;
                 "status": string;
                 "threshold_ms": number;
+                "threshold_source"?: string;
                 "total_count": number;
                 "transaction": string;
               }>;
@@ -89826,8 +90241,10 @@ export interface operations {
                 "missed_count": number;
                 "missed_pct": number;
                 "required_met_pct": number;
+                "required_met_pct_source"?: string;
                 "status": string;
                 "threshold_ms": number;
+                "threshold_source"?: string;
                 "total_count": number;
                 "transaction": string;
               }>;
@@ -93399,6 +93816,13 @@ export interface operations {
                 "ramp_up"?: string;
                 "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
+                "resolved_transaction_sla"?: ({
+                  "default_required_met_pct": number;
+                  "default_required_met_pct_source"?: string;
+                  "default_threshold_ms"?: (number) | null;
+                  "default_threshold_source"?: string;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -93432,6 +93856,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -95094,8 +95519,10 @@ export interface operations {
                   "missed_count": number;
                   "missed_pct": number;
                   "required_met_pct": number;
+                  "required_met_pct_source"?: string;
                   "status": string;
                   "threshold_ms": number;
+                  "threshold_source"?: string;
                   "total_count": number;
                   "transaction": string;
                 }>;
@@ -95471,6 +95898,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -97715,6 +98147,13 @@ export interface operations {
                 "ramp_up"?: string;
                 "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
+                "resolved_transaction_sla"?: ({
+                  "default_required_met_pct": number;
+                  "default_required_met_pct_source"?: string;
+                  "default_threshold_ms"?: (number) | null;
+                  "default_threshold_source"?: string;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -97748,6 +98187,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -98211,6 +98651,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -98952,6 +99397,13 @@ export interface operations {
                 "ramp_up"?: string;
                 "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
+                "resolved_transaction_sla"?: ({
+                  "default_required_met_pct": number;
+                  "default_required_met_pct_source"?: string;
+                  "default_threshold_ms"?: (number) | null;
+                  "default_threshold_source"?: string;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -98985,6 +99437,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -99449,6 +99902,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -99864,8 +100322,10 @@ export interface operations {
               "missed_count": number;
               "missed_pct": number;
               "required_met_pct": number;
+              "required_met_pct_source"?: string;
               "status": string;
               "threshold_ms": number;
+              "threshold_source"?: string;
               "total_count": number;
               "transaction": string;
             }>;
@@ -105798,6 +106258,7 @@ export interface operations {
                   "ramp_up"?: string;
                   "replaced_script_source_types"?: Record<string, string>;
                   "replaced_script_sources"?: Array<string>;
+                  "resolved_transaction_sla"?: (Record<string, unknown>) | null;
                   "role"?: string;
                   "run_logic_goals"?: (Record<string, unknown>) | null;
                   "runtime_settings"?: (Record<string, unknown>) | null;
@@ -105933,6 +106394,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -106368,6 +106830,7 @@ export interface operations {
                   "ramp_up"?: string;
                   "replaced_script_source_types"?: Record<string, string>;
                   "replaced_script_sources"?: Array<string>;
+                  "resolved_transaction_sla"?: (Record<string, unknown>) | null;
                   "role"?: string;
                   "run_logic_goals"?: (Record<string, unknown>) | null;
                   "runtime_settings"?: (Record<string, unknown>) | null;
@@ -106503,6 +106966,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -106826,8 +107290,10 @@ export interface operations {
                 "missed_count": number;
                 "missed_pct": number;
                 "required_met_pct": number;
+                "required_met_pct_source"?: string;
                 "status": string;
                 "threshold_ms": number;
+                "threshold_source"?: string;
                 "total_count": number;
                 "transaction": string;
               }>;
@@ -107955,6 +108421,10 @@ export interface operations {
               "p95_ms": number;
               "p99_ms"?: number;
               "percentile_quality"?: string;
+              "response_time_sla_met_pct"?: (number) | null;
+              "response_time_sla_ms"?: (number) | null;
+              "response_time_sla_required_met_pct"?: (number) | null;
+              "response_time_sla_status"?: string;
               "result": string;
               "result_kind": string;
               "sla_ms"?: number;
@@ -108323,8 +108793,10 @@ export interface operations {
               "missed_count": number;
               "missed_pct": number;
               "required_met_pct": number;
+              "required_met_pct_source"?: string;
               "status": string;
               "threshold_ms": number;
+              "threshold_source"?: string;
               "total_count": number;
               "transaction": string;
             }>;
@@ -109212,6 +109684,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -109869,6 +110342,15 @@ export interface operations {
                 "std_ms"?: number;
                 "type": string;
               }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, {
+                  "disabled"?: boolean;
+                  "required_met_pct"?: (number) | null;
+                  "threshold_ms"?: (number) | null;
+                }>;
+              }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<{
@@ -110375,6 +110857,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -110709,6 +111196,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -111044,6 +111532,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -111417,6 +111910,7 @@ export interface operations {
                   "sapgui"?: Record<string, unknown>;
                   "soap"?: Record<string, unknown>;
                   "think_time"?: Record<string, unknown>;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: Record<string, unknown>;
                   "websocket"?: Record<string, unknown>;
                 };
@@ -112039,6 +112533,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -112790,6 +113289,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -117184,6 +117688,13 @@ export interface operations {
               "ramp_up"?: string;
               "replaced_script_source_types"?: Record<string, string>;
               "replaced_script_sources"?: Array<string>;
+              "resolved_transaction_sla"?: ({
+                "default_required_met_pct": number;
+                "default_required_met_pct_source"?: string;
+                "default_threshold_ms"?: (number) | null;
+                "default_threshold_source"?: string;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
                 "global_iterations"?: number;
@@ -117502,6 +118013,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -118692,8 +119208,10 @@ export interface operations {
                 "missed_count": number;
                 "missed_pct": number;
                 "required_met_pct": number;
+                "required_met_pct_source"?: string;
                 "status": string;
                 "threshold_ms": number;
+                "threshold_source"?: string;
                 "total_count": number;
                 "transaction": string;
               }>;
@@ -121934,8 +122452,10 @@ export interface operations {
                 "missed_count": number;
                 "missed_pct": number;
                 "required_met_pct": number;
+                "required_met_pct_source"?: string;
                 "status": string;
                 "threshold_ms": number;
+                "threshold_source"?: string;
                 "total_count": number;
                 "transaction": string;
               }>;
@@ -122794,6 +123314,15 @@ export interface operations {
                 "multiplier"?: number;
                 "std_ms"?: number;
                 "type": string;
+              }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, {
+                  "disabled"?: boolean;
+                  "required_met_pct"?: (number) | null;
+                  "threshold_ms"?: (number) | null;
+                }>;
               }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
@@ -123667,6 +124196,15 @@ export interface operations {
                 "std_ms"?: number;
                 "type": string;
               }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, {
+                  "disabled"?: boolean;
+                  "required_met_pct"?: (number) | null;
+                  "threshold_ms"?: (number) | null;
+                }>;
+              }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<{
@@ -124187,6 +124725,15 @@ export interface operations {
                 "std_ms"?: number;
                 "type": string;
               }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, {
+                  "disabled"?: boolean;
+                  "required_met_pct"?: (number) | null;
+                  "threshold_ms"?: (number) | null;
+                }>;
+              }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<{
@@ -124692,6 +125239,15 @@ export interface operations {
                 "multiplier"?: number;
                 "std_ms"?: number;
                 "type": string;
+              }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, {
+                  "disabled"?: boolean;
+                  "required_met_pct"?: (number) | null;
+                  "threshold_ms"?: (number) | null;
+                }>;
               }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
@@ -125199,6 +125755,15 @@ export interface operations {
                 "std_ms"?: number;
                 "type": string;
               }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, {
+                  "disabled"?: boolean;
+                  "required_met_pct"?: (number) | null;
+                  "threshold_ms"?: (number) | null;
+                }>;
+              }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<{
@@ -125644,6 +126209,13 @@ export interface operations {
                 "ramp_up"?: string;
                 "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
+                "resolved_transaction_sla"?: ({
+                  "default_required_met_pct": number;
+                  "default_required_met_pct_source"?: string;
+                  "default_threshold_ms"?: (number) | null;
+                  "default_threshold_source"?: string;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -125677,6 +126249,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -126021,6 +126594,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -126360,6 +126938,13 @@ export interface operations {
                 "ramp_up"?: string;
                 "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
+                "resolved_transaction_sla"?: ({
+                  "default_required_met_pct": number;
+                  "default_required_met_pct_source"?: string;
+                  "default_threshold_ms"?: (number) | null;
+                  "default_threshold_source"?: string;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -126393,6 +126978,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -126737,6 +127323,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -127437,6 +128028,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -127810,6 +128406,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -130505,6 +131106,13 @@ export interface operations {
                 "ramp_up"?: string;
                 "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
+                "resolved_transaction_sla"?: ({
+                  "default_required_met_pct": number;
+                  "default_required_met_pct_source"?: string;
+                  "default_threshold_ms"?: (number) | null;
+                  "default_threshold_source"?: string;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -130538,6 +131146,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -132200,8 +132809,10 @@ export interface operations {
                   "missed_count": number;
                   "missed_pct": number;
                   "required_met_pct": number;
+                  "required_met_pct_source"?: string;
                   "status": string;
                   "threshold_ms": number;
+                  "threshold_source"?: string;
                   "total_count": number;
                   "transaction": string;
                 }>;
@@ -132577,6 +133188,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -133525,6 +134141,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -134279,6 +134900,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -135429,6 +136055,7 @@ export interface operations {
                   "sapgui"?: Record<string, unknown>;
                   "soap"?: Record<string, unknown>;
                   "think_time"?: Record<string, unknown>;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: Record<string, unknown>;
                   "websocket"?: Record<string, unknown>;
                 };
@@ -139505,6 +140132,7 @@ export interface operations {
                     "sapgui"?: Record<string, unknown>;
                     "soap"?: Record<string, unknown>;
                     "think_time"?: Record<string, unknown>;
+                    "transaction_sla"?: (Record<string, unknown>) | null;
                     "web_runtime"?: Record<string, unknown>;
                     "websocket"?: Record<string, unknown>;
                   };
@@ -140127,6 +140755,11 @@ export interface operations {
                     "std_ms"?: number;
                     "type": string;
                   };
+                  "transaction_sla"?: ({
+                    "default_required_met_pct"?: (number) | null;
+                    "default_threshold_ms"?: (number) | null;
+                    "transactions"?: Record<string, Record<string, unknown>>;
+                  }) | null;
                   "web_runtime"?: {
                     "additional_attributes"?: Record<string, string>;
                     "content_checks"?: Array<Record<string, unknown>>;
@@ -149886,6 +150519,13 @@ export interface operations {
               "ramp_up"?: string;
               "replaced_script_source_types"?: Record<string, string>;
               "replaced_script_sources"?: Array<string>;
+              "resolved_transaction_sla"?: ({
+                "default_required_met_pct": number;
+                "default_required_met_pct_source"?: string;
+                "default_threshold_ms"?: (number) | null;
+                "default_threshold_source"?: string;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
                 "global_iterations"?: number;
@@ -150204,6 +150844,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -151394,8 +152039,10 @@ export interface operations {
                 "missed_count": number;
                 "missed_pct": number;
                 "required_met_pct": number;
+                "required_met_pct_source"?: string;
                 "status": string;
                 "threshold_ms": number;
+                "threshold_source"?: string;
                 "total_count": number;
                 "transaction": string;
               }>;
@@ -154636,8 +155283,10 @@ export interface operations {
                 "missed_count": number;
                 "missed_pct": number;
                 "required_met_pct": number;
+                "required_met_pct_source"?: string;
                 "status": string;
                 "threshold_ms": number;
+                "threshold_source"?: string;
                 "total_count": number;
                 "transaction": string;
               }>;
@@ -155497,6 +156146,15 @@ export interface operations {
                 "std_ms"?: number;
                 "type": string;
               }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, {
+                  "disabled"?: boolean;
+                  "required_met_pct"?: (number) | null;
+                  "threshold_ms"?: (number) | null;
+                }>;
+              }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<{
@@ -156329,6 +156987,7 @@ export interface operations {
               "run_logic"?: (Record<string, unknown>) | null;
               "soap"?: (Record<string, unknown>) | null;
               "think_time"?: (Record<string, unknown>) | null;
+              "transaction_sla"?: (Record<string, unknown>) | null;
               "web_runtime"?: (Record<string, unknown>) | null;
               "websocket"?: (Record<string, unknown>) | null;
             }) | null;
@@ -156672,6 +157331,11 @@ export interface operations {
               "multiplier"?: number;
               "std_ms"?: number;
               "type"?: string;
+            }) | null;
+            "transaction_sla"?: ({
+              "default_required_met_pct"?: (number) | null;
+              "default_threshold_ms"?: (number) | null;
+              "transactions"?: Record<string, Record<string, unknown>>;
             }) | null;
             "web_runtime"?: ({
               "additional_attributes"?: Record<string, string>;
@@ -158884,6 +159548,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -159937,6 +160606,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -160697,6 +161371,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -161526,6 +162205,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -162605,6 +163289,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -163352,6 +164041,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -164062,6 +164756,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -164675,6 +165374,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -165875,6 +166579,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -166620,6 +167329,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -167130,6 +167844,7 @@ export interface operations {
                   "sapgui"?: Record<string, unknown>;
                   "soap"?: Record<string, unknown>;
                   "think_time"?: Record<string, unknown>;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: Record<string, unknown>;
                   "websocket"?: Record<string, unknown>;
                 };
@@ -169225,6 +169940,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -169976,6 +170696,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -170720,6 +171445,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -171971,6 +172701,13 @@ export interface operations {
                 "ramp_up"?: string;
                 "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
+                "resolved_transaction_sla"?: ({
+                  "default_required_met_pct": number;
+                  "default_required_met_pct_source"?: string;
+                  "default_threshold_ms"?: (number) | null;
+                  "default_threshold_source"?: string;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -172004,6 +172741,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -173666,8 +174404,10 @@ export interface operations {
                   "missed_count": number;
                   "missed_pct": number;
                   "required_met_pct": number;
+                  "required_met_pct_source"?: string;
                   "status": string;
                   "threshold_ms": number;
+                  "threshold_source"?: string;
                   "total_count": number;
                   "transaction": string;
                 }>;
@@ -174043,6 +174783,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -174886,6 +175631,13 @@ export interface operations {
                 "ramp_up"?: string;
                 "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
+                "resolved_transaction_sla"?: ({
+                  "default_required_met_pct": number;
+                  "default_required_met_pct_source"?: string;
+                  "default_threshold_ms"?: (number) | null;
+                  "default_threshold_source"?: string;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -174919,6 +175671,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -176581,8 +177334,10 @@ export interface operations {
                   "missed_count": number;
                   "missed_pct": number;
                   "required_met_pct": number;
+                  "required_met_pct_source"?: string;
                   "status": string;
                   "threshold_ms": number;
+                  "threshold_source"?: string;
                   "total_count": number;
                   "transaction": string;
                 }>;
@@ -176958,6 +177713,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -177801,6 +178561,13 @@ export interface operations {
                 "ramp_up"?: string;
                 "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
+                "resolved_transaction_sla"?: ({
+                  "default_required_met_pct": number;
+                  "default_required_met_pct_source"?: string;
+                  "default_threshold_ms"?: (number) | null;
+                  "default_threshold_source"?: string;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -177834,6 +178601,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -179496,8 +180264,10 @@ export interface operations {
                   "missed_count": number;
                   "missed_pct": number;
                   "required_met_pct": number;
+                  "required_met_pct_source"?: string;
                   "status": string;
                   "threshold_ms": number;
+                  "threshold_source"?: string;
                   "total_count": number;
                   "transaction": string;
                 }>;
@@ -179873,6 +180643,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -180716,6 +181491,13 @@ export interface operations {
                 "ramp_up"?: string;
                 "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
+                "resolved_transaction_sla"?: ({
+                  "default_required_met_pct": number;
+                  "default_required_met_pct_source"?: string;
+                  "default_threshold_ms"?: (number) | null;
+                  "default_threshold_source"?: string;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -180749,6 +181531,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -182411,8 +183194,10 @@ export interface operations {
                   "missed_count": number;
                   "missed_pct": number;
                   "required_met_pct": number;
+                  "required_met_pct_source"?: string;
                   "status": string;
                   "threshold_ms": number;
+                  "threshold_source"?: string;
                   "total_count": number;
                   "transaction": string;
                 }>;
@@ -182788,6 +183573,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -183631,6 +184421,13 @@ export interface operations {
                 "ramp_up"?: string;
                 "replaced_script_source_types"?: Record<string, string>;
                 "replaced_script_sources"?: Array<string>;
+                "resolved_transaction_sla"?: ({
+                  "default_required_met_pct": number;
+                  "default_required_met_pct_source"?: string;
+                  "default_threshold_ms"?: (number) | null;
+                  "default_threshold_source"?: string;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
                   "global_iterations"?: number;
@@ -183664,6 +184461,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -185326,8 +186124,10 @@ export interface operations {
                   "missed_count": number;
                   "missed_pct": number;
                   "required_met_pct": number;
+                  "required_met_pct_source"?: string;
                   "status": string;
                   "threshold_ms": number;
+                  "threshold_source"?: string;
                   "total_count": number;
                   "transaction": string;
                 }>;
@@ -185703,6 +186503,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -186583,6 +187388,15 @@ export interface operations {
               "std_ms"?: number;
               "type"?: string;
             }) | null;
+            "transaction_sla"?: ({
+              "default_required_met_pct"?: (number) | null;
+              "default_threshold_ms"?: (number) | null;
+              "transactions"?: Record<string, {
+                "disabled"?: boolean;
+                "required_met_pct"?: (number) | null;
+                "threshold_ms"?: (number) | null;
+              }>;
+            }) | null;
             "web_runtime"?: ({
               "additional_attributes"?: Record<string, string>;
               "content_checks"?: Array<{
@@ -187077,6 +187891,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -187946,6 +188765,15 @@ export interface operations {
               "std_ms"?: number;
               "type"?: string;
             }) | null;
+            "transaction_sla"?: ({
+              "default_required_met_pct"?: (number) | null;
+              "default_threshold_ms"?: (number) | null;
+              "transactions"?: Record<string, {
+                "disabled"?: boolean;
+                "required_met_pct"?: (number) | null;
+                "threshold_ms"?: (number) | null;
+              }>;
+            }) | null;
             "web_runtime"?: ({
               "additional_attributes"?: Record<string, string>;
               "content_checks"?: Array<{
@@ -188440,6 +189268,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -190283,6 +191116,13 @@ export interface operations {
               "ramp_up"?: string;
               "replaced_script_source_types"?: Record<string, string>;
               "replaced_script_sources"?: Array<string>;
+              "resolved_transaction_sla"?: ({
+                "default_required_met_pct": number;
+                "default_required_met_pct_source"?: string;
+                "default_threshold_ms"?: (number) | null;
+                "default_threshold_source"?: string;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
                 "global_iterations"?: number;
@@ -190601,6 +191441,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -191791,8 +192636,10 @@ export interface operations {
                 "missed_count": number;
                 "missed_pct": number;
                 "required_met_pct": number;
+                "required_met_pct_source"?: string;
                 "status": string;
                 "threshold_ms": number;
+                "threshold_source"?: string;
                 "total_count": number;
                 "transaction": string;
               }>;
@@ -195033,8 +195880,10 @@ export interface operations {
                 "missed_count": number;
                 "missed_pct": number;
                 "required_met_pct": number;
+                "required_met_pct_source"?: string;
                 "status": string;
                 "threshold_ms": number;
+                "threshold_source"?: string;
                 "total_count": number;
                 "transaction": string;
               }>;
@@ -195893,6 +196742,15 @@ export interface operations {
                 "multiplier"?: number;
                 "std_ms"?: number;
                 "type": string;
+              }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, {
+                  "disabled"?: boolean;
+                  "required_met_pct"?: (number) | null;
+                  "threshold_ms"?: (number) | null;
+                }>;
               }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
@@ -199863,6 +200721,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -201639,6 +202502,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -202105,6 +202973,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -202398,6 +203271,7 @@ export interface operations {
                   "sapgui"?: Record<string, unknown>;
                   "soap"?: Record<string, unknown>;
                   "think_time"?: Record<string, unknown>;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: Record<string, unknown>;
                   "websocket"?: Record<string, unknown>;
                 };
@@ -202931,6 +203805,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -203822,6 +204701,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -203954,6 +204838,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -204129,6 +205014,7 @@ export interface operations {
                   "sapgui"?: Record<string, unknown>;
                   "soap"?: Record<string, unknown>;
                   "think_time"?: Record<string, unknown>;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: Record<string, unknown>;
                   "websocket"?: Record<string, unknown>;
                 };
@@ -204283,6 +205169,7 @@ export interface operations {
               "sapgui"?: Record<string, unknown>;
               "soap"?: Record<string, unknown>;
               "think_time"?: Record<string, unknown>;
+              "transaction_sla"?: (Record<string, unknown>) | null;
               "web_runtime"?: Record<string, unknown>;
               "websocket"?: Record<string, unknown>;
             };
@@ -205745,6 +206632,15 @@ export interface operations {
               "std_ms"?: number;
               "type"?: string;
             }) | null;
+            "transaction_sla"?: ({
+              "default_required_met_pct"?: (number) | null;
+              "default_threshold_ms"?: (number) | null;
+              "transactions"?: Record<string, {
+                "disabled"?: boolean;
+                "required_met_pct"?: (number) | null;
+                "threshold_ms"?: (number) | null;
+              }>;
+            }) | null;
             "web_runtime"?: ({
               "additional_attributes"?: Record<string, string>;
               "content_checks"?: Array<{
@@ -206259,6 +207155,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -207243,6 +208144,15 @@ export interface operations {
               "std_ms"?: number;
               "type"?: string;
             }) | null;
+            "transaction_sla"?: ({
+              "default_required_met_pct"?: (number) | null;
+              "default_threshold_ms"?: (number) | null;
+              "transactions"?: Record<string, {
+                "disabled"?: boolean;
+                "required_met_pct"?: (number) | null;
+                "threshold_ms"?: (number) | null;
+              }>;
+            }) | null;
             "web_runtime"?: ({
               "additional_attributes"?: Record<string, string>;
               "content_checks"?: Array<{
@@ -207757,6 +208667,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -208960,6 +209875,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -209293,6 +210209,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -210113,6 +211034,15 @@ export interface operations {
               "std_ms"?: number;
               "type"?: string;
             }) | null;
+            "transaction_sla"?: ({
+              "default_required_met_pct"?: (number) | null;
+              "default_threshold_ms"?: (number) | null;
+              "transactions"?: Record<string, {
+                "disabled"?: boolean;
+                "required_met_pct"?: (number) | null;
+                "threshold_ms"?: (number) | null;
+              }>;
+            }) | null;
             "web_runtime"?: ({
               "additional_attributes"?: Record<string, string>;
               "content_checks"?: Array<{
@@ -210607,6 +211537,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -212254,6 +213189,15 @@ export interface operations {
               "std_ms"?: number;
               "type"?: string;
             }) | null;
+            "transaction_sla"?: ({
+              "default_required_met_pct"?: (number) | null;
+              "default_threshold_ms"?: (number) | null;
+              "transactions"?: Record<string, {
+                "disabled"?: boolean;
+                "required_met_pct"?: (number) | null;
+                "threshold_ms"?: (number) | null;
+              }>;
+            }) | null;
             "web_runtime"?: ({
               "additional_attributes"?: Record<string, string>;
               "content_checks"?: Array<{
@@ -212748,6 +213692,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -214526,6 +215475,15 @@ export interface operations {
               "std_ms"?: number;
               "type"?: string;
             }) | null;
+            "transaction_sla"?: ({
+              "default_required_met_pct"?: (number) | null;
+              "default_threshold_ms"?: (number) | null;
+              "transactions"?: Record<string, {
+                "disabled"?: boolean;
+                "required_met_pct"?: (number) | null;
+                "threshold_ms"?: (number) | null;
+              }>;
+            }) | null;
             "web_runtime"?: ({
               "additional_attributes"?: Record<string, string>;
               "content_checks"?: Array<{
@@ -215040,6 +215998,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -216983,6 +217946,15 @@ export interface operations {
               "std_ms"?: number;
               "type"?: string;
             }) | null;
+            "transaction_sla"?: ({
+              "default_required_met_pct"?: (number) | null;
+              "default_threshold_ms"?: (number) | null;
+              "transactions"?: Record<string, {
+                "disabled"?: boolean;
+                "required_met_pct"?: (number) | null;
+                "threshold_ms"?: (number) | null;
+              }>;
+            }) | null;
             "web_runtime"?: ({
               "additional_attributes"?: Record<string, string>;
               "content_checks"?: Array<{
@@ -217497,6 +218469,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -219436,6 +220413,15 @@ export interface operations {
               "std_ms"?: number;
               "type"?: string;
             }) | null;
+            "transaction_sla"?: ({
+              "default_required_met_pct"?: (number) | null;
+              "default_threshold_ms"?: (number) | null;
+              "transactions"?: Record<string, {
+                "disabled"?: boolean;
+                "required_met_pct"?: (number) | null;
+                "threshold_ms"?: (number) | null;
+              }>;
+            }) | null;
             "web_runtime"?: ({
               "additional_attributes"?: Record<string, string>;
               "content_checks"?: Array<{
@@ -219950,6 +220936,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -221893,6 +222884,15 @@ export interface operations {
               "std_ms"?: number;
               "type"?: string;
             }) | null;
+            "transaction_sla"?: ({
+              "default_required_met_pct"?: (number) | null;
+              "default_threshold_ms"?: (number) | null;
+              "transactions"?: Record<string, {
+                "disabled"?: boolean;
+                "required_met_pct"?: (number) | null;
+                "threshold_ms"?: (number) | null;
+              }>;
+            }) | null;
             "web_runtime"?: ({
               "additional_attributes"?: Record<string, string>;
               "content_checks"?: Array<{
@@ -222407,6 +223407,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -231090,6 +232095,13 @@ export interface operations {
               "ramp_up"?: string;
               "replaced_script_source_types"?: Record<string, string>;
               "replaced_script_sources"?: Array<string>;
+              "resolved_transaction_sla"?: ({
+                "default_required_met_pct": number;
+                "default_required_met_pct_source"?: string;
+                "default_threshold_ms"?: (number) | null;
+                "default_threshold_source"?: string;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
                 "global_iterations"?: number;
@@ -231408,6 +232420,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -232598,8 +233615,10 @@ export interface operations {
                 "missed_count": number;
                 "missed_pct": number;
                 "required_met_pct": number;
+                "required_met_pct_source"?: string;
                 "status": string;
                 "threshold_ms": number;
+                "threshold_source"?: string;
                 "total_count": number;
                 "transaction": string;
               }>;
@@ -235840,8 +236859,10 @@ export interface operations {
                 "missed_count": number;
                 "missed_pct": number;
                 "required_met_pct": number;
+                "required_met_pct_source"?: string;
                 "status": string;
                 "threshold_ms": number;
+                "threshold_source"?: string;
                 "total_count": number;
                 "transaction": string;
               }>;
@@ -236700,6 +237721,15 @@ export interface operations {
                 "multiplier"?: number;
                 "std_ms"?: number;
                 "type": string;
+              }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, {
+                  "disabled"?: boolean;
+                  "required_met_pct"?: (number) | null;
+                  "threshold_ms"?: (number) | null;
+                }>;
               }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
@@ -237910,6 +238940,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -238668,6 +239703,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -242775,6 +243815,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -243271,6 +244316,15 @@ export interface operations {
               "std_ms"?: number;
               "type"?: string;
             }) | null;
+            "transaction_sla"?: ({
+              "default_required_met_pct"?: (number) | null;
+              "default_threshold_ms"?: (number) | null;
+              "transactions"?: Record<string, {
+                "disabled"?: boolean;
+                "required_met_pct"?: (number) | null;
+                "threshold_ms"?: (number) | null;
+              }>;
+            }) | null;
             "web_runtime"?: ({
               "additional_attributes"?: Record<string, string>;
               "content_checks"?: Array<{
@@ -243641,6 +244695,7 @@ export interface operations {
                   "run_logic"?: (Record<string, unknown>) | null;
                   "soap"?: (Record<string, unknown>) | null;
                   "think_time"?: (Record<string, unknown>) | null;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: (Record<string, unknown>) | null;
                   "websocket"?: (Record<string, unknown>) | null;
                 }) | null;
@@ -244298,6 +245353,15 @@ export interface operations {
                 "std_ms"?: number;
                 "type": string;
               }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, {
+                  "disabled"?: boolean;
+                  "required_met_pct"?: (number) | null;
+                  "threshold_ms"?: (number) | null;
+                }>;
+              }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<{
@@ -244803,6 +245867,11 @@ export interface operations {
                   "multiplier"?: number;
                   "std_ms"?: number;
                   "type": string;
+                }) | null;
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
                 }) | null;
                 "web_runtime"?: ({
                   "additional_attributes"?: Record<string, string>;
@@ -245984,6 +247053,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -246493,6 +247567,7 @@ export interface operations {
                   "sapgui"?: Record<string, unknown>;
                   "soap"?: Record<string, unknown>;
                   "think_time"?: Record<string, unknown>;
+                  "transaction_sla"?: (Record<string, unknown>) | null;
                   "web_runtime"?: Record<string, unknown>;
                   "websocket"?: Record<string, unknown>;
                 };
@@ -247115,6 +248190,11 @@ export interface operations {
                   "std_ms"?: number;
                   "type": string;
                 };
+                "transaction_sla"?: ({
+                  "default_required_met_pct"?: (number) | null;
+                  "default_threshold_ms"?: (number) | null;
+                  "transactions"?: Record<string, Record<string, unknown>>;
+                }) | null;
                 "web_runtime"?: {
                   "additional_attributes"?: Record<string, string>;
                   "content_checks"?: Array<Record<string, unknown>>;
@@ -252781,6 +253861,15 @@ export interface operations {
               "std_ms"?: number;
               "type"?: string;
             }) | null;
+            "transaction_sla"?: ({
+              "default_required_met_pct"?: (number) | null;
+              "default_threshold_ms"?: (number) | null;
+              "transactions"?: Record<string, {
+                "disabled"?: boolean;
+                "required_met_pct"?: (number) | null;
+                "threshold_ms"?: (number) | null;
+              }>;
+            }) | null;
             "web_runtime"?: ({
               "additional_attributes"?: Record<string, string>;
               "content_checks"?: Array<{
@@ -253297,6 +254386,15 @@ export interface operations {
                 "multiplier"?: number;
                 "std_ms"?: number;
                 "type": string;
+              }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, {
+                  "disabled"?: boolean;
+                  "required_met_pct"?: (number) | null;
+                  "threshold_ms"?: (number) | null;
+                }>;
               }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
@@ -254314,6 +255412,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -255539,6 +256642,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               }) | null;
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: ({
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;
@@ -256034,6 +257142,15 @@ export interface operations {
               "multiplier"?: number;
               "std_ms"?: number;
               "type"?: string;
+            }) | null;
+            "transaction_sla"?: ({
+              "default_required_met_pct"?: (number) | null;
+              "default_threshold_ms"?: (number) | null;
+              "transactions"?: Record<string, {
+                "disabled"?: boolean;
+                "required_met_pct"?: (number) | null;
+                "threshold_ms"?: (number) | null;
+              }>;
             }) | null;
             "web_runtime"?: ({
               "additional_attributes"?: Record<string, string>;
@@ -257076,6 +258193,11 @@ export interface operations {
                 "std_ms"?: number;
                 "type"?: string;
               };
+              "transaction_sla"?: ({
+                "default_required_met_pct"?: (number) | null;
+                "default_threshold_ms"?: (number) | null;
+                "transactions"?: Record<string, Record<string, unknown>>;
+              }) | null;
               "web_runtime"?: {
                 "additional_attributes"?: Record<string, string>;
                 "content_checks"?: Array<Record<string, unknown>>;

@@ -16,11 +16,13 @@ interface Props {
 const statusRank: Record<TransactionResponseTimeSLAResult['status'], number> = {
   fail: 0,
   not_evaluated: 1,
-  pass: 2,
+  not_observed: 2,
+  pass: 3,
 }
 
 function statusLabel(status: TransactionResponseTimeSLAResult['status']): string {
   if (status === 'not_evaluated') return 'Not evaluated'
+  if (status === 'not_observed') return 'Not observed'
   return status === 'fail' ? 'Fail' : 'Pass'
 }
 

@@ -128,9 +128,10 @@ type CIRunResponse struct {
 	StatusURL          string                       `json:"status_url,omitempty"`
 	ReportURL          string                       `json:"report_url,omitempty"`
 	CheckURL           string                       `json:"check_url,omitempty"`
-	SLAEvaluated       bool                         `json:"sla_evaluated"`
-	SLABreached        bool                         `json:"sla_breached"`
-	SLADetails         []string                     `json:"sla_details,omitempty"`
+	SLAEvaluated                      bool                                           `json:"sla_evaluated"`
+	SLABreached                       bool                                           `json:"sla_breached"`
+	SLADetails                        []string                                       `json:"sla_details,omitempty"`
+	TransactionResponseTimeSLAResults []runcontract.TransactionResponseTimeSLAResult `json:"transaction_response_time_sla_results,omitempty"`
 	Transactions       int64                        `json:"transactions"`
 	Errors             int64                        `json:"errors"`
 	TPS                float64                      `json:"tps"`

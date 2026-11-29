@@ -376,6 +376,8 @@ const PATHS_WITHOUT_PANEL: Partial<Record<RuntimeSettingsEditorMode, readonly st
     'think_time.force',
     // The script protocol (jms-solace, jms-ibmmq, ...) names the JMS provider.
     'jms.provider',
+    // Script Editor Transaction SLAs section arrives in PR2.
+    'transaction_sla',
   ],
 }
 

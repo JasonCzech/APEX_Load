@@ -303,8 +303,7 @@ func archiveSLAState(manifest *RunArchiveManifest) string {
 	goals, _ := transactionResponseTimeSLAConfig(manifest)
 	configured := goalConfigHasArchiveIndependentSLA(goals) ||
 		len(transactionRulesFromManifest(manifest)) > 0 ||
-		len(effectiveTransactionResponseTimeSLAThresholds(manifest)) > 0 ||
-		len(manifest.TransactionResponseTimeSLAResults) > 0 ||
+		manifestHasTransactionResponseTimeSLACriteria(manifest) ||
 		len(manifest.SLADetails) > 0
 	if !configured {
 		if len(manifest.Provenance.Groups) == 0 && manifest.InitialProvenance == nil {

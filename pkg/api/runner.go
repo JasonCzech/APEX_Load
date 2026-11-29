@@ -1059,6 +1059,10 @@ type TestGroup struct {
 	// TransactionResponseTimeSLAMs overrides the scenario default for every
 	// named business transaction emitted by this group. Nil inherits the root.
 	TransactionResponseTimeSLAMs *float64 `json:"transaction_response_time_sla_ms,omitempty"`
+	// ResolvedTransactionSLA freezes the merged per-group SLA policy (default,
+	// explicit transaction targets, opt-outs, and provenance sources) at run
+	// compile time for verdicts, archives, and dashboards.
+	ResolvedTransactionSLA *dsl.ResolvedTransactionSLAPolicy `json:"resolved_transaction_sla,omitempty"`
 	// ParameterOverrides is the merged sparse override set applied to this
 	// group's script when the run was created (scenario, then plan entry, then
 	// request), kept internally for run persistence and ParameterOverrideSources
@@ -1961,7 +1965,10 @@ type ScenarioScriptRef struct {
 	RuntimeSettings              *RuntimeSettingsOverride      `json:"runtime_settings,omitempty"`
 	Assignment                   *GeneratorAssignmentSettings  `json:"assignment,omitempty"`
 	TransactionResponseTimeSLAMs *float64                      `json:"transaction_response_time_sla_ms,omitempty"`
-	ParameterOverrides           map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
+	// scenarioTransactionResponseTimeSLAMs carries the enclosing test or scenario
+	// goal_config.transaction_response_time_sla_ms into group compilation.
+	scenarioTransactionResponseTimeSLAMs *float64
+	ParameterOverrides                   map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
 	// unreadableRuntimeSettings is the group row as stored when this build
 	// cannot use it (see StoredScenario.unreadableRuntimeSettings).
 	unreadableRuntimeSettings json.RawMessage
@@ -2786,8 +2793,9 @@ type RuntimeSettingsOverride struct {
 	Iterations    *int                      `json:"iterations,omitempty"`
 	Pacing        *dsl.PacingConfig         `json:"pacing,omitempty"`
 	ThinkTime     *dsl.ThinkTimeConfig      `json:"think_time,omitempty"`
-	ErrorHandling *dsl.ErrorHandlingConfig  `json:"error_handling,omitempty"`
-	Log           *dsl.LogConfig            `json:"log,omitempty"`
+	ErrorHandling  *dsl.ErrorHandlingConfig  `json:"error_handling,omitempty"`
+	TransactionSLA *dsl.TransactionSLAConfig `json:"transaction_sla,omitempty"`
+	Log            *dsl.LogConfig            `json:"log,omitempty"`
 	RunLogic      *dsl.RunLogicConfig       `json:"run_logic,omitempty"`
 	HTTP          *dsl.HTTPConfig           `json:"http,omitempty"`
 	WebRuntime    *dsl.WebRuntimeConfig     `json:"web_runtime,omitempty"`
@@ -2848,7 +2856,10 @@ type CreateGroupEntry struct {
 	RuntimeSettings              *RuntimeSettingsOverride      `json:"runtime_settings,omitempty"`
 	Assignment                   *GeneratorAssignmentSettings  `json:"assignment,omitempty"`
 	TransactionResponseTimeSLAMs *float64                      `json:"transaction_response_time_sla_ms,omitempty"`
-	ParameterOverrides           map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
+	// scenarioTransactionResponseTimeSLAMs carries the enclosing test or scenario
+	// goal_config.transaction_response_time_sla_ms into group compilation.
+	scenarioTransactionResponseTimeSLAMs *float64
+	ParameterOverrides                   map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
 	// scenarioParameterOverrides is the saved scenario group's layer; it is
 	// set by createTestRequestFromScenarioRevision, never by JSON.
 	scenarioParameterOverrides map[string]dsl.ParameterPatch

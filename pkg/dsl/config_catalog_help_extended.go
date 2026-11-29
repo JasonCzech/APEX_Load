@@ -1260,6 +1260,21 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 		Implications: "Gives full debugging trace context around failures at scale without disk/console I/O overhead during healthy iterations.",
 	},
 	{
+		Path:         "config.transaction_sla.default_threshold_ms",
+		WhatItDoes:   "Sets the default per-sample response-time target (ms, excluding think time) for emitting transactions that do not define their own target.",
+		Implications: "Errored transactions are excluded from pass/miss judging; can be overridden per scenario or group.",
+	},
+	{
+		Path:         "config.transaction_sla.default_required_met_pct",
+		WhatItDoes:   "Sets the default percentage of judged samples required to meet the response-time target (built-in default 95%).",
+		Implications: "Overrides apply consistently across live monitoring snapshots, archive passes, and end-of-run verdicts.",
+	},
+	{
+		Path:         "config.transaction_sla.transactions",
+		WhatItDoes:   "Maps emitting transaction names to per-transaction `threshold_ms`, `required_met_pct`, or `disabled` opt-out overrides.",
+		Implications: "Keys match case-insensitively and take precedence over group or script defaults; individual keys may be overridden at scenario or group scope.",
+	},
+	{
 		Path:         "config.log.error_buffer_bytes",
 		WhatItDoes:   "Per-VUser ring-buffer size in bytes used to retain iteration logs when `on_error_only` is enabled (0 uses 102400 bytes, 100 KiB).",
 		Implications: "Multiply `error_buffer_bytes` by concurrent VUsers per generator pod when sizing pod memory limits.",

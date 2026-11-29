@@ -1785,19 +1785,24 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 			// override instead of incorrectly treating it as inherited.
 			iterationOverride = group.Iterations
 		}
+		var scenarioSLABlanket *float64
+		if test.GoalConfig != nil {
+			scenarioSLABlanket = cloneFloat64Ptr(test.GoalConfig.TransactionResponseTimeSLAMs)
+		}
 		entries = append(entries, CreateGroupEntry{
-			Name:                         group.Name,
-			ScriptID:                     group.ScriptID,
-			Role:                         group.Role,
-			VUsers:                       group.VUsers,
-			RampUp:                       group.RampUp,
-			RampDown:                     group.RampDown,
-			StartOffset:                  group.StartOffset,
-			Stages:                       cloneLoadStages(group.Stages),
-			Iterations:                   cloneIntPtr(iterationOverride),
-			RuntimeSettings:              cloneRuntimeSettings(group.RuntimeSettings),
-			Assignment:                   cloneGeneratorAssignmentSettings(group.Assignment),
-			TransactionResponseTimeSLAMs: cloneFloat64Ptr(group.TransactionResponseTimeSLAMs),
+			Name:                                 group.Name,
+			ScriptID:                             group.ScriptID,
+			Role:                                 group.Role,
+			VUsers:                               group.VUsers,
+			RampUp:                               group.RampUp,
+			RampDown:                             group.RampDown,
+			StartOffset:                          group.StartOffset,
+			Stages:                               cloneLoadStages(group.Stages),
+			Iterations:                           cloneIntPtr(iterationOverride),
+			RuntimeSettings:                      cloneRuntimeSettings(group.RuntimeSettings),
+			Assignment:                           cloneGeneratorAssignmentSettings(group.Assignment),
+			TransactionResponseTimeSLAMs:         cloneFloat64Ptr(group.TransactionResponseTimeSLAMs),
+			scenarioTransactionResponseTimeSLAMs: scenarioSLABlanket,
 			InitStrategy:                 group.Initialization,
 			ParameterOverrides:           dsl.CloneParameterPatches(group.ParameterOverrides),
 			runtimeSecretScope:           test.ID,

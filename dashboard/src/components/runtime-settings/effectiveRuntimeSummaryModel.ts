@@ -582,6 +582,7 @@ const SECTION_CATEGORIES: Readonly<Record<string, CanonicalRuntimeGroupId>> = {
   error_handling: 'errors_logging_diagnostics',
   log: 'errors_logging_diagnostics',
   results: 'errors_logging_diagnostics',
+  transaction_sla: 'errors_logging_diagnostics',
 }
 
 /** The catalog group of `path` or of its nearest catalogued ancestor (kafka.properties.KEY). */

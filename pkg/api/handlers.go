@@ -2609,6 +2609,9 @@ func managedTestHasTransactionResponseTimeSLA(test *ManagedTest) bool {
 		if group.TransactionResponseTimeSLAMs != nil {
 			return true
 		}
+		if group.ResolvedTransactionSLA != nil && group.ResolvedTransactionSLA.HasJudgedTarget() {
+			return true
+		}
 	}
 	return false
 }

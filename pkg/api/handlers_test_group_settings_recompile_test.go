@@ -306,7 +306,7 @@ func TestCommandCenterRecompileAccountsForEveryCreateGroupEntryField(t *testing.
 	carried := map[string]bool{
 		"Name": true, "ScriptID": true, "Role": true, "VUsers": true, "RampUp": true, "RampDown": true,
 		"StartOffset": true, "Stages": true, "Iterations": true, "RuntimeSettings": true, "Assignment": true,
-		"InitStrategy": true, "TransactionResponseTimeSLAMs": true, "dataBindings": true,
+		"InitStrategy": true, "TransactionResponseTimeSLAMs": true, "scenarioTransactionResponseTimeSLAMs": true, "dataBindings": true,
 		"runtimeSecretScope": true, "iterationCompletion": true, "literalRuntimeIdentities": true,
 	}
 	exempt := map[string]string{

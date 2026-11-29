@@ -1450,13 +1450,17 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 				messagingCarrier := tr.testUsesMessagingTraceCarrier(testID)
 				jointProjection := runJointProjection(managedTest)
 				requireNativeHAR := dsl.BrowserHARCaptureRequested(group.script)
-				if len(correlation.Origins) > 0 || messagingCarrier || jointProjection != nil || len(tr.liveBindings(testID)) > 0 || requireNativeHAR {
+				requireTransactionSLAV1 := group.script != nil && dsl.TransactionSLAConfigHasExtendedRules(group.script.Config.TransactionSLA)
+				if len(correlation.Origins) > 0 || messagingCarrier || jointProjection != nil || len(tr.liveBindings(testID)) > 0 || requireNativeHAR || requireTransactionSLAV1 {
 					// One probe answers every feature the replacement must support.
 					ctx, cancel := context.WithTimeout(parent, b.timeout)
 					snapshot := b.probeGeneratorLoad(ctx, shard.Target, client)
 					cancel()
 					if requireNativeHAR && !protocol.RuntimeFeaturesSatisfy(snapshot.CompatibleFeatures, generatorrpc.FeatureBrowserNativeHARV1) {
 						return fail(fmt.Errorf("generator %q lacks browser_native_har_v1 for evacuation", shard.Target))
+					}
+					if requireTransactionSLAV1 && !stringSliceContainsEqualFold(snapshot.CompatibleFeatures, dsl.FeatureTransactionSLAV1) {
+						return fail(fmt.Errorf("generator %q lacks %s for evacuation", shard.Target, dsl.FeatureTransactionSLAV1))
 					}
 					if len(tr.liveBindings(testID)) > 0 && !stringSliceContainsEqualFold(snapshot.CompatibleFeatures, generatorrpc.FeatureLiveTablesV1) {
 						return fail(fmt.Errorf("generator %q lacks live_tables_v1 for evacuation", shard.Target))

@@ -8,7 +8,7 @@
 
 import { type RuntimeBrowserSettings, type RuntimeJavaVuserSettings, type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
 import { type PartialRuntimeSettingsOverride, type RuntimeProtocolOverrideSections, type RuntimeProtocolSectionKey } from '../types/runtimeSettings'
-import { type BrowserConfig, type BrowserEmulationConfig, type ErrorHandlingConfig, type HTTPConfig, type LogConfig, type PacingConfig, type RunLogicConfig, type ScriptConfig, type ScriptResultsConfig, type SOAPConfig, type ThinkTimeConfig, type WebRuntimeConfig, type WebSocketConfig } from '../types/scripts'
+import { type BrowserConfig, type BrowserEmulationConfig, type ErrorHandlingConfig, type HTTPConfig, type LogConfig, type PacingConfig, type RunLogicConfig, type ScriptConfig, type ScriptResultsConfig, type SOAPConfig, type ThinkTimeConfig, type TransactionSLAConfig, type WebRuntimeConfig, type WebSocketConfig } from '../types/scripts'
 import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { formatHTTPVersion } from './httpVersionModel'
@@ -573,6 +573,7 @@ function draftFromOverrideRow(override: PartialRuntimeSettingsOverride): Scenari
     base_url: override.base_url,
     env: override.env ? { ...override.env } : undefined,
     redaction_rules: override.redaction_rules ? override.redaction_rules.map(rule => ({ ...rule })) : undefined,
+    transaction_sla: override.transaction_sla ? structuredClone(override.transaction_sla) : undefined,
     ...(extension.soap !== undefined ? { soap: structuredClone(extension.soap) } : {}),
     ...protocolSectionsOf(extension),
     ...(partial ? { override_fields: normalizeRuntimeOverrideFields(extension.override_fields) } : {}),
@@ -627,6 +628,7 @@ export type RuntimeOverridePayload = RuntimeProtocolOverrideSections & {
   base_url?: string
   env?: Record<string, string>
   redaction_rules?: Array<{ name?: string, pattern: string, replacement?: string }>
+  transaction_sla?: TransactionSLAConfig
   override_fields?: string[]
 }
 
@@ -665,7 +667,7 @@ export function legacyRuntimeOverridePayload(runtimeSettings: ScenarioRuntimeSet
 
   const javaVuser = hasJavaVuserOverride(runtimeSettings.java_vuser) ? runtimeSettings.java_vuser : undefined
 
-  if ((!hasCanonicalRunLogic && runtimeSettings.iterations === undefined) && !pacing && !thinkTime && !browser && (!hasCanonicalLog && !runtimeSettings.log_level) && (!hasCanonicalRunLogic && !runtimeSettings.auto_transactions) && !hasErrorHandling && !runtimeSettings.log && !runtimeSettings.run_logic && !runtimeSettings.http && runtimeSettings.results === undefined && runtimeSettings.websocket === undefined && !runtimeSettings.web_runtime && !runtimeSettings.browser_config && !runtimeSettings.browser_emulation && !javaVuser && runtimeSettings.soap === undefined && RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.every(section => runtimeSettings[section] === undefined) && !runtimeSettings.base_url && !runtimeSettings.env && !runtimeSettings.redaction_rules) {
+  if ((!hasCanonicalRunLogic && runtimeSettings.iterations === undefined) && !pacing && !thinkTime && !browser && (!hasCanonicalLog && !runtimeSettings.log_level) && (!hasCanonicalRunLogic && !runtimeSettings.auto_transactions) && !hasErrorHandling && !runtimeSettings.log && !runtimeSettings.run_logic && !runtimeSettings.http && runtimeSettings.results === undefined && runtimeSettings.websocket === undefined && !runtimeSettings.web_runtime && !runtimeSettings.browser_config && !runtimeSettings.browser_emulation && !javaVuser && runtimeSettings.soap === undefined && RUNTIME_PROTOCOL_OVERRIDE_SECTIONS.every(section => runtimeSettings[section] === undefined) && !runtimeSettings.base_url && !runtimeSettings.env && !runtimeSettings.redaction_rules && runtimeSettings.transaction_sla === undefined) {
     return undefined
   }
 
@@ -695,6 +697,7 @@ export function legacyRuntimeOverridePayload(runtimeSettings: ScenarioRuntimeSet
     ...(runtimeSettings.base_url !== undefined ? { base_url: runtimeSettings.base_url } : {}),
     ...(runtimeSettings.env ? { env: { ...runtimeSettings.env } } : {}),
     ...(runtimeSettings.redaction_rules ? { redaction_rules: runtimeSettings.redaction_rules.map(rule => ({ ...rule })) } : {}),
+    ...(runtimeSettings.transaction_sla !== undefined ? { transaction_sla: structuredClone(runtimeSettings.transaction_sla) } : {}),
   }
 }
 
@@ -1117,7 +1120,8 @@ function formatPartialEffectiveRuntimeField(
  * DSL change that is not mirrored here fails that test.
  */
 export const RUNTIME_OVERRIDE_SCHEMA: Readonly<Record<string, string>> = {
-  ScriptConfig: 'base_url results:ResultsConfig websocket:WebSocketConfig pacing:PacingConfig think_time:ThinkTimeConfig error_handling:ErrorHandlingConfig log:LogConfig run_logic:RunLogicConfig http:HTTPConfig web_runtime:WebRuntimeConfig soap:SOAPConfig browser:BrowserConfig browser_emulation:BrowserEmulationConfig kafka:KafkaConfig jms:JMSConfig eventhubs:EventHubsConfig grpc:GRPCConfig database:DatabaseConfig network:NetworkConfig appium:AppiumConfig java_http:JavaHTTPConfig',
+  ScriptConfig: 'base_url results:ResultsConfig websocket:WebSocketConfig pacing:PacingConfig think_time:ThinkTimeConfig error_handling:ErrorHandlingConfig transaction_sla:TransactionSLAConfig log:LogConfig run_logic:RunLogicConfig http:HTTPConfig web_runtime:WebRuntimeConfig soap:SOAPConfig browser:BrowserConfig browser_emulation:BrowserEmulationConfig kafka:KafkaConfig jms:JMSConfig eventhubs:EventHubsConfig grpc:GRPCConfig database:DatabaseConfig network:NetworkConfig appium:AppiumConfig java_http:JavaHTTPConfig',
+  TransactionSLAConfig: 'default_required_met_pct default_threshold_ms transactions:*',
   AppiumConfig: 'capabilities:* element_timeout_ms server_url session_timeout_ms',
   AuthConfig: 'domain hosts password token type username',
   BrowserCacheSimulationConfig: 'cache_content_urls check_newer_versions clear_cache_for_new_user download_non_html_resources new_user_each_iteration simulate_cache simulate_prefetch',
@@ -1771,6 +1775,7 @@ export function legacyRuntimeOverrideFields(o?: PartialRuntimeSettingsOverride):
   }
   if (nonEmptyRecord(o.env)) fields.push('env')
   if ((o.redaction_rules?.length ?? 0) > 0) fields.push('redaction_rules')
+  if (present(o.transaction_sla)) fields.push('transaction_sla')
   return fields
 }
 
@@ -1854,7 +1859,7 @@ export const RUNTIME_OVERRIDE_ROW_KEYS = Object.keys({
   results: true, iterations: true, pacing: true, think_time: true, browser: true, log_level: true,
   auto_transactions: true, error_handling: true, log: true, run_logic: true, http: true, websocket: true,
   web_runtime: true, browser_config: true, browser_emulation: true, java_vuser: true, base_url: true, env: true,
-  redaction_rules: true, override_fields: true, soap: true, kafka: true, jms: true, eventhubs: true, grpc: true,
+  redaction_rules: true, transaction_sla: true, override_fields: true, soap: true, kafka: true, jms: true, eventhubs: true, grpc: true,
   database: true, network: true, appium: true, java_http: true,
 } satisfies Record<keyof PartialRuntimeSettingsOverride, true>) as Array<keyof PartialRuntimeSettingsOverride>
 
@@ -1951,6 +1956,7 @@ function canonicalPartialOverride(draft: ScenarioRuntimeSettingsDraft | PartialR
   copy('java_vuser', source.java_vuser)
   copy('env', source.env)
   copy('redaction_rules', source.redaction_rules)
+  copy('transaction_sla', source.transaction_sla)
   const runLogic = source.run_logic ? cloneRuntimeValue(source.run_logic) : undefined
   if (source.iterations !== undefined && source.iterations !== null && !runLogic?.iterations) {
     out.run_logic = { ...runLogic, iterations: source.iterations }

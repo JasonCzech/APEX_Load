@@ -17,6 +17,7 @@ type TransactionResponseTimeSLAResult struct {
 	Group                string  `json:"group"`
 	Transaction          string  `json:"transaction"`
 	ThresholdMs          float64 `json:"threshold_ms"`
+	ThresholdSource      string  `json:"threshold_source,omitempty"`
 	TotalCount           int64   `json:"total_count"`
 	EligibleSuccessCount int64   `json:"eligible_success_count"`
 	ExcludedErrorCount   int64   `json:"excluded_error_count"`
@@ -24,6 +25,7 @@ type TransactionResponseTimeSLAResult struct {
 	MissedPct            float64 `json:"missed_pct"`
 	MetPct               float64 `json:"met_pct"`
 	RequiredMetPct       float64 `json:"required_met_pct"`
+	RequiredMetPctSource string  `json:"required_met_pct_source,omitempty"`
 	Status               string  `json:"status"`
 }
 

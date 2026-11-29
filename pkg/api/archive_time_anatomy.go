@@ -2726,7 +2726,7 @@ func timeAnatomySLAStatus(manifest *RunArchiveManifest) map[string]string {
 		return status
 	}
 	record := func(name, result string) {
-		if name == "" || result == "" || result == "not_evaluated" {
+		if name == "" || result == "" || result == "not_evaluated" || result == "not_observed" {
 			return
 		}
 		if result == "fail" {

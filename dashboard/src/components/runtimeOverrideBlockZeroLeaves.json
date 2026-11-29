@@ -333,5 +333,11 @@
       "soap.ws_security",
       "soap.ws_security.username_token"
     ]
+  },
+  "transaction_sla.transactions": {
+    "kind": "map",
+    "blocks": [
+      "transaction_sla"
+    ]
   }
 }

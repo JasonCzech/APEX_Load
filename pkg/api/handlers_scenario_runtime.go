@@ -66,6 +66,7 @@ var runtimeOverrideFieldKeys = map[string]bool{
 	"pacing":            true,
 	"think_time":        true,
 	"error_handling":    true,
+	"transaction_sla":   true,
 	"browser":           true,
 	"log_level":         true,
 	"auto_transactions": true,
@@ -829,6 +830,9 @@ func runtimeSettingsFromScriptConfig(config dsl.ScriptConfig) *RuntimeSettingsOv
 		errorHandling := config.ErrorHandling
 		projected.ErrorHandling = &errorHandling
 	}
+	if config.TransactionSLA != nil {
+		projected.TransactionSLA = cloneViaJSON(config.TransactionSLA)
+	}
 	if !reflect.ValueOf(config.Results).IsZero() {
 		projected.Results = cloneViaJSON(&config.Results)
 	}
@@ -1026,6 +1030,8 @@ func replaceRuntimeFields(target, source *RuntimeSettingsOverride, fields []stri
 			next.ThinkTime = from.ThinkTime
 		case "error_handling":
 			next.ErrorHandling = from.ErrorHandling
+		case "transaction_sla":
+			next.TransactionSLA = from.TransactionSLA
 		case "browser":
 			replaceRuntimeBrowser(next, src)
 		case "log_level":
@@ -1196,7 +1202,7 @@ func cloneBoolPointer(value *bool) *bool {
 func runtimeSettingsOverrideEmpty(settings *RuntimeSettingsOverride) bool {
 	return settings == nil ||
 		(settings.Iterations == nil && settings.Pacing == nil && settings.ThinkTime == nil &&
-			settings.ErrorHandling == nil && settings.Browser == nil && settings.LogLevel == "" &&
+			settings.ErrorHandling == nil && settings.TransactionSLA == nil && settings.Browser == nil && settings.LogLevel == "" &&
 			settings.AutoTransactions == "" && settings.BaseURL == "" && settings.Log == nil &&
 			settings.Results == nil && settings.RunLogic == nil && settings.WebSocket == nil && settings.HTTP == nil && settings.WebRuntime == nil &&
 			settings.SOAP == nil && settings.BrowserConfig == nil && settings.BrowserEmulation == nil &&

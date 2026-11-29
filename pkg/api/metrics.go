@@ -286,9 +286,44 @@ func transactionResponseTimeSLAResultsFromEngine(values []engine.TransactionResp
 			total: value.TotalCount, eligible: value.EligibleSuccessCount,
 			excluded: value.ExcludedErrorCount, missed: value.MissedCount,
 		}
-		results = append(results, buildTransactionResponseTimeSLAResult(value.Group, value.Transaction, value.ThresholdMs, acc))
+		configuredExplicit := value.Transaction != "" && value.TotalCount == 0
+		var accArg *transactionResponseTimeSLAAccumulator
+		if value.TotalCount > 0 {
+			accArg = acc
+		}
+		results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(
+			value.Group,
+			value.Transaction,
+			value.ThresholdMs,
+			value.RequiredMetPct,
+			"",
+			"",
+			accArg,
+			configuredExplicit,
+		))
 	}
 	return results
+}
+
+func enrichTransactionResponseTimeSLASources(rows []TransactionResponseTimeSLAResult, test *ManagedTest) {
+	if len(rows) == 0 || test == nil {
+		return
+	}
+	for i := range rows {
+		policy, ok := transactionSLAPolicyForTestGroup(test, rows[i].Group)
+		if !ok {
+			continue
+		}
+		if rows[i].Transaction == "" {
+			rows[i].ThresholdSource = policy.DefaultThresholdSource
+			rows[i].RequiredMetPctSource = policy.DefaultRequiredMetPctSource
+			continue
+		}
+		if _, _, thrSrc, pctSrc, active := policy.Lookup(rows[i].Transaction); active {
+			rows[i].ThresholdSource = thrSrc
+			rows[i].RequiredMetPctSource = pctSrc
+		}
+	}
 }
 
 func buildLiveDependencyMap(dependencies map[string]*TxMetrics) *LiveDependencyMap {
@@ -576,6 +611,7 @@ func capacityDemandByRegion(test *ManagedTest) map[string]int {
 // install guards run while tr.mu is held immediately before any ManagedTest
 // mutation; returning false rejects the snapshot atomically.
 func (tr *TestRunner) publishLiveMetrics(test *ManagedTest, live *LiveMetrics, artifacts *runArtifacts, installGuards ...func() bool) bool {
+	enrichTransactionResponseTimeSLASources(live.TransactionResponseTimeSLA, test)
 	// The point is one interval, identified by its time in the runner's
 	// history, the stored history and the archive. PostgreSQL keeps
 	// microseconds, so every copy takes that precision; early-stop windows
