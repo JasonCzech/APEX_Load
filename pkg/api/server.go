@@ -2655,6 +2655,11 @@ func (s *Server) shutdown(ctx context.Context) error {
 	if err := s.waitForBackground(ctx); err != nil && shutdownErr == nil {
 		shutdownErr = err
 	}
+	if s.runner != nil {
+		if err := s.runner.waitRunAdoptionHoldRetries(ctx); err != nil && shutdownErr == nil {
+			shutdownErr = err
+		}
+	}
 	s.closeElasticOnShutdown(ctx)
 	s.clearBoundAddrs()
 	return shutdownErr

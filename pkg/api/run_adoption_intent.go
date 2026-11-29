@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,6 +43,32 @@ func runAdoptionUnwrapError(what string, err error) error {
 		return fmt.Errorf("%w: %s: %w", errRunAdoptionKeyMismatch, what, err)
 	}
 	return runAdoptionKeyServiceError(what, err)
+}
+
+// errRunAdoptionStoreUnavailable marks a metadata-store failure while a run's
+// state is restored for adoption (listing, claiming or reading its live tables
+// or rendezvous) that says nothing about the state itself: a store that is
+// restarting or failing over. Preparation retries it like a key-service
+// outage, and holds the run if it lasts the window.
+var errRunAdoptionStoreUnavailable = errors.New("the metadata store could not serve the run's adoption state")
+
+type storeUnavailableError struct{ error }
+
+func (e storeUnavailableError) Unwrap() error { return e.error }
+
+func (e storeUnavailableError) Is(target error) bool { return target == errRunAdoptionStoreUnavailable }
+
+// runAdoptionStoreError marks err, from restoring a run's adoption state from
+// the store, as errRunAdoptionStoreUnavailable unless it is an answer about
+// the state itself (missing, fenced by another term, closed, corrupt) or the
+// caller's context ending.
+func runAdoptionStoreError(err error) error {
+	if err == nil || errors.Is(err, sql.ErrNoRows) || errors.Is(err, storage.ErrLiveTableFenced) ||
+		errors.Is(err, storage.ErrLiveTableClosed) || errors.Is(err, storage.ErrLiveTableCorrupt) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return storeUnavailableError{err}
 }
 
 // runAdoptionKeyServiceError classifies a key-service failure other than an

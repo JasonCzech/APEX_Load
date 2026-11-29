@@ -456,6 +456,14 @@ type TestRunner struct {
 	// acquire-time run adoption (Phase A) has finished. The generator epoch
 	// keeper waits for it instead of for the whole reconcile.
 	runAdoptionDoneGeneration atomic.Uint64
+	// runAdoptionHolds are Phase A holds whose write failed and is retried
+	// (run_adoption_hold_retry.go), one per run; runAdoptionHoldWG counts
+	// their goroutines for shutdown, and runAdoptionHoldStop ends them.
+	runAdoptionHoldMu      sync.Mutex
+	runAdoptionHolds       map[string]*runAdoptionHoldRetry
+	runAdoptionHoldWG      sync.WaitGroup
+	runAdoptionHoldStop    chan struct{}
+	runAdoptionHoldStopped bool
 	// interruptedRunHeldHook, when set, is called after a run is held as an
 	// interrupted run, so the server's settle loop for this term sees it even
 	// if it had already finished (holdInterruptedDistributedRun).

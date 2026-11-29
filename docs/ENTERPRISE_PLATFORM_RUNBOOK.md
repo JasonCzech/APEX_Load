@@ -397,15 +397,31 @@ remediation, and reports the `metadata_store` readiness check `not_ready`
 (`reason: wrapping_key_mismatch`); a wrapping key that is configured but cannot
 be built (a malformed key, or more than one previous key) does the same with
 `reason: wrapping_key_configuration_invalid`. Fix its key configuration and
-restart it. A controller whose active key its key service refuses for good
-(Azure Key Vault 403 or 404; AWS KMS `AccessDeniedException`,
-`DisabledException`, `KMSInvalidStateException` or `NotFoundException`) does not
-contend either: it logs `refusing execution leadership: the key service refuses
-the active wrapping key`, reports `not_ready` (`reason: wrapping_key_refused`),
-and rechecks from every 30 seconds backing off to every 4 minutes; it contends
-once a check succeeds, so fix the key's state or the controller identity's
-permission to encrypt and decrypt with it. The `wrapping_key` readiness details
-name the active and previous key providers, never key material.
+restart it. The `wrapping_key` readiness details name the active and previous
+key providers, never key material.
+
+The key service may also refuse a controller's active key for good (Azure Key
+Vault 403 or 404; AWS KMS `AccessDeniedException`, `DisabledException`,
+`KMSInvalidStateException` or `NotFoundException`): the key is disabled, deleted
+or pending deletion, or the controller's identity may not use it. That is not a
+mismatch: it says nothing about which key the installation knows. The rules:
+
+- A controller that is not leading does not contend while its active key is
+  refused: it logs `refusing execution leadership: the key service refuses the
+  active wrapping key` (at start-up) or `the installation refuses this
+  controller's wrapping key` (on a later check), reports `not_ready` (`reason:
+  wrapping_key_refused`), and rechecks from every 30 seconds backing off to
+  every 4 minutes. It contends once a check succeeds. A refusal does not use up
+  a requested rebind.
+- A leading controller whose active key becomes refused keeps leading: the
+  periodic check (below) or the background recheck reports `degraded` (`reason:
+  wrapping_key_refused`), no mismatch is recorded, and no run is handed off. A
+  takeover by that controller would hold the continue-policy runs.
+- A key the installation does not know (a mismatch) is different: a leading
+  controller steps down, as described below.
+
+Fix the key's state or the controller identity's permission to encrypt and
+decrypt with it.
 
 The first controller to start records the first canary, after trying its keys
 on what the installation already sealed (stored runs' adoption tokens, active
@@ -468,8 +484,9 @@ but never once its key was refused. It then reports `degraded` (`reason:
 wrapping_key_unverified`) and completes the check in the background. A rebind
 requested for that start (`APEXLOAD_WRAPPING_KEY_REBIND=1`) that no check could
 use yet is applied by the background check once the key service answers. A key
-the installation refuses is then reported `not_ready` (`reason:
-wrapping_key_mismatch`) and logged with the remediation; a controller that leads
+the installation does not know is then reported `not_ready` (`reason:
+wrapping_key_mismatch`) and logged with the remediation (each distinct condition
+is logged once); a controller that leads
 at that moment steps down (at the next check if it acquired the term while the
 refusal was being recorded) and does not contend again until a later background
 check accepts its key. It marks its adoptable runs for hand-off, but that rarely
@@ -485,17 +502,20 @@ The `metadata_store` check reports one reason. `not_ready` reasons, in order:
 `wrapping_key_refused`, `wrapping_key_mismatch`; while
 `APEXLOAD_WRAPPING_KEY_REBIND` is set their message says so as well. `degraded`
 reasons, in order: `wrapping_key_rebind_set`, `wrapping_key_unverified`,
+`wrapping_key_refused` (a refusal seen while contending or leading) or else
 `wrapping_key_unreachable`, `wrapping_key_canary_set_full`,
 `wrapping_key_previous_unrecorded`; the first that applies is the reason, and the
-message names every one that applies.
+message names every one that applies. `wrapping_key_refused` is therefore
+`not_ready` for a controller kept from contending and `degraded` for one that
+contends or leads.
 
 Once a controller contends, it seals and opens a random value with its active key
 every 5 minutes (two key-service calls). While that fails (the key service
 stopped answering, a permission was removed, the key was disabled after
 start-up), the check is repeated from every 30 seconds backing off to every 5
-minutes and `metadata_store` is `degraded` (`reason: wrapping_key_unreachable`):
-a takeover by that controller now would hold the continue-policy runs. It does
-not affect leadership. The check sees only the active key; a previous key that
+minutes and `metadata_store` is `degraded` (`reason: wrapping_key_refused` for a
+refusal, `wrapping_key_unreachable` otherwise): a takeover by that controller
+now would hold the continue-policy runs. It does not affect leadership. The check sees only the active key; a previous key that
 stopped working is not noticed until a takeover needs it.
 
 During a takeover the new leader prepares every orphaned run (opens its key
@@ -507,9 +527,14 @@ takes, one after another, one key-service call for its prior token, one per
 pending adoption intent, one for its pinned-secret snapshot if it has one, one
 per durable live table, and one to seal its successor token; on a key ring whose
 active key does not open what a previous key sealed, each of those opens tries
-both keys. With `c` calls a run at `l` seconds a call, a takeover prepares about
-64 x floor(10 / (c x l)) runs (with 3 calls at 0.5 s, 384); the others are held.
-What happens to each run:
+both keys. With `c` calls a run at `l` seconds a call, and a key-service request
+quota of `q` calls a second for the key (see your provider's documented
+quotas: Azure Key Vault limits key operations per vault, AWS KMS limits
+cryptographic requests per account and Region), a takeover prepares about
+min(64 x floor(10 / (c x l)), 10 x q / c) runs; the others are held. Calls
+beyond the quota are throttled; a throttle is retried, but the runs not
+prepared by the end of the window are held all the same. What happens to each
+run:
 
 - A key-service call that fails transiently is retried for that run, waiting
   from 0.2 up to 1 second between attempts, until the window ends: a service
@@ -517,7 +542,10 @@ What happens to each run:
   the window ends), a throttle (HTTP 429, `ThrottlingException`), a server error
   (5xx), and a credential the service rejects or that cannot be obtained (an
   expired token or bad signature, Azure Key Vault 401, a missing workload
-  identity).
+  identity). A metadata-store error while the run's live tables or rendezvous
+  are listed, claimed or read (a store restarting or failing over) is retried
+  the same way; an answer about that state itself (missing, claimed by another
+  term, closed, corrupt) ends the run as before.
 - A failure that retrying cannot change holds the run at once: its key material
   was sealed by another key (its key id names a key that is not configured, or
   the key rejects it), the ciphertext lacks its KMS encryption context, or the
@@ -528,7 +556,12 @@ What happens to each run:
   came, is held.
 - A held run is offered to no generator, so the claims fence it, and it stays
   `STOPPING` until its generators confirm its work stopped (or an administrator
-  attests it); it then ends `FAILED`, or `ABORTED` for an operator stop. The
+  attests it); it then ends `FAILED`, or `ABORTED` for an operator stop. When the
+  hold itself cannot be written (the metadata store failed), it is retried in
+  the background until it lands; meanwhile the run shows `RUNNING` with no
+  runtime, a later takeover pass of the same leader leaves it to that hold, and
+  an operator stop or CI abort of it is accepted and recorded on the hold, so
+  the run ends `ABORTED`. The
   runs that were prepared are claimed, and recovery completes: a key-service
   fault never keeps admission closed, and the takeover is neither retried nor
   handed to another controller for runs that could not be prepared.

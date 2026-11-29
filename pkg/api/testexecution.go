@@ -2974,6 +2974,14 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		tr.mu.Unlock()
 		return nil
 	}
+	if test.executionCtx == nil && tr.requestRunAdoptionHoldStop(test, abortReason) {
+		// Phase A deferred this run and its interrupted hold is still being
+		// written (runAdoptionHoldRetry): the stop is recorded on that hold,
+		// which then holds the run as stopping, so it ends ABORTED once its
+		// generators confirm they stopped.
+		tr.mu.Unlock()
+		return nil
+	}
 	status := test.Status
 	control := testexec.ControlStop
 	controlResult := "stopped"

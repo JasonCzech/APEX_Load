@@ -68,10 +68,12 @@ const (
 	// worker per candidate, at most this many. Preparation waits on the key
 	// service, not on the store: each run makes a few short writes (its
 	// execution term, its intent, its live-table claims), which a 20-connection
-	// PostgreSQL pool, or SQLite's single writer, serves in milliseconds; and
-	// 64 calls in flight stay inside the request rates Key Vault and KMS
-	// grant a key (throttles are retried). With c key calls a run at latency
-	// l, a pass prepares about 64 x floor(10 s / (c x l)) runs.
+	// PostgreSQL pool, or SQLite's single writer, serves in milliseconds. With
+	// c key calls a run at latency l, a pass prepares about
+	// min(64 x floor(10 s / (c x l)), 10 s x q / c) runs, where q is the
+	// request rate the key service allows the key (its documented quota): a
+	// throttle is retried, but the runs that cannot be prepared by the end of
+	// the window are held.
 	runAdoptionPrepWorkers = 64
 	// A key-service step of a run's preparation that fails transiently is
 	// retried until the window ends, the delay starting at
@@ -265,6 +267,10 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 		}
 	}
 	tr.mu.RUnlock()
+	// A run an earlier pass of this term deferred, whose hold is still being
+	// written, is that hold's: the earlier pass offered it to no generator,
+	// so it is not adopted now (runAdoptionHoldRetry).
+	tests = slices.DeleteFunc(tests, tr.runAdoptionHoldPending)
 	if len(tests) == 0 {
 		return nil
 	}
@@ -714,7 +720,8 @@ func (tr *TestRunner) holdsGeneratorExecutionTerm(generation uint64, ownerID str
 
 // retryRunAdoptionKeyAccess runs step, retrying it while it fails with
 // errRunAdoptionKeyAccess (a key service that cannot be reached or
-// throttles) until ctx ends, the delay doubling from runAdoptionKeyRetryDelay
+// throttles) or errRunAdoptionStoreUnavailable (a metadata store that cannot
+// serve the run's live tables or rendezvous) until ctx ends, the delay doubling from runAdoptionKeyRetryDelay
 // up to runAdoptionKeyRetryMaxDelay. Any other error is returned at once; a
 // step the window ended before it began is not run (errRunAdoptionPrepDeadline).
 func retryRunAdoptionKeyAccess(ctx context.Context, step func() error) error {
@@ -726,7 +733,7 @@ func retryRunAdoptionKeyAccess(ctx context.Context, step func() error) error {
 			return fmt.Errorf("%w (the window ended before the key-service step began)", errRunAdoptionPrepDeadline)
 		}
 		err := step()
-		if err == nil || !errors.Is(err, errRunAdoptionKeyAccess) || ctx.Err() != nil {
+		if err == nil || !(errors.Is(err, errRunAdoptionKeyAccess) || errors.Is(err, errRunAdoptionStoreUnavailable)) || ctx.Err() != nil {
 			return err
 		}
 		select {
@@ -812,7 +819,7 @@ func (tr *TestRunner) prepareRunAdoptionCandidate(ctx context.Context, b *distri
 		decodeErr = keyRetry(func() error { return tr.restoreLiveTables(ctx, test, term) })
 	}
 	if decodeErr == nil {
-		decodeErr = tr.restoreRendezvous(ctx, test, checkpoint.Shards, term)
+		decodeErr = keyRetry(func() error { return tr.restoreRendezvous(ctx, test, checkpoint.Shards, term) })
 	}
 	if decodeErr == nil && checkpoint.ExecutionGeneration >= generation {
 		decodeErr = fmt.Errorf("checkpoint generation %d is not older than %d", checkpoint.ExecutionGeneration, generation)
@@ -831,7 +838,7 @@ func (tr *TestRunner) prepareRunAdoptionCandidate(ctx context.Context, b *distri
 		// or the checkpoint.
 		decodeErr = fmt.Errorf("%w (%s)", errRunAdoptionPrepDeadline, strings.TrimPrefix(decodeErr.Error(), errRunAdoptionKeyAccess.Error()+": "))
 	}
-	if errors.Is(decodeErr, errRunAdoptionKeyAccess) || errors.Is(decodeErr, errRunAdoptionPrepDeadline) ||
+	if errors.Is(decodeErr, errRunAdoptionKeyAccess) || errors.Is(decodeErr, errRunAdoptionStoreUnavailable) || errors.Is(decodeErr, errRunAdoptionPrepDeadline) ||
 		errors.Is(decodeErr, errRunAdoptionKeyMismatch) || errors.Is(decodeErr, errRunAdoptionKeyRefused) {
 		// The checkpoint topology still identifies possible live work, and
 		// key material this controller could not open cannot turn it into a
@@ -962,41 +969,14 @@ func (tr *TestRunner) holdDeferredRunAdoption(prep runAdoptionPrep, term executi
 	reason := test.Error
 	tr.mu.RUnlock()
 	detail := keyMismatchHoldReason(prep.stopping, reason, prep.unavailable)
-	if err := tr.holdInterruptedDistributedRun(test, detail); err != nil {
+	if err := tr.holdInterruptedDistributedRunUnder(test, detail, &term, runAdoptionHoldWantedLocked); err != nil {
 		// The run is offered to no generator either way. Its hold is written
 		// in the background, so a store that failed once does not re-run
 		// every run's key calls in a fresh pass.
 		slog.Warn("could not record a run's interrupted hold; retrying in the background", "test_id", test.ID, "error", err)
-		tr.retryRunAdoptionHold(test, term, detail)
+		tr.startRunAdoptionHoldRetry(test, term, prep.unavailable, prep.stopping, reason)
 	}
 	return nil
-}
-
-// retryRunAdoptionHold writes a Phase A hold that could not be written,
-// backing off from executionPlanRetryInitialDelay up to
-// runAdoptionHoldRetryMaxDelay, until it is written, the run is held or
-// settled otherwise, the term is no longer this process's, or the runner
-// shuts down.
-func (tr *TestRunner) retryRunAdoptionHold(test *ManagedTest, term executionLeaseTerm, detail string) {
-	go func() {
-		delay := executionPlanRetryInitialDelay
-		for {
-			timer := time.NewTimer(delay)
-			<-timer.C
-			delay = min(2*delay, runAdoptionHoldRetryMaxDelay)
-			tr.mu.RLock()
-			pending := !tr.shuttingDown && tr.tests[test.ID] == test && runAdoptionStatus(test.Status) && !interruptedDistributedRunLocked(test)
-			tr.mu.RUnlock()
-			if !pending || !tr.executionLeaseTermLocallyCurrent(term) {
-				return
-			}
-			err := tr.holdInterruptedDistributedRun(test, detail)
-			if err == nil {
-				return
-			}
-			slog.Warn("could not record a run's interrupted hold; retrying", "test_id", test.ID, "error", err, "retry_in", delay)
-		}
-	}()
 }
 
 // secureAdoptedRuns re-establishes generator run leases and supervision for
