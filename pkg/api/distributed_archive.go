@@ -17,7 +17,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
@@ -148,7 +147,7 @@ func (b *distributedExecutionBackend) stageRemoteArchiveUnderSourceFence(sourceC
 		// This stage decides which generators were replaced; a later
 		// collection retry reads the same decision from the intent. A write
 		// failure only costs the retry that knowledge.
-		if err := tr.recordReplacedArchiveSources(test); err != nil {
+		if err := tr.recordReplacedArchiveSources(test, nil, nil); err != nil {
 			slog.Warn("could not record the run's replaced archive sources", "test_id", test.ID, "error", err)
 		}
 	}
@@ -849,9 +848,6 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 	// so its bytes can never take the shared transfer allowance that a
 	// required source needs, whatever order the fetches would finish in.
 	var requiredFetches sync.WaitGroup
-	// requiredFailed is set before a failed required worker leaves the
-	// required phase, so every replaced worker sees it once that phase ends.
-	var requiredFailed atomic.Bool
 	for _, target := range targets {
 		if !replaced[strings.TrimSpace(target)] {
 			requiredFetches.Add(1)
@@ -875,26 +871,17 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 		go func(index int, target string) {
 			defer workers.Done()
 			isReplaced := replaced[strings.TrimSpace(target)]
-			// send reports a result; a required source that fails, or is
-			// missing where every source is required, fails the attempt.
-			send := func(result remoteArchiveFetchResult) {
-				if !isReplaced && (result.err != nil || result.missing && requireAll) {
-					requiredFailed.Store(true)
-				}
-				results <- result
-			}
+			send := func(result remoteArchiveFetchResult) { results <- result }
 			fetchCtx := ctx
 			if isReplaced {
+				// A replaced source is still collected when a required source of
+				// this attempt failed: its cached evidence then serves the next
+				// attempt, and the cache evicts it whenever a required source
+				// needs the room.
 				select {
 				case <-requiredDone:
 				case <-ctx.Done():
 					send(remoteArchiveFetchResult{index: index, err: ctx.Err()})
-					return
-				}
-				if requiredFailed.Load() {
-					// The attempt fails anyway: a replaced source fetched now would
-					// only take cache room a required source needs next time.
-					send(remoteArchiveFetchResult{index: index, missing: true})
 					return
 				}
 				if !replacedDeadline.IsZero() {

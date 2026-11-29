@@ -38,7 +38,9 @@ func collectionCacheCleanupContextError(ctx context.Context) error {
 
 // Discover local copies, not global SQL jobs: controllers may use independent
 // staging roots. SQL anchors remain available to every controller until normal
-// test retention removes them. Unanchored local evidence is never pruned here.
+// test retention removes them. A local copy of an expected source that no
+// anchor names is pruned (pruneUnanchoredCollectionTargets); other unanchored
+// entries are left alone.
 func discoverCollectionCacheCleanupCandidates(ctx context.Context, root *os.Root) ([]collectionCacheCleanupCandidate, error) {
 	// Match the physical-admission entry bound so a valid admitted cache cannot
 	// strand later candidates behind a smaller discovery limit.
@@ -146,7 +148,10 @@ func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *
 	if err != nil {
 		return err
 	}
-	if intent == nil || intent.IntentToken != candidate.token || !intent.Resolved || len(intent.CachedSources) == 0 {
+	// Every current intent, resolved or not, is visited: its unanchored
+	// copies on this root are pruned below. Published copies are retired only
+	// for a resolved one.
+	if intent == nil || intent.IntentToken != candidate.token {
 		return nil
 	}
 	lockCtx, cancel := context.WithTimeout(ctx, time.Second)
@@ -167,7 +172,7 @@ func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *
 	if err != nil {
 		return err
 	}
-	if intent == nil || intent.IntentToken != candidate.token || !intent.Resolved {
+	if intent == nil || intent.IntentToken != candidate.token {
 		return nil
 	}
 	testRoot, err := openArchiveChildDirectoryAt(root, candidate.testID, false, 0)
@@ -192,6 +197,12 @@ func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *
 	}
 	if !os.SameFile(info, candidate.identity) {
 		return errors.New("collection cache directory changed after discovery")
+	}
+	if err := pruneUnanchoredCollectionTargets(ctx, tokenRoot, intent); err != nil {
+		return err
+	}
+	if !intent.Resolved || len(intent.CachedSources) == 0 {
+		return nil
 	}
 	cache := &collectionSourceCache{root: root, intent: intent}
 	localTargets := make(map[string]bool)
@@ -277,6 +288,67 @@ func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *
 		}
 	}
 	return nil
+}
+
+// pruneUnanchoredCollectionTargets removes this root's copies of the intent's
+// expected sources that no SQL anchor names: an eviction run on another
+// controller's root, an eviction whose directory removal failed, a crash
+// between an anchor's deletion and its directory's removal, or a save that
+// crashed before its anchor. A copy without an anchor is never loaded, so it
+// only takes room. The caller holds the run's publication source lock, which
+// every save on this root holds for its whole stage, so no save of the same
+// run is in progress here; removal also takes the cache capacity lock, so no
+// usage walk sees an entry vanish part way.
+func pruneUnanchoredCollectionTargets(ctx context.Context, tokenRoot *os.Root, intent *storage.RunArchiveCollectionIntent) error {
+	anchored := make(map[string]bool, len(intent.CachedSources))
+	for target := range intent.CachedSources {
+		anchored[sha256BytesHex([]byte(target))] = true
+	}
+	unanchored := make(map[string]bool)
+	for target := range intent.Sources {
+		if name := sha256BytesHex([]byte(target)); !anchored[name] {
+			unanchored[name] = true
+		}
+	}
+	if len(unanchored) == 0 {
+		return nil
+	}
+	dir, err := tokenRoot.Open(".")
+	if err != nil {
+		return err
+	}
+	entries, err := dir.ReadDir(-1)
+	_ = dir.Close()
+	if err != nil {
+		return err
+	}
+	var prune []string
+	for _, entry := range entries {
+		if entry.IsDir() && entry.Type()&os.ModeSymlink == 0 && unanchored[entry.Name()] {
+			prune = append(prune, entry.Name())
+		}
+	}
+	if len(prune) == 0 {
+		return nil
+	}
+	unlock, err := lockArchiveNamespace(ctx, "_collection_locks", "capacity.lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := collectionCacheCleanupContextError(ctx); err != nil {
+		return err
+	}
+	var failures []error
+	for _, name := range prune {
+		if err := tokenRoot.RemoveAll(name); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if err := syncOpenedArchiveDirectory(tokenRoot); err != nil {
+		failures = append(failures, err)
+	}
+	return errors.Join(failures...)
 }
 
 func (tr *TestRunner) confirmCollectionCachePublication(ctx context.Context, intent *storage.RunArchiveCollectionIntent, localTargets map[string]bool) (*RunArchiveManifest, error) {

@@ -751,7 +751,13 @@ sourceFenced:
 	// above was durable, a successor treats the source as a participant, so
 	// requiring it then matches the durable state. A failure only costs a
 	// retry that knowledge; the commit below records the set again.
-	if err := tr.recordReplacedArchiveSources(test, target); err != nil {
+	// The staged replacements hold assignments the topology does not list
+	// until the commit; they are never recorded as replaced.
+	staged := make([]string, 0, len(newlyAssigned))
+	for replacementTarget := range newlyAssigned {
+		staged = append(staged, replacementTarget)
+	}
+	if err := tr.recordReplacedArchiveSources(test, []string{target}, staged); err != nil {
 		slog.Warn("could not record the fenced source as a replaced archive source", "test_id", testID, "target", target, "error", err)
 	}
 	if len(podClaims) > 0 {
@@ -1078,7 +1084,7 @@ sourceFenced:
 	// collection retry after this controller is gone does not require it
 	// (HA-17). The archive stage records the set again; a failure here only
 	// costs a retry that knowledge until then.
-	if err := tr.recordReplacedArchiveSources(test); err != nil {
+	if err := tr.recordReplacedArchiveSources(test, nil, nil); err != nil {
 		slog.Warn("could not record the evacuated source as a replaced archive source", "test_id", testID, "target", target, "error", err)
 	}
 	return impacts, nil
