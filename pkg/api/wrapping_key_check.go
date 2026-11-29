@@ -527,6 +527,9 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 	if s.runner == nil || s.runner.continuityKeyWrapper == nil {
 		return true
 	}
+	// Once the installation refuses this controller's key (a background
+	// recheck), the controller does not contend again until a check passes.
+	s.leadership.setContendGate(func() bool { return s.wrappingKey.mismatchError() == nil })
 	store, ok := s.store.(installationKeyCanaryStore)
 	if !ok || store == nil {
 		return true
@@ -556,11 +559,11 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 		}
 		if err == nil {
 			s.wrappingKey.record(nil)
-			s.wrappingKey.recordStatus(status)
+			s.recordWrappingKeyStatus(status)
 			if status.previousUnrecorded > 0 && !status.canarySetFull {
 				// A full set is cleared only by a rebind: retrying would
 				// only repeat the warning.
-				s.recheckInstallationWrappingKey(ctx, store)
+				s.recheckInstallationWrappingKey(ctx, store, false)
 			}
 			if reported {
 				slog.Info("the configured wrapping key now matches this installation; contending for execution leadership")
@@ -596,8 +599,10 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 				// which also records a previous key's canary: phase 2 of a
 				// rotation needs it.
 				slog.Warn("could not verify the wrapping key against this installation; contending for execution leadership unverified, and retrying the check in the background", "error", err)
-				s.wrappingKey.recordStatus(wrappingKeyCheckStatus{unverified: true})
-				s.recheckInstallationWrappingKey(ctx, store)
+				// A rebind requested for this start, not used yet (no check
+				// completed), is applied by that check.
+				s.recordWrappingKeyStatus(wrappingKeyCheckStatus{unverified: true})
+				s.recheckInstallationWrappingKey(ctx, store, rebind)
 				return true
 			default:
 				slog.Warn("could not verify the wrapping key against this installation yet", "error", err)
@@ -618,15 +623,30 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 // a multiple of the recheck interval.
 const wrappingKeyRecheckMaxWait = 8
 
+// recordWrappingKeyStatus records status for readiness, and tells the runner
+// whether the key is unverified (a run's key material it does not open then
+// counts against the key).
+func (s *Server) recordWrappingKeyStatus(status wrappingKeyCheckStatus) {
+	s.wrappingKey.recordStatus(status)
+	if s.runner != nil {
+		s.runner.continuityKeyUnverified.Store(status.unverified)
+	}
+}
+
 // recheckInstallationWrappingKey completes, in the background, a check the
 // start-up check could not complete: verification itself, when the controller
-// contends unverified, or the canary of a configured previous key that could
-// not be recorded. It runs until nothing is left (readiness is degraded
-// meanwhile), the installation refuses the key (a key the outage hid, or a
-// rebind elsewhere: recorded as a mismatch), the set is full (only a rebind
-// clears it), or ctx ends. Failed attempts back off from the recheck interval
-// up to wrappingKeyRecheckMaxWait times it. Shutdown waits for it.
-func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store installationKeyCanaryStore) {
+// contends unverified (applying rebind, a rebind requested for this start that
+// no check has used yet), or the canary of a configured previous key that
+// could not be recorded. It runs until nothing is left (readiness is degraded
+// meanwhile), the set is full (only a rebind clears it), or ctx ends.
+//
+// When the installation refuses the key (a key the outage hid, or a rebind
+// elsewhere), the mismatch is recorded, a leading controller steps down and
+// hands its runs off, and the controller does not contend again
+// (setContendGate) until a later recheck accepts its key. Failed attempts
+// back off from the recheck interval up to wrappingKeyRecheckMaxWait times
+// it. Shutdown waits for it.
+func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store installationKeyCanaryStore, rebind bool) {
 	s.wrappingKey.mu.Lock()
 	if s.wrappingKey.retrying {
 		s.wrappingKey.mu.Unlock()
@@ -657,26 +677,40 @@ func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store insta
 			if unverified {
 				probe = s.installationSealedDataProbe
 			}
-			status, err := verifyInstallationWrappingKeyStatus(ctx, store, s.runner.continuityKeyWrapper, false, probe)
+			status, err := verifyInstallationWrappingKeyStatus(ctx, store, s.runner.continuityKeyWrapper, rebind, probe)
+			if rebind && (err == nil || errors.Is(err, errInstallationWrappingKeyMismatch)) {
+				// The check completed: the rebind has had its one chance.
+				rebind = false
+				s.wrappingKey.mu.Lock()
+				s.wrappingKey.rebindUsed = true
+				s.wrappingKey.mu.Unlock()
+			}
 			if errors.Is(err, errInstallationWrappingKeyMismatch) {
+				first := s.wrappingKey.mismatchError() == nil
 				s.wrappingKey.record(err)
-				remediation := wrappingKeyMismatchGuidance
-				if errors.Is(err, errInstallationWrappingKeyUnverified) {
-					remediation = wrappingKeyUnverifiedGuidance
+				if first {
+					remediation := wrappingKeyMismatchGuidance
+					if errors.Is(err, errInstallationWrappingKeyUnverified) {
+						remediation = wrappingKeyUnverifiedGuidance
+					}
+					slog.Error("the installation refuses this controller's wrapping key",
+						"error", boundedtext.TruncateUTF8(scrub.Value(err.Error(), scrub.Policy{}), 2048),
+						"remediation", remediation)
+					s.stepDownForWrappingKeyMismatch()
 				}
-				slog.Error("the installation refuses this controller's wrapping key",
-					"error", boundedtext.TruncateUTF8(scrub.Value(err.Error(), scrub.Policy{}), 2048),
-					"remediation", remediation)
-				return
+				continue
 			}
 			if err != nil {
 				slog.Warn("could not complete the wrapping key check in the background; it is retried", "error", err, "retry_in", wait)
 				continue
 			}
-			if unverified {
+			if s.wrappingKey.mismatchError() != nil {
+				slog.Info("the configured wrapping key now matches this installation; contending for execution leadership again")
+			} else if unverified {
 				slog.Info("verified the wrapping key against this installation")
 			}
-			s.wrappingKey.recordStatus(status)
+			s.wrappingKey.record(nil)
+			s.recordWrappingKeyStatus(status)
 			switch {
 			case status.previousUnrecorded == 0:
 				if !unverified {
@@ -692,4 +726,22 @@ func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store insta
 	if !started {
 		done()
 	}
+}
+
+// stepDownForWrappingKeyMismatch ends this replica's leadership when the
+// installation refuses its wrapping key while it leads: it could open nothing
+// the other controllers seal, and they could open nothing it seals. Its
+// adoptable runs are handed off to a successor.
+func (s *Server) stepDownForWrappingKeyMismatch() {
+	if s.leadership == nil || !s.leadership.IsLeader() {
+		return
+	}
+	_, generation := s.leadership.executionLeaseTerm()
+	marked := 0
+	if s.runner != nil {
+		marked = s.runner.markContinuityHandoff(generation)
+	}
+	slog.Error("stepping down from execution leadership: the installation refuses this controller's wrapping key; it does not contend again until its key is accepted",
+		"handed_off_runs", marked)
+	s.leadership.relinquishAfterRecoveryFailure(executionRecoveryCooldown)
 }

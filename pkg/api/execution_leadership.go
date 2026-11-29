@@ -165,7 +165,20 @@ type executionLeadership struct {
 	// acquireNotBefore holds off contention after a voluntary step-down so a
 	// healthy replica can take over before this one retries.
 	acquireNotBefore time.Time
-	tickMu           sync.Mutex
+	// contendGate, when set, must report true for this replica to contend:
+	// the server refuses while the installation refuses its wrapping key.
+	contendGate func() bool
+	tickMu      sync.Mutex
+}
+
+// setContendGate installs contendGate.
+func (l *executionLeadership) setContendGate(gate func() bool) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.contendGate = gate
+	l.mu.Unlock()
 }
 
 func newExecutionLeadership(store executionLeaseStore, ownerID string) *executionLeadership {
@@ -331,6 +344,10 @@ func (l *executionLeadership) tick() {
 	requestStartedAt := l.now()
 	l.mu.Lock()
 	if !l.leader.Load() && requestStartedAt.Before(l.acquireNotBefore) {
+		l.mu.Unlock()
+		return
+	}
+	if !l.leader.Load() && l.contendGate != nil && !l.contendGate() {
 		l.mu.Unlock()
 		return
 	}

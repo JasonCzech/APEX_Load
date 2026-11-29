@@ -416,25 +416,53 @@ Unset the variable afterwards; while it is set the controller warns and the
 wrapping_key_rebind_set`). A key service that cannot be reached is retried; after
 30 seconds of such failures in a row the controller contends without the check,
 but never once its key was refused. It then reports `degraded` (`reason:
-wrapping_key_unverified`) and completes the check in the background; a key the
-installation refuses is then reported `not_ready` (`reason:
-wrapping_key_mismatch`) and logged with the remediation.
+wrapping_key_unverified`) and completes the check in the background. A rebind
+requested for that start (`APEXLOAD_WRAPPING_KEY_REBIND=1`) that no check could
+use yet is applied by the background check once the key service answers. A key
+the installation refuses is then reported `not_ready` (`reason:
+wrapping_key_mismatch`) and logged with the remediation; a controller that leads
+at that moment steps down, hands its adoptable runs to another controller, and
+does not contend again until a later background check accepts its key.
 
 The `metadata_store` check reports one reason. `not_ready` reasons, in order:
 `wrapping_key_configuration_invalid`, `wrapping_key_unverified_sealed_data`,
-`wrapping_key_mismatch`. `degraded` reasons, in order: `wrapping_key_rebind_set`,
+`wrapping_key_mismatch`; while `APEXLOAD_WRAPPING_KEY_REBIND` is set their
+message says so as well. `degraded` reasons, in order: `wrapping_key_rebind_set`,
 `wrapping_key_unverified`, `wrapping_key_canary_set_full`,
 `wrapping_key_previous_unrecorded`; the first that applies is the reason, and the
 message names every one that applies.
 
 During a takeover the new leader prepares every orphaned run (opens its key
-material and records its adoption intent) concurrently, within 5 seconds,
-before it claims the generators. A key-service call that fails or is throttled
-is retried for that run, up to four attempts. A run whose key material still
-cannot be opened, while other runs could be prepared, is held as an
-interrupted run until its generators confirm its work stopped (as a run sealed
-under an unknown key is); when no run can be prepared at all, the takeover is
-retried instead.
+material and records its adoption intent), 16 at a time, within one 10-second
+preparation window, before it claims the generators; the claims then have their
+own 15 seconds. Both fit, with the acquisition and a margin, inside the
+generators' 45-second adoption grace. A key-service call that cannot reach the
+service or is throttled is retried for that run, waiting from 0.2 up to 1 second
+between attempts, until the window ends. What happens to a run that is not
+prepared:
+
+- Its key material cannot be opened with this controller's key (another key
+  sealed it), or the key service refuses the key for good (Azure Key Vault 403
+  or 404; AWS KMS `DisabledException`, `KMSInvalidStateException`,
+  `AccessDeniedException` or `NotFoundException`; a ciphertext without its KMS
+  encryption context): it is not retried, and is held.
+- The window ended first (a slow or failing key service, or the run's turn never
+  came): it is held.
+- A held run is offered to no generator, so the claims fence it, and it stays
+  `STOPPING` until its generators confirm its work stopped (or an administrator
+  attests it); it then ends `FAILED`, or `ABORTED` for an operator stop. The
+  other runs are adopted and recovery completes: a takeover is never retried for
+  runs that could not be prepared.
+- Hand-off instead of hold: when no run at all could be prepared and every run
+  that was tried failed on the key service (unreachable or throttled for the
+  whole window, or refusing the key), or, while this controller's own key is
+  unverified, did not open with it, the fault is this controller's (a missing
+  workload identity, a network policy, a disabled key or permission). It holds
+  no run: it hands its adoptable runs off, steps down at once, before its
+  generator epoch keeper would claim the generators without the runs, and does
+  not contend again for a minute, so a controller that can use the key adopts
+  them within the grace. The log says `this controller cannot open any orphaned
+  run's key material; handing execution leadership to another controller`.
 
 Inspect `/api/v1/system/execution-readiness` for recovery/admission state and the
 run's continuity history for adopted generations and observation gaps. Missing

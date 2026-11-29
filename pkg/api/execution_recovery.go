@@ -62,6 +62,11 @@ func (s *Server) recoverExecutionLeadership() {
 			s.executionRecovery.finish()
 			return
 		}
+		if errors.Is(err, errRunAdoptionHandedOff) {
+			// Phase A already handed the term off (handOffRunAdoption).
+			s.executionRecovery.finish()
+			return
+		}
 		s.executionRecovery.recordFailure()
 		if !leadership.IsLeader() {
 			return

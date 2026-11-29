@@ -136,7 +136,7 @@ func (w *AwsKMSKeyWrapper) UnwrapKey(ctx context.Context, wrapped WrappedKey, aa
 	// cheaper than carrying a silent downgrade path forever.
 	if len(aad) > 0 {
 		if bound, _ := wrapped.Metadata["encryption_context"].(bool); !bound {
-			return nil, errors.New("wrapped key was not sealed with a KMS encryption context")
+			return nil, keyServiceRefusal{errors.New("wrapped key was not sealed with a KMS encryption context")}
 		}
 	}
 	request := map[string]any{
@@ -252,6 +252,20 @@ type kmsStatusError struct {
 
 func (e *kmsStatusError) Error() string {
 	return fmt.Sprintf("AWS KMS %s returned %d (%s)", e.operation, e.status, e.errorType)
+}
+
+// Is makes a refusal of the key itself (disabled, pending deletion, deleted,
+// or not usable by this identity) ErrKeyServiceRefused: retrying does not
+// change it.
+func (e *kmsStatusError) Is(target error) bool {
+	if target != ErrKeyServiceRefused {
+		return false
+	}
+	switch kmsErrorCode(e.errorType) {
+	case "DisabledException", "KMSInvalidStateException", "AccessDeniedException", "NotFoundException":
+		return true
+	}
+	return false
 }
 
 // ciphertextRejected reports a Decrypt refusal that names the ciphertext or

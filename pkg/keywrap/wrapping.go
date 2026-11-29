@@ -204,23 +204,31 @@ func (w *KeyRingWrapper) UnwrapKey(ctx context.Context, wrapped WrappedKey, aad 
 }
 
 // joinKeyRingUnwrapErrors keeps ErrUnwrapAuthentication only when every key
-// in the ring rejected the envelope. When one key failed for another reason (a
-// key service that could not be reached), that key may still open it, so the
-// joined error must not read as permanent.
+// in the ring rejected the envelope, and ErrKeyServiceRefused only when every
+// key either rejected it or was refused by its key service. When one key
+// failed for another reason (a key service that could not be reached), that
+// key may still open it, so the joined error must not read as permanent.
 func joinKeyRingUnwrapErrors(errs []error) error {
+	allAuthentication, allPermanent := true, true
 	for _, err := range errs {
 		if !errors.Is(err, ErrUnwrapAuthentication) {
-			masked := make([]error, len(errs))
-			for i, each := range errs {
-				if errors.Is(each, ErrUnwrapAuthentication) {
-					each = errors.New(each.Error())
-				}
-				masked[i] = each
+			allAuthentication = false
+			if !errors.Is(err, ErrKeyServiceRefused) {
+				allPermanent = false
 			}
-			return errors.Join(masked...)
 		}
 	}
-	return errors.Join(errs...)
+	if allAuthentication {
+		return errors.Join(errs...)
+	}
+	masked := make([]error, len(errs))
+	for i, each := range errs {
+		if errors.Is(each, ErrUnwrapAuthentication) || (!allPermanent && errors.Is(each, ErrKeyServiceRefused)) {
+			each = errors.New(each.Error())
+		}
+		masked[i] = each
+	}
+	return errors.Join(masked...)
 }
 
 // RotateWrappedKey unwraps a data-encryption key with current and re-wraps the
@@ -471,7 +479,14 @@ func (w *AzureKeyVaultKeyWrapper) keyOperation(ctx context.Context, operation, v
 		// document. For wrapkey that request contains the plaintext data-
 		// encryption key, so the response body must never be promoted into an
 		// application error, log, audit event, or API response.
-		return "", fmt.Errorf("Azure Key Vault %s returned %d", operation, response.StatusCode)
+		err := fmt.Errorf("Azure Key Vault %s returned %d", operation, response.StatusCode)
+		if response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusNotFound {
+			// Forbidden (the identity lacks the key permission, or the key is
+			// disabled) and not found (deleted, or no such version) do not
+			// change on a retry.
+			return "", keyServiceRefusal{err}
+		}
+		return "", err
 	}
 	var decoded struct {
 		Value string `json:"value"`

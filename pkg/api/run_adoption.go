@@ -55,17 +55,23 @@ const (
 	// (capacity confirmations, evacuation commits, stops) get, however long
 	// the pass took. They are bounded by the lease deadline as well.
 	runAdoptionStepFloor = 5 * time.Second
-	// runAdoptionPrepBudget bounds Phase A's preparation of every run (its
-	// key material opened, its live tables and rendezvous restored, its
-	// adoption intent persisted) before the claims, which then get the whole
-	// runAdoptionClaimBudget. runAdoptionPrepWorkers runs are prepared at once.
-	runAdoptionPrepBudget  = 5 * time.Second
+	// runAdoptionPrepBudget is the preparation window of one Phase A pass:
+	// every run is prepared (its key material opened, its live tables and
+	// rendezvous restored, its adoption intent persisted) within it, at most
+	// runAdoptionPrepWorkers at once, before the claims, which then get the
+	// whole runAdoptionClaimBudget. A run not prepared when it ends is held
+	// (or, when no run was prepared because this controller cannot use its
+	// key, the pass hands leadership off). The window, the claims, the
+	// steps' floor and the acquisition delay fit inside the generators'
+	// adoption grace: 10 + 15 + 5 s leave 15 s of the default 45 s for the
+	// lease to lapse and be acquired, and the reload before Phase A.
+	runAdoptionPrepBudget  = 10 * time.Second
 	runAdoptionPrepWorkers = 16
-	// runAdoptionKeyAttempts bounds the attempts at one key-service step of a
-	// run's preparation while the key service cannot be reached or throttles;
-	// the delay between them starts at runAdoptionKeyRetryDelay and doubles.
-	runAdoptionKeyAttempts   = 4
-	runAdoptionKeyRetryDelay = 200 * time.Millisecond
+	// A key-service step of a run's preparation that fails transiently is
+	// retried until the window ends, the delay starting at
+	// runAdoptionKeyRetryDelay and doubling up to runAdoptionKeyRetryMaxDelay.
+	runAdoptionKeyRetryDelay    = 200 * time.Millisecond
+	runAdoptionKeyRetryMaxDelay = time.Second
 	// runAdoptionKeeperWait bounds how long the epoch keeper defers to
 	// reconcile before claiming anyway (orphans are then fenced, runs fail):
 	// the preparation and claim budgets and a margin.
@@ -74,9 +80,14 @@ const (
 )
 
 // errRunAdoptionPrepDeadline means a run's preparation ran out of time (the
-// preparation deadline or the execution lease's): it proves nothing about the
-// key service or the run's checkpoint.
+// preparation window or the execution lease's deadline): it proves nothing
+// about the key service or the run's checkpoint.
 var errRunAdoptionPrepDeadline = errors.New("run adoption preparation ran out of time")
+
+// errRunAdoptionHandedOff means Phase A handed execution leadership off
+// because this controller could not use its wrapping key for any orphaned run
+// (handOffRunAdoption).
+var errRunAdoptionHandedOff = errors.New("this controller cannot open any orphaned run's key material; execution leadership was handed off")
 
 var errUnprovableRunAdoptionStop = errors.New("adoption checkpoint cannot identify stop-proof targets")
 
@@ -175,6 +186,13 @@ func (tr *TestRunner) awaitRunAdoptionReconcile(ctx context.Context, generation 
 	}
 	deadline := time.Now().Add(runAdoptionKeeperWait)
 	for tr.leadership.reconciling.Load() && tr.leadership.IsLeader() && tr.runAdoptionDoneGeneration.Load() < generation {
+		if tr.runAdoptionHandoff.Load() == generation {
+			// Phase A handed the term off: a claim without the adoptions would
+			// fence every orphan the successor is about to adopt. Wait for the
+			// step-down to end this epoch.
+			<-ctx.Done()
+			return
+		}
 		if time.Now().After(deadline) {
 			slog.Warn("generator epoch keeper stopped waiting for run adoption; unadopted orphans will be fenced")
 			return
@@ -286,13 +304,13 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 	// be opened in time is held on its own.
 	candidates := make([]*runAdoptionCandidate, 0, len(tests))
 	byTarget := make(map[string][]generatorrpc.RunAdoption)
-	var unprepared []runAdoptionPrep
+	var deferred []runAdoptionPrep
 	for _, prep := range tr.prepareRunAdoptionCandidates(b, tests, generation, ownerID) {
 		switch {
 		case prep.fatal != nil:
 			return prep.fatal
 		case prep.unavailable != nil:
-			unprepared = append(unprepared, prep)
+			deferred = append(deferred, prep)
 		case prep.candidate != nil:
 			candidates = append(candidates, prep.candidate)
 			addRunAdoptionTargets(byTarget, prep.candidate, prep.adoption)
@@ -301,17 +319,16 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 	if !tr.holdsGeneratorExecutionTerm(generation, ownerID) {
 		return fmt.Errorf("execution leadership changed while run adoption was prepared: %w", errNotExecutionLeader)
 	}
-	if len(unprepared) > 0 {
-		if len(candidates) == 0 {
-			// No run could be prepared, so this pass would adopt nothing:
-			// retrying it costs no run its adoption, and keeps the runs'
-			// generators running while the key service recovers.
-			return fmt.Errorf("access run adoption key material for %s: %w", unprepared[0].test.ID, unprepared[0].unavailable)
-		}
-		for _, prep := range unprepared {
-			if err := tr.holdUnpreparedRunAdoption(prep, term); err != nil {
-				return err
-			}
+	if len(candidates) == 0 && runAdoptionKeyFaultIsLocal(deferred, tr.continuityKeyUnverified.Load()) {
+		// This controller cannot use its key at all; a replica that can
+		// adopts every run within the generators' grace.
+		return tr.handOffRunAdoption(term, deferred)
+	}
+	// The pass is never retried for runs that could not be prepared: each
+	// is held, the rest are claimed, and recovery completes.
+	for _, prep := range deferred {
+		if err := tr.holdDeferredRunAdoption(prep, term); err != nil {
+			return err
 		}
 	}
 	// The claims get their whole budget, from the lease as it is now.
@@ -609,28 +626,40 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 }
 
 // runAdoptionPrep is what preparing one Phase A candidate produced: a
-// candidate to claim, nothing (the run was settled or held while it was
-// prepared), a run whose key material could not be opened in time
-// (unavailable), or an error that ends the pass (fatal).
+// candidate to claim, nothing (the run was settled while it was prepared), a
+// run whose key material was not opened (unavailable: the pass holds it or
+// hands the term off), or an error that ends the pass (fatal).
 type runAdoptionPrep struct {
-	test       *ManagedTest
-	stopping   bool
-	evacuation bool
-	candidate  *runAdoptionCandidate
-	adoption   generatorrpc.RunAdoption
+	test     *ManagedTest
+	stopping bool
+	// evacuation is set for a run under an evacuation journal (rollback for
+	// a rollback, rollForward for a roll-forward or restart), which is held
+	// as an interrupted evacuation.
+	evacuation  bool
+	rollback    bool
+	rollForward bool
+	candidate   *runAdoptionCandidate
+	adoption    generatorrpc.RunAdoption
 	// unavailable wraps errRunAdoptionKeyAccess (the key service stayed
-	// unavailable through runAdoptionKeyAttempts) or errRunAdoptionPrepDeadline.
+	// unavailable until the window ended), errRunAdoptionKeyRefused,
+	// errRunAdoptionKeyMismatch or errRunAdoptionPrepDeadline.
 	unavailable error
-	fatal       error
+	// started is set once the run's preparation began inside the window;
+	// keyFailed once a key-service step failed with a key-access error
+	// before the window ended.
+	started   bool
+	keyFailed bool
+	fatal     error
 }
 
 // prepareRunAdoptionCandidates prepares every candidate, at most
-// runAdoptionPrepWorkers at once, each under a context that ends at the
-// common preparation deadline (runAdoptionPrepBudget from now) or the
-// execution lease's current deadline. The results are in the order of tests.
+// runAdoptionPrepWorkers at once, within the pass's preparation window
+// (runAdoptionPrepBudget from now, and the execution lease's current
+// deadline). A run not started when the window ends is unavailable without
+// any key-service call. The results are in the order of tests.
 func (tr *TestRunner) prepareRunAdoptionCandidates(b *distributedExecutionBackend, tests []*ManagedTest, generation uint64, ownerID string) []runAdoptionPrep {
 	preps := make([]runAdoptionPrep, len(tests))
-	deadline := time.Now().Add(runAdoptionPrepBudget)
+	window := time.Now().Add(runAdoptionPrepBudget)
 	next := make(chan int)
 	var workers sync.WaitGroup
 	for range max(1, min(runAdoptionPrepWorkers, len(tests))) {
@@ -638,7 +667,12 @@ func (tr *TestRunner) prepareRunAdoptionCandidates(b *distributedExecutionBacken
 		go func() {
 			defer workers.Done()
 			for i := range next {
-				ctx, cancel := tr.runAdoptionPrepContext(deadline, generation, ownerID)
+				ctx, cancel := tr.runAdoptionPrepContext(window, generation, ownerID)
+				if ctx.Err() != nil {
+					preps[i] = tr.unstartedRunAdoptionPrep(tests[i])
+					cancel()
+					continue
+				}
 				// A panic fails (or holds) this run only, as in its later steps.
 				tr.isolateRunAdoption(b, tests[i], generation, ownerID, func() {
 					preps[i] = tr.prepareRunAdoptionCandidate(ctx, b, tests[i], generation, ownerID)
@@ -655,16 +689,32 @@ func (tr *TestRunner) prepareRunAdoptionCandidates(b *distributedExecutionBacken
 	return preps
 }
 
-// runAdoptionPrepContext is one run's preparation context: it ends at
-// deadline, or at the execution lease's deadline as it is when the run's
+// unstartedRunAdoptionPrep is a run whose preparation the window ended
+// before it began.
+func (tr *TestRunner) unstartedRunAdoptionPrep(test *ManagedTest) runAdoptionPrep {
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	raw := test.continuityCheckpoint
+	_, _, rollback := tr.evacuationRollbackGuard(test, raw)
+	_, _, rollForward := tr.evacuationRollForwardGuard(test, raw)
+	_, restartErr := tr.evacuationRestartGuard(test, raw)
+	_, committed := committedRunEvacuationCheckpoint(raw, test.ID)
+	return runAdoptionPrep{test: test, stopping: test.Status == "STOPPING",
+		evacuation: rollback || rollForward || restartErr == nil || committed,
+		rollback:   rollback, rollForward: rollForward || restartErr == nil,
+		unavailable: fmt.Errorf("%w (the window ended before the run's preparation began)", errRunAdoptionPrepDeadline)}
+}
+
+// runAdoptionPrepContext is one run's preparation context: it ends with the
+// window, or at the execution lease's deadline as it is when the run's
 // preparation starts (the lease is renewed meanwhile), or at once for a term
 // this replica no longer holds.
-func (tr *TestRunner) runAdoptionPrepContext(deadline time.Time, generation uint64, ownerID string) (context.Context, context.CancelFunc) {
+func (tr *TestRunner) runAdoptionPrepContext(window time.Time, generation uint64, ownerID string) (context.Context, context.CancelFunc) {
 	current, owner, leaseDeadline, err := tr.generatorExecutionClaim()
 	if err != nil || current != generation || owner != ownerID {
 		leaseDeadline = time.Now()
 	}
-	return context.WithDeadline(context.Background(), minTime(leaseDeadline, deadline))
+	return context.WithDeadline(context.Background(), minTime(leaseDeadline, window))
 }
 
 // holdsGeneratorExecutionTerm reports whether this replica still holds the
@@ -675,28 +725,33 @@ func (tr *TestRunner) holdsGeneratorExecutionTerm(generation uint64, ownerID str
 }
 
 // retryRunAdoptionKeyAccess runs step, retrying it while it fails with
-// errRunAdoptionKeyAccess (a key service that cannot be reached or throttles)
-// up to runAdoptionKeyAttempts in all, with a doubling delay, for as long as
-// ctx lasts. Any other error is returned at once.
-func retryRunAdoptionKeyAccess(ctx context.Context, step func() error) error {
+// errRunAdoptionKeyAccess (a key service that cannot be reached or
+// throttles) until ctx ends, the delay doubling from runAdoptionKeyRetryDelay
+// up to runAdoptionKeyRetryMaxDelay. Any other error is returned at once.
+// failed reports whether a step failed with a key-access error while ctx
+// still lasted.
+func retryRunAdoptionKeyAccess(ctx context.Context, step func() error) (err error, failed bool) {
 	delay := runAdoptionKeyRetryDelay
-	for attempt := 1; ; attempt++ {
-		err := step()
-		if err == nil || !errors.Is(err, errRunAdoptionKeyAccess) || attempt >= runAdoptionKeyAttempts || ctx.Err() != nil {
-			return err
+	for {
+		err = step()
+		if err == nil || !errors.Is(err, errRunAdoptionKeyAccess) || ctx.Err() != nil {
+			return err, failed
 		}
+		failed = true
 		select {
 		case <-ctx.Done():
-			return err
+			return err, failed
 		case <-time.After(delay):
 		}
-		delay *= 2
+		delay = min(2*delay, runAdoptionKeyRetryMaxDelay)
 	}
 }
 
 // prepareRunAdoptionCandidate opens one candidate's key material, restores
 // its live tables and rendezvous, and persists its adoption intent under the
-// new term. Runs it cannot adopt are settled or held here.
+// new term, within ctx (the pass's window). A run whose checkpoint is unusable
+// is settled here; one whose key material is not opened is returned
+// unavailable for the pass to hold or hand off.
 func (tr *TestRunner) prepareRunAdoptionCandidate(ctx context.Context, b *distributedExecutionBackend, test *ManagedTest, generation uint64, ownerID string) runAdoptionPrep {
 	term := executionLeaseTerm{ownerID: ownerID, generation: generation}
 	tr.mu.RLock()
@@ -715,12 +770,26 @@ func (tr *TestRunner) prepareRunAdoptionCandidate(ctx context.Context, b *distri
 		restart = &plan
 	}
 	tr.mu.RUnlock()
-	prep := runAdoptionPrep{test: test, stopping: stopping, evacuation: rollback != nil || rollForward != nil || restart != nil}
+	_, committed := committedRunEvacuationCheckpoint(raw, test.ID)
+	prep := runAdoptionPrep{test: test, stopping: stopping, started: true,
+		evacuation: rollback != nil || rollForward != nil || restart != nil || committed,
+		rollback:   rollback != nil, rollForward: rollForward != nil || restart != nil}
 	fatal := func(err error) runAdoptionPrep {
+		if ctx.Err() != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
+			// The window ended the step: the run is held, the pass goes on. A
+			// failure the window did not cause still ends the pass.
+			prep.unavailable = fmt.Errorf("%w (%v)", errRunAdoptionPrepDeadline, err)
+			return prep
+		}
 		prep.fatal = err
 		return prep
 	}
-	if _, committed := committedRunEvacuationCheckpoint(raw, test.ID); committed {
+	keyRetry := func(step func() error) error {
+		err, failed := retryRunAdoptionKeyAccess(ctx, step)
+		prep.keyFailed = prep.keyFailed || failed
+		return err
+	}
+	if committed {
 		promoted, promoteErr := tr.promoteCommittedRunEvacuationCheckpoint(ctx, test, raw, generation, ownerID)
 		if promoteErr != nil {
 			return fatal(fmt.Errorf("promote committed evacuation for %s: %w", test.ID, promoteErr))
@@ -742,7 +811,7 @@ func (tr *TestRunner) prepareRunAdoptionCandidate(ctx context.Context, b *distri
 	}
 	if decodeErr == nil && (checkpoint.PinnedSecretCiphertext != "" || checkpoint.PinnedSecretKey != nil) {
 		var values map[int]map[string]string
-		openErr := retryRunAdoptionKeyAccess(ctx, func() (err error) {
+		openErr := keyRetry(func() (err error) {
 			values, err = openRunPinnedSecrets(ctx, tr.continuityKeyWrapper, test.ID,
 				checkpoint.PinnedSecretCiphertext, checkpoint.PinnedSecretKey)
 			return err
@@ -754,7 +823,7 @@ func (tr *TestRunner) prepareRunAdoptionCandidate(ctx context.Context, b *distri
 		}
 	}
 	if decodeErr == nil {
-		decodeErr = retryRunAdoptionKeyAccess(ctx, func() error { return tr.restoreLiveTables(ctx, test, term) })
+		decodeErr = keyRetry(func() error { return tr.restoreLiveTables(ctx, test, term) })
 	}
 	if decodeErr == nil {
 		decodeErr = tr.restoreRendezvous(ctx, test, checkpoint.Shards, term)
@@ -765,43 +834,27 @@ func (tr *TestRunner) prepareRunAdoptionCandidate(ctx context.Context, b *distri
 	candidate := &runAdoptionCandidate{test: test, checkpoint: checkpoint, stopping: stopping}
 	var adoption generatorrpc.RunAdoption
 	if decodeErr == nil {
-		decodeErr = retryRunAdoptionKeyAccess(ctx, func() (err error) {
+		decodeErr = keyRetry(func() (err error) {
 			candidate.checkpoint, adoption, err = tr.planRunAdoptionIntent(ctx, test.ID, checkpoint, generation, ownerID)
 			return err
 		})
 		copy(candidate.newToken[:], adoption.NewToken)
 	}
-	if decodeErr != nil && ctx.Err() != nil && !errors.Is(decodeErr, errRunAdoptionKeyMismatch) {
-		// The preparation deadline ended the step: that says nothing about
-		// the key service or the checkpoint.
+	if decodeErr != nil && ctx.Err() != nil && !errors.Is(decodeErr, errRunAdoptionKeyMismatch) && !errors.Is(decodeErr, errRunAdoptionKeyRefused) {
+		// The window ended the step: that says nothing about the key service
+		// or the checkpoint.
 		decodeErr = fmt.Errorf("%w (%s)", errRunAdoptionPrepDeadline, strings.TrimPrefix(decodeErr.Error(), errRunAdoptionKeyAccess.Error()+": "))
 	}
-	if errors.Is(decodeErr, errRunAdoptionKeyAccess) || errors.Is(decodeErr, errRunAdoptionPrepDeadline) {
-		// The checkpoint topology still identifies possible live work. A key
-		// service that stays unavailable through the retries, or a deadline,
-		// cannot turn that work into a terminal outcome: the pass decides
-		// (adoptOrphanedRuns) whether to retry or to hold the run.
+	if errors.Is(decodeErr, errRunAdoptionKeyAccess) || errors.Is(decodeErr, errRunAdoptionPrepDeadline) ||
+		errors.Is(decodeErr, errRunAdoptionKeyMismatch) || errors.Is(decodeErr, errRunAdoptionKeyRefused) {
+		// The checkpoint topology still identifies possible live work, and
+		// key material this controller could not open cannot turn it into a
+		// terminal outcome: the pass decides (adoptOrphanedRuns) whether to
+		// hold the run or to hand the term off to a controller that can.
 		prep.unavailable = decodeErr
 		return prep
 	}
 	if decodeErr != nil {
-		if errors.Is(decodeErr, errRunAdoptionKeyMismatch) && rollback == nil && rollForward == nil && restart == nil {
-			// The configured wrapping key can never open this run's key
-			// material (HA-05). Retrying would keep acquisition closed for
-			// every run on every replica. Do what a controller without a key
-			// does: no generator is offered the run, so the claims fence it,
-			// and the run is held as an interrupted run until its generators
-			// prove it stopped or an administrator attests it.
-			tr.dropRunRendezvous(test.ID, term)
-			slog.Warn("run adoption key material cannot be opened with this controller's wrapping key; holding the run as interrupted", "test_id", test.ID, "error", decodeErr)
-			tr.mu.RLock()
-			reason := test.Error
-			tr.mu.RUnlock()
-			if err := tr.holdInterruptedDistributedRun(test, keyMismatchHoldReason(stopping, reason, decodeErr)); err != nil {
-				return fatal(fmt.Errorf("hold unadoptable run %s: %w", test.ID, err))
-			}
-			return prep
-		}
 		if rollback != nil {
 			// Nothing was adopted. The journal's participants may still run, so
 			// keep the run STOPPING as a non-rollback successor would.
@@ -858,7 +911,7 @@ func (tr *TestRunner) prepareRunAdoptionCandidate(ctx context.Context, b *distri
 		return fatal(fmt.Errorf("persist adoption intent for %s: %w", test.ID, err))
 	}
 	candidate.targets = checkpointTargets(checkpoint)
-	prep.candidate, prep.adoption = candidate, adoption
+	prep.candidate, prep.adoption, prep.unavailable = candidate, adoption, nil
 	return prep
 }
 
@@ -889,24 +942,93 @@ func addRunAdoptionTargets(byTarget map[string][]generatorrpc.RunAdoption, candi
 	}
 }
 
-// holdUnpreparedRunAdoption holds a run whose key material could not be
-// opened in time while other runs were prepared: it is offered to no
-// generator, so the claims fence it, and it is held as an interrupted run
-// until its generators prove it stopped, as a run whose key material can
-// never be opened is (HA-05).
-func (tr *TestRunner) holdUnpreparedRunAdoption(prep runAdoptionPrep, term executionLeaseTerm) error {
+// runAdoptionKeyFaultIsLocal reports whether runs that could not be prepared
+// prove this controller, not the runs, the problem: at least one run's key
+// service failed (an outage or throttling that lasted the window, or a key
+// the service refuses), and every run that was tried failed that way. While
+// the controller's own key is unverified (unverified), a run whose key
+// material the key does not open counts against the key as well. Runs the
+// window ended before they began prove nothing either way.
+func runAdoptionKeyFaultIsLocal(deferred []runAdoptionPrep, unverified bool) bool {
+	keyFaults := 0
+	for _, prep := range deferred {
+		switch {
+		case !prep.started:
+		case errors.Is(prep.unavailable, errRunAdoptionKeyRefused):
+			keyFaults++
+		case errors.Is(prep.unavailable, errRunAdoptionKeyMismatch):
+			if !unverified {
+				return false
+			}
+			keyFaults++
+		case prep.keyFailed:
+			keyFaults++
+		default:
+			return false
+		}
+	}
+	return keyFaults > 0
+}
+
+// handOffRunAdoption steps down at once when this controller could prepare no
+// run because it cannot use its wrapping key: the generators keep the
+// orphans for their adoption grace, which a replica that can open their key
+// material needs. The runs are not held, the epoch keeper does not claim the
+// generators without their adoptions (awaitRunAdoptionReconcile), and this
+// replica does not contend again for executionRecoveryCooldown.
+func (tr *TestRunner) handOffRunAdoption(term executionLeaseTerm, deferred []runAdoptionPrep) error {
+	tr.runAdoptionHandoff.Store(term.generation)
+	for _, prep := range deferred {
+		// What a run's preparation restored under this term is never used.
+		tr.dropRunRendezvous(prep.test.ID, term)
+	}
+	marked := tr.markContinuityHandoff(term.generation)
+	cause := deferred[0].unavailable
+	for _, prep := range deferred {
+		if prep.started {
+			cause = prep.unavailable
+			break
+		}
+	}
+	slog.Error("this controller cannot open any orphaned run's key material; handing execution leadership to another controller",
+		"runs", len(deferred), "handed_off_runs", marked, "cooldown", executionRecoveryCooldown, "error", cause,
+		"remediation", "check this controller's access to its wrapping key (key service reachability, identity and key permissions, the key's state)")
+	if tr.leadership != nil {
+		tr.leadership.relinquishAfterRecoveryFailure(executionRecoveryCooldown)
+	}
+	return fmt.Errorf("%w: %w", errRunAdoptionHandedOff, cause)
+}
+
+// holdDeferredRunAdoption holds a run that was not prepared: it is offered to
+// no generator, so the claims fence it, and it is held as an interrupted run
+// until its generators prove it stopped or an administrator attests it, as a
+// run whose key material can never be opened is (HA-05). The classifier
+// decides its outcome (FAILED, or ABORTED for an operator stop).
+func (tr *TestRunner) holdDeferredRunAdoption(prep runAdoptionPrep, term executionLeaseTerm) error {
 	test := prep.test
 	tr.dropRunRendezvous(test.ID, term)
-	slog.Warn("run adoption key material could not be opened in time; holding the run as interrupted", "test_id", test.ID, "error", prep.unavailable)
+	permanent := errors.Is(prep.unavailable, errRunAdoptionKeyMismatch) || errors.Is(prep.unavailable, errRunAdoptionKeyRefused)
+	if permanent {
+		slog.Warn("run adoption key material cannot be opened with this controller's wrapping key; holding the run as interrupted", "test_id", test.ID, "error", prep.unavailable)
+	} else {
+		slog.Warn("run adoption key material could not be opened within the preparation window; holding the run as interrupted", "test_id", test.ID, "error", prep.unavailable)
+	}
 	if prep.evacuation {
-		tr.holdInterruptedRunEvacuation(test, term, fmt.Sprintf("controller failover could not open the run's key material in time (%v)", prep.unavailable))
+		message := fmt.Sprintf("controller failover could not open the run's key material in time (%v)", prep.unavailable)
+		switch {
+		case permanent && prep.rollback:
+			message = fmt.Sprintf("controller failover could not use the evacuation journal's prior checkpoint (%v)", prep.unavailable)
+		case permanent && prep.rollForward:
+			message = fmt.Sprintf("controller failover could not use the evacuation journal's next checkpoint (%v)", prep.unavailable)
+		}
+		tr.holdInterruptedRunEvacuation(test, term, message)
 		return nil
 	}
 	tr.mu.RLock()
 	reason := test.Error
 	tr.mu.RUnlock()
 	if err := tr.holdInterruptedDistributedRun(test, keyMismatchHoldReason(prep.stopping, reason, prep.unavailable)); err != nil {
-		return fmt.Errorf("hold unprepared run %s: %w", test.ID, err)
+		return fmt.Errorf("hold unadoptable run %s: %w", test.ID, err)
 	}
 	return nil
 }
@@ -1183,7 +1305,7 @@ func (tr *TestRunner) runAdoptionStepContext(pass context.Context, generation ui
 
 // keyMismatchHoldReason is the recorded reason of a run held because its key
 // material cannot be opened (HA-05), or could not be opened in time
-// (holdUnpreparedRunAdoption), in the pending-proof form that keeps the
+// (holdDeferredRunAdoption), in the pending-proof form that keeps the
 // outcome a successor decides: FAILED for a running run, and for a stopping
 // one what its stop reason makes it (an operator or CI stop stays ABORTED).
 // A run already held keeps the outcome and reason recorded then.
