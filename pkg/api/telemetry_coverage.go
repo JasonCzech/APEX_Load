@@ -148,6 +148,10 @@ type telemetrySourceRequirement struct {
 	// source, not its own terminal publication or a completion before an
 	// adoption: only such a source is a replaced archive source (HA-17).
 	evacuated bool
+	// gaps are the sorted, disjoint [from, to) spans between an evacuation
+	// and the source's reuse as a replacement: it ran nothing of the run
+	// then, so it was not required.
+	gaps [][2]int64
 }
 
 // coverageCursor keeps the current epoch's publication and collection high
@@ -350,8 +354,12 @@ func (l *telemetrySourceLedger) assign(source string, at time.Time) {
 	if requirement.evacuated {
 		// An evacuated source assigned again (reused as a replacement) is a
 		// participant again: it is no longer replaced, and it is required
-		// until it retires anew. A retirement by its own terminal publication
-		// keeps its boundary.
+		// from its reuse until it retires anew. The time between its
+		// evacuation and its reuse, when it ran nothing, stays not required.
+		// A retirement by its own terminal publication keeps its boundary.
+		if reusedAt := at.UnixMilli(); reusedAt > requirement.retiredAtMs {
+			requirement.gaps = append(requirement.gaps, [2]int64{requirement.retiredAtMs, reusedAt})
+		}
 		requirement.evacuated = false
 		requirement.retiredAtMs = 0
 	}
@@ -426,15 +434,18 @@ func (l *telemetrySourceLedger) coverageSnapshot() (map[string]*coverageSpans, m
 	}
 	requirements := make(map[string]telemetrySourceRequirement, len(l.requirements))
 	for source, requirement := range l.requirements {
-		requirements[source] = *requirement
+		copied := *requirement
+		copied.gaps = append([][2]int64(nil), requirement.gaps...)
+		requirements[source] = copied
 	}
 	return observed, requirements, l.truncated
 }
 
 // telemetryCoverageInterval is when one source had to be observed, clipped
-// to the run's window.
+// to the run's window: [startMs, endMs) less its gaps.
 type telemetryCoverageInterval struct {
 	startMs, endMs int64
+	gaps           [][2]int64
 }
 
 // telemetryCoverageOver measures coverage in [from, to): a moment is
@@ -471,13 +482,23 @@ func telemetryCoverageOver(observed map[string]*coverageSpans, required map[stri
 				coverage.Sources = append(coverage.Sources, entry)
 				continue
 			}
-			requiredSpans = append(requiredSpans, span)
+			sourceRequired := [][2]int64{span}
+			if len(interval.gaps) > 0 {
+				sourceRequired = subtractSpans(sourceRequired, unionSpans(interval.gaps))
+			}
+			if len(sourceRequired) == 0 {
+				coverage.Sources = append(coverage.Sources, entry)
+				continue
+			}
+			requiredSpans = append(requiredSpans, sourceRequired...)
 			var seen [][2]int64
 			if spans != nil {
 				seen = spans.spans
 			}
-			unseen := subtractSpans([][2]int64{span}, seen)
-			entry.RequiredMs = span[1] - span[0]
+			unseen := subtractSpans(sourceRequired, seen)
+			for _, part := range sourceRequired {
+				entry.RequiredMs += part[1] - part[0]
+			}
 			for _, gap := range unseen {
 				entry.UnknownMs += gap[1] - gap[0]
 			}
@@ -526,6 +547,7 @@ func requiredTelemetrySources(observed map[string]*coverageSpans, requirements m
 		if requirement.retiredAtMs > 0 {
 			interval.endMs = requirement.retiredAtMs
 		}
+		interval.gaps = requirement.gaps
 		out[source] = interval
 	}
 	return out

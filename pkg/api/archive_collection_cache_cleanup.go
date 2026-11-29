@@ -307,6 +307,15 @@ func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *
 			return err
 		}
 	}
+	// Whatever was retired last, the intent's now-empty directories go too,
+	// so a later pass does not rediscover them; a non-empty one stays.
+	unlock, err := lockArchiveNamespace(ctx, "_collection_locks", "capacity.lock")
+	if err != nil {
+		return err
+	}
+	_ = root.Remove(filepath.Join(candidate.testID, candidate.token))
+	_ = root.Remove(candidate.testID)
+	unlock()
 	return nil
 }
 
@@ -583,9 +592,18 @@ func (tr *TestRunner) confirmCollectionCachePublication(ctx context.Context, int
 		}
 		collected[source.Target] = source.Collected
 	}
-	// The publication is confirmed: no attempt reads this intent's copies
-	// again, whether their sources were collected or not.
-	if len(localTargets) == 0 {
+	// Validate the published artifacts only when a local copy would be
+	// retired: one the archive collected, or a replaced source's. A copy that
+	// is only kept (another source the archive did not collect) never costs a
+	// re-validation of the whole archive.
+	retirable := false
+	for target := range localTargets {
+		if collected[target] || slices.Contains(intent.ReplacedSources, target) {
+			retirable = true
+			break
+		}
+	}
+	if !retirable {
 		return nil, nil
 	}
 	if localRoot != nil {
