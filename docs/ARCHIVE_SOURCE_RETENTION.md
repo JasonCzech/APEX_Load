@@ -218,11 +218,16 @@ source coverage records the source as not collected. Every generator that was
 not replaced stays required.
 
 A replaced archive is fetched only after every required source of the attempt
-has been fetched, and may use at most half of the attempt's remaining time, so
-the merge and publication keep the rest. It is merged like any other when it
-arrives in time, but it is still recorded as not collected when its fetch
-fails or runs out of that time, or when its copy cannot be saved to the
-collection cache; its staged files are then discarded, never merged.
+has been fetched, and the replaced phase may use at most half of the
+attempt's remaining time, so the merge and publication keep the rest.
+Replaced archives are fetched one at a time, each with its HARs and
+interactions. A replaced archive is merged like any other when it arrives in
+time, but it is still recorded as not collected when its fetch fails or runs
+out of that time, or when its copy cannot be saved to the collection cache;
+its staged files are then discarded, never merged, and the transfer, HAR and
+interaction allowances it took go back before the next replaced archive is
+fetched, so no other source's HAR is omitted for an allowance the archive
+does not use.
 
 The export status every export of the archive carries depends on where it
 was staged:

@@ -48,11 +48,6 @@ const (
 
 var errUnconfirmedArchiveCollectionSource = errors.New("unconfirmed merged archive source requires publication recovery")
 
-// replacedArchiveSourceRefunded is called once a dropped replaced source's
-// staged files are removed and every allowance it charged is handed back
-// (a test seam; it does nothing in production).
-var replacedArchiveSourceRefunded = func(testID, target string) {}
-
 type archiveArtifactClient interface {
 	GetArchiveArtifact(context.Context, generatorrpc.ArchiveArtifactRequest) ([]byte, error)
 }
@@ -859,6 +854,7 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 		}
 	}
 	requiredDone := make(chan struct{})
+	replacedSlot := make(chan struct{}, 1)
 	// replacedDeadline is written before requiredDone is closed and read only
 	// after it: the replaced phase may use at most half of what the attempt
 	// has left once the required sources are done, so the merge and the
@@ -924,11 +920,30 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 					sourceHARs.refund()
 					sourceHARTransfer.refund()
 					sourceInteractions.refund()
-					replacedArchiveSourceRefunded(test.ID, target)
 				} else {
 					slog.Warn("partial archive of a replaced generator stays charged until collection ends", "test_id", test.ID, "target", target, "error", removeErr)
 				}
 				return true
+			}
+			if isReplaced {
+				// Replaced sources are fetched one at a time, each until it is
+				// staged and cached or dropped (and refunded), so a sibling's
+				// optional evidence is never refused for allowances a dropped
+				// source held: what a replaced source leaves charged is what
+				// the archive keeps. Its HARs are still fetched with its
+				// bundle, so its cached copy holds them too. Required sources
+				// are all done before the first replaced one starts.
+				select {
+				case replacedSlot <- struct{}{}:
+					defer func() { <-replacedSlot }()
+				case <-fetchCtx.Done():
+					if dropReplaced("waiting for the replaced-source slot", fetchCtx.Err()) {
+						send(remoteArchiveFetchResult{index: index, missing: true})
+						return
+					}
+					send(remoteArchiveFetchResult{index: index, err: fetchCtx.Err()})
+					return
+				}
 			}
 			select {
 			case semaphore <- struct{}{}:

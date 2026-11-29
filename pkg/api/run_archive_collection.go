@@ -50,17 +50,18 @@ func (tr *TestRunner) recordReplacedArchiveSources(test *ManagedTest, fenced, st
 	if err != nil || intent == nil {
 		return err
 	}
-	// An evacuation that failed closed after durably fencing its source
-	// leaves the in-memory topology listing that source (only the commit
-	// rewrites it), but the source never runs the run again: it stays
-	// replaced, as its durable guard says (and as a collection retry reads it,
-	// continuityAssignedTargets).
+	// An evacuation that failed closed after durably fencing its source, even
+	// after recording its replacement commit, can leave the in-memory clients
+	// or topology listing that source (failing closed puts every participant
+	// back), but the source never runs the run again: it stays replaced, as
+	// its guard, still in the continuity column, says (and as a collection
+	// retry reads it, continuityAssignedTargets).
 	row, err := tr.testStore.GetTest(test.ID)
 	if err != nil {
 		return err
 	}
 	if row != nil {
-		if source := uncommittedFencedEvacuationSource(row.ContinuityCheckpoint); source != "" {
+		if source := fencedEvacuationGuardSource(row.ContinuityCheckpoint); source != "" {
 			fenced = append(fenced, source)
 		}
 	}
