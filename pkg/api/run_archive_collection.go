@@ -50,6 +50,20 @@ func (tr *TestRunner) recordReplacedArchiveSources(test *ManagedTest, fenced, st
 	if err != nil || intent == nil {
 		return err
 	}
+	// An evacuation that failed closed after durably fencing its source
+	// leaves the in-memory topology listing that source (only the commit
+	// rewrites it), but the source never runs the run again: it stays
+	// replaced, as its durable guard says (and as a collection retry reads it,
+	// continuityAssignedTargets).
+	row, err := tr.testStore.GetTest(test.ID)
+	if err != nil {
+		return err
+	}
+	if row != nil {
+		if source := uncommittedFencedEvacuationSource(row.ContinuityCheckpoint); source != "" {
+			fenced = append(fenced, source)
+		}
+	}
 	tr.mu.RLock()
 	current := replacedArchiveSourcesLocked(test)
 	assigned := make(map[string]bool, len(test.remoteClientsByTarget)+len(test.GeneratorShards))
