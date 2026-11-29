@@ -1531,14 +1531,18 @@ func (tr *TestRunner) broadcastEvent(eventType string, test *ManagedTest) {
 	now := time.Now()
 	if tr.hub != nil {
 		projectID := normalizeProjectID(test.ProjectID)
-		tr.hub.BroadcastScopedJSON(test.ID, projectID, map[string]any{
+		message := map[string]any{
 			"type":       eventType,
 			"test_id":    test.ID,
 			"project_id": projectID,
 			"test_name":  test.Name,
 			"status":     test.Status,
 			"timestamp":  now,
-		})
+		}
+		if eventType == notificationEventTestAborted {
+			message["aborted_by"] = testAbortOrigin(test)
+		}
+		tr.hub.BroadcastScopedJSON(test.ID, projectID, message)
 	}
 	// Pause, resume and stop are phase events too; their lifecycle
 	// notification is the delivery, so its outcomes attach to the phase.
@@ -1551,6 +1555,9 @@ func (tr *TestRunner) broadcastEvent(eventType string, test *ManagedTest) {
 			TestName:  test.Name,
 			Status:    test.Status,
 			Timestamp: now,
+		}
+		if eventType == notificationEventTestAborted {
+			applyTestAbortedNotificationDetail(&event, test)
 		}
 		if phase {
 			tr.dispatchPhaseNotification(log, index, event)

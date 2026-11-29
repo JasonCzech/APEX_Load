@@ -797,8 +797,12 @@ type ManagedTest struct {
 	// absent). Set both through setContinuityCheckpointLocked. adoptedResume is
 	// set between a successful adoption claim and the runtime rebuild that
 	// follows admission (run_adoption.go).
-	continuityCheckpoint            string
-	continuityArmedGeneration       uint64
+	continuityCheckpoint      string
+	continuityArmedGeneration uint64
+	// abortOrigin is who first stopped the run in this process, for its
+	// test_aborted notification (testAbortOrigin*, HA-18). It is not
+	// persisted: a stop by a user is also recorded durably as stopped_by.
+	abortOrigin                     string
 	evacuationQuarantineRetries     int
 	evacuationQuarantineNextRetryAt *time.Time
 	adoptedResume                   *adoptedRunResume

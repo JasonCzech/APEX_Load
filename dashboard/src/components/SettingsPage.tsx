@@ -168,6 +168,7 @@ const NOTIFICATION_EVENTS = [
   'test_resumed',
   'test_failed',
   'test_complete',
+  'test_aborted',
   'telemetry_degraded',
   'telemetry_breached',
   'telemetry_recovered',

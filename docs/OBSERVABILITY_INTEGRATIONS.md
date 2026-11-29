@@ -694,12 +694,25 @@ systems can tell a load step from an incident:
   `test_resumed` and `test_stopping`/`test_complete`/`test_failed`. Webhooks
   set to *All events* receive `load_phase` too. Delivery fails open:
   bounded retries, never affecting the run.
+- **Aborted runs:** a run that ends `ABORTED` sends `test_aborted` once. Its
+  `aborted_by` condition (`conditions`, the Dynatrace `apexload.conditions`
+  property, the Grafana tag `aborted_by:<value>`) is `user` when a user or
+  API client stopped it, `controller_shutdown` when a controller stopped it
+  because it was shutting down (a rolling restart stops fail-policy runs),
+  `controller_failover` when a successor controller finished a stop that was
+  in flight at a failover, and `controller` for any other stop the
+  controller made itself. A controller's abort has severity `warning` and is
+  a Dynatrace `CUSTOM_ALERT`; a user's is `CUSTOM_INFO`. The summary says
+  which, never the operator's identity (that stays on the run as
+  `stopped_by`). Subscribing to `test_aborted` is opt-in: webhooks that
+  select `test_complete` and `test_failed` are unchanged.
 - **Grafana:** a webhook with format `grafana` posts annotations to the URL
   given (for example `https://grafana.example.com/api/annotations`) with a
   service-account token sent as `Authorization: Bearer`. Every annotation is
   tagged `apexload`, `run:<test id>` and `event:<type>`, plus `phase:<kind>` for
-  load phases, `rca:<outcome>` for a completed root-cause analysis and
-  `validity:<verdict>` for run validity, so dashboards can overlay a run by tag. Like Dynatrace, the
+  load phases, `rca:<outcome>` for a completed root-cause analysis,
+  `validity:<verdict>` for run validity and `aborted_by:<origin>` for an
+  aborted run, so dashboards can overlay a run by tag. Like Dynatrace, the
   token is write-only.
 - **CloudEvents:** a webhook with format `cloudevents` posts each event as a
   CloudEvents 1.0 structured-mode event (`Content-Type:

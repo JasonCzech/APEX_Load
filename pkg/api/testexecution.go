@@ -3026,6 +3026,7 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		return nil
 	}
 	previousError := test.Error
+	previousAbortOrigin := test.abortOrigin
 	actorSnapshot, actorChanged := applyTestStoppedByActor(test, actor)
 	if abortReason != "" {
 		test.Error = "ci abort reason: " + abortReason
@@ -3077,6 +3078,7 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 			tr.mu.Unlock()
 			return fmt.Errorf("persist aborted test state: %w", err)
 		}
+		tr.noteTestAbortOriginLocked(test, actor)
 		tr.cancelAllVUserScaleRampsLocked(test)
 		if test.cancel != nil {
 			test.cancel()
@@ -3115,6 +3117,9 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 			tr.mu.Unlock()
 			return fmt.Errorf("persist stopping test state: %w", err)
 		}
+		// Who stopped it, for the test_aborted notification the run sends
+		// when it ends ABORTED (a shutdown's stop has no actor).
+		tr.noteTestAbortOriginLocked(test, actor)
 		tr.cancelAllVUserScaleRampsLocked(test)
 	default:
 		// The shared status policy above makes this unreachable. Retain a guarded
@@ -3200,11 +3205,14 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 				if test.Status == "STOPPING" {
 					test.Status = status
 					test.Error = previousError
+					stopAbortOrigin := test.abortOrigin
+					test.abortOrigin = previousAbortOrigin
 					if actorChanged {
 						restoreTestStoppedByActor(test, actorSnapshot)
 					}
 					if persistErr := tr.saveManagedTestRecord(test); persistErr != nil {
 						test.Status = "STOPPING"
+						test.abortOrigin = stopAbortOrigin
 						if actorChanged {
 							test.StoppedBySubject = strings.TrimSpace(actor.Subject)
 							test.StoppedByDisplayName = strings.TrimSpace(actor.DisplayName)
@@ -3226,11 +3234,14 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 			if test.Status == "STOPPING" {
 				test.Status = status
 				test.Error = previousError
+				stopAbortOrigin := test.abortOrigin
+				test.abortOrigin = previousAbortOrigin
 				if actorChanged {
 					restoreTestStoppedByActor(test, actorSnapshot)
 				}
 				if persistErr := tr.saveManagedTestRecord(test); persistErr != nil {
 					test.Status = "STOPPING"
+					test.abortOrigin = stopAbortOrigin
 					if actorChanged {
 						test.StoppedBySubject = strings.TrimSpace(actor.Subject)
 						test.StoppedByDisplayName = strings.TrimSpace(actor.DisplayName)
