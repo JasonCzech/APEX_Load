@@ -467,6 +467,9 @@ type TestRunner struct {
 	// generatorAvailabilityOverride, when set (tests only), replaces the
 	// start gate's judgment of the fleet (startGeneratorAvailabilityError).
 	generatorAvailabilityOverride func() error
+	// preparedReadyPollInterval, when positive (tests only), replaces the
+	// 250 ms poll of a prepared run waiting for its consume.
+	preparedReadyPollInterval time.Duration
 	// afterExecutionPlanEntryClaim is a test barrier between a sequential
 	// entry's durable claim and the creation of its run.
 	afterExecutionPlanEntryClaim func()

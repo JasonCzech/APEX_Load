@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -167,5 +168,148 @@ func TestLapseRotationIsNotHeldUpByAPreparedRunOnAHealthyGenerator(t *testing.T)
 	}
 	if !runner.recoverExpiredGeneratorEpoch(context.Background(), generation, owner, renewalErr) {
 		t.Fatal("the lapse did not rotate once the prepared run had given way")
+	}
+}
+
+// readyPreparation creates a test and a preparation through the HTTP API and
+// waits until its prepared run waits in the ready loop. poll sets the loop's
+// interval (0 keeps the default).
+func readyPreparation(t *testing.T, server *Server, backend *preparedReadyBackend, poll time.Duration, key string) (string, *storage.Preparation) {
+	t.Helper()
+	WithExecutionBackend(backend)(server.runner)
+	server.runner.preparedReadyPollInterval = poll
+	script, err := server.runner.StoreScriptDurable(&dsl.Script{ID: key + "-script", Name: key, Version: "1", Protocol: "http", ProjectID: "proj-a", Config: dsl.ScriptConfig{BaseURL: "http://127.0.0.1:1"}, Actions: []dsl.Action{{Name: "load", Type: "request", Method: "GET", Target: "/"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := server.runner.CreateTest(CreateTestRequest{Name: key, ProjectID: "proj-a", ScriptID: script.ID, VUsers: 1, Duration: "1s", scriptShakeoutProvided: true, resourceBaselineProvided: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		server.runner.mu.Lock()
+		if current := server.runner.tests[run.ID]; current != nil && current.cancel != nil {
+			current.cancel()
+		}
+		server.runner.mu.Unlock()
+	})
+	reply := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/tests/"+run.ID+"/preparation", strings.NewReader(`{}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", key)
+	server.mux.ServeHTTP(reply, request)
+	if reply.Code != http.StatusAccepted {
+		t.Fatalf("preparation create = %d %s", reply.Code, reply.Body.String())
+	}
+	store := server.store.(storage.PreparationStore)
+	var ready *storage.Preparation
+	waitForCondition(t, 5*time.Second, func() bool {
+		p, err := store.LatestPreparation(run.ID)
+		if err != nil || p == nil || p.State != "ready" {
+			return false
+		}
+		ready = p
+		server.runner.mu.RLock()
+		defer server.runner.mu.RUnlock()
+		return server.runner.tests[run.ID].preparedWaiting
+	}, "the prepared run to wait in the ready loop")
+	return run.ID, ready
+}
+
+// Review round 5, L2: a consume after a rotation asked the prepared run to
+// give way is refused like a start while no generator is usable (503 and
+// Retry-After through the start handler), and the preparation is left to the
+// ready loop.
+func TestConsumeIsRefusedOnceAPreparedRunWasAskedToGiveWay(t *testing.T) {
+	t.Setenv("APEXLOAD_PREPARATION_PROJECTS", "proj-a")
+	server, _ := newTimeslotServer(t)
+	backend := &preparedReadyBackend{result: make(chan error, 1)}
+	// The ready loop does not tick during the test.
+	runID, ready := readyPreparation(t, server, backend, time.Hour, "consume-giving-way")
+	server.runner.mu.Lock()
+	server.runner.tests[runID].preparedWaitAbort = "prepared run cannot start: the execution term rotates"
+	server.runner.mu.Unlock()
+	err := server.runner.StartTestWithOptions(runID, StartTestOptions{PreparationID: ready.ID, ExpectedPreparationRevision: ready.ExecutionRevision})
+	if !errors.Is(err, errNoUsableGenerator) || !strings.Contains(err.Error(), "the execution term rotates") {
+		t.Fatalf("consume of a prepared run giving way = %v, want refused as no usable generator", err)
+	}
+	if p, err := server.store.(storage.PreparationStore).GetPreparation(ready.ID); err != nil || p.State != "ready" {
+		t.Fatalf("preparation after the refused consume = %+v (%v), want still ready for the loop", p, err)
+	}
+}
+
+// consumeRacingStore consumes the preparation right after the ready loop's
+// read when armed, and returns the loop the snapshot read before it.
+type consumeRacingStore struct {
+	*storage.SQLiteStore
+	armed atomic.Bool
+}
+
+func (s *consumeRacingStore) GetPreparation(id string) (*storage.Preparation, error) {
+	p, err := s.SQLiteStore.GetPreparation(id)
+	if err == nil && p.State == "ready" && s.armed.CompareAndSwap(true, false) {
+		if _, consumeErr := s.SQLiteStore.ConsumePreparation(p.ID, p.Revision, p.OwnerFence, "racer", "racer"); consumeErr != nil {
+			return nil, consumeErr
+		}
+	}
+	return p, err
+}
+
+// Review round 5, L2: a consume that commits between the ready loop's read
+// and its abort wins: the loop's ready->failed transition fails, it re-reads
+// the preparation, finds it consumed and lets the run go on, instead of
+// failing a run the client was told it consumed.
+func TestReadyLoopLetsAConsumeThatRacedItsAbortWin(t *testing.T) {
+	t.Setenv("APEXLOAD_PREPARATION_PROJECTS", "proj-a")
+	server, durable := newTimeslotServer(t)
+	racing := &consumeRacingStore{SQLiteStore: durable.(*storage.SQLiteStore)}
+	server.runner.testStore = racing
+	backend := &preparedReadyBackend{result: make(chan error, 1)}
+	runID, ready := readyPreparation(t, server, backend, 20*time.Millisecond, "consume-race")
+	server.runner.mu.Lock()
+	racing.armed.Store(true)
+	server.runner.tests[runID].preparedWaitAbort = "prepared run cannot start: the execution term rotates"
+	server.runner.mu.Unlock()
+	select {
+	case err := <-backend.result:
+		if err != nil {
+			t.Fatalf("ready loop after a consume won the race = %v, want the run to go on", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the ready loop did not end")
+	}
+	if p, err := durable.(storage.PreparationStore).GetPreparation(ready.ID); err != nil || p.State != "consumed" {
+		t.Fatalf("preparation = %+v (%v), want consumed", p, err)
+	}
+}
+
+// Review round 5, L1: lapse evidence for a term that has already been
+// rotated (a keeper pass whose claim round trip straddled the rotation) does
+// not fail the new term's prepared runs: that term did not lapse.
+func TestStaleLapseDoesNotAskTheNewTermsPreparedRunToGiveWay(t *testing.T) {
+	runner, store, leadership, generation, owner := rotationTestRunner(t)
+	renewalErr := expiredTargetEpochError(generation, "gen-a:9091")
+	if !runner.rebindLapsedExecutionTerm(context.Background(), generation, owner, map[string]struct{}{"gen-a:9091": {}}) {
+		t.Fatal("the first lapse did not rotate the term")
+	}
+	next, nextOwner := waitForRotatedTerm(t, leadership, generation, owner)
+	if next == generation || nextOwner == owner {
+		t.Fatal("term not rotated")
+	}
+	test := &ManagedTest{ID: "prepared-new-term", Name: "prepared-new-term", Status: "INITIALIZING", preparationID: "prep-new", preparedWaiting: true,
+		GeneratorShards: []GeneratorShardSummary{{Group: "g", Target: "gen-a:9091", VUsers: 1}}}
+	if err := store.SaveTest(&storage.TestRecord{ID: test.ID, Name: test.ID, Status: test.Status, StartTime: time.Now(), Groups: []any{}}); err != nil {
+		t.Fatal(err)
+	}
+	runner.mu.Lock()
+	runner.tests[test.ID] = test
+	runner.mu.Unlock()
+	// A late keeper pass of the OLD term reports the old generation lapsed.
+	_ = runner.recoverExpiredGeneratorEpoch(context.Background(), generation, owner, renewalErr)
+	runner.mu.RLock()
+	abort := test.preparedWaitAbort
+	runner.mu.RUnlock()
+	if abort != "" {
+		t.Fatalf("stale lapse evidence of generation %d (current %d) failed the new term's prepared run: %q", generation, next, abort)
 	}
 }

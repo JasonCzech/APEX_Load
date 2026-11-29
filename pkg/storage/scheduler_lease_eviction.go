@@ -10,32 +10,42 @@ import (
 
 // A frozen or partitioned lease holder can keep the lease row locked inside a
 // fenced transaction long after its lease expired: the server-side limits a
-// bound fence sets restart with every statement and idle gap (they must not
-// end legitimate work before the holder's deadline), and on PostgreSQL 16 and
-// earlier nothing ends the transaction as a whole. The holder's writes can no
-// longer commit (its fence refuses them once its deadline has passed), but
-// the lock it holds keeps the successor from acquiring. So the successor
-// evicts it: an acquirer that finds the lease expired by the database clock
-// and cannot get the row lock terminates the fenced writers that hold it
-// (review rounds 3 and 4).
+// fence sets restart with every statement and idle gap (they must not end
+// legitimate work before the holder's deadline), and on PostgreSQL 16 and
+// earlier nothing ends the transaction as a whole. The lock it holds keeps
+// the successor from acquiring. So the successor evicts it: an acquirer that
+// finds the lease expired by the database clock and cannot get the row lock
+// terminates the fenced writers that hold it (review rounds 3 to 5).
 //
 // The holders are identified by the tag every PostgreSQL fenced transaction
-// carries once it holds the lease row (postgresFenceTag): the lease, the
-// writer's owner and the writer's deadline, in the backend's
-// application_name. Only a backend tagged for this lease, by an owner other
-// than the acquirer, with a deadline already passed by the database clock is
-// terminated, and only while the lease row is expired and names another
-// owner. That is exactly a fenced writer whose writes would be refused
-// anyway, whenever its transaction began (bound or not). A renewal, a
-// contender's acquisition and any other transaction carry no tag and are
-// never terminated; a row locked by several transactions (MultiXact) needs no
+// carries once it holds the lease row (postgresFenceTag): this
+// installation's lease (the lease table's oid and the lease name, so another
+// installation's schema in the same database never matches), the writer's
+// owner and the writer's deadline, in the backend's application_name. Only a
+// backend tagged for this lease, by an owner other than the acquirer, with a
+// deadline already passed by the database clock is terminated, and only while
+// the lease row is expired and names another owner. A renewal, a contender's
+// acquisition and any other transaction carry no tag and are never
+// terminated; a row locked by several transactions (MultiXact) needs no
 // special case.
+//
+// What terminating does to the writer: a bound writer's deadline is its own
+// local deadline, after which its fence refuses to commit, so nothing it
+// could still commit is lost. An unbound writer (its store knows no local
+// deadline for its token) is tagged with the lease row's expiry instead; past
+// it, its commit would still have been accepted, so terminating it rolls back
+// work it may be doing, slowly but alive. It sees a failed write, as for any
+// lost session, and its lease has expired. Both kinds also end server side
+// without eviction: a bound fence's statement and idle limits, and an unbound
+// fence's idle limit (the time left until the lease's expiry plus the
+// slack), end a frozen holder after its deadline.
 //
 // Privileges: application_name is visible in pg_stat_activity to every role,
 // so finding the holder needs none. Terminating it needs the same role, or
 // membership in pg_signal_backend for replicas that connect as different
 // roles (never a superuser's backend). Without it the acquirer logs once
-// what to grant and keeps waiting, as before.
+// what to grant and keeps waiting, until the frozen holder's own idle limit
+// ends it.
 //
 // A remaining race: the tag is read and the backend signalled in one
 // statement, but not atomically. A transaction that ends in between, and
@@ -51,9 +61,10 @@ import (
 const postgresTakeoverLockProbe = time.Second
 
 // postgresEvictExpiredLeaseHolder terminates the tagged fenced writers of an
-// expired lease (see above). Parameters: lease name, acquirer owner token.
+// expired lease (see above). Parameters: lease name, acquirer owner token
+// (twice).
 var postgresEvictExpiredLeaseHolder = `WITH lease AS MATERIALIZED (
-	SELECT name, left(md5(name), 8) AS lease_hash
+	SELECT name, ` + postgresFenceLeaseIdentity("name") + ` AS lease_hash
 	FROM scheduler_leases
 	WHERE name = ? AND owner_id <> ? AND expires_at <= clock_timestamp()
 ), acquirer AS MATERIALIZED (
@@ -62,7 +73,7 @@ var postgresEvictExpiredLeaseHolder = `WITH lease AS MATERIALIZED (
 	SELECT activity.pid,
 		split_part(activity.application_name, '/', 2) AS lease_hash,
 		split_part(activity.application_name, '/', 3) AS owner_hash,
-		CASE WHEN activity.application_name ~ '^` + postgresFenceTagPrefix + `[0-9a-f]{8}/[0-9a-f]{16}/[0-9]{1,18}$'
+		CASE WHEN activity.application_name ~ '^` + postgresFenceTagPrefix + `[0-9a-f]{12}/[0-9a-f]{16}/[0-9]{1,18}$'
 			THEN CAST(split_part(activity.application_name, '/', 4) AS BIGINT) END AS deadline_ms
 	FROM pg_stat_activity activity
 	WHERE activity.datid = (SELECT oid FROM pg_database WHERE datname = current_database())

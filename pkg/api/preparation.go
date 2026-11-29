@@ -543,7 +543,11 @@ func (tr *TestRunner) awaitPreparedStart(test *ManagedTest) error {
 		test.preparedWaitAbort = ""
 		tr.mu.Unlock()
 	}()
-	ticker := time.NewTicker(250 * time.Millisecond)
+	poll := 250 * time.Millisecond
+	if tr.preparedReadyPollInterval > 0 {
+		poll = tr.preparedReadyPollInterval
+	}
+	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
 	for {
 		select {
@@ -563,17 +567,28 @@ func (tr *TestRunner) awaitPreparedStart(test *ManagedTest) error {
 			if current.State != "ready" {
 				return fmt.Errorf("preparation %s", current.State)
 			}
+			// endReady ends the wait with the preparation moved to state. A
+			// consume that committed after this tick's read wins: the
+			// transition then fails, the latest row says consumed, and the
+			// run goes on.
+			endReady := func(state string, cause error) error {
+				if _, err := tr.transitionPreparation(current.ID, "ready", state, current.Revision, current.OwnerFence, nil); err != nil {
+					if latest, getErr := store.GetPreparation(current.ID); getErr == nil && latest.State == "consumed" {
+						return nil
+					}
+				}
+				return cause
+			}
 			if !current.ExpiresAt.After(time.Now()) {
-				_, _ = tr.transitionPreparation(current.ID, "ready", "expired", current.Revision, current.OwnerFence, nil)
-				return errors.New("preparation expired")
+				return endReady("expired", errors.New("preparation expired"))
 			}
 			if lapseErr := tr.preparedRunGeneratorLapse(test); lapseErr != nil {
-				// The prepared placement is gone: its generators let this
-				// term's generation lapse. Waiting would only keep the run
-				// INITIALIZING, which blocks the HA-20 term rotation (and so
-				// keeps the start gate closed) for the rest of the TTL.
-				_, _ = tr.transitionPreparation(current.ID, "ready", "failed", current.Revision, current.OwnerFence, nil)
-				return lapseErr
+				// The prepared placement is gone (its generators let this
+				// term's generation lapse), or a rotation asked the run to
+				// give way. Waiting would only keep the run INITIALIZING,
+				// which blocks the HA-20 term rotation (and so keeps the
+				// start gate closed) for the rest of the TTL.
+				return endReady("failed", lapseErr)
 			}
 		}
 	}
@@ -619,6 +634,14 @@ func (tr *TestRunner) consumePreparation(id string, opts StartTestOptions) error
 	test := tr.tests[id]
 	if test == nil || test.Status != "INITIALIZING" || test.preparationID != p.ID || test.executionFence != p.OwnerFence || test.executionCtx == nil || test.executionCtx.Err() != nil || !preparationAllocationMatches(test, p) {
 		return storage.ErrPreparationConflict
+	}
+	if test.preparedWaitAbort != "" {
+		// An HA-20 rotation asked this prepared run to give way; its ready
+		// loop fails it within a tick. Refused like a start while no
+		// generator is usable (503, Retry-After); the preparation is left to
+		// that loop. Checked under tr.mu, where the rotation sets it, so a
+		// consume either commits before the request or is refused.
+		return fmt.Errorf("%s (%w)", test.preparedWaitAbort, errNoUsableGenerator)
 	}
 	snapshot, _ := applyTestStartedByActor(test, opts.actor)
 	err = tr.trackDurableWrite(func() error {

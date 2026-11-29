@@ -288,7 +288,12 @@ func (tr *TestRunner) rotateLapsedExecutionTermLocked(ctx context.Context, gener
 		// placement and cannot be handed over. Fail them (their ready loops
 		// end within a tick); the keeper's next pass rotates. A lapse is never
 		// held up for a preparation's TTL, whichever generators the prepared
-		// runs are on.
+		// runs are on. Only for the current term, and only when a rotation
+		// could follow: lapse evidence of a term already rotated (a stale
+		// keeper pass) must not fail the new term's prepared runs.
+		if claimGeneration, claimOwner, _, err := tr.generatorExecutionClaim(); err != nil || claimGeneration != generation || claimOwner != owner || !tr.leadership.termRotatable(generation, owner) {
+			return false
+		}
 		for _, test := range prepared {
 			if test.preparedWaitAbort == "" {
 				test.preparedWaitAbort = fmt.Sprintf("prepared run cannot start: execution generation %d lapsed on a load generator and the execution term rotates", generation)
@@ -431,6 +436,28 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 // the rest, connection setup included, at the local deadline itself, so it
 // always fires after the fence and a COMMIT refused at the fence is reported
 // as such (not committed) rather than as a client-side cancellation.
+// termRotatable reports whether rotateExecutionTerm could rotate the exact
+// term (generation, owner) now: this replica leads under it, no loss is
+// pending, it is not reconciling, its lease has not expired locally, and it
+// is outside the last tenth of the TTL (ownTermChangeContext). It does not
+// take tickMu, so a renewal may still change the answer; callers use it to
+// avoid side effects for a term that cannot rotate (a stale keeper pass).
+func (l *executionLeadership) termRotatable(generation uint64, owner string) bool {
+	if l == nil {
+		return false
+	}
+	now := l.now()
+	l.mu.Lock()
+	current := l.leader.Load() && l.pendingLoss == 0 && !l.reconciling.Load() &&
+		l.durableGeneration == generation && l.leaseOwnerID == owner && !l.leaseExpiredLocked(now)
+	l.mu.Unlock()
+	if !current {
+		return false
+	}
+	remaining, known := l.localLeaseDeadlineRemaining(executionLeaseName, owner)
+	return known && remaining > 0
+}
+
 func (l *executionLeadership) ownTermChangeContext(parent context.Context, owner string) (context.Context, context.CancelFunc, bool) {
 	remaining, known := l.localLeaseDeadlineRemaining(executionLeaseName, owner)
 	if !known || remaining <= 0 {
