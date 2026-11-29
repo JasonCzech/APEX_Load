@@ -345,11 +345,13 @@ func TestLeaseOwnerClassificationForTheRefusalRule(t *testing.T) {
 			t.Errorf("peerLeaseOwnerLocked(%q) = %v, want %v", c.owner, got, c.peer)
 		}
 	}
+	// Review round 17: however many attempts are tainted, an own token
+	// before them stays this replica's own (no taint-everything fallback).
 	after.taintedLeaseAttempts = nil
-	for range maxTaintedLeaseAttempts + 1 {
+	for range maxTaintedLeaseAttemptRanges + 1 {
 		after.taintLeaseTokenLocked(after.nextLeaseOwnerIDLocked())
 	}
-	if !after.taintedAllLeaseAttempts || after.taintedLeaseAttempts != nil || !after.peerLeaseOwnerLocked(own) {
-		t.Fatalf("a full taint set did not taint every own token: all %v, set %d", after.taintedAllLeaseAttempts, len(after.taintedLeaseAttempts))
+	if len(after.taintedLeaseAttempts) != 1 || after.peerLeaseOwnerLocked(own) {
+		t.Fatalf("consecutive tainted attempts: %d ranges, own token counted as a peer: %v", len(after.taintedLeaseAttempts), after.peerLeaseOwnerLocked(own))
 	}
 }

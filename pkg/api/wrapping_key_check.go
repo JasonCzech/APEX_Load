@@ -526,10 +526,57 @@ func (c *wrappingKeyCheck) leadingRefusal() error {
 	return c.refusedWhileLeading
 }
 
-func (c *wrappingKeyCheck) recordLeadingRefusal(err error) {
+// The methods below each change the mismatch and the leading refusal in one
+// critical section. The contention block (promoteLeadingRefusal, run by the
+// leadership's tick) and the background recheck (the others) run
+// concurrently; split into separate sections, a block could record a refusal
+// as the mismatch after a recheck accepted the key and exited, leaving the
+// controller unable to contend until a restart.
+
+// recordRefusalWhileLeading records err as a refusal seen while leading. A
+// refusal recorded as the mismatch while the leader bit was briefly clear is
+// this leader's own, not a block, and is cleared. It reports whether no
+// leading refusal was recorded before.
+func (c *wrappingKeyCheck) recordRefusalWhileLeading(err error) bool {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	first := c.refusedWhileLeading == nil
 	c.refusedWhileLeading = err
-	c.mu.Unlock()
+	if errors.Is(c.mismatch, errInstallationWrappingKeyRefused) {
+		c.mismatch = nil
+	}
+	return first
+}
+
+// promoteLeadingRefusal turns a recorded leading refusal into the mismatch
+// that closes the contend gate, only if one is still recorded (a recheck that
+// accepted the key, or recorded a mismatch of its own, meanwhile wins).
+func (c *wrappingKeyCheck) promoteLeadingRefusal() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.refusedWhileLeading == nil {
+		return
+	}
+	c.mismatch = c.refusedWhileLeading
+	c.refusedWhileLeading = nil
+}
+
+// recordMismatch records a check's mismatch, which replaces a leading
+// refusal.
+func (c *wrappingKeyCheck) recordMismatch(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.mismatch = err
+	c.refusedWhileLeading = nil
+}
+
+// accept records that a check accepted the key: no mismatch and no leading
+// refusal.
+func (c *wrappingKeyCheck) accept() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.mismatch = nil
+	c.refusedWhileLeading = nil
 }
 
 // wrappingKeyCondition names the kind of a check's refusal, for logging each
@@ -656,12 +703,7 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 	s.leadership.setContendGate(func() bool { return s.wrappingKey.mismatchError() == nil })
 	s.leadership.setLeadingRefusalHooks(
 		func() bool { return s.wrappingKey.leadingRefusal() != nil },
-		func() {
-			if refusal := s.wrappingKey.leadingRefusal(); refusal != nil {
-				s.wrappingKey.record(refusal)
-				s.wrappingKey.recordLeadingRefusal(nil)
-			}
-		})
+		s.wrappingKey.promoteLeadingRefusal)
 	store, ok := s.store.(installationKeyCanaryStore)
 	if !ok || store == nil {
 		return true
@@ -842,13 +884,7 @@ func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store insta
 						return
 					}
 					leading = true
-					first = s.wrappingKey.leadingRefusal() == nil
-					s.wrappingKey.recordLeadingRefusal(err)
-					if errors.Is(s.wrappingKey.mismatchError(), errInstallationWrappingKeyRefused) {
-						// Recorded while the bit was briefly clear: it is this
-						// leader's refusal, not a block.
-						s.wrappingKey.record(nil)
-					}
+					first = s.wrappingKey.recordRefusalWhileLeading(err)
 				})
 				if leading {
 					if first {
@@ -861,8 +897,7 @@ func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store insta
 			}
 			if errors.Is(err, errInstallationWrappingKeyMismatch) {
 				first := wrappingKeyCondition(s.wrappingKey.mismatchError()) != wrappingKeyCondition(err)
-				s.wrappingKey.record(err)
-				s.wrappingKey.recordLeadingRefusal(nil)
+				s.wrappingKey.recordMismatch(err)
 				if first {
 					remediation := wrappingKeyMismatchGuidance
 					switch {
@@ -893,8 +928,7 @@ func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store insta
 			} else if unverified {
 				slog.Info("verified the wrapping key against this installation")
 			}
-			s.wrappingKey.record(nil)
-			s.wrappingKey.recordLeadingRefusal(nil)
+			s.wrappingKey.accept()
 			s.recordWrappingKeyStatus(status)
 			switch {
 			case status.previousUnrecorded == 0:

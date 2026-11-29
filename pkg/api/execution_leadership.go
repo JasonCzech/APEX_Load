@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -185,29 +187,39 @@ type executionLeadership struct {
 	blockLeadingRefusal   func()
 	// lastOwnerOwn is set while the latest lease-row owner this replica knows
 	// of is one of its own tokens with no other controller after it: from an
-	// acquisition or renewal (installLeaseTermLocked) until a contention
-	// attempt learns otherwise or is refused without learning who holds the
-	// row, or relinquish (guarded by mu). It only decides whether a refusal
-	// seen while not leading is recorded as a leading one
+	// acquisition or renewal (installLeaseTermLocked) until an attempt learns
+	// that another controller's token is or was on the row (an acquisition's
+	// previous owner, the holder read after a refused attempt, a refused
+	// renewal, a renewal that followed another term), or relinquish (guarded
+	// by mu). An attempt that cannot tell (a store error, a holder read that
+	// fails or has no time left) leaves it as it is. It only decides whether
+	// a refusal seen while not leading is recorded as a leading one
 	// (withLeadingForRefusal); it never opens contention by itself, because
 	// the decision at contention reads the row (lastLeaseOwnerDecision).
 	lastOwnerOwn bool
 	// taintedLeaseAttempts lists tokens of this process whose predecessor on
 	// the lease row is another controller's or unknown since this replica
 	// last led (an acquisition answered with a peer predecessor but not
-	// installed, or an attempt that failed with its answer lost, so it may
-	// have committed). A row naming one counts as another controller's
-	// (peerLeaseOwnerLocked). taintedAllLeaseAttempts replaces the set once
-	// it reaches maxTaintedLeaseAttempts (guarded by mu; cleared when the
-	// replica leads).
-	taintedLeaseAttempts    map[uint64]struct{}
-	taintedAllLeaseAttempts bool
-	tickMu                  sync.Mutex
+	// installed, a leader's renewal that followed another term, or an attempt
+	// that failed with its answer lost, so it may have committed). A row naming one counts as another controller's
+	// (peerLeaseOwnerLocked). It holds sorted, disjoint, non-adjacent ranges
+	// of attempt numbers, so the consecutive attempts of a store outage
+	// collapse into one; at most maxTaintedLeaseAttemptRanges of them
+	// (taintLeaseTokenLocked). Guarded by mu; cleared when the replica leads.
+	taintedLeaseAttempts []leaseAttemptRange
+	tickMu               sync.Mutex
 }
 
-// maxTaintedLeaseAttempts bounds taintedLeaseAttempts: past it every token of
-// this process counts as another controller's until this replica leads again.
-const maxTaintedLeaseAttempts = 1024
+// leaseAttemptRange is an inclusive range of this process's acquisition
+// attempts (nextLeaseOwnerIDLocked).
+type leaseAttemptRange struct {
+	first, last uint64
+}
+
+// maxTaintedLeaseAttemptRanges bounds taintedLeaseAttempts. Past it the two
+// ranges closest to each other are merged (taintLeaseTokenLocked); there is
+// no taint-everything fallback.
+const maxTaintedLeaseAttemptRanges = 1024
 
 // withLeadingForRefusal runs fn with l.mu held, telling it whether a refusal
 // of this replica's active wrapping key seen now is seen while leading: it
@@ -273,29 +285,65 @@ func (l *executionLeadership) peerLeaseOwnerLocked(owner string) bool {
 		return false
 	}
 	attempt, own := l.ownLeaseAttemptLocked(owner)
-	if !own || l.taintedAllLeaseAttempts {
+	if !own {
 		return true
 	}
-	_, tainted := l.taintedLeaseAttempts[attempt]
-	return tainted
+	ranges := l.taintedLeaseAttempts
+	i := sort.Search(len(ranges), func(i int) bool { return ranges[i].last >= attempt })
+	return i < len(ranges) && ranges[i].first <= attempt
 }
 
 // taintLeaseTokenLocked records that token, one of this process's, follows
 // another controller or an unknown owner on the lease row. l.mu must be held.
+//
+// Attempts are kept as merged ranges: a store outage taints one attempt per
+// tick, all consecutive, so it adds a single range however long it lasts.
+// Ranges are only separated by attempts that were not tainted: attempts the
+// row refused (they never committed, so no row can name them) and acquisitions
+// that followed an own token but were not installed (stale, too late, or
+// under a closed gate; released, but a release can fail). Past
+// maxTaintedLeaseAttemptRanges the two ranges with the smallest gap between
+// them are merged, tainting that gap too. That can only make the rule more
+// conservative, and only between tainted attempts: a gap attempt the row may
+// name then counts as another controller's (it blocks a leading refusal
+// instead of keeping it), one it cannot name changes nothing, and tokens
+// before the first range (the ended term's own token, installed before any
+// taint, since installing clears the set) or after the last keep their
+// classification.
 func (l *executionLeadership) taintLeaseTokenLocked(token string) {
 	attempt, own := l.ownLeaseAttemptLocked(token)
-	if !own || l.taintedAllLeaseAttempts {
+	if !own {
 		return
 	}
-	if len(l.taintedLeaseAttempts) >= maxTaintedLeaseAttempts {
-		l.taintedLeaseAttempts = nil
-		l.taintedAllLeaseAttempts = true
+	ranges := l.taintedLeaseAttempts
+	i := sort.Search(len(ranges), func(i int) bool { return ranges[i].last >= attempt })
+	if i < len(ranges) && ranges[i].first <= attempt {
 		return
 	}
-	if l.taintedLeaseAttempts == nil {
-		l.taintedLeaseAttempts = make(map[uint64]struct{})
+	extendsPrevious := i > 0 && ranges[i-1].last+1 == attempt
+	extendsNext := i < len(ranges) && attempt+1 == ranges[i].first
+	switch {
+	case extendsPrevious && extendsNext:
+		ranges[i-1].last = ranges[i].last
+		ranges = slices.Delete(ranges, i, i+1)
+	case extendsPrevious:
+		ranges[i-1].last = attempt
+	case extendsNext:
+		ranges[i].first = attempt
+	default:
+		ranges = slices.Insert(ranges, i, leaseAttemptRange{first: attempt, last: attempt})
 	}
-	l.taintedLeaseAttempts[attempt] = struct{}{}
+	if len(ranges) > maxTaintedLeaseAttemptRanges {
+		closest := 0
+		for j := 1; j+1 < len(ranges); j++ {
+			if ranges[j+1].first-ranges[j].last < ranges[closest+1].first-ranges[closest].last {
+				closest = j
+			}
+		}
+		ranges[closest].last = ranges[closest+1].last
+		ranges = slices.Delete(ranges, closest+1, closest+2)
+	}
+	l.taintedLeaseAttempts = ranges
 }
 
 // lastLeaseOwnerDecision applies the wrapping-key refusal rule to what one
@@ -501,6 +549,10 @@ func (l *executionLeadership) Run(ctx context.Context) {
 // peer there blocks: the acquired term is released and never installed, as
 // for a gate that closed during the call. An attempt that fails, or a holder
 // read that fails or has no time left, decides nothing that tick.
+//
+// A leader's renewal that the store answers by taking an expired row over
+// from another owner (renewalFollowsAnotherTermLocked) ends the term: the
+// replica steps down and releases the token instead of leading on under it.
 func (l *executionLeadership) tick() {
 	if l == nil || l.store == nil {
 		return
@@ -518,12 +570,16 @@ func (l *executionLeadership) tick() {
 		l.mu.Unlock()
 		return
 	}
+	// bootstrapToken: a token minted while leading, which continues no term
+	// of its own (renewalFollowsAnotherTermLocked does not apply).
+	bootstrapToken := false
 	if !l.leader.Load() {
 		l.nextLeaseOwnerIDLocked()
 	} else if l.leaseOwnerID == "" {
 		// Compatibility for tests/bootstrap paths that install leader state
 		// directly. Normal acquisitions always take the branch above.
 		l.nextLeaseOwnerIDLocked()
+		bootstrapToken = true
 	}
 	leaseOwnerID := l.leaseOwnerID
 	transitionGeneration := l.generation
@@ -637,14 +693,24 @@ func (l *executionLeadership) tick() {
 		// Another token holds an unexpired lease. We are not the leader, and
 		// the database row no longer names this token, so the store may refuse
 		// its fenced writes without locking the row.
+		//
+		// Who holds the row matters, not leading, while a leading refusal is
+		// recorded (another controller there blocks it now) or while the
+		// row's last owner is known to be this replica's own (lastOwnerOwn: a
+		// refusal the recheck sees before the next attempt is a leading one
+		// only while it still is). The holder may be another controller, or
+		// one of this replica's own tokens: an ambiguous term end of its own
+		// whose release failed too (an idle release; a rotation that stepped
+		// down, whose releases queue behind the loss cleanup), or the gap
+		// after a watchdog or renewal-outage step-down, while the row's
+		// expiry has not passed yet. A holder of its own keeps lastOwnerOwn,
+		// another controller ends it, and a read that cannot tell changes
+		// nothing (lastLeaseOwnerDecision).
 		l.mu.Lock()
-		decide := !wasLeader && l.leadingRefusalPendingLocked()
+		decide := !wasLeader && (l.leadingRefusalPendingLocked() || l.lastOwnerOwn)
 		l.mu.Unlock()
 		peer, known := false, false
 		if decide {
-			// The holder may be another controller, or one of this replica's
-			// own tokens (an ambiguous term end of its own whose release
-			// failed too, which expires within a TTL).
 			peer, known = l.leaseHolderIsPeer(callDeadline)
 		}
 		l.mu.Lock()
@@ -652,10 +718,13 @@ func (l *executionLeadership) tick() {
 		if l.localDeadlineOwnerID == leaseOwnerID {
 			l.localDeadlineRevoked = true
 		}
-		if decide {
+		switch {
+		case decide:
 			l.lastLeaseOwnerDecision(peer, known)
-		} else {
-			// Someone this attempt did not identify holds the row.
+		case wasLeader:
+			// A renewal refused: an unexpired token other than this term's
+			// holds the row. No earlier token of this process can follow the
+			// term's own acquisition, so it is another controller's.
 			l.lastOwnerOwn = false
 		}
 		l.mu.Unlock()
@@ -684,6 +753,36 @@ func (l *executionLeadership) tick() {
 		return
 	}
 	l.mu.Lock()
+	if wasLeader && !bootstrapToken && l.renewalFollowsAnotherTermLocked(leaseOwnerID, leaseTerm) {
+		// The renewal took the row over instead of renewing it: the database
+		// expiry passed before this replica's local deadline, and another
+		// owner held the row in between (the row's generation moved on, or it
+		// named another token just before). This term ended there; keeping
+		// it would continue under a generation another controller's fenced
+		// writes may already have used. Step down (the ordinary loss
+		// cleanup) and release the exact token after it, never installing
+		// the term. For the wrapping-key refusal rule the row now names this
+		// token after that owner.
+		peer := !leaseTerm.PreviousOwnerKnown || l.peerLeaseOwnerLocked(leaseTerm.PreviousOwnerID)
+		if peer {
+			l.taintLeaseTokenLocked(leaseOwnerID)
+		}
+		l.lastLeaseOwnerDecision(peer, true)
+		steppedDown := l.transitionToFollowerLocked()
+		releaseNow := !l.releaseAfterPendingLossLocked(leaseOwnerID)
+		termGeneration := l.durableGeneration
+		l.mu.Unlock()
+		if releaseNow {
+			if releaseErr := l.releaseLeaseToken(leaseOwnerID); releaseErr != nil {
+				slog.Warn("failed to release an execution lease renewal that followed another term", "owner", leaseOwnerID, "err", releaseErr)
+			}
+		}
+		if steppedDown {
+			slog.Warn("execution leadership lost: the lease expired in the database and another owner held it before this renewal", "owner", leaseOwnerID,
+				"generation", termGeneration, "renewed_generation", leaseTerm.Generation, "previous_owner", leaseTerm.PreviousOwnerID)
+		}
+		return
+	}
 	if !wasLeader && (refusalBlocked || (l.contendGate != nil && !l.contendGate())) {
 		// This replica may not lead under the acquired term: a leading
 		// refusal just became the contention block (another controller held
@@ -711,6 +810,23 @@ func (l *executionLeadership) tick() {
 	}
 }
 
+// renewalFollowsAnotherTermLocked reports whether a renewal of this
+// replica's current term, answered as acquired, did not continue that term:
+// the store renews a row that still names the token in place (same
+// generation, the token itself as the row's previous owner, on SQLite and
+// PostgreSQL alike), and takes it over only once it expired in the database
+// under another owner (generation advanced, that owner reported as the
+// previous one). A store that reports no generation (zero) or no previous
+// owner is judged on what it does report. An HA-20 rotation installs its new
+// term itself (rotateExecutionTerm), so the next renewal continues that one.
+// l.mu must be held.
+func (l *executionLeadership) renewalFollowsAnotherTermLocked(leaseOwnerID string, leaseTerm *storage.SchedulerLease) bool {
+	if leaseTerm.PreviousOwnerKnown && leaseTerm.PreviousOwnerID != leaseOwnerID {
+		return true
+	}
+	return l.durableGeneration != 0 && leaseTerm.Generation != 0 && leaseTerm.Generation != l.durableGeneration
+}
+
 // installLeaseTermLocked records a term the database confirmed for
 // leaseOwnerID (an acquisition, a renewal, or a same-process term rotation)
 // and, when this replica was not leading, opens a new leadership epoch: a
@@ -736,7 +852,6 @@ func (l *executionLeadership) installLeaseTermLocked(leaseOwnerID string, leaseT
 	// its own, and no earlier token's predecessor matters any more.
 	l.lastOwnerOwn = true
 	l.taintedLeaseAttempts = nil
-	l.taintedAllLeaseAttempts = false
 	if l.leader.Load() {
 		return false
 	}

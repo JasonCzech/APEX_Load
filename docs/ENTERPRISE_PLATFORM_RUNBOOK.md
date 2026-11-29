@@ -294,9 +294,14 @@ single-owner even though read/API traffic is multi-replica. With
 owner token, expiry, and monotonic generation. Execution-state writes verify the
 owner/generation in the same database transaction; a newly elected replica stays
 unadmitted until durable recovery finishes, and leadership loss synchronously
-closes admission. Local runs and default `fail` policy distributed runs stop;
-armed `continue` policy distributed runs can be handed off to a successor within
-the bounded adoption grace.
+closes admission. A renewal continues the leader's term only while the lease
+row still names its token: if the lease expired in the database before the
+controller's own deadline and another controller held it meanwhile, the
+renewal does not carry the term on under a later generation; the controller
+steps down (ordinary loss handling), releases the lease, and contends afresh.
+Local runs and default `fail` policy distributed runs stop; armed `continue`
+policy distributed runs can be handed off to a successor within the bounded
+adoption grace.
 
 The execution owner gates scenario and execution-plan materialization, queued-run
 promotion/reconciliation, provisioning recovery, usage-accounting cadence,
@@ -430,19 +435,22 @@ mismatch: it says nothing about which key the installation knows. The rules:
   from the lease row's last owner: the database reports the owner the row
   named before an acquisition, in the same transaction, and after an attempt
   refused because the lease is held the controller reads the holder, within
-  that attempt's time. If the last owner is another controller (an earlier run
-  of the same controller counts as one; after a restart no refusal is
-  remembered and the start-up check decides), or an attempt of the
-  controller's own whose predecessor it could not learn (a database error lost
-  that attempt's answer), the refusal becomes the block above, and a lease
-  just acquired is released unused. If the last owner is the controller's own
-  term, it contends and leads again, readiness still degraded: ending a term of
-  its own (releasing an idle term to recover load generators whose execution
-  epoch lapsed, or an in-place term rotation that steps down because the
-  database's answer to its commit was an error or came too late), a renewal
-  outage past its local deadline, a failed recovery and the like are no loss
-  while no other controller took the lease, however long ago the term ended.
-  An attempt that fails with a database error, or a holder read that fails or
+  that attempt's time (also while no refusal is recorded yet, so that a
+  holder of its own, such as an ended term of its own whose release failed,
+  keeps a refusal seen next a leading one). If the last owner is another
+  controller (an earlier run of the same controller counts as one; after a
+  restart no refusal is remembered and the start-up check decides), or an
+  attempt of the controller's own whose predecessor it could not learn (a
+  database error lost that attempt's answer), the refusal becomes the block
+  above, and a lease just acquired is released unused. If the last owner is
+  the controller's own term, it contends and leads again, readiness still
+  degraded: ending a term of its own (releasing an idle term to recover load
+  generators whose execution epoch lapsed, or an in-place term rotation that
+  steps down because the database's answer to its commit was an error or came
+  too late), a renewal outage past its local deadline, a failed recovery and
+  the like are no loss while no other controller took the lease, however long
+  ago the term ended and however many of its attempts failed since. An
+  attempt that fails with a database error, or a holder read that fails or
   runs out of time, decides nothing; the next attempt, one renewal interval
   later (10 seconds by default), does.
 - The periodic check never blocks contention: a follower whose active key
