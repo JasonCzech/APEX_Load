@@ -175,6 +175,21 @@ type executionLeadership struct {
 	tickMu        sync.Mutex
 }
 
+// withLeaderBit runs fn with l.mu held, telling it whether this replica holds
+// the leader bit: it leads, including while the loss cleanup of its own
+// earlier term drains (a same-process rotation or reacquire), when IsLeader
+// reports false. Under l.mu it cannot interleave with tick's pre-contention
+// hook, gate and acquisition. fn must not call back into l.
+func (l *executionLeadership) withLeaderBit(fn func(leading bool)) {
+	if l == nil {
+		fn(false)
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	fn(l.leader.Load())
+}
+
 // setBeforeContend installs beforeContend.
 func (l *executionLeadership) setBeforeContend(hook func()) {
 	if l == nil {

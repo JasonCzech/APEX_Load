@@ -68,7 +68,8 @@ func (s *projectLiveTableService) attachRun(ctx context.Context, test *ManagedTe
 		}
 		rt, err := s.acquire(ctx, run.projectID, b.ProjectTableID, "")
 		if err != nil {
-			return runAdoptionStoreError(err)
+			// acquire classifies its own store and key failures.
+			return err
 		}
 		defer s.release(rt)
 		if rt.term != run.projectTerm {

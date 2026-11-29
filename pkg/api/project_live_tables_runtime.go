@@ -221,7 +221,7 @@ func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expe
 	}
 	d, err := store.GetProjectLiveTable(ctx, project, id)
 	if err != nil {
-		return nil, err
+		return nil, runAdoptionStoreError(err)
 	}
 	if expected != "" && expected != d.CurrentInstanceID {
 		return nil, storage.ErrLiveTableConflict
@@ -315,11 +315,11 @@ func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expe
 	// the map entry avoids charging it twice during that bounded interval.
 	loadErr := func() error {
 		if err := store.ClaimProjectLiveTableInstance(ctx, project, d.CurrentInstanceID, liveStorageTerm(term)); err != nil {
-			return err
+			return runAdoptionStoreError(err)
 		}
 		recovery, err := store.ReadProjectLiveTableRecovery(ctx, project, d.CurrentInstanceID)
 		if err != nil {
-			return err
+			return runAdoptionStoreError(err)
 		}
 		rt.instance = recovery.Instance
 		bytes := len(recovery.Checkpoint) + len(recovery.Instance.SeedMetadata)
@@ -336,7 +336,10 @@ func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expe
 		}
 		rt.cipher, err = restoreLiveTableCipher(ctx, s.tr.continuityKeyWrapper, recovery.Instance.ID, metadata.Key)
 		if err != nil {
-			return err
+			// Classified as a run's key material is (its message kept): a key
+			// that cannot open it holds an adopted run at once, a key service
+			// that cannot answer is retried.
+			return runAdoptionKeyMarker(err)
 		}
 		var snapshot livetable.Snapshot
 		if err := rt.cipher.open(recovery.Checkpoint, projectTableAAD(recovery.Instance.ID, "checkpoint", recovery.Instance.CheckpointRevision), &snapshot); err != nil {
@@ -371,7 +374,7 @@ func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expe
 		rt.lastCheckpoint = recovery.Instance.CheckpointRevision
 		attachments, err := store.ListProjectLiveTableAttachments(ctx, project, id)
 		if err != nil {
-			return err
+			return runAdoptionStoreError(err)
 		}
 		for _, a := range attachments {
 			if a.InstanceID == rt.instance.ID {
