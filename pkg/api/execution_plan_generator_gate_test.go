@@ -640,6 +640,35 @@ func TestParallelExecutionPlanOwnFailedStartIsNotMistakenForAStartElsewhere(t *t
 	}
 }
 
+// Review round 3, L2: a waiting test started by hand that has already run to
+// a terminal status by the time the pass's own start finds it not startable
+// was started elsewhere: its outcome is its own, and the run is not failed.
+func TestParallelExecutionPlanRetryLeavesAFinishedHandStartedTestAlone(t *testing.T) {
+	f := newPlanGateFixture(t)
+	run, testID := f.materializedParallelRun(t, "exec-plan-run-parallel-hand-finished")
+	if err := f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(run, f.term); !errors.Is(err, errNoUsableGenerator) {
+		t.Fatalf("first handoff = %v, want a deferral", err)
+	}
+	f.closed.Store(false)
+	var once sync.Once
+	f.runner.beforeExecutionPlanStartMutation = func() {
+		once.Do(func() {
+			ranAt := time.Now().UTC()
+			f.runner.mu.Lock()
+			f.runner.tests[testID].Status = "COMPLETE"
+			f.runner.tests[testID].StartedAt = &ranAt
+			f.runner.mu.Unlock()
+		})
+	}
+	if err := f.runner.handoffParallelExecutionPlanTestsOnceWithTerm(run, f.term); err != nil {
+		t.Fatalf("retry racing a hand start that finished: %v", err)
+	}
+	status, entry := f.storedEntry(t, run.ID)
+	if status != "completed" || entry.Status != "created" || entry.Detail != "" {
+		t.Fatalf("after the race = %s %+v, want completed, created and unmarked", status, entry)
+	}
+}
+
 // A retry error made only of deferred starts backs off quietly; any other
 // error among them keeps the ordinary cadence and warning (review r3, R3-5).
 func TestExecutionPlanOnlyDeferredStartsSeparatesRealErrors(t *testing.T) {
@@ -662,8 +691,21 @@ func TestExecutionPlanOnlyDeferredStartsSeparatesRealErrors(t *testing.T) {
 	if !executionPlanOnlyDeferredStarts(errors.Join(errStartAdmissionEvidenceStale, storage.ErrSchedulerLeaseLocalDeadline)) {
 		t.Fatal("the start path's headroom refusal is not deferred")
 	}
-	if !executionPlanOnlyDeferredStarts(fmt.Errorf("%w: %w", storage.ErrSchedulerLeaseLocalDeadline, context.DeadlineExceeded)) {
+	if !executionPlanOnlyDeferredStarts(fmt.Errorf("persist: %w", &storage.LocalDeadlineError{Cause: context.DeadlineExceeded})) {
 		t.Fatal("the store's deadline annotation is not deferred")
+	}
+	// Review round 3, L1: a join that merely contains the bare sentinel next
+	// to a real failure (another plan run's) is not deferred only, nor is an
+	// untyped "%w: %w" pairing of the sentinel with a real cause.
+	real := fmt.Errorf("persist execution-plan entry failure: %w", errors.New("disk I/O error"))
+	var recoveryErr error
+	recoveryErr = errors.Join(recoveryErr, real)
+	recoveryErr = errors.Join(recoveryErr, storage.ErrSchedulerLeaseLocalDeadline)
+	if executionPlanOnlyDeferredStarts(recoveryErr) || executionPlanOnlyDeferredStarts(errors.Join(real, storage.ErrSchedulerLeaseLocalDeadline)) {
+		t.Fatal("join(real, ErrSchedulerLeaseLocalDeadline) classified as deferred only")
+	}
+	if executionPlanOnlyDeferredStarts(fmt.Errorf("%w: %w", storage.ErrSchedulerLeaseLocalDeadline, real)) {
+		t.Fatal("an untyped pairing of the sentinel with a real error classified as deferred only")
 	}
 	if !testexec.IsNotStartableError(fmt.Errorf("start: %w", testexec.StartableTestStatusError("INITIALIZING"))) || testexec.IsNotStartableError(errors.New("test is INITIALIZING")) {
 		t.Fatal("IsNotStartableError misclassifies")

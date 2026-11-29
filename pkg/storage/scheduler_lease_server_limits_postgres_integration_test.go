@@ -5,6 +5,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,10 +14,12 @@ import (
 )
 
 // When a fenced transaction is bound by its writer's local deadline, the
-// server itself enforces it: lock_timeout, statement_timeout and
-// idle_in_transaction_session_timeout are set to the time left in the same
-// round trip as the row lock. A client-side cancel needs a new connection and
-// can arrive seconds late on a slow link; these limits do not depend on it.
+// server enforces it too: lock_timeout is the time left and
+// statement_timeout and idle_in_transaction_session_timeout the time left plus
+// a slack, set in the same round trip as the row lock (PostgreSQL 17 and later
+// also get transaction_timeout). A client-side cancel needs a new connection
+// and can arrive seconds late on a slow link; these limits do not depend on
+// it.
 func TestPostgresFencedTransactionCarriesItsLocalDeadlineServerSide(t *testing.T) {
 	f := newSlowLeaseHolderFixture(t)
 	const leaseName = testExecutionLeaseName
@@ -35,15 +38,20 @@ func TestPostgresFencedTransactionCarriesItsLocalDeadlineServerSide(t *testing.T
 	if err := tx.QueryRowContext(context.Background(), `SELECT current_setting('lock_timeout'), current_setting('statement_timeout'), current_setting('idle_in_transaction_session_timeout')`).Scan(&lockTimeout, &statementTimeout, &idleTimeout); err != nil {
 		t.Fatal(err)
 	}
-	for name, value := range map[string]string{"lock_timeout": lockTimeout, "statement_timeout": statementTimeout, "idle_in_transaction_session_timeout": idleTimeout} {
+	lockMs, _ := postgresSettingMilliseconds(lockTimeout)
+	if lockMs <= 0 || lockMs > 2000 {
+		t.Fatalf("lock_timeout = %q, want the time left on the local deadline (at most 2s)", lockTimeout)
+	}
+	// The restarting limits are the time left plus the slack: never shorter
+	// than the time left, so they end no work before the deadline.
+	for name, value := range map[string]string{"statement_timeout": statementTimeout, "idle_in_transaction_session_timeout": idleTimeout} {
 		ms, ok := postgresSettingMilliseconds(value)
-		if !ok || ms <= 0 || ms > 2000 {
-			t.Fatalf("%s = %q, want the time left on the local deadline (at most 2s)", name, value)
+		if !ok || ms < lockMs || ms > 2000+postgresFenceServerSlack.Milliseconds() {
+			t.Fatalf("%s = %q, want the time left plus the slack (lock_timeout %q)", name, value, lockTimeout)
 		}
 	}
-	// PostgreSQL 17 and later hold the whole transaction to the deadline with
-	// transaction_timeout; earlier servers have no such setting and keep the
-	// per-statement limits to the slice (one second here).
+	// PostgreSQL 17 and later also hold the whole transaction to the deadline
+	// with transaction_timeout; earlier servers have no such setting.
 	var versionNum int
 	var transactionTimeout sql.NullString
 	if err := tx.QueryRowContext(context.Background(), `SELECT CAST(current_setting('server_version_num') AS INTEGER), current_setting('transaction_timeout', true)`).Scan(&versionNum, &transactionTimeout); err != nil {
@@ -54,13 +62,8 @@ func TestPostgresFencedTransactionCarriesItsLocalDeadlineServerSide(t *testing.T
 		if ms, ok := postgresSettingMilliseconds(transactionTimeout.String); !ok || ms <= 0 || ms > 2000 {
 			t.Fatalf("transaction_timeout = %q on PostgreSQL %d, want the time left", transactionTimeout.String, versionNum)
 		}
-	} else {
-		if transactionTimeout.Valid && transactionTimeout.String != "" {
-			t.Fatalf("transaction_timeout = %q on PostgreSQL %d, which has no such setting", transactionTimeout.String, versionNum)
-		}
-		if ms, _ := postgresSettingMilliseconds(statementTimeout); ms > postgresTimeoutMilliseconds(postgresFenceSlice(2*time.Second)) {
-			t.Fatalf("statement_timeout = %q on PostgreSQL %d, want at most the slice", statementTimeout, versionNum)
-		}
+	} else if transactionTimeout.Valid && transactionTimeout.String != "" {
+		t.Fatalf("transaction_timeout = %q on PostgreSQL %d, which has no such setting", transactionTimeout.String, versionNum)
 	}
 	// The limits are transaction-local.
 	if err := tx.Rollback(); err != nil {
@@ -75,8 +78,9 @@ func TestPostgresFencedTransactionCarriesItsLocalDeadlineServerSide(t *testing.T
 	}
 
 	// Behaviour, not only settings: an idle transaction holding the row lock
-	// after the bound fence query is ended by the server at the deadline, so
-	// another session can lock the row then, with no client-side cancel (the
+	// after the bound fence query is ended by the server shortly after the
+	// deadline (the idle limit is the time left plus the slack), so another
+	// session can lock the row then, with no client-side cancel (the
 	// transaction runs on a raw connection the store never cancels).
 	conn, err := f.a.db.db.Conn(context.Background())
 	if err != nil {
@@ -97,7 +101,7 @@ func TestPostgresFencedTransactionCarriesItsLocalDeadlineServerSide(t *testing.T
 	if owner != "owner-a" || uint64(generation) != term.Generation {
 		t.Fatalf("locked row = %q/%d", owner, generation)
 	}
-	time.Sleep(time.Second)
+	time.Sleep(400*time.Millisecond + postgresFenceServerSlack + 500*time.Millisecond)
 	lockCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	probe, err := f.raw.BeginTx(lockCtx, nil)
@@ -146,127 +150,188 @@ func TestPostgresSchedulerLeaseRenewalDoesNotWaitForTheMainPool(t *testing.T) {
 	}
 }
 
-// The server-side limits restart with every statement and idle gap, so they
-// are kept to a slice of the time left: a transaction whose client stops
-// issuing statements (frozen or partitioned) after a statement that crosses
-// the deadline releases the lease row within a slice of the deadline, not
-// the time left again (review round 2, M-a). The raw connection here is
-// never cancelled client side.
-func TestPostgresBoundFenceEndsAStoppedTransactionNearTheDeadline(t *testing.T) {
+// Review round 3, H1: the bound fence's server-side limits never fail
+// legitimate work before the writer's deadline. With 20 s left, a fenced
+// statement that waits 2.5 s on an unrelated row lock, and a 2.5 s idle gap
+// between statements, both succeed.
+func TestPostgresBoundFenceDoesNotFailLegitimateWorkBeforeTheDeadline(t *testing.T) {
 	f := newSlowLeaseHolderFixture(t)
 	const leaseName = testExecutionLeaseName
 	acquired, term, err := f.a.TryAcquireSchedulerLeaseTerm(leaseName, "owner-a", time.Time{}, 30*time.Second)
 	if err != nil || !acquired {
 		t.Fatalf("acquire = (%v, %v)", acquired, err)
 	}
-	conn, err := f.a.db.db.Conn(context.Background())
-	if err != nil {
+	if _, err := f.raw.Exec(`CREATE TABLE fence_work_probe (id INTEGER PRIMARY KEY, v INTEGER)`); err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
-	rawTx, err := conn.BeginTx(context.Background(), nil)
-	if err != nil {
+	if _, err := f.raw.Exec(`INSERT INTO fence_work_probe VALUES (1, 0)`); err != nil {
 		t.Fatal(err)
 	}
-	defer rawTx.Rollback()
-	const bound = 2 * time.Second
-	// The slice for two seconds left is one second (the floor).
-	const slice = time.Second
-	var owner string
-	var generation int64
-	var expiresAt, now time.Time
-	boundAt := time.Now()
-	if err := rawTx.QueryRowContext(context.Background(), rewriteSQL(postgresSchedulerLeaseBoundFenceQuery, storeDialectPostgres), postgresBoundFenceArgs(bound, leaseName)...).Scan(&owner, &generation, &expiresAt, &now); err != nil {
-		t.Fatal(err)
-	}
-	if uint64(generation) != term.Generation {
-		t.Fatalf("generation %d, want %d", generation, term.Generation)
-	}
-	// The writer stays active until just before its deadline, then starts a
-	// statement that would run far past it, and stops.
-	for time.Since(boundAt) < bound-300*time.Millisecond {
-		if _, err := rawTx.ExecContext(context.Background(), `SELECT 1`); err != nil {
-			t.Fatalf("statement before the deadline: %v", err)
+	unregister := f.a.RegisterSchedulerLeaseLocalDeadline(localDeadlineFor(leaseName, "owner-a", time.Now().Add(20*time.Second)))
+	defer unregister()
+
+	t.Run("row lock wait", func(t *testing.T) {
+		holder, err := f.raw.BeginTx(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(200 * time.Millisecond)
+		if _, err := holder.Exec(`SELECT 1 FROM fence_work_probe WHERE id = 1 FOR UPDATE`); err != nil {
+			t.Fatal(err)
+		}
+		released := make(chan struct{})
+		go func() {
+			defer close(released)
+			time.Sleep(2500 * time.Millisecond)
+			_ = holder.Rollback()
+		}()
+		defer func() { <-released }()
+		tx, err := f.a.beginExecutionLeaseTermTransactionContext(context.Background(), leaseName, "owner-a", term.Generation)
+		if err != nil || tx == nil {
+			t.Fatalf("begin fenced transaction = (%v, %v)", tx, err)
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`UPDATE fence_work_probe SET v = v + 1 WHERE id = 1`); err != nil {
+			t.Fatalf("fenced UPDATE waiting 2.5 s on a row lock failed with ~17 s left on the deadline: %v", err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+	})
+
+	t.Run("idle gap", func(t *testing.T) {
+		tx, err := f.a.beginExecutionLeaseTermTransactionContext(context.Background(), leaseName, "owner-a", term.Generation)
+		if err != nil || tx == nil {
+			t.Fatalf("begin fenced transaction = (%v, %v)", tx, err)
+		}
+		defer tx.Rollback()
+		time.Sleep(2500 * time.Millisecond)
+		if _, err := tx.Exec(`UPDATE fence_work_probe SET v = v + 1 WHERE id = 1`); err != nil {
+			t.Fatalf("fenced statement after a 2.5 s idle gap failed with ~15 s left on the deadline: %v", err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("commit after a 2.5 s idle gap: %v", err)
+		}
+	})
+}
+
+// A server-side timeout inside a bound fenced transaction (here an
+// operator's lower statement_timeout) is marked as the local deadline:
+// retryable, never a plain database failure.
+func TestPostgresBoundFenceMarksServerTimeoutsAsTheLocalDeadline(t *testing.T) {
+	f := newSlowLeaseHolderFixture(t)
+	const leaseName = testExecutionLeaseName
+	acquired, term, err := f.a.TryAcquireSchedulerLeaseTerm(leaseName, "owner-a", time.Time{}, 30*time.Second)
+	if err != nil || !acquired {
+		t.Fatalf("acquire = (%v, %v)", acquired, err)
 	}
-	sleepDone := make(chan error, 1)
-	go func() {
-		_, err := rawTx.ExecContext(context.Background(), `SELECT pg_sleep(30)`)
-		sleepDone <- err
-	}()
-	defer func() { <-sleepDone }()
-	// The server ends that statement a slice after it began, which aborts
-	// the transaction and releases its locks. The row is probed while the
-	// client is still waiting for it.
-	limit := bound + slice + 300*time.Millisecond
-	time.Sleep(time.Until(boundAt.Add(limit)))
-	lockCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	probe, err := f.raw.BeginTx(lockCtx, nil)
-	if err != nil {
+	unregister := f.a.RegisterSchedulerLeaseLocalDeadline(localDeadlineFor(leaseName, "owner-a", time.Now().Add(20*time.Second)))
+	defer unregister()
+	tx, err := f.a.beginExecutionLeaseTermTransactionContext(context.Background(), leaseName, "owner-a", term.Generation)
+	if err != nil || tx == nil {
+		t.Fatalf("begin fenced transaction = (%v, %v)", tx, err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`SET LOCAL statement_timeout = '200ms'`); err != nil {
 		t.Fatal(err)
 	}
-	defer probe.Rollback()
-	if _, err := probe.ExecContext(lockCtx, `SELECT 1 FROM scheduler_leases WHERE name = $1 FOR UPDATE NOWAIT`, leaseName); err != nil {
-		t.Fatalf("lease row still locked %v after bind with a %v bound (slice %v): %v", time.Since(boundAt).Round(time.Millisecond), bound, slice, err)
+	_, err = tx.Exec(`SELECT pg_sleep(2)`)
+	if !errors.Is(err, ErrSchedulerLeaseLocalDeadline) || !postgresLockOrStatementTimeout(err) {
+		t.Fatalf("statement ended by a server-side timeout = %v, want it marked as the local deadline with its cause", err)
+	}
+	var marked *LocalDeadlineError
+	if !errors.As(err, &marked) {
+		t.Fatalf("error %v is not the store's local-deadline annotation", err)
 	}
 }
 
-// The review's variant: the statement that crosses the deadline completes,
-// and the transaction then sits idle holding the row. The idle limit is the
-// slice too, so the row is released within two slices of the deadline (the
-// statement's run, then the idle gap), not the time left again.
-func TestPostgresBoundFenceEndsAnIdleTransactionAfterACrossingStatement(t *testing.T) {
+// holdLeaseRowAsTransaction locks the lease row in a transaction begun now
+// on its own connection and leaves it open, as a fenced transaction of a
+// holder that then froze. It returns the connection and transaction.
+func holdLeaseRowAsTransaction(t *testing.T, f slowLeaseHolderFixture, leaseName string) (*sql.Conn, *sql.Tx) {
+	t.Helper()
+	conn, err := f.raw.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	tx, err := conn.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback() })
+	if _, err := tx.ExecContext(context.Background(), `SELECT 1 FROM scheduler_leases WHERE name = $1 FOR UPDATE`, leaseName); err != nil {
+		t.Fatal(err)
+	}
+	return conn, tx
+}
+
+// Review round 3, H1: a frozen or partitioned holder that keeps the lease row
+// locked inside a fenced transaction after its lease expired is evicted by
+// the successor's acquisition, which then acquires promptly.
+func TestPostgresAcquisitionEvictsAnExpiredHolderThatKeepsTheRowLocked(t *testing.T) {
 	f := newSlowLeaseHolderFixture(t)
 	const leaseName = testExecutionLeaseName
-	acquired, term, err := f.a.TryAcquireSchedulerLeaseTerm(leaseName, "owner-a", time.Time{}, 30*time.Second)
-	if err != nil || !acquired {
+	if acquired, _, err := f.a.TryAcquireSchedulerLeaseTerm(leaseName, "owner-a", time.Time{}, time.Second); err != nil || !acquired {
 		t.Fatalf("acquire = (%v, %v)", acquired, err)
 	}
-	conn, err := f.a.db.db.Conn(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	rawTx, err := conn.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rawTx.Rollback()
-	const bound = 3 * time.Second
-	// The slice for three seconds left is one second (the floor).
-	const slice = time.Second
-	var owner string
-	var generation int64
-	var expiresAt, now time.Time
-	boundAt := time.Now()
-	if err := rawTx.QueryRowContext(context.Background(), rewriteSQL(postgresSchedulerLeaseBoundFenceQuery, storeDialectPostgres), postgresBoundFenceArgs(bound, leaseName)...).Scan(&owner, &generation, &expiresAt, &now); err != nil {
-		t.Fatal(err)
-	}
-	if uint64(generation) != term.Generation {
-		t.Fatalf("generation %d, want %d", generation, term.Generation)
-	}
-	for time.Since(boundAt) < bound-300*time.Millisecond {
-		if _, err := rawTx.ExecContext(context.Background(), `SELECT 1`); err != nil {
-			t.Fatalf("statement before the deadline: %v", err)
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	// Crosses the deadline but finishes inside the slice.
-	if _, err := rawTx.ExecContext(context.Background(), `SELECT pg_sleep(0.8)`); err != nil {
-		t.Fatalf("statement crossing the deadline: %v", err)
-	}
-	time.Sleep(time.Until(boundAt.Add(bound + 2*slice + 300*time.Millisecond)))
-	lockCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	_, holder := holdLeaseRowAsTransaction(t, f, leaseName)
+	time.Sleep(1300 * time.Millisecond) // the lease expires; the holder stays frozen
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	probe, err := f.raw.BeginTx(lockCtx, nil)
-	if err != nil {
+	started := time.Now()
+	acquired, lease, err := f.a.TryAcquireSchedulerLeaseTermContext(ctx, leaseName, "owner-b", time.Time{}, 30*time.Second)
+	if err != nil || !acquired || lease == nil || lease.OwnerID != "owner-b" {
+		t.Fatalf("takeover from a frozen expired holder = (%v, %+v, %v) after %v, want acquired", acquired, lease, err, time.Since(started))
+	}
+	if elapsed := time.Since(started); elapsed > postgresTakeoverLockProbe+3*time.Second {
+		t.Fatalf("takeover took %v, want about the lock probe (%v)", elapsed, postgresTakeoverLockProbe)
+	}
+	if _, err := holder.ExecContext(context.Background(), `SELECT 1`); err == nil {
+		t.Fatal("the evicted holder's transaction still works")
+	}
+}
+
+// A holder whose lease has not expired is never terminated, nor is a
+// transaction that began after the lease expired (a contender's acquisition),
+// nor the acquirer's own.
+func TestPostgresEvictionSparesLiveHoldersAndContenders(t *testing.T) {
+	f := newSlowLeaseHolderFixture(t)
+	const leaseName = testExecutionLeaseName
+	if acquired, _, err := f.a.TryAcquireSchedulerLeaseTerm(leaseName, "owner-a", time.Time{}, 30*time.Second); err != nil || !acquired {
+		t.Fatalf("acquire = (%v, %v)", acquired, err)
+	}
+	_, live := holdLeaseRowAsTransaction(t, f, leaseName)
+	if evicted, err := f.a.evictExpiredSchedulerLeaseHolder(context.Background(), leaseName, "owner-b"); err != nil || evicted != 0 {
+		t.Fatalf("eviction of an unexpired lease's holder = (%d, %v), want none", evicted, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if acquired, _, err := f.a.TryAcquireSchedulerLeaseTermContext(ctx, leaseName, "owner-b", time.Time{}, 30*time.Second); err != nil || acquired {
+		t.Fatalf("takeover of an unexpired lease = (%v, %v), want refused", acquired, err)
+	}
+	if _, err := live.ExecContext(context.Background(), `SELECT 1`); err != nil {
+		t.Fatalf("the live holder was terminated: %v", err)
+	}
+	if err := live.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	defer probe.Rollback()
-	if _, err := probe.ExecContext(lockCtx, `SELECT 1 FROM scheduler_leases WHERE name = $1 FOR UPDATE NOWAIT`, leaseName); err != nil {
-		t.Fatalf("lease row still locked %v after bind with a %v bound (slice %v): %v", time.Since(boundAt).Round(time.Millisecond), bound, slice, err)
+
+	// The lease expires; a transaction that begins afterwards and locks the
+	// row is a contender, not the expired holder.
+	if acquired, _, err := f.a.TryAcquireSchedulerLeaseTerm(leaseName, "owner-a", time.Time{}, time.Second); err != nil || !acquired {
+		t.Fatalf("renew = (%v, %v)", acquired, err)
+	}
+	time.Sleep(1300 * time.Millisecond)
+	_, contender := holdLeaseRowAsTransaction(t, f, leaseName)
+	if evicted, err := f.a.evictExpiredSchedulerLeaseHolder(context.Background(), leaseName, "owner-b"); err != nil || evicted != 0 {
+		t.Fatalf("eviction of a contender = (%d, %v), want none", evicted, err)
+	}
+	// The expired lease's own owner never evicts on its own behalf.
+	if evicted, err := f.a.evictExpiredSchedulerLeaseHolder(context.Background(), leaseName, "owner-a"); err != nil || evicted != 0 {
+		t.Fatalf("eviction for the lease's own owner = (%d, %v), want none", evicted, err)
+	}
+	if _, err := contender.ExecContext(context.Background(), `SELECT 1`); err != nil {
+		t.Fatalf("the contender was terminated: %v", err)
 	}
 }
 
@@ -299,8 +364,8 @@ func TestPostgresBoundFenceKeepsAnOperatorsLowerSetting(t *testing.T) {
 	if ms, _ := postgresSettingMilliseconds(lockTimeout); ms != 750 {
 		t.Fatalf("lock_timeout = %q, want the operator's lower 750ms kept", lockTimeout)
 	}
-	if ms, ok := postgresSettingMilliseconds(statementTimeout); !ok || ms <= 0 || ms > 20000 {
-		t.Fatalf("statement_timeout = %q, want the time left on the local deadline", statementTimeout)
+	if ms, ok := postgresSettingMilliseconds(statementTimeout); !ok || ms <= 0 || ms > 20000+postgresFenceServerSlack.Milliseconds() {
+		t.Fatalf("statement_timeout = %q, want the time left on the local deadline plus the slack", statementTimeout)
 	}
 }
 

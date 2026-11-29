@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -59,13 +60,49 @@ func (s *SQLiteStore) PreparationIdempotencyKeyUsed(testID, idempotencyKey strin
 // one left by an execution term that has ended, so neither blocks a new
 // preparation of the test nor holds monitor references until its TTL. It
 // reports whether the row was deleted.
-func (s *SQLiteStore) DiscardPreparation(id string, revision int64, owner string) (bool, error) {
-	result, err := s.db.Exec(`DELETE FROM preparations WHERE id=? AND state='preparing' AND revision=? AND owner_fence=?`, id, revision, owner)
+//
+// It is fenced by the caller's execution term (callerFence, the caller's
+// owner token): in the same transaction the caller must still hold the
+// execution lease, and the preparation must be the caller's own (owner equal
+// to callerFence) or belong to a term the lease no longer names. A replica
+// that captured an older term can therefore never discard a preparation the
+// live leader created and bound (review round 3, M1).
+func (s *SQLiteStore) DiscardPreparation(id string, revision int64, owner, callerFence string) (bool, error) {
+	if id == "" || (callerFence == "") != (owner == "") {
+		// An unfenced caller (no execution lease in use: a single
+		// controller) discards only unfenced preparations, and a fenced
+		// caller only fenced ones.
+		return false, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if callerFence != "" {
+		row, found, err := lockSchedulerLeaseRowForFence(context.Background(), tx, s.db.dialect, ExecutionLeaseName, callerFence)
+		if err != nil || !found {
+			return false, err
+		}
+		if row.ownerID != callerFence || !row.expiresAt.After(row.databaseNow) {
+			// The caller's term has ended.
+			return false, nil
+		}
+		// The lease row names the caller, so a preparation of another owner
+		// belongs to a term the lease no longer names.
+	}
+	result, err := tx.Exec(`DELETE FROM preparations WHERE id=? AND state='preparing' AND revision=? AND owner_fence=?`, id, revision, owner)
 	if err != nil {
 		return false, err
 	}
 	n, err := result.RowsAffected()
-	return n == 1, err
+	if err != nil || n != 1 {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *SQLiteStore) CreatePreparation(p Preparation) (*Preparation, error) {

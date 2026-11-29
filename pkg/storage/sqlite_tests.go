@@ -1645,46 +1645,46 @@ SELECT owner_id, generation, expires_at, clock_timestamp() FROM locked`
 
 // postgresSchedulerLeaseBoundFenceQuery is postgresSchedulerLeaseFenceQuery for
 // a writer bound by its local lease deadline. In the same round trip, before
-// the row lock is requested, it sets server-side limits so the server itself
-// ends the transaction near that deadline. A client-side cancel needs a new
-// connection and can arrive seconds late on a slow link, and a frozen or
-// partitioned client sends none; the server-side limits do not depend on it
-// (HA-19, R-01). No limit is ever raised above an operator's lower setting.
+// the row lock is requested, it sets server-side limits that end the
+// transaction's work at or after that deadline, never before it, so they
+// cannot fail legitimate work the writer still has time for. No limit is ever
+// raised above an operator's lower setting.
 //
-// Parameters: the time left in milliseconds (remaining), a shorter slice in
-// milliseconds, and the lease name.
+// Parameters: the time left in milliseconds (remaining), the per-statement
+// limit in milliseconds (remaining plus postgresFenceServerSlack), and the
+// lease name.
 //
-//   - lock_timeout = remaining. It bounds this statement's own lock wait, which
-//     starts now, so the wait ends at the deadline.
+//   - lock_timeout = remaining. Every lock wait of the transaction starts no
+//     earlier than now, so none ends before the deadline; this statement's own
+//     wait ends at it.
 //   - transaction_timeout (PostgreSQL 17 and later) = remaining, when no
-//     operator timer is already running for the transaction: assigned inside
-//     a transaction, it starts its timer then, so the whole transaction ends at
-//     the deadline. An operator setting at or below remaining is kept and holds
-//     the deadline as well.
-//   - statement_timeout and idle_in_transaction_session_timeout are durations
-//     that restart with every statement and every idle gap, not a deadline.
-//     With the deadline held by transaction_timeout they are set to remaining;
-//     otherwise (PostgreSQL 16 and earlier, or an operator transaction timer
-//     longer than remaining) they are set to the slice. The writer starts no
-//     statement after the deadline (its statement context ends there), so a
-//     transaction whose client stops is then ended within two slices after
-//     it: the last statement, started before the deadline, runs at most a
-//     slice, and the idle gap after it at most another.
+//     operator timer already runs for the transaction: assigned inside a
+//     transaction it starts its timer then, so the whole transaction ends at
+//     the deadline. An operator setting is left as it is.
+//   - statement_timeout and idle_in_transaction_session_timeout = the
+//     per-statement limit. They restart with every statement and idle gap, so
+//     neither ends work before the deadline.
+//
+// These limits alone do not bound how long a frozen or partitioned holder
+// keeps the row locked (statements and idle gaps restart them, and on
+// PostgreSQL 16 and earlier nothing ends the transaction as a whole): the
+// writer's next statement after its deadline is refused client side, but a
+// holder that has stopped sends none. That case is ended by the successor:
+// an acquirer that finds the lease expired by the database clock and cannot
+// get the row lock terminates the expired holder's backend
+// (evictExpiredSchedulerLeaseHolder). The worst case for a frozen holder is
+// therefore bounded by the successor's acquisition attempt.
 const postgresSchedulerLeaseBoundFenceQuery = `WITH fence_params AS MATERIALIZED (
-	SELECT CAST(? AS BIGINT) AS remaining_ms, CAST(? AS BIGINT) AS slice_ms,
+	SELECT CAST(? AS BIGINT) AS remaining_ms, CAST(? AS BIGINT) AS statement_ms,
 		CASE WHEN CAST(current_setting('server_version_num') AS INTEGER) >= 170000
 			THEN (SELECT CAST(setting AS BIGINT) FROM pg_settings WHERE name = 'transaction_timeout')
 		END AS transaction_ms
-), fence_mode AS MATERIALIZED (
-	SELECT remaining_ms, transaction_ms,
-		CASE WHEN transaction_ms IS NOT NULL AND (transaction_ms = 0 OR transaction_ms <= remaining_ms) THEN remaining_ms ELSE slice_ms END AS per_statement_ms
-	FROM fence_params
 ), fence_limits AS MATERIALIZED (
-	SELECT CASE WHEN fence_mode.transaction_ms = 0 THEN set_config('transaction_timeout', CAST(fence_mode.remaining_ms AS TEXT), true) ELSE 'kept' END AS transaction_limit,
-		set_config('lock_timeout', (SELECT CASE WHEN CAST(setting AS BIGINT) > 0 AND CAST(setting AS BIGINT) < fence_mode.remaining_ms THEN setting ELSE CAST(fence_mode.remaining_ms AS TEXT) END FROM pg_settings WHERE name = 'lock_timeout'), true) AS lock_limit,
-		set_config('statement_timeout', (SELECT CASE WHEN CAST(setting AS BIGINT) > 0 AND CAST(setting AS BIGINT) < fence_mode.per_statement_ms THEN setting ELSE CAST(fence_mode.per_statement_ms AS TEXT) END FROM pg_settings WHERE name = 'statement_timeout'), true) AS statement_limit,
-		set_config('idle_in_transaction_session_timeout', (SELECT CASE WHEN CAST(setting AS BIGINT) > 0 AND CAST(setting AS BIGINT) < fence_mode.per_statement_ms THEN setting ELSE CAST(fence_mode.per_statement_ms AS TEXT) END FROM pg_settings WHERE name = 'idle_in_transaction_session_timeout'), true) AS idle_limit
-	FROM fence_mode
+	SELECT CASE WHEN fence_params.transaction_ms = 0 THEN set_config('transaction_timeout', CAST(fence_params.remaining_ms AS TEXT), true) ELSE 'kept' END AS transaction_limit,
+		set_config('lock_timeout', (SELECT CASE WHEN CAST(setting AS BIGINT) > 0 AND CAST(setting AS BIGINT) < fence_params.remaining_ms THEN setting ELSE CAST(fence_params.remaining_ms AS TEXT) END FROM pg_settings WHERE name = 'lock_timeout'), true) AS lock_limit,
+		set_config('statement_timeout', (SELECT CASE WHEN CAST(setting AS BIGINT) > 0 AND CAST(setting AS BIGINT) < fence_params.statement_ms THEN setting ELSE CAST(fence_params.statement_ms AS TEXT) END FROM pg_settings WHERE name = 'statement_timeout'), true) AS statement_limit,
+		set_config('idle_in_transaction_session_timeout', (SELECT CASE WHEN CAST(setting AS BIGINT) > 0 AND CAST(setting AS BIGINT) < fence_params.statement_ms THEN setting ELSE CAST(fence_params.statement_ms AS TEXT) END FROM pg_settings WHERE name = 'idle_in_transaction_session_timeout'), true) AS idle_limit
+	FROM fence_params
 ), locked AS MATERIALIZED (
 	SELECT scheduler_leases.owner_id, scheduler_leases.generation, scheduler_leases.expires_at
 	FROM scheduler_leases, fence_limits
@@ -1693,18 +1693,15 @@ const postgresSchedulerLeaseBoundFenceQuery = `WITH fence_params AS MATERIALIZED
 )
 SELECT owner_id, generation, expires_at, clock_timestamp() FROM locked`
 
-// postgresFenceSlice is the per-statement and idle limit of a bound fence
-// where the server cannot hold the transaction to its deadline: about the
-// fence headroom (a tenth of the time left, as the leader's headroom is a
-// tenth of its TTL), at least a second so ordinary round trips on a slow link
-// fit, and never above the time left.
-func postgresFenceSlice(remaining time.Duration) time.Duration {
-	return min(remaining, max(remaining/10, time.Second))
-}
+// postgresFenceServerSlack is added to the time left for the restarting
+// per-statement limits, so a statement or idle gap that begins at the moment
+// the deadline is bound still runs past the deadline before the server ends
+// it (timer granularity, the round trip of the bind itself).
+const postgresFenceServerSlack = 500 * time.Millisecond
 
 // postgresBoundFenceArgs are the parameters of postgresSchedulerLeaseBoundFenceQuery.
 func postgresBoundFenceArgs(remaining time.Duration, leaseName string) []any {
-	return []any{postgresTimeoutMilliseconds(remaining), postgresTimeoutMilliseconds(postgresFenceSlice(remaining)), leaseName}
+	return []any{postgresTimeoutMilliseconds(remaining), postgresTimeoutMilliseconds(remaining + postgresFenceServerSlack), leaseName}
 }
 
 // lockSchedulerLeaseRowForFence reads the lease row for a fenced write,
@@ -1740,12 +1737,11 @@ func lockSchedulerLeaseRowForFence(ctx context.Context, tx *storeTx, dialect sto
 		if errors.Is(err, sql.ErrNoRows) {
 			return row, false, nil
 		}
-		if err != nil && (tx.fenceDeadlineExceeded() || (bound > 0 && postgresLockOrStatementTimeout(err) && tx.leaseDeadlineReached(postgresServerLimitSlack))) {
+		if err != nil && (tx.fenceDeadlineExceeded() || (bound > 0 && postgresLockOrStatementTimeout(err))) {
 			// The writer's own deadline ended the lock wait (client side, or
-			// the server-side limit set above): not a lease loss. An
-			// operator's lower timeout, or a cancel, before that deadline is
-			// reported as itself.
-			return row, false, fmt.Errorf("%w: %w", ErrSchedulerLeaseLocalDeadline, err)
+			// a server-side limit set above, or an operator's lower one):
+			// retryable, not a lease loss and not a database failure.
+			return row, false, localDeadlineError(err)
 		}
 		if err != nil {
 			return row, false, err
@@ -1764,7 +1760,7 @@ func lockSchedulerLeaseRowForFence(ctx context.Context, tx *storeTx, dialect sto
 		}
 	}
 	if err != nil && tx.fenceDeadlineExceeded() {
-		return row, false, fmt.Errorf("%w: %w", ErrSchedulerLeaseLocalDeadline, err)
+		return row, false, localDeadlineError(err)
 	}
 	if err != nil {
 		return row, false, err

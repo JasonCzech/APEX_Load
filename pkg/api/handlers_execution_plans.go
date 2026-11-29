@@ -713,8 +713,10 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 		// waiting: the entry carries executionPlanEntryAwaitingGenerator, an
 		// earlier pass deferred its start.
 		waiting bool
-		// exists: the test was still loaded after the start attempt.
+		// exists: the test was still loaded after the start attempt; ran:
+		// it has run (StartedAt set).
 		exists bool
+		ran    bool
 	}
 	type admissionOutcome struct {
 		admissionCandidate
@@ -831,6 +833,7 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 			candidate.exists = current != nil
 			if current != nil {
 				candidate.status = current.Status
+				candidate.ran = current.StartedAt != nil
 			}
 			tr.mu.RUnlock()
 			outcomes <- admissionOutcome{admissionCandidate: candidate, err: err}
@@ -861,10 +864,12 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 					failEntry(outcome.index, "the test was deleted while it waited for a usable load generator")
 				}
 				continue
-			case testexec.IsNotStartableError(outcome.err) && outcome.status != "QUEUED" && outcome.status != "PENDING" && !isTerminalTestStatus(outcome.status):
+			case testexec.IsNotStartableError(outcome.err) && (outcome.ran || (outcome.status != "QUEUED" && outcome.status != "PENDING" && !isTerminalTestStatus(outcome.status))):
 				// Started elsewhere (by hand) between the classification
 				// and this start, which therefore found it not startable:
-				// not this pass's admission, and never terminalized here.
+				// it has run (it may even have finished already) or is
+				// still starting. Not this pass's admission, and never
+				// terminalized here.
 				clearWaiting(outcome.index, outcome.status)
 				continue
 			}
