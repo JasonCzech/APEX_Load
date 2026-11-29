@@ -281,6 +281,13 @@ func TestExecutionLeadershipReleasesTheTokenOfATimedOutLeaseCall(t *testing.T) {
 	if leadership.IsLeader() {
 		t.Fatal("still leader after the renewal outlived the local deadline")
 	}
+	// The step-down queues the release behind its loss cleanup on the
+	// callback worker (L4): wait for it.
+	waitForCondition(t, 5*time.Second, func() bool {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		return len(store.releases) >= 1
+	}, "the timed-out renewal's token to be released")
 	store.mu.Lock()
 	released = append([]string(nil), store.releases...)
 	store.mu.Unlock()
