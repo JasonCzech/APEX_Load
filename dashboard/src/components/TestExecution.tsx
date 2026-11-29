@@ -169,10 +169,15 @@ function computeRunRemainingSeconds(test: TestSummary) {
 interface Props {
   canManageTests?: boolean
   testId: string
+  currentHash?: string
   history: MetricsHistoryPoint[]
   initialWorkspaceTabId?: string
+  fromCommandCenter?: boolean
+  focusTarget?: 'live-tables' | null
+  onFocusTargetHandled?: () => void
   onBack: () => void
-  onEditScript: (scriptId: string) => void
+  onEditScript: (scriptId: string, projectId?: string) => void
+  onOpenScenario?: (scenarioId: string, projectId?: string) => void
   onWorkspaceTabChange?: (tabId: TestWorkspaceTabID | undefined, options: { replace: boolean }) => void
   onSelectTest: (testId: string) => void
   onOpenCommandCenter?: (testId: string) => void
@@ -181,10 +186,15 @@ interface Props {
 export default function TestExecution({
   canManageTests = false,
   testId,
+  currentHash,
   history,
   initialWorkspaceTabId,
+  fromCommandCenter = false,
+  focusTarget = null,
+  onFocusTargetHandled,
   onBack,
   onEditScript,
+  onOpenScenario,
   onWorkspaceTabChange,
   onOpenCommandCenter,
 }: Props) {
@@ -202,8 +212,31 @@ export default function TestExecution({
   const [showGenerateReport, setShowGenerateReport] = useState(false)
   const [showTestNotes, setShowTestNotes] = useState(false)
   const [reportProfile, setReportProfile] = useState<ReportProfileId | null>(null)
+  const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<TestWorkspaceTabID>(() =>
+    isTestWorkspaceTab(initialWorkspaceTabId ?? null) ? (initialWorkspaceTabId as TestWorkspaceTabID) : 'overview',
+  )
+  const liveTablesSectionRef = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    setActiveWorkspaceTab(isTestWorkspaceTab(initialWorkspaceTabId ?? null) ? (initialWorkspaceTabId as TestWorkspaceTabID) : 'overview')
+  }, [initialWorkspaceTabId, testId])
+  useEffect(() => {
+    if (focusTarget !== 'live-tables' || !test) return
+    const hasLiveTables = Boolean(test.data_pools?.some(binding => binding.access_mode === 'live'))
+    if (!hasLiveTables) {
+      onFocusTargetHandled?.()
+      return
+    }
+    if (activeWorkspaceTab !== 'overview' && activeWorkspaceTab !== 'configuration') return
+    const target = liveTablesSectionRef.current
+    if (!target) return
+    target.scrollIntoView?.({ block: 'start' })
+    target.focus({ preventScroll: true })
+    onFocusTargetHandled?.()
+  }, [activeWorkspaceTab, focusTarget, onFocusTargetHandled, test])
   const handleWorkspaceActiveTabChange = useCallback((tabId: string, source: DashboardWorkspaceTabChangeSource) => {
-    onWorkspaceTabChange?.(isTestWorkspaceTab(tabId) ? tabId : undefined, { replace: source === 'sync' })
+    const resolved = isTestWorkspaceTab(tabId) ? tabId : undefined
+    setActiveWorkspaceTab(resolved ?? 'overview')
+    onWorkspaceTabChange?.(resolved, { replace: source === 'sync' })
   }, [onWorkspaceTabChange])
   const {
     expandedChart,
@@ -464,7 +497,7 @@ export default function TestExecution({
   const testTopbarContribution = useMemo<TopbarContribution | null>(() => test ? ({
     id: 'test-execution',
     priority: 90,
-    title: 'Advanced Run Details',
+    title: 'Advanced run details',
     meta: [
       { id: 'status', label: test.status === 'COMPLETE' && test.stopped_by_subject ? 'Stopped by operator' : topbarRunStatusLabel(test.status), tone: executionStatusTone },
       { id: 'name', label: test.name || 'Untitled test', tone: 'accent' },
@@ -475,13 +508,28 @@ export default function TestExecution({
       { id: 'stopping', label: test.evacuation_quarantine ? (test.evacuation_quarantine.retries_exhausted ? 'Quarantined (intervention required)' : `Quarantined (${test.evacuation_quarantine.retry_count}/${test.evacuation_quarantine.max_retries} retries)`) : 'Stopping…', tone: 'danger', hidden: !isStopping },
     ],
     secondaryActions: [
-      {
+      ...(fromCommandCenter && onOpenCommandCenter ? [{
         id: 'back',
-        label: onOpenCommandCenter ? 'Back to Command Center' : 'Back',
-        compactLabel: onOpenCommandCenter ? 'Back to Command Center' : 'Back',
-        tone: 'secondary',
+        label: 'Back to Command Center',
+        compactLabel: 'Back to Command Center',
+        tone: 'secondary' as const,
         onClick: () => topbarActionHandlers.current.onBack(),
-      },
+      }] : [
+        {
+          id: 'back',
+          label: 'Back',
+          compactLabel: 'Back',
+          tone: 'secondary' as const,
+          onClick: () => onBack(),
+        },
+        ...(onOpenCommandCenter ? [{
+          id: 'open-command-center',
+          label: 'Open Command Center',
+          compactLabel: 'Command Center',
+          tone: 'secondary' as const,
+          onClick: () => onOpenCommandCenter(test.id),
+        }] : []),
+      ]),
       {
         id: 'test-notes',
         label: 'Run notes',
@@ -492,6 +540,8 @@ export default function TestExecution({
     ],
     primaryActions: [],
   }) : null, [
+    fromCommandCenter,
+    onBack,
     onOpenCommandCenter,
     executionStatusTone,
     groupCount,
@@ -509,7 +559,18 @@ export default function TestExecution({
       <div className="execution">
       <OrchestrationReturn testId={testId} />
       <ObjectHistory key={testId} projectId={test?.project_id} resourceType="test" resourceId={testId} activity={test?.activity} />
-        <button className="btn btn-secondary" onClick={() => onOpenCommandCenter ? onOpenCommandCenter(testId) : onBack()}>{onOpenCommandCenter ? 'Back to Command Center' : 'Back'}</button>
+        <div className="advanced-section-actions">
+          {fromCommandCenter && onOpenCommandCenter ? (
+            <button type="button" className="btn btn-secondary" onClick={() => onOpenCommandCenter(testId)}>Back to Command Center</button>
+          ) : (
+            <>
+              <button type="button" className="btn btn-secondary" onClick={() => onBack()}>Back</button>
+              {onOpenCommandCenter && (
+                <button type="button" className="btn btn-secondary" onClick={() => onOpenCommandCenter(testId)}>Open Command Center</button>
+              )}
+            </>
+          )}
+        </div>
         <ErrorDiagnostic error={error} fallback="Unable to load test execution details" className="execution-error-diagnostic" />
       </div>
     )
@@ -984,6 +1045,8 @@ export default function TestExecution({
           test={test}
           groupMetrics={groupMetrics}
           remainingSeconds={remainingSeconds}
+          onOpenCommandCenter={onOpenCommandCenter ? () => onOpenCommandCenter(test.id) : undefined}
+          onOpenScenario={test.scenario_id && onOpenScenario ? () => onOpenScenario(test.scenario_id!, test.project_id) : undefined}
         />
       ),
     },
@@ -1122,6 +1185,8 @@ export default function TestExecution({
           error={manifestError}
           loading={manifestLoading}
           onReload={reloadManifest}
+          onEditScript={onEditScript}
+          onOpenScenario={onOpenScenario}
           compact
         />
       ),
@@ -1299,22 +1364,30 @@ export default function TestExecution({
         initialActiveTabId={initialWorkspaceTabId}
         onActiveTabChange={handleWorkspaceActiveTabChange}
       />
-      {/* The selected tab's own content leads; run-wide supplementary evidence
-          and the project panel builder follow it. */}
-      <NativeProjectPanels testId={testId} key={`project-panels-${testId}`} definitions={projectDashboardDefinitions} history={filteredData} />
-      {test.data_pools?.some(binding => binding.access_mode === 'live') && (
-        <LazyLoadBoundary title="Live tables could not be loaded.">
-          <Suspense fallback={<LoadingState what="live tables" />}>
-            <LiveTablesPanel key={`live-${testId}`} testId={testId} projectId={test.project_id} />
-          </Suspense>
-        </LazyLoadBoundary>
+      {/* The selected tab's own content leads; tab-relevant evidence follows
+          and run timeline annotations remain accessible across tabs. */}
+      {activeWorkspaceTab === 'diagnostics' && (
+        <NativeProjectPanels testId={testId} key={`project-panels-${testId}`} definitions={projectDashboardDefinitions} history={filteredData} />
       )}
-      <RunMonitorTimeline key={`monitor-${testId}`} projectId={test.project_id} testId={testId} history={filteredData} />
-      <JavaHTTPDiagnostics evidence={archiveReport ? javaHTTPActionsFromArchive(archiveReport.by_action) : test.live_metrics?.java_http} archived={!!archiveReport} />
-      <MessagingProgressDiagnostics snapshot={test.live_metrics?.messaging_progress} />
-      <MessagingDiagnostics series={Object.entries(test.live_metrics?.messaging || {}).map(([name, messaging]) => ({ name, messaging }))} />
+      {(activeWorkspaceTab === 'overview' || activeWorkspaceTab === 'configuration') && test.data_pools?.some(binding => binding.access_mode === 'live') && (
+        <section id="live-tables" ref={liveTablesSectionRef} tabIndex={-1} aria-label="Live tables">
+          <LazyLoadBoundary title="Live tables could not be loaded.">
+            <Suspense fallback={<LoadingState what="live tables" />}>
+              <LiveTablesPanel key={`live-${testId}`} testId={testId} projectId={test.project_id} returnTo={currentHash} />
+            </Suspense>
+          </LazyLoadBoundary>
+        </section>
+      )}
+      {activeWorkspaceTab === 'diagnostics' && (
+        <>
+          <RunMonitorTimeline key={`monitor-${testId}`} projectId={test.project_id} testId={testId} history={filteredData} />
+          <JavaHTTPDiagnostics evidence={archiveReport ? javaHTTPActionsFromArchive(archiveReport.by_action) : test.live_metrics?.java_http} archived={!!archiveReport} />
+          <MessagingProgressDiagnostics snapshot={test.live_metrics?.messaging_progress} />
+          <MessagingDiagnostics series={Object.entries(test.live_metrics?.messaging || {}).map(([name, messaging]) => ({ name, messaging }))} />
+        </>
+      )}
       <RunAnnotations key={`annotations-${testId}`} testId={testId} startedAt={test.started_at} canEdit={canManageTests} />
-      {canManageTests && api && test.project_id && <NativePanelAuthoring runId={testId} properties={[...new Set([...Object.keys(archiveReport?.by_property || {}), ...Object.keys(test.live_metrics?.properties || {})])].sort()} key={`panels-${testId}`} onSave={async definition => {
+      {activeWorkspaceTab === 'diagnostics' && canManageTests && api && test.project_id && <NativePanelAuthoring runId={testId} properties={[...new Set([...Object.keys(archiveReport?.by_property || {}), ...Object.keys(test.live_metrics?.properties || {})])].sort()} key={`panels-${testId}`} onSave={async definition => {
         const created = await api.createDashboardDefinition({ ...definition, project_id: test.project_id!, visibility: 'project' })
         setProjectDashboardDefinitions(current => [...current, created])
       }} />}

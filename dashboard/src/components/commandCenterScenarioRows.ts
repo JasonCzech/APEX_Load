@@ -5,6 +5,7 @@ import { groupTransactionKey } from './testExecutionMetricsModel'
 export interface CommandGroup {
   key: string
   name: string
+  scriptId?: string
   protocol: string
   role?: 'load' | 'observer'
   current: number
@@ -34,6 +35,7 @@ export interface CommandGroup {
   /** Completed iterations per minute over the last minute; unset when not reported. */
   journeysPerMin?: number
   art: number
+  p95?: number
   /** Failed over attempted in the page's error population, run to date where reported. */
   errorPct: number
   p99: number

@@ -11,6 +11,8 @@ interface Props {
   test: TestSummary
   groupMetrics: GroupLiveMetrics[]
   remainingSeconds: number
+  onOpenCommandCenter?: () => void
+  onOpenScenario?: () => void
 }
 
 function metricValue(value: number | undefined, suffix = '', digits = 1): string {
@@ -27,7 +29,7 @@ function lifecycleLabel(test: TestSummary): string {
 }
 
 /** A read-only orientation card. Command Center remains the single run-control surface. */
-export default function TestExecutionRunState({ test, groupMetrics, remainingSeconds }: Props) {
+export default function TestExecutionRunState({ test, groupMetrics, remainingSeconds, onOpenCommandCenter, onOpenScenario }: Props) {
   const terminal = ['COMPLETE', 'FAILED', 'ABORTED', 'STOPPED'].includes(test.status)
   const observation = useLiveObservation(test.status, test.live_metrics)
   const historical = observation === 'historical'
@@ -46,7 +48,24 @@ export default function TestExecutionRunState({ test, groupMetrics, remainingSec
       <header className="advanced-section-header">
         <div>
           <h3>Run state</h3>
-          <p>Observed behavior against the planned workload. Make run changes in Command Center.</p>
+          <p>
+            Observed behavior against the planned workload.
+            {!onOpenCommandCenter && !onOpenScenario ? ' Make run changes in Command Center.' : ''}
+          </p>
+          {(onOpenCommandCenter || onOpenScenario) && (
+            <div className="advanced-section-actions">
+              {onOpenCommandCenter && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenCommandCenter}>
+                  Open Command Center
+                </button>
+              )}
+              {onOpenScenario && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenScenario}>
+                  Open scenario
+                </button>
+              )}
+            </div>
+          )}
         </div>
         <span className={`advanced-state-badge ${test.status === 'COMPLETE' && test.stopped_by_subject ? 'stopped' : test.status.toLowerCase()}`}>{lifecycleLabel(test)}</span>
       </header>

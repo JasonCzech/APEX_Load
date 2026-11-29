@@ -31,6 +31,8 @@ vi.mock('./RunOutcomeSummary', () => ({ default: () => null }))
 vi.mock('./TestExecutionScenarioOverview', () => ({ default: () => null }))
 vi.mock('./TestExecutionHeroMetrics', () => ({ default: () => null }))
 vi.mock('./TestExecutionLiveControls', () => ({ default: () => <div>Live Controls Content</div> }))
+vi.mock('./LiveTablesPanel', () => ({ default: () => <div>Live Tables Content</div> }))
+vi.mock('./RunMonitoring', () => ({ RunMonitorTimeline: () => <div>Monitor Timeline Content</div> }))
 vi.mock('./TestExecutionScenarioPreview', () => ({ default: () => null }))
 vi.mock('./TestExecutionSummary', () => ({ default: () => null }))
 vi.mock('./TestExecutionArchive', () => ({ default: () => null }))
@@ -83,12 +85,46 @@ describe('TestExecution advanced details', () => {
     expect(container.textContent).not.toContain('Prometheus connection')
   })
 
-  it('keeps all run-changing actions in Command Center', async () => {
-    await render()
+  it('keeps all run-changing actions in Command Center and adjusts back navigation for direct links', async () => {
+    await render({ fromCommandCenter: true })
     const text = container.querySelector('[data-testid="topbar"]')?.textContent || ''
     expect(text).toContain('Back to Command Center')
     expect(text).toContain('Run notes')
     expect(text).not.toMatch(/Pause|Resume|Stop|Abort|Start run|Pause VUsers|Revise/)
+
+    const onBack = vi.fn()
+    const onOpenCommandCenter = vi.fn()
+    await render({ fromCommandCenter: false, onBack, onOpenCommandCenter })
+    const directTopbar = container.querySelector('[data-testid="topbar"]')!
+    expect(directTopbar.textContent).toContain('Back')
+    expect(directTopbar.textContent).not.toContain('Back to Command Center')
+    expect(directTopbar.textContent).toContain('Open Command Center')
+    await act(async () => {
+      Array.from(directTopbar.querySelectorAll('button')).find(btn => btn.textContent === 'Back')?.click()
+      Array.from(directTopbar.querySelectorAll('button')).find(btn => btn.textContent === 'Open Command Center')?.click()
+    })
+    expect(onBack).toHaveBeenCalledTimes(1)
+    expect(onOpenCommandCenter).toHaveBeenCalledWith('run-1')
+  })
+
+  it('scopes supplementary panels by workspace tab and focuses live tables on demand', async () => {
+    configure({ ...makeTest('RUNNING'), data_pools: [{ alias: 'orders', source: 'tbl-1', access_mode: 'live' }] as unknown as TestSummary['data_pools'] })
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    const onFocusTargetHandled = vi.fn()
+    await render({ focusTarget: 'live-tables', onFocusTargetHandled })
+
+    const liveSection = container.querySelector('#live-tables')
+    expect(liveSection).not.toBeNull()
+    expect(onFocusTargetHandled).toHaveBeenCalledTimes(1)
+    expect(scrollIntoView).toHaveBeenCalled()
+    expect(container.textContent).not.toContain('Monitor Timeline Content')
+    expect(container.textContent).toContain('Run timeline annotations')
+
+    await clickTab('Diagnostics')
+    expect(container.querySelector('#live-tables')).toBeNull()
+    expect(container.textContent).toContain('Monitor Timeline Content')
+    expect(container.textContent).toContain('Run timeline annotations')
   })
 
   it('shows investigation evidence in the appropriate sections', async () => {

@@ -85,7 +85,7 @@ test('runtime workspace keeps essential metrics readable and settings in an opaq
   await expect(cockpit.getByRole('searchbox')).toHaveValue('smoke')
   await expect(scenario.getByRole('checkbox', { name: 'Show all 15 metrics' })).toBeChecked()
   await scenario.getByRole('checkbox', { name: 'Show all 15 metrics' }).uncheck()
-  await cockpit.getByRole('tab', { name: 'Error Details', exact: true }).click()
+  await cockpit.getByRole('tab', { name: 'Error details', exact: true }).click()
   await expect(cockpit.getByRole('tabpanel', { name: 'Error details', exact: true })).toContainText('No errors recorded.')
   await cockpit.getByRole('tab', { name: 'Groups', exact: true }).click()
   await page.locator('.main-content').evaluate(element => { element.scrollTop = 400 })

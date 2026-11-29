@@ -40,6 +40,10 @@ export default function PreparationControls({ testId, projectId, status, canEdit
     } catch (e) { if (!abort.signal.aborted) setError(String(e)) }
     finally { if (controller.current === abort) controller.current = undefined; if (!abort.signal.aborted) setBusy(false) }
   }
+  const showPrepare = canEdit && ['QUEUED', 'PENDING'].includes(status) && !['preparing', 'ready', 'consumed'].includes(preparation?.state ?? '')
+  const showStart = canEdit && preparation?.state === 'ready'
+  const showRenew = canEdit && preparation?.state === 'ready'
+  const showCancel = Boolean(canEdit && preparation && ['preparing', 'ready'].includes(preparation.state))
   return <section className="tx-section" aria-label="Run preparation">
     <h3>Prepare run</h3>
     <p>Stage assets and reserve capacity before sending target traffic. Readiness expires after 30 minutes.</p>
@@ -58,9 +62,13 @@ export default function PreparationControls({ testId, projectId, status, canEdit
     {Boolean(preparation?.monitors?.warnings?.length) && <section aria-label="Monitoring readiness warnings"><h4>Monitoring readiness warnings</h4><p>Optional monitoring sources may be unavailable. Required readiness failures prevent Start.</p><ul>{preparation?.monitors?.warnings?.map((warning, index) => <li key={index}>{warning}</li>)}</ul></section>}
     {preparation?.failure && <p role="alert">{preparation.failure}</p>}
     {error && <p role="alert">{error}</p>}
-    {canEdit && ['QUEUED', 'PENDING'].includes(status) && !['preparing', 'ready', 'consumed'].includes(preparation?.state ?? '') && <button type="button" disabled={busy} onClick={() => void act('prepare')}>Prepare</button>}
-    {canEdit && preparation?.state === 'ready' && <button type="button" disabled={busy} onClick={() => void act('start')}>Start prepared run</button>}
-    {canEdit && preparation?.state === 'ready' && <button type="button" disabled={busy} onClick={() => void act('renew')}>Renew readiness</button>}
-    {canEdit && preparation && ['preparing', 'ready'].includes(preparation.state) && <button type="button" disabled={busy} onClick={() => void act('cancel')}>Cancel preparation</button>}
+    {(showPrepare || showStart || showRenew || showCancel) && (
+      <div className="tx-actions">
+        {showPrepare && <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => void act('prepare')}>Prepare</button>}
+        {showStart && <button type="button" className="btn btn-sm btn-success" disabled={busy} onClick={() => void act('start')}>Start prepared run</button>}
+        {showRenew && <button type="button" className="btn btn-sm btn-secondary" disabled={busy} onClick={() => void act('renew')}>Renew readiness</button>}
+        {showCancel && <button type="button" className="btn btn-sm btn-danger" disabled={busy} onClick={() => void act('cancel')}>Cancel preparation</button>}
+      </div>
+    )}
   </section>
 }

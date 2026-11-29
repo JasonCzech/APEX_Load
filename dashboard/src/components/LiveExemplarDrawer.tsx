@@ -6,6 +6,7 @@ import { LIVE_TRACE_LINKS_MAX_IDS, type ExemplarLink, type LiveTraceLinksRespons
 import { formatTimeOfDay } from '../utils/dateTime'
 import { copyTextToClipboard } from '../utils/clipboardUtils'
 import { traceLinkProviderLabel } from './traceLinkLabels'
+import { preserveWorkspaceScopeHref } from './helpRouteKey'
 import { formatWaterfallMs } from './waterfall/phases'
 import { EXEMPLAR_RETENTION_MS, EXEMPLAR_WINDOW_TOLERANCE_MS, exemplarWindowsInRange, exemplarsForTransactions, nearestExemplarWindow, slowestExemplarWindowInRange, type ExemplarTimeRange, type ExemplarWindow } from './liveWindowRetention'
 import './LiveWaterfallPanel.css'
@@ -175,7 +176,12 @@ export default function LiveExemplarDrawer({ testId, ring, atMs, range, transact
               {links.kind === 'error' && <p className="live-exemplar-note" role="alert">{links.message}</p>}
               {links.kind === 'ready' && links.partial && <p className="live-exemplar-note" role="status">Some APM links could not be loaded; the trace ids without links are still listed.</p>}
               {links.kind === 'ready' && links.data.links_unavailable && <p className="live-exemplar-note" role="status">APM link settings could not be read; trace ids are still listed.</p>}
-              {links.kind === 'ready' && !links.data.links_unavailable && !links.data.configured && <p className="live-exemplar-note" role="status">No APM connection with a trace link is configured for this run. Bind a Dynatrace or Elasticsearch connection to open traces from here.</p>}
+              {links.kind === 'ready' && !links.data.links_unavailable && !links.data.configured && (
+                <p className="live-exemplar-note" role="status">
+                  No APM connection with a trace link is configured for this run. Bind a Dynatrace or Elasticsearch connection to open traces from here.{' '}
+                  <a href={preserveWorkspaceScopeHref('#/monitoring', typeof window !== 'undefined' ? window.location.hash : '')} onClick={onClose}>Open Monitoring</a>
+                </p>
+              )}
               {groups.map(group => (
                 <section key={group.name} className="live-exemplar-group" aria-label={`${group.name} exemplars`}>
                   <h4>{group.name}</h4>

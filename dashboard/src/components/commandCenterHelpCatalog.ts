@@ -56,7 +56,7 @@ const OPS_HELP_BY_TABLE_TAB: Record<CommandCenterHelpTableTab, WorkspaceHelpTopi
     summary:
       'Review grouped error patterns alongside captured request/response evidence to tell application errors apart from generator saturation.',
     points: [
-      'Select any error signature in Details or the Error Details table to fetch up to 20 recent failure samples.',
+      'Select any error signature in Details or the Error details table to fetch up to 20 recent failure samples.',
       'Inspect the request line, response status, and body preview to verify whether the target or generator caused the failure.',
       'Compare first-seen time against recent load steps in the Load model chart above.',
     ],

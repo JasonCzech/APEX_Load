@@ -2226,7 +2226,7 @@ export default function TestExecutionCharts({
       </div>
       <div className="charts-config-panel-section">
         <div>
-          <h4>Display Time</h4>
+          <h4>Display time</h4>
           {renderSectionSubtext('Graph x-axis labels')}
         </div>
         <div className="time-range-selector chart-time-axis-toggle" role="group" aria-label="Graph time axis">
@@ -2236,7 +2236,7 @@ export default function TestExecutionCharts({
             onClick={() => setTimeAxisMode('clock')}
             aria-pressed={timeAxisMode === 'clock'}
           >
-            Clock Time
+            Clock time
           </button>
           <button
             className={`btn-chip ${timeAxisMode === 'relative' ? 'active' : ''}`}
@@ -2244,14 +2244,14 @@ export default function TestExecutionCharts({
             onClick={() => setTimeAxisMode('relative')}
             aria-pressed={timeAxisMode === 'relative'}
           >
-            Relative Time
+            Relative time
           </button>
         </div>
       </div>
       {commandCenterSurface && (
         <div className="charts-config-panel-section">
           <div>
-            <h4>Time Units</h4>
+            <h4>Time units</h4>
           </div>
           <div className="time-range-selector chart-time-axis-toggle chart-time-unit-toggle" role="group" aria-label="Graph time units">
             <button

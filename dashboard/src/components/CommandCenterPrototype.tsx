@@ -18,6 +18,7 @@ import LazyLoadBoundary from './LazyLoadBoundary'
 import StatusBadge from './StatusBadge'
 import CommandCenterOverview, { type CommandCenterOverviewProps } from './CommandCenterOverview'
 import { useTestApi } from '../hooks/api/useTestApi'
+import { ApiError } from '../hooks/apiClient'
 import { useOptionalApi } from '../hooks/useApi'
 import type { RcaAnalysisResponse } from '../types/rca'
 import { normalizeRcaAssessment, rcaSummaryLine } from './rca/rcaModel'
@@ -26,7 +27,7 @@ import { formatRunClock, isValidDurationInput, parseDurationToSeconds } from '..
 import { runActiveSeconds } from './runReport/executionPresentation'
 import { isCompletedTestStatus, isLiveTestStatus, isPendingTestStatus, resolveTestStatus } from '../utils/testStatusUtils'
 import { useRunActionConfirmation } from './useRunActionConfirmation'
-import type { BrowserReplaySnapshot, ImportedDashboardResult, IntervalSummaryRecord, LiveErrorEvidence, LiveMetrics, MetricsHistoryPoint, PrometheusGraph, TestGroup, TestGroupRuntimeSettingsUpdateResult, TestStatus, TestSummary, TransactionEvent, TxMetrics, VUserRampStatus } from '../types'
+import type { BrowserReplaySnapshot, CapacityAdvisory, ImportedDashboardResult, IntervalSummaryRecord, LiveErrorEvidence, LiveMetrics, MetricsHistoryPoint, PrometheusGraph, ScriptShakeoutReport, TestGroup, TestGroupRuntimeSettingsUpdateResult, TestStatus, TestSummary, TransactionEvent, TxMetrics, VUserRampStatus } from '../types'
 import { getErrorMessage } from '../utils/errorUtils'
 import TestExecutionCharts, { type GraphCursorState, type GraphGroupTabId, type UnderLoadDisplayMode } from './TestExecutionCharts'
 import { executionChartMaxMinutesForSchedule, type ExecutionChartTimeRange, type ExecutionChartZoomAnchor } from './testExecutionChartZoomModel'
@@ -69,7 +70,6 @@ import {
 import { buildRunLoadPlan, loadChangeImpact, observedVUsersSince, planAfterPauses, runLoadStatus } from './commandCenterLoadModel'
 import LoadPlanChart from './LoadPlanChart'
 import { LOAD_PLAN_COLORS } from './loadPlanSteps'
-import { formatTrafficProfileAxisTime } from './trafficProfilePreviewModel'
 import type { CommandCenterPrototypeFixtures } from './commandCenterPrototypeFixtures'
 import {
   formatSnapshotRequestLineAndHeaders,
@@ -108,6 +108,7 @@ export function historicalGroupSummaryQuery(groups: string[]) {
 
 interface CommandCenterPrototypeProps {
   testId?: string
+  currentHash?: string
   /** Analysis view held in the route (`?view=`); absent is the operations view. */
   routeView?: CommandCenterRouteView
   onRouteViewChange?: (view: CommandCenterRouteView | undefined) => void
@@ -131,7 +132,9 @@ interface CommandCenterPrototypeProps {
   // rendered as a compact strip above the cockpit views.
   thresholdAlerts?: ThresholdAlertEntry[]
   onAcknowledgeThresholdAlert?: (key: string) => void
-  onOpenExecution?: (testId: string) => void
+  onOpenExecution?: (testId: string, focusTarget?: 'live-tables') => void
+  onEditScript?: (scriptId: string, projectId?: string) => void
+  onOpenScenario?: (scenarioId: string, projectId?: string) => void
   onOpenArchive?: (testId: string) => void
   // onOpenRootCause opens the run's report at its root cause.
   onOpenRootCause?: (testId: string) => void
@@ -508,6 +511,7 @@ function buildLiveGroups(test: TestSummary, targetDrafts: Record<string, number>
     return {
       key: group.name,
       name: group.name,
+      scriptId: group.script_id,
       protocol: group.protocol || 'unknown',
       role: group.role,
       current,
@@ -534,6 +538,7 @@ function buildLiveGroups(test: TestSummary, targetDrafts: Record<string, number>
       journeysPerMin: journeys[group.name],
       art: metrics?.avg_response_ms ?? aggregateFallback?.avg_response_ms ?? 0,
       errorPct: counts ? liveCountsErrorPercent(counts) : 0,
+      p95: metrics?.p95_ms ?? aggregateFallback?.p95_ms,
       p99: metrics?.p99_ms ?? aggregateFallback?.p99_ms ?? 0,
       attempts: counts?.attempts ?? 0,
       errors: counts?.errors ?? 0,
@@ -614,6 +619,7 @@ function CommandLoadObservation({ test }: { test: TestSummary }) {
 
 export default function CommandCenterPrototype({
   testId: testIdProp,
+  currentHash: currentHashProp,
   routeView,
   onRouteViewChange,
   history = [],
@@ -633,13 +639,14 @@ export default function CommandCenterPrototype({
   thresholdAlerts = [],
   onAcknowledgeThresholdAlert,
   onOpenExecution,
+  onEditScript,
+  onOpenScenario,
   onOpenArchive,
   onOpenRootCause,
   onOpenResults,
   prototypeMode = false,
   active = true,
 }: CommandCenterPrototypeProps = {}) {
-  const [experienceVersion, setExperienceVersion] = useState<'original' | 'v2'>(routeView ? 'v2' : 'original')
   const api = useTestApi()
   const pageRef = useRef<HTMLDivElement>(null)
   const wasActive = useRef(active)
@@ -721,16 +728,8 @@ export default function CommandCenterPrototype({
       return
     }
     appliedRouteViewRef.current = routeView
-    setExperienceVersion(routeView ? 'v2' : 'original')
     setVariant(routeView === 'wall' ? 'grafana' : 'ops')
   }, [active, onRouteViewChange, routeView, testIdProp])
-  const showView = (version: 'original' | 'v2', nextVariant: VariantId) => {
-    setExperienceVersion(version)
-    setVariant(nextVariant)
-    const nextRouteView = version === 'v2' ? (nextVariant === 'grafana' ? 'wall' : 'analysis') : undefined
-    appliedRouteViewRef.current = nextRouteView
-    onRouteViewChange?.(nextRouteView)
-  }
   const [liveTest, setLiveTest] = useState<TestSummary | null>(() => initialTest || null)
   const [loadError, setLoadError] = useState('')
   const [expandedCharts, setExpandedCharts] = useState<Record<VariantId, string | null>>({ ops: null, grafana: null })
@@ -763,6 +762,11 @@ export default function CommandCenterPrototype({
   const scopedLiveSequenceRef = useRef({ started: 0, shown: 0 })
   const [showNotes, setShowNotes] = useState(false)
   const [showRuntimeAdjustment, setShowRuntimeAdjustment] = useState(false)
+  const [startCapacityConflict, setStartCapacityConflict] = useState<{ advisory?: CapacityAdvisory; message: string } | null>(null)
+  const [startShakeoutConflict, setStartShakeoutConflict] = useState<ScriptShakeoutReport | null>(null)
+  const [shakeoutBannerDismissed, setShakeoutBannerDismissed] = useState(false)
+  const [startPending, setStartPending] = useState(false)
+  const startInFlightRef = useRef(false)
   const { pendingAction, pendingDetail, confirmRunAction, onConfirmRunAction, onCancelRunAction } = useRunActionConfirmation()
   const [groupSettingsDialog, setGroupSettingsDialog] = useState<{ group: string; kind: GroupSettingsDialogKind; plannedOwner?: { scope: string; token: { generation: number } } } | null>(null)
   const archiveCheckGenerationRef = useRef(0)
@@ -778,6 +782,11 @@ export default function CommandCenterPrototype({
     archiveCheckInFlightRef.current = false
     onCancelRunAction()
     setShowNotes(false)
+    setStartCapacityConflict(null)
+    setStartShakeoutConflict(null)
+    setShakeoutBannerDismissed(false)
+    setStartPending(false)
+    startInFlightRef.current = false
     setGroupSettingsDialog(null)
     setShowRuntimeAdjustment(false)
     setLiveEvidenceByRunSignature({})
@@ -1094,6 +1103,15 @@ export default function CommandCenterPrototype({
   }, [displayTest, liveMode, viewMemory])
 
   const runStatus = liveMode || hasLiveRoute || emptyMode ? displayTest.status : state.runStatus
+  useEffect(() => {
+    if (!['QUEUED', 'PENDING', 'RESERVED', 'SHAKEOUT', 'SHAKEOUT_REVIEW'].includes(runStatus)) {
+      setStartCapacityConflict(null)
+      setStartShakeoutConflict(null)
+      setShakeoutBannerDismissed(false)
+    } else if (runStatus !== 'SHAKEOUT_REVIEW') {
+      setShakeoutBannerDismissed(false)
+    }
+  }, [runStatus])
   const queuedRevisionScope = queuedRunRevisionScope({ run: activeLiveTest, routeId: testId, projectId, applicationId, releaseId, resolvedStatus: runStatus, canManageTests, canSelectRun: Boolean(onSelectRun), active, prototypeMode })
   const queuedRevision = useQueuedRunRevision(queuedRevisionScope, activeLiveTest, api.getTest, onSelectRun)
   const plannedSettingsScope = active && !prototypeMode && canManageTests && activeLiveTest && testId === activeLiveTest.id && projectId === activeLiveTest.project_id && activeLiveTest.created_at && (runStatus === 'QUEUED' || runStatus === 'RESERVED') && activeLiveTest.status === runStatus && !activeLiveTest.started_at && !activeLiveTest.ended_at
@@ -1467,11 +1485,25 @@ export default function CommandCenterPrototype({
     setState(prev => ({ ...prev, feedback: feedbackMessage }))
   }, [testId])
 
-  const startRun = async () => {
+  const startRun = async (options?: { overrideCapacity?: boolean; overrideShakeout?: boolean }) => {
     if (liveMode && testId) {
+      if (startInFlightRef.current) return
+      startInFlightRef.current = true
+      setStartPending(true)
+      const sendCapacityOverride = Boolean(options?.overrideCapacity)
+      const sendShakeoutOverride = Boolean(options?.overrideShakeout || (options?.overrideCapacity && (Boolean(startShakeoutConflict) || runStatus === 'SHAKEOUT_REVIEW')))
       try {
-        const response = await api.startTest(testId)
+        const startOptions = sendCapacityOverride || sendShakeoutOverride
+          ? {
+            ...(sendCapacityOverride ? { override_capacity_shortfall: true } : {}),
+            ...(sendShakeoutOverride ? { override_script_shakeout_failure: true } : {}),
+          }
+          : undefined
+        const response = await api.startTest(testId, startOptions)
         if (currentRunRef.current !== testId) return
+        setStartCapacityConflict(null)
+        setStartShakeoutConflict(null)
+        setShakeoutBannerDismissed(false)
         if (response.status === 'pending') {
           setLiveTest(prev => prev ? {
             ...prev,
@@ -1486,7 +1518,36 @@ export default function CommandCenterPrototype({
         setState(prev => ({ ...prev, feedback: 'Start requested. Run is initializing.' }))
       } catch (error: unknown) {
         if (currentRunRef.current !== testId) return
+        if (error instanceof ApiError && error.code === 'capacity_shortfall') {
+          const capacityAdvisory = typeof error.payload === 'object' && error.payload !== null && 'capacity_advisory' in error.payload
+            ? (error.payload as { capacity_advisory?: CapacityAdvisory }).capacity_advisory
+            : undefined
+          const message = getErrorMessage(error, 'Available project load generator capacity is below this run’s projected target.')
+          setStartCapacityConflict({ advisory: capacityAdvisory || displayTest.capacity_advisory, message })
+          setState(prev => ({ ...prev, feedback: message }))
+          return
+        }
+        if (error instanceof ApiError && error.code === 'script_shakeout_failed') {
+          const report = typeof error.payload === 'object' && error.payload !== null && 'script_shakeout' in error.payload
+            ? (error.payload as { script_shakeout?: ScriptShakeoutReport }).script_shakeout
+            : undefined
+          setStartCapacityConflict(null)
+          setStartShakeoutConflict(report || null)
+          setShakeoutBannerDismissed(false)
+          const message = getErrorMessage(error, 'Script shakeout failed; full load test has not started.')
+          setLiveTest(prev => prev ? {
+            ...prev,
+            status: 'SHAKEOUT_REVIEW',
+            script_shakeout: true,
+            error: report?.summary || message,
+          } : prev)
+          setState(prev => ({ ...prev, feedback: message }))
+          return
+        }
         setState(prev => ({ ...prev, feedback: getErrorMessage(error, 'Unable to start test') }))
+      } finally {
+        startInFlightRef.current = false
+        if (currentRunRef.current === testId) setStartPending(false)
       }
       return
     }
@@ -1773,7 +1834,10 @@ export default function CommandCenterPrototype({
   }
 
   const changeVariant = (nextVariant: VariantId) => {
-    showView(experienceVersion, nextVariant)
+    const nextRouteView: CommandCenterRouteView | undefined = nextVariant === 'grafana' ? 'wall' : undefined
+    setVariant(nextVariant)
+    appliedRouteViewRef.current = nextRouteView
+    onRouteViewChange?.(nextRouteView)
     setActiveGraphCursor(null)
     setHeldGraphCursor(null)
   }
@@ -1785,23 +1849,12 @@ export default function CommandCenterPrototype({
     }))
   }
 
-  const experienceSwitch = (
-    <div className="command-center-experience-switch" role="group" aria-label="Command Center tools">
-      {experienceVersion === 'v2' ? <button type="button" onClick={() => showView('original', 'ops')}>Back to operations</button>
-        : <button type="button" onClick={() => showView('v2', 'ops')}>Open analysis</button>}
-      {experienceVersion === 'v2' && <><button type="button" aria-pressed={variant === 'ops'} onClick={() => showView('v2', 'ops')}>OPS VIEW</button><button type="button" aria-pressed={variant === 'grafana'} onClick={() => showView('v2', 'grafana')}>GRAPH WALL</button></>}
-    </div>
-  )
-  const commandCenterTopbarTarget = typeof document === 'undefined'
-    ? null
-    : document.querySelector<HTMLElement>('.main-topbar-page')
-  const currentHash = typeof window !== 'undefined' ? window.location.hash : ''
+  const currentHash = currentHashProp ?? (typeof window !== 'undefined' ? window.location.hash : '')
 
   return (
     <CommandViewMemoryContext.Provider key={viewMemory.testId} value={viewMemory.values}>
     <CommandMetricBasisContext.Provider value={metricBasis}>
-    <div ref={pageRef} className={`page command-center-page ${experienceVersion === 'v2' ? 'command-center-v2' : 'command-center-original'}`}>
-      {active && !emptyMode && (commandCenterTopbarTarget ? createPortal(experienceSwitch, commandCenterTopbarTarget) : experienceSwitch)}
+    <div ref={pageRef} className="page command-center-page">
       {emptyMode ? (
         <CommandCenterOverview
           key={discoveryScopeKey}
@@ -1858,19 +1911,42 @@ export default function CommandCenterPrototype({
         responseP95Ms={displayTest.live_metrics?.p95_ms}
         feedback={feedback}
         historicalRun={historicalRun || (hasLiveRoute && !liveMode)}
-        onStart={confirmRunAction('start', startRun)}
+        onStart={confirmRunAction('start', () => startRun())}
+        onContinueShakeout={liveMode && !historicalRun ? () => { void startRun({ overrideShakeout: true }) } : undefined}
         // One button, two directions: confirm whichever one it is about to do.
         onPauseResume={runStatus === 'PAUSED' ? confirmRunAction('resume', togglePause) : confirmRunAction('pause', togglePause, pauseDurationNote(displayTest))}
         onStop={confirmRunAction('stop', stopRun)}
         onAbort={confirmRunAction('abort', abortRun)}
         onOpenExecution={testId && onOpenExecution ? () => onOpenExecution(testId) : undefined}
+        onOpenScenario={displayTest.scenario_id && onOpenScenario ? () => onOpenScenario(displayTest.scenario_id!, displayTest.project_id || projectId) : undefined}
         onOpenTestNotes={testId ? () => setShowNotes(true) : undefined}
         onChangeDuration={liveMode && displayTest.termination_mode !== 'iterations' && runStatus === 'RUNNING' ? () => setShowRuntimeAdjustment(true) : undefined}
         changeDurationDisabled={showRuntimeAdjustment || pendingAction !== null}
+        startPending={startPending}
         readOnlyReason={runControlsReadOnlyReason}
         onCreateQueuedCopy={queuedRevisionScope ? () => { void queuedRevision.open() } : undefined}
         queuedCopyLoading={queuedRevision.loading}
       />
+      {liveMode && !historicalRun && !runControlsReadOnlyReason && startCapacityConflict && ['QUEUED', 'PENDING', 'RESERVED', 'SHAKEOUT_REVIEW'].includes(runStatus) && (
+        <section className="command-conflict-alert" role="alert" aria-label="Capacity shortfall start warning">
+          <strong>Projected capacity shortfall</strong>
+          <p>{startCapacityConflict.message}{startCapacityConflict.advisory ? ` (${formatNumber(startCapacityConflict.advisory.total_vusers)} projected VUsers)` : ''}</p>
+          <div className="command-conflict-actions">
+            <button type="button" className="btn btn-sm btn-danger" disabled={startPending} onClick={() => { void startRun({ overrideCapacity: true }) }}>Start anyway</button>
+            <button type="button" className="btn btn-sm btn-secondary" disabled={startPending} onClick={() => setStartCapacityConflict(null)}>Cancel</button>
+          </div>
+        </section>
+      )}
+      {liveMode && !historicalRun && !runControlsReadOnlyReason && !shakeoutBannerDismissed && (startShakeoutConflict || runStatus === 'SHAKEOUT_REVIEW') && (
+        <section className="command-conflict-alert" role="alert" aria-label="Shakeout review">
+          <strong>Shakeout review required</strong>
+          <p>{startShakeoutConflict?.summary || displayTest.error || 'One or more script shakeout checks failed before full load started.'}</p>
+          <div className="command-conflict-actions">
+            <button type="button" className="btn btn-sm btn-danger" disabled={startPending} onClick={() => { void startRun({ overrideShakeout: true }) }}>Continue into full load</button>
+            <button type="button" className="btn btn-sm btn-secondary" disabled={startPending} onClick={() => { setStartShakeoutConflict(null); setShakeoutBannerDismissed(true) }}>Dismiss</button>
+          </div>
+        </section>
+      )}
       {queuedRevision.error && <div className="settings-inline-error" role="alert">{queuedRevision.error}</div>}
       {queuedRevision.snapshot && (
         <LazyLoadBoundary dialog title="The queued-run scenario editor could not be loaded." onDismiss={queuedRevision.close}>
@@ -1988,17 +2064,30 @@ export default function CommandCenterPrototype({
       )}
       <ThresholdAlertStrip alerts={scopedThresholdAlerts} onAcknowledge={onAcknowledgeThresholdAlert} />
       {liveMode && testId && displayTest.data_pools?.some(binding => binding.access_mode === 'live') && (
-        <CommandCenterLiveTables testId={testId} onOpen={onOpenExecution ? () => onOpenExecution(testId) : undefined} />
+        <CommandCenterLiveTables
+          testId={testId}
+          projectId={displayTest.project_id || projectId}
+          returnTo={currentHash}
+          runStatus={runStatus}
+          onOpen={onOpenExecution ? () => onOpenExecution(testId, 'live-tables') : undefined}
+        />
       )}
       {liveMode && browserGroups.length > 0 && (
-        <CommandCenterBrowserGroups testId={!initialTest || initialTest.id !== testId ? testId : undefined} groups={browserGroups} metrics={displayTest.live_metrics} rateWindow={metricBasis.rateWindow} requestsCounted={metricPopulation === 'requests'} inRunRequestRate={browserPageRequestRate !== undefined} />
+        <CommandCenterBrowserGroups
+          testId={!initialTest || initialTest.id !== testId ? testId : undefined}
+          groups={browserGroups}
+          metrics={displayTest.live_metrics}
+          rateWindow={metricBasis.rateWindow}
+          requestsCounted={metricPopulation === 'requests'}
+          inRunRequestRate={browserPageRequestRate !== undefined}
+          onOpenScenarioSettings={displayTest.scenario_id && onOpenScenario ? () => onOpenScenario(displayTest.scenario_id!, displayTest.project_id || projectId) : undefined}
+        />
       )}
 
-      {noRequestSamples && runStatus !== 'RESERVED' && runStatus !== 'QUEUED' && <section className="command-panel" aria-label="No request samples"><h3>No request samples</h3><p>Response times, throughput and error rates are unavailable until requests are captured. Load values describe VUser allocation; they do not establish workload execution.</p><LoadModelPanel groups={groups} test={displayTest} runStatus={runStatus} history={liveMode ? localMetricsHistory : []} /></section>}
+      {noRequestSamples && runStatus !== 'RESERVED' && runStatus !== 'QUEUED' && <section className="command-panel" aria-label="No request samples"><h3>No request samples</h3><p>Response times, throughput and error rates are unavailable until requests are captured. Load values describe VUser allocation; they do not establish workload execution.</p><LoadModelPanel runId={testId} groups={groups} test={displayTest} runStatus={runStatus} history={liveMode ? localMetricsHistory : []} /></section>}
       {(!noRequestSamples || runStatus === 'RESERVED' || runStatus === 'QUEUED') && (variant === 'ops' || runStatus === 'RESERVED' || runStatus === 'QUEUED') && (
         <OpsCockpitView
           runId={testId}
-          experienceVersion={experienceVersion}
           variant={variant}
           onVariantChange={changeVariant}
           groups={groups}
@@ -2016,8 +2105,6 @@ export default function CommandCenterPrototype({
           evidenceLoading={Boolean(selectedError && evidenceLoadingKey === selectedEvidenceCacheKey)}
           evidenceError={evidenceError}
           runStatus={runStatus}
-          totalDurationSeconds={totalDurationSeconds}
-          remainingSeconds={remainingSeconds}
           readOnly={historicalRun || displayTest.termination_mode === 'iterations' || Boolean(runControlsReadOnlyReason)}
           targetTransitionMode={state.targetTransitionMode}
           targetRampDuration={state.targetRampDuration}
@@ -2027,8 +2114,8 @@ export default function CommandCenterPrototype({
           onApplyTarget={requestApplyTarget}
           onErrorSelect={selectError}
           onOpenGroupSettings={liveMode && testId ? openGroupSettings : undefined}
+          onEditScript={onEditScript ? (scriptId) => onEditScript(scriptId, displayTest.project_id || projectId) : undefined}
           onOpenPlannedGroupSettings={plannedSettingsScope ? openPlannedGroupSettings : undefined}
-          onChangeDuration={liveMode && displayTest.termination_mode !== 'iterations' && runStatus === 'RUNNING' ? () => setShowRuntimeAdjustment(true) : undefined}
           rightRailCollapsed={rightRailCollapsed}
           onToggleRightRailCollapsed={toggleRightRailCollapsed}
           activeRailTab={activeRailTab}
@@ -2134,13 +2221,16 @@ interface RunControlShelfProps {
   feedback: string
   historicalRun?: boolean
   onStart: () => void
+  onContinueShakeout?: () => void
   onPauseResume: () => void
   onStop: () => void
   onAbort: () => void
   onOpenExecution?: () => void
+  onOpenScenario?: () => void
   onOpenTestNotes?: () => void
   onChangeDuration?: () => void
   changeDurationDisabled?: boolean
+  startPending?: boolean
   /** Why this role cannot control the run; the controls stay visible but disabled. */
   readOnlyReason?: string
   onCreateQueuedCopy?: () => void
@@ -2166,13 +2256,16 @@ function RunControlShelf({
   feedback,
   historicalRun = false,
   onStart,
+  onContinueShakeout,
   onPauseResume,
   onStop,
   onAbort,
   onOpenExecution,
+  onOpenScenario,
   onOpenTestNotes,
   onChangeDuration,
   changeDurationDisabled = false,
+  startPending = false,
   readOnlyReason,
   onCreateQueuedCopy,
   queuedCopyLoading = false,
@@ -2205,7 +2298,7 @@ function RunControlShelf({
     : throughputText ?? formatNumber(throughput ?? 0, 1)
   const showThroughput = throughput !== undefined || throughputText !== undefined
   // The compact row names each value by the label of its pill.
-  const loadLabel = canStart ? 'Planned load' : goalRun ? 'Active VUsers' : 'Observed / Target Load'
+  const loadLabel = canStart ? 'Planned load' : goalRun ? 'Active VUsers' : 'Observed / target load'
   const clockLabel = test.termination_mode === 'iterations' ? 'Elapsed' : 'Elapsed · remaining'
   const { shelfRef, stuck } = useStuckShelf()
   return (
@@ -2214,7 +2307,16 @@ function RunControlShelf({
         <StatusBadge status={status} />
         <div>
           <strong>{test.name}</strong>
-          <span>{test.ref_key} / {test.termination_mode === 'iterations' ? 'Iteration completion' : `${test.duration} duration`} / {test.groups.length} groups</span>
+          <div className="command-run-identity-meta">
+            <span className="command-run-meta">
+              {test.ref_key} / {test.termination_mode === 'iterations' ? 'Iteration completion' : `${test.duration} duration`} / {test.groups.length} groups
+            </span>
+            {onOpenScenario && (
+              <button type="button" className="btn btn-ghost btn-sm command-run-scenario-btn" onClick={onOpenScenario}>
+                Scenario
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -2222,6 +2324,7 @@ function RunControlShelf({
       {stuck ? <div className="command-run-compact-summary" role="group" aria-label="Run summary">
         <span title={loadLabel}><strong>Load</strong> {loadValue}</span>
         {showThroughput && <span title={throughputMetricLabel}><strong>{throughputUnit}</strong> {throughputValue}</span>}
+        <span title="Transaction response (latest avg · P95)"><strong>P95</strong> {canStart || noRequestSamples ? 'No samples' : formatOptionalMs(responseP95Ms)}</span>
         <span title={clockLabel}><strong>Time</strong> {clockValue}</span>
         <span title={errorLabel} className={errorPct && errorPct > 0 ? 'danger' : undefined}><strong>Errors</strong> {errorValue}</span>
       </div> : (
@@ -2266,8 +2369,13 @@ function RunControlShelf({
         {!historicalRun && (
           <>
             {canStart && (
-              <button type="button" className="btn btn-sm btn-success" onClick={onStart} disabled={readOnly} aria-describedby={readOnlyNoteId}>
+              <button type="button" className="btn btn-sm btn-success" onClick={onStart} disabled={readOnly || startPending} aria-describedby={readOnlyNoteId}>
                 Start run
+              </button>
+            )}
+            {status === 'SHAKEOUT_REVIEW' && onContinueShakeout && (
+              <button type="button" className="btn btn-sm btn-danger" onClick={onContinueShakeout} disabled={readOnly || startPending} aria-describedby={readOnlyNoteId}>
+                Continue full load
               </button>
             )}
             {canPauseResume && (
@@ -2431,7 +2539,7 @@ function CommandCenterHistoricalBanner({
         )}
         {archiveReady && onOpenArchive && (
           <button type="button" className="btn btn-sm btn-primary command-open-archive-action" onClick={onOpenArchive}>
-            Open Results Archive
+            Open results archive
           </button>
         )}
         {!archiveReady && archiveFinalizationTimedOut && onCheckArchive && (
@@ -2490,7 +2598,6 @@ interface CommonViewProps {
 
 interface OpsCockpitViewProps {
   runId?: string
-  experienceVersion: 'original' | 'v2'
   variant: VariantId
   onVariantChange: (variant: VariantId) => void
   groups: CommandGroup[]
@@ -2509,8 +2616,6 @@ interface OpsCockpitViewProps {
   evidenceLoading: boolean
   evidenceError: string
   runStatus: TestStatus
-  totalDurationSeconds: number
-  remainingSeconds: number
   readOnly?: boolean
   targetTransitionMode: TargetTransitionMode
   targetRampDuration: string
@@ -2520,8 +2625,8 @@ interface OpsCockpitViewProps {
   onApplyTarget: (groupName: string, value: number) => void
   onErrorSelect: (errorId: string) => void
   onOpenGroupSettings?: (groupName: string, kind: GroupSettingsDialogKind) => void
+  onEditScript?: (scriptId: string) => void
   onOpenPlannedGroupSettings?: (groupName: string) => void
-  onChangeDuration?: () => void
   rightRailCollapsed: boolean
   onToggleRightRailCollapsed: () => void
   activeRailTab: CommandCenterRightRailTab
@@ -2557,7 +2662,6 @@ interface GrafanaWallViewProps extends CommonViewProps {
 
 function OpsCockpitView({
   runId,
-  experienceVersion,
   variant,
   onVariantChange,
   groups,
@@ -2575,8 +2679,6 @@ function OpsCockpitView({
   evidenceLoading,
   evidenceError,
   runStatus,
-  totalDurationSeconds,
-  remainingSeconds,
   readOnly = false,
   targetTransitionMode,
   targetRampDuration,
@@ -2586,8 +2688,8 @@ function OpsCockpitView({
   onApplyTarget,
   onErrorSelect,
   onOpenGroupSettings,
+  onEditScript,
   onOpenPlannedGroupSettings,
-  onChangeDuration,
   rightRailCollapsed,
   onToggleRightRailCollapsed,
   activeRailTab,
@@ -2610,43 +2712,8 @@ function OpsCockpitView({
             ))}
           </ul>
         )}
-        <LoadModelPanel groups={groups} test={test} runStatus={runStatus} history={metricsHistory ?? []} />
+        <LoadModelPanel runId={runId} groups={groups} test={test} runStatus={runStatus} history={metricsHistory ?? []} />
       </section>
-    )
-  }
-  if (experienceVersion === 'v2') {
-    return (
-      <OpsCockpitV2View
-        runId={runId}
-        variant={variant}
-        onVariantChange={onVariantChange}
-        groups={groups}
-        test={test}
-        testGroups={testGroups}
-        metrics={metrics}
-        metricsHistory={metricsHistory}
-        errorPatterns={errorPatterns}
-        selectedError={selectedError}
-        selectedErrorEvidence={selectedErrorEvidence}
-        selectedEvidenceId={selectedEvidenceId}
-        onEvidenceSelect={onEvidenceSelect}
-        activeTableTab={activeTableTab}
-        onTableTabChange={onTableTabChange}
-        evidenceLoading={evidenceLoading}
-        evidenceError={evidenceError}
-        runStatus={runStatus}
-        totalDurationSeconds={totalDurationSeconds}
-        remainingSeconds={remainingSeconds}
-        readOnly={readOnly}
-        targetTransitionMode={targetTransitionMode}
-        targetRampDuration={targetRampDuration}
-        onTargetTransitionModeChange={onTargetTransitionModeChange}
-        onTargetRampDurationChange={onTargetRampDurationChange}
-        onTargetChange={onTargetChange}
-        onApplyTarget={onApplyTarget}
-        onErrorSelect={onErrorSelect}
-        onChangeDuration={onChangeDuration}
-      />
     )
   }
   return (
@@ -2670,8 +2737,10 @@ function OpsCockpitView({
             onTargetTransitionModeChange={onTargetTransitionModeChange}
             onTargetRampDurationChange={onTargetRampDurationChange}
             onOpenGroupSettings={onOpenGroupSettings}
+            onEditScript={onEditScript}
           />
           <LoadModelPanel
+            runId={runId}
             groups={groups}
             test={test}
             runStatus={runStatus}
@@ -2716,171 +2785,6 @@ function OpsCockpitView({
           currentHash={currentHash}
         />
       </aside>
-    </section>
-  )
-}
-
-function numericCommandValue(source: unknown, ...keys: string[]) {
-  if (!source || typeof source !== 'object') return 0
-  const record = source as Record<string, unknown>
-  for (const key of keys) {
-    const value = Number(record[key])
-    if (Number.isFinite(value)) return value
-  }
-  return 0
-}
-
-type OpsCockpitV2ViewProps = Omit<
-  OpsCockpitViewProps,
-  | 'experienceVersion'
-  | 'onOpenGroupSettings'
-  | 'rightRailCollapsed'
-  | 'onToggleRightRailCollapsed'
-  | 'activeRailTab'
-  | 'onSelectRailTab'
-  | 'currentHash'
->
-
-function OpsCockpitV2View({
-  runId,
-  groups,
-  test,
-  metrics,
-  metricsHistory = [],
-  errorPatterns,
-  selectedError,
-  selectedErrorEvidence,
-  selectedEvidenceId,
-  onEvidenceSelect,
-  activeTableTab,
-  onTableTabChange,
-  evidenceLoading,
-  evidenceError,
-  runStatus,
-  totalDurationSeconds,
-  remainingSeconds,
-  readOnly = false,
-  targetTransitionMode,
-  targetRampDuration,
-  onTargetTransitionModeChange,
-  onTargetRampDurationChange,
-  onTargetChange,
-  onApplyTarget,
-  onErrorSelect,
-  onChangeDuration,
-}: OpsCockpitV2ViewProps) {
-  const basis = useContext(CommandMetricBasisContext)
-  const { chartPlan, observed, elapsedSeconds, live, ended, plannedNow, phase, elapsedLabel, chartGroups } = useRunLoadModel(test, groups, runStatus, metricsHistory)
-  const totalCurrent = groups.reduce((sum, group) => sum + group.current, 0)
-  const totalTarget = groups.reduce((sum, group) => sum + (group.targetMode === 'vusers' ? group.target : group.suggestedVusers ?? group.targetVusers ?? group.current), 0)
-  // The export holds the plan's steps and the observed samples, each at its own elapsed second.
-  const exportRows = [
-    ...chartPlan.points.map(point => ({ second: point.second, planned: point.total })),
-    ...observed.map(sample => ({ second: sample.second, actual: sample.vusers })),
-  ].sort((left, right) => left.second - right.second)
-  return (
-    <section className="command-v2" aria-label="Command Center analysis Ops view">
-      <div className="command-v2-workbench">
-        <div className="command-v2-main">
-          <section className="command-v2-load-model" aria-label="Command Center analysis load model">
-            <div className="command-v2-section-header">
-              <div>
-                <h3>Load model</h3>
-                <p>{phase} / tracking planned and actual VUsers</p>
-              </div>
-              <div className="command-v2-model-kpis">
-                <span>Planned <strong>{ended ? MISSING_VALUE : formatNumber(plannedNow)}</strong></span>
-                <span>Actual <strong>{formatNumber(totalCurrent)}</strong></span>
-                <span>Delta <strong>{ended ? MISSING_VALUE : `${totalCurrent - plannedNow >= 0 ? '+' : ''}${formatNumber(totalCurrent - plannedNow)}`}</strong></span>
-                <span>Time <strong>{elapsedLabel}</strong></span>
-              </div>
-            </div>
-
-            <div className="command-v2-chart">
-              <SeriesChartExport id="command-observed-load" title="Planned and actual load" rows={exportRows} axes={[{ key: "elapsed", label: "Elapsed seconds", value: row => row.second }]} series={[{ key: "planned", label: "Planned VUsers", unit: "VUsers" }, { key: "actual", label: "Observed VUsers", unit: "VUsers" }]} context={{ run_id: runId, elapsed_seconds: elapsedSeconds, basis: "Planned steps and observed samples on elapsed seconds from the run's start" }}>
-                <LoadPlanChart label="Planned and actual VUsers" points={chartPlan.points} totalSeconds={chartPlan.totalSeconds} groups={chartGroups} phases={chartPlan} observed={observed} nowSecond={live ? elapsedSeconds : undefined} height={230} />
-              </SeriesChartExport>
-            </div>
-
-            <div className="command-v2-capacity" aria-label="Capacity pressure">
-              <span>Capacity</span>
-              <div><i style={{ width: `${Math.min(100, Math.max(3, (totalCurrent / Math.max(1, totalTarget * 1.35)) * 100))}%` }} /></div>
-              <strong>{totalCurrent <= totalTarget ? 'Comfort zone' : 'Watch'}</strong>
-            </div>
-
-            <div className="command-v2-group-list" role="table" aria-label="Inline group load controls">
-              <div className="command-v2-group-row header" role="row">
-                <span role="columnheader">Group</span>
-                <span role="columnheader">VUsers (actual / target)</span>
-                <span role="columnheader"><RateColumnHeader basis={basis} /></span>
-                <span role="columnheader">ART</span>
-                <span role="columnheader"><ErrorRateColumnHeader basis={basis} /></span>
-                <span role="columnheader">Adjust target</span>
-              </div>
-              {groups.map((group, index) => {
-                const art = numericCommandValue(group, 'art', 'artMs', 'avgResponseMs', 'avg_response_ms')
-                const target = Math.max(0, Math.round(group.target))
-                return (
-                  <div className="command-v2-group-row" role="row" key={group.name}>
-                    <span role="cell" className="command-v2-group-name"><i data-group-index={index} /><strong>{group.name}</strong><small>{group.protocol}</small></span>
-                    <span role="cell"><strong>{formatNumber(group.current)} / {formatNumber(target)}</strong><em>{target > 0 ? formatNumber((group.current / target) * 100, 0) : '0'}%</em></span>
-                    <span role="cell"><strong>{formatNumber(group.rate, 1)}</strong>{group.journeysPerMin !== undefined && isBrowserGroup(group) && <em>{formatNumber(group.journeysPerMin, 1)} journeys/min</em>}</span>
-                    <span role="cell"><strong>{formatNumber(art, 0)} ms</strong></span>
-                    <span role="cell" className={group.attempts > 0 && group.errorPct > 1 ? 'danger' : 'healthy'}><strong>{group.attempts > 0 ? formatPercent(group.errorPct) : MISSING_VALUE}</strong></span>
-                    <span role="cell" className="command-v2-target-stepper">
-                      <button type="button" disabled={readOnly || target <= 0} aria-label={`Decrease ${group.name} target`} onClick={() => onTargetChange(group.name, Math.max(0, target - 1))}>−</button>
-                      <strong>{formatNumber(target)}</strong>
-                      <button type="button" disabled={readOnly} aria-label={`Increase ${group.name} target`} onClick={() => onTargetChange(group.name, target + 1)}>+</button>
-                      <button type="button" className="apply" disabled={readOnly} aria-label={`Apply ${group.name} target`} onClick={() => onApplyTarget(group.name, target)}>Apply</button>
-                    </span>
-                  </div>
-                )
-              })}
-            </div>
-          </section>
-
-          <CommandRunTables
-            groups={groups}
-            metrics={metrics}
-            patterns={errorPatterns}
-            selectedError={selectedError}
-            selectedEvidence={selectedErrorEvidence}
-            selectedEvidenceId={selectedEvidenceId}
-            onEvidenceSelect={onEvidenceSelect}
-            activeTab={activeTableTab}
-            onTabChange={onTableTabChange}
-            onErrorSelect={onErrorSelect}
-            evidenceLoading={evidenceLoading}
-            evidenceError={evidenceError}
-          />
-        </div>
-
-        <aside className="command-v2-inspector" aria-label="Adjust run: duration and target transition">
-          <section>
-            <div className="command-v2-inspector-title"><h3>Change duration</h3><span>{formatRunClock(remainingSeconds)} left</span></div>
-            <dl>
-              <div><dt>Current duration</dt><dd>{formatRunClock(totalDurationSeconds)}</dd></div>
-              <div><dt>Elapsed</dt><dd>{formatTrafficProfileAxisTime(elapsedSeconds)}</dd></div>
-            </dl>
-            <div className="command-v2-inspector-actions">
-              <button type="button" className="primary" disabled={readOnly || !onChangeDuration} onClick={onChangeDuration}>Adjust run</button>
-            </div>
-          </section>
-
-          <section className="command-v2-transition">
-            <div className="command-v2-inspector-title"><h3>Target Transition</h3></div>
-            <p>Applies to inline group target adjustments.</p>
-            <div className="command-v2-radio-row" role="radiogroup" aria-label="Target transition mode">
-              <label><input type="radio" name="command-v2-transition" checked={targetTransitionMode === 'immediate'} disabled={readOnly} onChange={() => onTargetTransitionModeChange('immediate')} /> Immediate</label>
-              <label><input type="radio" name="command-v2-transition" checked={targetTransitionMode === 'gradual'} disabled={readOnly} onChange={() => onTargetTransitionModeChange('gradual')} /> Gradual</label>
-            </div>
-            <label className="command-v2-ramp-duration">
-              <span>Ramp duration</span>
-              <input type="text" value={targetRampDuration} disabled={readOnly || targetTransitionMode !== 'gradual'} onChange={event => onTargetRampDurationChange(event.target.value)} />
-            </label>
-          </section>
-        </aside>
-      </div>
     </section>
   )
 }
@@ -3091,7 +2995,7 @@ function GroupSelectionPanel({
     <section className="command-panel command-group-selection-panel" aria-label="Group selection">
       <div className="command-panel-header">
         <div>
-          <h3>Group Selection</h3>
+          <h3>Group selection</h3>
           <p>{visibleCount} / {groups.length} groups visible</p>
         </div>
       </div>
@@ -3126,7 +3030,7 @@ function GroupSelectionPanel({
 const COMMAND_TABLE_TABS: Array<{ id: CommandTableTab; label: string }> = [
   { id: 'groups', label: 'Groups' },
   { id: 'transactions', label: 'Transactions' },
-  { id: 'errors', label: 'Error Details' },
+  { id: 'errors', label: 'Error details' },
   { id: 'infrastructure', label: 'Infrastructure' },
 ]
 
@@ -3153,6 +3057,7 @@ interface InfrastructureRow {
   memory?: number
   memoryMb?: number
   network?: number
+  networkUnit?: 'kbps' | 'retrans/s' | 'ms'
   disk?: number
   gc?: number
   impact: string
@@ -3231,12 +3136,13 @@ function CommandRunTables({
 
 
 
-  const updateSort = (key: string) => {
-    setSorts(prev => {
-      const current = prev[activeTab]
-      const direction: SortDirection = current.key === key && current.direction === 'asc' ? 'desc' : 'asc'
-      return { ...prev, [activeTab]: { key, direction } }
-    })
+  const [sortAnnouncement, setSortAnnouncement] = useState('')
+
+  const updateSort = (key: string, label?: string) => {
+    const current = sorts[activeTab]
+    const direction: SortDirection = current.key === key && current.direction === 'asc' ? 'desc' : 'asc'
+    setSorts(prev => ({ ...prev, [activeTab]: { key, direction } }))
+    setSortAnnouncement(`Sorted ${activeTab} by ${label || key}, ${direction === 'asc' ? 'ascending' : 'descending'}.`)
   }
 
   const filteredGroupRows = useMemo(
@@ -3289,6 +3195,7 @@ function CommandRunTables({
       </div>
 
       <div className="command-table-surface">
+        <p className="sr-only" role="status">{sortAnnouncement}</p>
         {activeTab === 'groups' && (
           <GroupRunTable rows={filteredGroupRows} hasBrowserGroups={groupRows.some(row => isBrowserGroup(row))} sort={activeSort} onSort={updateSort} emptyMessage={filter.trim() ? 'No groups match the current filter.' : 'No groups in this run.'} />
         )}
@@ -3381,7 +3288,7 @@ function MetricColumnsTable<Row extends { id: string }>({
   /** Every section shows its rows, as while a filter is applied. */
   sectionsOpen?: boolean
   sort: CommandSortState
-  onSort: (key: string) => void
+  onSort: (key: string, label?: string) => void
   emptyMessage: string
 }) {
   const [visible, setVisible] = useCommandViewState(memoryKey, essentialColumns)
@@ -3449,7 +3356,7 @@ function MetricColumnsTable<Row extends { id: string }>({
 
 // hasBrowserGroups is the run's, not the filtered rows': filtering never
 // changes the table's columns.
-function GroupRunTable({ rows, hasBrowserGroups, sort, onSort, emptyMessage }: { rows: GroupRunRow[]; hasBrowserGroups: boolean; sort: CommandSortState; onSort: (key: string) => void; emptyMessage: string }) {
+function GroupRunTable({ rows, hasBrowserGroups, sort, onSort, emptyMessage }: { rows: GroupRunRow[]; hasBrowserGroups: boolean; sort: CommandSortState; onSort: (key: string, label?: string) => void; emptyMessage: string }) {
   const basis = useContext(CommandMetricBasisContext)
   const countBasis = errorRateBasisLabel(basis.errorBasis)
   const columns: MetricColumn<GroupRunRow>[] = [
@@ -3463,11 +3370,11 @@ function GroupRunTable({ rows, hasBrowserGroups, sort, onSort, emptyMessage }: {
     { label: `${basis.population === 'requests' ? 'Requests' : 'Transactions'} (${countBasis})`, sortKey: 'attempts', align: 'right', render: row => formatOptionalNumber(row.attempts) },
     { label: `Failed (${countBasis})`, sortKey: 'errors', align: 'right', render: row => formatOptionalNumber(row.errors) },
     { label: errorRateHeader(basis), sortKey: 'errorPct', align: 'right', render: row => row.errorPct === undefined ? MISSING_VALUE : formatPercent(row.errorPct), className: row => row.errorPct === undefined ? '' : metricTone(row.errorPct, 0.75, 1.5) },
-    { label: 'ART', sortKey: 'art', align: 'right', render: row => formatOptionalMs(row.art) },
-    { label: 'P50', sortKey: 'p50', align: 'right', render: row => formatOptionalMs(row.p50) },
-    { label: 'P90', sortKey: 'p90', align: 'right', render: row => formatOptionalMs(row.p90) },
-    { label: 'P95', sortKey: 'p95', align: 'right', render: row => formatOptionalMs(row.p95) },
-    { label: 'P99', sortKey: 'p99', align: 'right', render: row => formatOptionalMs(row.p99) },
+    { label: 'ART (ms)', sortKey: 'art', align: 'right', render: row => formatOptionalMs(row.art) },
+    { label: 'P50 (ms)', sortKey: 'p50', align: 'right', render: row => formatOptionalMs(row.p50) },
+    { label: 'P90 (ms)', sortKey: 'p90', align: 'right', render: row => formatOptionalMs(row.p90) },
+    { label: 'P95 (ms)', sortKey: 'p95', align: 'right', render: row => formatOptionalMs(row.p95) },
+    { label: 'P99 (ms)', sortKey: 'p99', align: 'right', render: row => formatOptionalMs(row.p99) },
     // Browser groups' journeys, only in a run that has them.
     ...(hasBrowserGroups ? [{ label: `Journeys/min (${JOURNEY_RATE_WINDOW})`, sortKey: 'journeysPerMin', align: 'right' as const, render: (row: GroupRunRow) => formatOptionalNumber(row.journeysPerMin, 1) }] : []),
   ]
@@ -3492,7 +3399,7 @@ function GroupRunTable({ rows, hasBrowserGroups, sort, onSort, emptyMessage }: {
 // The Transactions table lists each group, then the transactions it ran:
 // rows are the filtered, sorted transaction rows; allRows (unfiltered) give
 // each group's heading its totals, so a filter never shrinks them.
-function TransactionRunTable({ rows, allRows, groupRows, filtered, sort, onSort, emptyMessage }: { rows: TransactionRunRow[]; allRows: TransactionRunRow[]; groupRows: GroupRunRow[]; filtered: boolean; sort: CommandSortState; onSort: (key: string) => void; emptyMessage: string }) {
+function TransactionRunTable({ rows, allRows, groupRows, filtered, sort, onSort, emptyMessage }: { rows: TransactionRunRow[]; allRows: TransactionRunRow[]; groupRows: GroupRunRow[]; filtered: boolean; sort: CommandSortState; onSort: (key: string, label?: string) => void; emptyMessage: string }) {
   const basis = useContext(CommandMetricBasisContext)
   const columns: MetricColumn<TransactionRunRow>[] = [
     { label: 'Group / transaction', sortKey: 'name', render: row => <strong>{row.name}</strong> },
@@ -3501,11 +3408,11 @@ function TransactionRunTable({ rows, allRows, groupRows, filtered, sort, onSort,
     { label: 'Attempts (last sample)', sortKey: 'attempts', align: 'right', render: row => formatOptionalNumber(row.attempts) },
     { label: 'Failed (last sample)', sortKey: 'errors', align: 'right', render: row => formatOptionalNumber(row.errors) },
     { label: 'Error rate (last sample)', sortKey: 'errorPct', align: 'right', render: row => formatPercent(row.errorPct), className: row => metricTone(row.errorPct, 0.75, 1.5) },
-    { label: 'ART', sortKey: 'art', align: 'right', render: row => formatOptionalMs(row.art) },
-    { label: 'P50', sortKey: 'p50', align: 'right', render: row => formatOptionalMs(row.p50) },
-    { label: 'P90', sortKey: 'p90', align: 'right', render: row => formatOptionalMs(row.p90) },
-    { label: 'P95', sortKey: 'p95', align: 'right', render: row => formatOptionalMs(row.p95) },
-    { label: 'P99', sortKey: 'p99', align: 'right', render: row => formatOptionalMs(row.p99) },
+    { label: 'ART (ms)', sortKey: 'art', align: 'right', render: row => formatOptionalMs(row.art) },
+    { label: 'P50 (ms)', sortKey: 'p50', align: 'right', render: row => formatOptionalMs(row.p50) },
+    { label: 'P90 (ms)', sortKey: 'p90', align: 'right', render: row => formatOptionalMs(row.p90) },
+    { label: 'P95 (ms)', sortKey: 'p95', align: 'right', render: row => formatOptionalMs(row.p95) },
+    { label: 'P99 (ms)', sortKey: 'p99', align: 'right', render: row => formatOptionalMs(row.p99) },
   ]
   const sections = useMemo(() => transactionTableSections(rows, allRows, groupRows, sort), [rows, allRows, groupRows, sort])
   return (
@@ -3550,24 +3457,24 @@ function ErrorDetailsTable({
   activeEvidence?: LiveErrorEvidence
   evidenceLoading: boolean
   evidenceError: string
-  onSort: (key: string) => void
+  onSort: (key: string, label?: string) => void
   onErrorSelect: (errorId: string) => void
   onEvidenceSelect: (evidenceId: string) => void
 }) {
   return (
     <div className="command-error-table-layout" role="tabpanel" aria-label="Error details">
       <div className="command-data-table-wrap command-error-pattern-table-wrap">
-        <table className="command-data-table command-error-table" role="grid" aria-label="Error patterns">
+        <table className="command-data-table command-error-table" aria-label="Error patterns">
           <thead>
             <tr>
               <SortableHeader label="Error" sortKey="title" sort={sort} onSort={onSort} />
               <SortableHeader label="Count" sortKey="count" sort={sort} onSort={onSort} align="right" />
               <SortableHeader label="Share of errors" sortKey="rate" sort={sort} onSort={onSort} align="right" />
               <SortableHeader label="Status" sortKey="statusCode" sort={sort} onSort={onSort} align="right" />
-              <SortableHeader label="Affected Groups" sortKey="group" sort={sort} onSort={onSort} />
+              <SortableHeader label="Affected groups" sortKey="group" sort={sort} onSort={onSort} />
               <SortableHeader label="Actions" sortKey="transaction" sort={sort} onSort={onSort} />
               <SortableHeader label="First seen" sortKey="firstSeen" sort={sort} onSort={onSort} />
-              <SortableHeader label="Latest Seen" sortKey="latestSeen" sort={sort} onSort={onSort} />
+              <SortableHeader label="Latest seen" sortKey="latestSeen" sort={sort} onSort={onSort} />
               <SortableHeader label="Evidence" sortKey="evidenceCount" sort={sort} onSort={onSort} align="right" />
             </tr>
           </thead>
@@ -3751,7 +3658,7 @@ function InfrastructureTable({
 }: {
   rows: InfrastructureRow[]
   sort: CommandSortState
-  onSort: (key: string) => void
+  onSort: (key: string, label?: string) => void
 }) {
   return (
     <div className="command-data-table-wrap" role="tabpanel" aria-label="Infrastructure details">
@@ -3765,16 +3672,16 @@ function InfrastructureTable({
             <SortableHeader label="Active VU" sortKey="activeVusers" sort={sort} onSort={onSort} align="right" />
             <SortableHeader label="TPS" sortKey="tps" sort={sort} onSort={onSort} align="right" />
             <SortableHeader label="Error rate" sortKey="errorPct" sort={sort} onSort={onSort} align="right" />
-            <SortableHeader label="P95" sortKey="p95" sort={sort} onSort={onSort} align="right" />
-            <SortableHeader label="P99" sortKey="p99" sort={sort} onSort={onSort} align="right" />
+            <SortableHeader label="P95 (ms)" sortKey="p95" sort={sort} onSort={onSort} align="right" />
+            <SortableHeader label="P99 (ms)" sortKey="p99" sort={sort} onSort={onSort} align="right" />
             <SortableHeader label="Saturation" sortKey="saturation" sort={sort} onSort={onSort} />
-            <SortableHeader label="CPU" sortKey="cpu" sort={sort} onSort={onSort} align="right" />
+            <SortableHeader label="CPU (%)" sortKey="cpu" sort={sort} onSort={onSort} align="right" />
             <SortableHeader label="Memory" sortKey="memory" sort={sort} onSort={onSort} align="right" />
             <SortableHeader label="Reserved %" sortKey="reserved" sort={sort} onSort={onSort} align="right" />
             <SortableHeader label="Remaining %" sortKey="remaining" sort={sort} onSort={onSort} align="right" />
             <SortableHeader label="Network" sortKey="network" sort={sort} onSort={onSort} align="right" />
-            <SortableHeader label="Disk" sortKey="disk" sort={sort} onSort={onSort} align="right" />
-            <SortableHeader label="GC" sortKey="gc" sort={sort} onSort={onSort} align="right" />
+            <SortableHeader label="Disk (%)" sortKey="disk" sort={sort} onSort={onSort} align="right" />
+            <SortableHeader label="GC (ms)" sortKey="gc" sort={sort} onSort={onSort} align="right" />
             <SortableHeader label="Impact" sortKey="impact" sort={sort} onSort={onSort} />
           </tr>
         </thead>
@@ -3795,7 +3702,7 @@ function InfrastructureTable({
               <td className="numeric">{row.memory === undefined && row.memoryMb !== undefined ? `${formatOptionalNumber(row.memoryMb)} MB` : formatOptionalPercent(row.memory)}</td>
               <td className="numeric">{formatOptionalPercent(row.reserved)}</td>
               <td className="numeric">{formatOptionalPercent(row.remaining)}</td>
-              <td className="numeric">{formatOptionalNumber(row.network, 1)}</td>
+              <td className="numeric">{row.network === undefined ? MISSING_VALUE : `${formatOptionalNumber(row.network, 1)}${row.networkUnit ? ` ${row.networkUnit}` : ''}`}</td>
               <td className="numeric">{formatOptionalPercent(row.disk)}</td>
               <td className="numeric">{formatOptionalMs(row.gc)}</td>
               <td>{row.impact}</td>
@@ -3819,16 +3726,16 @@ function SortableHeader({
   label: string
   sortKey: string
   sort: CommandSortState
-  onSort: (key: string) => void
+  onSort: (key: string, label?: string) => void
   align?: 'right'
   hidden?: boolean
 }) {
   const active = sort.key === sortKey
   return (
-      <th hidden={hidden} className={align === 'right' ? 'numeric' : undefined} aria-label={`${label} sort`} aria-sort={active ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}>
-      <button type="button" onClick={() => onSort(sortKey)}>
+      <th scope="col" hidden={hidden} className={align === 'right' ? 'numeric' : undefined} aria-sort={active ? (sort.direction === 'asc' ? 'ascending' : 'descending') : undefined}>
+      <button type="button" onClick={() => onSort(sortKey, label)}>
         <span>{label}</span>
-        <small>{active ? (sort.direction === 'asc' ? '▲' : '▼') : '·'}</small>
+        <small aria-hidden="true">{active ? (sort.direction === 'asc' ? '▲' : '▼') : '·'}</small>
       </button>
     </th>
   )
@@ -3892,18 +3799,17 @@ function buildInfrastructureRows(groups: CommandGroup[], metrics?: LiveMetrics):
   })
 
   metrics?.latency?.targets?.forEach(target => {
+    const probePrefix = target.probe_total_ms !== undefined ? `probe ${formatOptionalMs(target.probe_total_ms)} · ` : ''
     rows.push({
       id: `route-${target.name}-${target.endpoint}`,
       type: 'Route',
       generatorId: target.name,
       target: target.endpoint,
       region: target.ip || 'route probe',
-      activeVusers: groups.reduce((sum, group) => sum + group.current, 0),
-      p95: target.probe_total_ms,
-      p99: target.latency_ms + (target.jitter_ms || 0),
       saturation: target.last_success ? target.route_status || 'clear' : 'danger',
       network: target.latency_ms,
-      impact: `${!target.last_success ? 'Probe failed · ' : target.route_status && target.route_status !== 'clear' ? 'Route probe reported ' + target.route_status + ' · ' : ''}dns ${formatOptionalMs(target.dns_ms)} / connect ${formatOptionalMs(target.connect_ms)} / ttfb ${formatOptionalMs(target.ttfb_ms)}`,
+      networkUnit: target.latency_ms !== undefined ? 'ms' : undefined,
+      impact: `${!target.last_success ? 'Probe failed · ' : target.route_status && target.route_status !== 'clear' ? 'Route probe reported ' + target.route_status + ' · ' : ''}${probePrefix}dns ${formatOptionalMs(target.dns_ms)} / connect ${formatOptionalMs(target.connect_ms)} / ttfb ${formatOptionalMs(target.ttfb_ms)}`,
     })
   })
 
@@ -4540,11 +4446,13 @@ function useRunLoadModel(test: TestSummary, groups: CommandGroup[], runStatus: T
 }
 
 function LoadModelPanel({
+  runId,
   groups,
   test,
   runStatus,
   history,
 }: {
+  runId?: string
   groups: CommandGroup[]
   test: TestSummary
   runStatus: TestStatus
@@ -4555,6 +4463,10 @@ function LoadModelPanel({
   const totalCurrent = groups.reduce((sum, group) => sum + group.current, 0)
   const { chartPlan, observed, elapsedSeconds, live, notStarted, ended, openEnded, plannedNow, progressPct, phase, elapsedLabel, chartGroups } = useRunLoadModel(test, groups, runStatus, history)
   const delta = totalCurrent - plannedNow
+  const exportRows = [
+    ...chartPlan.points.map(point => ({ second: point.second, planned: point.total })),
+    ...observed.map(sample => ({ second: sample.second, actual: sample.vusers })),
+  ].sort((left, right) => left.second - right.second)
 
   return (
     <section
@@ -4584,17 +4496,26 @@ function LoadModelPanel({
 
       </details>
       <div className="command-load-model-chart">
-        <LoadPlanChart
-          compact
-          label="Load model"
-          points={chartPlan.points}
-          totalSeconds={chartPlan.totalSeconds}
-          groups={chartGroups}
-          phases={chartPlan}
-          observed={observed}
-          nowSecond={live ? elapsedSeconds : undefined}
-          height={140}
-        />
+        <SeriesChartExport
+          id="command-observed-load"
+          title="Planned and actual load"
+          rows={exportRows}
+          axes={[{ key: "elapsed", label: "Elapsed seconds", value: row => row.second }]}
+          series={[{ key: "planned", label: "Planned VUsers", unit: "VUsers" }, { key: "actual", label: "Observed VUsers", unit: "VUsers" }]}
+          context={{ run_id: runId, elapsed_seconds: elapsedSeconds, basis: "Planned steps and observed samples on elapsed seconds from the run's start" }}
+        >
+          <LoadPlanChart
+            compact
+            label="Load model"
+            points={chartPlan.points}
+            totalSeconds={chartPlan.totalSeconds}
+            groups={chartGroups}
+            phases={chartPlan}
+            observed={observed}
+            nowSecond={live ? elapsedSeconds : undefined}
+            height={140}
+          />
+        </SeriesChartExport>
       </div>
 
       {!openEnded && <div className="command-load-model-progress" aria-hidden="true">
@@ -4616,6 +4537,7 @@ function GroupLoadTable({
   onTargetChange,
   onApplyTarget,
   onOpenGroupSettings,
+  onEditScript,
 }: {
   groups: CommandGroup[]
   compact: boolean
@@ -4628,6 +4550,7 @@ function GroupLoadTable({
   onTargetChange: (groupName: string, value: number) => void
   onApplyTarget: (groupName: string, value: number) => void
   onOpenGroupSettings?: (groupName: string, kind: GroupSettingsDialogKind) => void
+  onEditScript?: (scriptId: string) => void
 }) {
   const basis = useContext(CommandMetricBasisContext)
   const [groupMenu, setGroupMenu] = useState<{ group: string; x: number; y: number } | null>(null)
@@ -4738,7 +4661,7 @@ function GroupLoadTable({
       <div className="command-panel-header">
         <div>
           <h3>Group Load</h3>
-          <p>{targetMode === 'tps' ? 'Goal targets, current VUsers, suggested load, throughput, ART and error rate by group.' : 'Current load, staged target, throughput, ART and error rate by group.'}</p>
+          <p>{targetMode === 'tps' ? 'Goal targets, current VUsers, suggested load, throughput, ART, P95 and error rate by group.' : 'Current load, staged target, throughput, ART, P95 and error rate by group.'}</p>
           {targetMode === 'tps' && runVuserGuardrail(groups[0]) && <p className="command-group-guardrail">{runVuserGuardrail(groups[0])}</p>}
         </div>
         {showTransitionControls && (
@@ -4781,7 +4704,7 @@ function GroupLoadTable({
           <span role="columnheader">Current VUsers</span>
           <span role="columnheader">{targetHeader}</span>
           <span role="columnheader"><RateColumnHeader basis={basis} /></span>
-          <span role="columnheader">ART</span>
+          <span role="columnheader">ART · P95</span>
           <span role="columnheader"><ErrorRateColumnHeader basis={basis} /></span>
         </div>
         {groups.map(group => {
@@ -4905,13 +4828,14 @@ function GroupLoadTable({
                   {isGoalTarget && <small>{group.goalWindowTargetTps !== undefined ? `10 s target ${formatNumber(group.goalWindowTargetTps, 1)}` : `target ${formatNumber(committedTarget, 1)}`} TPS{gapText ? ` / ${gapText}` : ''}</small>}
                 </span>
               </span>
-              <span role="cell" data-label="ART">{formatNumber(group.art)} ms</span>
+              <span role="cell" data-label="ART · P95">{formatOptionalMs(group.art)} · {formatOptionalMs(group.p95)}</span>
               <span role="cell" data-label={errorRateHeader(basis)} className={group.attempts > 0 ? metricTone(group.errorPct, 0.75, 1.5) : undefined}>{group.attempts > 0 ? formatPercent(group.errorPct) : MISSING_VALUE}</span>
             </div>
           )
         })}
       </div>
       {groupMenu && onOpenGroupSettings && (() => {
+        const menuGroup = groups.find(item => item.name === groupMenu.group)
         const zoom = dashboardZoom()
         const initialPlaced = groupMenuPos ?? (() => {
           const placed = placeAtPoint({ x: groupMenu.x, y: groupMenu.y }, { width: 0, height: 0 })
@@ -4940,6 +4864,20 @@ function GroupLoadTable({
             <button type="button" className="btn btn-ghost" role="menuitem" onClick={() => selectGroupMenuItem('parameters')}>
               Inputs
             </button>
+            {menuGroup?.scriptId && onEditScript && (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                role="menuitem"
+                onClick={() => {
+                  const scriptId = menuGroup.scriptId!
+                  setGroupMenu(null)
+                  onEditScript(scriptId)
+                }}
+              >
+                Open script
+              </button>
+            )}
           </div>,
           document.body,
         )
