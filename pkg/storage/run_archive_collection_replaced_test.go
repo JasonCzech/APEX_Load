@@ -15,9 +15,9 @@ func TestDeleteRunArchiveCollectionSource(t *testing.T) {
 	checkDeleteRunArchiveCollectionSource(t, newHAFencingStore(t))
 }
 
-// checkDeleteRunArchiveCollectionSource: a cache anchor is removed only with
-// the lease and the intent token, and only while it is the anchor the caller
-// saw; other anchors stay.
+// checkDeleteRunArchiveCollectionSource: only a replaced source's cache anchor
+// can be removed, only with the lease and the intent token, and only while it
+// is the anchor the caller saw; every other anchor stays.
 func checkDeleteRunArchiveCollectionSource(t *testing.T, s *SQLiteStore) {
 	t.Helper()
 	const lease, owner = "collection-cache-delete", "delete-owner"
@@ -43,15 +43,23 @@ func checkDeleteRunArchiveCollectionSource(t *testing.T, s *SQLiteStore) {
 			t.Fatalf("save %s = %v, %v", target, ok, err)
 		}
 	}
+	// b is not yet a replaced source: its acknowledged anchor is immutable.
+	if ok, err := s.DeleteRunArchiveCollectionSource(row.ID, job.IntentToken, "b", sourceB, lease, owner); err != nil || ok {
+		t.Fatalf("delete of a required source's anchor = %v, %v; want refused", ok, err)
+	}
+	if ok, err := s.RecordRunArchiveCollectionReplacedSources(row.ID, job.IntentToken, []string{"b"}, lease, owner); err != nil || !ok {
+		t.Fatalf("record replaced = %v, %v", ok, err)
+	}
 	for _, tc := range []struct {
-		name, token, who string
-		source           RunArchiveCollectionSource
+		name, token, target, who string
+		source                   RunArchiveCollectionSource
 	}{
-		{"stale owner", job.IntentToken, "stale", sourceB},
-		{"stale token", "00000000-0000-0000-0000-000000000000", owner, sourceB},
-		{"different anchor", job.IntentToken, owner, sourceA},
+		{"stale owner", job.IntentToken, "b", "stale", sourceB},
+		{"stale token", "00000000-0000-0000-0000-000000000000", "b", owner, sourceB},
+		{"different anchor", job.IntentToken, "b", owner, sourceA},
+		{"not a replaced source", job.IntentToken, "a", owner, sourceA},
 	} {
-		if ok, err := s.DeleteRunArchiveCollectionSource(row.ID, tc.token, "b", tc.source, lease, tc.who); err != nil || ok {
+		if ok, err := s.DeleteRunArchiveCollectionSource(row.ID, tc.token, tc.target, tc.source, lease, tc.who); err != nil || ok {
 			t.Fatalf("%s: delete = %v, %v; want refused", tc.name, ok, err)
 		}
 	}

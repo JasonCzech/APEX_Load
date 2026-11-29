@@ -103,27 +103,81 @@ func (c *collectionSourceCache) setReplaced(replaced map[string]bool) {
 	}
 }
 
-// evictReplacedLocked evicts this run's cached replaced sources: each SQL
-// anchor first, then its directory, so an anchor never names a directory the
-// eviction already removed (a missing directory only means a refetch). It
-// reports whether anything was evicted. The caller holds c.mu and, when
-// capacityLocked, the cache's capacity lock, which the directory removal
-// needs so another save's usage walk never sees an entry vanish part way.
-func (c *collectionSourceCache) evictReplacedLocked(ctx context.Context, capacityLocked bool) (bool, error) {
-	deleter, ok := c.store.(collectionCacheSourceDeleter)
-	if !ok || c.tr == nil {
-		return false, nil
+// selectReplacedEvictions picks entries whose sizes together free need bytes,
+// evicting as few as it can: the smallest single entry that is enough on its
+// own, else the largest first until enough; nil when even all of them cannot.
+func selectReplacedEvictions(sizes map[string]int64, need int64) []string {
+	if need <= 0 {
+		return nil
 	}
-	var targets []string
-	for target := range c.intent.CachedSources {
-		if c.replaced[target] {
+	targets := make([]string, 0, len(sizes))
+	var total int64
+	for target, size := range sizes {
+		if size > 0 {
 			targets = append(targets, target)
+			total += size
 		}
 	}
+	if total < need {
+		return nil
+	}
+	sort.Slice(targets, func(i, j int) bool {
+		if sizes[targets[i]] != sizes[targets[j]] {
+			return sizes[targets[i]] > sizes[targets[j]]
+		}
+		return targets[i] < targets[j]
+	})
+	// Largest first: the last entry that alone is enough is the smallest one.
+	single := ""
+	for _, target := range targets {
+		if sizes[target] >= need {
+			single = target
+		}
+	}
+	if single != "" {
+		return []string{single}
+	}
+	var freed int64
+	for i, target := range targets {
+		freed += sizes[target]
+		if freed >= need {
+			return targets[:i+1]
+		}
+	}
+	return nil
+}
+
+// evictReplacedLocked evicts just enough of this run's cached replaced
+// sources to free need bytes, as sized by size (their anchored bytes for the
+// run's frozen limit, their bytes on this root for the global limit), and
+// nothing when that cannot be done. Each SQL anchor goes first, then its
+// directory, so an anchor never names a directory the eviction already
+// removed (a missing directory only means a refetch); a directory left behind
+// by a failed removal, or on another controller's root, is unanchored and the
+// cache cleanup on that root prunes it. It reports whether anything was
+// evicted. The caller holds c.mu and, when capacityLocked, the cache's
+// capacity lock, which the directory removal needs so another save's usage
+// walk never sees an entry vanish part way.
+func (c *collectionSourceCache) evictReplacedLocked(ctx context.Context, need int64, size func(target string, anchor storage.RunArchiveCollectionSource) (int64, error), capacityLocked bool) (bool, error) {
+	deleter, ok := c.store.(collectionCacheSourceDeleter)
+	if !ok || c.tr == nil || need <= 0 {
+		return false, nil
+	}
+	sizes := map[string]int64{}
+	for target, anchor := range c.intent.CachedSources {
+		if !c.replaced[target] {
+			continue
+		}
+		bytes, err := size(target, anchor)
+		if err != nil {
+			return false, err
+		}
+		sizes[target] = bytes
+	}
+	targets := selectReplacedEvictions(sizes, need)
 	if len(targets) == 0 {
 		return false, nil
 	}
-	sort.Strings(targets)
 	if !capacityLocked {
 		release, err := lockArchiveNamespace(ctx, "_collection_locks", "capacity.lock")
 		if err != nil {
@@ -144,15 +198,28 @@ func (c *collectionSourceCache) evictReplacedLocked(ctx context.Context, capacit
 			return evicted, err
 		}
 		if !removed {
-			return evicted, errors.New("collection cache eviction was fenced")
+			return evicted, errors.New("collection cache eviction was refused: the collection is fenced or closed, or the source is not a recorded replaced source")
 		}
 		delete(c.intent.CachedSources, target)
 		evicted = true
 		if err := c.removeTargetDirectory(target); err != nil {
-			slog.Warn("evicted replaced source's cache directory stays until the run's cache is cleaned up", "test_id", c.intent.TestID, "target", target, "error", err)
+			slog.Warn("evicted replaced source's cache directory is left unanchored until this root's cache cleanup prunes it", "test_id", c.intent.TestID, "target", target, "error", err)
 		}
 	}
 	return evicted, nil
+}
+
+// localTargetBytes is what target's cached copies take on this root.
+func (c *collectionSourceCache) localTargetBytes(ctx context.Context, target string) (int64, error) {
+	root, err := c.targetRoot(target, false)
+	if os.IsNotExist(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer root.Close()
+	return collectionCacheUsage(ctx, root, c.maxBytes)
 }
 
 // removeTargetDirectory removes every cached copy of target for this run.
@@ -615,7 +682,8 @@ func (c *collectionSourceCache) save(ctx context.Context, bundle remoteArchiveBu
 	// this or an earlier attempt: their entries are evicted first.
 	required := !c.replaced[bundle.target]
 	if size > remaining && required {
-		if evicted, err := c.evictReplacedLocked(ctx, false); err != nil {
+		anchored := func(_ string, anchor storage.RunArchiveCollectionSource) (int64, error) { return anchor.Bytes, nil }
+		if evicted, err := c.evictReplacedLocked(ctx, size-remaining, anchored, false); err != nil {
 			return err
 		} else if evicted {
 			if remaining, err = frozenRemaining(); err != nil {
@@ -643,7 +711,11 @@ func (c *collectionSourceCache) save(ctx context.Context, bundle remoteArchiveBu
 	destination, err := openArchiveChildDirectoryAt(parent, anchor.ReceiptSHA256, false, 0)
 	if os.IsNotExist(err) {
 		if size > c.maxBytes-used && required {
-			if evicted, evictErr := c.evictReplacedLocked(ctx, true); evictErr != nil {
+			// Only copies on this root free this root's room.
+			onThisRoot := func(target string, _ storage.RunArchiveCollectionSource) (int64, error) {
+				return c.localTargetBytes(ctx, target)
+			}
+			if evicted, evictErr := c.evictReplacedLocked(ctx, size-(c.maxBytes-used), onThisRoot, true); evictErr != nil {
 				return evictErr
 			} else if evicted {
 				if used, err = collectionCacheUsage(ctx, c.root, c.maxBytes); err != nil {

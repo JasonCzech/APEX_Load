@@ -31,7 +31,7 @@ func replacedRetryFixture(t *testing.T, recordReplaced bool, checkpointShards ..
 		run.remoteTargetStates = map[string]string{"gen-2": remoteTargetStateEvacuated}
 		run.GeneratorShards = []GeneratorShardSummary{{Group: "checkout", Target: "gen-1", VUsers: 1}, {Group: "checkout", Target: "gen-spare", VUsers: 1}}
 		tr.mu.Unlock()
-		if err := tr.recordReplacedArchiveSources(run); err != nil {
+		if err := tr.recordReplacedArchiveSources(run, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		intent, err := store.GetRunArchiveCollection(run.ID)
@@ -146,7 +146,7 @@ func TestRecordReplacedArchiveSourcesMergesTheStoredSet(t *testing.T) {
 	// gen-1 holds an assignment again; gen-3 is not seen in memory any more.
 	run.GeneratorShards = []GeneratorShardSummary{{Group: "g", Target: "gen-1"}, {Group: "g", Target: "gen-spare"}}
 	tr.mu.Unlock()
-	if err := tr.recordReplacedArchiveSources(run); err != nil {
+	if err := tr.recordReplacedArchiveSources(run, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	intent, err = store.GetRunArchiveCollection(run.ID)

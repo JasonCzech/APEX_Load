@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -91,6 +92,63 @@ func TestArchiveCollectionRetryGivesEachCollectionItsOwnDeadline(t *testing.T) {
 	intent, err := tr.archiveCollectionStore().GetRunArchiveCollection(run.ID)
 	if err != nil || !intent.Resolved {
 		t.Fatalf("collection = %+v, %v; want resolved", intent, err)
+	}
+}
+
+// A generator the run fenced earlier and now stages again as a replacement
+// leaves the stored replaced set durably before its AssignWork, so even a
+// fail-policy run, which keeps no continuity checkpoint, never treats it as
+// optional in a collection retry. (Review round 4.)
+func TestReusedReplacementLeavesTheReplacedSetBeforeStaging(t *testing.T) {
+	tr, store, run, _ := collectionCacheFixture(t, "gen-1", "gen-2", "gen-spare")
+	sources := run.remoteClientsByTarget
+	recordReplacedForTest(t, tr, run, "gen-2")
+	// The evacuation stages gen-2 again: the step just before its AssignWork.
+	if err := tr.extendRunArchiveSources(run, []string{"gen-2"}, 0, bytes.Repeat([]byte{1}, 32)); err != nil {
+		t.Fatal(err)
+	}
+	intent, err := store.GetRunArchiveCollection(run.ID)
+	if err != nil || len(intent.ReplacedSources) != 0 {
+		t.Fatalf("replaced sources after restaging gen-2 = %+v, %v; want none", intent, err)
+	}
+	if row, err := store.GetTest(run.ID); err != nil || row.ContinuityCheckpoint != "" {
+		t.Fatalf("a fail-policy run keeps no continuity checkpoint: %q, %v", row.ContinuityCheckpoint, err)
+	}
+	// The controller dies before anything else is written; gen-2 dies too.
+	now := time.Now().UTC()
+	if _, err := store.UpdateTestStatusIfActive(run.ID, "COMPLETE", &now, ""); err != nil {
+		t.Fatal(err)
+	}
+	tr.setExecutionBackend(newDistributedExecutionBackend([]string{"unrelated"}, time.Second, func(_ context.Context, target string) (generatorClient, error) {
+		if target == "gen-2" {
+			return nil, errors.New("connection refused: generator was lost")
+		}
+		return sources[target], nil
+	}))
+	if err := tr.retryRunArchiveCollections(context.Background(), time.Now()); err == nil || !strings.Contains(err.Error(), "gen-2") {
+		t.Fatalf("non-final attempt with the reused, dead gen-2 = %v; want it required", err)
+	}
+}
+
+// The record made at an evacuation's source fence adds the fenced source and
+// never a staged replacement, although the topology does not list the
+// replacement until the commit.
+func TestFenceTimeRecordNeverStoresAStagedReplacement(t *testing.T) {
+	tr, store, run, _ := collectionCacheFixture(t, "gen-1", "gen-2", "gen-3")
+	tr.mu.Lock()
+	// gen-2 was replaced earlier; gen-1 is being fenced now and gen-2 is
+	// staged as its replacement.
+	delete(run.remoteClientsByTarget, "gen-2")
+	run.remoteArchiveClientsByTarget = map[string]generatorClient{"gen-2": nil}
+	run.remoteTargetStates = map[string]string{"gen-2": remoteTargetStateEvacuated}
+	run.GeneratorShards = []GeneratorShardSummary{{Group: "g", Target: "gen-1"}, {Group: "g", Target: "gen-3"}}
+	tr.mu.Unlock()
+	if err := tr.recordReplacedArchiveSources(run, []string{"gen-1"}, []string{"gen-2"}); err != nil {
+		t.Fatal(err)
+	}
+	intent, err := store.GetRunArchiveCollection(run.ID)
+	if err != nil || !slices.Equal(intent.ReplacedSources, []string{"gen-1"}) {
+		t.Fatalf("replaced sources = %+v, %v; want only the fenced gen-1", intent, err)
 	}
 }
 
