@@ -648,7 +648,7 @@ func TestLiveBrowserIntelligenceDistributedTwoGeneratorsAndTruncation(t *testing
 		t.Fatalf("journey[0] counts = %+v, want Completed=1 Aborted=0 Eligible=1 Censored=1 (deduplicated across repeated final collection)", journeyResp.Journeys[0])
 	}
 
-	if err := srv.runner.teardownActiveTestsAfterLeadershipLoss(context.Background()); err != nil {
+	if err := srv.runner.teardownActiveTestsAfterLeadershipLoss(context.Background(), 0); err != nil {
 		t.Fatalf("teardownActiveTestsAfterLeadershipLoss: %v", err)
 	}
 	srv.runner.mu.RLock()
@@ -1337,7 +1337,7 @@ func TestLiveBrowserIntelligenceRound3Fixes(t *testing.T) {
 	srv.runner.mu.Lock()
 	srv.runner.tests[residualTest.ID] = residualTest
 	srv.runner.mu.Unlock()
-	if err := srv.runner.teardownActiveTestsAfterLeadershipLoss(context.Background()); err != nil {
+	if err := srv.runner.teardownActiveTestsAfterLeadershipLoss(context.Background(), 0); err != nil {
 		t.Fatalf("teardownActiveTestsAfterLeadershipLoss: %v", err)
 	}
 	srv.runner.mu.RLock()

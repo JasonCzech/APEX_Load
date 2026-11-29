@@ -26,10 +26,12 @@ func (s *Server) handleCreateExecutionPlanSchedule(w http.ResponseWriter, r *htt
 		Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName,
 	})
 	if err != nil {
-		status := http.StatusBadRequest
 		if errors.Is(err, errNotExecutionLeader) {
-			status = http.StatusServiceUnavailable
-		} else if errors.Is(err, errExecutionPlanNotFound) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		status := http.StatusBadRequest
+		if errors.Is(err, errExecutionPlanNotFound) {
 			status = http.StatusNotFound
 		} else if errors.Is(err, errExecutionPlanSchedulePersistence) {
 			status = http.StatusInternalServerError
@@ -101,10 +103,12 @@ func (s *Server) handleUpdateExecutionPlanSchedule(w http.ResponseWriter, r *htt
 		Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName,
 	})
 	if err != nil {
-		status := http.StatusBadRequest
 		if errors.Is(err, errNotExecutionLeader) {
-			status = http.StatusServiceUnavailable
-		} else if errors.Is(err, errScheduleConcurrentChange) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		status := http.StatusBadRequest
+		if errors.Is(err, errScheduleConcurrentChange) {
 			status = http.StatusConflict
 		} else if errors.Is(err, errScheduleHasActiveOccurrence) {
 			status = http.StatusConflict
@@ -127,10 +131,12 @@ func (s *Server) handleDeleteExecutionPlanSchedule(w http.ResponseWriter, r *htt
 	scheduleID := r.PathValue("schedule_id")
 	ok, err := s.executionPlanDomainService().DeleteSchedule(planID, scheduleID)
 	if err != nil {
-		status := http.StatusBadRequest
 		if errors.Is(err, errNotExecutionLeader) {
-			status = http.StatusServiceUnavailable
-		} else if errors.Is(err, errScheduleHasActiveOccurrence) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		status := http.StatusBadRequest
+		if errors.Is(err, errScheduleHasActiveOccurrence) {
 			status = http.StatusConflict
 		} else if errors.Is(err, errExecutionPlanSchedulePersistence) {
 			status = http.StatusInternalServerError

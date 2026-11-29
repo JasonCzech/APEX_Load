@@ -132,6 +132,15 @@ The controller is scrape-only. Remote write is configured on the external Promet
 | `apexload_metrics_interval_seconds` | gauge | none | Configured live metrics publish interval. |
 | `apexload_notification_delivery_failures_total` | counter | none | Webhook deliveries that failed after retry. |
 
+With HA execution leadership (`APEXLOAD_CONTROLLER_HA=true`) every replica also exports the execution lease, read from the lease store (one bounded read a second, shared with `/api/v1/system/execution-readiness`):
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `apexload_execution_leader` | gauge | none | 1 when this replica is the admitted execution leader. |
+| `apexload_execution_lease_observed` | gauge | none | 1 when this replica could read the lease store; 0 when the read failed or timed out. The two metrics below are absent then, and also while no controller has ever held the lease (no lease row yet). |
+| `apexload_execution_lease_generation` | gauge | none | The lease's generation (term), as the lease store records it. |
+| `apexload_execution_lease_holder` | gauge | `holder`, `state`, `self` | Always 1. `holder` is the holding controller's identity (`APEXLOAD_CONTROLLER_ID`, or its host name and an instance ID), `state` is `held`, or `expired` while no controller holds it (the last holder is named), and `self` is `true` on the holder itself. |
+
 ### Scaling And Capacity
 
 | Metric | Type | Labels | Meaning |

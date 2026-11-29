@@ -1262,8 +1262,9 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 			analysis.jsonResponse = true
 			analysis.statuses[http.StatusConflict] = true
 			analysis.statuses[http.StatusServiceUnavailable] = true
-		case "writeNoUsableGenerator", "writeStartAdmissionTemporarilyUnavailable", "writePreparationStoreUnavailable", "writeExecutionTermEnded":
-			// Write a retryable start refusal (503 with Retry-After) without
+		case "writeNoUsableGenerator", "writeStartAdmissionTemporarilyUnavailable", "writePreparationStoreUnavailable", "writeExecutionTermEnded", "writeNotExecutionLeader":
+			// Write a retryable refusal (503 with Retry-After: a start refused
+			// for now, or a replica that is not the execution leader) without
 			// being passed the request, so the call-graph walk never enters
 			// them.
 			analysis.jsonResponse = true
