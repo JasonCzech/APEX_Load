@@ -171,16 +171,26 @@ func liveTableBudgetCheck(total, project int64) error {
 // reservations itself. A shortfall the other in-flight recovery reservations
 // cause, one that fits once they end (each ends with its preparation or
 // project-table load), is marked errRunAdoptionLiveTableBusy, so the
-// preparation retries it within its window. Any other shortfall is definite:
-// running runs' tables and loaded project tables, and the restore's own
-// reservation, are not freed within the window. The caller holds
-// liveTablesMu.
+// preparation retries it within its window. A project table being released
+// (evicting: an idle release checkpointing it, which then removes it, or puts
+// it back when the checkpoint fails) counts as transient as well. Any other
+// shortfall is definite: running runs' tables and loaded project tables, and
+// the restore's own reservation, are not freed within the window. The caller
+// holds liveTablesMu.
 func (tr *TestRunner) liveTableRecoveryBudgetErrorLocked(projectID string, additional int64, excludeID string, own int64) error {
 	err := tr.liveTableBudgetError(projectID, additional, excludeID)
 	if err == nil {
 		return nil
 	}
 	total, project := tr.liveTableInstalledBudgetLocked(projectID, excludeID)
+	for _, instance := range tr.projectLiveTables {
+		if instance.evicting {
+			total -= instance.budget
+			if instance.projectID == projectID {
+				project -= instance.budget
+			}
+		}
+	}
 	if liveTableBudgetCheck(total+own+additional, project+own+additional) == nil {
 		return markedError{err: err, mark: errRunAdoptionLiveTableBusy}
 	}

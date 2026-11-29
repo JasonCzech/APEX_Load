@@ -230,7 +230,8 @@ eight transfer slots for its archive transfer only, and gives it back when
 that transfer ends. An archive transfer has its own timeout (two to thirty
 minutes, from the generator RPC timeout), so eight slow archive streams can
 keep a ninth replaced archive's transfer, though not its manifest, waiting
-until one of them ends or the replaced phase's deadline passes. Each archive
+until one of them ends, its own archive-transfer timeout passes, or the
+replaced phase's deadline passes, whichever comes first. Each archive
 then fetches its HARs and interactions and decides its collection-cache save
 one source at a time, after giving its transfer slot back: a source waiting
 for that step, or holding it, never holds a transfer slot, so optional
@@ -261,11 +262,16 @@ waiting cannot help:
   bytes and is still streaming, the refused archive waits, keeping its
   transfer slot if it holds one, until that one ends its transfer (keeping its bytes, and the
   refused chunk is decided again on what is left) or is dropped (handing them
-  back). The wait is bounded by the replaced phase's deadline.
+  back). The wait is bounded by the replaced phase's deadline. Another
+  replaced archive that was waiting for room and whose chunk now fits what is
+  free (room came back and it is about to take it) counts as still streaming
+  too, whether or not it holds bytes.
 - When every other replaced archive in its transfer that holds bytes is
-  itself waiting for room, the largest of them (what it holds plus the chunk
-  it asks for) is dropped, one at a time, and the rest decide again once its
-  bytes are back.
+  itself waiting for room, the largest of the waiting archives, the refused
+  archive included (what each holds plus the chunk it asks for), is dropped,
+  one at a time, and the rest decide again once its bytes are back. The
+  refused archive is the one dropped unless another is strictly larger, so it
+  loses a tie.
 
 So two replaced archives never wait for each other, and of the archives
 competing for room at the same time, the last whose refused chunk fits alone

@@ -577,12 +577,15 @@ run:
   project table still served by this process's actor of an ended term (a term
   rotation in the same process; the calls waiting in that actor end at once,
   so it drains within a retry), being checkpointed for an idle release, or with
-  an operation still in flight, and live table recovery memory held for the
-  moment by other runs being prepared, when the run's tables fit once those
-  preparations end. Memory held by this controller's running runs' live tables
-  and its loaded project tables is not freed within the window: a run whose
-  tables do not fit beside them, even once the other preparations end, ends as
-  before.
+  an operation still in flight, and live table memory held for the moment by
+  another in-flight recovery reservation (another run being prepared, or a
+  project table, or a retained instance of one, being created or loaded, by an
+  ordinary API call or the maintenance sweep as well as by another run's
+  restore) or by a project table being released (checkpointed for an idle
+  release), when the run's tables fit once those end. Memory held
+  by this controller's running runs' live tables and its other loaded project
+  tables is not freed within the window: a run whose tables do not fit beside
+  them, even once the reservations and releases end, ends as before.
 - A failure that retrying cannot change holds the run at once: its key material
   was sealed by another key (its key id names a key that is not configured, or
   the key rejects it), the ciphertext lacks its KMS encryption context, or the
@@ -606,10 +609,12 @@ run:
   stop or CI abort writes that hold at once with the stop's actor and, as for an
   already-held run, changes nothing else (the hold's reason is kept, a CI
   abort's reason is not recorded, and the attestation or the generators' proof
-  decides the outcome). If that write fails too, or the background retry is
-  writing the hold at that moment, the stop answers `503` with `Retry-After`,
-  and the background retry writes the hold with the stop's actor (once the
-  store answers); retrying the stop is safe. A stop that arrives
+  decides the outcome). If that write fails too, or another write of the hold
+  is in progress at that moment (any of them: the takeover pass's first write
+  as well as a background retry), the stop answers `503` with `Retry-After`;
+  the stop's actor is written with the hold either way, by the write in
+  progress or by the background retry (once the store answers), and retrying
+  the stop is safe. A stop that arrives
   once the retry can no longer write the hold (its term ended, or the
   controller is shutting down) takes the ordinary stop path.
 - A stop, abort or CI abort of a run that is already held (as interrupted, or

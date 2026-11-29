@@ -300,23 +300,49 @@ func addInstalledLiveTables(t *testing.T, runner *TestRunner, id, project string
 	})
 }
 
+// addEvictingProjectTable loads a project table of budget in project that an
+// idle release is checkpointing (evicting), which leaves the map once its
+// checkpoint is written.
+func addEvictingProjectTable(t *testing.T, runner *TestRunner, instance, project string, budget int64) {
+	t.Helper()
+	ready := make(chan struct{})
+	close(ready)
+	runner.liveTablesMu.Lock()
+	if runner.projectLiveTables == nil {
+		runner.projectLiveTables = map[string]*projectLiveTableRuntime{}
+	}
+	runner.projectLiveTables[instance] = &projectLiveTableRuntime{ready: ready, projectID: project, instanceID: instance, budget: budget, evicting: true}
+	runner.liveTablesMu.Unlock()
+	t.Cleanup(func() {
+		runner.liveTablesMu.Lock()
+		delete(runner.projectLiveTables, instance)
+		runner.liveTablesMu.Unlock()
+	})
+}
+
 // Adoption Low 3: a live table budget shortfall was marked busy whatever
 // caused it, but running runs' tables and loaded project tables are not freed
 // within the preparation window: the run waited the window and was held
 // instead of failing at once. Busy now means the run fits once the other
-// preparations' recovery reservations end.
+// preparations' recovery reservations end. A project table being released
+// (evicting) is transient too: it leaves the map once its checkpoint is
+// written (review round 16, B1).
 func TestLiveTableRestoreBudgetShortfallIsBusyOnlyForOtherReservations(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		// installed and reserved are the project budget other runs' tables
-		// and other preparations take, given this run's budget.
-		installed, reserved func(own int64) int64
-		busy                bool
+		// installed, reserved and evicting are the project budget other runs'
+		// tables, other preparations and a project table being released take,
+		// given this run's budget.
+		installed, reserved, evicting func(own int64) int64
+		busy                          bool
 	}{
 		{name: "running runs' tables", installed: func(own int64) int64 { return liveTableProjectBudget - own + 1 }, busy: false},
 		{name: "other preparations' reservations", reserved: func(own int64) int64 { return liveTableProjectBudget - own + 1 }, busy: true},
 		{name: "both, fitting once the preparations end", installed: func(own int64) int64 { return liveTableProjectBudget - 2*own }, reserved: func(own int64) int64 { return own + 1 }, busy: true},
 		{name: "both, not fitting even then", installed: func(own int64) int64 { return liveTableProjectBudget - own + 1 }, reserved: func(own int64) int64 { return own }, busy: false},
+		{name: "a project table being released", evicting: func(own int64) int64 { return liveTableProjectBudget - own + 1 }, busy: true},
+		{name: "a released table beside running runs' tables, fitting once it is gone", installed: func(own int64) int64 { return liveTableProjectBudget - 2*own }, evicting: func(own int64) int64 { return own + 1 }, busy: true},
+		{name: "a released table beside running runs' tables, not fitting even then", installed: func(own int64) int64 { return liveTableProjectBudget - own + 1 }, evicting: func(own int64) int64 { return own }, busy: false},
 	} {
 		for _, stage := range []string{"reservation", "registration"} {
 			t.Run(tc.name+" at the "+stage, func(t *testing.T) {
@@ -332,6 +358,9 @@ func TestLiveTableRestoreBudgetShortfallIsBusyOnlyForOtherReservations(t *testin
 					}
 					if tc.reserved != nil {
 						addLiveTableRecoveryReservation(t, runner, test.ProjectID, tc.reserved(own))
+					}
+					if tc.evicting != nil {
+						addEvictingProjectTable(t, runner, "idle-instance", test.ProjectID, tc.evicting(own))
 					}
 				}
 				if stage == "reservation" {
@@ -364,17 +393,19 @@ func TestLiveTableRestoreBudgetShortfallIsBusyOnlyForOtherReservations(t *testin
 }
 
 // Adoption Low 3: a project table load during a run's restore counted the
-// restore's own reservation among those that end on their own.
+// restore's own reservation among those that end on their own. A project
+// table being released (evicting) is transient (review round 16, B1).
 func TestProjectLiveTableLoadBudgetShortfallIsBusyOnlyForOtherReservations(t *testing.T) {
 	for _, tc := range []struct {
-		name               string
-		installed, reserve bool
-		own                bool
-		busy               bool
+		name                         string
+		installed, reserve, evicting bool
+		own                          bool
+		busy                         bool
 	}{
 		{name: "running runs' tables", installed: true},
 		{name: "other preparations' reservations", reserve: true, busy: true},
 		{name: "the restore's own reservation", reserve: true, own: true},
+		{name: "a project table being released", evicting: true, busy: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runner, _, d := newProjectTableFixture(t)
@@ -386,6 +417,9 @@ func TestProjectLiveTableLoadBudgetShortfallIsBusyOnlyForOtherReservations(t *te
 			}
 			if tc.reserve {
 				addLiveTableRecoveryReservation(t, runner, d.ProjectID, pressure)
+			}
+			if tc.evicting {
+				addEvictingProjectTable(t, runner, "idle-instance", d.ProjectID, pressure)
 			}
 			if tc.own {
 				ctx = withLiveTableOwnRecovery(ctx, d.ProjectID, pressure)

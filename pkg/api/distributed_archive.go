@@ -554,7 +554,8 @@ type remoteArchiveTransferBudget struct {
 	// enterTransfer to settle: only then may a sibling wait for it.
 	contending, transferEnded bool
 	// waitingFor is what the share's blocked reservation needs (0 while it
-	// is not waiting for room).
+	// is not waiting for room). It stays set after a wake until the
+	// reservation re-takes the allowance's mu and returns.
 	waitingFor int64
 	// doomed is set when a refusal dropped the share; dropEnded once settle
 	// ended that drop.
@@ -795,6 +796,11 @@ func (b *remoteArchiveTransferBudget) reserveReplaced(size int64) error {
 //     transferring (not waiting for room): it will either finish its
 //     transfer, after which s decides again on what is left, or be dropped,
 //     which hands its bytes back;
+//   - nil while another contending share's waiting reservation fits what is
+//     free: room appeared after it began waiting (only release adds room,
+//     and it wakes every waiter), and it has not re-taken mu yet. It takes
+//     its room and goes on transferring, so it is treated as transferring;
+//     its waitingFor is cleared only when its reservation returns;
 //   - otherwise every other contending share holding bytes waits for room
 //     too, so waiting longer cannot help and one is doomed: the largest,
 //     what it holds plus what it asks for (s on a tie). A waiting share
@@ -819,7 +825,10 @@ func (b *remoteArchiveTransferBudget) refusalVictimLocked(s *remoteArchiveTransf
 		return s
 	}
 	for share := range b.contenders {
-		if share != s && share.waitingFor == 0 && charges[share] > 0 {
+		if share == s {
+			continue
+		}
+		if share.waitingFor == 0 && charges[share] > 0 || share.waitingFor > 0 && share.waitingFor <= b.remaining {
 			return nil
 		}
 	}

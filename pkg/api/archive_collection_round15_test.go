@@ -135,9 +135,11 @@ func TestReplacedRefusalVictimIsTheLargest(t *testing.T) {
 	defer budget.mu.Unlock()
 	// s holds 50 and asks 15: it fits alone (10 + 5 + 1). a holds 5 and waits
 	// for 62: with s's and c's bytes back it has 61, so it cannot fit alone,
-	// and it is the largest (67 over s's 65). c holds 1 and waits for 1.
+	// and it is the largest (67 over s's 65). c holds 1 and waits for 11,
+	// more than is free (a waiting reservation that fits what is free was
+	// woken and is waited for instead).
 	a.charged, a.waitingFor = 5, 62
-	c.charged, c.waitingFor = 1, 1
+	c.charged, c.waitingFor = 1, 11
 	s.charged = 50
 	if victim := budget.refusalVictimLocked(s, 15); victim != a {
 		t.Fatalf("victim %p; want a (%p), which cannot fit alone", victim, a)
