@@ -82,9 +82,15 @@ run stays queued for ordinary Start or a later Prepare. If peak pod capacity is
 unavailable once preparation has begun, the preparation and the run fail rather
 than waiting in the queue. While no load generator accepts the controller's
 execution term, Prepare and Start answer 503 with code
-`load_generators_unavailable` and `Retry-After: 5`. The test is unchanged and
-startable, so retry after that delay. A preparation that answer left behind is
-discarded, so a retry with the same `Idempotency-Key` creates a fresh one. If
+`load_generators_unavailable` and `Retry-After: 5`. Prepare also answers like
+Start for the other passing refusals of the start: 503 with code
+`start_admission_temporarily_unavailable` and `Retry-After: 1` when admission
+state changed or could not be read while the start was evaluated, when a
+required secret is missing or its provider is unavailable, or when the start's
+write fell inside the controller's lease headroom. In each case the
+test is unchanged and startable, so retry after that delay. A preparation that
+answer left behind is discarded, so a retry with the same `Idempotency-Key`
+creates a fresh one. Other refusals of the start (409) fail the preparation. If
 the controller's term changed meanwhile, the preparation stays `preparing`
 under the old term, and the retry with the same key still gets a fresh one
 (the controller discards the old term's preparation first). Only if the
