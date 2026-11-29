@@ -53,12 +53,13 @@ func executionPlanStartDeferred(err error) bool {
 // longer and logs quietly. Any other error among them keeps the ordinary
 // cadence and a warning.
 //
-// The walk follows single wrappers down to the errors they carry, so a
-// wrapper around a join that mixes a real error with a deferred one is not
-// all-deferred. A multi-error node that directly carries
-// storage.ErrSchedulerLeaseLocalDeadline is the store's annotation of the
-// statement error the deadline caused ("%w: %w"), or the start path's
-// errStartAdmissionEvidenceStale join around it: deferred as a whole.
+// The walk follows single and multiple wrappers down to their leaves, and
+// every leaf must be a deferred start: no usable generator, or the local
+// deadline. The store's annotation of a statement error the deadline caused
+// (*storage.LocalDeadlineError) is one deadline refusal as a whole, its cause
+// included. errStartAdmissionEvidenceStale, which the start path joins to a
+// refused start write, says nothing on its own and is passed over; a join
+// of nothing but it is not deferred.
 func executionPlanOnlyDeferredStarts(err error) bool {
 	if err == nil {
 		return false
@@ -66,17 +67,13 @@ func executionPlanOnlyDeferredStarts(err error) bool {
 	if err == errNoUsableGenerator || err == storage.ErrSchedulerLeaseLocalDeadline {
 		return true
 	}
-	if _, ok := err.(*noUsableGeneratorError); ok {
+	switch err.(type) {
+	case *noUsableGeneratorError, *storage.LocalDeadlineError:
 		return true
 	}
 	switch node := err.(type) {
 	case interface{ Unwrap() []error }:
 		parts := node.Unwrap()
-		for _, part := range parts {
-			if part == storage.ErrSchedulerLeaseLocalDeadline {
-				return true
-			}
-		}
 		deferred := false
 		for _, part := range parts {
 			switch {

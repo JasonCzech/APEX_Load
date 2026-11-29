@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math"
 	"sync"
 	"time"
@@ -186,19 +185,33 @@ func (tx *storeTx) leaseDeadlinePassed() bool {
 	return fence != nil && !time.Now().Before(fence.deadline)
 }
 
-// postgresServerLimitSlack is how early, by this process's clock, a
-// server-side limit the bound fence set may fire and still count as the
-// writer's own deadline. The limits are rounded up to whole milliseconds and
-// start with the statement, after the deadline was bound, so they fire at or
-// after it; the slack only absorbs timer granularity.
-const postgresServerLimitSlack = 10 * time.Millisecond
-
-// leaseDeadlineReached reports whether a bound transaction is within slack of
-// its writer's local lease deadline, or past it.
-func (tx *storeTx) leaseDeadlineReached(slack time.Duration) bool {
-	fence := tx.leaseFence()
-	return fence != nil && !time.Now().Before(fence.deadline.Add(-slack))
+// LocalDeadlineError is the store's annotation of a statement error that a
+// bound fenced transaction's local deadline caused: the deadline itself (a
+// cancelled statement context), or one of the server-side limits the bound
+// fence set (lock_timeout, statement_timeout,
+// idle_in_transaction_session_timeout, transaction_timeout). It is
+// ErrSchedulerLeaseLocalDeadline (errors.Is), retryable like it, and keeps the
+// statement error as its cause. Its own type lets callers tell this
+// annotation, which is one deadline refusal as a whole, from an errors.Join
+// that merely contains the sentinel next to unrelated failures.
+type LocalDeadlineError struct {
+	Cause error
 }
+
+func (e *LocalDeadlineError) Error() string {
+	if e.Cause == nil {
+		return ErrSchedulerLeaseLocalDeadline.Error()
+	}
+	return ErrSchedulerLeaseLocalDeadline.Error() + ": " + e.Cause.Error()
+}
+
+// Is makes the annotation ErrSchedulerLeaseLocalDeadline.
+func (e *LocalDeadlineError) Is(target error) bool { return target == ErrSchedulerLeaseLocalDeadline }
+
+// Unwrap returns the statement error.
+func (e *LocalDeadlineError) Unwrap() error { return e.Cause }
+
+func localDeadlineError(cause error) error { return &LocalDeadlineError{Cause: cause} }
 
 // statementContext ends a statement at the writer's local lease deadline when
 // the transaction is bound by one.
@@ -229,15 +242,23 @@ func (tx *storeTx) statementContext(ctx context.Context) context.Context {
 }
 
 // leaseDeadlineError marks a statement error caused by the writer's own
-// lease deadline as ErrSchedulerLeaseLocalDeadline (retryable: the term may
-// still go on), keeping the original error in the chain. QueryRowContext
-// cannot be wrapped (a *sql.Row carries only its own error); its errors at
-// the deadline are context or ErrTxDone errors, which callers already retry.
+// lease deadline as ErrSchedulerLeaseLocalDeadline (LocalDeadlineError;
+// retryable: the term may still go on), keeping the original error as its
+// cause. That is an error after the deadline ended the transaction, and in a
+// bound transaction on PostgreSQL any cancellation by a server-side limit the
+// bound fence set: those limits never end legitimate work before the
+// deadline, so such an error is the deadline (or an operator's lower limit),
+// never a plain database failure. QueryRowContext cannot be wrapped (a
+// *sql.Row carries only its own error); its errors at the deadline are
+// context or ErrTxDone errors, which callers already retry.
 func (tx *storeTx) leaseDeadlineError(err error) error {
-	if err == nil || errors.Is(err, ErrSchedulerLeaseLocalDeadline) || !tx.fenceDeadlineExceeded() {
+	if err == nil || errors.Is(err, ErrSchedulerLeaseLocalDeadline) {
 		return err
 	}
-	return fmt.Errorf("%w: %w", ErrSchedulerLeaseLocalDeadline, err)
+	if tx.fenceDeadlineExceeded() || (tx.leaseFence() != nil && tx.dialect == storeDialectPostgres && postgresLockOrStatementTimeout(err)) {
+		return localDeadlineError(err)
+	}
+	return err
 }
 
 // fenceDeadlineExceeded reports whether the transaction's lease deadline has

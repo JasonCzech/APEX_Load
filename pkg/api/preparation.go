@@ -318,8 +318,24 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		return store.CreatePreparation(storage.Preparation{Capacity: req.Capacity, ID: uuid.NewString(), TestID: id, ProjectID: project, ExecutionRevision: revision, IdempotencyKey: key, OwnerFence: term.ownerID, CreatedAt: now, ExpiresAt: now.Add(time.Duration(req.TTLSeconds) * time.Second)})
 	}
 	discarder, canDiscard := store.(interface {
-		DiscardPreparation(string, int64, string) (bool, error)
+		DiscardPreparation(string, int64, string, string) (bool, error)
 	})
+	// discard deletes an unbound preparation that never prepared anything,
+	// fenced by this request's term: only while this controller still leads
+	// under exactly that term (checked here and again in the store's
+	// transaction), so a replica that captured an older term never discards
+	// the live leader's preparation (review round 3, M1).
+	discard := func(p *storage.Preparation) (bool, error) {
+		if !canDiscard {
+			return false, nil
+		}
+		if term.ownerID != "" {
+			if current, err := s.runner.captureExecutionLeaseTerm(); err != nil || current != term {
+				return false, nil
+			}
+		}
+		return discarder.DiscardPreparation(p.ID, p.Revision, p.OwnerFence, term.ownerID)
+	}
 	p, err := create()
 	if err != nil {
 		writeError(w, 409, err.Error())
@@ -331,8 +347,13 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		// of it is fenced by that term, so it could never prepare or be
 		// cancelled. Discard it and answer the replay with a preparation of
 		// the current term.
-		if _, err := discarder.DiscardPreparation(p.ID, p.Revision, p.OwnerFence); err != nil {
+		discarded, err := discard(p)
+		if err != nil {
 			writeError(w, 409, err.Error())
+			return
+		}
+		if !discarded {
+			writeError(w, 409, "the preparation belongs to another execution term")
 			return
 		}
 		if err := s.runner.startGeneratorAvailabilityError(); err != nil {
@@ -374,11 +395,7 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 				test.preparationID = ""
 			}
 			s.runner.mu.Unlock()
-			discarded := false
-			if canDiscard {
-				discarded, _ = discarder.DiscardPreparation(p.ID, p.Revision, p.OwnerFence)
-			}
-			if !discarded {
+			if discarded, _ := discard(p); !discarded {
 				_, _ = store.TransitionPreparation(p.ID, "preparing", "failed", p.Revision, p.OwnerFence, nil)
 			}
 			writeNoUsableGenerator(w, id, err)
@@ -400,6 +417,36 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAuditEvent(r, "test.preparation.create", "started", "test", id, project, map[string]any{"preparation_id": p.ID, "execution_revision": revision})
 	writeJSON(w, 202, safePreparation(p))
+}
+
+// preparedRunGeneratorLapse reports why a prepared run waiting for its
+// consume can no longer start: no load generator accepts the execution term
+// (the HA-20 start gate is closed), or a generator its placement uses let the
+// term's generation lapse. nil while the placement is still usable.
+func (tr *TestRunner) preparedRunGeneratorLapse(test *ManagedTest) error {
+	if err := tr.startGeneratorAvailabilityError(); err != nil {
+		return fmt.Errorf("prepared run cannot start: %w", err)
+	}
+	backend, ok := tr.resolveBackend(test).(*distributedExecutionBackend)
+	if !ok {
+		return nil
+	}
+	generation, owner, _, err := tr.generatorExecutionClaim()
+	if err != nil || generation == 0 {
+		return nil
+	}
+	lapsed := backend.lapsedGeneratorTargets(generation, owner)
+	if len(lapsed) == 0 {
+		return nil
+	}
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	for _, shard := range test.GeneratorShards {
+		if _, gone := lapsed[shard.Target]; gone {
+			return fmt.Errorf("prepared run cannot start: load generator %s let execution generation %d lapse", shard.Target, generation)
+		}
+	}
+	return nil
 }
 
 // preparationBound reports whether preparation preparationID is bound to the
@@ -505,6 +552,14 @@ func (tr *TestRunner) awaitPreparedStart(test *ManagedTest) error {
 			if !current.ExpiresAt.After(time.Now()) {
 				_, _ = tr.transitionPreparation(current.ID, "ready", "expired", current.Revision, current.OwnerFence, nil)
 				return errors.New("preparation expired")
+			}
+			if lapseErr := tr.preparedRunGeneratorLapse(test); lapseErr != nil {
+				// The prepared placement is gone: its generators let this
+				// term's generation lapse. Waiting would only keep the run
+				// INITIALIZING, which blocks the HA-20 term rotation (and so
+				// keeps the start gate closed) for the rest of the TTL.
+				_, _ = tr.transitionPreparation(current.ID, "ready", "failed", current.Revision, current.OwnerFence, nil)
+				return lapseErr
 			}
 		}
 	}

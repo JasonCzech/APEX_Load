@@ -6,6 +6,7 @@ package api
 // The audit test moved here from ha_audit_regression_test.go once fixed.
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -135,7 +136,6 @@ func TestAcquirePanicReleasesOnlyAfterLossCleanupAndCoolsDown(t *testing.T) {
 	})
 	leadership.setOnAcquire(func() { panic("recovery exploded") })
 	leadership.tick()
-	owner, _ := leadership.executionLeaseTerm()
 	select {
 	case <-lossStarted:
 	case <-time.After(5 * time.Second):
@@ -152,7 +152,9 @@ func TestAcquirePanicReleasesOnlyAfterLossCleanupAndCoolsDown(t *testing.T) {
 	waitForCondition(t, 5*time.Second, func() bool {
 		store.mu.Lock()
 		defer store.mu.Unlock()
-		return len(store.releases) == 1 && store.releases[0] == owner
+		// The panicking acquisition's own token (read here, not before: the
+		// panic can step down before the test reads the term).
+		return len(store.releases) == 1 && strings.HasPrefix(store.releases[0], "controller-acquire-panic/")
 	}, "the token to be released after loss cleanup")
 	leadership.mu.Lock()
 	notBefore := leadership.acquireNotBefore

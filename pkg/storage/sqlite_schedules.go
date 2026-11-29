@@ -1677,17 +1677,41 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermPostgres(ctx context.Context, 
 		return false, nil, nil
 	}
 	ttlMicros := int64((ttl + time.Microsecond - 1) / time.Microsecond)
-	lockTimeoutMillis := int64(0)
-	if deadline, ok := ctx.Deadline(); ok {
-		lockTimeoutMillis = postgresTimeoutMilliseconds(postgresLeaseLockBudget(time.Until(deadline)))
+	lockBudget := func() int64 {
+		if deadline, ok := ctx.Deadline(); ok {
+			return postgresTimeoutMilliseconds(postgresLeaseLockBudget(time.Until(deadline)))
+		}
+		return 0
 	}
 	var lease SchedulerLease
 	var storedGeneration int64
-	err = s.db.leasePoolFor(name).QueryRowContext(ctx, postgresSchedulerLeaseUpsert,
-		name, ownerID, ttlMicros,
-		lockTimeoutMillis, lockTimeoutMillis, strconv.FormatInt(lockTimeoutMillis, 10),
-		ttlMicros, maxLeaseGeneration).
-		Scan(&lease.Name, &lease.OwnerID, &storedGeneration, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt)
+	upsert := func(lockTimeoutMillis int64) error {
+		return s.db.leasePoolFor(name).QueryRowContext(ctx, postgresSchedulerLeaseUpsert,
+			name, ownerID, ttlMicros,
+			lockTimeoutMillis, lockTimeoutMillis, strconv.FormatInt(lockTimeoutMillis, 10),
+			ttlMicros, maxLeaseGeneration).
+			Scan(&lease.Name, &lease.OwnerID, &storedGeneration, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt)
+	}
+	// A takeover of an expired lease first waits only briefly for the row
+	// lock: an expired holder that keeps it (frozen or partitioned inside a
+	// fenced transaction) is then evicted, and the upsert retried with the
+	// rest of the budget.
+	takeover := found && current.ownerID != ownerID
+	firstLock := lockBudget()
+	if takeover && s.db.dialect == storeDialectPostgres {
+		probe := postgresTimeoutMilliseconds(postgresTakeoverLockProbe)
+		if firstLock == 0 || firstLock > probe {
+			firstLock = probe
+		}
+	}
+	err = upsert(firstLock)
+	if takeover && postgresLockNotAvailable(err) {
+		if evicted, evictErr := s.evictExpiredSchedulerLeaseHolder(ctx, name, ownerID); evictErr != nil {
+			err = errors.Join(err, evictErr)
+		} else if evicted > 0 && ctx.Err() == nil {
+			err = upsert(lockBudget())
+		}
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		// The upsert changed nothing: explain it from a plain read.
 		current, found, err := s.readPostgresSchedulerLease(ctx, name)
