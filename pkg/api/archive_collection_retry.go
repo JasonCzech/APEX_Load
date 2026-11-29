@@ -276,6 +276,23 @@ func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distr
 // for an interrupted evacuation's journal, every topology it names (prior,
 // next, roll-forward and restart) except a source it had positively fenced.
 // A run without continuity has none.
+// uncommittedFencedEvacuationSource is the source the run's durable
+// evacuation guard (raw, the test row's continuity column) records as
+// positively fenced by an evacuation that never committed its replacement
+// (it failed closed, or is still in progress), or "" when the column holds a
+// continuity checkpoint, nothing, a guard whose source was not fenced, or a
+// committed one (whose commit rewrote the run's topology already).
+func uncommittedFencedEvacuationSource(raw string) string {
+	if _, _, err := decodeRunContinuityCheckpoint(raw); err == nil {
+		return ""
+	}
+	var guard runEvacuationCheckpoint
+	if json.Unmarshal([]byte(raw), &guard) != nil || guard.SourceFencedAt.IsZero() || !guard.ReplacementCommittedAt.IsZero() {
+		return ""
+	}
+	return strings.TrimSpace(guard.Source)
+}
+
 func continuityAssignedTargets(raw string) map[string]bool {
 	assigned := map[string]bool{}
 	add := func(shards map[string][]GeneratorShardSummary) {

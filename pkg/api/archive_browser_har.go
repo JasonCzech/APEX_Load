@@ -98,13 +98,34 @@ type remoteHARBudget struct {
 	mu        sync.Mutex
 	remaining int64
 	artifacts int
+	// parent, when set, holds the allowance: this budget only counts what
+	// it charged there, so the charge can be handed back (share).
+	parent           *remoteHARBudget
+	chargedBytes     int64
+	chargedArtifacts int
 }
 
 func newRemoteHARBudget() *remoteHARBudget {
 	return &remoteHARBudget{remaining: maxRunArchiveHARRunBytes, artifacts: protocol.MaxBrowserHARArtifactsPerRun}
 }
 
+// share returns a budget that charges b and counts its own charges, so one
+// source's HARs can be handed back if that source is dropped.
+func (b *remoteHARBudget) share() *remoteHARBudget {
+	return &remoteHARBudget{parent: b}
+}
+
 func (b *remoteHARBudget) reserve(bytes int64) string {
+	if b.parent != nil {
+		reason := b.parent.reserve(bytes)
+		if reason == "" {
+			b.mu.Lock()
+			b.chargedArtifacts++
+			b.chargedBytes += bytes
+			b.mu.Unlock()
+		}
+		return reason
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	switch {
@@ -120,10 +141,42 @@ func (b *remoteHARBudget) reserve(bytes int64) string {
 
 // release returns a reservation whose HAR was not kept.
 func (b *remoteHARBudget) release(bytes int64) {
+	if b.parent != nil {
+		b.mu.Lock()
+		if b.chargedArtifacts == 0 {
+			b.mu.Unlock()
+			return
+		}
+		bytes = min(bytes, b.chargedBytes)
+		b.chargedArtifacts--
+		b.chargedBytes -= bytes
+		b.mu.Unlock()
+		b.parent.release(bytes)
+		return
+	}
+	b.releaseN(bytes, 1)
+}
+
+func (b *remoteHARBudget) releaseN(bytes int64, artifacts int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.artifacts++
+	b.artifacts += artifacts
 	b.remaining += bytes
+}
+
+// refund hands everything this share charged back to its parent. The caller
+// must first remove the HARs those reservations were for.
+func (b *remoteHARBudget) refund() {
+	if b == nil || b.parent == nil {
+		return
+	}
+	b.mu.Lock()
+	bytes, artifacts := b.chargedBytes, b.chargedArtifacts
+	b.chargedBytes, b.chargedArtifacts = 0, 0
+	b.mu.Unlock()
+	if artifacts > 0 || bytes > 0 {
+		b.parent.releaseN(bytes, artifacts)
+	}
 }
 
 // stagedRemoteHAR is a fetched, verified HAR awaiting the archive merge.

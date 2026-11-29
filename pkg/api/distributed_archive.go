@@ -48,6 +48,11 @@ const (
 
 var errUnconfirmedArchiveCollectionSource = errors.New("unconfirmed merged archive source requires publication recovery")
 
+// replacedArchiveSourceRefunded is called once a dropped replaced source's
+// staged files are removed and every allowance it charged is handed back
+// (a test seam; it does nothing in production).
+var replacedArchiveSourceRefunded = func(testID, target string) {}
+
 type archiveArtifactClient interface {
 	GetArchiveArtifact(context.Context, generatorrpc.ArchiveArtifactRequest) ([]byte, error)
 }
@@ -892,18 +897,23 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 			} else {
 				defer requiredFetches.Done()
 			}
-			sourceBudget := budget
+			// A replaced source charges per-source shares of every allowance,
+			// required and optional, so dropping it hands all of them back.
+			sourceBudget, sourceHARs, sourceHARTransfer, sourceInteractions := budget, harBudget, harTransfer, interactionsTransfer
 			if isReplaced {
 				sourceBudget = budget.sourceShare()
+				sourceHARs = harBudget.share()
+				sourceHARTransfer = harTransfer.sourceShare()
+				sourceInteractions = interactionsTransfer.sourceShare()
 			}
 			// dropReplaced decides a replaced source's failure while the
 			// collection itself goes on. The run fenced this generator and
 			// moved its share to a replacement, so its archive is evidence from
 			// before the loss, not a condition of the outcome: whether its
 			// fetch, its cache entry or its time ran out, it is recorded as a
-			// source that was not collected. Its staged files are never merged;
-			// once they are removed their bytes go back to the sources that are
-			// still required.
+			// source that was not collected. Its staged files (HARs and
+			// interactions included) are never merged; once they are removed
+			// their bytes, and its HAR count, go back to the other sources.
 			dropReplaced := func(stage string, cause error) bool {
 				if !isReplaced || ctx.Err() != nil {
 					return false
@@ -911,6 +921,10 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 				slog.Warn("archive of a replaced generator was not collected", "test_id", test.ID, "target", target, "stage", stage, "error", cause)
 				if removeErr := lease.removeStagedSource(filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index))); removeErr == nil {
 					sourceBudget.refund()
+					sourceHARs.refund()
+					sourceHARTransfer.refund()
+					sourceInteractions.refund()
+					replacedArchiveSourceRefunded(test.ID, target)
 				} else {
 					slog.Warn("partial archive of a replaced generator stays charged until collection ends", "test_id", test.ID, "target", target, "error", removeErr)
 				}
@@ -957,10 +971,10 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 				cached: cached,
 			}
 			if err == nil && !missing && len(bundle.manifest.BrowserHARArtifacts) > 0 {
-				bundle.hars, bundle.harOmitted = fetchRemoteHARArtifacts(fetchCtx, live, test.ID, sourceIdentities[target], filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index)), bundle.manifest.BrowserHARArtifacts, harBudget, harTransfer)
+				bundle.hars, bundle.harOmitted = fetchRemoteHARArtifacts(fetchCtx, live, test.ID, sourceIdentities[target], filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index)), bundle.manifest.BrowserHARArtifacts, sourceHARs, sourceHARTransfer)
 			}
 			if err == nil && !missing && bundle.manifest.BrowserInteractionsArtifact != nil {
-				bundle.interactions, bundle.interactionsUnavailable = fetchRemoteInteractions(fetchCtx, live, test.ID, sourceIdentities[target], filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index)), bundle.manifest.BrowserInteractionsArtifact, bundle.manifest.BrowserInteractionRecordCount, interactionsTransfer)
+				bundle.interactions, bundle.interactionsUnavailable = fetchRemoteInteractions(fetchCtx, live, test.ID, sourceIdentities[target], filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index)), bundle.manifest.BrowserInteractionsArtifact, bundle.manifest.BrowserInteractionRecordCount, sourceInteractions)
 			}
 			if cache != nil && cached == nil && err == nil && !missing {
 				// A replaced source that cannot be cached is dropped rather than
