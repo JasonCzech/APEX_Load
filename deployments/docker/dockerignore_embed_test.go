@@ -41,12 +41,39 @@ var imageBuildProfiles = []struct {
 	{"java host supervisor", "runners/java_vuser/Dockerfile.supervisor", "0", "", []string{"./cmd/apexload-java-host-supervisor"}},
 }
 
-// rootContextGoBuild matches a Dockerfile that copies the whole repository
-// root (so the root .dockerignore applies) and compiles Go in it.
+// rootContextCopy matches a COPY or ADD whose source is the whole build
+// context ("." or "./", any destination), so the root .dockerignore applies;
+// goBuildLine matches a Go compile (go build or go install).
 var (
-	rootContextCopy = regexp.MustCompile(`(?m)^[ \t]*COPY[ \t]+(--[^ \t]+[ \t]+)*\.[ \t]+\.[ \t]*$`)
-	goBuildLine     = regexp.MustCompile(`(?m)\bgo build\b`)
+	rootContextCopy = regexp.MustCompile(`(?mi)^[ \t]*(COPY|ADD)[ \t]+(--[^ \t]+[ \t]+)*\.\/?[ \t]+[^ \t]+[ \t]*$`)
+	goBuildLine     = regexp.MustCompile(`(?m)\bgo[ \t]+(build|install)\b`)
 )
+
+func TestRootContextPatternsRecogniseEveryForm(t *testing.T) {
+	for line, want := range map[string]bool{
+		"COPY . .":                  true,
+		"COPY ./ ./":                true,
+		"COPY . /src":               true,
+		"ADD . .":                   true,
+		"copy --chown=1000 . /app":  true,
+		"COPY cmd/x/*.go ./":        false,
+		"COPY --from=builder /a /b": false,
+		"# COPY . .":                false,
+	} {
+		if got := rootContextCopy.MatchString(line); got != want {
+			t.Errorf("rootContextCopy(%q) = %v, want %v", line, got, want)
+		}
+	}
+	for line, want := range map[string]bool{
+		"RUN go build -o /x ./cmd/x":         true,
+		"RUN CGO_ENABLED=0 go install ./cmd": true,
+		"RUN gofmt -l .":                     false,
+	} {
+		if got := goBuildLine.MatchString(line); got != want {
+			t.Errorf("goBuildLine(%q) = %v, want %v", line, got, want)
+		}
+	}
+}
 
 // TestEveryRootContextGoImageHasAProfile keeps imageBuildProfiles complete:
 // a new Dockerfile that builds Go from the repository root fails here until
