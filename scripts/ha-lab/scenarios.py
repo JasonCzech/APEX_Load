@@ -400,7 +400,7 @@ def e2_then_start(probe: bool) -> Callable:
             try:
                 run.wait_edge(10)
                 attempt_test = test_id = run.create_test(f"halab-after-partition-{len(attempts) + 1}", duration=30)
-                before = run.status_anywhere(test_id) or (time.sleep(1) or run.status_anywhere(test_id))
+                before = run.status_anywhere(test_id) or (time.sleep(1) or run.status_anywhere(test_id)) or run.last_created_status
                 phase = "start"
                 status, body = run.start_test(test_id)
                 after = run.status_anywhere(test_id) if status not in (200, 202) else "started"
@@ -446,12 +446,21 @@ def e2_then_start(probe: bool) -> Callable:
         # A refusal is acceptable only as a 503 that leaves the test untouched. A start request that got
         # no answer at all (HTTP 0 in the start phase: hung or reset) is a failure too; only attempts the
         # lab could not set up (HTTP 0 while creating the test) are left unjudged.
-        # An attempt whose pre-start status could not be read cannot be judged on status: only its HTTP
-        # answer counts then.
-        wrong = [a for a in refused if not (a["http"] == 0 and a.get("phase") == "create")
-                 and not (a["http"] == 503 and not a.get("test_status_before"))
-                 and (a["http"] != 503 or a["test_status_after"] != a.get("test_status_before")
-                      or a.get("test_status_at_end") != a.get("test_status_before"))]
+        # The pre-start status comes from a read, or else from the create answer. If neither is known,
+        # the refused test must at least be unchanged between the answer and the end of the watch and
+        # never have started.
+        started_or_ended = {"INITIALIZING", "STARTING", "RUNNING", "PAUSED", "STOPPING", "COMPLETE", "FAILED", "ABORTED"}
+
+        def refused_wrongly(a: dict) -> bool:
+            if a["http"] != 503:
+                return True
+            before = a.get("test_status_before")
+            if before:
+                return a["test_status_after"] != before or a.get("test_status_at_end") != before
+            return (a["test_status_after"] != a.get("test_status_at_end")
+                    or a["test_status_after"] in started_or_ended or a.get("test_status_at_end") in started_or_ended)
+
+        wrong = [a for a in refused if not (a["http"] == 0 and a.get("phase") == "create") and refused_wrongly(a)]
         if started_after is None:
             run.failures.append(f"no test could be started in the {int(time.time() - restored)} s after the generator links were restored: {refused[:2]}")
         elif started_after > START_BOUND:

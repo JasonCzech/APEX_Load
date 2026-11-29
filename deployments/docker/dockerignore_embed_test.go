@@ -13,6 +13,24 @@ import (
 	"testing"
 )
 
+// dashboardCopyLine is an uncommented COPY instruction that puts the
+// dashboard stage's build output at pkg/api/static in the Go build stage.
+var dashboardCopyLine = regexp.MustCompile(`(?m)^[ \t]*COPY[ \t]+(--[^ \t]+[ \t]+)*--from=dashboard-builder[ \t]+(--[^ \t]+[ \t]+)*/src/pkg/api/static/?[ \t]+(\./)?pkg/api/static/?[ \t]*$`)
+
+// imageBuildProfiles are the go build environments of the two images
+// (Dockerfile and Dockerfile.controller, standard and enterprise tag
+// profiles): an embed behind a build constraint is only seen under the
+// right GOOS, CGO_ENABLED and tags.
+var imageBuildProfiles = []struct {
+	name, cgo, tags string
+	packages        []string
+}{
+	{"Dockerfile standard", "0", "", []string{"./cmd/generator", "./cmd/controller"}},
+	{"Dockerfile enterprise", "0", "jms_solace_real,jms_servicebus_real,kafka_real,eventhubs_real", []string{"./cmd/generator", "./cmd/controller"}},
+	{"Dockerfile.controller standard", "1", "analytics_duckdb", []string{"./cmd/controller"}},
+	{"Dockerfile.controller enterprise", "1", "analytics_duckdb,jms_solace_real,jms_servicebus_real,kafka_real,eventhubs_real", []string{"./cmd/controller"}},
+}
+
 type ignoreRule struct {
 	negate bool
 	expr   *regexp.Regexp
@@ -56,10 +74,20 @@ func readIgnoreRules(t *testing.T, file string) []ignoreRule {
 		t.Fatal(err)
 	}
 	var rules []ignoreRule
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
+	for _, line := range strings.Split(strings.TrimPrefix(string(data), "\uFEFF"), "\n") {
+		// Docker treats a line as a comment only when '#' is its first
+		// character, then trims the rest.
+		if strings.HasPrefix(line, "#") {
 			continue
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.ContainsAny(line, "[]") {
+			// Docker reads [...] as a character class; this matcher does not,
+			// so it refuses rather than guess (fail closed).
+			t.Fatalf(".dockerignore pattern %q uses a character class, which this guard does not model; extend compileIgnorePattern", line)
 		}
 		rule := ignoreRule{}
 		if strings.HasPrefix(line, "!") {
@@ -104,6 +132,16 @@ func TestIgnoreMatcherFollowsDockerSemantics(t *testing.T) {
 			t.Errorf("excluded(%q) = %v, want %v", rel, got, want)
 		}
 	}
+	for line, want := range map[string]bool{
+		"COPY --from=dashboard-builder /src/pkg/api/static/ ./pkg/api/static/":       true,
+		"COPY --link --from=dashboard-builder /src/pkg/api/static ./pkg/api/static":  true,
+		"# COPY --from=dashboard-builder /src/pkg/api/static/ ./pkg/api/static/":     false,
+		"COPY --from=dashboard-builder /src/pkg/api/static/ ./pkg/api/static-other/": false,
+	} {
+		if got := dashboardCopyLine.MatchString(line); got != want {
+			t.Errorf("dashboardCopyLine(%q) = %v, want %v", line, got, want)
+		}
+	}
 }
 
 // TestImageBuildContextKeepsEmbeddedFiles fails when a package compiled into
@@ -127,15 +165,24 @@ func TestImageBuildContextKeepsEmbeddedFiles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(data), "COPY --from=dashboard-builder /src/"+generatedInImage+" ./"+generatedInImage) {
+		if !dashboardCopyLine.Match(data) {
 			t.Fatalf("%s no longer copies the dashboard build into %s; the embedded files there would be missing from the image", dockerfile, generatedInImage)
 		}
 	}
-	list := exec.Command("go", "list", "-deps", "-f", "{{if not .Standard}}{{.Dir}}\t{{join .EmbedFiles \"\\t\"}}{{end}}", "./cmd/controller", "./cmd/generator")
-	list.Dir = root
-	output, err := list.Output()
-	if err != nil {
-		t.Fatalf("go list: %v", err)
+	var output []byte
+	for _, profile := range imageBuildProfiles {
+		args := []string{"list", "-deps", "-f", "{{if not .Standard}}{{.Dir}}\t{{join .EmbedFiles \"\\t\"}}{{end}}"}
+		if profile.tags != "" {
+			args = append(args, "-tags", profile.tags)
+		}
+		list := exec.Command("go", append(args, profile.packages...)...)
+		list.Dir = root
+		list.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED="+profile.cgo)
+		out, err := list.Output()
+		if err != nil {
+			t.Fatalf("go list (%s): %v", profile.name, err)
+		}
+		output = append(output, out...)
 	}
 	checked := 0
 	for _, line := range strings.Split(string(output), "\n") {
