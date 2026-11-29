@@ -237,7 +237,7 @@ func TestLeadershipLossUsesTokenFencedStopAndJoinsKeeper(t *testing.T) {
 	runner := &TestRunner{tests: map[string]*ManagedTest{test.ID: test}}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if err := runner.teardownActiveTestsAfterLeadershipLoss(ctx); err != nil {
+	if err := runner.teardownActiveTestsAfterLeadershipLoss(ctx, 0); err != nil {
 		t.Fatalf("teardown leadership-loss runtime: %v", err)
 	}
 
@@ -301,7 +301,7 @@ func TestLeadershipLossStuckKeeperDoesNotSuppressTokenFencedStops(t *testing.T) 
 	runner := &TestRunner{tests: map[string]*ManagedTest{stuck.ID: stuck, healthy.ID: healthy}}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
-	err := runner.teardownActiveTestsAfterLeadershipLoss(ctx)
+	err := runner.teardownActiveTestsAfterLeadershipLoss(ctx, 0)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("teardown error = %v, want stuck keeper deadline", err)
 	}

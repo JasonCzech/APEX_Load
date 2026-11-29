@@ -739,7 +739,7 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	if !s.runner.isExecutionLeader() {
-		writeError(w, http.StatusServiceUnavailable, errNotExecutionLeader.Error())
+		writeNotExecutionLeader(w, "", nil)
 		return
 	}
 	archiveRecords := make([]*storage.RunArchiveRecord, 0, len(archiveByTest))
@@ -754,7 +754,7 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 	deleteResult, err := s.deleteProjectDurably(id)
 	if err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
-			writeError(w, http.StatusServiceUnavailable, err.Error())
+			writeNotExecutionLeader(w, "", err)
 			return
 		}
 		if storage.IsGitHubScriptSyncBusy(err) {

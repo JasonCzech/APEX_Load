@@ -37,6 +37,11 @@ type ExecutionReadinessResponse struct {
 	// after a takeover has not yet succeeded; they refuse new launches.
 	CapacityReconciliationPending int    `json:"capacity_reconciliation_pending,omitempty"`
 	Message                       string `json:"message"`
+	// ExecutionLease names the lease's holder and generation as the lease
+	// store records them, on every replica (HA-13); omitted when HA execution
+	// leadership is off. A store that cannot be read within its bound is
+	// reported as state unavailable and changes nothing else in the answer.
+	ExecutionLease *ExecutionLeaseObservation `json:"execution_lease,omitempty"`
 }
 
 // handleExecutionReadiness is deliberately separate from the ordinary pod
@@ -74,6 +79,7 @@ func (s *Server) handleExecutionReadiness(w http.ResponseWriter, _ *http.Request
 	}
 	if s != nil {
 		response.CapacityReconciliationPending = s.capacitySweep.pendingCount()
+		response.ExecutionLease = s.observeExecutionLease()
 	}
 	writeJSON(w, status, response)
 }

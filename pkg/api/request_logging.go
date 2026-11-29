@@ -251,8 +251,10 @@ func logHTTPRequest(logger *slog.Logger, r *http.Request, rw *accessLogResponseW
 	if span := trace.SpanContextFromContext(r.Context()); span.HasTraceID() {
 		attrs = append(attrs, slog.String("trace_id", span.TraceID().String()))
 	}
+	code := ""
 	if status >= http.StatusBadRequest {
-		message, code, ref := summarizeErrorResponse(rw.Header().Get("Content-Type"), rw.errorBody)
+		var message, ref string
+		message, code, ref = summarizeErrorResponse(rw.Header().Get("Content-Type"), rw.errorBody)
 		if message != "" {
 			attrs = append(attrs, slog.String("error", message))
 		}
@@ -263,7 +265,7 @@ func logHTTPRequest(logger *slog.Logger, r *http.Request, rw *accessLogResponseW
 			attrs = append(attrs, slog.String("ref", ref))
 		}
 	}
-	level := accessLogLevel(status)
+	level := accessLogLevel(status, code)
 	if panicked {
 		// A panic after the status line was sent can leave a 2xx status on
 		// a broken response; the line must still surface as a failure.
@@ -282,8 +284,14 @@ func httpServerErrorLog() *log.Logger {
 	return slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn)
 }
 
-func accessLogLevel(status int) slog.Level {
+// accessLogLevel is ERROR for a 5xx, WARN for a 4xx, INFO otherwise. A 503
+// coded not_execution_leader is INFO: a replica that is not the execution
+// leader refusing a leader-only request is a designed answer, not a server
+// fault (HA-11), and behind a load balancer it is routine.
+func accessLogLevel(status int, code string) slog.Level {
 	switch {
+	case status == http.StatusServiceUnavailable && code == notExecutionLeaderCode:
+		return slog.LevelInfo
 	case status >= http.StatusInternalServerError:
 		return slog.LevelError
 	case status >= http.StatusBadRequest:

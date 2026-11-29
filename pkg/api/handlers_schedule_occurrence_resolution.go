@@ -70,7 +70,7 @@ func (s *Server) handleResolveExecutionPlanScheduleOccurrence(w http.ResponseWri
 func writeScheduleOccurrenceResolutionError(w http.ResponseWriter, err error, found bool) {
 	switch {
 	case errors.Is(err, errNotExecutionLeader):
-		writeError(w, http.StatusServiceUnavailable, err.Error())
+		writeNotExecutionLeader(w, "", err)
 	case errors.Is(err, errScheduleConcurrentChange), errors.Is(err, errScheduleOccurrenceNotResolvable):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errScheduleOccurrenceResolutionInvalid):

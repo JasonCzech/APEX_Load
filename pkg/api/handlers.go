@@ -38,12 +38,51 @@ func (s *Server) requireExecutionLeader(w http.ResponseWriter) bool {
 	if s.isExecutionLeader() {
 		return true
 	}
-	writeError(w, http.StatusServiceUnavailable, notExecutionLeaderMessage)
+	writeNotExecutionLeader(w, "", nil)
 	return false
 }
 
 // notExecutionLeaderMessage is requireExecutionLeader's answer.
 const notExecutionLeaderMessage = "this controller replica is not the active execution leader; retry against the active controller"
+
+const (
+	// notExecutionLeaderCode is the machine-readable code of every answer a
+	// replica that is not the admitted execution leader (a follower, or the
+	// lease holder still recovering) gives a request only the leader serves.
+	notExecutionLeaderCode = "not_execution_leader"
+	// notExecutionLeaderRetryAfterSeconds is that answer's Retry-After: a
+	// retry may reach the leader behind the same address, and a takeover
+	// admits its leader within seconds of acquiring the lease.
+	notExecutionLeaderRetryAfterSeconds = 1
+)
+
+// writeNotExecutionLeader answers a request this replica refuses because it
+// is not the admitted execution leader (HA-11): 503 with Retry-After and code
+// not_execution_leader, so a client can tell it from a server fault, plus
+// test_id when one is given. It is a designed refusal, not an error: the
+// access log records it at INFO with its code (accessLogLevel), never as an
+// internal server error. cause is the error that ended the request, or nil
+// for a plain leader check. A cause that says more than errNotExecutionLeader
+// (a fenced write refused for an expired or unclaimed execution epoch, which
+// can also happen on the leader) is logged at INFO, scrubbed, under the
+// request's ref, so the client's generic answer can be traced; otherwise the
+// line is DEBUG.
+func writeNotExecutionLeader(w http.ResponseWriter, testID string, cause error) {
+	ref := errorReferenceFor(w)
+	if cause != nil && cause.Error() != errNotExecutionLeader.Error() {
+		slog.Info("refused a request only the execution leader serves", "ref", ref, "code", notExecutionLeaderCode,
+			"detail", scrub.Value(cause.Error(), scrub.Policy{}))
+	} else {
+		slog.Debug("refused a request only the execution leader serves: this controller is not the admitted execution leader",
+			"ref", ref, "code", notExecutionLeaderCode)
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(notExecutionLeaderRetryAfterSeconds))
+	body := map[string]string{"error": notExecutionLeaderMessage, "code": notExecutionLeaderCode}
+	if testID != "" {
+		body["test_id"] = testID
+	}
+	writeJSON(w, http.StatusServiceUnavailable, body)
+}
 
 func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
@@ -676,7 +715,7 @@ func writeStopError(w http.ResponseWriter, err error) {
 	case errors.Is(err, errRunAdoptionHoldStopRetry):
 		writeRunStopRecordRetry(w, "", err)
 	case errors.Is(err, errNotExecutionLeader):
-		writeError(w, http.StatusServiceUnavailable, err.Error())
+		writeNotExecutionLeader(w, "", err)
 	default:
 		writeError(w, http.StatusBadRequest, err.Error())
 	}
@@ -794,7 +833,7 @@ func (s *Server) handleDeleteTest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, errNotExecutionLeader) {
-			writeError(w, http.StatusServiceUnavailable, err.Error())
+			writeNotExecutionLeader(w, "", err)
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to delete test: "+err.Error())

@@ -127,10 +127,12 @@ type executionLeadership struct {
 	callbackRunning bool
 	callbackQueue   []leadershipCallbackEvent
 
-	mu                 sync.Mutex
-	onAcquire          func()
-	onAdmit            func()
-	onLoss             func()
+	mu        sync.Mutex
+	onAcquire func()
+	onAdmit   func()
+	// onLoss is the loss cleanup, called with the durable generation of the
+	// term that ended (0 when none was confirmed): setOnLoss, setOnTermLoss.
+	onLoss             func(lostGeneration uint64)
 	lastConfirmed      time.Time // last time we positively held the lease
 	leaseExpiresAt     time.Time // database-authored expiry retained as term metadata
 	localLeaseDeadline time.Time // conservative deadline anchored before the DB call
@@ -449,6 +451,19 @@ func (l *executionLeadership) setOnAdmit(fn func()) {
 // controller shutdown. The old leader still owns the live generator clients,
 // so it is the only replica that can reliably stop work before takeover.
 func (l *executionLeadership) setOnLoss(fn func()) {
+	if fn == nil {
+		l.setOnTermLoss(nil)
+		return
+	}
+	l.setOnTermLoss(func(uint64) { fn() })
+}
+
+// setOnTermLoss is setOnLoss for a cleanup that needs the durable generation
+// of the term that ended: every loss path (a graceful release, a watchdog or
+// renewal-error step-down, a refused renewal, a failed recovery, a term
+// rotation) queues it with the generation the step-down ended, so the cleanup
+// of an older term never sees a newer one.
+func (l *executionLeadership) setOnTermLoss(fn func(lostGeneration uint64)) {
 	if l == nil {
 		return
 	}
@@ -1326,10 +1341,17 @@ func (l *executionLeadership) transitionToFollowerLocked() bool {
 	}
 	l.generation++
 	l.pendingLoss++
+	// The term that ends here: every step-down runs before a new term is
+	// installed (rotateExecutionTerm steps down before it installs the
+	// rotated one), so durableGeneration still names it.
+	var lossCleanup func()
+	if onLoss, lostGeneration := l.onLoss, l.durableGeneration; onLoss != nil {
+		lossCleanup = func() { onLoss(lostGeneration) }
+	}
 	l.enqueueLeadershipCallback(leadershipCallbackEvent{
 		kind:       leadershipCallbackLoss,
 		generation: l.generation,
-		fn:         l.onLoss,
+		fn:         lossCleanup,
 	})
 	return true
 }

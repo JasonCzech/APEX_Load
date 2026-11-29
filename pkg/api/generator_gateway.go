@@ -118,7 +118,7 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 	// permanent rejection, and this one clears once routing reaches the leader.
 	// Adoption needs this transport before public mutation admission opens.
 	if !s.runner.holdsExecutionLeadership() {
-		writeError(w, http.StatusServiceUnavailable, errNotExecutionLeader.Error())
+		writeNotExecutionLeader(w, "", nil)
 		return
 	}
 	if productionMode() && !reverseGatewayRequestSecure(r, s.startupAuthSettings) {

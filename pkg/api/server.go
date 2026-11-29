@@ -367,6 +367,9 @@ type Server struct {
 	// post-takeover provider sweep (execution_recovery.go).
 	executionRecovery executionRecoveryState
 	capacitySweep     capacityTakeoverSweep
+	// executionLeaseView shares the bounded lease-row read behind the
+	// execution-readiness holder and the lease metrics (HA-13).
+	executionLeaseView executionLeaseObserver
 	// executionRecoveryGiveUp and executionRecoveryStep are private fixture
 	// seams; production leaves them zero (executionRecoveryGiveUpAfter and
 	// runExecutionRecoverySteps).
@@ -864,14 +867,16 @@ func NewServer(cfg ServerConfig) *Server {
 	runner.elasticPrepare = s.verifyPreparedElastic
 	hub.SetOriginAuthProvider(s.authSettingsForOrigin)
 	if leadership != nil {
-		leadership.setOnLoss(func() {
+		leadership.setOnTermLoss(func(lostGeneration uint64) {
 			s.clearActiveExecutionEndpoint()
 			// The epoch cancellation stops the scan; closing a slow directory
 			// stream must not delay generator teardown on lease loss.
 			go runner.closeOrphanArchiveScanner()
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			if err := runner.teardownActiveTestsAfterLeadershipLoss(ctx); err != nil {
+			// Continue-policy runs the ended term could hand over are detached
+			// without a stop on every loss path, not only a graceful one (HA-01).
+			if err := runner.teardownActiveTestsAfterLeadershipLoss(ctx, lostGeneration); err != nil {
 				slog.Error("failed to tear down stale runtimes after execution leadership loss", "err", err)
 			}
 		})
