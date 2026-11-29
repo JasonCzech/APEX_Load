@@ -47,7 +47,7 @@ func (s *projectLiveTableService) attachRun(ctx context.Context, test *ManagedTe
 	}
 	retained, err := store.ListProjectLiveTableRunAttachments(ctx, run.projectID, run.testID)
 	if err != nil {
-		return err
+		return runAdoptionStoreError(err)
 	}
 	existing := map[string]storage.ProjectLiveTableAttachment{}
 	for _, a := range retained {
@@ -68,7 +68,7 @@ func (s *projectLiveTableService) attachRun(ctx context.Context, test *ManagedTe
 		}
 		rt, err := s.acquire(ctx, run.projectID, b.ProjectTableID, "")
 		if err != nil {
-			return err
+			return runAdoptionStoreError(err)
 		}
 		defer s.release(rt)
 		if rt.term != run.projectTerm {
@@ -140,7 +140,7 @@ func (s *projectLiveTableService) attachRun(ctx context.Context, test *ManagedTe
 	}
 	added, err := store.CreateProjectLiveTableAttachments(ctx, creates, liveStorageTerm(run.projectTerm))
 	if err != nil {
-		return err
+		return runAdoptionStoreError(err)
 	}
 	for _, a := range added {
 		existing[a.Group+"\x00"+a.Alias] = a

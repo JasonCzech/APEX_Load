@@ -976,7 +976,7 @@ func (tr *TestRunner) holdDeferredRunAdoption(prep runAdoptionPrep, term executi
 	reason := test.Error
 	tr.mu.RUnlock()
 	detail := keyMismatchHoldReason(prep.stopping, reason, prep.unavailable)
-	if err := tr.holdInterruptedDistributedRunUnder(test, detail, &term, runAdoptionHoldWantedLocked); err != nil {
+	if err := tr.holdInterruptedDistributedRunUnder(test, func() (string, bool) { return detail, true }, &term, runAdoptionHoldWantedLocked); err != nil {
 		// The run is offered to no generator either way. Its hold is written
 		// in the background, so a store that failed once does not re-run
 		// every run's key calls in a fresh pass.

@@ -576,9 +576,17 @@ run:
   term leaves it to that hold. An operator stop or CI abort of such a run writes
   the hold at once, as a stopping run, with the stop's actor: it then ends
   `ABORTED` (a run whose outcome was already decided `FAILED` keeps it). If that
-  write fails too, the stop answers `503` with `Retry-After`: retry it. A stop
-  that arrives once the retry can no longer write the hold (its term ended, or
-  the controller is shutting down) takes the ordinary stop path. The
+  write fails too, the stop answers `503` with `Retry-After`, and the background
+  retry writes the stop (with its actor) once the store answers; retrying the
+  stop is safe. A stop that arrives once the retry can no longer write the hold
+  (its term ended, or the controller is shutting down) takes the ordinary stop
+  path.
+- A stop, abort or CI abort of a run that is already held (as interrupted, or
+  as an interrupted evacuation) answers successfully and changes nothing but
+  who stopped it, if no one was recorded yet: no stop reaches the generators,
+  and the held reason, with its decided outcome, is kept. A stop or abort that
+  reaches a replica that is not the execution leader answers `503`; retry it
+  against the leader. The
   runs that were prepared are claimed, and recovery completes: a key-service
   fault never keeps admission closed, and the takeover is neither retried nor
   handed to another controller for runs that could not be prepared.

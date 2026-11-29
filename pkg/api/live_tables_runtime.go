@@ -718,7 +718,9 @@ func (tr *TestRunner) restoreRunLiveTables(ctx context.Context, test *ManagedTes
 			return err
 		}
 	} else if err := tr.projectLiveTableService().attachRun(ctx, test, run, normalized, true); err != nil {
-		return runAdoptionStoreError(err)
+		// Its store calls are classified inside; a validation answer is not
+		// an outage.
+		return err
 	}
 	if run.budget > liveTableRunBudget {
 		return errors.New("live table recovery run budget exceeded")

@@ -168,7 +168,21 @@ type executionLeadership struct {
 	// contendGate, when set, must report true for this replica to contend:
 	// the server refuses while the installation refuses its wrapping key.
 	contendGate func() bool
-	tickMu      sync.Mutex
+	// beforeContend, when set, runs before contendGate when a replica that
+	// is not leading is about to contend (tick), and nowhere else: the
+	// lead-time gate checks stay free of its side effects.
+	beforeContend func()
+	tickMu        sync.Mutex
+}
+
+// setBeforeContend installs beforeContend.
+func (l *executionLeadership) setBeforeContend(hook func()) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.beforeContend = hook
+	l.mu.Unlock()
 }
 
 // setContendGate installs contendGate.
@@ -346,6 +360,9 @@ func (l *executionLeadership) tick() {
 	if !l.leader.Load() && requestStartedAt.Before(l.acquireNotBefore) {
 		l.mu.Unlock()
 		return
+	}
+	if !l.leader.Load() && l.beforeContend != nil {
+		l.beforeContend()
 	}
 	if !l.leader.Load() && l.contendGate != nil && !l.contendGate() {
 		l.mu.Unlock()

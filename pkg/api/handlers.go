@@ -665,15 +665,19 @@ func (s *Server) handleUnpinComparisonBaseline(w http.ResponseWriter, r *http.Re
 }
 
 // writeStopError answers a failed stop or abort: a stop of a run whose
-// interrupted hold could not be written yet is retryable (503 with
-// Retry-After); anything else is a bad request, as before.
+// interrupted hold could not be written yet (503 with Retry-After), or one
+// that reached a replica that is not the execution leader (503), is
+// retryable; anything else is a bad request, as before.
 func writeStopError(w http.ResponseWriter, err error) {
-	if errors.Is(err, errRunAdoptionHoldStopRetry) {
+	switch {
+	case errors.Is(err, errRunAdoptionHoldStopRetry):
 		w.Header().Set("Retry-After", "5")
 		writeError(w, http.StatusServiceUnavailable, err.Error())
-		return
+	case errors.Is(err, errNotExecutionLeader):
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+	default:
+		writeError(w, http.StatusBadRequest, err.Error())
 	}
-	writeError(w, http.StatusBadRequest, err.Error())
 }
 
 func (s *Server) handleStopTest(w http.ResponseWriter, r *http.Request) {

@@ -2986,6 +2986,16 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 			return err
 		}
 	}
+	if interruptedDistributedRunLocked(test) || interruptedEvacuationAwaitingProofLocked(test) {
+		// Already held as interrupted: its outcome is decided by the
+		// settle loop or an attestation, which only its generators' proof
+		// or an administrator can give. A repeated stop, abort or CI abort
+		// answers idempotently: no backend call, no teardown fence, and its
+		// reason is kept; only who stopped it is recorded.
+		err := tr.recordHeldRunStopActorLocked(test, actor, requireLeadership)
+		tr.mu.Unlock()
+		return err
+	}
 	status := test.Status
 	control := testexec.ControlStop
 	controlResult := "stopped"
@@ -3412,11 +3422,34 @@ func stopTeardownRequiresExternalFence(err error) bool {
 	return true
 }
 
+// recordHeldRunStopActorLocked records who stopped a run that is already held
+// as interrupted, unless someone already did, in a fenced write. The caller
+// holds tr.mu.
+func (tr *TestRunner) recordHeldRunStopActorLocked(test *ManagedTest, actor testCreationActor, requireLeadership bool) error {
+	snapshot, changed := applyTestStoppedByActor(test, actor)
+	if !changed {
+		return nil
+	}
+	if requireLeadership {
+		if err := tr.claimTestExecutionFence(test); err != nil {
+			restoreTestStoppedByActor(test, snapshot)
+			return err
+		}
+	}
+	if err := tr.saveManagedTestRecord(test); err != nil {
+		restoreTestStoppedByActor(test, snapshot)
+		return fmt.Errorf("persist stopped-by actor: %w", err)
+	}
+	return nil
+}
+
 func (tr *TestRunner) recordStopTeardownExternalFenceRequired(testID string) error {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 	test := tr.tests[testID]
-	if test == nil || test.Status != "STOPPING" {
+	if test == nil || test.Status != "STOPPING" || interruptedDistributedRunLocked(test) || interruptedEvacuationAwaitingProofLocked(test) {
+		// A held run's reason carries its decided outcome; the hold already
+		// says its generators must be proven stopped.
 		return nil
 	}
 	previous := test.Error

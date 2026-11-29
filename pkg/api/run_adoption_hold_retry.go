@@ -27,11 +27,12 @@ type runAdoptionHoldRetry struct {
 	cause    error
 	stopping bool
 	reason   string
-	// stopRequested and stopReason (a CI abort reason, or empty for an
-	// operator stop) are set by stopRunWithPendingHoldLocked; guarded by
-	// runAdoptionHoldMu.
+	// stopRequested, stopReason (a CI abort reason, or empty for an operator
+	// stop) and actor (who stopped it) are set by stopRunWithPendingHoldLocked
+	// before it writes; guarded by runAdoptionHoldMu.
 	stopRequested bool
 	stopReason    string
+	actor         testCreationActor
 	wake          chan struct{}
 }
 
@@ -118,9 +119,26 @@ func (tr *TestRunner) retryRunAdoptionHold(entry *runAdoptionHoldRetry, stop <-c
 			return
 		}
 		tr.runAdoptionHoldMu.Lock()
-		detail := entry.detailLocked()
+		stopped := entry.stopRequested
 		tr.runAdoptionHoldMu.Unlock()
-		err := tr.holdInterruptedDistributedRunUnder(entry.test, detail, &entry.term, runAdoptionHoldWantedLocked)
+		var err error
+		if stopped {
+			tr.mu.Lock()
+			err = tr.writeRunAdoptionStopHoldLocked(entry)
+			tr.mu.Unlock()
+		} else {
+			// The detail is read under tr.mu: a stop recorded meanwhile is
+			// written by the stop's own path (with its actor) instead.
+			err = tr.holdInterruptedDistributedRunUnder(entry.test, func() (string, bool) {
+				tr.runAdoptionHoldMu.Lock()
+				defer tr.runAdoptionHoldMu.Unlock()
+				return entry.detailLocked(), !entry.stopRequested
+			}, &entry.term, runAdoptionHoldWantedLocked)
+			if errors.Is(err, errInterruptedHoldDeferred) {
+				delay = executionPlanRetryInitialDelay
+				continue
+			}
+		}
 		if err == nil {
 			return
 		}
@@ -180,33 +198,47 @@ func (tr *TestRunner) stopRunWithPendingHoldLocked(test *ManagedTest, abortReaso
 	if entry == nil || entry.test != test || stopped || !runAdoptionHoldWantedLocked(test) || !tr.executionLeaseTermLocallyCurrent(entry.term) {
 		return false, false, nil
 	}
-	if err := tr.claimTestExecutionFenceWithTerm(test, entry.term); err != nil {
-		return false, false, nil
-	}
-	detail := runAdoptionHoldStopDetail(entry.reason, abortReason, entry.cause)
-	previousStatus, previousError := test.Status, test.Error
-	actorSnapshot, actorChanged := applyTestStoppedByActor(test, actor)
-	test.Status, test.Error = "STOPPING", interruptedDistributedHoldMessage(detail)
-	if writeErr := tr.saveManagedTestRecord(test); writeErr != nil {
-		test.Status, test.Error = previousStatus, previousError
-		if actorChanged {
-			restoreTestStoppedByActor(test, actorSnapshot)
-		}
-		tr.runAdoptionHoldMu.Lock()
-		entry.stopRequested, entry.stopReason = true, abortReason
-		tr.runAdoptionHoldMu.Unlock()
-		select {
-		case entry.wake <- struct{}{}:
-		default:
-		}
-		return true, false, fmt.Errorf("%w: %w", errRunAdoptionHoldStopRetry, writeErr)
-	}
-	// The retry sees the hold and ends.
+	// Recorded before the write: a retry that writes meanwhile (it waits for
+	// tr.mu) writes the stop, never the hold without it.
+	tr.runAdoptionHoldMu.Lock()
+	entry.stopRequested, entry.stopReason, entry.actor = true, abortReason, actor
+	tr.runAdoptionHoldMu.Unlock()
+	writeErr := tr.writeRunAdoptionStopHoldLocked(entry)
 	select {
 	case entry.wake <- struct{}{}:
 	default:
 	}
-	return true, true, nil
+	if writeErr != nil {
+		return true, false, fmt.Errorf("%w: %w", errRunAdoptionHoldStopRetry, writeErr)
+	}
+	return true, interruptedDistributedRunLocked(test), nil
+}
+
+// writeRunAdoptionStopHoldLocked writes entry's run held as a stopping run,
+// with its stop's actor, in one record write under the hold's term fence, as
+// long as the hold is still wanted. The caller holds tr.mu.
+func (tr *TestRunner) writeRunAdoptionStopHoldLocked(entry *runAdoptionHoldRetry) error {
+	test := entry.test
+	if tr.tests[test.ID] != test || !runAdoptionStatus(test.Status) || !runAdoptionHoldWantedLocked(test) {
+		return nil
+	}
+	if err := tr.claimTestExecutionFenceWithTerm(test, entry.term); err != nil {
+		return err
+	}
+	tr.runAdoptionHoldMu.Lock()
+	detail, actor := entry.detailLocked(), entry.actor
+	tr.runAdoptionHoldMu.Unlock()
+	previousStatus, previousError := test.Status, test.Error
+	actorSnapshot, actorChanged := applyTestStoppedByActor(test, actor)
+	test.Status, test.Error = "STOPPING", interruptedDistributedHoldMessage(detail)
+	if err := tr.saveManagedTestRecord(test); err != nil {
+		test.Status, test.Error = previousStatus, previousError
+		if actorChanged {
+			restoreTestStoppedByActor(test, actorSnapshot)
+		}
+		return err
+	}
+	return nil
 }
 
 // stopRunAdoptionHoldRetries ends every hold retry; none starts afterwards.
