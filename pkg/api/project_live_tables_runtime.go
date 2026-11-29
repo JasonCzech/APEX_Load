@@ -194,12 +194,31 @@ func (s *projectLiveTableService) reserve(project string, budget int64) error {
 	if err := s.tr.liveTableBudgetError(project, budget, ""); err != nil {
 		return err
 	}
+	s.reserveLocked(project, budget)
+	return nil
+}
+
+// reserveRecovery is reserve for a load that a run's adoption may wait for:
+// a shortfall is classified as liveTableRecoveryBudgetErrorLocked does, own
+// being the recovery reservation the caller's restore holds in project.
+func (s *projectLiveTableService) reserveRecovery(project string, budget, own int64) error {
+	s.tr.liveTablesMu.Lock()
+	defer s.tr.liveTablesMu.Unlock()
+	if err := s.tr.liveTableRecoveryBudgetErrorLocked(project, budget, "", own); err != nil {
+		return err
+	}
+	s.reserveLocked(project, budget)
+	return nil
+}
+
+// reserveLocked adds budget to the recovery reservations; the caller holds
+// liveTablesMu and checked the budget.
+func (s *projectLiveTableService) reserveLocked(project string, budget int64) {
 	s.tr.liveTablesRecoveryReserved += budget
 	if s.tr.liveTablesRecoveryByProject == nil {
 		s.tr.liveTablesRecoveryByProject = map[string]int64{}
 	}
 	s.tr.liveTablesRecoveryByProject[project] += budget
-	return nil
 }
 func (s *projectLiveTableService) unreserve(project string, budget int64) {
 	s.tr.liveTablesMu.Lock()
@@ -315,9 +334,10 @@ func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expe
 		if cleanupErr := s.evictIdle(ctx, true); cleanupErr != nil {
 			return nil, errors.Join(err, cleanupErr)
 		}
-		if err = s.reserve(project, budget); err != nil {
-			// Other preparations' recovery reservations end with them.
-			return nil, markedError{err: err, mark: errRunAdoptionLiveTableBusy}
+		if err = s.reserveRecovery(project, budget, liveTableOwnRecoveryBudget(ctx, project)); err != nil {
+			// Busy only when other preparations' recovery reservations,
+			// which end with them, are what the table does not fit beside.
+			return nil, err
 		}
 	}
 	defer s.unreserve(project, budget)
