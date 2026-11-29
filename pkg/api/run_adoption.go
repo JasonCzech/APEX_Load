@@ -241,6 +241,11 @@ type runAdoptionCandidate struct {
 	// restart is set when the run's moved share is restarted on a new
 	// replacement because its old replacement no longer runs it.
 	restart *runEvacuationRestart
+	// continuityRecord is the run's continuity record the candidate was
+	// prepared from, before a committed evacuation's journal was promoted:
+	// the telemetry restore reads which generators ran from it
+	// (adoptedSources).
+	continuityRecord string
 }
 
 type runAdoptionTargetResult struct {
@@ -465,7 +470,7 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 					// Every reachable generator serves the final archive; any that
 					// never saw the stop was adopted above and is stopped now.
 					tr.isolateRunAdoption(b, candidate.test, generation, ownerID, func() {
-						tr.finishStoppingRunAdoption(b, candidate.test, reachable, adopted, completed, archives, generation, candidate.checkpoint.ExecutionGeneration, ownerID, candidate.newToken, candidate.targets, problems)
+						tr.finishStoppingRunAdoption(b, candidate.test, reachable, adopted, completed, archives, generation, candidate.checkpoint.ExecutionGeneration, ownerID, candidate.newToken, candidate.targets, candidate.adoptedSources(), problems)
 					})
 					return
 				}
@@ -608,7 +613,7 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 						}
 						// Stop adopted assignments, but also retain completed participants
 						// for best-effort archive collection when another target was lost.
-						tr.bindRunAdoptionOutcome(b, candidate.test, reachable, adopted, completed, archives, generation, candidate.checkpoint.ExecutionGeneration, ownerID, candidate.newToken, candidate.targets, "FAILED", message)
+						tr.bindRunAdoptionOutcome(b, candidate.test, reachable, adopted, completed, archives, generation, candidate.checkpoint.ExecutionGeneration, ownerID, candidate.newToken, candidate.targets, candidate.adoptedSources(), "FAILED", message)
 						return
 					}
 					tr.installAdoptedRun(b, candidate, adopted, completed, archives, generation, ownerID)
@@ -754,6 +759,7 @@ func (tr *TestRunner) prepareRunAdoptionCandidate(ctx context.Context, b *distri
 	term := executionLeaseTerm{ownerID: ownerID, generation: generation}
 	tr.mu.RLock()
 	raw := test.continuityCheckpoint
+	recorded := raw
 	stopping := test.Status == "STOPPING"
 	var rollback *runEvacuationRollback
 	if guard, replacements, ok := tr.evacuationRollbackGuard(test, raw); ok {
@@ -824,7 +830,7 @@ func (tr *TestRunner) prepareRunAdoptionCandidate(ctx context.Context, b *distri
 	if decodeErr == nil && checkpoint.ExecutionGeneration >= generation {
 		decodeErr = fmt.Errorf("checkpoint generation %d is not older than %d", checkpoint.ExecutionGeneration, generation)
 	}
-	candidate := &runAdoptionCandidate{test: test, checkpoint: checkpoint, stopping: stopping}
+	candidate := &runAdoptionCandidate{test: test, checkpoint: checkpoint, stopping: stopping, continuityRecord: recorded}
 	var adoption generatorrpc.RunAdoption
 	if decodeErr == nil {
 		decodeErr = keyRetry(func() (err error) {
@@ -861,7 +867,7 @@ func (tr *TestRunner) prepareRunAdoptionCandidate(ctx context.Context, b *distri
 			return prep
 		}
 		if stopping {
-			tr.finishStoppingRunAdoption(b, test, nil, nil, nil, nil, generation, generation, ownerID, candidate.newToken, nil, []string{fmt.Sprintf("adoption checkpoint unusable (%v)", decodeErr)})
+			tr.finishStoppingRunAdoption(b, test, nil, nil, nil, nil, generation, generation, ownerID, candidate.newToken, nil, nil, []string{fmt.Sprintf("adoption checkpoint unusable (%v)", decodeErr)})
 			return prep
 		}
 		tr.failRunAdoption(b, test, nil, generation, ownerID, candidate.newToken, fmt.Sprintf("controller failover: the run's adoption checkpoint is unusable (%v)", decodeErr))
@@ -1500,7 +1506,7 @@ func installAdoptedRunTotalsLocked(test *ManagedTest, legacy runTotalsAccumulato
 
 func (tr *TestRunner) installAdoptedRun(b *distributedExecutionBackend, candidate *runAdoptionCandidate, adopted, completed, archives map[string]generatorClient, generation uint64, ownerID string) {
 	test := candidate.test
-	tr.restoreTelemetryCheckpoint(test, generation, candidate.checkpoint.ExecutionGeneration)
+	tr.restoreTelemetryCheckpoint(test, generation, candidate.checkpoint.ExecutionGeneration, candidate.adoptedSources())
 	tr.restoreTelemetryPolicySegments(test)
 	// cloneClientMap returns nil for an empty map, and a run whose generators
 	// all finished during the gap has no adopted clients.
@@ -1623,7 +1629,7 @@ func unreachableRetiredArchiveTargets(checkpoint runContinuityCheckpoint, partic
 func (tr *TestRunner) failRunAdoption(b *distributedExecutionBackend, test *ManagedTest, adopted map[string]generatorClient, generation uint64, ownerID string, token [generatorrpc.RunSupervisionTokenSize]byte, message string) {
 	defer tr.dropRunRendezvous(test.ID, executionLeaseTerm{ownerID: ownerID, generation: generation})
 	slog.Warn("run adoption failed; the run will be marked FAILED", "test_id", test.ID, "execution_generation", generation, "reason", message)
-	tr.bindRunAdoptionOutcome(b, test, adopted, adopted, nil, nil, generation, generation, ownerID, token, nil, "FAILED", message)
+	tr.bindRunAdoptionOutcome(b, test, adopted, adopted, nil, nil, generation, generation, ownerID, token, nil, nil, "FAILED", message)
 }
 
 // bindRunAdoptionOutcome binds a run that will not resume to the new term, so
@@ -1632,8 +1638,8 @@ func (tr *TestRunner) failRunAdoption(b *distributedExecutionBackend, test *Mana
 // clients (already stopped or finished) serve the archive.
 // priorGeneration is the adopted continuity term; passing generation itself
 // means no snapshot is known to be current, so totals come from stored history.
-func (tr *TestRunner) bindRunAdoptionOutcome(b *distributedExecutionBackend, test *ManagedTest, clients, adopted, completed, archives map[string]generatorClient, generation, priorGeneration uint64, ownerID string, token [generatorrpc.RunSupervisionTokenSize]byte, targets []string, status, message string) {
-	tr.restoreTelemetryCheckpoint(test, generation, priorGeneration)
+func (tr *TestRunner) bindRunAdoptionOutcome(b *distributedExecutionBackend, test *ManagedTest, clients, adopted, completed, archives map[string]generatorClient, generation, priorGeneration uint64, ownerID string, token [generatorrpc.RunSupervisionTokenSize]byte, targets []string, topology *adoptedSourceTopology, status, message string) {
+	tr.restoreTelemetryCheckpoint(test, generation, priorGeneration, topology)
 	tr.restoreTelemetryPolicySegments(test)
 	tr.mu.Lock()
 	err := tr.installRunAdoptionHandlesLocked(b, test, clients, nil, token)
@@ -1675,14 +1681,14 @@ func (tr *TestRunner) bindRunAdoptionOutcome(b *distributedExecutionBackend, tes
 // leader was lost. An operator stop remains ABORTED; a persisted fail-closed
 // control error remains FAILED. Generators still running the run under the
 // rotated token are stopped, and archives are collected where reachable.
-func (tr *TestRunner) finishStoppingRunAdoption(b *distributedExecutionBackend, test *ManagedTest, clients, adopted, completed, archives map[string]generatorClient, generation, priorGeneration uint64, ownerID string, token [generatorrpc.RunSupervisionTokenSize]byte, targets []string, problems []string) {
+func (tr *TestRunner) finishStoppingRunAdoption(b *distributedExecutionBackend, test *ManagedTest, clients, adopted, completed, archives map[string]generatorClient, generation, priorGeneration uint64, ownerID string, token [generatorrpc.RunSupervisionTokenSize]byte, targets []string, topology *adoptedSourceTopology, problems []string) {
 	defer tr.dropRunRendezvous(test.ID, executionLeaseTerm{ownerID: ownerID, generation: generation})
 	if len(problems) > 0 {
 		slog.Warn("finishing a stopping run after controller failover with incomplete generator reach", "test_id", test.ID, "problems", strings.Join(problems, "; "))
 	}
 	slog.Info("finishing an in-flight stop after controller failover", "test_id", test.ID, "execution_generation", generation, "generators", len(clients), "still_running", len(adopted))
 	status, message := stoppingRunAdoptionOutcome(test.Error)
-	tr.bindRunAdoptionOutcome(b, test, clients, adopted, completed, archives, generation, priorGeneration, ownerID, token, targets, status, message)
+	tr.bindRunAdoptionOutcome(b, test, clients, adopted, completed, archives, generation, priorGeneration, ownerID, token, targets, topology, status, message)
 }
 
 // failClosedStopReasonPrefixes lead the reasons the controller records when it

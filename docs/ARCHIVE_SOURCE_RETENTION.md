@@ -223,18 +223,28 @@ not replaced stays required.
 A replaced archive is fetched only after every required source of the attempt
 has been fetched, and the replaced phase may use at most half of the
 attempt's remaining time, so the merge and publication keep the rest.
-Replaced archives are fetched concurrently, so a stalled one never keeps a
-reachable one from being asked. Each then fetches its HARs and interactions
-and decides its collection-cache save one at a time: a stalled manifest or
-archive transfer never holds that step, and a stalled optional fetch holds it
-for at most one optional-evidence timeout, after which that source is asked
-for no more live evidence. A replaced archive is merged like any other when it
-arrives in time, but it is still recorded as not collected when its fetch
-fails or runs out of that time, or when its copy cannot be saved to the
-collection cache; its staged files are then discarded, never merged, and the
-transfer, HAR and interaction allowances it took go back before the next
-replaced archive reserves its optional evidence, so no other source's HAR is
-omitted for an allowance the archive does not use.
+Replaced archives fetch their manifests and archives concurrently, through
+the same eight transfer slots as every source of the attempt. Each then
+fetches its HARs and interactions and decides its collection-cache save one
+source at a time, after giving its transfer slot back: a source waiting for
+that step, or holding it, never holds a transfer slot, so stalled manifests or
+optional fetches never keep a reachable replaced archive from being asked,
+however many replaced sources there are. The source holding the step keeps it
+through all of its optional fetches and its cache save: each optional fetch
+has its own timeout (a cached copy that fails is fetched live instead), a
+source whose live fetch stalls past its timeout is asked for no more live
+evidence, and the save may wait for the collection cache's capacity lock. The
+replaced phase's deadline bounds the whole step. A replaced archive is merged
+like any other when it arrives in time, but it is still recorded as not
+collected when its fetch fails or runs out of that time, or when its copy
+cannot be saved to the collection cache; its staged files are then discarded,
+never merged, and the transfer, HAR and interaction allowances it took go back
+before the next replaced archive reserves its optional evidence, so no other
+source's HAR is omitted for an allowance the archive does not use. A replaced
+archive whose transfer is refused by the shared transfer allowance is dropped
+the same way, and a sibling whose transfer is refused while that drop is
+still handing its bytes back waits for it and tries again, so two replaced
+archives are never both dropped where one of them fits.
 
 The export status every export of the archive carries depends on where it
 was staged:
@@ -262,10 +272,28 @@ required again from its reuse: it is not in the replaced set, and its archive
 is required. The time between its evacuation and its reuse (its reuse gap)
 is not required for telemetry coverage; see `telemetry_coverage` below. An
 evacuation checkpoints the run's telemetry ledger before it commits the new
-topology. A successor that still restores a ledger calling a generator
-evacuated while the run's last durable topology or evacuation journal assigns
-it (a crash before that ledger checkpoint) cannot know when it was reused: it requires that generator throughout,
-with no reuse gap.
+topology. A successor can still restore a ledger older than the topology it
+adopts (a crash before that ledger checkpoint, or a checkpoint that was not
+written). When it restores the ledger it reconciles it with the topology it
+adopts (an armed checkpoint, the prior topology of an evacuation it rolls
+back, or the next topology of one it rolls forward or restarts), which it
+holds in memory, so no store read is involved:
+
+- a generator the ledger calls evacuated that the adopted topology assigns
+  was reused at a time the successor cannot know: it is required throughout,
+  with no reuse gap;
+- a generator the ledger calls evacuated that the adopted topology does not
+  assign, but that the run's continuity record says ran after that (the prior
+  topology of the interrupted evacuation, or its next topology once its
+  replacement commit may have been sent), was reused and retired again: it is
+  required up to the restore;
+- a generator the ledger still requires that the record calls fenced and
+  replaced (the interrupted evacuation's fenced source, or an archive target
+  of the adopted checkpoint) is retired as evacuated at the restore;
+- a generator the ledger calls evacuated that ran nothing since, such as a
+  replacement that an evacuation the successor rolls back only staged, keeps
+  its recorded evacuation. The collection retry worker likewise does not count
+  such a replacement as assigned.
 
 A cached copy of a replaced source is the only cache evidence that can be
 removed before publication confirms it. When a required source does not fit

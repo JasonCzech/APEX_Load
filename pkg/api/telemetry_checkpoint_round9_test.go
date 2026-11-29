@@ -127,11 +127,12 @@ func TestPreAdoptionTimeWithARestoredLedger(t *testing.T) {
 
 // A predecessor reused gen-2 (evacuated earlier) and committed the topology,
 // then crashed before its next telemetry checkpoint. The successor restores
-// a ledger that still calls gen-2 evacuated; because the durable topology
+// a ledger that still calls gen-2 evacuated; because the topology it adopts
 // assigns gen-2 again, it is required again with no reuse gap (when it was
 // reused is unknown), so the adoption's assignment never records a gap over
 // time gen-2 was a participant. A source the topology does not assign stays
-// evacuated. (Review round 13.)
+// evacuated. (Review round 13; the topology is the successor's own, in
+// memory, since round 14.)
 func TestSuccessorRequiresASourceReusedAfterTheLastTelemetryCheckpoint(t *testing.T) {
 	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "controller.db"))
 	if err != nil {
@@ -163,18 +164,12 @@ func TestSuccessorRequiresASourceReusedAfterTheLastTelemetryCheckpoint(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	const lease, owner = "reuse-crash", "reuse-crash-owner"
-	if held, err := store.TryAcquireSchedulerLease(lease, owner, time.Now(), time.Minute); err != nil || !held {
-		t.Fatalf("lease = %v, %v", held, err)
-	}
-	if result, err := store.UpdateTestContinuityCheckpointIfLeaseHeld(test.ID, string(raw), lease, owner); err != nil || result != storage.TestStatusTransitionUpdated {
-		t.Fatalf("continuity checkpoint = %v, %v", result, err)
-	}
 	successor := checkpointTestRun()
 	successor.RefKey = durable.RefKey
 	successor.executionGeneration = 0
-	next := &TestRunner{tests: map[string]*ManagedTest{test.ID: successor}, historyStore: store, testStore: store}
-	next.restoreTelemetryCheckpoint(successor, 1, 0)
+	next := &TestRunner{tests: map[string]*ManagedTest{test.ID: successor}, historyStore: store}
+	candidate := &runAdoptionCandidate{checkpoint: checkpoint, continuityRecord: string(raw)}
+	next.restoreTelemetryCheckpoint(successor, 1, 0, candidate.adoptedSources())
 	if !successor.telemetryCheckpointRestored {
 		t.Fatal("telemetry checkpoint not restored")
 	}

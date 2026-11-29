@@ -170,6 +170,9 @@ func TestContinuityAssignedTargets(t *testing.T) {
 	checkpoint := encode(runContinuityCheckpoint{Version: runContinuityCheckpointVersion, Shards: shards("a", " b ")})
 	prepared := encode(runEvacuationCheckpoint{Version: runEvacuationCheckpointVersion, Source: "src", Prior: runContinuityCheckpoint{Shards: shards("src", "a")}, NextShards: shards("repl", "a")})
 	fenced := encode(runEvacuationCheckpoint{Version: runEvacuationCheckpointVersion, Source: "src", SourceFencedAt: time.Now(), Prior: runContinuityCheckpoint{Shards: shards("src", "a")}, NextShards: shards("repl", "a")})
+	// A replacement a rolled-back evacuation only staged never ran (round 14).
+	staged := encode(runEvacuationCheckpoint{Version: runEvacuationRollbackCheckpointVersion, Source: "src", Phase: runEvacuationPhaseStaged, Prior: runContinuityCheckpoint{Shards: shards("src", "a")}, NextShards: shards("repl", "a")})
+	rollingBack := encode(runEvacuationCheckpoint{Version: runEvacuationRollbackCheckpointVersion, Source: "src", Phase: runEvacuationPhaseRollingBack, Prior: runContinuityCheckpoint{Shards: shards("src", "a")}, NextShards: shards("repl", "a")})
 	for _, tc := range []struct {
 		name string
 		raw  string
@@ -179,6 +182,8 @@ func TestContinuityAssignedTargets(t *testing.T) {
 		{"checkpoint", checkpoint, []string{"a", "b"}},
 		{"evacuation before the source fence", prepared, []string{"a", "repl", "src"}},
 		{"evacuation after the source fence", fenced, []string{"a", "repl"}},
+		{"staged evacuation", staged, []string{"a", "src"}},
+		{"evacuation being rolled back", rollingBack, []string{"a", "src"}},
 		{"unreadable", "{not json", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

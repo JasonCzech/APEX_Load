@@ -543,7 +543,23 @@ type remoteArchiveTransferBudget struct {
 	// it charged there, so the charge can be handed back (sourceShare).
 	parent  *remoteArchiveTransferBudget
 	charged int64
+	// dropOnRefusal marks a replaced source's share of the required
+	// allowance (replacedSourceShare): a refused reservation drops that
+	// source, so the refusal dooms the share, and the allowance counts it as
+	// dropping until settle, after its bytes went back (or could not).
+	dropOnRefusal bool
+	doomed        bool
+	settled       bool
+	// dropping counts the doomed shares not yet settled (allowance only),
+	// and dropSettled is closed when one settles: a reservation refused
+	// while a share is dropping waits for it and tries again, so a sibling
+	// is never refused for bytes that are about to be handed back.
+	dropping    int
+	dropSettled chan struct{}
 }
+
+// errRemoteArchiveTotalExceeded is the refusal of a transfer allowance.
+var errRemoteArchiveTotalExceeded = fmt.Errorf("remote archive total size limit of %d bytes was exceeded", remoteArchiveTotalMaxBytes)
 
 // transferLease is the disk lease this budget's files are staged in, if any.
 func (b *remoteArchiveTransferBudget) transferLease() *archiveTransferLease {
@@ -562,6 +578,17 @@ func (b *remoteArchiveTransferBudget) sourceShare() *remoteArchiveTransferBudget
 	return &remoteArchiveTransferBudget{parent: b, lease: b.lease}
 }
 
+// replacedSourceShare is a replaced source's sourceShare of the required
+// allowance, whose refused reservation drops the source: until settle, a
+// sibling's refused reservation waits for its bytes to go back.
+func (b *remoteArchiveTransferBudget) replacedSourceShare() *remoteArchiveTransferBudget {
+	share := b.sourceShare()
+	if share != nil {
+		share.dropOnRefusal = true
+	}
+	return share
+}
+
 // refund hands everything this share charged back to its parent. The caller
 // must first remove the files those bytes were written to.
 func (b *remoteArchiveTransferBudget) refund() {
@@ -575,12 +602,66 @@ func (b *remoteArchiveTransferBudget) refund() {
 	b.parent.release(charged)
 }
 
+// settle ends a doomed share's drop once its bytes were refunded (or, when
+// its files could not be removed, are kept charged): reservations waiting on
+// it try again. It is a no-op for a share that was not doomed or already
+// settled, so every exit of the source's fetch may call it.
+func (b *remoteArchiveTransferBudget) settle() {
+	if b == nil || b.parent == nil {
+		return
+	}
+	b.mu.Lock()
+	pending := b.doomed && !b.settled
+	if pending {
+		b.settled = true
+	}
+	b.mu.Unlock()
+	if !pending {
+		return
+	}
+	root := b.parent
+	for root.parent != nil {
+		root = root.parent
+	}
+	root.mu.Lock()
+	root.dropping--
+	if root.dropSettled != nil {
+		close(root.dropSettled)
+		root.dropSettled = nil
+	}
+	root.mu.Unlock()
+}
+
 func (b *remoteArchiveTransferBudget) reserve(size int64) error {
 	if size < 0 {
 		return fmt.Errorf("archive transfer size cannot be negative")
 	}
+	if b.parent != nil && b.dropOnRefusal {
+		b.mu.Lock()
+		doomed := b.doomed
+		b.mu.Unlock()
+		if doomed {
+			return errRemoteArchiveTotalExceeded
+		}
+		err := b.reserveFor(size, true)
+		if err != nil {
+			// The allowance counted this share as dropping when it refused.
+			b.mu.Lock()
+			b.doomed = true
+			b.mu.Unlock()
+		}
+		return err
+	}
+	return b.reserveFor(size, false)
+}
+
+// reserveFor charges size up the chain to the allowance. A refusal while a
+// doomed share is still dropping waits for it to settle and tries again; a
+// refusal with none dropping is final, and when doom is set the allowance
+// counts the refused share as dropping.
+func (b *remoteArchiveTransferBudget) reserveFor(size int64, doom bool) error {
 	if b.parent != nil {
-		if err := b.parent.reserve(size); err != nil {
+		if err := b.parent.reserveFor(size, doom); err != nil {
 			return err
 		}
 		b.mu.Lock()
@@ -590,8 +671,20 @@ func (b *remoteArchiveTransferBudget) reserve(size int64) error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if size > b.remaining {
-		return fmt.Errorf("remote archive total size limit of %d bytes was exceeded", remoteArchiveTotalMaxBytes)
+	for size > b.remaining {
+		if b.dropping == 0 {
+			if doom {
+				b.dropping++
+			}
+			return errRemoteArchiveTotalExceeded
+		}
+		if b.dropSettled == nil {
+			b.dropSettled = make(chan struct{})
+		}
+		settled := b.dropSettled
+		b.mu.Unlock()
+		<-settled
+		b.mu.Lock()
 	}
 	b.remaining -= size
 	return nil
@@ -897,7 +990,10 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 			// required and optional, so dropping it hands all of them back.
 			sourceBudget, sourceHARs, sourceHARTransfer, sourceInteractions := budget, harBudget, harTransfer, interactionsTransfer
 			if isReplaced {
-				sourceBudget = budget.sourceShare()
+				sourceBudget = budget.replacedSourceShare()
+				// Whatever ends this fetch, a refusal that doomed the share
+				// stops holding up its siblings' reservations.
+				defer sourceBudget.settle()
 				sourceHARs = harBudget.share()
 				sourceHARTransfer = harTransfer.sourceShare()
 				sourceInteractions = interactionsTransfer.sourceShare()
@@ -923,11 +1019,13 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 				} else {
 					slog.Warn("partial archive of a replaced generator stays charged until collection ends", "test_id", test.ID, "target", target, "error", removeErr)
 				}
+				// Only now may a sibling refused while this source was
+				// dropping try its reservation again.
+				sourceBudget.settle()
 				return true
 			}
 			select {
 			case semaphore <- struct{}{}:
-				defer func() { <-semaphore }()
 			case <-fetchCtx.Done():
 				if dropReplaced("waiting for a transfer slot", fetchCtx.Err()) {
 					send(remoteArchiveFetchResult{index: index, missing: true})
@@ -936,6 +1034,8 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 				send(remoteArchiveFetchResult{index: index, err: fetchCtx.Err()})
 				return
 			}
+			releaseTransferSlot := sync.OnceFunc(func() { <-semaphore })
+			defer releaseTransferSlot()
 			var client archiveArtifactClient = clients[target]
 			var cached *cachedArchiveSource
 			var err error
@@ -959,15 +1059,24 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 				bundle, missing, err = remoteArchiveBundle{}, true, nil
 			}
 			if isReplaced && err == nil && !missing {
-				// Replaced sources fetch their archives concurrently, but
-				// reserve their optional evidence and decide their cache
-				// save one at a time: a source dropped at its save hands its
-				// HAR and interaction allowances back before the next one
-				// reserves, so no sibling's HAR is refused for an allowance
-				// the archive does not use. A stalled manifest or archive
-				// transfer never holds this slot; a stalled optional fetch
-				// holds it for at most one optional-evidence timeout, after
-				// which that source is asked for no more live evidence.
+				// Replaced sources fetch their manifests and archives
+				// concurrently, through the transfer slots, but reserve their
+				// optional evidence and decide their cache save one at a
+				// time: a source dropped at its save hands its HAR and
+				// interaction allowances back before the next one reserves,
+				// so no sibling's HAR is refused for an allowance the archive
+				// does not use. A source gives its transfer slot back before
+				// it waits for this step, so sources waiting here, or a
+				// source holding it, never keep another replaced source's
+				// manifest or archive from being asked; and no source waits
+				// for a transfer slot while it holds this step, so neither
+				// wait can block the other. The holder keeps the step through
+				// its optional fetches (each bounded by its own timeout, and
+				// after one live fetch stalls past its timeout the source is
+				// asked for no more live evidence) and its cache save (which
+				// may wait for the cache's capacity lock); the replaced
+				// phase's deadline bounds all of it.
+				releaseTransferSlot()
 				select {
 				case optionalSlot <- struct{}{}:
 					defer func() { <-optionalSlot }()

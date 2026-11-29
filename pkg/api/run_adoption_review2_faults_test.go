@@ -168,7 +168,7 @@ func TestRunAdoptionBindFailureLeavesTheRunToTheNextTerm(t *testing.T) {
 	leadership.mu.Lock()
 	leadership.pendingLoss++ // the loss of the lease is being processed
 	leadership.mu.Unlock()
-	runner.bindRunAdoptionOutcome(b, test, nil, nil, nil, nil, generation, generation, owner, [generatorrpc.RunSupervisionTokenSize]byte{}, []string{gen.name}, "FAILED", "controller failover: the run could not be adopted by the new controller: gen-a:9091: lost")
+	runner.bindRunAdoptionOutcome(b, test, nil, nil, nil, nil, generation, generation, owner, [generatorrpc.RunSupervisionTokenSize]byte{}, []string{gen.name}, nil, "FAILED", "controller failover: the run could not be adopted by the new controller: gen-a:9091: lost")
 	leadership.mu.Lock()
 	leadership.pendingLoss--
 	leadership.mu.Unlock()

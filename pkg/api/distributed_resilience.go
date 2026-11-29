@@ -1051,10 +1051,9 @@ sourceFenced:
 	// The source ledger now records the evacuation and each replacement's
 	// assignment (a reused generator's included): checkpoint it before the
 	// topology is committed, so a successor never restores a ledger older
-	// than the topology it adopts. A successor that finds a source the
-	// ledger still calls evacuated among the adopted topology anyway (a crash
-	// before this write) counts it required throughout
-	// (restoreTelemetryCheckpoint).
+	// than the topology it adopts. A successor that restores an older
+	// ledger anyway (a crash before this write, or a write that failed)
+	// reconciles it with the topology it adopts (reconcileAdoptedTopology).
 	tr.persistTelemetryCheckpoint(test)
 	if evacuationGuard != "" {
 		if err := tr.writeRunContinuity(executionCtx, test, executionGeneration, executionLeaseOwnerID, runSupervisionToken, shardsSnapshot, evacuationGuard); err != nil {

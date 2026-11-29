@@ -312,44 +312,88 @@ func fencedEvacuationGuardSource(raw string) string {
 }
 
 // continuityAssignedTargets lists the targets that hold an assignment in a
-// run's last durable continuity record: an armed checkpoint's shards or,
-// for an interrupted evacuation's journal, every topology it names (prior,
-// next, roll-forward and restart) except a source it had positively fenced.
-// A run without continuity has none.
+// run's last durable continuity record (continuityParticipants), except a
+// source an interrupted evacuation had positively fenced. A run without
+// continuity has none.
 func continuityAssignedTargets(raw string) map[string]bool {
-	assigned := map[string]bool{}
+	assigned, fenced := continuityParticipants(raw)
+	if fenced != "" {
+		delete(assigned, fenced)
+	}
+	return assigned
+}
+
+// continuityParticipants lists the targets a run's last durable continuity
+// record says ran, or may have run, part of the run: an armed checkpoint's
+// shards or, for an interrupted evacuation's journal, its prior topology
+// (before and prior shards) and, once the replacement commit may have been
+// sent (runEvacuationNextMayHaveRun), its next topology (next, roll-forward
+// and restart shards). A replacement a prepared, staged or rolling-back
+// journal only staged never ran: CommitWork is sent only after the journal
+// records it. fenced is the journal's source when it was positively fenced,
+// otherwise "". A run without continuity has no participants.
+func continuityParticipants(raw string) (map[string]bool, string) {
+	participants := map[string]bool{}
 	add := func(shards map[string][]GeneratorShardSummary) {
-		for _, group := range shards {
-			for _, shard := range group {
-				if target := strings.TrimSpace(shard.Target); target != "" {
-					assigned[target] = true
-				}
-			}
+		for target := range groupShardTargets(shards) {
+			participants[target] = true
 		}
 	}
 	if checkpoint, present, err := decodeRunContinuityCheckpoint(raw); err == nil {
 		if present {
 			add(checkpoint.Shards)
 		}
-		return assigned
+		return participants, ""
 	}
 	var guard runEvacuationCheckpoint
 	if json.Unmarshal([]byte(raw), &guard) != nil || strings.TrimSpace(guard.Source) == "" {
-		return assigned
+		return participants, ""
 	}
 	add(guard.BeforeShards)
 	add(guard.Prior.Shards)
-	add(guard.NextShards)
-	if guard.RollForwardCheckpoint != nil {
-		add(guard.RollForwardCheckpoint.Shards)
+	if runEvacuationNextMayHaveRun(guard) {
+		add(guard.NextShards)
+		if guard.RollForwardCheckpoint != nil {
+			add(guard.RollForwardCheckpoint.Shards)
+		}
+		if guard.RestartCheckpoint != nil {
+			add(guard.RestartCheckpoint.Shards)
+		}
 	}
-	if guard.RestartCheckpoint != nil {
-		add(guard.RestartCheckpoint.Shards)
-	}
+	fenced := ""
 	if !guard.SourceFencedAt.IsZero() {
-		delete(assigned, strings.TrimSpace(guard.Source))
+		fenced = strings.TrimSpace(guard.Source)
 	}
-	return assigned
+	return participants, fenced
+}
+
+// runEvacuationNextMayHaveRun reports whether an evacuation journal's next
+// topology may have run: its replacement commit was recorded as being sent
+// or as done, or its phase is past staging. Only a prepared, staged or
+// rolling-back journal that never recorded either (a rollback starts only
+// from those) proves its staged replacements ran nothing.
+func runEvacuationNextMayHaveRun(guard runEvacuationCheckpoint) bool {
+	if !guard.CommittingAt.IsZero() || !guard.ReplacementCommittedAt.IsZero() || !guard.SourceFencedAt.IsZero() {
+		return true
+	}
+	switch guard.Phase {
+	case runEvacuationPhasePrepared, runEvacuationPhaseStaged, runEvacuationPhaseRollingBack:
+		return false
+	}
+	return true
+}
+
+// groupShardTargets lists the targets that hold a shard.
+func groupShardTargets(shards map[string][]GeneratorShardSummary) map[string]bool {
+	targets := map[string]bool{}
+	for _, group := range shards {
+		for _, shard := range group {
+			if target := strings.TrimSpace(shard.Target); target != "" {
+				targets[target] = true
+			}
+		}
+	}
+	return targets
 }
 
 func dialCollectionTargets(ctx context.Context, backend *distributedExecutionBackend, targets []string) map[string]generatorClient {

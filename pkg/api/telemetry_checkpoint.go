@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -724,9 +725,55 @@ func (tr *TestRunner) persistTelemetryCheckpoint(test *ManagedTest) {
 	}
 }
 
+// adoptedSourceTopology is what a successor knows about the run's generators
+// when it restores the telemetry ledger, from memory (no store read):
+// assigned holds the targets the topology it adopts assigns, ran every target
+// the run's last durable continuity record says ran or may have run part of
+// the run (assigned included), and retired the generators the record calls
+// fenced and replaced that the adopted topology does not assign.
+type adoptedSourceTopology struct {
+	assigned map[string]bool
+	ran      map[string]bool
+	retired  map[string]bool
+}
+
+// newAdoptedSourceTopology builds the topology a successor adopts as
+// checkpoint, from the continuity record (recorded) the adoption started
+// from: an armed checkpoint, or an interrupted evacuation's journal the
+// successor rolls back, rolls forward or restarts.
+func newAdoptedSourceTopology(checkpoint runContinuityCheckpoint, recorded string) *adoptedSourceTopology {
+	topology := &adoptedSourceTopology{assigned: groupShardTargets(checkpoint.Shards), retired: map[string]bool{}}
+	ran, fenced := continuityParticipants(recorded)
+	for target := range topology.assigned {
+		ran[target] = true
+	}
+	topology.ran = ran
+	for _, target := range append(slices.Clone(checkpoint.ArchiveTargets), fenced) {
+		if target = strings.TrimSpace(target); target != "" && !topology.assigned[target] {
+			topology.retired[target] = true
+		}
+	}
+	return topology
+}
+
+// adoptedSources is the topology the candidate adopts (its checkpoint, a
+// restart's planned one included) over the continuity record it was
+// prepared from.
+func (c *runAdoptionCandidate) adoptedSources() *adoptedSourceTopology {
+	if c == nil {
+		return nil
+	}
+	return newAdoptedSourceTopology(c.checkpoint, c.continuityRecord)
+}
+
 // Called only after the successor has secured the generators, before streams
 // resume. Never combine a restored cursor with totals reconstructed from history.
-func (tr *TestRunner) restoreTelemetryCheckpoint(test *ManagedTest, generation, priorGeneration uint64) {
+// topology is what the successor adopts (reconcileAdoptedTopology). nil means
+// it adopts no known topology (failRunAdoption, or a stop whose checkpoint was
+// unusable); those callers pass the new generation as priorGeneration, so no
+// ledger is restored, and one that were would have every evacuated source
+// required up to the restore.
+func (tr *TestRunner) restoreTelemetryCheckpoint(test *ManagedTest, generation, priorGeneration uint64, topology *adoptedSourceTopology) {
 	store, ok := tr.historyStore.(telemetryCheckpointStore)
 	if !ok {
 		return
@@ -743,14 +790,12 @@ func (tr *TestRunner) restoreTelemetryCheckpoint(test *ManagedTest, generation, 
 	if loadErr != nil {
 		err = loadErr
 	}
-	if err == nil && ledger != nil && tr.testStore != nil {
-		// The checkpoint can predate the run's last durable topology (a crash
-		// after an evacuation reused a generator, before the next checkpoint):
-		// a source it calls evacuated that the topology assigns again was
-		// reused at a time this record does not know.
-		if row, rowErr := tr.testStore.GetTest(identity.ID); rowErr == nil && row != nil {
-			ledger.requireReusedSources(continuityAssignedTargets(row.ContinuityCheckpoint))
-		}
+	if err == nil && ledger != nil {
+		// The checkpoint can predate the topology the successor adopts (a
+		// crash after an evacuation reused or retired a generator, before the
+		// next checkpoint): reconcile it with that topology, held in memory,
+		// so no failed read can leave a reuse recorded as a gap.
+		ledger.reconcileAdoptedTopology(topology, time.Now())
 	}
 	tr.mu.Lock()
 	defer tr.mu.Unlock()

@@ -365,20 +365,54 @@ func (l *telemetrySourceLedger) assign(source string, at time.Time) {
 	}
 }
 
-// requireReusedSources makes each source the ledger calls evacuated, but that
-// assigned lists as holding an assignment, required again with no reuse gap:
-// it was reused at a time the ledger does not know, so the time since its
-// evacuation counts as required (unknown unless observed), never as a gap.
-func (l *telemetrySourceLedger) requireReusedSources(assigned map[string]bool) {
-	if l == nil || len(assigned) == 0 {
+// reconcileAdoptedTopology brings a restored ledger up to the topology the
+// successor adopts, for changes after the ledger's checkpoint that it does
+// not know the time of (a crash before the next checkpoint, or a checkpoint
+// that was not written). at is the restore, after the successor secured the
+// run's generators. For each source the ledger knows:
+//   - one it calls evacuated that the adopted topology assigns was reused: it
+//     is required again with no reuse gap, from its first assignment;
+//   - one it calls evacuated that the run's continuity record says ran (or
+//     may have run) after that but that the adopted topology does not assign
+//     was reused and retired again: it is required up to at;
+//   - one it still requires that the record calls fenced and replaced, and
+//     the adopted topology does not assign, was retired by that evacuation:
+//     it is evacuated at at.
+//
+// Each time it did not observe counts as required (unknown), never as a gap,
+// and a known retirement is never moved earlier. A source the adopted
+// topology does not assign, and that the record says never ran since (a
+// replacement an evacuation that is rolled back only staged), keeps its
+// recorded evacuation. With no topology at all, every evacuated source is
+// required up to at.
+func (l *telemetrySourceLedger) reconcileAdoptedTopology(topology *adoptedSourceTopology, at time.Time) {
+	if l == nil {
 		return
 	}
+	atMs := at.UnixMilli()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for source, requirement := range l.requirements {
-		if requirement != nil && requirement.evacuated && assigned[source] {
-			requirement.evacuated = false
-			requirement.retiredAtMs = 0
+		if requirement == nil {
+			continue
+		}
+		switch {
+		case topology == nil:
+			if requirement.evacuated {
+				requirement.retiredAtMs = max(requirement.retiredAtMs, atMs)
+			}
+		case topology.assigned[source]:
+			if requirement.evacuated {
+				requirement.evacuated = false
+				requirement.retiredAtMs = 0
+			}
+		case requirement.evacuated:
+			if topology.ran[source] {
+				requirement.retiredAtMs = max(requirement.retiredAtMs, atMs)
+			}
+		case requirement.retiredAtMs == 0 && requirement.assignedAtMs != 0 && topology.retired[source]:
+			requirement.retiredAtMs = atMs
+			requirement.evacuated = true
 		}
 	}
 }
