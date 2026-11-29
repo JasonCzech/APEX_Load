@@ -80,7 +80,12 @@ runs without preparations; while a preparation is in progress it answers 409
 window or a timeslot holds the run back, the preparation fails with 409 and the
 run stays queued for ordinary Start or a later Prepare. If peak pod capacity is
 unavailable once preparation has begun, the preparation and the run fail rather
-than waiting in the queue. Cancellation and expiry interrupt provisioning and
+than waiting in the queue. In an HA deployment, when a load generator lets the
+controller's execution term lapse and the controller rotates the term, a ready
+preparation's run is failed so the rotation is not held up: its preparation
+moves to `failed`, and a Start that consumes it answers 409
+`preparation_aborted_term_rotation` (no `Retry-After`); create a new
+preparation. Cancellation and expiry interrupt provisioning and
 release capacity through the existing execution cleanup path; audit history is
 retained. Existing readiness and cancellation remain accessible through the API and CLI after the project preparation flag is disabled. Controller recovery fails closed when a reservation cannot be recovered.
 

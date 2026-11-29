@@ -216,10 +216,12 @@ func readyPreparation(t *testing.T, server *Server, backend *preparedReadyBacken
 	return run.ID, ready
 }
 
-// Review round 5, L2: a consume after a rotation asked the prepared run to
-// give way is refused like a start while no generator is usable (503 and
-// Retry-After through the start handler), and the preparation is left to the
-// ready loop.
+// Review rounds 5 and 6, L2/L1: a consume after a rotation asked the
+// prepared run to give way is refused for good: the ready loop fails the run
+// and its preparation, so no retry could succeed. The start handler answers
+// 409 preparation_aborted_term_rotation with the reason and no Retry-After
+// (not the retryable 503 of a closed start gate), and the preparation is left
+// to the loop.
 func TestConsumeIsRefusedOnceAPreparedRunWasAskedToGiveWay(t *testing.T) {
 	t.Setenv("APEXLOAD_PREPARATION_PROJECTS", "proj-a")
 	server, _ := newTimeslotServer(t)
@@ -230,11 +232,50 @@ func TestConsumeIsRefusedOnceAPreparedRunWasAskedToGiveWay(t *testing.T) {
 	server.runner.tests[runID].preparedWaitAbort = "prepared run cannot start: the execution term rotates"
 	server.runner.mu.Unlock()
 	err := server.runner.StartTestWithOptions(runID, StartTestOptions{PreparationID: ready.ID, ExpectedPreparationRevision: ready.ExecutionRevision})
-	if !errors.Is(err, errNoUsableGenerator) || !strings.Contains(err.Error(), "the execution term rotates") {
-		t.Fatalf("consume of a prepared run giving way = %v, want refused as no usable generator", err)
+	if !errors.Is(err, errPreparationAbortedTermRotation) || errors.Is(err, errNoUsableGenerator) || !strings.Contains(err.Error(), "the execution term rotates") {
+		t.Fatalf("consume of a prepared run giving way = %v, want refused for good with the reason", err)
+	}
+	reply := httptest.NewRecorder()
+	body := `{"preparation_id":"` + ready.ID + `","expected_preparation_revision":"` + ready.ExecutionRevision + `"}`
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/tests/"+runID+"/start", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	server.mux.ServeHTTP(reply, request)
+	if reply.Code != http.StatusConflict || !strings.Contains(reply.Body.String(), `"code":"preparation_aborted_term_rotation"`) ||
+		!strings.Contains(reply.Body.String(), "the execution term rotates") || reply.Header().Get("Retry-After") != "" {
+		t.Fatalf("start with the preparation = %d %v %s, want 409 preparation_aborted_term_rotation without Retry-After", reply.Code, reply.Header(), reply.Body.String())
 	}
 	if p, err := server.store.(storage.PreparationStore).GetPreparation(ready.ID); err != nil || p.State != "ready" {
 		t.Fatalf("preparation after the refused consume = %+v (%v), want still ready for the loop", p, err)
+	}
+}
+
+// Review round 6 (the reviewer's proof): once the loop has failed the
+// preparation, a retry of the same consume is a conflict. The first answer
+// told the client so (409, no Retry-After), instead of inviting a retry that
+// can never succeed.
+func TestConsumeRefusedForATermRotationIsNotOfferedARetry(t *testing.T) {
+	t.Setenv("APEXLOAD_PREPARATION_PROJECTS", "proj-a")
+	server, _ := newTimeslotServer(t)
+	backend := &preparedReadyBackend{result: make(chan error, 1)}
+	runID, ready := readyPreparation(t, server, backend, 20*time.Millisecond, "consume-retry")
+	server.runner.mu.Lock()
+	server.runner.tests[runID].preparedWaitAbort = "prepared run cannot start: the execution term rotates"
+	server.runner.mu.Unlock()
+	opts := StartTestOptions{PreparationID: ready.ID, ExpectedPreparationRevision: ready.ExecutionRevision}
+	first := server.runner.StartTestWithOptions(runID, opts)
+	if errors.Is(first, errNoUsableGenerator) || !errors.Is(first, errPreparationAbortedTermRotation) {
+		t.Fatalf("first consume = %v, want refused for good, not retryable", first)
+	}
+	select {
+	case <-backend.result:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ready loop did not end")
+	}
+	if p, err := server.store.(storage.PreparationStore).GetPreparation(ready.ID); err != nil || p.State != "failed" {
+		t.Fatalf("preparation after the loop = %+v (%v), want failed", p, err)
+	}
+	if retry := server.runner.StartTestWithOptions(runID, opts); retry == nil || errors.Is(retry, errNoUsableGenerator) {
+		t.Fatalf("retry of the consume = %v, want a final refusal", retry)
 	}
 }
 

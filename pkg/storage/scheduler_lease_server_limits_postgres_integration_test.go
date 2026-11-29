@@ -472,8 +472,15 @@ func TestPostgresEvictionSparesEverythingButExpiredFencedWriters(t *testing.T) {
 	}
 	// One holder at a time: each takes the row lock.
 	for name, hold := range map[string]func() *sql.Tx{
-		"untagged transaction":                  func() *sql.Tx { return holdLeaseRowAsPlainTransaction(t, f, leaseName) },
-		"fenced writer of the acquirer's token": func() *sql.Tx { return holdLeaseRowAsFencedTransaction(t, f, leaseName, "owner-b", 20*time.Second) },
+		"untagged transaction": func() *sql.Tx { return holdLeaseRowAsPlainTransaction(t, f, leaseName) },
+		// A fenced writer of the acquirer's own token whose deadline has
+		// passed: everything but the owner clause would evict it. (Its idle
+		// limit is 50 ms plus the slack, so eviction is tried well before.)
+		"fenced writer of the acquirer's token": func() *sql.Tx {
+			tx := holdLeaseRowAsFencedTransaction(t, f, leaseName, "owner-b", 50*time.Millisecond)
+			time.Sleep(150 * time.Millisecond)
+			return tx
+		},
 	} {
 		tx := hold()
 		if evicted, err := f.b.evictExpiredSchedulerLeaseHolder(context.Background(), leaseName, "owner-b"); err != nil || evicted != 0 {

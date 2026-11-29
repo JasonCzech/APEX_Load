@@ -174,7 +174,13 @@ session when it takes over:
   only, with an `application_name` of the form
   `apexload-fence/<lease>/<owner>/<deadline>`. `<lease>` identifies this
   installation's lease table and lease, so installations that share a
-  database in different schemas never match each other.
+  database in different schemas never match each other. Monitoring that
+  selects controller sessions by `application_name` (default
+  `apexload-controller`)
+  therefore sees such a session under the mark while the fenced transaction
+  runs; the session's own name returns when it ends. `application_name` is
+  the only `pg_stat_activity` column every role can read, which is why the
+  mark lives there.
 - The deadline is the controller's own local lease deadline when its store
   knows it; past that, the controller refuses to commit, so nothing it could
   still commit is lost. Otherwise the deadline is the lease's expiry. In that

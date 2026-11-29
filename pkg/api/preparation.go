@@ -486,6 +486,12 @@ func (tr *TestRunner) failBoundPreparation(test *ManagedTest) bool {
 
 // errPreparationInProgress refuses an ordinary start of a run whose
 // preparation is still claiming it.
+// errPreparationAbortedTermRotation refuses the consume of a preparation
+// whose prepared run an HA-20 term rotation asked to give way: the run and
+// its preparation are failed, so the consume can never succeed. A new
+// preparation can be created.
+var errPreparationAbortedTermRotation = errors.New("preparation aborted: the execution term rotated after a load generator lapse; create a new preparation")
+
 var errPreparationInProgress = errors.New("test has a preparation in progress; start it with its preparation_id or wait for the preparation to finish")
 
 // awaitPreparedStart is placed after immutable staging/reservation but before
@@ -637,11 +643,12 @@ func (tr *TestRunner) consumePreparation(id string, opts StartTestOptions) error
 	}
 	if test.preparedWaitAbort != "" {
 		// An HA-20 rotation asked this prepared run to give way; its ready
-		// loop fails it within a tick. Refused like a start while no
-		// generator is usable (503, Retry-After); the preparation is left to
-		// that loop. Checked under tr.mu, where the rotation sets it, so a
-		// consume either commits before the request or is refused.
-		return fmt.Errorf("%s (%w)", test.preparedWaitAbort, errNoUsableGenerator)
+		// loop fails it and its preparation within a tick, so no retry of
+		// this consume can succeed: refused for good (409,
+		// preparation_aborted_term_rotation, the reason), and the preparation
+		// is left to that loop. Checked under tr.mu, where the rotation sets
+		// it, so a consume either commits before the request or is refused.
+		return fmt.Errorf("%w: %s", errPreparationAbortedTermRotation, test.preparedWaitAbort)
 	}
 	snapshot, _ := applyTestStartedByActor(test, opts.actor)
 	err = tr.trackDurableWrite(func() error {
