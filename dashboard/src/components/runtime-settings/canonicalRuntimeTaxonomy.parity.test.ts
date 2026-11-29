@@ -46,6 +46,7 @@ const OFFLINE_ROOTS = [
   'web_runtime',
   'browser_emulation',
   'error_handling',
+  'transaction_sla',
   'log',
   'results',
   'observability',

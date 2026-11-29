@@ -314,7 +314,7 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
     description:
       'Continue on error, retry rules, Retry-After handling, VUser log level, evidence redaction, result diagnostics, and observability.',
     defaultSectionId: 'errors',
-    sectionIds: ['errors', 'log'],
+    sectionIds: ['errors', 'transaction_sla', 'log'],
     configPaths: [
       'error_handling.continue_on_error',
       'error_handling.max_retries',
@@ -325,6 +325,9 @@ export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[
       'error_handling.retry_after_max_ms',
       'error_handling.snapshot_on_error',
       'error_handling.fail_transaction_on_error_message',
+      'transaction_sla.default_threshold_ms',
+      'transaction_sla.default_required_met_pct',
+      'transaction_sla.transactions',
       'log.level',
       'log.on_error_only',
       'log.extended_options',
@@ -376,7 +379,9 @@ const PATHS_WITHOUT_PANEL: Partial<Record<RuntimeSettingsEditorMode, readonly st
     'think_time.force',
     // The script protocol (jms-solace, jms-ibmmq, ...) names the JMS provider.
     'jms.provider',
-    // Script Editor Transaction SLAs section arrives in PR2.
+  ],
+  scenario: [
+    // Scenario override tab arrives in PR3.
     'transaction_sla',
   ],
 }
@@ -540,6 +545,7 @@ export function getCanonicalGroupForSection(
     case 'think':
       return 'think_time'
     case 'errors':
+    case 'transaction_sla':
     case 'log':
       return 'errors_logging_diagnostics'
     // The SOAP section holds the envelope, namespaces and faults (protocol
@@ -766,6 +772,7 @@ const RUNTIME_FIELD_LOCATIONS: ReadonlyArray<[string, RuntimeFieldLocation]> = [
   ['pacing', { section: 'pacing' }],
   ['think_time', { section: 'think' }],
   ['error_handling', { section: 'errors' }],
+  ['transaction_sla', { section: 'transaction_sla' }],
   ['results.message_detail', { section: 'errors' }],
   ['results.property_analytics', { section: 'errors' }],
   ['results.protocol_mix', { section: 'errors' }],
@@ -1011,6 +1018,7 @@ export const RUNTIME_PANEL_ORDER: readonly RuntimeFieldLocation[] = [
   { section: 'appium' },
   { section: 'java_vuser' },
   { section: 'errors' },
+  { section: 'transaction_sla' },
   { section: 'log' },
 ]
 

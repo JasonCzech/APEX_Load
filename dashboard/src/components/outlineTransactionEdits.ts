@@ -22,6 +22,8 @@ import {
   type ScriptActionPhase,
 } from './scriptEditorWorkbench'
 import { authorFocusFromKey, readSiblingList, replaceSiblingList, siblingListOf } from './scriptEditorJsonModel'
+import { collectScriptTransactionNames } from './scriptEditorRuntimeSettingsModel'
+import { pruneTransactionSlaConfig } from './scriptTransactionSlaModel'
 import { outlineNodeRows, renameTransactionMarker, splitMeasureName, type OutlineGroup, type OutlineModel } from './scriptOutlineModel'
 
 /** A step of the script: a phase's top-level step, or one inside a block. */
@@ -664,30 +666,210 @@ function walkRemap(phase: ScriptActionPhase, walk: TransactionWalk): LocationRem
  * start naming it (or a sub-transaction under it) as its parent names the new
  * one. Steps tagged with it, and a sequence's requests, are re-tagged.
  */
-export function renameTransaction(script: ScriptDefinition, group: OutlineGroup, to: string): ScriptDefinition {
+export interface TransactionSlaRenameMapping {
+  from: string
+  to?: string
+}
+
+/**
+ * Propagate per-transaction SLAs and `goal_config.transaction_rules` across an
+ * outline structural edit using the before/after sets of emitting names:
+ * - Old name gone & target has no entry -> move entry (+ rewrite aggregate rules).
+ * - Old name still used elsewhere -> copy entry, keep source.
+ * - Target already has an entry -> keep target's entry and return a notice.
+ * - Removed names that emitted before the edit (and not mapped) are pruned
+ *   when `pruneRemoved` is true; hand-authored names the script never emitted
+ *   are preserved.
+ */
+export function propagateTransactionSlaOnEdit(
+  before: ScriptDefinition,
+  after: ScriptDefinition,
+  mappings: TransactionSlaRenameMapping[],
+  options: { pruneRemoved?: boolean } = {},
+): { script: ScriptDefinition; notice: string } {
+  const beforeEmitting = new Set(collectScriptTransactionNames(before).map(name => lowerName(name)))
+  const afterEmitting = new Set(collectScriptTransactionNames(after).map(name => lowerName(name)))
+
+  const existingTransactions = after.config?.transaction_sla?.transactions
+  const nextTransactions = existingTransactions ? { ...existingTransactions } : {}
+  const findKey = (needleLower: string) =>
+    Object.keys(nextTransactions).find(key => lowerName(key) === needleLower)
+
+  const protectedTargetKeys = new Set<string>()
+  const ruleRenames = new Map<string, string>()
+  const notices: string[] = []
+
+  for (const mapping of mappings) {
+    const fromTrimmed = mapping.from.trim()
+    const fromKey = lowerName(fromTrimmed)
+    const toTrimmed = (mapping.to || '').trim()
+    const toKey = lowerName(toTrimmed)
+    if (!fromKey || !toKey) continue
+
+    const stillEmitsFrom = afterEmitting.has(fromKey)
+    const sourceEntryKey = findKey(fromKey)
+    const sourceEntry = sourceEntryKey ? nextTransactions[sourceEntryKey] : undefined
+
+    if (fromKey === toKey) {
+      if (sourceEntryKey && sourceEntry && sourceEntryKey !== toTrimmed && !stillEmitsFrom) {
+        delete nextTransactions[sourceEntryKey]
+        nextTransactions[toTrimmed] = { ...sourceEntry }
+      }
+      protectedTargetKeys.add(toKey)
+      if (!stillEmitsFrom && fromTrimmed !== toTrimmed) {
+        ruleRenames.set(fromKey, toTrimmed)
+      }
+      continue
+    }
+
+    const targetEntryKey = findKey(toKey)
+    if (targetEntryKey) {
+      protectedTargetKeys.add(toKey)
+      if (!stillEmitsFrom && sourceEntryKey) {
+        delete nextTransactions[sourceEntryKey]
+      }
+      if (sourceEntry) {
+        notices.push(`Kept existing SLA for "${targetEntryKey}".`)
+      }
+    } else if (sourceEntry) {
+      nextTransactions[toTrimmed] = { ...sourceEntry }
+      protectedTargetKeys.add(toKey)
+      if (!stillEmitsFrom && sourceEntryKey) {
+        delete nextTransactions[sourceEntryKey]
+      }
+    }
+
+    if (!stillEmitsFrom) {
+      ruleRenames.set(fromKey, toTrimmed)
+    }
+  }
+
+  if (options.pruneRemoved) {
+    for (const key of Object.keys(nextTransactions)) {
+      const normalized = lowerName(key)
+      if (protectedTargetKeys.has(normalized)) continue
+      if (beforeEmitting.has(normalized) && !afterEmitting.has(normalized)) {
+        delete nextTransactions[key]
+      }
+    }
+  }
+
+  const nextSla = after.config?.transaction_sla
+    ? pruneTransactionSlaConfig({
+        ...after.config.transaction_sla,
+        transactions: nextTransactions,
+      })
+    : undefined
+
+  let nextConfig = after.config
+  if (after.config?.transaction_sla || nextSla) {
+    nextConfig = { ...after.config }
+    if (nextSla) nextConfig.transaction_sla = nextSla
+    else delete nextConfig.transaction_sla
+  }
+
+  let nextGoalConfig = after.goal_config
+  if (ruleRenames.size > 0 && after.goal_config?.transaction_rules?.length) {
+    let changed = false
+    const nextRules = after.goal_config.transaction_rules.map(rule => {
+      const replacement = ruleRenames.get(lowerName(rule.transaction || ''))
+      if (!replacement || replacement === rule.transaction) return rule
+      changed = true
+      return { ...rule, transaction: replacement }
+    })
+    if (changed) {
+      nextGoalConfig = {
+        ...after.goal_config,
+        transaction_rules: nextRules,
+      }
+    }
+  }
+
+  if (nextConfig === after.config && nextGoalConfig === after.goal_config && notices.length === 0) {
+    return { script: after, notice: '' }
+  }
+
+  return {
+    script: {
+      ...after,
+      config: nextConfig,
+      ...(nextGoalConfig !== after.goal_config ? { goal_config: nextGoalConfig } : {}),
+    },
+    notice: notices.join(' '),
+  }
+}
+
+function collectPrefixMappings(
+  script: ScriptDefinition,
+  from: string,
+  to: string,
+): TransactionSlaRenameMapping[] {
+  const fromLower = lowerName(from)
+  const prefix = `${fromLower}||`
+  const candidates = new Set<string>([from])
+  for (const name of collectScriptTransactionNames(script)) {
+    if (lowerName(name).startsWith(prefix)) candidates.add(name)
+  }
+  for (const key of Object.keys(script.config?.transaction_sla?.transactions || {})) {
+    if (lowerName(key).startsWith(prefix)) candidates.add(key)
+  }
+  for (const rule of script.goal_config?.transaction_rules || []) {
+    if (lowerName(rule.transaction || '').startsWith(prefix)) candidates.add(rule.transaction)
+  }
+  const mappings: TransactionSlaRenameMapping[] = []
+  for (const cand of candidates) {
+    const mapped = lowerName(cand) === fromLower ? to : moveUnder(cand, from, to)
+    mappings.push({ from: cand, to: mapped })
+  }
+  return mappings
+}
+
+/**
+ * Rename one transaction or sub-transaction group to `to` and return both the
+ * updated script (with SLAs and transaction rules propagated) and any collision notice.
+ */
+export function renameTransactionWithNotice(
+  script: ScriptDefinition,
+  group: OutlineGroup,
+  to: string,
+): { script: ScriptDefinition; notice: string } {
   const next = to.trim()
   const from = group.name
-  if (!next || next === from) return script
+  if (!next || next === from) return { script, notice: '' }
   const { phase, rows, lo, hi } = groupList(group)
   const list = scriptActionsForPhase(script, phase)
+  let updated: ScriptDefinition
   if (!groupHasMarkers(group)) {
     const indices = new Set(rows.filter(row => actionTransactionName(row.action) === from).map(row => row.actionIndex))
     const retag = retagFrom(from, next)
-    return withPhaseList(script, phase, list.map((action, index) => indices.has(index) ? retag(action) : action))
+    updated = withPhaseList(script, phase, list.map((action, index) => indices.has(index) ? retag(action) : action))
+  } else {
+    const last = markerSpan(list, group, lo, hi)
+    const span = list.slice(lo, last + 1)
+    const walk: TransactionWalk = { removed: new Map(), problem: '' }
+    const renamed = walkTransaction(span, { rootIndex: null, parentPath: [], segmentAt: null, offset: lo }, { name: from, sub: group.kind === 'subtransaction' }, transactionFamily(span, from), {
+      own: action => actionTransactionMarker(action) ? renameTransactionMarker(action, from, next) : renamePause(action, from, next),
+      start: action => {
+        const parent = subParentOf(action)
+        return { action: withMarkerCall(action, moveUnder(actionTransactionMarker(action)!.name, from, next), sameName(parent, from) ? next : moveUnder(parent, from, next)), promoted: false }
+      },
+      end: action => withMarkerCall(action, moveUnder(actionTransactionMarker(action)!.name, from, next)),
+      retag: retagFrom(from, next),
+    }, [], walk).items
+    updated = withPhaseList(script, phase, [...list.slice(0, lo), ...renamed, ...list.slice(last + 1)])
   }
-  const last = markerSpan(list, group, lo, hi)
-  const span = list.slice(lo, last + 1)
-  const walk: TransactionWalk = { removed: new Map(), problem: '' }
-  const renamed = walkTransaction(span, { rootIndex: null, parentPath: [], segmentAt: null, offset: lo }, { name: from, sub: group.kind === 'subtransaction' }, transactionFamily(span, from), {
-    own: action => actionTransactionMarker(action) ? renameTransactionMarker(action, from, next) : renamePause(action, from, next),
-    start: action => {
-      const parent = subParentOf(action)
-      return { action: withMarkerCall(action, moveUnder(actionTransactionMarker(action)!.name, from, next), sameName(parent, from) ? next : moveUnder(parent, from, next)), promoted: false }
-    },
-    end: action => withMarkerCall(action, moveUnder(actionTransactionMarker(action)!.name, from, next)),
-    retag: retagFrom(from, next),
-  }, [], walk).items
-  return withPhaseList(script, phase, [...list.slice(0, lo), ...renamed, ...list.slice(last + 1)])
+  return propagateTransactionSlaOnEdit(script, updated, collectPrefixMappings(script, from, next))
+}
+
+/**
+ * Rename one transaction or sub-transaction group to `to`: its markers, any
+ * pause helpers, and nested sub-transactions whose name carries it as a parent.
+ * With `lr_set_transaction`, renames the call in place; on a tagged run, retags
+ * its steps instead. A sub-transaction that had its own group becomes an owned
+ * one. Steps tagged with it, and a sequence's requests, are re-tagged.
+ */
+export function renameTransaction(script: ScriptDefinition, group: OutlineGroup, to: string): ScriptDefinition {
+  return renameTransactionWithNotice(script, group, to).script
 }
 
 export interface TransactionRemoval extends TransactionEdit {
@@ -698,6 +880,8 @@ export interface TransactionRemoval extends TransactionEdit {
   problem: string
   /** Request groups it owned, which now time their own requests (under their own names). */
   sequences: string[]
+  /** One-line SLA notice when promoted child collides with an existing target SLA. */
+  notice?: string
 }
 
 /**
@@ -716,9 +900,12 @@ export function removeTransaction(script: ScriptDefinition, group: OutlineGroup)
   if (!groupHasMarkers(group)) {
     const indices = new Set(rows.filter(row => actionTransactionName(row.action) === group.name).map(row => row.actionIndex))
     const retag = retagFrom(group.name, '')
+    const afterTagged = withPhaseList(script, phase, list.map((action, index) => indices.has(index) ? retag(action) : action))
+    const propagated = propagateTransactionSlaOnEdit(script, afterTagged, [], { pruneRemoved: true })
     return {
       ...unchanged,
-      script: withPhaseList(script, phase, list.map((action, index) => indices.has(index) ? retag(action) : action)),
+      script: propagated.script,
+      notice: propagated.notice || undefined,
       focus: indices.size ? { phase, actionIndex: Math.min(...indices) } : null,
     }
   }
@@ -763,14 +950,19 @@ export function removeTransaction(script: ScriptDefinition, group: OutlineGroup)
   const remap = walkRemap(phase, walk)
   const top = walk.removed.get('phase') || new Set<number>()
   const firstKept = (() => { for (let index = lo; index <= last; index += 1) if (!top.has(index)) return remap({ phase, actionIndex: index })?.actionIndex ?? null; return null })()
+  const afterActions = withPhaseList(script, phase, [...before, ...kept.items, ...list.slice(last + 1)])
+  const childMappings = collectPrefixMappings(script, removed, parent)
+    .filter(mapping => lowerName(mapping.from) !== lowerName(removed) && Boolean(mapping.to))
+  const propagated = propagateTransactionSlaOnEdit(script, afterActions, childMappings, { pruneRemoved: true })
   return {
-    script: withPhaseList(script, phase, [...before, ...kept.items, ...list.slice(last + 1)]),
+    script: propagated.script,
     remap,
     focus: firstKept === null ? null : { phase, actionIndex: firstKept },
     movedUp,
     promoted,
     problem: '',
     sequences,
+    notice: propagated.notice || undefined,
   }
 }
 
@@ -866,7 +1058,8 @@ export function removeTopLevelRows(script: ScriptDefinition, model: OutlineModel
     const below = [...indices].filter(index => index < location.actionIndex).length
     return below ? { ...location, actionIndex: location.actionIndex - below } : location
   }
-  return { script: next, remap, focus: null, removed }
+  const propagated = propagateTransactionSlaOnEdit(script, next, [], { pruneRemoved: true })
+  return { script: propagated.script, remap, focus: null, removed }
 }
 
 /** Every transaction name the script uses (markers and tags, at any depth), lower-cased. */

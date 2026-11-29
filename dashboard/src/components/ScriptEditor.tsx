@@ -44,11 +44,18 @@ import ScriptRevisionConflict from './ScriptRevisionConflict'
 import TooltipButton from './ux/TooltipButton'
 import { isSavedBlock } from './savedBlocks'
 import type { SharedAssetsSection } from './sharedAssetsNavigation'
-import ScriptOutlineTree, { OutlineMeasureCard, type OutlineMultiSelect } from './ScriptOutlineTree'
+import ScriptOutlineTree, { OutlineMeasureCard, TransactionMarkerSlaCard, type OutlineMultiSelect } from './ScriptOutlineTree'
 import { buildOutlineModel, outlineGroupKeyAfterEdit, outlineNodeRows, renameTransactionMarker, splitMeasureName, type OutlineMeasure } from './scriptOutlineModel'
 import ContextMenu, { type ContextMenuItem } from './ux/ContextMenu'
 import TransactionNameDialog from './TransactionNameDialog'
-import { defaultTransactionName, groupSpan, nestedNameConflict, remapLocationKey, removeTopLevelRows, removeTransaction, renameTransaction, resolveWrapTarget, scriptTransactionNames, wrapInTransaction, type LocationRemap, type StepLocation, type TransactionTiming, type WrapTarget } from './outlineTransactionEdits'
+import { defaultTransactionName, groupHasMarkers, groupSpan, nestedNameConflict, propagateTransactionSlaOnEdit, remapLocationKey, removeTopLevelRows, removeTransaction, renameTransactionWithNotice, resolveWrapTarget, scriptTransactionNames, wrapInTransaction, type LocationRemap, type StepLocation, type TransactionTiming, type WrapTarget } from './outlineTransactionEdits'
+import {
+  clearScriptTransactionSlaEntry,
+  getScriptTransactionSlaEntry,
+  resolveEffectiveScriptTransactionSla,
+  setScriptTransactionSlaEntry,
+  type TransactionSlaDialogDraft,
+} from './scriptTransactionSlaModel'
 import { NO_RESPONSE_ACTION_TYPES, HTTP_RUNTIME_ACTION_TYPES, liveTableFormContext } from './catalogActionFormModel'
 import { buildReferenceScope, type InsertionPoint, type LinkedColumns } from './referenceScopeModel'
 import { useSecretCatalog } from './useSecretCatalog'
@@ -384,6 +391,7 @@ import LazyLoadBoundary from './LazyLoadBoundary'
 import LoadingState from './ux/LoadingState'
 import type { HTTPRuntimeActionType } from './HttpRequestDefaultsEditor'
 import {
+  GROUPED_TRANSACTION_TAG_DISABLED_REASON,
   isUntouchedProtocolSeed,
   readImportedRuntimeFiles,
   readImportedRuntimeSettingDispositions,
@@ -1867,7 +1875,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setOutlineShowMarkers(show)
     try { window.localStorage.setItem(OUTLINE_MARKERS_STORAGE_KEY, show ? 'shown' : 'folded') } catch { /* a viewer convenience only */ }
   }
-  const outlineModel = useMemo(() => buildOutlineModel(scriptPhaseActionRows, { showMarkers: outlineShowMarkers }), [outlineShowMarkers, scriptPhaseActionRows])
+  const outlineModel = useMemo(
+    () => buildOutlineModel(scriptPhaseActionRows, { showMarkers: outlineShowMarkers, transactionSla: script.config.transaction_sla }),
+    [outlineShowMarkers, script.config.transaction_sla, scriptPhaseActionRows],
+  )
   const outlineNaturalWidthRef = useRef<(() => number) | null>(null)
   const hasSourceTransactionMarkers = useMemo(
     () => scriptPhaseActionRows.some(row => row.action.type === 'source_transaction'),
@@ -4814,9 +4825,21 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     insertPreparedAction(nextAction)
   }
 
+  const updatePhaseActionListAndPruneSla = (phase: ScriptActionPhase, updater: (actions: Action[]) => Action[]) => {
+    setScript(prev => {
+      const nextActions = updater([...phaseActionsForScript(prev, phase)])
+      const updated = phase === 'init'
+        ? { ...prev, init: nextActions }
+        : phase === 'teardown'
+          ? { ...prev, teardown: nextActions }
+          : { ...prev, actions: nextActions }
+      return propagateTransactionSlaOnEdit(prev, updated, [], { pruneRemoved: true }).script
+    })
+  }
+
   const removePhaseAction = (phase: ScriptActionPhase, idx: number) => {
     if (structuralEditBlocked()) return
-    updatePhaseActionList(phase, actions => actions.filter((_, i) => i !== idx))
+    updatePhaseActionListAndPruneSla(phase, actions => actions.filter((_, i) => i !== idx))
     remapPhaseBreakpointsAfterRemove(phase, idx)
     remapSelectionAfterRemove(phase, idx)
   }
@@ -4825,9 +4848,23 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const renameSubTransaction = (measure: OutlineMeasure, fullName: string) => {
     if (structuralEditBlocked()) return
     const phase = measure.start.phase
-    updatePhaseActionList(phase, actions => actions.map((action, index) => index === measure.start.actionIndex || index === measure.end.actionIndex
-      ? renameTransactionMarker(action, measure.name, fullName) : action))
-    setSuccess(`Renamed the sub-transaction to ${splitMeasureName(fullName).child}. Changes are not saved yet.`)
+    let collisionNotice = ''
+    setScript(prev => {
+      const nextActions = [...phaseActionsForScript(prev, phase)].map((action, index) => (
+        index === measure.start.actionIndex || index === measure.end.actionIndex
+          ? renameTransactionMarker(action, measure.name, fullName)
+          : action
+      ))
+      const updated = phase === 'init'
+        ? { ...prev, init: nextActions }
+        : phase === 'teardown'
+          ? { ...prev, teardown: nextActions }
+          : { ...prev, actions: nextActions }
+      const propagated = propagateTransactionSlaOnEdit(prev, updated, [{ from: measure.name, to: fullName }])
+      collisionNotice = propagated.notice
+      return propagated.script
+    })
+    setSuccess(`Renamed the sub-transaction to ${splitMeasureName(fullName).child}.${collisionNotice ? ` ${collisionNotice}` : ''} Changes are not saved yet.`)
     setError('')
   }
   // Removing the markers leaves the step, no longer measured on its own.
@@ -4836,7 +4873,15 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const phase = measure.start.phase
     const removed = [measure.start.actionIndex, measure.end.actionIndex]
     const shift = (index: number) => index - removed.filter(at => at < index).length
-    updatePhaseActionList(phase, actions => actions.filter((_, index) => !removed.includes(index)))
+    setScript(prev => {
+      const nextActions = [...phaseActionsForScript(prev, phase)].filter((_, index) => !removed.includes(index))
+      const updated = phase === 'init'
+        ? { ...prev, init: nextActions }
+        : phase === 'teardown'
+          ? { ...prev, teardown: nextActions }
+          : { ...prev, actions: nextActions }
+      return propagateTransactionSlaOnEdit(prev, updated, [], { pruneRemoved: true }).script
+    })
     remapStepLocations(previous => previous
       .filter(bp => bp.phase !== phase || !removed.includes(bp.action_index))
       .map(bp => bp.phase === phase ? { ...bp, action_index: shift(bp.action_index) } : bp))
@@ -9809,7 +9854,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const rows = `${target.selected} selected ${target.selected === 1 ? 'row' : 'rows'}`
     if (timing === 'per-step') return `Each of the ${rows} is measured under this name; no span is timed.`
     const between = target.between ? `, and the ${target.between} ${target.between === 1 ? 'step' : 'steps'} between them,` : ''
-    return `Times the ${rows}${between} from start to end, think time included.`
+    return `Times the ${rows}${between} from start to end, think time excluded.`
   }
 
   // From the row menu, focus returns to its row; from a button (the selection bar, the bulk list), to that button.
@@ -9820,7 +9865,39 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setTxnNaming({ kind: 'wrap', keys, point, returnKey, opener: returnKey ? null : document.activeElement as HTMLElement | null })
   }
 
-  const applyWrapInTransaction = (keys: string[], name: string, timing: TransactionTiming) => {
+  const applySlaDraftToScript = (base: ScriptDefinition, name: string, slaDraft?: TransactionSlaDialogDraft): ScriptDefinition => {
+    if (!slaDraft) return base
+    if (slaDraft.disabled) return setScriptTransactionSlaEntry(base, name, { disabled: true })
+    if (slaDraft.thresholdMs !== undefined || slaDraft.requiredMetPct !== undefined) {
+      return setScriptTransactionSlaEntry(base, name, {
+        ...(slaDraft.thresholdMs !== undefined ? { threshold_ms: slaDraft.thresholdMs } : {}),
+        ...(slaDraft.requiredMetPct !== undefined ? { required_met_pct: slaDraft.requiredMetPct } : {}),
+      })
+    }
+    return clearScriptTransactionSlaEntry(base, name)
+  }
+
+  const updateTransactionSlaEntry = (name: string, slaDraft: TransactionSlaDialogDraft) => {
+    if (structuralEditBlocked()) return
+    const liveScript = latestCommittedScriptRef.current
+    const next = applySlaDraftToScript(liveScript, name, slaDraft)
+    if (next === liveScript) return
+    setScript(next)
+    setSuccess(`Updated transaction SLA for ${name}. Changes are not saved yet.`)
+    setError('')
+  }
+
+  const clearTransactionSlaByName = (name: string) => {
+    if (structuralEditBlocked()) return
+    const liveScript = latestCommittedScriptRef.current
+    const next = clearScriptTransactionSlaEntry(liveScript, name)
+    if (next === liveScript) return
+    setScript(next)
+    setSuccess(`Cleared transaction SLA for ${name}. Changes are not saved yet.`)
+    setError('')
+  }
+
+  const applyWrapInTransaction = (keys: string[], name: string, timing: TransactionTiming, slaDraft?: TransactionSlaDialogDraft) => {
     if (structuralEditBlocked()) return
     const liveScript = latestCommittedScriptRef.current
     const liveOutline = buildOutlineModel(buildScriptPhaseActionRows(liveScript), { showMarkers: outlineShowMarkers })
@@ -9828,31 +9905,44 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     if (!resolved.ok) { setError(resolved.reason); return }
     const edit = wrapInTransaction(liveScript, resolved.target, name, timing)
     if (edit.script === liveScript) return
-    setScript(edit.script)
+    const finalScript = timing === 'span' ? applySlaDraftToScript(edit.script, name, slaDraft) : edit.script
+    setScript(finalScript)
     followLocationRemap(edit.remap)
     selectLocation(edit.focus)
     const created = edit.focus
-    if (created && !created.stepPath?.length) setOutlineReveal({ phase: created.phase, actionIndex: created.actionIndex, script: edit.script })
+    if (created && !created.stepPath?.length) setOutlineReveal({ phase: created.phase, actionIndex: created.actionIndex, script: finalScript })
     const rows = resolved.target.selected + resolved.target.between
     setSuccess(`Wrapped ${rows} ${rows === 1 ? 'row' : 'rows'} in transaction ${name}. Changes are not saved yet; Undo restores the steps as they were.`)
     setError('')
   }
 
-  // Returns the renamed group's row key (its key holds its name), or null.
-  const applyRenameTransaction = (groupKey: string, name: string): string | null => {
+  // Returns the edited group's row key (its key holds its name), or null.
+  const applyRenameTransaction = (groupKey: string, name: string, slaDraft?: TransactionSlaDialogDraft): string | null => {
     if (structuralEditBlocked()) return null
     const liveScript = latestCommittedScriptRef.current
     const liveOutline = buildOutlineModel(buildScriptPhaseActionRows(liveScript), { showMarkers: outlineShowMarkers })
     const group = liveOutline.groupsByKey.get(groupKey)
     if (!group) return null
     const parent = group.kind === 'subtransaction' ? splitMeasureName(group.name).parent : ''
-    const next = renameTransaction(liveScript, group, parent ? `${parent}||${name}` : name)
-    if (next === liveScript) return null
-    setScript(next)
+    const targetFullName = parent ? `${parent}||${name.trim()}` : name.trim()
+    const renamed = targetFullName && targetFullName !== group.name
+      ? renameTransactionWithNotice(liveScript, group, targetFullName)
+      : { script: liveScript, notice: '' }
+    const effectiveName = targetFullName || group.name
+    const finalScript = groupHasMarkers(group) && !renamed.notice
+      ? applySlaDraftToScript(renamed.script, effectiveName, slaDraft)
+      : renamed.script
+    if (finalScript === liveScript) return null
+    setScript(finalScript)
     setBlockSelection(new Set())
-    setSuccess(`Renamed the ${group.kind === 'subtransaction' ? 'sub-transaction' : 'transaction'} to ${name}. Changes are not saved yet.`)
+    const nameChanged = targetFullName && targetFullName !== group.name
+    const noun = group.kind === 'subtransaction' ? 'sub-transaction' : 'transaction'
+    const baseMessage = nameChanged
+      ? `Renamed the ${noun} to ${name.trim()}.`
+      : `Updated SLA for ${group.label}.`
+    setSuccess(`${baseMessage}${renamed.notice ? ` ${renamed.notice}` : ''} Changes are not saved yet.`)
     setError('')
-    return outlineGroupKeyAfterEdit(buildOutlineModel(buildScriptPhaseActionRows(next), { showMarkers: outlineShowMarkers }), group)
+    return outlineGroupKeyAfterEdit(buildOutlineModel(buildScriptPhaseActionRows(finalScript), { showMarkers: outlineShowMarkers }), group)
   }
 
   const applyRemoveTransaction = (groupKey: string) => {
@@ -9872,7 +9962,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       : group.kind === 'subtransaction' ? ` Its ${count(edit.movedUp, 'sub-transaction moves', 'sub-transactions move')} up a level.`
         : ` Its ${count(edit.promoted, 'sub-transaction is now a transaction of its own', 'sub-transactions are now transactions of their own')}${deeper ? `; ${count(deeper, 'sub-transaction', 'sub-transactions')} under ${edit.promoted === 1 ? 'it' : 'them'} move${deeper === 1 ? 's' : ''} up a level` : ''}.`
     const groups = edit.sequences.length ? ` ${edit.sequences.length === 1 ? `Its request group ${edit.sequences[0]} now times its` : `Its ${edit.sequences.length} request groups now time their`} own requests.` : ''
-    setSuccess(`Removed the ${group.kind === 'subtransaction' ? 'sub-transaction' : 'transaction'} ${group.label}; its steps stay.${subs}${groups} Undo restores it.`)
+    const notice = edit.notice ? ` ${edit.notice}` : ''
+    setSuccess(`Removed the ${group.kind === 'subtransaction' ? 'sub-transaction' : 'transaction'} ${group.label}; its steps stay.${subs}${groups}${notice} Undo restores it.`)
     setError('')
   }
 
@@ -9948,7 +10039,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       { id: 'wrap', label: keys.length > 1 ? `Wrap ${keys.length} rows in transaction…` : 'Wrap in transaction…', disabled: !wrap.ok, reason: wrap.ok ? undefined : wrap.reason },
     ]
     if (group) {
-      items.push({ id: 'rename', label: `Rename ${groupWord}…` })
+      items.push({ id: 'rename', label: `Edit ${groupWord} & SLA…` })
+      if (!groupHasMarkers(group)) {
+        items.push({ id: 'clear-sla', label: 'Clear transaction SLA', disabled: true, reason: GROUPED_TRANSACTION_TAG_DISABLED_REASON })
+      } else if (getScriptTransactionSlaEntry(liveScript, group.name)) {
+        items.push({ id: 'clear-sla', label: 'Clear transaction SLA' })
+      }
       items.push({ id: 'remove-transaction', label: `Remove ${groupWord}` })
     }
     const one = single ? undefined : 'Select one row to insert next to it.'
@@ -9979,6 +10075,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     switch (id) {
       case 'wrap': beginWrapSelectionInTransaction(point, keys, rowKey); return
       case 'rename': if (single) setTxnNaming({ kind: 'rename', groupKey: single, point, returnKey: rowKey }); return
+      case 'clear-sla': {
+        const group = single ? outlineModel.groupsByKey.get(single) : undefined
+        if (group && groupHasMarkers(group)) clearTransactionSlaByName(group.name)
+        break
+      }
       case 'insert-before': if (single) insertNextToOutlineRow(single, 'before'); return
       case 'insert-after': if (single) insertNextToOutlineRow(single, 'after'); return
       case 'save-block': saveOutlineRowsAsBlock(keys); return
@@ -11273,7 +11374,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     if (!removal || removal.replacement.length === 0) {
       removePhaseAction(phase, actionIndex)
     } else {
-      updatePhaseActionList(phase, actions => {
+      updatePhaseActionListAndPruneSla(phase, actions => {
         const root = actions[actionIndex]
         const next = root ? removeNestedAction(root, stepPath) : null
         if (!next) return actions
@@ -12803,13 +12904,43 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const debug = context.lastDebug
     const stepKey = debugSequenceKey(activeInspectorScope.phase, activeInspectorScope.actionIndex)
     const measure = activeInspectorScope.subAction ? undefined : outlineModel.measureByAction.get(stepKey)
+    const selectedMarkerName = (() => {
+      if (measure || activeInspectorScope.subAction) return ''
+      const act = activeInspectorScope.action
+      const marker = actionTransactionMarker(act)
+      if (marker) return marker.name
+      const canonical = (act.type || '').trim().toLowerCase()
+      if (canonical === 'source_transaction') {
+        const fn = String((act.params as Record<string, unknown> | undefined)?.function || act.metadata?.source_function || '').trim().toLowerCase()
+        if (fn === 'lr_set_transaction') {
+          const args = (act.params as Record<string, unknown> | undefined)?.args
+          return Array.isArray(args) && typeof args[0] === 'string' ? args[0].trim() : ''
+        }
+      }
+      if (canonical === 'transaction') return (act.name || '').trim()
+      return ''
+    })()
+    const buildInlineSlaProps = (name: string) => ({
+      defaultThresholdMs: script.config.transaction_sla?.default_threshold_ms,
+      defaultRequiredMetPct: script.config.transaction_sla?.default_required_met_pct,
+      effective: resolveEffectiveScriptTransactionSla(script, name),
+    })
     return (
       <>
       {measure && <OutlineMeasureCard
         measure={measure}
         label={outlineModel.stepsByKey.get(stepKey)?.label || activeInspectorScope.label}
+        sla={buildInlineSlaProps(measure.name)}
+        onSaveSla={draft => updateTransactionSlaEntry(measure.name, draft)}
+        onClearSla={() => clearTransactionSlaByName(measure.name)}
         onRename={fullName => renameSubTransaction(measure, fullName)}
         onRemove={() => removeSubTransaction(measure)}
+      />}
+      {selectedMarkerName && <TransactionMarkerSlaCard
+        transactionName={selectedMarkerName}
+        sla={buildInlineSlaProps(selectedMarkerName)}
+        onSaveSla={draft => updateTransactionSlaEntry(selectedMarkerName, draft)}
+        onClearSla={() => clearTransactionSlaByName(selectedMarkerName)}
       />}
       <div className="utility-card action-context-card">
         <h3>{activeInspectorScope.label}</h3>
@@ -13946,9 +14077,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             initialName={defaultTransactionName(script)}
             submitLabel="Wrap"
             timing={{ perStep: resolved.target.perStep, summary: timing => wrapSummary(resolved.target, timing) }}
+            sla={{
+              defaultThresholdMs: script.config.transaction_sla?.default_threshold_ms,
+              defaultRequiredMetPct: script.config.transaction_sla?.default_required_met_pct,
+            }}
             nameInUse={transactionNameInUse}
             nameConflict={name => nestedNameConflict(script, resolved.target, name)}
-            onSubmit={(name, timing) => { applyWrapInTransaction(txnNaming.keys, name, timing); close(false); focusOutlineRow(SELECTED_OUTLINE_ROW) }}
+            onSubmit={(name, timing, slaDraft) => { applyWrapInTransaction(txnNaming.keys, name, timing, slaDraft); close(false); focusOutlineRow(SELECTED_OUTLINE_ROW) }}
             onCancel={close}
           />
         )
@@ -13964,13 +14099,20 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         const close = (returnFocus: boolean, renamedKey: string | null = null) => { if (returnFocus) focusOutlineRow(renamedKey ?? txnNaming.returnKey); setTxnNaming(null) }
         return (
           <TransactionNameDialog
-            title={group.kind === 'subtransaction' ? 'Rename sub-transaction' : 'Rename transaction'}
+            title={group.kind === 'subtransaction' ? 'Edit sub-transaction & SLA' : 'Edit transaction & SLA'}
             point={txnNaming.point}
             initialName={current}
-            submitLabel="Rename"
+            submitLabel="Save"
+            sla={{
+              defaultThresholdMs: script.config.transaction_sla?.default_threshold_ms,
+              defaultRequiredMetPct: script.config.transaction_sla?.default_required_met_pct,
+              initialTarget: getScriptTransactionSlaEntry(script, group.name)?.target,
+              nonEmitting: !groupHasMarkers(group),
+              nonEmittingReason: !groupHasMarkers(group) ? GROUPED_TRANSACTION_TAG_DISABLED_REASON : undefined,
+            }}
             nameInUse={name => transactionNameInUse(fullName(name))}
             nameConflict={name => nestedNameConflict(script, groupSpan(script, group), fullName(name), group.name)}
-            onSubmit={name => close(true, name !== current ? applyRenameTransaction(txnNaming.groupKey, name) : null)}
+            onSubmit={(name, _timing, slaDraft) => close(true, applyRenameTransaction(txnNaming.groupKey, name, slaDraft))}
             onCancel={close}
           />
         )

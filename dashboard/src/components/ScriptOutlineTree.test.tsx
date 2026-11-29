@@ -521,4 +521,33 @@ describe('ScriptOutlineTree HTTP requests only filter & container-aware Expand/C
     expect(document.querySelector<HTMLInputElement>('[data-testid="script-outline-http-only"]')?.checked).toBe(false)
     expect(rowLabels()).toEqual(['Actions', 'wait_1', 'log_1', 'set_1'])
   })
+
+  it('renders SLA badges on outline transaction rows without losing step counts', () => {
+    const model = buildOutlineModel(
+      buildScriptPhaseActionRows({
+        version: '1.0',
+        name: 'Shop',
+        protocol: 'http',
+        config: { base_url: '' },
+        actions: [
+          marker('start', 'Checkout'),
+          step('pay'),
+          marker('end', 'Checkout'),
+        ] as unknown as ScriptDefinition['actions'],
+      }),
+      {
+        transactionSla: {
+          transactions: { Checkout: { threshold_ms: 500 } },
+        },
+      },
+    )
+    act(() => root.render(
+      <ScriptOutlineTree model={model} resetKey="sla" query="" expandedContainers={new Set()} onToggleContainer={() => undefined} selection={null}
+        onSelect={() => undefined} hasBreakpoint={() => false} hasIssue={() => false} showMarkers={false} onShowMarkersChange={() => undefined} />,
+    ))
+    const row = rowNamed('Checkout')
+    expect(row.querySelector('.script-outline-sla-badge')?.textContent).toBe('≤ 500 ms')
+    expect(row.textContent).toContain('1 step')
+    expect(row.getAttribute('aria-label')).toContain('Transaction SLA ≤ 500 ms')
+  })
 })

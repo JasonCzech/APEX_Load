@@ -20,7 +20,7 @@ import {
   SCRIPT_TRANSACTION_SLA_NON_PHASE_METRICS,
   SCRIPT_TRANSACTION_SLA_PHASE_OPTIONS,
   SCRIPT_TRANSACTION_SLA_SEVERITY_OPTIONS,
-  collectScriptTransactionNames,
+  collectScriptTransactionEntries,
   isTransactionSLADurationMetric,
   parseCommaList,
 } from './scriptEditorRuntimeSettingsModel'
@@ -183,7 +183,7 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
   const transactionRules = script.goal_config?.transaction_rules || []
   // Settings edits keep the step lists, so the walk reruns only when the steps change.
   const { init: initSteps, actions: actionSteps, teardown: teardownSteps } = script
-  const knownTransactionNames = useMemo(() => collectScriptTransactionNames({ init: initSteps, actions: actionSteps, teardown: teardownSteps }), [initSteps, actionSteps, teardownSteps])
+  const knownTransactionNames = useMemo(() => collectScriptTransactionEntries({ init: initSteps, actions: actionSteps, teardown: teardownSteps }).map(entry => entry.name), [initSteps, actionSteps, teardownSteps])
   const commitTransactionRules = (nextRules: TransactionSLARule[]) => {
     updateField('goal_config', {
       ...(script.goal_config || {}),
@@ -366,8 +366,8 @@ export function ErrorHandlingRuntimeSection({ script, sectionIsActive, onSelectS
             )}
           </div>
           <fieldset data-testid="script-transaction-sla-rules">
-            <legend>Transaction &amp; phase SLA rules</legend>
-            <p>Attach pass/fail or warning thresholds to named business transactions across all phases or an individual network phase (DNS, Connect, TLS, Server, or Download).</p>
+            <legend>End-of-run aggregate SLA rules</legend>
+            <p>Evaluated by apexctl at the end of a CLI run against aggregate transaction metrics across all phases or an individual network phase (DNS, Connect, TLS, Server, or Download). For per-sample response-time SLAs shared across dashboard runs, scenarios, and charts, use Transaction SLAs.</p>
             <datalist id={transactionDatalistId}>
               {knownTransactionNames.map(name => (
                 <option key={name} value={name}>{name}</option>

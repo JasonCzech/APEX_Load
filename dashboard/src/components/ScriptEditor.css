@@ -7244,6 +7244,10 @@ button.debugger-problem-row:hover {
 .script-outline-occurrence { flex: 0 0 auto; color: var(--text-secondary); font-size: 11px; font-weight: 400; }
 /* A short type tag or step count sits at the end and stays whole. */
 .script-outline-treeview .script-outline-row small { flex: 0 0 auto; margin-left: auto; color: var(--text-secondary); font-size: 11px; font-weight: 400; }
+.script-outline-treeview .script-outline-row small + small { margin-left: 0; }
+.script-outline-treeview .script-outline-row .script-outline-sla-badge { padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-secondary, var(--bg-primary)); color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.script-outline-treeview .script-outline-row .script-outline-sla-badge.inherits_default { color: var(--text-secondary); border-style: dashed; }
+.script-outline-treeview .script-outline-row .script-outline-sla-badge.excluded { color: var(--text-muted, var(--text-secondary)); }
 .script-outline-toggle { flex: 0 0 16px; width: 16px; color: var(--text-secondary); font-size: 14px; line-height: 1; text-align: center; }
 .script-outline-flag { flex: 0 0 7px; width: 7px; height: 7px; border-radius: 999px; }
 .script-outline-flag.breakpoint { background: var(--danger); }
@@ -7287,6 +7291,11 @@ span.script-outline-gutter { cursor: inherit; }
 .outline-measure-card p { margin: 0 0 8px; overflow-wrap: anywhere; }
 .outline-measure-card form, .outline-measure-card label { display: grid; gap: 6px; }
 .outline-measure-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.outline-measure-sla-form { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.outline-measure-sla-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.outline-measure-sla-exclude { display: flex !important; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
+.outline-measure-sla-exclude input { width: auto; }
+.transaction-marker-sla-card p { margin: 0 0 8px; color: var(--text-secondary); font-size: 12px; }
 /* What the selected step produces: each output, Insert and Copy, and who reads it. */
 .action-context-card .action-context-outputs { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .action-context-outputs > li { display: grid; gap: 2px; }
@@ -7359,7 +7368,37 @@ span.script-outline-gutter { cursor: inherit; }
 .txn-name-warning { color: var(--text-secondary); font-size: 12px; }
 .txn-name-timing { display: inline-flex; gap: 4px; }
 .txn-name-summary { margin: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.4; }
+.txn-name-sla { display: grid; gap: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
+.txn-name-sla-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.txn-name-sla-exclude { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
+.txn-name-sla-exclude input { width: auto; }
 .txn-name-actions { display: flex; justify-content: flex-end; gap: 6px; }
+
+/* Runtime settings: Transaction SLAs section & responsive table. */
+.runtime-sla-intro { margin: 0 0 12px; color: var(--text-secondary); font-size: 13px; line-height: 1.45; }
+.runtime-sla-table-section { display: grid; gap: 10px; margin-top: 12px; }
+.runtime-sla-table-scroll { max-width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
+.runtime-sla-table-scroll:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.runtime-sla-table { width: 100%; min-width: 540px; border-collapse: collapse; font-size: 13px; }
+.runtime-sla-table th, .runtime-sla-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+.runtime-sla-table tbody tr:last-child td { border-bottom: 0; }
+.runtime-sla-table th { color: var(--text-secondary); font-size: 12px; font-weight: 650; background: var(--bg-secondary, var(--bg-primary)); white-space: nowrap; }
+.runtime-sla-name-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.runtime-sla-flag { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+.runtime-sla-flag.warning { background: rgba(var(--warning-rgb), 0.16); color: var(--warning-text, var(--warning)); }
+.runtime-sla-flag.muted { background: var(--bg-hover); color: var(--text-secondary); }
+.runtime-sla-row-note { display: block; margin-top: 2px; color: var(--text-secondary); font-size: 11px; }
+.runtime-sla-cell-input { box-sizing: border-box; width: 100%; min-width: 96px; min-height: 30px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font: inherit; }
+.runtime-sla-cell-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.runtime-sla-cell-input[aria-invalid="true"] { border-color: var(--danger); }
+.runtime-sla-status-cell { color: var(--text-secondary); font-size: 12px; white-space: nowrap; }
+.runtime-sla-actions-cell { white-space: nowrap; }
+.runtime-sla-actions-inner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.runtime-sla-exclude-label { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-secondary); }
+.runtime-sla-empty { margin: 0; color: var(--text-secondary); font-size: 13px; }
+.runtime-sla-add-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.runtime-sla-add-row label { display: grid; gap: 4px; flex: 1 1 220px; }
+.runtime-sla-add-row span { color: var(--text-secondary); font-size: 12px; font-weight: 600; }
 
 .debug-readonly-banner,
 .author-body-wrap-notice {

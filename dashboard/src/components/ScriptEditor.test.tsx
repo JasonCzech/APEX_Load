@@ -2371,17 +2371,140 @@ describe('ScriptEditor', () => {
     }
 
     let choose = await openMenu('Checkout')
-    await act(async () => { choose('Rename transaction…').click() })
+    await act(async () => { choose('Edit transaction & SLA…').click() })
     const dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
-    expect(dialog.querySelector('h3')?.textContent).toBe('Rename transaction')
+    expect(dialog.querySelector('h3')?.textContent).toBe('Edit transaction & SLA')
     await act(async () => { changeInputValue(dialog.querySelector<HTMLInputElement>('input')!, 'Basket') })
-    await act(async () => { findButtonByText(dialog, 'Rename')!.click() })
+    await act(async () => { findButtonByText(dialog, 'Save')!.click() })
     expect(items()).toEqual(['1:Actions', '2:Basket', '3:Cart', '2:Pay'])
 
     choose = await openMenu('Basket')
     await act(async () => { choose('Remove transaction').click() })
     expect(items()).toEqual(['1:Actions', '2:Cart', '2:Pay'])
     expect(container.textContent).toContain('Removed the transaction Basket; its steps stay.')
+  })
+
+  it('wraps rows with an SLA in one undo step, edits and clears SLAs, and shows selected marker SLA controls', async () => {
+    const flowScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [
+        { ...initialScript.actions[0], name: 'Step1', target: '/s1' },
+        { ...initialScript.actions[0], name: 'Step2', target: '/s2' },
+        { ...initialScript.actions[0], name: 'Step3', target: '/s3' },
+        { ...initialScript.actions[0], name: 'GroupedStep', target: '/g', metadata: { source_transaction: 'GroupedOnly' } },
+      ],
+    }
+    await act(async () => { root.render(<ScriptEditor initialScript={flowScript} />) })
+    const tree = container.querySelector('nav[aria-label="Script outline"] [role="tree"]')!
+    const row = (name: string) => tree.querySelector<HTMLElement>(`[role="treeitem"][data-tooltip="${name}"]`)!
+    const openMenu = async (name: string) => {
+      await act(async () => { row(name).dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })) })
+      return (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')).find(item => item.textContent === label)!
+    }
+
+    // Wrap 3 rows with name Checkout and SLA 0.5 s.
+    await act(async () => { row('Step1').dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { row('Step3').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true })) })
+    await act(async () => { row('Step3').dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })) })
+    const wrapItem = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]'))
+      .find(item => item.textContent === 'Wrap 3 rows in transaction…')!
+    await act(async () => { wrapItem.click() })
+
+    let dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
+    expect(dialog.textContent).toContain('think time excluded.')
+    await act(async () => { changeInputValue(dialog.querySelector<HTMLInputElement>('input[aria-label="Transaction name"]')!, 'Checkout') })
+    const slaInput = dialog.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!
+    await act(async () => { changeInputValue(slaInput, '0.5') })
+    await act(async () => { findButtonByText(dialog, 'Wrap')!.click() })
+
+    expect(row('Checkout').querySelector('.script-outline-sla-badge')?.textContent).toBe('≤ 500 ms')
+
+    // One undo removes both the transaction markers and its SLA badge/config.
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Undo document change"]')!.click() })
+    expect(tree.querySelector('[role="treeitem"][data-tooltip="Checkout"]')).toBeNull()
+
+    // Re-wrap, then edit SLA via context menu without renaming, then clear SLA, then inspect marker card.
+    await act(async () => { row('Step1').dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const singleWrap = await openMenu('Step1')
+    await act(async () => { singleWrap('Wrap in transaction…').click() })
+    dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
+    await act(async () => { changeInputValue(dialog.querySelector<HTMLInputElement>('input[aria-label="Transaction name"]')!, 'Checkout') })
+    await act(async () => { changeInputValue(dialog.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!, '0.5') })
+    await act(async () => { findButtonByText(dialog, 'Wrap')!.click() })
+
+    // Opening Edit transaction & SLA and saving unchanged does not push a spurious undo step or mutate.
+    let menuChoice = await openMenu('Checkout')
+    await act(async () => { menuChoice('Edit transaction & SLA…').click() })
+    dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
+    await act(async () => { findButtonByText(dialog, 'Save')!.click() })
+    expect(row('Checkout').querySelector('.script-outline-sla-badge')?.textContent).toBe('≤ 500 ms')
+
+    menuChoice = await openMenu('Checkout')
+    await act(async () => { menuChoice('Edit transaction & SLA…').click() })
+    dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
+    await act(async () => { changeInputValue(dialog.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!, '1.5') })
+    await act(async () => { findButtonByText(dialog, 'Save')!.click() })
+    expect(row('Checkout').querySelector('.script-outline-sla-badge')?.textContent).toBe('≤ 1.5 s')
+
+    // Selected transaction marker displays Transaction SLA card in inspector.
+    expect(container.querySelector('.transaction-marker-sla-card')?.textContent).toContain('Transaction SLA')
+
+    // Wrapping another step into Checkout with blank SLA inputs preserves Checkout's existing SLA.
+    await act(async () => { row('Step3').dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const wrapIntoExisting = await openMenu('Step3')
+    await act(async () => { wrapIntoExisting('Wrap in transaction…').click() })
+    dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
+    await act(async () => { changeInputValue(dialog.querySelector<HTMLInputElement>('input[aria-label="Transaction name"]')!, 'Checkout') })
+    await act(async () => { findButtonByText(dialog, 'Wrap')!.click() })
+    const checkoutRows = Array.from(tree.querySelectorAll<HTMLElement>('[role="treeitem"][data-tooltip="Checkout"]'))
+    expect(checkoutRows[0].querySelector('.script-outline-sla-badge')?.textContent).toBe('≤ 1.5 s')
+
+    menuChoice = await openMenu('Checkout')
+    await act(async () => { menuChoice('Clear transaction SLA').click() })
+    expect(row('Checkout').querySelector('.script-outline-sla-badge')).toBeNull()
+
+    // Non-emitting grouped row disables Clear transaction SLA with reason.
+    const groupedChoice = await openMenu('GroupedOnly')
+    expect(groupedChoice('Clear transaction SLA')?.getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('preserves target SLA and surfaces notice when renaming a transaction with its own SLA onto another SLA', async () => {
+    const marker = (fn: string, name: string) => ({ name: `${fn} ${name}`, type: 'source_transaction', params: { function: fn, args: fn.includes('end') ? [name, 'LR_AUTO'] : [name] } }) as unknown as ScriptDefinition['actions'][number]
+    const collisionScript: ScriptDefinition = {
+      ...initialScript,
+      config: {
+        ...initialScript.config,
+        transaction_sla: {
+          transactions: {
+            Draft: { threshold_ms: 400 },
+            Checkout: { threshold_ms: 1200 },
+          },
+        },
+      },
+      actions: [
+        marker('lr_start_transaction', 'Draft'),
+        { ...initialScript.actions[0], name: 'StepA', target: '/a' },
+        marker('lr_end_transaction', 'Draft'),
+        marker('lr_start_transaction', 'Checkout'),
+        { ...initialScript.actions[0], name: 'StepB', target: '/b' },
+        marker('lr_end_transaction', 'Checkout'),
+      ],
+    }
+    await act(async () => { root.render(<ScriptEditor initialScript={collisionScript} />) })
+    const tree = container.querySelector('nav[aria-label="Script outline"] [role="tree"]')!
+    const draftRow = tree.querySelector<HTMLElement>('[role="treeitem"][data-tooltip="Draft"]')!
+    await act(async () => { draftRow.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })) })
+    const editItem = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]'))
+      .find(item => item.textContent === 'Edit transaction & SLA…')!
+    await act(async () => { editItem.click() })
+    const dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
+    await act(async () => { changeInputValue(dialog.querySelector<HTMLInputElement>('input[aria-label="Transaction name"]')!, 'Checkout') })
+    await act(async () => { findButtonByText(dialog, 'Save')!.click() })
+
+    const checkoutRows = Array.from(tree.querySelectorAll<HTMLElement>('[role="treeitem"][data-tooltip="Checkout"]'))
+    expect(checkoutRows).toHaveLength(2)
+    expect(checkoutRows[0].querySelector('.script-outline-sla-badge')?.textContent).toBe('≤ 1.2 s')
+    expect(container.textContent).toContain('Kept existing SLA for "Checkout"')
   })
 
   it('renders grouped HTTP sequence actions with parent summary details', async () => {
@@ -5697,8 +5820,8 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('fieldset')?.disabled).toBe(false)
 
     await openGroup('Error handling')
-    expect(verticalTabs()).toEqual(['Error handling', 'Logging'])
-    expect(subsections()).toEqual(['Error handling', 'Logging'])
+    expect(verticalTabs()).toEqual(['Error handling', 'Transaction SLAs', 'Logging'])
+    expect(subsections()).toEqual(['Error handling', 'Transaction SLAs', 'Logging'])
     const errorCheckboxList = findRuntimeCheckboxList(container, 'Continue on error')
     expect(errorCheckboxList).toBeTruthy()
     expect(errorCheckboxList?.textContent).toContain('Capture exchange snapshot on error')

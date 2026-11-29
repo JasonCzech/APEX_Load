@@ -73,4 +73,53 @@ describe('TransactionNameDialog', () => {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight })
     }
   })
+
+  it('renders SLA inputs, disables them on Grouped timing, and blocks invalid SLA values', () => {
+    const onSubmit = vi.fn()
+    act(() => {
+      root.render(
+        <TransactionNameDialog
+          title="Wrap in transaction"
+          point={{ x: 50, y: 50 }}
+          initialName="Checkout"
+          submitLabel="Wrap"
+          timing={{ perStep: true, summary: t => `summary:${t}` }}
+          sla={{ defaultThresholdMs: 2000, defaultRequiredMetPct: 95 }}
+          nameInUse={() => false}
+          onSubmit={onSubmit}
+          onCancel={vi.fn()}
+        />,
+      )
+    })
+
+    const dialog = document.body.querySelector<HTMLFormElement>('.txn-name-dialog')!
+    const threshold = dialog.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!
+    expect(threshold.placeholder).toBe('Inherit default (2 s)')
+    expect(dialog.textContent).toContain('Exclude from default SLA')
+
+    const groupedBtn = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Grouped')!
+    act(() => groupedBtn.click())
+    expect(threshold.disabled).toBe(true)
+    expect(dialog.querySelector('[data-testid="txn-name-sla-disabled-reason"]')?.textContent).toContain('iteration transaction')
+
+    const spanBtn = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Timed span')!
+    act(() => spanBtn.click())
+    expect(threshold.disabled).toBe(false)
+
+    const setValue = (el: HTMLInputElement, v: string) => {
+      const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+      desc?.set?.call(el, v)
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+      el.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    act(() => setValue(threshold, '0'))
+    const submit = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!
+    expect(submit.disabled).toBe(true)
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('greater than 0')
+
+    act(() => setValue(threshold, '0.75'))
+    expect(submit.disabled).toBe(false)
+    act(() => { dialog.requestSubmit() })
+    expect(onSubmit).toHaveBeenCalledWith('Checkout', 'span', { thresholdMs: 750, requiredMetPct: undefined })
+  })
 })

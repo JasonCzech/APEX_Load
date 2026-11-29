@@ -216,3 +216,84 @@ test('Author wraps outline steps in a transaction from the row menu', async ({ p
   expect(actions[3].params?.args).toEqual(['Checkout', 'LR_AUTO'])
   expect(actions[5].control?.steps?.map(child => child.name)).toEqual(['Start Cart poll transaction', 'Read cart', 'Price cart', 'End Cart poll transaction'])
 })
+
+test('authors, renames, undoes, and edits per-transaction SLAs in outline and Runtime settings', async ({ page }) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const step = (name: string, target: string) => ({ name, type: 'request', method: 'GET', target })
+  const id = idOf(await json(await request.post('/api/v1/scripts', {
+    data: {
+      project_id: workspace.projectId,
+      script: {
+        name: 'Author_transaction_sla',
+        version: '1.0',
+        protocol: 'http',
+        config: { base_url: 'http://127.0.0.1:18787' },
+        actions: [step('Home', '/'), step('Cart', '/cart'), step('Pay', '/pay')],
+      },
+    },
+  })))
+
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await page.goto(`/#/scripts?mode=edit&scriptId=${id}&${scopeQuery(workspace)}`)
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
+  const outline = page.getByRole('navigation', { name: 'Script outline' })
+
+  // Wrap Home..Pay in Checkout with a 0.5 s SLA.
+  await outline.getByRole('treeitem', { name: /^Home GET/ }).click()
+  await outline.getByRole('treeitem', { name: /^Pay GET/ }).click({ modifiers: ['Shift'] })
+  await outline.getByRole('treeitem', { name: /^Pay GET/ }).click({ button: 'right' })
+  await page.getByRole('menu').getByRole('menuitem', { name: 'Wrap 3 rows in transaction…' }).click()
+  let dialog = page.getByRole('dialog', { name: 'Wrap in transaction' })
+  await dialog.getByLabel('Transaction name').fill('Checkout')
+  await dialog.getByLabel('Response-time SLA (s)').fill('0.5')
+  await dialog.getByRole('button', { name: 'Wrap', exact: true }).click()
+
+  await expect(outline.locator('.script-outline-sla-badge')).toContainText('≤ 500 ms')
+
+  // One Undo removes both the transaction markers and its SLA.
+  await page.getByRole('button', { name: 'Undo document change' }).click()
+  await expect(outline.getByRole('treeitem', { name: /^Checkout/ })).toHaveCount(0)
+
+  // Re-wrap with 0.5 s SLA, then rename & update via Edit transaction & SLA….
+  await outline.getByRole('treeitem', { name: /^Home GET/ }).click()
+  await outline.getByRole('treeitem', { name: /^Pay GET/ }).click({ modifiers: ['Shift'] })
+  await outline.getByRole('treeitem', { name: /^Pay GET/ }).click({ button: 'right' })
+  await page.getByRole('menu').getByRole('menuitem', { name: 'Wrap 3 rows in transaction…' }).click()
+  dialog = page.getByRole('dialog', { name: 'Wrap in transaction' })
+  await dialog.getByLabel('Transaction name').fill('Checkout')
+  await dialog.getByLabel('Response-time SLA (s)').fill('0.5')
+  await dialog.getByRole('button', { name: 'Wrap', exact: true }).click()
+
+  await outline.getByRole('treeitem', { name: /^Checkout/ }).click({ button: 'right' })
+  await page.getByRole('menu').getByRole('menuitem', { name: 'Edit transaction & SLA…' }).click()
+  dialog = page.getByRole('dialog', { name: 'Edit transaction & SLA' })
+  await dialog.getByLabel('Transaction name').fill('Purchase')
+  await dialog.getByLabel('Response-time SLA (s)').fill('1.5')
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(outline.locator('.script-outline-sla-badge')).toContainText('≤ 1.5 s')
+
+  // Open Runtime settings -> Errors, logging & diagnostics -> Transaction SLAs.
+  await page.getByRole('tab', { name: 'Runtime settings' }).click()
+  await page.getByRole('button', { name: /Errors, logging & diagnostics/i }).click()
+  await page.getByRole('tab', { name: 'Transaction SLAs' }).click()
+  const slaField = page.getByLabel('Response-time SLA (s) for Purchase')
+  await expect(slaField).toHaveValue('1.5')
+
+  // Verify real decimal typing (e.g. "0.75") commits cleanly on blur without snapping.
+  await slaField.click()
+  await slaField.fill('')
+  await slaField.pressSequentially('0.75')
+  await expect(slaField).toHaveValue('0.75')
+  await slaField.blur()
+
+  await page.keyboard.press('ControlOrMeta+s')
+  await expectEditorSaved(page)
+  const saved = await json(await request.get(`/api/v1/scripts/${id}`)) as {
+    script?: { config?: { transaction_sla?: { transactions?: Record<string, { threshold_ms?: number }> } } }
+  }
+  expect(saved.script?.config?.transaction_sla?.transactions).toEqual({
+    Purchase: { threshold_ms: 750 },
+  })
+})

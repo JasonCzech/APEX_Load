@@ -27,6 +27,7 @@ export const RUNTIME_SETTINGS_SECTION_IDS = [
   'pacing',
   'runlogic',
   'errors',
+  'transaction_sla',
   'jms',
   'kafka',
   'eventhubs',

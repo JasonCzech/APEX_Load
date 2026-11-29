@@ -9,6 +9,7 @@ import {
   removeTopLevelRows,
   removeTransaction,
   renameTransaction,
+  renameTransactionWithNotice,
   resolveWrapTarget,
   scriptTransactionNames,
   spanCrossing,
@@ -16,6 +17,7 @@ import {
   wrapInTransaction,
   type WrapTarget,
 } from './outlineTransactionEdits'
+import { collectScriptTransactionEntries } from './scriptEditorRuntimeSettingsModel'
 import { buildScriptPhaseActionRows, debugSequenceKey } from './scriptEditorWorkbench'
 import { buildOutlineModel, type OutlineGroup, type OutlineModel } from './scriptOutlineModel'
 
@@ -637,5 +639,159 @@ describe('remapLocationKey', () => {
     expect(remapLocationKey('transaction:action:T#1', top)).toBe('transaction:action:T#1')
     const inner = wrapInTransaction(script, target(script, ['action:1#loop[0]']), 'L', 'span').remap
     expect(remapLocationKey('action:1#loop[1]', inner)).toBe('action:1#loop[3]')
+  })
+})
+
+describe('transaction SLA propagation across outline edits', () => {
+  const withSla = (
+    script: ScriptDefinition,
+    transactions: Record<string, { threshold_ms?: number; required_met_pct?: number; disabled?: boolean }>,
+    rules?: Array<{ transaction: string; metric: 'p95_duration_ms'; comparator: 'lte'; threshold: number; severity: 'fail' }>,
+  ): ScriptDefinition => ({
+    ...script,
+    config: { ...script.config, transaction_sla: { default_threshold_ms: 2000, transactions } },
+    ...(rules ? { goal_config: { transaction_rules: rules } } : {}),
+  })
+
+  it('moves SLA and aggregate rules when renaming a transaction whose old name disappears', () => {
+    const base = scriptOf([
+      marker('start', 'Login'),
+      marker('start', 'Login||Submit', true),
+      step('submit'),
+      marker('end', 'Login||Submit', true),
+      marker('end', 'Login'),
+    ])
+    const script = withSla(
+      base,
+      { Login: { threshold_ms: 500 }, 'Login||Submit': { threshold_ms: 300 }, ManualEntry: { threshold_ms: 1500 } },
+      [{ transaction: 'Login', metric: 'p95_duration_ms', comparator: 'lte', threshold: 500, severity: 'fail' }],
+    )
+    const renamed = renameTransactionWithNotice(script, groupNamed(modelOf(script), 'Login'), 'Auth')
+    expect(renamed.notice).toBe('')
+    expect(renamed.script.config?.transaction_sla?.transactions).toEqual({
+      Auth: { threshold_ms: 500 },
+      'Auth||Submit': { threshold_ms: 300 },
+      ManualEntry: { threshold_ms: 1500 },
+    })
+    expect(renamed.script.goal_config?.transaction_rules?.map(r => r.transaction)).toEqual(['Auth'])
+  })
+
+  it('copies SLA when renaming one occurrence while the old name still emits elsewhere', () => {
+    const base = scriptOf([
+      marker('start', 'Login'), step('a'), marker('end', 'Login'),
+      marker('start', 'Login'), step('b'), marker('end', 'Login'),
+    ])
+    const script = withSla(base, { Login: { threshold_ms: 600, required_met_pct: 98 } })
+    const renamed = renameTransactionWithNotice(script, groupNamed(modelOf(script), 'Login'), 'LoginRetry')
+    expect(renamed.notice).toBe('')
+    expect(renamed.script.config?.transaction_sla?.transactions).toEqual({
+      Login: { threshold_ms: 600, required_met_pct: 98 },
+      LoginRetry: { threshold_ms: 600, required_met_pct: 98 },
+    })
+  })
+
+  it('keeps target SLA and emits a notice when renaming onto a name that already has an SLA', () => {
+    const base = scriptOf([
+      marker('start', 'Draft'), step('a'), marker('end', 'Draft'),
+      marker('start', 'Checkout'), step('b'), marker('end', 'Checkout'),
+    ])
+    const script = withSla(base, {
+      Draft: { threshold_ms: 400 },
+      Checkout: { threshold_ms: 1200, required_met_pct: 99 },
+    })
+    const renamed = renameTransactionWithNotice(script, groupNamed(modelOf(script), 'Draft'), 'Checkout')
+    expect(renamed.notice).toContain('Checkout')
+    expect(renamed.script.config?.transaction_sla?.transactions).toEqual({
+      Checkout: { threshold_ms: 1200, required_met_pct: 99 },
+    })
+  })
+
+  it('promotes child sub-transaction SLAs and prunes only previously-emitting removed names', () => {
+    const base = scriptOf([
+      marker('start', 'Login'),
+      marker('start', 'Login||Submit', true),
+      step('submit'),
+      marker('end', 'Login||Submit', true),
+      marker('end', 'Login'),
+    ])
+    const script = withSla(base, {
+      Login: { threshold_ms: 800 },
+      'Login||Submit': { threshold_ms: 350 },
+      HandAuthoredJavaTxn: { threshold_ms: 2500 },
+    })
+    const removed = removeTransaction(script, groupNamed(modelOf(script), 'Login'))
+    expect(removed.script.config?.transaction_sla?.transactions).toEqual({
+      Submit: { threshold_ms: 350 },
+      HandAuthoredJavaTxn: { threshold_ms: 2500 },
+    })
+
+    const topRemoved = removeTopLevelRows(removed.script, modelOf(removed.script), [groupNamed(modelOf(removed.script), 'Submit').key])
+    expect(topRemoved?.script.config?.transaction_sla?.transactions).toEqual({
+      HandAuthoredJavaTxn: { threshold_ms: 2500 },
+    })
+  })
+
+  it('mirrors Go CollectScriptTransactionNames discovery for emitting and grouped_tag transactions', () => {
+    const mixed = {
+      name: 'CheckoutJourney',
+      protocol: 'http',
+      actions: [
+        marker('start', 'Login'),
+        step('POST login'),
+        marker('end', 'Login'),
+        marker('start', 'Login||Submit', true),
+        marker('end', 'Login||Submit', true),
+        { name: 'Set Metric Tx', type: 'source_transaction', params: { function: 'lr_set_transaction', args: ['QuickCheck', 12.5, 'LR_PASS'] } },
+        { name: 'Browse', type: 'http_sequence', params: { requests: [{ name: 'GET /items', type: 'GET', target: '/items' }] } },
+        {
+          name: 'Concurrent',
+          type: 'http_sequence',
+          params: {
+            execution_mode: 'concurrent',
+            requests: [
+              { name: 'A', type: 'GET', target: '/a', metadata: { source_request_transaction: 'SplitA' } },
+              { name: 'B', type: 'GET', target: '/b', metadata: { source_request_transaction: 'SplitB' } },
+            ],
+          },
+        },
+        step('TaggedPlain', { metadata: { source_transaction: 'GroupedOnlyTag' } }),
+      ],
+    } as unknown as ScriptDefinition
+    const entries = collectScriptTransactionEntries(mixed)
+    const byName = new Map(entries.map(e => [e.name, e]))
+    for (const wantEmit of ['Login', 'Login||Submit', 'QuickCheck', 'Browse', 'SplitA', 'SplitB']) {
+      expect(byName.get(wantEmit)?.emits, wantEmit).toBe(true)
+    }
+    expect(byName.get('GroupedOnlyTag')?.emits).toBe(false)
+    expect(byName.get('GroupedOnlyTag')?.reason).toContain('iteration transaction')
+
+    const implicit = scriptOf([step('OnlyStep')])
+    expect(collectScriptTransactionEntries(implicit).map(e => e.name)).toEqual(['wrap'])
+
+    // per_action excludes live_table and native_javascript (EngineAction) and reads raw child type for unnamed transparent HTTP sequences.
+    const perAction = {
+      name: 'PerAction',
+      protocol: 'http',
+      config: { base_url: '', run_logic: { auto_transactions: 'per_action' } },
+      actions: [
+        { name: 'TableWrite', type: 'live_table' },
+        { name: 'CustomJS', type: 'native_javascript' },
+        {
+          name: 'MixedCaseSeq',
+          type: 'HTTP_SEQUENCE',
+          metadata: { transparent_request_group: true },
+          params: {
+            execution_mode: 'concurrent',
+            requests: [{ name: '', type: 'GET', target: '/unnamed' }, { name: 'NamedChild', type: 'POST', target: '/named' }],
+          },
+        },
+        step('RealRequest'),
+      ],
+    } as unknown as ScriptDefinition
+    expect(collectScriptTransactionEntries(perAction).filter(e => e.emits).map(e => e.name)).toEqual([
+      'GET',
+      'NamedChild',
+      'RealRequest',
+    ])
   })
 })
