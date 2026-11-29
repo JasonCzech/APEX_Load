@@ -1,39 +1,29 @@
 // Regression test for audit defect HA-BUILD-1
 // (docs/qa/reviews/ha-leadership-failover-audit-2026-11-27.md): an embedded
-// testdata file dropped by .dockerignore breaks both image builds.
+// file dropped by .dockerignore breaks both image builds.
 package docker
 
 import (
-	"bufio"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 )
 
-var embedDirective = regexp.MustCompile(`^\s*//go:embed\s+(.+)$`)
-
-// reincludes reports whether a .dockerignore exception pattern (the text after
-// "!") covers rel, directly or through one of its parent directories. It
-// understands "*" and "?" within one path segment and "**" across segments. The order of ignore lines is not modelled: an exception that a
-// later line overrides again would be accepted here.
-func reincludes(pattern, rel string) bool {
-	pattern = strings.Trim(pattern, "/")
-	if pattern == "" {
-		return false
-	}
-	// An exception for a directory covers everything under it.
-	for dir := rel; dir != "." && dir != "/" && dir != ""; dir = filepath.ToSlash(filepath.Dir(dir)) {
-		if segmentsMatch(pattern, dir) {
-			return true
-		}
-	}
-	return false
+type ignoreRule struct {
+	negate bool
+	expr   *regexp.Regexp
 }
 
-func segmentsMatch(pattern, rel string) bool {
+// compileIgnorePattern turns one .dockerignore pattern into a regular
+// expression with Docker's semantics: "*" and "?" stay inside one path
+// segment, "**" spans segments, and the pattern is anchored at the context
+// root.
+func compileIgnorePattern(pattern string) *regexp.Regexp {
+	pattern = strings.Trim(path.Clean(strings.TrimPrefix(pattern, "/")), "/")
 	var expr strings.Builder
 	expr.WriteString("^")
 	for i := 0; i < len(pattern); i++ {
@@ -48,87 +38,131 @@ func segmentsMatch(pattern, rel string) bool {
 			expr.WriteString("[^/]*")
 		case pattern[i] == '?':
 			expr.WriteString("[^/]")
+		case pattern[i] == '\\' && i+1 < len(pattern):
+			i++
+			expr.WriteString(regexp.QuoteMeta(string(pattern[i])))
 		default:
 			expr.WriteString(regexp.QuoteMeta(string(pattern[i])))
 		}
 	}
 	expr.WriteString("$")
-	matched, err := regexp.MatchString(expr.String(), rel)
-	return err == nil && matched
+	return regexp.MustCompile(expr.String())
 }
 
-// TestImageBuildContextKeepsEmbeddedTestdata fails when a package compiled
-// into the controller or generator image embeds a file that .dockerignore
-// removes from the build context: `go build` inside the image then stops with
-// "pattern …: no matching files found".
-func TestImageBuildContextKeepsEmbeddedTestdata(t *testing.T) {
+func readIgnoreRules(t *testing.T, file string) []ignoreRule {
+	t.Helper()
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rules []ignoreRule
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		rule := ignoreRule{}
+		if strings.HasPrefix(line, "!") {
+			rule.negate = true
+			line = strings.TrimSpace(line[1:])
+		}
+		rule.expr = compileIgnorePattern(line)
+		rules = append(rules, rule)
+	}
+	return rules
+}
+
+// excluded reports whether Docker leaves rel out of the build context: the
+// last rule matching rel or one of its parent directories decides.
+func excluded(rules []ignoreRule, rel string) bool {
+	out := false
+	for _, rule := range rules {
+		for candidate := rel; candidate != "." && candidate != ""; candidate = path.Dir(candidate) {
+			if rule.expr.MatchString(candidate) {
+				out = !rule.negate
+				break
+			}
+		}
+	}
+	return out
+}
+
+func TestIgnoreMatcherFollowsDockerSemantics(t *testing.T) {
+	rules := []ignoreRule{
+		{expr: compileIgnorePattern("**/testdata/**")},
+		{negate: true, expr: compileIgnorePattern("pkg/storage/testdata/schema-head.*.json")},
+		{expr: compileIgnorePattern("dashboard/node_modules")},
+	}
+	for rel, want := range map[string]bool{
+		"pkg/storage/testdata/schema-head.sqlite.json": false,
+		"pkg/storage/testdata/other.json":              true,
+		"a/b/testdata/c/d.txt":                         true,
+		"dashboard/node_modules/x/index.js":            true,
+		"pkg/api/static/index.html":                    false,
+	} {
+		if got := excluded(rules, rel); got != want {
+			t.Errorf("excluded(%q) = %v, want %v", rel, got, want)
+		}
+	}
+}
+
+// TestImageBuildContextKeepsEmbeddedFiles fails when a package compiled into
+// the controller or generator image embeds a file that .dockerignore removes
+// from the build context: `go build` inside the image then stops with
+// "pattern …: no matching files found". It uses the files the go tool itself
+// resolves for every //go:embed directive, so quoting, directories and
+// patterns outside testdata are all covered.
+func TestImageBuildContextKeepsEmbeddedFiles(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
-	ignore, err := os.ReadFile(filepath.Join(root, ".dockerignore"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	reincluded := map[string]bool{}
-	dropsTestdata := false
-	for _, line := range strings.Split(string(ignore), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "**/testdata/**" || line == "testdata/" {
-			dropsTestdata = true
+	rules := readIgnoreRules(t, filepath.Join(root, ".dockerignore"))
+	// pkg/api/static is left out of the context on purpose: both images
+	// build the dashboard in their own stage and copy it to this path. Hold
+	// every Dockerfile to that, so the exemption cannot hide a real gap.
+	const generatedInImage = "pkg/api/static/"
+	for _, dockerfile := range []string{"Dockerfile", "Dockerfile.controller"} {
+		data, err := os.ReadFile(filepath.Join(root, dockerfile))
+		if err != nil {
+			t.Fatal(err)
 		}
-		if strings.HasPrefix(line, "!") {
-			reincluded[strings.TrimPrefix(line, "!")] = true
+		if !strings.Contains(string(data), "COPY --from=dashboard-builder /src/"+generatedInImage+" ./"+generatedInImage) {
+			t.Fatalf("%s no longer copies the dashboard build into %s; the embedded files there would be missing from the image", dockerfile, generatedInImage)
 		}
 	}
-	if !dropsTestdata {
-		t.Skip(".dockerignore no longer drops testdata directories")
-	}
-	list := exec.Command("go", "list", "-deps", "-f", "{{if not .Standard}}{{.Dir}}{{end}}", "./cmd/controller", "./cmd/generator")
+	list := exec.Command("go", "list", "-deps", "-f", "{{if not .Standard}}{{.Dir}}\t{{join .EmbedFiles \"\\t\"}}{{end}}", "./cmd/controller", "./cmd/generator")
 	list.Dir = root
 	output, err := list.Output()
 	if err != nil {
 		t.Fatalf("go list: %v", err)
 	}
-	for _, dir := range strings.Fields(string(output)) {
-		if !strings.HasPrefix(dir, root+string(filepath.Separator)) {
+	checked := 0
+	for _, line := range strings.Split(string(output), "\n") {
+		fields := strings.Split(line, "\t")
+		dir := fields[0]
+		if dir == "" || !strings.HasPrefix(dir, root+string(filepath.Separator)) {
 			continue // module cache
 		}
-		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
-		for _, file := range files {
-			if strings.HasSuffix(file, "_test.go") {
+		for _, file := range fields[1:] {
+			if file == "" {
 				continue
 			}
-			handle, err := os.Open(file)
+			rel, err := filepath.Rel(root, filepath.Join(dir, file))
 			if err != nil {
 				t.Fatal(err)
 			}
-			scanner := bufio.NewScanner(handle)
-			scanner.Buffer(make([]byte, 0, 1<<20), 1<<20)
-			for scanner.Scan() {
-				match := embedDirective.FindStringSubmatch(scanner.Text())
-				if match == nil {
-					continue
-				}
-				for _, pattern := range strings.Fields(match[1]) {
-					if !strings.HasPrefix(pattern, "testdata/") {
-						continue
-					}
-					rel, _ := filepath.Rel(root, filepath.Join(dir, pattern))
-					rel = filepath.ToSlash(rel)
-					kept := reincluded[rel]
-					for pattern := range reincluded {
-						if reincludes(pattern, rel) {
-							kept = true
-						}
-					}
-					if !kept {
-						source, _ := filepath.Rel(root, file)
-						t.Errorf("%s embeds %s, which .dockerignore drops from the image build context (no `!%s` line)", filepath.ToSlash(source), pattern, rel)
-					}
-				}
+			rel = filepath.ToSlash(rel)
+			if strings.HasPrefix(rel, generatedInImage) {
+				continue
 			}
-			handle.Close()
+			checked++
+			if excluded(rules, rel) {
+				t.Errorf("%s is embedded by %s but .dockerignore drops it from the image build context", rel, filepath.ToSlash(strings.TrimPrefix(dir, root+string(filepath.Separator))))
+			}
 		}
+	}
+	if checked == 0 {
+		t.Fatal("go list reported no embedded files; the check would pass vacuously")
 	}
 }
