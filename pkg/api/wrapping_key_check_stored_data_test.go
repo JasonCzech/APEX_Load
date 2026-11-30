@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -133,7 +135,7 @@ func checkStoredSealedDataJudgesTheFirstCanary(t *testing.T, store *storage.SQLi
 	stored := sealEveryStoredSource(t, store, installed)
 
 	server := &Server{store: store}
-	envelopes, err := server.storedSealedKeyEnvelopes(ctx, storedSealedSamplesPerSource)
+	envelopes, _, err := server.storedSealedKeyEnvelopes(ctx, storedSealedSamplesPerSource)
 	if err != nil || len(envelopes) != stored {
 		t.Fatalf("envelopes = %d, %v; want one per store (%d)", len(envelopes), err, stored)
 	}
@@ -478,7 +480,7 @@ func TestKeylessRequirementCheckStopsAtTheFirstSealedItem(t *testing.T) {
 	sampler.slow.Store(true)
 	server, _ := keylessServer(t, base, "keyless-slow")
 	server.store = sqliteOverlay(sampler)
-	reason, err := server.installationRequiresWrappingKey(context.Background(), base, false)
+	reason, _, err := server.installationRequiresWrappingKey(context.Background(), base, false)
 	if err != nil || !strings.Contains(reason, "project secret") {
 		t.Fatalf("check = %q, %v; want the sealed project secret", reason, err)
 	}
@@ -501,7 +503,7 @@ func TestKeylessRequirementCheckFailsClosed(t *testing.T) {
 	server.wrappingKey.requirement = 50 * time.Millisecond
 
 	started := time.Now()
-	reason, err := server.installationRequiresWrappingKey(context.Background(), base, false)
+	reason, _, err := server.installationRequiresWrappingKey(context.Background(), base, false)
 	if !errors.Is(err, context.DeadlineExceeded) || reason != "" {
 		t.Fatalf("check = %q, %v; want the timeout", reason, err)
 	}
@@ -509,7 +511,7 @@ func TestKeylessRequirementCheckFailsClosed(t *testing.T) {
 		t.Fatalf("the check took %v", elapsed)
 	}
 	// The canaries alone are not sampled, so they answer at once.
-	if reason, err := server.installationRequiresWrappingKey(context.Background(), base, true); err != nil || reason != "" {
+	if reason, _, err := server.installationRequiresWrappingKey(context.Background(), base, true); err != nil || reason != "" {
 		t.Fatalf("canaries-only check = %q, %v", reason, err)
 	}
 
@@ -670,5 +672,147 @@ func TestEvidenceFoundOnceKeepsAWrongKeyRefusedOnAnEmptyRecheck(t *testing.T) {
 	fresh := probingServer(t, testCanaryStore(t), keyC)
 	if found, err := fresh.installationSealedDataProbe(ctx, keyC); err != nil || found.evidenceSeen || found.sealedEvidence() != 0 {
 		t.Fatalf("fresh probe = %+v, %v; want no evidence", found, err)
+	}
+}
+
+// storeClusterConnections stores n cluster connections, c-000 onward in
+// primary-key order: in-cluster ones, which hold no credential, except the
+// ones at sealed, whose static token is sealed under key.
+func storeClusterConnections(t *testing.T, store *storage.SQLiteStore, n int, key keywrap.KeyWrapper, sealed ...int) {
+	t.Helper()
+	for i := range n {
+		id := fmt.Sprintf("c-%03d", i)
+		conn := &storage.ClusterConnection{ID: id, Name: id, Kind: storage.ClusterKindInCluster, Namespace: "apex", TLSMode: storage.ClusterTLSSystemRoots, AuthMode: storage.ClusterAuthInCluster}
+		for _, at := range sealed {
+			if at != i {
+				continue
+			}
+			conn.Kind, conn.AuthMode, conn.APIServerURL = storage.ClusterKindGeneric, storage.ClusterAuthStaticToken, "https://k8s.example.com:6443"
+			var err error
+			if conn.StaticTokenCiphertext, conn.StaticTokenWrappedKey, err = sealClusterCredential(context.Background(), key, id, clusterCredentialStaticToken, "cluster-token"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := store.CreateClusterConnection(conn); err != nil {
+			t.Fatalf("store %s: %v", id, err)
+		}
+	}
+}
+
+// checkKeylessRequirementCheckWalksEveryStore (review round 4): a controller
+// with no wrapping key walks every store before it concludes that the
+// installation requires no key. 400 cluster connections exceed a first
+// sample's windows (the first 256 and the last 64 by ID); the one sealed at
+// c-300 lies in neither, so a check of the first windows alone would let the
+// controller contend.
+func checkKeylessRequirementCheckWalksEveryStore(t *testing.T, newStore func(t *testing.T) *storage.SQLiteStore) {
+	ctx := context.Background()
+	key := testWrappingKey(t, 1, "installed")
+	t.Run("sealed data beyond the first windows", func(t *testing.T) {
+		store := newStore(t)
+		saveFailPolicyRun(t, store, "fail-policy-run")
+		storeClusterConnections(t, store, 400, key, 300)
+		probe, _ := keylessServer(t, store, "keyless-probe")
+		reason, walking, err := probe.installationRequiresWrappingKey(ctx, store, false)
+		if err != nil || reason != "" || !walking {
+			t.Fatalf("first step = %q, walking %v, %v; want the walk to go on", reason, walking, err)
+		}
+		reason, walking, err = probe.installationRequiresWrappingKey(ctx, store, false)
+		if err != nil || walking || !strings.Contains(reason, "cluster connection") {
+			t.Fatalf("second step = %q, walking %v, %v; want the sealed cluster connection", reason, walking, err)
+		}
+		// A requirement found starts the walk over.
+		if reason, walking, err := probe.installationRequiresWrappingKey(ctx, store, false); err != nil || reason != "" || !walking {
+			t.Fatalf("step after the requirement = %q, walking %v, %v; want the walk started over", reason, walking, err)
+		}
+
+		server, leadership := keylessServer(t, store, "keyless")
+		result, stop := awaitInBackground(t, server)
+		defer stop()
+		waitFor(t, "the missing key to be recorded", func() bool {
+			return errors.Is(server.wrappingKey.mismatchError(), errInstallationWrappingKeyMissing)
+		})
+		select {
+		case <-result:
+			t.Fatal("a controller with no wrapping key contended over sealed data its first windows missed")
+		case <-time.After(200 * time.Millisecond):
+		}
+		leadership.tick()
+		if leadership.IsLeader() {
+			t.Fatal("a controller with no wrapping key took execution leadership")
+		}
+	})
+	t.Run("nothing sealed", func(t *testing.T) {
+		store := newStore(t)
+		saveFailPolicyRun(t, store, "fail-policy-run")
+		storeClusterConnections(t, store, 400, key)
+		probe, _ := keylessServer(t, store, "keyless-probe")
+		if reason, walking, err := probe.installationRequiresWrappingKey(ctx, store, false); err != nil || reason != "" || !walking {
+			t.Fatalf("first step = %q, walking %v, %v; want the walk to go on", reason, walking, err)
+		}
+		if reason, walking, err := probe.installationRequiresWrappingKey(ctx, store, false); err != nil || reason != "" || walking {
+			t.Fatalf("second step = %q, walking %v, %v; want no requirement once every store was walked", reason, walking, err)
+		}
+		server, _ := keylessServer(t, store, "keyless")
+		result, stop := awaitInBackground(t, server)
+		defer stop()
+		select {
+		case ok := <-result:
+			if !ok {
+				t.Fatal("the wait failed")
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("a controller with no wrapping key did not contend once its walk found nothing sealed")
+		}
+		if server.wrappingKey.mismatchError() != nil {
+			t.Fatalf("mismatch = %v", server.wrappingKey.mismatchError())
+		}
+	})
+}
+
+func TestKeylessRequirementCheckWalksEveryStore(t *testing.T) {
+	checkKeylessRequirementCheckWalksEveryStore(t, testCanaryStore)
+}
+
+// Review round 4: the probe's walking windows move on only once the probe
+// completed. A probe that fails after sampling (a key service outage while
+// opening the sample) samples the same windows at its next attempt instead of
+// skipping them until the walk comes round again.
+func TestSealedDataProbeKeepsItsWindowsWhenItFails(t *testing.T) {
+	ctx := context.Background()
+	key := testWrappingKey(t, 1, "installed")
+	store := testCanaryStore(t)
+	sealStoredProjectSecret(t, store, key)
+	storeClusterConnections(t, store, 300, key)
+	server := &Server{store: store}
+	cursors := func() storage.SealedKeySampleCursors {
+		server.wrappingKey.mu.Lock()
+		defer server.wrappingKey.mu.Unlock()
+		return server.wrappingKey.sampleCursors
+	}
+	if _, err := server.installationSealedDataProbe(ctx, outageWrapper{}); err == nil {
+		t.Fatal("a probe whose key service cannot be reached succeeded")
+	}
+	if got := cursors(); got != nil {
+		t.Fatalf("cursors after a failed probe = %v, want the walk not started", got)
+	}
+	if found, err := server.installationSealedDataProbe(ctx, key); err != nil || found.opened != 1 {
+		t.Fatalf("probe = %+v, %v", found, err)
+	}
+	after := cursors()
+	if want := []string{"c-255"}; !slices.Equal(after[storage.SealedKeyClusterConnection], want) {
+		t.Fatalf("cursors after a completed probe = %v, want cluster connections at %v", after, want)
+	}
+	if _, err := server.installationSealedDataProbe(ctx, outageWrapper{}); err == nil {
+		t.Fatal("a probe whose key service cannot be reached succeeded")
+	}
+	if got := cursors(); !reflect.DeepEqual(got, after) {
+		t.Fatalf("cursors after a failed probe = %v, want them kept at %v", got, after)
+	}
+	if _, err := server.installationSealedDataProbe(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	if got := cursors(); got[storage.SealedKeyClusterConnection] != nil {
+		t.Fatalf("cursors after the walk's end = %v, want cluster connections started over", got)
 	}
 }

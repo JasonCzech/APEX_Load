@@ -66,7 +66,8 @@ type SealedKeySample struct {
 //     last projects, through idx_project_secrets_project_updated).
 //
 // Run live tables, whose seed metadata holds the encrypted seed, read
-// sealedKeySampleSeedWindow rows in each window; protected-source sessions
+// sealedKeySampleSeedWindow rows in each window (a first call, with no
+// cursor, reads the first 4 and the last 4 rows by ID); protected-source sessions
 // read only the sealedKeySampleWindow sessions expiring last. No query
 // filters or orders the whole table, so its cost does not grow with the
 // store. The sample is deterministic: the same rows and the same cursors give
@@ -122,6 +123,14 @@ type SealedKeySampleRequest struct {
 type SealedKeySampleSet struct {
 	Samples []SealedKeySample
 	Cursors SealedKeySampleCursors
+	// Ended lists the stores this call read whose walk ended: the walking
+	// window reached the end of the store's index (it has no cursor in
+	// Cursors, so the next call starts it over), or the store has no walking
+	// window (protected-source sessions, whose one window is all it reads). A
+	// caller that started every walk at the beginning (nil cursors) and passed
+	// back the cursors of each call has read every row of a store once the
+	// store is listed here. A store a First call did not reach is not listed.
+	Ended []SealedKeySource
 }
 
 // sealedKeySampleQuery is one store's sampling query. Its arguments, in
@@ -373,6 +382,8 @@ func (s *SQLiteStore) SampleSealedKeys(ctx context.Context, request SealedKeySam
 		}
 		if next != nil {
 			set.Cursors[query.source] = next
+		} else {
+			set.Ended = append(set.Ended, query.source)
 		}
 		set.Samples = append(set.Samples, found...)
 		if request.First && len(set.Samples) > 0 {
