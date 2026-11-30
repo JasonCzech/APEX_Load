@@ -47,8 +47,8 @@ vi.mock('recharts', () => {
   }
 })
 
-const BASE_FILL = '#0f766e'
-const HIGHLIGHT_FILL = '#b45309'
+const BASE_FILL = 'var(--accent, #0f766e)'
+const HIGHLIGHT_FILL = 'var(--warning-text, #b45309)'
 
 function actionStats(avgMs: number, transactions: number): RunArchiveActionStats {
   return {

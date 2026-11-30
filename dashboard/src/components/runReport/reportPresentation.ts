@@ -7,7 +7,7 @@ export const populationLabels: Record<MetricPopulation, string> = {
 }
 export function defaultReportPopulation(report: RunArchiveReport | null): MetricPopulation {
   if (report && !report.metric_populations) return 'unknown'
-  return (['action', 'transaction', 'unknown'] as const).find(key => (report?.metric_populations?.[key]?.transactions ?? 0) > 0) || 'action'
+  return (['transaction', 'action', 'unknown'] as const).find(key => (report?.metric_populations?.[key]?.transactions ?? 0) > 0) || 'action'
 }
 /** Old reports contain only mixed records; never relabel them as measured requests. */
 export function reportPopulationActions(report: RunArchiveReport | null, population?: MetricPopulation): Record<string, RunArchiveActionStats> {

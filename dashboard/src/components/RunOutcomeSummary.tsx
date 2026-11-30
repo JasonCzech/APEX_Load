@@ -26,7 +26,7 @@ export default function RunOutcomeSummary({ report, showPopulations = true, show
   const warnings = reportEvidenceWarnings(report)
   const outcome = runOutcomeLabels(manifest)
   const computed = manifest?.test_id && report.outcome?.schema_version === 1 && report.outcome.execution_id === manifest.test_id ? report.outcome : undefined
-  const assessment = computed && ({ passed: 'Passed', failed: 'Failed', inconclusive: 'Inconclusive', not_assessed: 'Not assessed', unavailable: 'Not available' })[computed.assessment.status]
+  const assessment = computed && ({ passed: 'Pass', failed: 'Fail', inconclusive: 'Inconclusive', not_assessed: 'Not assessed', unavailable: 'Not available' })[computed.assessment.status]
   // A project that does not present root cause shows only a judged
   // validity here; Diagnostics tells analysts how to turn root cause on.
   const summary = rootCauseSummary || report.root_cause_summary
@@ -38,7 +38,7 @@ export default function RunOutcomeSummary({ report, showPopulations = true, show
   const versionMix = report.network_phases?.version_mix
   const showVersions = usedHTTP3(versionMix)
   return <section className="run-outcome-summary run-report-panel" aria-label="Run outcome">
-    <h3>Run outcome</h3>
+    <h2>Run outcome</h2>
     <dl>
       <div><dt>Execution</dt><dd>{outcome.execution}</dd></div>
       <div><dt>Workload completion</dt><dd>Planned {formatDurationDisplay(manifest?.provenance?.duration) || 'Unknown'} · elapsed {outcome.elapsed}</dd></div>

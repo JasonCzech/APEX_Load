@@ -437,7 +437,7 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
               <Metric label="Archive records" value={formatInt(overview?.transactions)} />
               <Metric label="Avg latency" value={formatMs(headline?.avg_response_ms)} />
               <Metric label="Error rate" value={formatReportPercent(headline?.error_pct)} tone={(headline?.error_pct ?? 0) > 0 ? 'warn' : 'ok'} />
-              <Metric label="Peak TPS (attempts/s)" value={formatNumber(headline?.peak_tps, 1)} />
+              <Metric label={headlinePopulation === 'transaction' ? 'Peak TPS (transactions/s)' : 'Peak TPS (attempts/s)'} value={formatNumber(headline?.peak_tps, 1)} />
               <Metric label="Peak VUsers" value={formatInt(overview?.peak_active_vusers)} />
             </section>
             <p className="report-hint">Headline metrics: {populationLabels[headlinePopulation]} · whole run</p>
@@ -457,7 +457,7 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
                 >
                   <option value="">No analyst assessment</option>
                   <option value="Pass">Pass</option>
-                  <option value="Conditional Pass">Conditional Pass</option>
+                  <option value="Conditional Pass">Conditional pass</option>
                   <option value="Fail">Fail</option>
                 </select>
               </label>
@@ -563,10 +563,10 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
               <section className="report-section">
                 <h2>Network phase breakdown</h2>
                 <div className="report-metrics">
-                  <Metric label="DNS Avg" value={`${formatNum(report.network_phases.overall.avg_dns_ms)} ms`} />
-                  <Metric label="Connect Avg" value={`${formatNum(report.network_phases.overall.avg_connect_ms)} ms`} />
-                  <Metric label="TLS Avg" value={`${formatNum(report.network_phases.overall.avg_tls_ms)} ms`} />
-                  <Metric label="TTFB Avg" value={`${formatNum(report.network_phases.overall.avg_ttfb_ms)} ms`} />
+                  <Metric label="DNS avg" value={`${formatNum(report.network_phases.overall.avg_dns_ms)} ms`} />
+                  <Metric label="Connect avg" value={`${formatNum(report.network_phases.overall.avg_connect_ms)} ms`} />
+                  <Metric label="TLS avg" value={`${formatNum(report.network_phases.overall.avg_tls_ms)} ms`} />
+                  <Metric label="TTFB avg" value={`${formatNum(report.network_phases.overall.avg_ttfb_ms)} ms`} />
                 </div>
               </section>
             )}
@@ -580,7 +580,7 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
                       <th>Pattern</th>
                       <th>Occurrences</th>
                       <th>First seen</th>
-                      <th>Latest Seen</th>
+                      <th>Latest seen</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -601,10 +601,10 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
               <section className="report-section">
                 <h2>Resource peaks</h2>
                 <div className="report-metrics">
-                  <Metric label="CPU Peak" value={`${formatNum(report.resource_peaks.cpu_process_pct)}%`} />
-                  <Metric label="Memory Peak" value={`${formatNum(report.resource_peaks.mem_process_mb)} MB`} />
-                  <Metric label="Net Sent" value={`${formatNum(report.resource_peaks.net_sent_kbps)} KB/s`} />
-                  <Metric label="Net Recv" value={`${formatNum(report.resource_peaks.net_recv_kbps)} KB/s`} />
+                  <Metric label="CPU peak" value={`${formatNum(report.resource_peaks.cpu_process_pct)}%`} />
+                  <Metric label="Memory peak" value={`${formatNum(report.resource_peaks.mem_process_mb)} MB`} />
+                  <Metric label="Net sent" value={`${formatNum(report.resource_peaks.net_sent_kbps)} KB/s`} />
+                  <Metric label="Net recv" value={`${formatNum(report.resource_peaks.net_recv_kbps)} KB/s`} />
                 </div>
               </section>
             )}
@@ -615,10 +615,10 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
                 <h2>Audit evidence</h2>
                 <table className="report-table">
                   <tbody>
-                    <tr><th>Manifest Schema</th><td>{report.manifest.schema_version}</td></tr>
-                    <tr><th>Report Schema</th><td>{report.schema_version || 'n/a'}</td></tr>
-                    <tr><th>Compatibility</th><td>{report.compatibility?.status || 'n/a'}</td></tr>
-                    <tr><th>Completeness</th><td>{formatNum(report.completeness?.score_pct)}% · {report.completeness?.status || 'n/a'}</td></tr>
+                    <tr><th>Manifest schema</th><td>{report.manifest.schema_version}</td></tr>
+                    <tr><th>Report schema</th><td>{report.schema_version || '—'}</td></tr>
+                    <tr><th>Compatibility</th><td>{report.compatibility?.status || '—'}</td></tr>
+                    <tr><th>Completeness</th><td>{formatNum(report.completeness?.score_pct)}% · {report.completeness?.status || '—'}</td></tr>
                     <tr><th>Created by</th><td>{formatActor(report.manifest.provenance?.created_by_display_name, report.manifest.provenance?.created_by_subject)}</td></tr>
                     <tr><th>Started by</th><td>{formatActor(report.manifest.provenance?.started_by_display_name, report.manifest.provenance?.started_by_subject)}</td></tr>
                     <tr><th>Stopped by</th><td>{formatActor(report.manifest.provenance?.stopped_by_display_name, report.manifest.provenance?.stopped_by_subject)}</td></tr>
@@ -634,9 +634,9 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
                   >
                     <span className="report-integrity-label">
                       {integrity.status === 'verified'
-                        ? '✓ Integrity Verified'
+                        ? '✓ Integrity verified'
                         : integrity.status === 'verified_partial'
-                          ? '⚠ Integrity Partially Verified'
+                          ? '⚠ Integrity partially verified'
                           : `✗ Integrity ${integrity.status}`}
                     </span>
                     <span className="report-integrity-summary">{integrity.summary}</span>
@@ -893,9 +893,9 @@ function formatInt(value: number | undefined): string {
 }
 
 function formatTime(value: string | undefined): string {
-  if (!value) return 'n/a'
+  if (!value) return '—'
   const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return 'n/a'
+  if (Number.isNaN(date.getTime())) return '—'
   return formatDateTime(date, { seconds: true })
 }
 
@@ -903,7 +903,7 @@ function formatActor(displayName?: string, subject?: string): string {
   const display = displayName?.trim()
   const id = subject?.trim()
   if (display && id) return `${display} (${id})`
-  return display || id || 'n/a'
+  return display || id || '—'
 }
 
 function appendReportText(current: string, addition: string): string {

@@ -47,10 +47,6 @@ const mocks = vi.hoisted(() => ({
     archiveCheckError: '',
     checkArchiveAgain: vi.fn().mockResolvedValue(undefined),
   },
-  compareBar: {
-    pinResult: undefined as boolean | undefined,
-    pinError: undefined as string | undefined,
-  },
   archiveModel: {
     hasArchive: false,
     archiveError: '',
@@ -149,7 +145,7 @@ vi.mock('./runReport/RunReportVerdictBanner', () => ({
 vi.mock('./RunOutcomeSummary', () => ({ default: (props: Record<string, unknown>) => { mocks.outcomeProps = props; return <section data-testid="outcome" /> } }))
 vi.mock('./runReport/RunReportKpiScorecard', () => ({ default: () => <section data-testid="kpis" /> }))
 vi.mock('./runReport/SynchronizedTimeline', () => ({ default: () => <section data-testid="timeline" /> }))
-vi.mock('./runReport/TransactionSlaScoreboard', () => ({ default: ({ onSelectAction }: { onSelectAction: (name: string) => void }) => <section data-testid="scoreboard"><button onClick={() => onSelectAction('Checkout')}>Inspect Checkout SLA</button></section> }))
+vi.mock('./runReport/TransactionSlaScoreboard', () => ({ default: ({ onSelectAction, reportFocus }: { onSelectAction: (name: string) => void; reportFocus?: string }) => <section data-testid="scoreboard" data-report-focus={reportFocus}><button onClick={() => onSelectAction('Checkout')}>Inspect Checkout SLA</button></section> }))
 vi.mock('./runReport/RunReportDiagnostics', () => ({ default: () => <section data-testid="diagnostics" /> }))
 vi.mock('./runReport/BusinessKeyLookup', () => ({
   default: ({ onReplayIteration, onResultsReset }: { onReplayIteration?: (target: Record<string, unknown>) => void; onResultsReset?: () => void }) => <section data-testid="business-key-lookup">
@@ -157,24 +153,6 @@ vi.mock('./runReport/BusinessKeyLookup', () => ({
     <button type="button" onClick={() => onReplayIteration?.({ group: 'g1', vuser_id: 4, vuser_lifetime: '99', iteration: 3, ordinal: 12, source: 'Business key' })}>Replay iteration</button>
     <button type="button" onClick={() => onResultsReset?.()}>Clear</button>
   </section>,
-}))
-vi.mock('./runReport/RunReportCompareBar', () => ({
-  default: ({ onPinBaseline, options = [] }: { onPinBaseline: () => Promise<boolean>; options?: TestSummary[] }) => (
-    <section data-testid="compare">{options.map(run => <span key={run.id}>{run.name}</span>)}
-      <button
-        type="button"
-        onClick={async () => {
-          try {
-            mocks.compareBar.pinResult = await onPinBaseline()
-          } catch (error: unknown) {
-            mocks.compareBar.pinError = error instanceof Error ? error.message : 'Unable to pin baseline'
-          }
-        }}
-      >
-        Pin test baseline
-      </button>
-    </section>
-  ),
 }))
 vi.mock('./runReport/RunReportExportActions', () => ({ default: () => <section data-testid="exports" /> }))
 vi.mock('./runReport/BrowserIntelligenceView', () => ({ default: ({ onOpenDiagnostics }: { onOpenDiagnostics: () => void }) => <section data-testid="browser-intelligence"><button onClick={onOpenDiagnostics}>Open root-cause analysis</button></section> }))
@@ -255,8 +233,6 @@ describe('RunReportPage', () => {
     root = createRoot(container)
     onOpenCommandCenter = vi.fn<(id?: string) => void>()
     onNavigateReport = vi.fn<(next: { lens?: 'executive' | 'engineer' | 'audit'; compare?: string }) => void>()
-    mocks.compareBar.pinResult = undefined
-    mocks.compareBar.pinError = undefined
   })
 
   afterEach(async () => {
@@ -279,7 +255,7 @@ describe('RunReportPage', () => {
   it('switches from request metrics to named transactions when opening an SLA row', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, metric_populations: { action: { transactions: 10 }, transaction: { transactions: 5 } }, sla_rows: { Checkout: { name: 'Checkout', volume: 5, result_kind: 'na' } } } as unknown as RunArchiveReport
-    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" initialPopulation="action" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     const population = () => Array.from(container.querySelectorAll('select')).find(select => select.parentElement?.textContent?.startsWith('Metric population'))!
     expect(population().value).toBe('action')
     await act(async () => buttonByText(container, 'Inspect Checkout SLA')!.click())
@@ -301,10 +277,9 @@ describe('RunReportPage', () => {
     const actionSummary = container.querySelector('[data-report-focus="action-summary"]')
     expect(panel).toBeTruthy()
     expect(scoreboard).toBeTruthy()
-    expect(actionSummary).toBeTruthy()
-    if (!panel || !scoreboard || !actionSummary) return
+    expect(actionSummary).toBe(scoreboard)
+    if (!panel || !scoreboard) return
     expect(scoreboard.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(panel.compareDocumentPosition(actionSummary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(panel.querySelector('h2')?.textContent).toBe('Where the time goes')
   })
 
@@ -343,8 +318,8 @@ describe('RunReportPage', () => {
     const actionSummary = container.querySelector('[data-report-focus="action-summary"]')
     expect(replay?.querySelector('h2')?.textContent).toBe('Iteration replay')
     if (!anatomy || !replay || !actionSummary) throw new Error('panels missing')
+    expect(actionSummary.compareDocumentPosition(anatomy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(anatomy.compareDocumentPosition(replay) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(replay.compareDocumentPosition(actionSummary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     // The anatomy's P95 representative opens its own iteration.
     await act(async () => buttonByText(anatomy as HTMLElement, 'P95')?.click())
@@ -427,24 +402,23 @@ describe('RunReportPage', () => {
     expect(buttonByText(container, 'Open time anatomy')).toBeUndefined()
   })
 
-  it('opens and focuses the archive section a legacy test-tab link points at', async () => {
+  it('opens and focuses load impact inside Performance for legacy section=load-impact links', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, metric_populations: { action: { transactions: 10 } } } as unknown as RunArchiveReport
     await act(async () => root.render(<RunReportPage testId="run-1" initialSection="load-impact" initialFocus="load-impact" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     const loadImpact = container.querySelector<HTMLElement>('[data-report-focus="load-impact"]')!
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Load Impact')
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Performance')
     expect(loadImpact.contains(document.activeElement)).toBe(true)
   })
 
-  it('opens Load Impact as its own section from a link that named it under Performance', async () => {
+  it('folds Load Impact inside Performance for both deep links and bare Performance views', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, metric_populations: { action: { transactions: 10 } } } as unknown as RunArchiveReport
     await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" initialFocus="load-impact" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Load Impact')
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Performance')
     expect(container.querySelector('[data-report-focus="load-impact"]')).not.toBeNull()
-    // Performance no longer carries it.
     await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
-    expect(container.querySelector('[data-report-focus="load-impact"]')).toBeNull()
+    expect(container.querySelector('[data-report-focus="load-impact"]')).not.toBeNull()
   })
 
   it('starts the group table afresh when the metric population changes', async () => {
@@ -463,12 +437,12 @@ describe('RunReportPage', () => {
     expect(container.querySelector('.run-report-group-breakdown-item th')?.textContent).toBe('GET /')
   })
 
-  it('gives the Load Impact tab and panel ids without spaces', async () => {
+  it('canonicalizes legacy load-impact section links to the Performance tab and panel ARIA pair', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, metric_populations: { action: { transactions: 10 } } } as unknown as RunArchiveReport
     await act(async () => root.render(<RunReportPage testId="run-1" initialSection="load-impact" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     const tab = container.querySelector('[role="tab"][aria-selected="true"]')!
-    expect(tab.id).toBe('result-tab-load-impact')
+    expect(tab.id).toBe('result-tab-performance')
     const panel = container.querySelector('[role="tabpanel"]')!
     expect(tab.getAttribute('aria-controls')).toBe(panel.id)
     expect(panel.getAttribute('aria-labelledby')).toBe(tab.id)
@@ -696,14 +670,14 @@ describe('RunReportPage', () => {
     expect(container.textContent).not.toContain('Archived evidence elapsed')
   })
 
-  it('preserves legacy baseline links beyond the first catalog page', async () => {
+  it('loads a legacy baseline link directly without paging through test catalog entries', async () => {
     mocks.polling.test = { ...buildTest('COMPLETE'), project_id: 'project', application_id: 'app', release_id: 'release' }
-    const firstPage = Array.from({ length: 100 }, (_, i) => ({ ...buildTest('COMPLETE', false), id: `unarchived-${i}` }))
-    mocks.api.listTests.mockResolvedValueOnce({ tests: firstPage, total: 101, count: 100 }).mockResolvedValueOnce({ tests: [{ ...buildTest('COMPLETE'), id: 'older', name: 'Older archived baseline' }], total: 101, count: 1 })
+    mocks.api.getTest.mockResolvedValue({ ...buildTest('COMPLETE'), id: 'older', name: 'Older archived baseline' })
+    mocks.api.getTestArchiveReport.mockResolvedValue({})
     await act(async () => root.render(<RunReportPage initialCompare="older" testId="run-1" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
-    expect(mocks.api.listTests).toHaveBeenCalledWith(expect.objectContaining({ offset: 100, project_id: 'project', application_id: 'app' }))
-    expect(container.textContent).toContain('Older archived baseline')
-    expect(container.querySelector('[data-testid="compare"]')?.querySelectorAll('span')).toHaveLength(1)
+    expect(mocks.api.listTests).not.toHaveBeenCalled()
+    expect(mocks.api.getTest).toHaveBeenCalledWith('older')
+    expect(container.querySelector('[aria-label="Active baseline comparison"]')?.textContent).toContain('Comparing with Older archived baseline')
   })
 
   it('distinguishes an event retrieval error from an empty retained history and retries', async () => {
@@ -826,115 +800,34 @@ describe('RunReportPage', () => {
     expect(onOpenCommandCenter).not.toHaveBeenCalled()
   })
 
-  it('refreshes the current run after pinning a comparison baseline', async () => {
+  it('shows active baseline context strip and supports switching to Comparison or clearing baseline', async () => {
     const current = { ...buildTest('COMPLETE'), comparison_baseline: { source_test_id: 'baseline-1', source_test_name: 'Baseline' } }
     const baseline = { ...buildTest('COMPLETE'), id: 'baseline-1', name: 'Baseline' }
-    const refreshed = { ...current, comparison_baseline: { ...current.comparison_baseline, pinned_at: '2026-08-05T12:00:00Z' } }
     mocks.polling.test = current
     mocks.archiveModel.archiveReport = {} as RunArchiveReport
-    mocks.api.getTest.mockImplementation(async (id: string) => id === 'run-1' ? refreshed : baseline)
+    mocks.api.getTest.mockImplementation(async (id: string) => id === 'baseline-1' ? baseline : current)
     mocks.api.getTestArchiveReport.mockResolvedValue({})
     mocks.api.getTestArchiveAnalysis.mockResolvedValue({ nodes: [], edges: [], stats: {} })
-    mocks.api.pinComparisonBaseline.mockResolvedValue(baseline)
 
     await act(async () => {
       root.render(<RunReportPage
         testId="run-1"
         initialCompare="baseline-1"
         onOpenCommandCenter={onOpenCommandCenter}
-
         onNavigateReport={onNavigateReport}
       />)
     })
     await flush()
-    await act(async () => buttonByText(container, 'Pin test baseline')?.click())
-    await flush()
 
-    expect(mocks.api.pinComparisonBaseline).toHaveBeenCalledWith('baseline-1')
-    expect(mocks.api.getTest).toHaveBeenCalledWith('run-1')
-    expect(mocks.polling.setTest).toHaveBeenCalledWith(refreshed)
-    await act(async () => buttonByText(container, 'Compare')?.click())
-    expect(container.textContent).toContain('Comparing with Baseline. Open Compare to change or clear the baseline.')
-  })
+    const strip = container.querySelector('[aria-label="Active baseline comparison"]')
+    expect(strip?.textContent).toContain('Comparing with Baseline')
 
-  it('returns a successful pin result when the comparison changes before delayed refresh', async () => {
-    const current = { ...buildTest('COMPLETE'), comparison_baseline: { source_test_id: 'baseline-1', source_test_name: 'Baseline 1' } }
-    const baseline = (id: string) => ({ ...buildTest('COMPLETE'), id, name: id })
-    let resolveRefresh!: (value: TestSummary) => void
-    const pendingRefresh = new Promise<TestSummary>(resolve => { resolveRefresh = resolve })
-    mocks.polling.test = current
-    mocks.archiveModel.archiveReport = {} as RunArchiveReport
-    mocks.api.getTest.mockImplementation((id: string) => id === 'run-1' ? pendingRefresh : Promise.resolve(baseline(id)))
-    mocks.api.getTestArchiveReport.mockResolvedValue({})
-    mocks.api.getTestArchiveAnalysis.mockResolvedValue({ nodes: [], edges: [], stats: {} })
-    mocks.api.pinComparisonBaseline.mockResolvedValue(baseline('baseline-1'))
+    await act(async () => buttonByText(container, 'Change baseline')?.click())
+    expect(onNavigateReport).toHaveBeenCalledWith(expect.objectContaining({ section: 'comparison', compare: 'baseline-1' }))
 
-    const render = (initialCompare: string) => (
-      <RunReportPage
-        testId="run-1"
-        initialCompare={initialCompare}
-        onOpenCommandCenter={onOpenCommandCenter}
-
-        onNavigateReport={onNavigateReport}
-      />
-    )
-    await act(async () => root.render(render('baseline-1')))
-    await flush()
-    await act(async () => buttonByText(container, 'Pin test baseline')?.click())
-    await vi.waitFor(() => expect(mocks.api.getTest).toHaveBeenCalledWith('run-1'))
-
-    await act(async () => root.render(render('baseline-2')))
-    await flush()
-    await act(async () => {
-      resolveRefresh(current)
-      await pendingRefresh
-    })
-
-    expect(mocks.compareBar.pinError).toBeUndefined()
-    expect(mocks.compareBar.pinResult).toBe(true)
-    expect(mocks.polling.setTest).toHaveBeenCalled()
-  })
-
-  it('returns a successful pin result even when the comparison changes before the refresh', async () => {
-    const current = { ...buildTest('COMPLETE'), comparison_baseline: { source_test_id: 'baseline-1', source_test_name: 'Baseline 1' } }
-    let releaseRefresh: (() => void) | undefined
-    const pendingRefresh = new Promise<void>(resolve => {
-      releaseRefresh = resolve
-    })
-    let getTestCalled = false
-    mocks.polling.test = current
-    mocks.archiveModel.archiveReport = {} as RunArchiveReport
-    mocks.api.getTest.mockImplementation(async (id: string) => {
-      if (id === 'run-1') {
-        getTestCalled = true
-        await pendingRefresh
-        return { ...current, comparison_baseline: { ...current.comparison_baseline, pinned_at: '2026-08-05T12:00:00Z' } }
-      }
-      return { ...buildTest('COMPLETE'), id, name: id }
-    })
-    mocks.api.pinComparisonBaseline.mockResolvedValue({} as any)
-    mocks.api.getTestArchiveReport.mockResolvedValue({})
-    mocks.api.getTestArchiveAnalysis.mockResolvedValue({ nodes: [], edges: [], stats: {} })
-
-    const render = (initialCompare: string) => (
-      <RunReportPage
-        testId="run-1"
-        initialCompare={initialCompare}
-        onOpenCommandCenter={onOpenCommandCenter}
-
-        onNavigateReport={onNavigateReport}
-      />
-    )
-    await act(async () => root.render(render('baseline-1')))
-    await flush()
-    await act(async () => buttonByText(container, 'Pin test baseline')?.click())
-    await act(async () => root.render(render('baseline-2')))
-    await act(async () => releaseRefresh?.())
-
-    expect(getTestCalled).toBe(true)
-    expect(mocks.compareBar.pinError).toBeUndefined()
-    expect(mocks.compareBar.pinResult).toBe(true)
-    expect(mocks.polling.setTest).toHaveBeenCalled()
+    await act(async () => buttonByText(container, 'Clear baseline')?.click())
+    expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ compare: undefined }))
+    expect(container.querySelector('[aria-label="Active baseline comparison"]')).toBeNull()
   })
 
   it('disables verdict saving when report annotations cannot be loaded', async () => {

@@ -95,6 +95,7 @@ import { useNavigationGuardRunner } from "./hooks/NavigationGuardProvider";
 import { NavigationGuardProvider } from "./hooks/NavigationGuardRoot";
 import { isEffectiveOperationAllowed } from "./utils/authAccessUtils";
 import { isRunReportEnabled } from "./utils/featureFlags";
+import { isCompletedTestStatus } from "./utils/testStatusUtils";
 import {
   readStoredString,
   removeStoredItem,
@@ -395,6 +396,7 @@ function AppShell({
   const popstateHashToIgnore = useRef<string | null>(null);
   const replaceRouteOnNextViewSync = useRef(false);
   const replaceRouteTargetHash = useRef<string | null>(null);
+  const lastResultsQueryRef = useRef("");
   const syncedViewRef = useRef(view);
   const pendingScenarioBatchViewRef = useRef<AppView | null>(null);
   const scenarioPushPendingInBatchRef = useRef(false);
@@ -2428,6 +2430,33 @@ function AppShell({
       return { ...current, activityQuery: activityQuery || undefined };
     });
   }, []);
+  const handleResultsQueryChange = useCallback((resultsQuery: string) => {
+    setView((current) => {
+      if (current.page !== "results" || (current.resultsQuery || "") === resultsQuery) return current;
+      replaceRouteOnNextViewSync.current = true;
+      return { ...current, resultsQuery: resultsQuery || undefined };
+    });
+  }, []);
+  const prevResultsScopeRef = useRef<{ projectId?: string; applicationId?: string }>({
+    projectId: activeProject?.id,
+    applicationId: activeApplication?.id,
+  });
+  useEffect(() => {
+    const prev = prevResultsScopeRef.current;
+    if (
+      (prev.projectId && activeProject?.id && prev.projectId !== activeProject.id) ||
+      (prev.applicationId && activeApplication?.id && prev.applicationId !== activeApplication.id)
+    ) {
+      lastResultsQueryRef.current = "";
+    }
+    prevResultsScopeRef.current = {
+      projectId: activeProject?.id || prev.projectId,
+      applicationId: activeApplication?.id || prev.applicationId,
+    };
+    if (view.page === "results") {
+      lastResultsQueryRef.current = view.resultsQuery || "";
+    }
+  }, [activeApplication?.id, activeProject?.id, view]);
   const handleReplaceHelpRoute = useCallback((nextHash: string) => {
     setView((current) => {
       if (current.page !== "docs" && current.page !== "swagger") return current;
@@ -2478,7 +2507,7 @@ function AppShell({
     void testApi.getTest(id).then(test => {
       if (request !== openRunRequestRef.current || sourceView !== viewRef.current) return;
       const status = testStatusesRef.current[id] || test.status;
-      if (["COMPLETE", "FAILED", "ABORTED"].includes(status)) openCompletedRun(id, projectID);
+      if (isCompletedTestStatus(status)) openCompletedRun(id, projectID);
       else navigateToCommandCenter(id, projectID);
     }).catch(() => {
       if (request === openRunRequestRef.current && sourceView === viewRef.current) navigateToCommandCenter(id, projectID);
@@ -3710,11 +3739,24 @@ function AppShell({
           ...(view.page === "access" ? { accessView: undefined } : {}),
           // Report sections/lenses belong to the same run. Keep focus and population
           // selection while their controlled route props update inside that page.
-          ...(view.page === "report" ? { section: undefined, lens: undefined, compare: undefined } : {}),
+          ...(view.page === "report" ? {
+            section: undefined,
+            lens: undefined,
+            compare: undefined,
+            comparisonId: undefined,
+            transaction: undefined,
+            population: undefined,
+            focus: undefined,
+            analysis: undefined,
+            rev: undefined,
+            hypothesis: undefined,
+            window: undefined,
+          } : {}),
           // Workspace tabs of a run switch in place; re-keying remounted the run page
           // behind a loading fallback and moved keyboard focus off the tab list.
           ...(view.page === "test" ? { tab: undefined } : {}),
           ...(view.page === "activity" ? { activityQuery: undefined } : {}),
+          ...(view.page === "results" ? { resultsQuery: undefined } : {}),
           // Command Center analysis views switch in place.
           ...(view.page === "command-center" ? { ccView: undefined } : {}),
           applicationId: undefined,
@@ -4248,6 +4290,7 @@ function AppShell({
               {view.page === "test" && !routeAssetScopeBlocked && (
                 <TestExecution
                   canManageTests={canManageTests}
+                  runReportEnabled={runReportEnabled}
                   testId={view.testId}
                   currentHash={currentRouteHash}
                   history={metricsHistory[view.testId] || []}
@@ -4279,22 +4322,31 @@ function AppShell({
                   initialRootCause={{ analysis: view.analysis, rev: view.rev, hypothesis: view.hypothesis, window: view.window }}
                   statusOverride={testStatuses[view.testId]}
                   onOpenCommandCenter={navigateToCommandCenter}
+                  onBack={() =>
+                    setGuardedView(
+                      mergeAppViewWithWorkspace(
+                        { page: "results", ...(lastResultsQueryRef.current ? { resultsQuery: lastResultsQueryRef.current } : {}) },
+                        currentWorkspaceScope,
+                      ),
+                    )
+                  }
+                  onEditScript={navigateToScriptEdit}
+                  onOpenScenario={navigateToScenarioInspect}
+                  currentHash={currentRouteHash}
                   onNavigateReport={(next) =>
-                    setGuardedView({
-                      page: "report",
-                      testId: view.testId,
-                      ...(view.comparisonId ? {comparisonId: view.comparisonId} : {}),
-                      ...(view.transaction ? {transaction: view.transaction} : {}),
-                      ...(view.population ? {population: view.population} : {}),
-                      ...(view.analysis ? {analysis: view.analysis} : {}),
-                      ...(view.rev ? {rev: view.rev} : {}),
-                      ...(view.hypothesis ? {hypothesis: view.hypothesis} : {}),
-                      ...(view.window ? {window: view.window} : {}),
-                      ...(view.projectId ? { projectId: view.projectId } : {}),
-                      ...(view.applicationId ? { applicationId: view.applicationId } : {}),
-                      ...(view.releaseId ? { releaseId: view.releaseId } : {}),
-                      ...next,
-                    })
+                    setGuardedView((current) => {
+                      if (current.page !== "report") return current;
+                      const updated: AppView = {
+                        ...current,
+                        ...next,
+                      };
+                      for (const [key, value] of Object.entries(updated)) {
+                        if (value === undefined) {
+                          delete (updated as unknown as Record<string, unknown>)[key];
+                        }
+                      }
+                      return updated;
+                    }, undefined, { replace: true })
                   }
                 />
               )}
@@ -4326,7 +4378,18 @@ function AppShell({
                   onOpenCommandCenter={navigateToCommandCenter}
                   onOpenTestArchive={navigateToTestArchive}
                   onOpenReport={runReportEnabled ? navigateToRunReport : undefined}
+                  onOpenBaselineComparison={runReportEnabled ? (id: string, baselineIds?: string[]) => setGuardedView(
+                    mergeAppViewWithWorkspace(
+                      { page: "report", testId: id, section: "comparison", ...(baselineIds?.[0] ? { compare: baselineIds[0] } : {}) },
+                      currentWorkspaceScope,
+                    ),
+                  ) : undefined}
+                  onEditScript={navigateToScriptEdit}
+                  onOpenScenario={navigateToScenarioInspect}
                   onNavigate={handleNavigate}
+                  query={view.resultsQuery}
+                  onQueryChange={handleResultsQueryChange}
+                  currentHash={currentRouteHash}
                   activeApplication={activeApplication}
                   activeRelease={activeRelease}
                   activeProjectName={activeProject?.name}

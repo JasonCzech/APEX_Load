@@ -125,3 +125,41 @@ func TestDashboardStaticReadyRejectsUnbuiltIndex(t *testing.T) {
 		t.Fatalf("reason = %q, want unbuilt index explanation", reason)
 	}
 }
+
+func TestDashboardStaticCacheHeaders(t *testing.T) {
+	staticFS := fstest.MapFS{
+		"index.html": {
+			Data: []byte(`<!doctype html><script type="module" src="/assets/index-123.js"></script>`),
+		},
+		"assets/index-123.js": {
+			Data: []byte(`console.log("ok")`),
+		},
+	}
+	handler := dashboardStaticHandler(staticFS)
+
+	cases := []struct {
+		name             string
+		path             string
+		wantCode         int
+		wantCacheControl string
+	}{
+		{name: "root index", path: "/", wantCode: http.StatusOK, wantCacheControl: "no-cache"},
+		{name: "direct index.html", path: "/index.html", wantCode: http.StatusMovedPermanently, wantCacheControl: "no-cache"},
+		{name: "spa fallback", path: "/report/run-1", wantCode: http.StatusOK, wantCacheControl: "no-cache"},
+		{name: "hashed asset", path: "/assets/index-123.js", wantCode: http.StatusOK, wantCacheControl: "public, max-age=31536000, immutable"},
+		{name: "missing asset", path: "/assets/missing.js", wantCode: http.StatusNotFound, wantCacheControl: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			resp := httptest.NewRecorder()
+			handler.ServeHTTP(resp, req)
+			if resp.Code != tc.wantCode {
+				t.Fatalf("status = %d, want %d", resp.Code, tc.wantCode)
+			}
+			if got := resp.Header().Get("Cache-Control"); got != tc.wantCacheControl {
+				t.Fatalf("Cache-Control = %q, want %q", got, tc.wantCacheControl)
+			}
+		})
+	}
+}

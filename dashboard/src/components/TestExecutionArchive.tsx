@@ -99,6 +99,7 @@ interface Props {
   onOpenHypothesis?: (id: string) => void
   archivePopulation?: 'action' | 'transaction' | 'unknown'
   hideReportExports?: boolean
+  deduplicateExecutionMetadata?: boolean
   view?: ArchiveView
   hasArchive: boolean
   test: TestSummary
@@ -221,12 +222,18 @@ function formatBrowserWaterfall(metrics?: TransactionEvent['client_metrics']): s
 }
 
 function TransactionNetworkWaterfall({ event }: { event: TransactionEvent }) {
+	const dnsMs = event.dns_ms || 0
+	const connectMs = event.connect_ms || 0
+	const tlsMs = event.tls_ms || 0
+	const ttfbMs = event.ttfb_ms || 0
+	const handshakeMs = dnsMs + connectMs + tlsMs
+	const serverWaitMs = handshakeMs > 0 ? Math.max(0, ttfbMs - handshakeMs) : ttfbMs
 	const phases = [
-		{ label: 'DNS', value: event.dns_ms || 0 },
-		{ label: 'Connect', value: event.connect_ms || 0 },
-		{ label: 'TLS', value: event.tls_ms || 0 },
-		{ label: 'TTFB', value: event.ttfb_ms || 0 },
-		{ label: 'Transfer', value: Math.max(0, event.duration_ms - (event.ttfb_ms || 0)) },
+		{ label: 'DNS', value: dnsMs },
+		{ label: 'Connect', value: connectMs },
+		{ label: 'TLS', value: tlsMs },
+		{ label: handshakeMs > 0 ? 'Server wait (TTFB)' : 'TTFB', value: serverWaitMs },
+		{ label: 'Transfer', value: Math.max(0, event.duration_ms - ttfbMs) },
 	].filter(item => item.value > 0)
 	const resources = (event.network_entries || []).slice(0, 64)
 	if (phases.length === 0 && resources.length === 0) return null
@@ -274,7 +281,7 @@ function formatServerTelemetryBlock(telemetry: NonNullable<TransactionEvent['ser
   if (telemetry.websocket) return websocketDiagnosticLines(telemetry.websocket).join('\n')
   const lines: string[] = []
   if (telemetry.server_processing_ms !== undefined) lines.push(`Server processing: ${formatBrowserMetric(telemetry.server_processing_ms, ' ms')}`)
-  if (telemetry.transfer_ms !== undefined) lines.push(`Transfer: ${formatBrowserMetric(telemetry.transfer_ms, ' ms')}`)
+  if (telemetry.transfer_ms !== undefined && telemetry.transfer_ms > 0) lines.push(`Transfer: ${formatBrowserMetric(telemetry.transfer_ms, ' ms')}`)
   if (telemetry.first_event_ms !== undefined || telemetry.event_count !== undefined) {
     const streamParts: string[] = []
     if (telemetry.first_event_ms !== undefined) streamParts.push(`first event ${formatBrowserMetric(telemetry.first_event_ms, ' ms')}`)
@@ -504,19 +511,29 @@ function archiveScopeLabel(report: RunArchiveReport): string {
 }
 
 // A data revision lists "<script ID>:data" per script; name each script's data.
-function archiveDataLabel(revision: string | undefined, scripts: Map<string, string>): string | undefined {
+function archiveDataLabel(revision: string | undefined, scripts: Map<string, string>, hasExternalDataInputs?: boolean): string | undefined {
   if (!revision) return undefined
   return revision.split(',').map(entry => {
     const [id, kind] = entry.trim().split(/:(?=[^:]*$)/)
     const name = scripts.get(id)
-    return name ? `${name} ${kind || 'data'}` : entry.trim()
+    const suffix = hasExternalDataInputs === false && (kind === 'data' || !kind)
+      ? '(inline data definition)'
+      : (kind || 'data')
+    return name ? `${name} ${suffix}` : entry.trim()
   }).sort((a, b) => a.localeCompare(b)).join(', ')
+}
+
+function humanizeArchiveMode(mode?: string): string {
+  if (!mode || mode === 'vuser_driven') return 'VUser-driven'
+  if (mode === 'goal_oriented') return 'Goal-oriented'
+  return mode.replace(/_/g, ' ')
 }
 
 function buildArchiveCompactPanels(
   report: RunArchiveReport,
   test: TestSummary,
   runtimeBrowserSummary: string | null,
+  hasExternalDataInputs?: boolean,
 ): ArchiveCompactPanel[] {
   const telemetry = report.overview.telemetry
   const provenance = report.manifest.provenance
@@ -561,7 +578,7 @@ function buildArchiveCompactPanels(
       status: compactStatus(compatibilityStatus),
       tone: compactToneForStatus(compatibilityStatus),
       items: [
-        { label: 'Report Schema', value: compactValue(report.compatibility?.report_schema_version) },
+        { label: 'Report schema', value: compactValue(report.compatibility?.report_schema_version) },
         { label: 'Manifest', value: compactValue(report.compatibility?.manifest_schema_version) },
         {
           label: 'Outputs',
@@ -592,12 +609,12 @@ function buildArchiveCompactPanels(
       status: provenance ? 'captured' : 'not captured',
       tone: provenance ? 'healthy' : 'warning',
       items: [
-        { label: 'Execution Profile', value: provenance ? `${provenance.scenario_mode || 'vuser_driven'} · ${provenance.total_vusers || test.total_vusers} VUsers · ${provenance.duration || test.duration}` : MISSING_VALUE },
+        { label: 'Execution profile', value: provenance ? `${humanizeArchiveMode(provenance.scenario_mode)} · ${provenance.total_vusers || test.total_vusers} VUsers · ${provenance.duration || test.duration}` : MISSING_VALUE },
         { label: 'Scope', value: provenance ? archiveScopeLabel(report) : MISSING_VALUE },
         { label: 'Runtime Flags', value: provenance ? `Shakeout ${formatArchiveFlag(provenance.script_shakeout)} · Baseline ${formatArchiveFlag(provenance.resource_baseline)}` : MISSING_VALUE },
         { label: 'Browser runtime', value: compactValue(runtimeBrowserSummary) },
         { label: 'Metrics Interval', value: provenance?.execution_settings?.general?.metrics_interval_seconds !== undefined ? `${provenance.execution_settings.general.metrics_interval_seconds}s` : MISSING_VALUE },
-        { label: 'Pinned Baseline', value: provenance?.baseline_pinned ? 'Pinned' : 'Not pinned' },
+        { label: 'Pinned baseline', value: provenance?.baseline_pinned ? 'Pinned' : 'Not pinned' },
         { label: 'Scenario Groups', value: compactList((provenance?.groups || []).map(formatCompactGroup), 3) },
         { label: 'Controller Environment', value: compactList(Object.entries(provenance?.controller_env || {}).map(([key, value]) => `${key}=${value}`), 2) },
         { label: 'Generator Inventory', value: compactList((provenance?.generator_inventory || []).map(entry => `${formatGeneratorInventoryLabel(entry.target)} · ${entry.status} · ${entry.available_capacity} available`), 3) },
@@ -613,7 +630,7 @@ function buildArchiveCompactPanels(
         { label: 'Scenario', value: compactValue(report.change_attribution?.scenario_revision ? report.identity_names?.scenario || report.change_attribution.scenario_revision : undefined) },
         { label: 'Environment', value: compactValue(report.change_attribution?.environment) },
         { label: 'Generators', value: compactList(report.change_attribution?.generator_versions || []) },
-        { label: 'Data', value: compactValue(archiveDataLabel(report.change_attribution?.data_revision, scriptNames)) },
+        { label: 'Data', value: compactValue(archiveDataLabel(report.change_attribution?.data_revision, scriptNames, hasExternalDataInputs)) },
         { label: 'Runtime overrides', value: runtimeOverrides },
       ],
     },
@@ -861,6 +878,7 @@ export default function TestExecutionArchive({
   archivePopulation,
   view = 'all',
   hideReportExports = false,
+  deduplicateExecutionMetadata = false,
   hasArchive,
   test,
   archiveError,
@@ -950,9 +968,12 @@ export default function TestExecutionArchive({
   const SUMMARY_TIMELINE_COLLAPSED_LIMIT = 12
   const summaryTimelineNeedsCollapse = summaryTimelineFiltered.length > SUMMARY_TIMELINE_COLLAPSED_LIMIT
   const summaryTimelineEntries = summaryTimelineExpanded || !summaryTimelineNeedsCollapse ? summaryTimelineFiltered : summaryTimelineFiltered.slice(0, SUMMARY_TIMELINE_COLLAPSED_LIMIT)
+  const hasExternalDataInputs = runInputs === undefined
+    ? undefined
+    : Boolean(runInputs?.groups?.some(group => group.data?.some(item => item.source === 'data_pool' || item.source === 'live_table' || item.source === 'project_table')))
   const compactMetadataPanels = useMemo(
-    () => archiveReport ? buildArchiveCompactPanels(archiveReport, test, runtimeBrowserSummary) : [],
-    [archiveReport, runtimeBrowserSummary, test],
+    () => archiveReport ? buildArchiveCompactPanels(archiveReport, test, runtimeBrowserSummary, hasExternalDataInputs) : [],
+    [archiveReport, hasExternalDataInputs, runtimeBrowserSummary, test],
   )
   const selectedActionStats = archiveActionEntries.find(([name]) => name === selectedArchiveAction)?.[1]
   const { archiveAnalysisNodes, archiveAnalysisEdges, archiveAnalysisNodeByID } = useMemo(() => ({
@@ -985,12 +1006,15 @@ export default function TestExecutionArchive({
         type="button"
         className={`archive-sort-button${active ? ' active' : ''}`}
         onClick={() => onArchiveTransactionSortChange(key)}
-        aria-pressed={active}
       >
         <span>{label}</span>
         <ArchiveSortIndicator active={active} direction={archiveTransactionSort?.direction} />
       </button>
     )
+  }
+  const archiveAriaSort = (key: ArchiveTransactionSortKey): 'ascending' | 'descending' | undefined => {
+    if (archiveTransactionSort?.key !== key) return undefined
+    return archiveTransactionSort.direction === 'asc' ? 'ascending' : 'descending'
   }
 
   const handleCopySection = async (key: string, value: string) => {
@@ -1144,11 +1168,11 @@ export default function TestExecutionArchive({
                     <span className="scenario-script-detail-value">{archiveReport.overview.min_response_ms.toFixed(1)} - {archiveReport.overview.max_response_ms.toFixed(1)} ms</span>
                   </div>
                   <div className="scenario-script-detail-card">
-                    <span className="scenario-script-detail-label">CPU Peak</span>
+                    <span className="scenario-script-detail-label">CPU peak</span>
                     <span className="scenario-script-detail-value">{formatFixed(archiveReport.resource_peaks.cpu_process_pct, 1)}%</span>
                   </div>
                   <div className="scenario-script-detail-card">
-                    <span className="scenario-script-detail-label">Memory Peak</span>
+                    <span className="scenario-script-detail-label">Memory peak</span>
                     <span className="scenario-script-detail-value">{archiveReport.resource_peaks.mem_process_mb.toFixed(1)} MB</span>
                   </div>
                   <div className="scenario-script-detail-card">
@@ -1200,7 +1224,7 @@ export default function TestExecutionArchive({
 
               {showReportMetadataView && <TelemetryPolicy evidence={archiveReport.telemetry_policy} />}
               {showReportMetadataView && <TelemetryPolicySegmentList segments={archiveReport.telemetry_policy_segments ?? test.telemetry_policy_segments} />}
-              {showReportMetadataView && <RunInputsSummary inputs={runInputs} headingLevel={3} className="archive-metadata-summary" />}
+              {showReportMetadataView && !deduplicateExecutionMetadata && <RunInputsSummary inputs={runInputs} headingLevel={3} className="archive-metadata-summary" />}
               {showReportMetadataView && <LiveTableReportSummary tables={archiveReport.manifest.provenance?.live_tables} projectTables={archiveReport.manifest.provenance?.project_live_tables} projectId={archiveReport.manifest.provenance?.project_id} />}
               {showReportMetadataView && (
                 <section className="archive-metadata-summary" aria-label="Archive metadata summary">
@@ -1224,45 +1248,52 @@ export default function TestExecutionArchive({
                     ))}
                   </div>
                   {/* The archived run's own group and run-level rows (masked), resolved the way it ran, over the script layer its manifest recorded. */}
-                  <div className="advanced-group-table-wrap archive-effective-runtime">
-                    <EffectiveRuntimeSettingsView
-                      groups={withManifestScriptConfigs(effectiveRuntimeGroupSources(archiveReport.manifest.provenance?.groups), manifest?.test_id === archiveReport.manifest.test_id ? manifest : null)}
-                      scenarioRow={archiveReport.manifest.provenance?.runtime_settings}
-                      scenarioRowLabel={RUN_DEFAULT_LABEL}
-                      headingLevel={3}
-                      showAllToggle
-                    />
-                  </div>
-                  <MonitorRuleResults results={archiveReport.manifest.monitor_rule_results} />
-                  <PrometheusArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} /><ElasticArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} /><MonitorArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} />
-                  <CaptureArchiveSummary report={archiveReport} />
-                  {(archiveReport.elk_samples?.length || 0) > 0 && (
-                    <div className="advanced-group-table-wrap">
-                      <h3>Elastic evidence</h3>
-                      <p className="scenario-script-status">Bounded, deduplicated, redacted log samples captured during the run.</p>
-                      <table className="advanced-group-table">
-                        <thead><tr><th>Time</th><th>Level</th><th>Message</th><th>Trace</th></tr></thead>
-                        <tbody>{archiveReport.elk_samples?.map((sample, index) => (
-                          <tr key={sample.id || `${sample.timestamp}-${index}`}>
-                            <td>{sample.timestamp ? formatDateTime(sample.timestamp, { seconds: true }) : '—'}</td>
-                            <td>{sample.level || '—'}</td>
-                            <td>{sample.message || '—'}</td>
-                            <td>{sample.trace_id || '—'}</td>
-                          </tr>
-                        ))}</tbody>
-                      </table>
+                  {!deduplicateExecutionMetadata && (
+                    <div className="advanced-group-table-wrap archive-effective-runtime">
+                      <EffectiveRuntimeSettingsView
+                        groups={withManifestScriptConfigs(effectiveRuntimeGroupSources(archiveReport.manifest.provenance?.groups), manifest?.test_id === archiveReport.manifest.test_id ? manifest : null)}
+                        scenarioRow={archiveReport.manifest.provenance?.runtime_settings}
+                        scenarioRowLabel={RUN_DEFAULT_LABEL}
+                        headingLevel={3}
+                        showAllToggle
+                      />
                     </div>
                   )}
-                  {(archiveReport.dynatrace_evidence?.length || 0) > 0 && (
-                    <div className="advanced-group-table-wrap">
-                      <h3>Dynatrace evidence</h3>
-                      <p className="scenario-script-status">Bounded, deduplicated, redacted problem summaries and Grail log samples captured during the run.</p>
-                      <table className="advanced-group-table">
-                        <thead><tr><th>Type</th><th>Time</th><th>Status</th><th>Summary</th><th>Correlation</th></tr></thead>
-                        <tbody>{archiveReport.dynatrace_evidence?.map((record, index) => <tr key={`${record.type}-${record.problem?.id || record.log?.trace_id || index}`}><td>{record.log ? 'Log sample' : record.problem ? 'Problem summary' : record.type}</td><td>{record.log?.timestamp ? formatDateTime(record.log.timestamp, { seconds: true }) : record.problem?.start_time ? formatDateTime(record.problem.start_time, { seconds: true }) : '—'}</td><td>{record.log?.status || record.problem?.severity || record.problem?.status || '—'}</td><td>{record.log?.message || record.problem?.title || '—'}</td><td>{record.log?.trace_id || record.problem?.affected_entity || '—'}</td></tr>)}</tbody>
-                      </table>
-                    </div>
-                  )}
+                  <details className="run-execution-records" data-report-focus="monitor-evidence" open>
+                    <summary>Monitor and observability evidence</summary>
+                    <MonitorRuleResults results={archiveReport.manifest.monitor_rule_results} />
+                    <PrometheusArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} />
+                    <ElasticArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} hideDuplicateFileDownloads={Boolean(archiveReport.manifest.monitor_coverage?.some(source => source.appdynamics || source.dynatrace) || (archiveReport.monitor_diagnostics || []).length > 0)} />
+                    <MonitorArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} />
+                    <CaptureArchiveSummary report={archiveReport} />
+                    {(archiveReport.elk_samples?.length || 0) > 0 && (
+                      <div className="advanced-group-table-wrap">
+                        <h3>Elastic evidence</h3>
+                        <p className="scenario-script-status">Bounded, deduplicated, redacted log samples captured during the run.</p>
+                        <table className="advanced-group-table">
+                          <thead><tr><th>Time</th><th>Level</th><th>Message</th><th>Trace</th></tr></thead>
+                          <tbody>{archiveReport.elk_samples?.map((sample, index) => (
+                            <tr key={sample.id || `${sample.timestamp}-${index}`}>
+                              <td>{sample.timestamp ? formatDateTime(sample.timestamp, { seconds: true }) : '—'}</td>
+                              <td>{sample.level || '—'}</td>
+                              <td>{sample.message || '—'}</td>
+                              <td>{sample.trace_id || '—'}</td>
+                            </tr>
+                          ))}</tbody>
+                        </table>
+                      </div>
+                    )}
+                    {(archiveReport.dynatrace_evidence?.length || 0) > 0 && (
+                      <div className="advanced-group-table-wrap">
+                        <h3>Dynatrace evidence</h3>
+                        <p className="scenario-script-status">Bounded, deduplicated, redacted problem summaries and Grail log samples captured during the run.</p>
+                        <table className="advanced-group-table">
+                          <thead><tr><th>Type</th><th>Time</th><th>Status</th><th>Summary</th><th>Correlation</th></tr></thead>
+                          <tbody>{archiveReport.dynatrace_evidence?.map((record, index) => <tr key={`${record.type}-${record.problem?.id || record.log?.trace_id || index}`}><td>{record.log ? 'Log sample' : record.problem ? 'Problem summary' : record.type}</td><td>{record.log?.timestamp ? formatDateTime(record.log.timestamp, { seconds: true }) : record.problem?.start_time ? formatDateTime(record.problem.start_time, { seconds: true }) : '—'}</td><td>{record.log?.status || record.problem?.severity || record.problem?.status || '—'}</td><td>{record.log?.message || record.problem?.title || '—'}</td><td>{record.log?.trace_id || record.problem?.affected_entity || '—'}</td></tr>)}</tbody>
+                        </table>
+                      </div>
+                    )}
+                  </details>
                 </section>
               )}
             </>
@@ -1270,6 +1301,7 @@ export default function TestExecutionArchive({
 
           {showLoadImpactView && (
               <LoadImpactHeatmap
+                runId={test.id}
                 points={loadImpactData}
                 loading={loadImpactLoading}
                 error={loadImpactError}
@@ -1296,7 +1328,7 @@ export default function TestExecutionArchive({
                           <th>Pattern</th>
                           <th>Occurrences</th>
                           <th>First seen</th>
-                          <th>Latest Seen</th>
+                          <th>Latest seen</th>
                           <th>Actions</th>
                           <th>Snapshot</th>
                         </tr>
@@ -1434,7 +1466,7 @@ export default function TestExecutionArchive({
             </div>
           )}
 
-          {view === 'report-summary-timeline' && !hideReportExports && archiveReport && <><PrometheusArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} /><ElasticArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} /><MonitorArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} /></>}
+          {view === 'report-summary-timeline' && !hideReportExports && archiveReport && <><PrometheusArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} /><ElasticArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} hideDuplicateFileDownloads={Boolean(archiveReport.manifest.monitor_coverage?.some(source => source.appdynamics || source.dynatrace) || (archiveReport.monitor_diagnostics || []).length > 0)} /><MonitorArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} /></>}
           {showReportSummaryTimelineView && (
             summaryTimelineEntriesAll.length > 0 ? (
               <div className="tx-section archive-summary-section">
@@ -1461,16 +1493,16 @@ export default function TestExecutionArchive({
                   <p className="scenario-script-status">No intervals with errors.</p>
                 ) : (
                   <>
-                    <table className="tx-table">
+                    <table className="tx-table" data-table-pagination="off">
                       <thead>
                         <tr>
-                          <th>Bucket</th>
-                          <th>Active VUsers</th>
-                          <th>TPS</th>
-                          <th>P95</th>
-                          <th>Error rate</th>
-                          <th>Total Tx</th>
-                          <th>Total Errors</th>
+                          <th scope="col">Bucket</th>
+                          <th scope="col">Active VUsers</th>
+                          <th scope="col">TPS</th>
+                          <th scope="col">P95 (ms)</th>
+                          <th scope="col">Error rate</th>
+                          <th scope="col">Total Tx</th>
+                          <th scope="col">Total Errors</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1600,7 +1632,7 @@ export default function TestExecutionArchive({
                     </div>
                   )}
 
-                  {archiveAnalysis && archiveAnalysis.transactions.length > 0 && (
+                  {!hideReportExports && archiveAnalysis && archiveAnalysis.transactions.length > 0 && (
                     <div className="archive-analysis-drilldown">
                       <div className="archive-section-header archive-subsection-header">
                         <div>
@@ -2050,15 +2082,15 @@ export default function TestExecutionArchive({
                 <p className="scenario-script-status">No archived transactions loaded for this action.</p>
               ) : (
                 <div className="archive-events-table-wrap">
-                  <table className="tx-table archive-events-table">
+                  <table className="tx-table archive-events-table" data-table-pagination="off">
                     <thead>
                       <tr>
-                        <th>{renderArchiveSortButton('time', 'Time')}</th>
-                        <th>{renderArchiveSortButton('status', 'Status')}</th>
-                        <th>{renderArchiveSortButton('duration', 'Duration')}</th>
-                        <th>{renderArchiveSortButton('bytes', 'Bytes')}</th>
-                        <th>{renderArchiveSortButton('error', 'Error')}</th>
-                    <th><span className="sr-only">Actions</span></th>
+                        <th scope="col" aria-sort={archiveAriaSort('time')}>{renderArchiveSortButton('time', 'Time')}</th>
+                        <th scope="col" aria-sort={archiveAriaSort('status')}>{renderArchiveSortButton('status', 'Status')}</th>
+                        <th scope="col" aria-sort={archiveAriaSort('duration')}>{renderArchiveSortButton('duration', 'Duration')}</th>
+                        <th scope="col" aria-sort={archiveAriaSort('bytes')}>{renderArchiveSortButton('bytes', 'Bytes')}</th>
+                        <th scope="col" aria-sort={archiveAriaSort('error')}>{renderArchiveSortButton('error', 'Error')}</th>
+                    <th scope="col"><span className="sr-only">Actions</span></th>
                       </tr>
                       <tr className="archive-column-filter-row">
                         <th>
@@ -2195,7 +2227,7 @@ export default function TestExecutionArchive({
                               </td>
                             </tr>
                             {isExpanded && hasInspectDetails && (
-                              <tr className="archive-event-detail-row">
+                              <tr className="archive-event-detail-row" data-table-detail="true">
                                 <td colSpan={6}>
                                   <div className="archive-event-detail-grid">
                                   {hasSnapshot && snapshotSections.length > 0 && (

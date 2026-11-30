@@ -47,7 +47,7 @@ function RowDrawer({ diff, statistic }: { diff: AnatomyRowDiff | undefined; stat
   return <section aria-label={`${name} phase change`} className="bc-anatomy-row">
     <h4>{diff.pair.other ? 'Other requests' : name}</h4>
     <p>{diff.outcome === 'added' ? 'Only in this run.' : diff.outcome === 'removed' ? 'Only in the baseline.' : diff.pair.match === 'action_occurrence' ? 'Matched by action and occurrence: the step number changed.' : 'Matched by step, action and occurrence.'}</p>
-    <div className="bc-table-scroll"><table>
+    <div className="bc-table-scroll"><table data-table-pagination="off">
       <caption className="sr-only">{label} of each phase</caption>
       <thead><tr><th scope="col">{label}</th><th scope="col">Baseline</th><th scope="col">This run</th><th scope="col">Change</th></tr></thead>
       <tbody>
@@ -122,7 +122,7 @@ export function AnatomyDiffSection({ row, snapshot, anatomy, onRetry }: Props) {
         drawer={<RowDrawer key={selectedId || ''} diff={selected} statistic={statistic} />}
         emptyMessage="Neither run recorded request rows for this transaction."
       />
-      {facts.mean && <div className="bc-table-scroll"><table aria-label="Mean time by phase">
+      {facts.mean && <div className="bc-table-scroll"><table data-table-pagination="off" aria-label="Mean time by phase">
         <caption className="bc-anatomy-caption">Mean per matched instance: baseline {formatMeanCoverage(facts.mean.coverage.baseline)}, this run {formatMeanCoverage(facts.mean.coverage.current)}{facts.mean.lowCoverage ? '. Low match coverage: shares withheld' : ''}. The changes add up to the mean duration change.</caption>
         <thead><tr><th scope="col">Mean per instance</th><th scope="col">Baseline</th><th scope="col">This run</th><th scope="col">Change</th><th scope="col">Share of change</th></tr></thead>
         <tbody>

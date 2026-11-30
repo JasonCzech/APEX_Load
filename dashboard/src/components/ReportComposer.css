@@ -1,10 +1,10 @@
 .report-composer-overlay {
   position: fixed;
   inset: 0;
-  z-index: 200;
+  z-index: var(--z-modal, 220);
   display: flex;
   flex-direction: column;
-  background: #2b2f36;
+  background: var(--bg-primary, #0b0c10);
 }
 
 .report-toolbar {
@@ -13,7 +13,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 10px 16px;
-  background: var(--bg-card, #1b1e24);
+  background: var(--bg-secondary, #1b1e24);
   border-bottom: 1px solid var(--border, #333);
   flex-wrap: wrap;
 }
@@ -63,13 +63,13 @@
 }
 
 .report-status {
-  color: #e6e6e6;
+  color: var(--text-primary, #e6e6e6);
   text-align: center;
   margin-top: 40px;
 }
 
 .report-status.report-error {
-  color: #ff9b9b;
+  color: var(--danger-text, #ff9b9b);
 }
 
 /* The printable "paper" — a self-contained light theme so the on-screen
@@ -94,6 +94,7 @@
   --bg-card: var(--surface);
   --bg-hover: #f1f5f9;
   --accent-text: var(--accent);
+  --warning-text: #b45309;
   --chart-1: #1b50a9;
   --chart-2: #36772f;
   --chart-3: #da772f;
