@@ -190,10 +190,20 @@ ends too late for the leader to renew its lease before the generators' term
 runs out. (A leader whose renewal fails with an error retries every 2 seconds
 instead of waiting for the next 10-second renewal, so a database outage that
 refuses connections, spans two renewals and ends a few seconds before the
-lease would expire usually leaves the term in place. A renewal that hangs
-instead, for example on a network path that drops packets, waits up to the
-leader's local lease deadline before it is retried, so the term usually
-lapses.) The leader rebinds the term itself, usually within a few seconds.
+lease would expire usually leaves the term in place. A renewal attempt that
+hangs instead, for example on a pooled connection left dead by a PostgreSQL
+failover whose old address now drops packets, is given up after 5 seconds
+(longer on a database link whose recent lease calls were slow), its
+connection is discarded, and the retry 2 seconds later opens a new one, so a
+database that answers new connections keeps the lease. The attempt that
+cannot be followed by another before the last 3 seconds of the lease waits
+for the rest of it, so a renewal queued behind the lease row's lock still
+lands. If the database answers no renewal before the leader's local lease
+deadline, the leader loses the lease rather than rotating its term: it stops
+its fail-policy and local runs, leaves armed continue-policy runs to their
+generators, and the next acquisition, by any controller, is one generation
+higher. See [HA Controller Behavior](#ha-controller-behavior).) A leader that kept
+its lease rebinds the generators' term itself, usually within a few seconds.
 
 A run held as interrupted (`STOPPING` while it waits for its generators to
 confirm the stop, or for the attestation at

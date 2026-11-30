@@ -230,14 +230,21 @@ func TestExecutionLeadershipBoundsLeaseCallsByTheUsefulWindow(t *testing.T) {
 	leadership.now = func() time.Time { return localNow }
 	leadership.tick() // acquisition: useful for one TTL
 	localNow = start.Add(10 * time.Second)
-	leadership.tick() // renewal: useful until the current deadline, 20 s away
+	// Renewal: useful until the current deadline, 20 s away, but bounded to
+	// one 5 s attempt while time remains for another (a hung attempt is
+	// retried within the term).
+	leadership.tick()
+	// The renewal moved the deadline to 40 s. At 32 s the attempt is the
+	// term's last one and gets the remaining 8 s.
+	localNow = start.Add(32 * time.Second)
+	leadership.tick()
 	store.mu.Lock()
 	timeouts := append([]time.Duration(nil), store.callTimeouts...)
 	store.mu.Unlock()
-	if len(timeouts) != 2 {
-		t.Fatalf("lease calls = %d, want 2", len(timeouts))
+	if len(timeouts) != 3 {
+		t.Fatalf("lease calls = %d, want 3", len(timeouts))
 	}
-	for i, want := range []time.Duration{30 * time.Second, 20 * time.Second} {
+	for i, want := range []time.Duration{30 * time.Second, 5 * time.Second, 8 * time.Second} {
 		if timeouts[i] <= 0 || timeouts[i] > want || timeouts[i] < want-2*time.Second {
 			t.Fatalf("lease call %d timeout = %s, want about %s", i, timeouts[i], want)
 		}

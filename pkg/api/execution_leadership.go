@@ -33,6 +33,18 @@ const (
 	// minExecutionLeaseCallTimeout is the shortest wait a renewal is given,
 	// however close the current local deadline is.
 	minExecutionLeaseCallTimeout = time.Second
+	// executionLeaseRenewAttemptDivisor sets a renewal attempt's bound while
+	// time remains for another attempt: a sixth of the TTL (5 s by default),
+	// so a renewal that hangs (a dead pooled connection) is given up and
+	// retried on a fresh one within the term (renewAttemptTimeoutLocked).
+	executionLeaseRenewAttemptDivisor = 6
+	// executionLeaseRenewAttemptLatencyFactor scales the slowest recent lease
+	// call into a renewal attempt's bound, so a slow but working database
+	// link (whose retry also opens a connection) is not cut.
+	executionLeaseRenewAttemptLatencyFactor = 4
+	// executionLeaseCallLatencySamples is how many recent completed lease
+	// calls renewAttemptTimeoutLocked considers.
+	executionLeaseCallLatencySamples = 4
 )
 
 // executionLeaseStore is the compatibility subset of storage.Store used for
@@ -213,6 +225,13 @@ type executionLeadership struct {
 	// collapse into one; at most maxTaintedLeaseAttemptRanges of them
 	// (taintLeaseTokenLocked). Guarded by mu; cleared when the replica leads.
 	taintedLeaseAttempts []leaseAttemptRange
+	// leaseCallLatencies holds how long the most recent lease calls that
+	// completed (without an error) took, by the process clock;
+	// leaseCallLatencyNext is the slot the next one overwrites (guarded by
+	// mu). They raise a renewal attempt's bound on a slow link
+	// (renewAttemptTimeoutLocked).
+	leaseCallLatencies   [executionLeaseCallLatencySamples]time.Duration
+	leaseCallLatencyNext int
 	tickMu               sync.Mutex
 }
 
@@ -545,6 +564,8 @@ func (l *executionLeadership) Run(ctx context.Context) {
 	// next tick can come after the generators' execution epoch has lapsed,
 	// although the store is back several seconds earlier. Renewing as soon as
 	// it answers lets the epoch keeper extend the epoch under the same term.
+	// A renewal attempt given up at its bound (leaseCallTimeoutLocked), such
+	// as one hung on a dead connection, is retried the same way.
 	var retryTimer *time.Timer
 	var retryC <-chan time.Time
 	armRetry := func(soon bool) {
@@ -651,15 +672,18 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 	// Everything this attempt waits for the store (the call and, after a
 	// refusal, the holder read) shares one budget, so a tick holds tickMu no
 	// longer than one call timeout for it.
-	callDeadline := time.Now().Add(callTimeout)
+	callStarted := time.Now()
+	callDeadline := callStarted.Add(callTimeout)
 	var leaseTerm *storage.SchedulerLease
 	var acquired bool
 	var err error
 	callTimedOut := false
 	if contextStore, ok := l.store.(executionLeaseTermContextStore); ok {
-		// A renewal that cannot land before this replica's current deadline (or
-		// an acquisition that cannot land within one TTL of being sent) is
-		// useless, so it is not allowed to wait for the lease row any longer.
+		// An acquisition that cannot land within one TTL of being sent, or a
+		// renewal that cannot land before this replica's current deadline, is
+		// useless. A renewal attempt is bounded tighter while time remains
+		// for another (leaseCallTimeoutLocked): one that hangs is given up,
+		// its connection discarded, and the retry Run arms tries again.
 		callCtx, cancel := context.WithDeadline(context.Background(), callDeadline)
 		acquired, leaseTerm, err = contextStore.TryAcquireSchedulerLeaseTermContext(callCtx, executionLeaseName, leaseOwnerID, requestStartedAt, l.ttl)
 		callTimedOut = err != nil && callCtx.Err() != nil
@@ -684,6 +708,9 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 	// may have), release only its exact owner token; the next tick will rotate
 	// to a fresh acquisition token.
 	l.mu.Lock()
+	if err == nil {
+		l.recordLeaseCallLatencyLocked(time.Since(callStarted))
+	}
 	refusalBlocked := false
 	if !wasLeader {
 		switch {
@@ -767,9 +794,12 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 		if steppedDown {
 			slog.Warn("execution leadership lost after lease renewal errors", "owner", leaseOwnerID)
 		}
-		slog.Warn("execution lease renewal failed", "owner", leaseOwnerID, "err", err)
+		slog.Warn("execution lease renewal failed", "owner", leaseOwnerID, "err", err, "timed_out", callTimedOut, "call_timeout", callTimeout)
 		// Still leading under this term: retry soon rather than on the next
-		// renewal tick (Run).
+		// renewal tick (Run). That includes an attempt given up at its bound
+		// (leaseCallTimeoutLocked) while time remained: the retry runs on
+		// another connection, because the store's driver discards the
+		// connection of a cancelled statement.
 		return heldByThisEpoch
 	}
 	if !acquired {
@@ -1242,24 +1272,77 @@ func (l *executionLeadership) ownLeaseAttemptLocked(ownerID string) (uint64, boo
 	return attempt, true
 }
 
-// leaseCallTimeoutLocked bounds one acquire or renew call. A renewal is only
-// useful before the current local deadline (the watchdog steps down then);
-// an acquisition is only useful within one TTL of being sent (tick discards a
-// later response). A renewal sent just before the deadline still gets a short
+// leaseCallTimeoutLocked bounds one acquire or renew call. An acquisition is
+// only useful within one TTL of being sent (tick discards a later response),
+// and a renewal only before the current local deadline (the watchdog steps
+// down then). A renewal sent just before the deadline still gets a short
 // minimum window; if it lands after the watchdog has stepped down, tick
-// releases it as a stale response. l.mu must be held.
+// releases it as a stale response.
+//
+// While the term leaves time for another attempt, one renewal attempt is
+// bounded by renewAttemptTimeoutLocked instead of the whole remaining term.
+// A renewal that hangs (a pooled connection left dead by a database failover
+// that black-holes the old address) is then given up while the term goes on,
+// the driver discards its connection, and Run retries a failed renewal on a
+// short timer, on another connection. Before this bound such a renewal took
+// the whole term: it returned at the local deadline and the leader lost the
+// lease although the database answered a fresh connection all along.
+//
+// The attempt bound never costs a renewal that legitimately waits for the
+// lease row's lock (HA-19). A fenced transaction that can hold that lock is
+// ended at its writer's local deadline less the fence headroom
+// (fenceHeadroomLocked), by the client and by the server-side limits the
+// fence sets, and a writer past it is refused before it locks the row. This
+// leader's own fenced transactions therefore end a headroom before its
+// deadline; a deposed replica's ended before its lease expired in the
+// database, so before this term began (one that froze holding the lock is
+// what the takeover eviction is for). The PostgreSQL lease statement's own
+// lock_timeout follows each attempt's deadline (postgresLeaseLockBudget), so
+// a renewal attempt given up does not stay queued for the row either. The
+// term's final headroom is then free of this leader's fenced lock holders.
+// An attempt whose bounded end would not leave the retry delay before that
+// window (remaining at most the attempt bound + the retry delay + the
+// headroom) is the term's last one and gets all the remaining time, so an
+// attempt is waiting for the row through that window and lands in it, as the
+// single unbounded renewal did before. An attempt that gave up and queued
+// again lost its place in the lock queue, but what it waited behind cannot
+// outlast the window either. l.mu must be held.
 func (l *executionLeadership) leaseCallTimeoutLocked(wasLeader bool, requestStartedAt time.Time) time.Duration {
 	timeout := l.ttl
 	if timeout <= 0 {
 		timeout = defaultExecutionLeaseTTL
 	}
-	if wasLeader && !l.localLeaseDeadline.IsZero() {
-		floor := min(timeout, minExecutionLeaseCallTimeout)
-		if remaining := l.localLeaseDeadline.Sub(requestStartedAt); remaining < timeout {
-			timeout = max(remaining, floor)
-		}
+	if !wasLeader || l.localLeaseDeadline.IsZero() {
+		return timeout
 	}
-	return timeout
+	floor := min(timeout, minExecutionLeaseCallTimeout)
+	remaining := min(l.localLeaseDeadline.Sub(requestStartedAt), timeout)
+	attempt := l.renewAttemptTimeoutLocked(timeout, floor)
+	if remaining > attempt+l.renewRetryInterval()+l.fenceHeadroomLocked() {
+		return attempt
+	}
+	return max(remaining, floor)
+}
+
+// renewAttemptTimeoutLocked is the bound of one renewal attempt that is not
+// the term's last (leaseCallTimeoutLocked): a sixth of the TTL, at least
+// the minimum call timeout, and at least four times the slowest of the
+// recent completed lease calls, so a slow but working link, whose retry also
+// has to open a connection, is not cut short. ttl and floor are
+// leaseCallTimeoutLocked's. l.mu must be held.
+func (l *executionLeadership) renewAttemptTimeoutLocked(ttl, floor time.Duration) time.Duration {
+	attempt := max(ttl/executionLeaseRenewAttemptDivisor, floor)
+	for _, latency := range l.leaseCallLatencies {
+		attempt = max(attempt, executionLeaseRenewAttemptLatencyFactor*latency)
+	}
+	return attempt
+}
+
+// recordLeaseCallLatencyLocked records how long a lease call that completed
+// took. l.mu must be held.
+func (l *executionLeadership) recordLeaseCallLatencyLocked(latency time.Duration) {
+	l.leaseCallLatencies[l.leaseCallLatencyNext] = max(latency, 0)
+	l.leaseCallLatencyNext = (l.leaseCallLatencyNext + 1) % len(l.leaseCallLatencies)
 }
 
 // executionFenceToken returns the durable lease token for the current epoch.
