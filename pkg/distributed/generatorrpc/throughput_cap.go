@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"strings"
+	"sync"
 
 	pb "github.com/jasonczech/apexload/api/proto"
 	"github.com/jasonczech/apexload/pkg/engine"
@@ -49,22 +50,29 @@ func (service *Service) SetThroughputCap(ctx context.Context, request *pb.Throug
 	if tps := request.GetTps(); request.GetEnabled() && (tps < 0 || math.IsNaN(tps) || math.IsInf(tps, 0)) {
 		return nil, status.Error(codes.InvalidArgument, "tps must be a finite, non-negative rate")
 	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return nil, status.FromContextError(err).Err()
-		}
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	// Check and write are one step relative to other caps: a request that
-	// passed generation N's fence just before a claim at N+1 adopted the run
-	// lands before, never after, the new term's cap. The engine write itself
-	// stays outside service.mu.
-	service.throughputCapMu.Lock()
-	defer service.throughputCapMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
+	// Check and write are one step relative to the run's other caps: a request
+	// that passed generation N's fence just before a claim at N+1 adopted the
+	// run lands before, never after, the new term's cap for that run. The lock
+	// is the run's own, so a slow engine write of one run does not hold up the
+	// caps of another, and a request whose caller gave up while it waited is
+	// dropped without touching the engine. The engine write itself stays
+	// outside service.mu.
+	release, err := service.throughputCapLocks.acquire(ctx, request.GetTestId())
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	// The execution's fields are written under service.mu (a source-plan
 	// owner attaches its engine at commit), so read them under it, in the same
 	// critical section as the fences.
 	service.mu.RLock()
-	err := service.validateRunMutationTokenLocked(request.GetTestId(), request.GetExecutionGeneration(), request.GetRunSupervisionToken())
+	err = service.validateRunMutationTokenLocked(request.GetTestId(), request.GetExecutionGeneration(), request.GetRunSupervisionToken())
 	if err == nil {
 		// The epoch-session fence of every run mutation (HA-06): only the
 		// controller holding the current, unexpired execution generation may
@@ -96,6 +104,61 @@ func (service *Service) SetThroughputCap(ctx context.Context, request *pb.Throug
 		return nil, status.Errorf(codes.FailedPrecondition, "set throughput cap: %v", err)
 	}
 	return &pb.ThroughputCapAck{Accepted: true}, nil
+}
+
+// throughputCapRunLocks is a keyed lock, one per run (test ID), whose wait
+// honors the caller's context. An entry lives only while a request holds or
+// waits for it.
+type throughputCapRunLocks struct {
+	mu    sync.Mutex
+	byRun map[string]*throughputCapRunLock
+}
+
+type throughputCapRunLock struct {
+	slot chan struct{}
+	refs int
+}
+
+// acquire takes the run's lock, or returns the context's status error if ctx
+// ends first. The returned release must be called exactly once.
+func (locks *throughputCapRunLocks) acquire(ctx context.Context, testID string) (func(), error) {
+	locks.mu.Lock()
+	if locks.byRun == nil {
+		locks.byRun = make(map[string]*throughputCapRunLock)
+	}
+	lock := locks.byRun[testID]
+	if lock == nil {
+		lock = &throughputCapRunLock{slot: make(chan struct{}, 1)}
+		locks.byRun[testID] = lock
+	}
+	lock.refs++
+	locks.mu.Unlock()
+	select {
+	case lock.slot <- struct{}{}:
+	case <-ctx.Done():
+		locks.drop(testID, lock)
+		return nil, status.FromContextError(ctx.Err()).Err()
+	}
+	// The caller may have given up while this request waited; the slot was
+	// free at the same moment, and select picks either.
+	if err := ctx.Err(); err != nil {
+		<-lock.slot
+		locks.drop(testID, lock)
+		return nil, status.FromContextError(err).Err()
+	}
+	return func() {
+		<-lock.slot
+		locks.drop(testID, lock)
+	}, nil
+}
+
+func (locks *throughputCapRunLocks) drop(testID string, lock *throughputCapRunLock) {
+	locks.mu.Lock()
+	defer locks.mu.Unlock()
+	lock.refs--
+	if lock.refs == 0 && locks.byRun[testID] == lock {
+		delete(locks.byRun, testID)
+	}
 }
 
 // SetThroughputCap moves a running group's throughput cap on the generator.

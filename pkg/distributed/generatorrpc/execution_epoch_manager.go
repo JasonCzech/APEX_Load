@@ -374,7 +374,7 @@ func (manager *executionEpochManager) validateMutationLocked(generation uint64, 
 		return status.Error(codes.FailedPrecondition, "durable execution epoch state is unavailable")
 	}
 	if manager.pendingPersistence != nil {
-		return status.Error(codes.Unavailable, "execution generation transition is being persisted")
+		return status.Error(codes.Unavailable, ExecutionGenerationTransitionPersistingMessage)
 	}
 	if generation == 0 {
 		if manager.executionGeneration != 0 {
@@ -389,7 +389,7 @@ func (manager *executionEpochManager) validateMutationLocked(generation uint64, 
 		return status.Error(codes.FailedPrecondition, ExecutionGenerationSessionExpiredMessage)
 	}
 	if manager.executionEpochFencing {
-		return status.Error(codes.Unavailable, "previous execution generation is still being fenced")
+		return status.Error(codes.Unavailable, ExecutionGenerationFencingMessage)
 	}
 	return nil
 }

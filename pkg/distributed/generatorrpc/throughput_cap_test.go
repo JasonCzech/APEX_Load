@@ -274,3 +274,82 @@ func TestThroughputCapFollowsTheCurrentEpochSession(t *testing.T) {
 		t.Fatal("a cap was accepted for a run that ended")
 	}
 }
+
+// The cap's check-and-write lock is per run: while one run's cap is held up
+// (a slow engine write), another run's cap is applied, a cap for the same run
+// waits its turn, and a waiter whose caller gave up returns without touching
+// the engine.
+func TestThroughputCapLockIsPerRunAndHonorsTheCallersDeadline(t *testing.T) {
+	service := newIsolatedService(t, 10, WithExecution())
+	if ack := claimEpoch(t, service, 3, time.Minute); !ack.GetAccepted() {
+		t.Fatalf("claim generation 3 rejected: %s", ack.GetErrorMessage())
+	}
+	runEngine, otherEngine := throughputCapTestEngine(t), throughputCapTestEngine(t)
+	service.mu.Lock()
+	for id, mge := range map[string]*engine.MultiGroupEngine{"run": runEngine, "other": otherEngine} {
+		service.assignments[id] = assignedTest{testID: id, executionGeneration: 3, groups: map[string]int32{"group": 1}}
+		service.executions[id] = map[string]*groupExecution{"group": {groupName: "group", executionGeneration: 3, engine: mge}}
+	}
+	service.mu.Unlock()
+	capRequest := func(id string, tps float64) *pb.ThroughputCapRequest {
+		return &pb.ThroughputCapRequest{TestId: id, ExecutionGeneration: 3, GroupName: "group", Enabled: true, Tps: tps}
+	}
+
+	// A cap for "run" is in flight and holds that run's lock.
+	release, err := service.throughputCapLocks.acquire(context.Background(), "run")
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+
+	// Another run's cap is not held up by it.
+	otherCtx, cancelOther := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelOther()
+	if _, err := service.SetThroughputCap(otherCtx, capRequest("other", 6)); err != nil {
+		t.Fatalf("another run's cap while run's cap is held = %v, want accepted", err)
+	}
+	requireThroughputCap(t, otherEngine, 6, "another run")
+
+	// A cap for the same run whose caller times out returns the deadline and
+	// leaves the engine alone.
+	shortCtx, cancelShort := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancelShort()
+	started := time.Now()
+	if _, err := service.SetThroughputCap(shortCtx, capRequest("run", 9)); status.Code(err) != codes.DeadlineExceeded {
+		t.Fatalf("a waiting cap past its deadline = %v, want DeadlineExceeded", err)
+	}
+	if waited := time.Since(started); waited > time.Second {
+		t.Fatalf("the waiting cap returned after %v, want about its 50ms deadline", waited)
+	}
+	if _, enabled := runEngine.GroupThroughputCap("group"); enabled {
+		t.Fatal("a cap whose caller gave up was applied")
+	}
+
+	// A cap for the same run with time to wait lands only after the held one.
+	done := make(chan error, 1)
+	go func() {
+		_, err := service.SetThroughputCap(context.Background(), capRequest("run", 4))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("a cap for the same run did not wait for the held one: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	release()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("the waiting cap = %v, want accepted", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waiting cap never ran after the lock was released")
+	}
+	requireThroughputCap(t, runEngine, 4, "after the held cap")
+
+	service.throughputCapLocks.mu.Lock()
+	left := len(service.throughputCapLocks.byRun)
+	service.throughputCapLocks.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("%d run locks left after every cap returned, want none", left)
+	}
+}
