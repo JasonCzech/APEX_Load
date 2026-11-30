@@ -15,6 +15,13 @@ func TestSchedulerLeaseStateContextReportsHeldReleasedAndMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
+	checkSchedulerLeaseStateContext(t, store)
+}
+
+// checkSchedulerLeaseStateContext is shared by the SQLite test above and its
+// postgres_integration variant.
+func checkSchedulerLeaseStateContext(t *testing.T, store *SQLiteStore) {
+	t.Helper()
 	ctx := context.Background()
 
 	if _, found, err := store.SchedulerLeaseStateContext(ctx, ExecutionLeaseName); err != nil || found {
