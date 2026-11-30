@@ -604,9 +604,9 @@ func readinessProbeFailureReason(err error) string {
 }
 
 // incompleteReadinessCheck supplies a safe result when a probe does not return
-// before the shared response deadline. Kubernetes and local in-memory cache
-// failures remain advisory; configured remote/unavailable dependencies fail
-// readiness closed.
+// before the shared response deadline. A slow Kubernetes API or cache (in
+// memory or Redis/Valkey) is advisory; a cache configuration error and the
+// other dependencies fail readiness closed.
 func (s *Server) incompleteReadinessCheck(name, reason string) SystemReadinessCheck {
 	status := readinessStatusNotReady
 	details := map[string]any{"reason": reason}
@@ -630,14 +630,17 @@ func (s *Server) incompleteReadinessCheck(name, reason string) SystemReadinessCh
 			message = "Kubernetes integration is not configured for this runtime"
 		}
 	case "cache_backend":
+		message = "cache backend probe did not complete before the response deadline"
 		if s != nil && s.cache != nil {
 			info := s.cache.Info()
 			details = mergeReadinessDetails(cacheReadinessDetails(info), details)
-			if info.ConfigError == "" && !cacheBackendIsRemote(info.Backend) {
-				status = readinessStatusDegraded
+			// The same verdict as a failed probe: a slow Redis/Valkey
+			// degrades readiness, a configuration error does not (HA-08).
+			status, _ = cacheBackendProbeFailureVerdict(info, reason, s.cacheProbeSucceeded.Load())
+			if status == readinessStatusDegraded && cacheBackendIsRemote(info.Backend) {
+				message = "cache backend probe did not complete before the response deadline; " + cacheBackendUnreachableMessage
 			}
 		}
-		message = "cache backend probe did not complete before the response deadline"
 	case "platform_integrations":
 		status = readinessStatusDegraded
 	}
@@ -749,18 +752,17 @@ func (s *Server) cacheBackendReadiness(ctx context.Context) SystemReadinessCheck
 	details := cacheReadinessDetails(info)
 	details["probe_latency_ms"] = roundMilliseconds(latency)
 	if err != nil {
-		status := readinessStatusDegraded
-		if info.ConfigError != "" || cacheBackendIsRemote(info.Backend) {
-			status = readinessStatusNotReady
-		}
-		details["reason"] = cacheProbeFailureReason(probeCtx, err, info)
+		reason := cacheProbeFailureReason(probeCtx, err, info)
+		details["reason"] = reason
+		status, message := cacheBackendProbeFailureVerdict(info, reason, s.cacheProbeSucceeded.Load())
 		return SystemReadinessCheck{
 			Name:    "cache_backend",
 			Status:  status,
-			Message: "cache backend probe failed",
+			Message: message,
 			Details: details,
 		}
 	}
+	s.cacheProbeSucceeded.Store(true)
 	message := "in-memory cache backend is ready"
 	if cacheBackendIsRemote(info.Backend) {
 		message = fmt.Sprintf("%s cache backend is reachable", info.Backend)
@@ -773,9 +775,48 @@ func (s *Server) cacheBackendReadiness(ctx context.Context) SystemReadinessCheck
 	}
 }
 
+// cacheBackendProbeFailureVerdict is the status of a cache probe that failed
+// (or did not complete) for reason. A broken install is not an outage: an
+// invalid configuration stays not_ready, and so does a Redis/Valkey that
+// refuses this controller's credentials or TLS settings while this process
+// has never reached it (wasReachable false), so a bad rollout stops at its
+// first replica. A refusal that starts after this controller had reached the
+// cache is a change on the Redis side (a regenerated key, an expired
+// certificate) that every replica sees at once: it degrades, like an outage,
+// so it does not take the whole fleet out of the Service. An unreachable or
+// slow Redis/Valkey degrades readiness too (HA-08): the execution lease and
+// every durable record live in the metadata store, so a controller whose
+// store is healthy keeps serving. A failed metadata store still makes the
+// aggregate not_ready on its own. (A wrong host or port, or a server that
+// requires TLS from a controller sending plain text, cannot always be told
+// from an outage, and degrades.) wasReachable is set by a successful
+// readiness probe or fan-out subscription.
+func cacheBackendProbeFailureVerdict(info CacheBackendInfo, reason string, wasReachable bool) (string, string) {
+	refused := reason == cacheRefusedAuthentication || reason == cacheRefusedTLS
+	switch {
+	case info.ConfigError != "":
+		return readinessStatusNotReady, "cache backend probe failed"
+	case refused && !wasReachable:
+		return readinessStatusNotReady, "cache backend refused this controller's credentials or TLS settings; check APEXLOAD_REDIS_URL and APEXLOAD_REDIS_TLS"
+	case refused:
+		return readinessStatusDegraded, "cache backend now refuses this controller's credentials or TLS settings (it accepted them before); " + cacheBackendUnreachableMessage
+	case cacheBackendIsRemote(info.Backend):
+		return readinessStatusDegraded, cacheBackendUnreachableMessage
+	default:
+		return readinessStatusDegraded, "cache backend probe failed"
+	}
+}
+
+// cacheBackendUnreachableMessage names what a controller without its shared
+// cache loses, so a degraded readiness says why it is degraded.
+const cacheBackendUnreachableMessage = "shared cache is unreachable: live updates from other controllers stop, and mutations sent with an Idempotency-Key, service-account API keys under a rate limit, and the CI token exchange are refused until it returns (run stop and abort, sign-in, and generator reconnects still work); the execution lease and stored data are unaffected"
+
 func cacheProbeFailureReason(ctx context.Context, err error, info CacheBackendInfo) string {
 	if info.ConfigError != "" {
 		return "configuration_invalid"
+	}
+	if refusal := cacheBackendRefusalReason(err); refusal != "" {
+		return refusal
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return "probe_timeout"

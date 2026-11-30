@@ -92,7 +92,10 @@ func (s *Server) allowReverseGatewayAttempt(w http.ResponseWriter, r *http.Reque
 	if limit <= 0 {
 		return true
 	}
-	allowed, remaining, err := s.cache.AllowRateLimit(r.Context(), key, limit, time.Minute)
+	// A reverse generator must reconnect while Redis/Valkey is down (HA-09):
+	// losing it fails its runs. This budget bounds churn, not guessing, so
+	// this controller meters it alone until the shared cache returns.
+	allowed, remaining, err := s.allowSharedOrLocalRateLimit(r.Context(), "generator_gateway", key, limit, time.Minute)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "generator gateway rate limit is unavailable")
 		return false

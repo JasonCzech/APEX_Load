@@ -23,7 +23,7 @@ Use `GET /api/v1/system/readiness` before adding a controller pod to service. Th
 | `kubernetes_api` | `ready` when Kubernetes restart/pod-watch integration is disabled, or when enabled with valid namespace and pod-list RBAC (`degraded` on advisory RBAC or API timeout) |
 | `metadata_store` | `ready`, `store_type=postgres`, migration version present, `lease_capability=true` |
 | `archive_writer` | `ready`, object backend configured, local staging directory writable |
-| `cache_backend` | `ready`, `cache_backend=redis`, Redis/Valkey URL configured, fanout channel visible |
+| `cache_backend` | `ready`, `cache_backend=redis`, Redis/Valkey URL configured, fanout channel visible (`degraded` while Redis/Valkey is unreachable; `not_ready` when the cache configuration is invalid or Redis/Valkey refuses the credentials or TLS settings of a controller that has not reached it since it started, including TLS against a server that does not speak TLS) |
 | `generator_rpc` | `ready`, or `degraded` only when a subset of configured load generators is temporarily unreachable |
 | `telemetry_fanout` | `ready`, WebSocket hub initialized and positive `metrics_interval_seconds` |
 | `auth_mode` | `ready` (`trusted_headers` or `oidc` in production; `dev` bypass or `local` test login reports `degraded`) |
@@ -31,7 +31,7 @@ Use `GET /api/v1/system/readiness` before adding a controller pod to service. Th
 | `github_enterprise` | `ready` when disabled or when enabled with configured authentication and token encryption (`not_ready` if enabled without auth or token encryption; `degraded` if Checks lack a GitHub App or a configured webhook secret env var is empty) |
 | `scheduler_state` | `ready`, or `degraded` when enabled schedules carry previous execution errors |
 
-`cache_backend=redis` returning `not_ready` means the controller should stay out of service. Redis is not durable state, but losing it in HA mode breaks shared live state, fanout, API-key throttling, and idempotency protection.
+A Redis/Valkey that cannot be reached or answers too slowly (`reason` `probe_failed`, `probe_timeout`, or `probe_canceled`) makes `cache_backend` `degraded`, and readiness still answers 200. The HA manifests use this route as the Kubernetes readiness probe, and the execution lease and every durable record are in PostgreSQL, so a Redis outage alone must not take every controller out of the Service at once. A PostgreSQL failure still makes `metadata_store` `not_ready` and readiness 503, with or without Redis. A broken cache setup is `not_ready`, so a bad rollout stops at its first replica: an invalid configuration (`reason` `configuration_invalid`), and, on a controller that has not reached Redis/Valkey since it started (no successful readiness probe or fan-out subscription yet), a refusal of its credentials (`authentication_failed`: a wrong password, `NOAUTH`, `NOPERM`) or of its TLS settings (`tls_failed`: an untrusted or mismatched certificate, a client certificate the server requires, or TLS enabled on the controller against a server that does not speak TLS). A refusal that starts after the controller had reached the cache (a key regenerated or a certificate expired on the Redis side, which every replica sees at once) reads as `degraded` with the same reason, so it does not take every controller out of the Service; fix the setting and restart the controllers. A wrong host or port, and a Redis/Valkey that requires TLS while the controller sends plain text, usually cannot be told from an outage and read as `degraded` (`probe_failed` or `probe_timeout`), so after a rollout check that `cache_backend` is `ready`, not only that readiness answers 200. A rollout done while Redis/Valkey is unreachable is not gated by the cache at all: its controllers go ready while the cache reads `degraded`, and if Redis/Valkey then refuses their settings when it returns, they all go `not_ready` together. Do not roll out while `cache_backend` is `degraded`, and confirm it is `ready` before finishing a rollout. What a controller loses while Redis is down is listed in [Redis Or Valkey Loss](#redis-or-valkey-loss).
 
 ### PostgreSQL Backup And Restore
 
@@ -62,6 +62,19 @@ Redis/Valkey stores ephemeral state only. A cache restart may lose:
 - idempotency reservations,
 - service-account rate-limit counters,
 - websocket fanout messages in flight.
+
+While Redis/Valkey is unreachable, every controller stays in service (`cache_backend` is `degraded`, readiness answers 200), the execution lease holds, and runs go on. What still depends on Redis/Valkey:
+
+| Path | During the outage |
+| --- | --- |
+| Test stop and abort (`POST /api/v1/tests/{id}/stop`, `/abort`), CI abort (`POST /api/v1/ci/runs/{id}/abort`), linked remote run stop and abort | Served. They never reserve an `Idempotency-Key`: a stop or abort is idempotent on its run, so a repeated one, during the outage or after it with the same key, answers 200 with the run's status instead of `409`. A service-account API key's rate limit is metered by each controller on its own for them while the store is down. |
+| Execution-plan run stop (`POST /api/v1/execution-plans/{id}/runs/{runId}/stop`) | Served without an `Idempotency-Key` (its key is still reserved, so a keyed one gets `503`; send it without the key, or stop the plan's tests with their own `/stop`). A service-account API key's rate limit is metered by each controller on its own. |
+| Other mutations sent with an `Idempotency-Key` | `503`. Send the request without the key, or retry after Redis/Valkey returns. Requests without a key, and the creates with their own stored idempotency (tests, CI runs, scripts, scenarios), are not affected. The dashboard's **Prepare** always sends a key (`POST /api/v1/tests/{id}/preparation`), so it is refused until Redis/Valkey returns. |
+| Requests with a service-account API key while `APEXLOAD_API_KEY_RATE_LIMIT_PER_MINUTE` is set | `503` (`service account rate-limit store unavailable`), except the run stops above. |
+| Reverse generator connections (`/api/v1/generator-gateway/connect`), OIDC sign-in, local sign-in | Served. Their rate limits are metered by each controller on its own until Redis/Valkey returns, so across the fleet a caller gets the limit once per controller. |
+| GitHub Actions OIDC token exchange (`POST /api/v1/auth/ci/github/exchange`) | `503`. Its rate limit and its token-replay protection need the shared store, so no CI token is issued; CI tokens already issued keep working (their requests do not use Redis/Valkey), and a job retried after the outage succeeds. |
+| Live updates in the dashboard | A WebSocket client sees only the events of the controller it is connected to: events from other controllers are not relayed, and those published during the outage are lost. A controller started while Redis/Valkey is down keeps retrying its fan-out subscription (capped exponential backoff with jitter, up to 30 s apart; the first failure is logged at WARN, later ones at most every 5 minutes) and relays again once it subscribes. A live subscription reconnects and resubscribes on its own. |
+| Entra directory search, client error reports, support-request throttling | `503` while their rate limit store is down. |
 
 Expected recovery:
 
@@ -1390,6 +1403,8 @@ Rollback expectations:
 | Failure | Detection | Recovery |
 | --- | --- | --- |
 | Metadata store unavailable | `metadata_store=not_ready`, API mutation errors | Restore database connectivity, then restart or let controller retry |
+| Redis/Valkey unreachable | `cache_backend=degraded` (readiness still 200), `redis fanout subscription unavailable` or rate-limit warnings in the controller log | Restore Redis/Valkey; controllers recover on their own. Until then, see [Redis Or Valkey Loss](#redis-or-valkey-loss) for what is refused |
+| Redis/Valkey refuses the controller | `cache_backend` with `reason` `authentication_failed` or `tls_failed`: `not_ready` (readiness 503) on a controller that has not reached the cache since it started (so all of them, when they were rolled out during a Redis/Valkey outage), `degraded` on one that had | Fix the password in `APEXLOAD_REDIS_URL` or the TLS setting (`APEXLOAD_REDIS_TLS`, `rediss://`), then restart the controllers |
 | Archive root unwritable | `archive_writer=not_ready`, run finalize failures | Fix permissions or storage mount, then rerun affected tests if evidence is incomplete |
 | All distributed generators unreachable | `generator_rpc=not_ready`, placement failures | Restore generator pods/services or switch to local execution only for small diagnostics |
 | Some generators unreachable | `generator_rpc=degraded` | Drain or replace failing generators; capacity advice reflects available inventory |

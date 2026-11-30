@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	mathrand "math/rand/v2"
 	"net"
 	"net/http"
 	"regexp"
@@ -281,7 +282,9 @@ type Server struct {
 	orphanBootAuditCancel             context.CancelFunc
 	aiAgentRequests                   *aiAgentLimiter
 	fanoutCancel                      context.CancelFunc
-	fanoutSub                         FanoutSubscription
+	localRateLimitsOnce               sync.Once // see allowSharedOrLocalRateLimit
+	localRateLimits                   *memoryCacheBackend
+	cacheProbeSucceeded               atomic.Bool // the cache was reached; see cacheBackendProbeFailureVerdict
 	generatorInventoryCancel          context.CancelFunc
 	generatorDiscovery                *generatorDiscovery
 	discoveryCancel                   context.CancelFunc
@@ -1091,8 +1094,8 @@ func (s *Server) specializedProjectScopedAuth(
 	extraOpts ...authMiddlewareOption,
 ) func(http.Handler) http.Handler {
 	access := mustSpecializedRouteAccessProfile(profileName)
-	opts := make([]authMiddlewareOption, 0, 2+len(extraOpts))
-	opts = append(opts, withAuthAuditRecorder(s), withLocalAuthGeneration(s.activeLocalAuthGeneration))
+	opts := make([]authMiddlewareOption, 0, 3+len(extraOpts))
+	opts = append(opts, withAuthAuditRecorder(s), withLocalAuthGeneration(s.activeLocalAuthGeneration), withRateLimitFallback(s.allowLocalRateLimit))
 	opts = append(opts, extraOpts...)
 	mw := s.projectMutationCoordinatedAuth(projectScopedAuthMiddleware(
 		s.authSettingsForRequest,
@@ -1115,7 +1118,7 @@ func (s *Server) routes(allowedOrigins []string) {
 	// sentinel) before auth, inside CORS so a browser can read the 400.
 	cors := func(next http.Handler) http.Handler { return baseCORS(rejectAllProjectsSentinelQuery(next)) }
 	log := loggingMiddleware
-	baseAuth := authMiddleware(s.authSettingsForRequest, s.store, s.cache, withAuthAuditRecorder(s), withLocalAuthGeneration(s.activeLocalAuthGeneration), withDebugAuthSettings(s.debugHTTPAuthSettings))
+	baseAuth := authMiddleware(s.authSettingsForRequest, s.store, s.cache, withAuthAuditRecorder(s), withLocalAuthGeneration(s.activeLocalAuthGeneration), withDebugAuthSettings(s.debugHTTPAuthSettings), withRateLimitFallback(s.allowLocalRateLimit))
 	auth := s.projectMutationCoordinatedAuth(baseAuth)
 	ciAuth := s.ciAuthMiddleware(baseAuth)
 	ciMutationAuth := s.projectMutationCoordinatedAuth(ciAuth)
@@ -2623,10 +2626,8 @@ func (s *Server) shutdown(ctx context.Context) error {
 		&s.discoveryCancel,
 		&s.generatorInventoryCancel,
 	)
-	if s.fanoutSub != nil {
-		_ = s.fanoutSub.Close()
-		s.fanoutSub = nil
-	}
+	// The fan-out relay (runCacheFanout) closes its own subscription once
+	// fanoutCancel above ends it; waitForBackground below waits for it.
 	if s.hub != nil {
 		s.hub.Stop()
 	}
@@ -2832,46 +2833,198 @@ func (s *Server) startCacheFanout() {
 	if !cacheBackendIsRemote(info.Backend) {
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	sub, err := s.cache.Subscribe(ctx, info.FanoutChannel)
-	if err != nil {
-		cancel()
-		slog.Warn("redis fanout subscription unavailable", "err", err)
+	if info.ConfigError != "" {
+		// A configuration error does not heal by retrying; readiness reports
+		// it as not ready.
+		slog.Warn("redis fanout subscription unavailable: the cache configuration is invalid", "err", info.ConfigError)
 		return
 	}
-	if !s.launchBackground(func() {
-		for payload := range sub.Messages() {
-			var envelope websocketFanoutEnvelope
-			if err := json.Unmarshal(payload, &envelope); err != nil {
-				slog.Warn("dropping malformed cache fanout envelope", "err", err)
-				continue
-			}
-			if envelope.Origin == "" || envelope.Origin == s.controllerID {
-				continue
-			}
-			if len(envelope.Payload) == 0 {
-				continue
-			}
-			broadcast := newHubBroadcast(envelope.Payload)
-			// Backward compatibility during a rolling HA upgrade: an envelope from
-			// a not-yet-upgraded replica carries no top-level routing fields, so
-			// fall back to the scoping embedded in the message payload (the
-			// pre-envelope wire format) rather than dropping it for every scoped
-			// subscriber.
-			if envelope.TestID != "" || envelope.ProjectID != "" || envelope.BroadcastAll {
-				broadcast.testID = envelope.TestID
-				broadcast.projectID = envelope.ProjectID
-				broadcast.broadcastAll = envelope.BroadcastAll && envelope.TestID == "" && envelope.ProjectID == ""
-			}
-			s.hub.broadcastLocal(broadcast)
-		}
-	}) {
+	ctx, cancel := context.WithCancel(context.Background())
+	if !s.launchBackground(func() { s.runCacheFanout(ctx, info.FanoutChannel, cacheFanoutRetryPolicy{}) }) {
 		cancel()
-		_ = sub.Close()
 		return
 	}
 	s.fanoutCancel = cancel
-	s.fanoutSub = sub
+}
+
+const (
+	cacheFanoutRetryInitial = 500 * time.Millisecond
+	cacheFanoutRetryMax     = 30 * time.Second
+	// cacheFanoutSubscribeTimeout bounds one subscribe attempt against a
+	// Redis/Valkey that accepts the connection but never answers.
+	cacheFanoutSubscribeTimeout = 10 * time.Second
+	// cacheFanoutRetryWarnInterval spaces the warnings after the first.
+	cacheFanoutRetryWarnInterval = 5 * time.Minute
+)
+
+// cacheFanoutRetryPolicy holds the subscription retry's timing; a zero field
+// takes the production constant, so tests can shorten it. stableAfter is how
+// long a subscription must have lived for its end to start a new outage
+// (default: max). onWait, when set, sees the attempt number of every backoff
+// wait (tests only).
+type cacheFanoutRetryPolicy struct {
+	initial, max, subscribeTimeout, warnInterval, stableAfter time.Duration
+	onWait                                                    func(attempt int)
+}
+
+func (p cacheFanoutRetryPolicy) withDefaults() cacheFanoutRetryPolicy {
+	if p.initial <= 0 {
+		p.initial = cacheFanoutRetryInitial
+	}
+	if p.max <= 0 {
+		p.max = cacheFanoutRetryMax
+	}
+	if p.max < p.initial {
+		p.max = p.initial
+	}
+	if p.subscribeTimeout <= 0 {
+		p.subscribeTimeout = cacheFanoutSubscribeTimeout
+	}
+	if p.warnInterval <= 0 {
+		p.warnInterval = cacheFanoutRetryWarnInterval
+	}
+	if p.stableAfter <= 0 {
+		p.stableAfter = p.max
+	}
+	return p
+}
+
+// fanoutWarnThrottle logs the first warning of an outage at WARN and later
+// ones at most once per interval, at DEBUG in between.
+type fanoutWarnThrottle struct {
+	interval time.Duration
+	last     time.Time
+}
+
+func (t *fanoutWarnThrottle) level(now time.Time) slog.Level {
+	if t.last.IsZero() || now.Sub(t.last) >= t.interval {
+		t.last = now
+		return slog.LevelWarn
+	}
+	return slog.LevelDebug
+}
+
+// cacheFanoutRetryDelay is attempt's capped exponential backoff with equal
+// jitter: half the step fixed, half random, so controllers that lost Redis
+// together do not resubscribe in step.
+func cacheFanoutRetryDelay(policy cacheFanoutRetryPolicy, attempt int) time.Duration {
+	step := policy.initial
+	for i := 1; i < attempt && step < policy.max; i++ {
+		step *= 2
+	}
+	if step > policy.max {
+		step = policy.max
+	}
+	half := step / 2
+	return half + mathrand.N(step-half+1)
+}
+
+// runCacheFanout relays the other controllers' WebSocket events from the
+// shared cache to this controller's clients until ctx ends (HA-10). A
+// controller that starts while Redis/Valkey is unreachable keeps trying to
+// subscribe, with capped exponential backoff and jitter, instead of never
+// relaying; a subscription whose message stream ends while ctx is live is
+// replaced the same way. (The go-redis subscription already reconnects and
+// resubscribes after a dropped connection on its own; events published while
+// no subscription is live are lost, as pub/sub always loses them.)
+func (s *Server) runCacheFanout(ctx context.Context, channel string, policy cacheFanoutRetryPolicy) {
+	policy = policy.withDefaults()
+	// failures counts failed subscribe attempts and short-lived streams in a
+	// row; it sets the backoff.
+	failures := 0
+	throttle := fanoutWarnThrottle{interval: policy.warnInterval}
+	warn := func(message string, args ...any) {
+		slog.Log(ctx, throttle.level(time.Now()), message, args...)
+	}
+	for {
+		attemptCtx, cancelAttempt := context.WithTimeout(ctx, policy.subscribeTimeout)
+		sub, err := s.cache.Subscribe(attemptCtx, channel)
+		cancelAttempt()
+		if ctx.Err() != nil {
+			if err == nil {
+				_ = sub.Close()
+			}
+			return
+		}
+		if err != nil {
+			failures++
+			warn("redis fanout subscription unavailable; retrying", "attempt", failures, "err", err)
+		} else {
+			// This controller has reached the cache with its settings: a
+			// later refusal degrades readiness instead of failing it.
+			s.cacheProbeSucceeded.Store(true)
+			if failures > 0 {
+				slog.Info("redis fanout subscription established", "failed_attempts", failures)
+			}
+			started := time.Now()
+			if !s.relayCacheFanout(ctx, sub) {
+				return
+			}
+			// The stream ended under a live server. One that had been up
+			// for a while starts a new outage; one that keeps ending at
+			// once backs off like a failed subscribe.
+			if time.Since(started) >= policy.stableAfter {
+				failures = 0
+				throttle.last = time.Time{}
+			}
+			failures++
+			warn("redis fanout subscription ended; resubscribing", "attempt", failures)
+		}
+		if policy.onWait != nil {
+			policy.onWait(failures)
+		}
+		timer := time.NewTimer(cacheFanoutRetryDelay(policy, failures))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+// relayCacheFanout relays sub's messages until ctx ends (false) or the
+// message stream closes (true). It always closes sub.
+func (s *Server) relayCacheFanout(ctx context.Context, sub FanoutSubscription) bool {
+	defer func() { _ = sub.Close() }()
+	messages := sub.Messages()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case payload, ok := <-messages:
+			if !ok {
+				return ctx.Err() == nil
+			}
+			s.relayCacheFanoutPayload(payload)
+		}
+	}
+}
+
+func (s *Server) relayCacheFanoutPayload(payload []byte) {
+	var envelope websocketFanoutEnvelope
+	if err := json.Unmarshal(payload, &envelope); err != nil {
+		slog.Warn("dropping malformed cache fanout envelope", "err", err)
+		return
+	}
+	if envelope.Origin == "" || envelope.Origin == s.controllerID {
+		return
+	}
+	if len(envelope.Payload) == 0 {
+		return
+	}
+	broadcast := newHubBroadcast(envelope.Payload)
+	// Backward compatibility during a rolling HA upgrade: an envelope from
+	// a not-yet-upgraded replica carries no top-level routing fields, so
+	// fall back to the scoping embedded in the message payload (the
+	// pre-envelope wire format) rather than dropping it for every scoped
+	// subscriber.
+	if envelope.TestID != "" || envelope.ProjectID != "" || envelope.BroadcastAll {
+		broadcast.testID = envelope.TestID
+		broadcast.projectID = envelope.ProjectID
+		broadcast.broadcastAll = envelope.BroadcastAll && envelope.TestID == "" && envelope.ProjectID == ""
+	}
+	s.hub.broadcastLocal(broadcast)
 }
 
 func (s *Server) startUsageAccountingSnapshotCadence() {
