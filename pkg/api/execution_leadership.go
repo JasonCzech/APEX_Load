@@ -285,7 +285,7 @@ func (l *executionLeadership) leadsHere() bool {
 	if l == nil {
 		return true
 	}
-	now := l.now()
+	now := l.clock()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.leader.Load() && !l.leaseExpiredLocked(now)
@@ -500,13 +500,23 @@ func (l *executionLeadership) setOnTermLoss(fn func(lostGeneration uint64)) {
 	l.mu.Unlock()
 }
 
+// clock is the leadership's time source: l.now, or time.Now for a value
+// built without one (tests construct bare executionLeadership values, and a
+// background timer of theirs may call in after the test set it up).
+func (l *executionLeadership) clock() time.Time {
+	if l.now == nil {
+		return time.Now()
+	}
+	return l.now()
+}
+
 // IsLeader reports whether this replica currently holds the execution lease. A
 // nil receiver is always the leader (single-node default).
 func (l *executionLeadership) IsLeader() bool {
 	if l == nil {
 		return true
 	}
-	now := l.now()
+	now := l.clock()
 	l.mu.Lock()
 	if !l.leader.Load() || l.pendingLoss > 0 {
 		l.mu.Unlock()
@@ -557,7 +567,7 @@ func (l *executionLeadership) Run(ctx context.Context) {
 			case <-watchdogStop:
 				return
 			case <-ticker.C:
-				now := l.now()
+				now := l.clock()
 				l.mu.Lock()
 				stale := l.leader.Load() && l.leaseExpiredLocked(now)
 				steppedDown := stale && l.transitionToFollowerLocked()
@@ -650,7 +660,7 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 	l.tickMu.Lock()
 	defer l.tickMu.Unlock()
 
-	requestStartedAt := l.now()
+	requestStartedAt := l.clock()
 	l.mu.Lock()
 	if !l.leader.Load() && requestStartedAt.Before(l.acquireNotBefore) {
 		l.mu.Unlock()
@@ -686,7 +696,7 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 	callDeadline := callStarted.Add(callTimeout)
 	// The attempt's duration for renewAttemptTimeoutLocked, on the process
 	// clock (monotonic in production).
-	callSentAt := l.now()
+	callSentAt := l.clock()
 	var leaseTerm *storage.SchedulerLease
 	var acquired bool
 	var err error
@@ -733,7 +743,7 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 		}
 	}
 
-	callElapsed := l.now().Sub(callSentAt)
+	callElapsed := l.clock().Sub(callSentAt)
 
 	// The lease call can outlive the local watchdog. Never let a delayed response
 	// re-admit an epoch that was already canceled while the database call was in
@@ -818,7 +828,7 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 		// granted elsewhere. Step down only once our last confirmed hold is
 		// older than the TTL — bounding the split-brain window to the TTL.
 		l.mu.Lock()
-		stale := l.leaseExpiredLocked(l.now())
+		stale := l.leaseExpiredLocked(l.clock())
 		steppedDown := stale && l.transitionToFollowerLocked()
 		heldByThisEpoch := l.leader.Load() && l.leaseOwnerID == leaseOwnerID
 		releaseNow := false
@@ -916,7 +926,7 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 		generationAwareStore = true
 	}
 	invalidGeneration := generationAwareStore && leaseTerm != nil && leaseTerm.Generation == 0
-	if leaseTerm == nil || leaseTerm.OwnerID != leaseOwnerID || leaseTerm.ExpiresAt.IsZero() || invalidGeneration || !l.now().Before(localLeaseDeadline) {
+	if leaseTerm == nil || leaseTerm.OwnerID != leaseOwnerID || leaseTerm.ExpiresAt.IsZero() || invalidGeneration || !l.clock().Before(localLeaseDeadline) {
 		l.mu.Lock()
 		steppedDown := l.transitionToFollowerLocked()
 		releaseNow := !l.releaseAfterPendingLossLocked(leaseOwnerID)
@@ -1210,7 +1220,7 @@ func (l *executionLeadership) localLeaseDeadlineRemaining(leaseName, ownerID str
 	if l == nil || leaseName != executionLeaseName || ownerID == "" {
 		return 0, false
 	}
-	now := l.now()
+	now := l.clock()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if _, own := l.ownLeaseAttemptLocked(ownerID); own && l.relinquished {
@@ -1539,7 +1549,7 @@ func (l *executionLeadership) executionLeaseTerm() (string, uint64) {
 	if !l.leader.Load() || l.pendingLoss > 0 || l.leaseOwnerID == "" {
 		return "", 0
 	}
-	if l.leaseExpiredLocked(l.now()) {
+	if l.leaseExpiredLocked(l.clock()) {
 		l.transitionToFollowerLocked()
 		return "", 0
 	}
@@ -1552,7 +1562,7 @@ func (l *executionLeadership) executionGeneratorClaim() (uint64, string, time.Ti
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	now := l.now()
+	now := l.clock()
 	if !l.leader.Load() || l.pendingLoss > 0 || l.durableGeneration == 0 || l.leaseExpiredLocked(now) {
 		return 0, "", time.Time{}, false
 	}
@@ -1782,7 +1792,7 @@ func (l *executionLeadership) failAcquireCallback(event leadershipCallbackEvent)
 		return
 	}
 	leaseOwnerID := l.leaseOwnerID
-	l.acquireNotBefore = l.now().Add(executionRecoveryCooldown)
+	l.acquireNotBefore = l.clock().Add(executionRecoveryCooldown)
 	l.transitionToFollowerLocked()
 	l.releaseTokenAfterLossLocked(leaseOwnerID)
 }
@@ -1804,7 +1814,7 @@ func (l *executionLeadership) relinquishAfterRecoveryFailure(cooldown time.Durat
 		return false
 	}
 	leaseOwnerID := l.leaseOwnerID
-	l.acquireNotBefore = l.now().Add(cooldown)
+	l.acquireNotBefore = l.clock().Add(cooldown)
 	l.transitionToFollowerLocked()
 	l.releaseTokenAfterLossLocked(leaseOwnerID)
 	return true
