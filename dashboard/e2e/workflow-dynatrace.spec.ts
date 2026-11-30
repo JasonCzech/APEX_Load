@@ -131,7 +131,7 @@ test('Dynatrace canonical live and archived evidence retain zeros, units, resolu
     await page.route(`**/api/v1/tests/${run.testId}/monitors`, route => route.fulfill({ json: [{ id: 'job', source: { id: 'dt', name: 'Fixture SaaS', pack: 'dynatrace', dynatrace: selection }, state: 'reconciling', next_sequence: 2, coverage: { metrics: { status: 'partial', message: 'Late bucket pending' } }, drain_deadline: new Date(Date.now() + 300000).toISOString() }] }))
     await page.route(`**/api/v1/tests/${run.testId}/monitor-evidence?*`, route => route.fulfill({ json: { evidence: [diagnostic], has_more: false } }))
     await page.route(`**/api/v1/tests/${run.testId}/monitor-series?*`, route => route.fulfill({ json: { points, has_more: false, after_key: 'last' } }))
-    await page.goto(`/#/test/${run.testId}?tab=overview`)
+    await page.goto(`/#/test/${run.testId}?tab=diagnostics`)
     const monitor = page.getByRole('region', { name: 'Run monitor evidence', exact: true })
     await expect(monitor).toContainText('Load finished; collecting delayed Dynatrace data')
     await expect(monitor).toContainText('Checkout recovered'); await expect(monitor).toContainText('entity_time')

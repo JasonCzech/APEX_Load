@@ -635,6 +635,7 @@ describe('ResultsPage', () => {
           errors: id === 'run-a' ? 5 : 0,
           error_pct: id === 'run-a' ? 10 : 0,
           avg_response_ms: id === 'run-a' ? 120 : 150,
+          p95_ms: id === 'run-a' ? 180 : 220,
           min_response_ms: 80,
           max_response_ms: 250,
         },
@@ -695,7 +696,7 @@ describe('ResultsPage', () => {
 
     const transactionSelect = selectByLabel(container, 'Request / action')
     expect(transactionSelect).toBeTruthy()
-    expect(Array.from(transactionSelect!.options).map(option => option.textContent)).toEqual(['Named transaction population', 'Checkout'])
+    expect(Array.from(transactionSelect!.options).map(option => option.textContent)).toEqual(['All actions', 'Checkout'])
     const comparisonCard = container.querySelector('.results-compare-card') as HTMLElement
     expect(comparisonCard.textContent).toContain('Search')
     expect(comparisonCard.textContent).toContain('Browse')
@@ -717,7 +718,7 @@ describe('ResultsPage', () => {
     expect(container.textContent).toContain('Showing transactions per second; color identifies the run.')
     expect(comparisonCard.textContent).not.toContain('Search')
     expect(comparisonCard.textContent).not.toContain('Browse')
-    expect(comparisonCard.textContent).not.toContain('CPU Peak')
+    expect(comparisonCard.textContent).not.toContain('CPU peak')
     expect(comparisonCard.textContent).not.toContain('Peak VUsers')
 
     const p95Tab = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'P95') as HTMLButtonElement | undefined
@@ -956,7 +957,7 @@ describe('ResultsPage', () => {
     await flushPromises()
 
     expect(container.textContent).toContain('Run 3')
-    expect(Array.from(selectByLabel(container, 'Request / action')!.options).map(option => option.textContent)).toEqual(['Named transaction population', 'Checkout'])
+    expect(Array.from(selectByLabel(container, 'Request / action')!.options).map(option => option.textContent)).toEqual(['All actions', 'Checkout'])
 
     await changeSelect(selectByLabel(container, 'Request / action')!, 'Checkout')
     await flushPromises()
@@ -1367,12 +1368,11 @@ describe('ResultsPage', () => {
       offset: 0,
       release_id: 'rel-1',
     }))
-    expect(container.textContent).toContain('Results Library')
     expect(container.querySelector('.results-filter-bar')).toBeNull()
-    expect(selectByLabel(container, 'Associated Release')?.value).toBe('rel-1')
+    expect(selectByLabel(container, 'Associated release')?.value).toBe('rel-1')
     expect(inputByPlaceholder(container, 'Find runs by name, reference or scenario…')).toBeTruthy()
     expect(selectByLabel(container, 'Status')?.value).toBe('all')
-    expect(selectByLabel(container, 'Archive State')?.value).toBe('all')
+    expect(selectByLabel(container, 'Archive state')?.value).toBe('all')
     expect(container.textContent).not.toContain('Release Results')
     expect(container.textContent).toContain('Result runs')
     expect(container.querySelectorAll('.library-source-panel')).toHaveLength(1)
@@ -1385,7 +1385,7 @@ describe('ResultsPage', () => {
       summary: true,
     }))
     expect(container.querySelector('.results-truncation-status')).toBeNull()
-    expect(Array.from(container.querySelectorAll('h3.section-title')).map(header => header.textContent)).toEqual(['Result runs'])
+    expect(Array.from(container.querySelectorAll('h2.section-title')).map(header => header.textContent)).toEqual(['Result runs'])
     const headerLabels = Array.from(container.querySelectorAll('.library-source-table thead th'))
       .map(header => (header.textContent || '').replace(/[↕↑↓]/g, '').trim())
     expect(headerLabels).toEqual(['', 'Source', 'Run', 'Status', 'VUsers', 'Groups', 'Created by', 'Started', 'Elapsed', 'Archive', 'Actions'])
@@ -1408,7 +1408,6 @@ describe('ResultsPage', () => {
     expect(container.querySelector('.results-selection-bar')).toBeNull()
     expect(container.querySelector('.results-table-selection-toolbar')).toBeNull()
     expect(buttonByText(container, 'Run comparison')).toBeUndefined()
-    expect(container.textContent).toContain('Select 2-10 archived local results to compare')
     expect(container.querySelector('.library-source-table .ux-row-actions-toggle')).toBeNull()
     expect(container.querySelector('.library-source-table thead th:last-child')?.classList.contains('results-actions-column')).toBe(true)
     const firstRow = sourceRowNamed(container, 'iPhone Checkout')
@@ -1422,7 +1421,7 @@ describe('ResultsPage', () => {
     await flushPromises()
     const rail = container.querySelector('[data-testid="results-right-rail"]') as HTMLElement
     expect(buttonByText(rail, 'Push')).toBeDefined()
-    expect(buttonByText(rail, 'Pin Baseline')).toBeDefined()
+    expect(buttonByText(rail, 'Pin baseline')).toBeDefined()
     expect(buttonByText(rail, 'Delete')).toBeDefined()
 
     await changeInput(inputByPlaceholder(container, 'Find runs by name, reference or scenario…'), 'LOC-RUN-20260512-001')
@@ -1460,10 +1459,10 @@ describe('ResultsPage', () => {
       selectAll?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(Array.from(container.querySelectorAll<HTMLInputElement>('tbody input[type="checkbox"]')).every(checkbox => checkbox.checked)).toBe(true)
-    expect(buttonByText(container, 'Delete Selected (2)')).toBeDefined()
+    expect(buttonByText(container, 'Delete selected (2)')).toBeDefined()
 
     await act(async () => {
-      buttonByText(container, 'Delete Selected (2)')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      buttonByText(container, 'Delete selected (2)')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
       await Promise.resolve()
     })
     await flushPromises()
@@ -1473,7 +1472,7 @@ describe('ResultsPage', () => {
     expect(container.textContent).toContain('iPad Checkout')
     expect(container.textContent).toContain('Deleted 1 of 2 selected runs. run-b: result is locked')
     expect(container.querySelector('.results-table-selection-toolbar')?.textContent).toContain('1 selected')
-    expect(buttonByText(container, 'Delete Selected (1)')).toBeDefined()
+    expect(buttonByText(container, 'Delete selected (1)')).toBeDefined()
   })
 
   it('coalesces repeated row delete clicks while the first request is in flight', async () => {
@@ -1609,12 +1608,12 @@ describe('ResultsPage', () => {
       checkbox?.closest('label.library-selection-target')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(onSelectTest).not.toHaveBeenCalled()
-    expect(buttonByText(container, 'Delete Selected (1)')).toBeDefined()
+    expect(buttonByText(container, 'Delete selected (1)')).toBeDefined()
 
     await changeInput(inputByPlaceholder(container, 'Find runs by name, reference or scenario…'), 'iPad Checkout')
     await flushPromises()
 
-    expect(buttonByText(container, 'Delete Selected (0)')).toBeUndefined()
+    expect(buttonByText(container, 'Delete selected (0)')).toBeUndefined()
     expect(container.querySelector('.results-table-selection-toolbar')).toBeNull()
     expect(apiMock.deleteTest).not.toHaveBeenCalled()
   })
@@ -1811,14 +1810,14 @@ describe('ResultsPage', () => {
     expect(container.textContent).not.toContain('Remote Other Release')
     expect(container.textContent).not.toContain('Remote Duplicate Release Name')
     expect(container.textContent).not.toContain('Local Other Release')
-    expect(sourceRowNamed(container, 'Remote ID Match').textContent).toContain('-')
-    expect(selectByLabel(container, 'Associated Release')?.value).toBe('rel-1')
+    expect(sourceRowNamed(container, 'Remote ID Match').textContent).toContain('—')
+    expect(selectByLabel(container, 'Associated release')?.value).toBe('rel-1')
     expect(apiMock.listTests).toHaveBeenCalledWith(expect.objectContaining({
       application_id: 'app-1',
       release_id: 'rel-1',
     }))
 
-    await changeSelect(selectByLabel(container, 'Associated Release')!, 'all')
+    await changeSelect(selectByLabel(container, 'Associated release')!, 'all')
     await flushPromises()
     expect(container.textContent).not.toContain('Remote Same Name Other App')
     expect(container.textContent).not.toContain('Remote Unmapped Application')
@@ -1847,7 +1846,7 @@ describe('ResultsPage', () => {
       release_id: 'rel-2',
     }))
 
-    await changeSelect(selectByLabel(container, 'Associated Release')!, 'rel-1')
+    await changeSelect(selectByLabel(container, 'Associated release')!, 'rel-1')
     await flushPromises()
     expect(container.textContent).not.toContain('Remote Same Name Other App')
     expect(container.textContent).not.toContain('Remote Unmapped Application')
@@ -1866,7 +1865,7 @@ describe('ResultsPage', () => {
     })
     await flushPromises()
     const rail = container.querySelector('[data-testid="results-right-rail"]') as HTMLElement
-    const compareButton = buttonByText(rail, 'Compare')
+    const compareButton = buttonByText(rail, 'Compare remote sync')
     const remoteLink = Array.from(rail.querySelectorAll('a')).find(link => link.textContent?.trim() === 'Open in remote workspace') as HTMLAnchorElement | undefined
     expect(buttonByText(rail, 'Pull')).toBeDefined()
     expect(compareButton).toBeDefined()
@@ -1906,7 +1905,7 @@ describe('ResultsPage', () => {
     expect(sourceTableText()).not.toContain('Remote ID Match')
 
     await changeSelect(selectByLabel(container, 'Status')!, 'all')
-    await changeSelect(selectByLabel(container, 'Archive State')!, 'pending')
+    await changeSelect(selectByLabel(container, 'Archive state')!, 'pending')
     expect(sourceRowNamed(container, 'Remote Name Match')).toBeDefined()
     expect(sourceTableText()).not.toContain('iPhone Checkout')
     expect(sourceTableText()).not.toContain('Remote ID Match')
@@ -1949,7 +1948,7 @@ describe('ResultsPage', () => {
     expect(row.textContent).toContain('321 tx')
     expect(buttonInRow(row, 'Push')).toBeUndefined()
     expect(buttonInRow(row, 'Pull')).toBeUndefined()
-    const archiveLink = Array.from(row.querySelectorAll('a')).find(link => link.textContent?.trim() === 'Open Archive')
+    const archiveLink = Array.from(row.querySelectorAll('a')).find(link => link.textContent?.trim() === 'Open archive')
     expect(archiveLink?.getAttribute('href')).toBe('/api/v1/library/results/imported-result-1/archive')
   })
 
@@ -1988,9 +1987,9 @@ describe('ResultsPage', () => {
     await flushPromises()
 
     const row = sourceRowNamed(container, 'Pulled Checkout Evidence')
-    expect(Array.from(row.querySelectorAll('a')).some(link => link.textContent?.trim() === 'Open Archive')).toBe(false)
+    expect(Array.from(row.querySelectorAll('a')).some(link => link.textContent?.trim() === 'Open archive')).toBe(false)
     await act(async () => {
-      buttonInRow(row, 'Open Archive')?.click()
+      buttonInRow(row, 'Open archive')?.click()
       await Promise.resolve()
     })
 
@@ -2063,7 +2062,7 @@ describe('ResultsPage', () => {
     })
     await flushPromises()
     const rail = container.querySelector('[data-testid="results-right-rail"]') as HTMLElement
-    const compareButton = buttonByText(rail, 'Compare')
+    const compareButton = buttonByText(rail, 'Compare remote sync')
     expect(compareButton).toBeDefined()
     await act(async () => {
       compareButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -2146,7 +2145,7 @@ describe('ResultsPage', () => {
     await flushPromises()
 
     expect(container.querySelectorAll('tbody input[type="checkbox"]')).toHaveLength(2)
-    expect(buttonByText(container, 'Delete Selected (2)')).toBeUndefined()
+    expect(buttonByText(container, 'Delete selected (2)')).toBeUndefined()
 
     const row = sourceRowNamed(container, 'iPhone Checkout')
     expect(buttonInRow(row, 'View results')).toBeDefined()
@@ -2157,7 +2156,7 @@ describe('ResultsPage', () => {
       row.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const rail = container.querySelector('[data-testid="results-right-rail"]')!
-    expect(buttonByText(rail as HTMLElement, 'Pin Baseline')).toBeUndefined()
+    expect(buttonByText(rail as HTMLElement, 'Pin baseline')).toBeUndefined()
     expect(buttonByText(rail as HTMLElement, 'Delete')).toBeUndefined()
     expect(buttonByText(rail as HTMLElement, 'Add to comparison')).toBeDefined()
 
@@ -2344,7 +2343,7 @@ describe('ResultsPage', () => {
     await flushPromises()
 
     const runARow = sourceRowNamed(container, 'Attributed Run A')
-    const creatorCell = runARow.querySelector('td[aria-label="Created by"]')
+    const creatorCell = runARow.querySelector('td[data-column="created_by"]')
     expect(creatorCell?.textContent?.trim()).toBe('user:zoe')
     expect(creatorCell?.querySelector('span')?.getAttribute('title')).toBe('Zoe (user:zoe)')
 
@@ -2513,6 +2512,277 @@ describe('ResultsPage', () => {
     expect(importBtn).toBeDefined()
     await act(async () => importBtn!.click())
     expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('Import results dataset')
+  })
+
+  it('hydrates URL query state, unblocks All releases without an activeRelease, and wires scenario/script/data-pool links in Details', async () => {
+    apiMock.listTests.mockResolvedValue({
+      tests: [
+        {
+          id: 'run-q1',
+          name: 'Checkout Baseline Run',
+          ref_key: 'LOC-RUN-Q1',
+          status: 'COMPLETE',
+          project_id: 'project-1',
+          application_id: 'app-1',
+          scenario_id: 'scen-1',
+          scenario_mode: 'goal_oriented',
+          groups: [{ name: 'web', script_id: 'script-1', script_name: 'CheckoutScript', vusers: 20, protocol: 'http' }],
+          data_pools: [{ pool_id: 'pool-1', alias: 'users', pool_name: 'Users CSV' }],
+          total_vusers: 20,
+          duration: '5m',
+          created_at: '2026-05-14T10:00:00Z',
+          start_time: '2026-05-14T10:00:00Z',
+          ended_at: '2026-05-14T10:05:00Z',
+          archive: { test_id: 'run-q1', schema_version: 2, archive_path: '/tmp/run-q1', manifest_path: '/tmp/m', created_at: '2026-05-14T10:00:00Z', completed_at: '2026-05-14T10:05:00Z', transaction_count: 100 },
+        },
+        {
+          id: 'run-q2',
+          name: 'Other Run',
+          ref_key: 'LOC-RUN-Q2',
+          status: 'COMPLETE',
+          project_id: 'project-1',
+          application_id: 'app-1',
+          groups: [],
+          total_vusers: 10,
+          duration: '5m',
+          created_at: '2026-05-13T10:00:00Z',
+        },
+      ],
+      total: 2,
+    })
+    const onQueryChange = vi.fn()
+    const onEditScript = vi.fn()
+    const onOpenScenario = vi.fn()
+    await act(async () => {
+      root.render(
+        <ResultsPage
+          testStatuses={{}}
+          onSelectTest={vi.fn()}
+          onOpenCommandCenter={vi.fn()}
+          onEditScript={onEditScript}
+          onOpenScenario={onOpenScenario}
+          query="q=Checkout&releaseFilter=all"
+          onQueryChange={onQueryChange}
+          currentHash="#/results?q=Checkout&releaseFilter=all&projectId=project-1"
+          activeApplication={{ id: 'app-1', project_id: 'project-1', name: 'Storefront', created_at: '', updated_at: '' }}
+          activeRelease={null}
+        />,
+      )
+    })
+    await flushPromises()
+
+    expect(container.textContent).not.toContain('No release selected.')
+    expect(container.textContent).toContain('All releases')
+    const rows = container.querySelectorAll('.library-source-table tbody tr')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].textContent).toContain('Checkout Baseline Run')
+
+    await act(async () => {
+      rows[0].dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+
+    const rail = container.querySelector('[data-testid="results-right-rail"]') as HTMLElement
+    expect(buttonByText(rail, 'Open in Command Center')).toBeUndefined()
+    expect(rail.textContent).toContain('Goal-oriented')
+    await act(async () => {
+      buttonByText(rail, 'Open scenario')?.click()
+      buttonByText(rail, 'Edit script')?.click()
+    })
+    expect(onOpenScenario).toHaveBeenCalledWith('scen-1', 'project-1')
+    expect(onEditScript).toHaveBeenCalledWith('script-1', 'project-1')
+    const poolLink = Array.from(rail.querySelectorAll('a')).find(link => link.textContent === 'users')
+    expect(poolLink?.getAttribute('href')).toContain('#/shared-assets?section=test-data&kind=snapshot&resourceId=pool-1')
+    expect(poolLink?.getAttribute('href')).toContain('returnTo=')
+    expect(onQueryChange).toHaveBeenCalledWith(expect.stringContaining('inspect=local%3Arun-q1'))
+  })
+
+  it('uses named-transaction parity, pinned baseline default, Show all toggle, elapsed X-axis, and formal handoff in comparison', async () => {
+    const mkTxStats = (prefix: string) => Object.fromEntries(
+      Array.from({ length: 12 }, (_, idx) => [
+        `${prefix}_${String(idx + 1).padStart(2, '0')}`,
+        { transactions: 50, errors: idx, error_pct: idx * 0.5, avg_response_ms: 100 + idx * 10, p95_ms: 180 + idx * 10, peak_tps: 12 },
+      ]),
+    )
+    apiMock.listTests.mockResolvedValue({
+      tests: [
+        {
+          id: 'run-new',
+          name: 'Candidate Run',
+          status: 'COMPLETE',
+          groups: [],
+          total_vusers: 20,
+          duration: '5m',
+          created_at: '2026-05-15T10:00:00Z',
+          start_time: '2026-05-15T10:00:00Z',
+          application_id: 'app-1',
+          release_id: 'rel-1',
+          archive: { test_id: 'run-new', schema_version: 2, archive_path: '/tmp/new', manifest_path: '/tmp/m', created_at: '2026-05-15T10:00:00Z', completed_at: '2026-05-15T10:05:00Z', transaction_count: 600 },
+        },
+        {
+          id: 'run-pin',
+          name: 'Pinned Baseline Run',
+          baseline_pinned: true,
+          status: 'COMPLETE',
+          groups: [],
+          total_vusers: 20,
+          duration: '5m',
+          created_at: '2026-05-14T10:00:00Z',
+          start_time: '2026-05-14T10:00:00Z',
+          application_id: 'app-1',
+          release_id: 'rel-1',
+          archive: { test_id: 'run-pin', schema_version: 2, archive_path: '/tmp/pin', manifest_path: '/tmp/m', created_at: '2026-05-14T10:00:00Z', completed_at: '2026-05-14T10:05:00Z', transaction_count: 600 },
+        },
+      ],
+      total: 2,
+    })
+    apiMock.getTestArchiveReport.mockImplementation(async (id: string) => ({
+      overview: { transactions: 900, error_pct: 0, avg_response_ms: 50, p95_ms: 90, peak_tps: 50, peak_active_vusers: 20 },
+      metric_populations: {
+        transaction: { transactions: 600, error_pct: id === 'run-new' ? 2 : 0.5, avg_response_ms: id === 'run-new' ? 140 : 100, peak_tps: 12 },
+        action: { transactions: 900, error_pct: 0, avg_response_ms: 25, peak_tps: 40 },
+      },
+      by_transaction: mkTxStats('Tx'),
+      by_request: { RawHttp: { transactions: 900, errors: 0, error_pct: 0, avg_response_ms: 25, p95_ms: 55, peak_tps: 40 } },
+      resource_peaks: { cpu_process_pct: 12 },
+      manifest: { provenance: {} },
+    }))
+    apiMock.getTestArchiveSummaries.mockResolvedValue({
+      summaries: [
+        { timestamp: '2026-05-14T10:00:00Z', tps: 10, avg_response_ms: 100, p95_ms: 150, error_pct: 0 },
+        { timestamp: '2026-05-14T10:00:30Z', tps: 12, avg_response_ms: 110, p95_ms: 160, error_pct: 0 },
+      ],
+    })
+    const onOpenBaselineComparison = vi.fn()
+    await act(async () => {
+      root.render(
+        <ResultsPage
+          testStatuses={{}}
+          onSelectTest={vi.fn()}
+          onOpenBaselineComparison={onOpenBaselineComparison}
+          activeApplication={{ id: 'app-1', name: 'Storefront', created_at: '', updated_at: '' }}
+          activeRelease={{ id: 'rel-1', application_id: 'app-1', name: 'Sprint 24', created_at: '', updated_at: '' }}
+        />,
+      )
+    })
+    await flushPromises()
+
+    const checkboxes = Array.from(container.querySelectorAll<HTMLInputElement>('tbody input[type="checkbox"]'))
+    await act(async () => {
+      checkboxes.forEach(cb => {
+        cb.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        cb.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+    })
+    await act(async () => {
+      buttonByText(container, 'Run comparison')?.click()
+    })
+    await flushPromises()
+
+    expect(selectByLabel(container, 'Population')?.value).toBe('transaction')
+    expect(selectByLabel(container, 'Baseline run')?.value).toBe('run-pin')
+    expect(container.querySelectorAll('.results-compare-table tbody tr')).toHaveLength(20) // 10 transactions x 2 runs
+    const showAllBtn = buttonByText(container, 'Show all 12 transactions')
+    expect(showAllBtn).toBeDefined()
+    await act(async () => { showAllBtn!.click() })
+    expect(container.querySelectorAll('.results-compare-table tbody tr')).toHaveLength(24) // 12 transactions x 2 runs
+
+    await act(async () => {
+      buttonByText(container, 'Open in baseline comparison')?.click()
+    })
+    expect(onOpenBaselineComparison).toHaveBeenCalledWith('run-new', ['run-pin'])
+  })
+
+  it('loads external imports in All releases mode even when activeRelease is null', async () => {
+    apiMock.listTests.mockResolvedValue({ tests: [], count: 0, limit: 1000, offset: 0 })
+    apiMock.listExternalResultImports.mockResolvedValue({
+      imports: [{ id: 'imp-all-rel', provider: 'k6', name: 'all-releases.json', project_id: 'project-1', application_id: 'app-1', release_id: 'rel-any', created_at: '2026-05-12T20:10:00Z', summary: { transactions: 500, error_pct: 0 } }],
+      count: 1, limit: 1000, offset: 0,
+    })
+    await act(async () => {
+      root.render(
+        <ResultsPage
+          testStatuses={{}}
+          onSelectTest={vi.fn()}
+          activeApplication={{ id: 'app-1', project_id: 'project-1', name: 'Storefront', created_at: '2026-05-01T00:00:00Z', updated_at: '2026-05-01T00:00:00Z' }}
+          activeRelease={null}
+        />,
+      )
+    })
+    await flushPromises()
+    expect(apiMock.listExternalResultImports).toHaveBeenCalledWith(expect.objectContaining({
+      project_id: 'project-1',
+      application_id: 'app-1',
+    }))
+    expect(container.textContent).toContain('all-releases.json')
+  })
+
+  it('preserves deep-linked releaseFilter=all when async workspace scope resolves without flashing comparison errors', async () => {
+    const onQueryChange = vi.fn()
+    vi.useFakeTimers()
+    try {
+      await act(async () => {
+        root.render(
+          <ResultsPage
+            testStatuses={{}}
+            onSelectTest={vi.fn()}
+            query="compare=run-a,run-b&inspect=local%3Arun-a&releaseFilter=all"
+            onQueryChange={onQueryChange}
+            activeApplication={undefined}
+            activeRelease={undefined}
+          />,
+        )
+      })
+      expect(container.textContent).not.toContain('Selected comparison runs are no longer available')
+
+      // Commit 2: activeApplication resolves before activeRelease (ApplicationProvider two-step hydration).
+      await act(async () => {
+        root.render(
+          <ResultsPage
+            testStatuses={{}}
+            onSelectTest={vi.fn()}
+            query="compare=run-a,run-b&inspect=local%3Arun-a&releaseFilter=all"
+            onQueryChange={onQueryChange}
+            activeApplication={{ id: 'app-1', project_id: 'project-1', name: 'Storefront', created_at: '2026-05-01T00:00:00Z', updated_at: '2026-05-01T00:00:00Z' }}
+            activeRelease={undefined}
+          />,
+        )
+      })
+      await flushPromises()
+      expect(selectByLabel(container, 'Associated release')?.value).toBe('all')
+
+      // Commit 3: activeRelease resolves asynchronously without clobbering releaseFilter=all, inspect, or compare.
+      await act(async () => {
+        root.render(
+          <ResultsPage
+            testStatuses={{}}
+            onSelectTest={vi.fn()}
+            query="compare=run-a,run-b&inspect=local%3Arun-a&releaseFilter=all"
+            onQueryChange={onQueryChange}
+            activeApplication={{ id: 'app-1', project_id: 'project-1', name: 'Storefront', created_at: '2026-05-01T00:00:00Z', updated_at: '2026-05-01T00:00:00Z' }}
+            activeRelease={{ id: 'rel-1', application_id: 'app-1', project_id: 'project-1', name: 'Sprint 24', created_at: '2026-05-02T00:00:00Z', updated_at: '2026-05-02T00:00:00Z' }}
+          />,
+        )
+      })
+      await flushPromises()
+      expect(selectByLabel(container, 'Associated release')?.value).toBe('all')
+      expect(container.querySelector('[data-testid="results-right-rail"]')?.textContent).toContain('iPhone Checkout')
+      expect(container.textContent).not.toContain('Selected comparison runs are no longer available')
+      expect(apiMock.getTestArchiveReport).toHaveBeenCalledTimes(2)
+
+      // Background poll on URL-hydrated ?compare= (no comparisonTestSnapshots) must not re-fetch comparison reports.
+      apiMock.getTestArchiveReport.mockClear()
+      apiMock.getTestArchiveSummaries.mockClear()
+      await act(async () => {
+        vi.advanceTimersByTime(10_000)
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(apiMock.getTestArchiveReport).not.toHaveBeenCalled()
+      expect(apiMock.getTestArchiveSummaries).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

@@ -15,6 +15,7 @@ describe('ResultHeadline', () => {
   try {
    await act(async () => root.render(<ResultHeadline testId="run" />))
    expect(api.getTestArchiveReport).not.toHaveBeenCalled()
+   expect(div.textContent).toContain('Loading assessment…')
    await act(async () => { visible([{ isIntersecting: true }] as IntersectionObserverEntry[], {} as IntersectionObserver) })
    expect(api.getTestArchiveReport).toHaveBeenCalledWith('run', { includeReleaseTrend: false, timeoutMs: 30000 })
    expect(div.textContent).toContain('Not assessed')

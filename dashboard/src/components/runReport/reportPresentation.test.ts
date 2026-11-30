@@ -35,6 +35,16 @@ describe('report presentation', () => {
   const sketchedActions = { ...report, metric_populations: { ...report.metric_populations, action: { ...report.metric_populations!.action, p95_ms: 120, percentile_quality: 'approximate' } } } as unknown as RunArchiveReport
   expect(reportPopulationOverview(sketchedActions, 'action')?.percentile_quality).toBe('approximate')
  })
+ it('prefers named transactions over raw requests when both populations have samples', () => {
+  const withTx = {
+   ...report,
+   metric_populations: {
+    action: { transactions: 500, errors: 0, error_pct: 0, avg_response_ms: 40 },
+    transaction: { transactions: 120, errors: 0, error_pct: 0, avg_response_ms: 140 },
+   },
+  } as unknown as RunArchiveReport
+  expect(defaultReportPopulation(withTx)).toBe('transaction')
+ })
  it('does not substitute analyst signoff or an absent SLA breach for acceptance', () => {
   expect(reportAcceptance(null).status).toBe('Not available')
   expect(effectiveReportVerdict(report, { verdict_override: 'Pass' } as never).status).toBe('Not assessed')

@@ -587,6 +587,14 @@ it('round trips report evidence sections and rejects unknown section names', () 
   expect(parseAppViewFromHash('#/report/run-1?section=unknown')).not.toHaveProperty('section')
 })
 
+it('round trips legacy section=load-impact alias onto performance focus=load-impact', () => {
+  const legacy = parseAppViewFromHash('#/report/run-1?section=load-impact')
+  expect(legacy).toEqual({ page: 'report', testId: 'run-1', section: 'performance', focus: 'load-impact' })
+  expect(viewToLocationHash(legacy)).toBe('#/report/run-1?section=performance&focus=load-impact')
+  const explicitFocus = parseAppViewFromHash('#/report/run-1?section=load-impact&focus=action-summary')
+  expect(explicitFocus).toEqual({ page: 'report', testId: 'run-1', section: 'performance', focus: 'action-summary' })
+})
+
 it('round trips an archive-tab focus on the report and drops unknown focus targets', () => {
   const view = parseAppViewFromHash('#/report/run-1?section=performance&focus=load-impact')
   expect(view).toMatchObject({ page: 'report', section: 'performance', focus: 'load-impact' })
@@ -599,10 +607,11 @@ describe('terminal run route compatibility', () => {
     const scope = { projectId: 'p', applicationId: 'a', releaseId: 'r' }
     expect(terminalRunReportView({ page: 'command-center', testId: 'run', ...scope }, status, true)).toEqual({ page: 'report', testId: 'run', ...scope, section: 'summary' })
     expect(terminalRunReportView({ page: 'test', testId: 'run', ...scope }, status, true)).toEqual({ page: 'report', testId: 'run', ...scope, section: 'summary' })
-    for (const [tab, section] of [['overview', 'summary'], ['control', 'execution'], ['configuration', 'execution'], ['graphs', 'performance'], ['diagnostics', 'diagnostics'], ['archive', 'evidence'], ['action-summary', 'performance'], ['load-impact', 'load-impact'], ['transaction-drilldown', 'diagnostics']] as const) {
+    for (const [tab, section] of [['overview', 'summary'], ['control', 'execution'], ['configuration', 'execution'], ['graphs', 'performance'], ['diagnostics', 'diagnostics'], ['archive', 'evidence'], ['action-summary', 'performance'], ['load-impact', 'performance'], ['transaction-drilldown', 'diagnostics']] as const) {
       const focus = ['action-summary', 'load-impact', 'transaction-drilldown'].includes(tab) ? { focus: tab } : {}
       expect(terminalRunReportView({ page: 'test', testId: 'run', tab, ...scope }, status, true)).toEqual({ page: 'report', testId: 'run', ...scope, section, ...focus })
     }
+    expect(terminalRunReportView({ page: 'command-center', testId: 'run', ...scope }, 'STOPPED', true)).toEqual({ page: 'report', testId: 'run', ...scope, section: 'summary' })
   })
   it('preserves live controls, the command-center landing page, and the explicit feature flag', () => {
     const view: AppView = { page: 'command-center', testId: 'live' }
@@ -655,6 +664,20 @@ describe('activity route query', () => {
   it('starts activity on the newest events of a newly selected project', () => {
     const view: AppView = { page: 'activity', activityQuery: 'action=stop&page=3', projectId: 'p1' }
     expect(scopeAppViewToWorkspace(resetProjectScopedAssetView(view, 'p2'), { projectId: 'p2' })).toEqual({ page: 'activity', projectId: 'p2' })
+  })
+})
+
+describe('results route query', () => {
+  it('keeps results filters, sort, source, inspect, and compare selection through parse and serialize', () => {
+    const view = parseAppViewFromHash('#/results?q=smoke&releaseFilter=rel-2&status=failed&source=host&inspect=local%3Ar1&sort=started&dir=asc&compare=r1,r2&projectId=p1&junk=1')
+    expect(view).toEqual({ page: 'results', resultsQuery: 'q=smoke&releaseFilter=rel-2&status=failed&source=host&sort=started&dir=asc&inspect=local%3Ar1&compare=r1%2Cr2', projectId: 'p1' })
+    expect(parseAppViewFromHash(viewToLocationHash(view))).toEqual(view)
+    expect(viewToLocationHash({ page: 'results' })).toBe('#/results')
+  })
+
+  it('clears results filters when switching to a different project', () => {
+    const view: AppView = { page: 'results', resultsQuery: 'q=smoke&status=failed', projectId: 'p1' }
+    expect(scopeAppViewToWorkspace(resetProjectScopedAssetView(view, 'p2'), { projectId: 'p2' })).toEqual({ page: 'results', projectId: 'p2' })
   })
 })
 

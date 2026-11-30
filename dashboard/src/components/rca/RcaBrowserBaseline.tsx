@@ -1,4 +1,5 @@
 import type { RcaBrowserBaseline, RcaBrowserBaselineResult, RcaBrowserBaselineSelection } from '../../types/rca'
+import { parseAppViewFromHash, scopeAppViewToWorkspace, viewToLocationHash, workspaceScopeForAppView } from '../../appRouting'
 import { formatNumber } from '../runReport/runReportModel'
 import { formatRcaTime, rcaStatusLabel } from './rcaModel'
 
@@ -77,7 +78,7 @@ export default function RcaBrowserBaselineSection({
           Selection receipt ({selection.version}): <strong>{rcaStatusLabel(selection.status)}</strong>
           {selection.policy ? ` · policy ${selection.policy}` : ''}
           {` · ${selection.inventory_count} candidate${selection.inventory_count === 1 ? '' : 's'} inspected`}
-          {selection.selected_test_id ? <> · selected <a href={`#/report/${encodeURIComponent(selection.selected_test_id)}?section=browser`}>{selection.selected_test_id}</a>{selection.selected_digest ? ` (archive …${selection.selected_digest.slice(-8)})` : ''}</> : ''}
+          {selection.selected_test_id ? <> · selected <a href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'report', testId: selection.selected_test_id, section: 'browser' }, workspaceScopeForAppView(parseAppViewFromHash(window.location.hash))))}>{selection.selected_test_id}</a>{selection.selected_digest ? ` (archive …${selection.selected_digest.slice(-8)})` : ''}</> : ''}
           {receiptDigest ? ` · receipt …${receiptDigest.slice(-8)}` : ''}.
         </p>
         {selectionReasons.length > 0 && <p className="run-report-muted">Selection reasons: {selectionReasons.map(rcaStatusLabel).join(', ')}.</p>}

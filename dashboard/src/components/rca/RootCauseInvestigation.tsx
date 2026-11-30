@@ -130,7 +130,7 @@ export default function RootCauseInvestigation({ testId, assessment, hypothesis,
           <h4>Transaction populations</h4>
           {populations.length === 0 ? <p className="run-report-muted">The symptom is not a transaction or action series.</p> : (
             <table className="rca-table">
-              <thead><tr><th scope="col">Name</th><th scope="col">Population</th><th scope="col">Samples</th><th scope="col">Errors</th><th scope="col">p95</th></tr></thead>
+              <thead><tr><th scope="col">Name</th><th scope="col">Population</th><th scope="col">Samples</th><th scope="col">Error rate (%)</th><th scope="col">P95 (ms)</th></tr></thead>
               <tbody>{populations.map(({ population, name }) => {
                 const stats = rcaPopulationStats(report, population, name)
                 return <tr key={`${population}/${name}`}><th scope="row">{name}</th><td>{population === 'transaction' ? 'Business transaction' : 'Action'}</td>

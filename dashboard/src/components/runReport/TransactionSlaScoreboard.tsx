@@ -1,21 +1,29 @@
 import { useMemo, useRef, useState } from 'react'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 
-import type { RunArchiveSLARow, TransactionEvent } from '../../types'
+import type { RunArchiveActionStats, RunArchiveSLARow, TransactionEvent } from '../../types'
 import { formatMs, formatMsValue, formatNumber, formatPct } from './runReportModel'
-import { MISSING_VALUE } from './reportPresentation'
+import { MISSING_VALUE, type MetricPopulation } from './reportPresentation'
 import { formatDateTime } from '../../utils/dateTime'
 import PercentileQualityMark from '../PercentileQualityMark'
 
-type SortKey = 'name' | 'volume' | 'p50' | 'p90' | 'p95' | 'p99' | 'error' | 'result'
+type SortKey = 'name' | 'volume' | 'avg' | 'p50' | 'p90' | 'p95' | 'p99' | 'errors' | 'error' | 'result'
 type SortDir = 'asc' | 'desc'
 
 interface Props {
   rows: RunArchiveSLARow[]
+  actionsStats?: Record<string, RunArchiveActionStats>
+  population?: MetricPopulation
   selectedAction?: string
   drilldownTransactions?: TransactionEvent[]
   loadingTransactions?: boolean
+  reportFocus?: string
   onSelectAction?: (action: string) => void
+}
+
+type ScoreboardItem = RunArchiveSLARow & {
+  avg_ms?: number
+  errors?: number
 }
 
 const RESULT_FILTERS = ['all', 'fail', 'warn', 'pass', 'na'] as const
@@ -28,13 +36,15 @@ function resultLabel(kind: string) {
   return MISSING_VALUE
 }
 
-function sortValue(row: RunArchiveSLARow, key: SortKey) {
+function sortValue(row: ScoreboardItem, key: SortKey) {
   switch (key) {
     case 'volume': return row.volume
+    case 'avg': return row.avg_ms ?? -1
     case 'p50': return row.p50_ms ?? -1
     case 'p90': return row.p90_ms ?? -1
     case 'p95': return row.p95_ms
     case 'p99': return row.p99_ms ?? -1
+    case 'errors': return row.errors ?? -1
     case 'error': return row.error_pct
     case 'result': return row.result_kind
     case 'name':
@@ -43,7 +53,7 @@ function sortValue(row: RunArchiveSLARow, key: SortKey) {
   }
 }
 
-function compareRows(a: RunArchiveSLARow, b: RunArchiveSLARow, key: SortKey, dir: SortDir) {
+function compareRows(a: ScoreboardItem, b: ScoreboardItem, key: SortKey, dir: SortDir) {
   const left = sortValue(a, key)
   const right = sortValue(b, key)
   const factor = dir === 'asc' ? 1 : -1
@@ -60,7 +70,7 @@ function SortableTh({ label, sortKey, activeKey, direction, onSort }: {
 }) {
   const active = activeKey === sortKey
   return (
-    <th aria-sort={active ? (direction === 'asc' ? 'ascending' : 'descending') : 'none'}>
+    <th scope="col" aria-sort={active ? (direction === 'asc' ? 'ascending' : 'descending') : undefined}>
       <button className="run-report-table-sort" type="button" onClick={() => onSort(sortKey)}>
         {label}<span aria-hidden="true">{active ? (direction === 'asc' ? ' ↑' : ' ↓') : ''}</span>
       </button>
@@ -68,11 +78,12 @@ function SortableTh({ label, sortKey, activeKey, direction, onSort }: {
   )
 }
 
-function ScoreboardRow({ row, selected, onSelect }: { row: RunArchiveSLARow; selected?: boolean; onSelect?: (action: string) => void }) {
+function ScoreboardRow({ row, selected, onSelect }: { row: ScoreboardItem; selected?: boolean; onSelect?: (action: string) => void }) {
   return (
     <tr className={selected ? 'selected' : ''} onClick={() => onSelect?.(row.name)}>
       <td>{row.name}</td>
       <td>{formatNumber(row.volume, 0)}</td>
+      <td>{formatMsValue(row.avg_ms)}</td>
       <td>{formatMsValue(row.min_ms)}</td>
       <td><PercentileQualityMark quality={row.percentile_quality} value={row.p50_ms} />{formatMsValue(row.p50_ms)}</td>
       <td><PercentileQualityMark quality={row.percentile_quality} value={row.p90_ms} />{formatMsValue(row.p90_ms)}</td>
@@ -80,6 +91,7 @@ function ScoreboardRow({ row, selected, onSelect }: { row: RunArchiveSLARow; sel
       <td><PercentileQualityMark quality={row.percentile_quality} value={row.p99_ms} />{formatMsValue(row.p99_ms)}</td>
       <td>{formatMsValue(row.max_ms)}</td>
       <td>{row.has_sla ? formatMsValue(row.sla_ms) : MISSING_VALUE}</td>
+      <td>{formatNumber(row.errors, 0)}</td>
       <td>{formatPct(row.error_pct)}</td>
       {/* Only a judged result is a status pill; no SLA is plain text, as in the SLA column. */}
       <td>{row.result_kind === 'na' ? <span title="No SLA">{MISSING_VALUE}</span> : <span className={`run-report-sla-pill run-report-sla-${row.result_kind}`}>{resultLabel(row.result_kind)}</span>}</td>
@@ -89,24 +101,60 @@ function ScoreboardRow({ row, selected, onSelect }: { row: RunArchiveSLARow; sel
 
 export default function TransactionSlaScoreboard({
   rows,
+  actionsStats,
+  population = 'transaction',
   selectedAction,
   drilldownTransactions = [],
   loadingTransactions,
+  reportFocus,
   onSelectAction,
 }: Props) {
   const [filter, setFilter] = useState('')
   const [resultFilter, setResultFilter] = useState<(typeof RESULT_FILTERS)[number]>('all')
-  const [sortKey, setSortKey] = useState<SortKey>('result')
+  const [sortKey, setSortKey] = useState<SortKey>(population === 'transaction' ? 'result' : 'volume')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
   const tableWrapRef = useRef<HTMLDivElement | null>(null)
 
+  const combinedRows = useMemo<ScoreboardItem[]>(() => {
+    if ((population === 'action' || (population !== 'transaction' && rows.length === 0)) && actionsStats) {
+      return Object.entries(actionsStats).map(([name, stats]) => ({
+        name,
+        volume: stats.transactions,
+        avg_ms: stats.avg_response_ms,
+        min_ms: stats.min_response_ms,
+        p50_ms: stats.p50_ms,
+        p90_ms: stats.p90_ms,
+        p95_ms: stats.p95_ms ?? 0,
+        p99_ms: stats.p99_ms,
+        max_ms: stats.max_response_ms,
+        percentile_quality: stats.percentile_quality,
+        errors: stats.errors,
+        error_pct: stats.error_pct,
+        has_sla: false,
+        result_kind: 'na' as const,
+        result: 'N/A',
+      }))
+    }
+    return rows.map(row => {
+      const stats = actionsStats?.[row.name]
+      return {
+        ...row,
+        avg_ms: stats?.avg_response_ms,
+        errors: stats?.errors,
+      }
+    })
+  }, [actionsStats, population, rows])
+
+  const isActionPopulation = population === 'action'
+  const effectiveSortKey: SortKey = isActionPopulation && sortKey === 'result' ? 'volume' : sortKey
+
   const filteredRows = useMemo(() => {
     const needle = filter.trim().toLowerCase()
-    return rows
-      .filter(row => resultFilter === 'all' || row.result_kind === resultFilter)
+    return combinedRows
+      .filter(row => isActionPopulation || resultFilter === 'all' || row.result_kind === resultFilter)
       .filter(row => !needle || row.name.toLowerCase().includes(needle) || row.result.toLowerCase().includes(needle))
-      .sort((a, b) => compareRows(a, b, sortKey, sortDir))
-  }, [filter, resultFilter, rows, sortDir, sortKey])
+      .sort((a, b) => compareRows(a, b, effectiveSortKey, sortDir))
+  }, [combinedRows, effectiveSortKey, filter, isActionPopulation, resultFilter, sortDir])
 
   const virtualizeRows = filteredRows.length > 80
   const rowVirtualizer = useVirtualizer({
@@ -124,7 +172,7 @@ export default function TransactionSlaScoreboard({
     : filteredRows.map(row => ({ row, virtualItem: null as VirtualItem | null }))
 
   const sort = (key: SortKey) => {
-    if (sortKey === key) {
+    if (effectiveSortKey === key) {
       setSortDir(current => current === 'asc' ? 'desc' : 'asc')
       return
     }
@@ -132,45 +180,59 @@ export default function TransactionSlaScoreboard({
     setSortDir(key === 'name' ? 'asc' : 'desc')
   }
 
-  if (rows.length === 0) return <section className="run-report-panel"><h2>Transaction SLA scoreboard</h2><p>No named transaction samples are available for an SLA scorecard. Request / action evidence remains available below.</p></section>
+  const headingTitle = isActionPopulation ? 'Request / action summary' : 'Transaction SLA scoreboard'
+  const itemNoun = isActionPopulation ? 'requests / actions' : 'transactions'
+
+  if (combinedRows.length === 0) {
+    return (
+      <section className="run-report-panel" data-report-focus={reportFocus}>
+        <h2>{headingTitle}</h2>
+        <p>No {itemNoun} samples are available for this run.</p>
+      </section>
+    )
+  }
 
   return (
-    <section className="run-report-panel run-report-scoreboard">
+    <section className="run-report-panel run-report-scoreboard" data-report-focus={reportFocus}>
       <div className="run-report-section-heading">
         <div>
-          <h2>Transaction SLA scoreboard</h2>
-          <p>{filteredRows.length} of {rows.length} transactions shown</p>
+          <h2>{headingTitle}</h2>
+          <p>{filteredRows.length} of {combinedRows.length} {itemNoun} shown</p>
         </div>
         <div className="run-report-table-controls">
-          <input aria-label="Filter transactions" value={filter} onChange={event => setFilter(event.currentTarget.value)} placeholder="Filter transaction" />
-          <select aria-label="Filter by SLA result" value={resultFilter} onChange={event => setResultFilter(event.currentTarget.value as (typeof RESULT_FILTERS)[number])}>
-            {RESULT_FILTERS.map(value => <option key={value} value={value}>{value === 'all' ? 'All results' : value === 'na' ? 'No SLA' : resultLabel(value)}</option>)}
-          </select>
+          <input aria-label={`Filter ${itemNoun}`} value={filter} onChange={event => setFilter(event.currentTarget.value)} placeholder={isActionPopulation ? 'Filter request or action' : 'Filter transaction'} />
+          {!isActionPopulation && (
+            <select aria-label="Filter by SLA result" value={resultFilter} onChange={event => setResultFilter(event.currentTarget.value as (typeof RESULT_FILTERS)[number])}>
+              {RESULT_FILTERS.map(value => <option key={value} value={value}>{value === 'all' ? 'All results' : value === 'na' ? 'No SLA' : resultLabel(value)}</option>)}
+            </select>
+          )}
         </div>
       </div>
       <div className="run-report-table-wrap" ref={tableWrapRef}>
-        <table className="run-report-table">
+        <table data-table-pagination="off" className="run-report-table">
           <thead>
             <tr>
-              <SortableTh label="Transaction" sortKey="name" activeKey={sortKey} direction={sortDir} onSort={sort} />
-              <SortableTh label="Count" sortKey="volume" activeKey={sortKey} direction={sortDir} onSort={sort} />
-              <th>Min (ms)</th>
-              <SortableTh label="P50 (ms)" sortKey="p50" activeKey={sortKey} direction={sortDir} onSort={sort} />
-              <SortableTh label="P90 (ms)" sortKey="p90" activeKey={sortKey} direction={sortDir} onSort={sort} />
-              <SortableTh label="P95 (ms)" sortKey="p95" activeKey={sortKey} direction={sortDir} onSort={sort} />
-              <SortableTh label="P99 (ms)" sortKey="p99" activeKey={sortKey} direction={sortDir} onSort={sort} />
-              <th>Max (ms)</th>
-              <th>SLA (ms)</th>
-              <SortableTh label="Error rate" sortKey="error" activeKey={sortKey} direction={sortDir} onSort={sort} />
-              <SortableTh label="Result" sortKey="result" activeKey={sortKey} direction={sortDir} onSort={sort} />
+              <SortableTh label={isActionPopulation ? 'Action' : 'Transaction'} sortKey="name" activeKey={effectiveSortKey} direction={sortDir} onSort={sort} />
+              <SortableTh label="Count" sortKey="volume" activeKey={effectiveSortKey} direction={sortDir} onSort={sort} />
+              <SortableTh label="Avg (ms)" sortKey="avg" activeKey={effectiveSortKey} direction={sortDir} onSort={sort} />
+              <th scope="col">Min (ms)</th>
+              <SortableTh label="P50 (ms)" sortKey="p50" activeKey={effectiveSortKey} direction={sortDir} onSort={sort} />
+              <SortableTh label="P90 (ms)" sortKey="p90" activeKey={effectiveSortKey} direction={sortDir} onSort={sort} />
+              <SortableTh label="P95 (ms)" sortKey="p95" activeKey={effectiveSortKey} direction={sortDir} onSort={sort} />
+              <SortableTh label="P99 (ms)" sortKey="p99" activeKey={effectiveSortKey} direction={sortDir} onSort={sort} />
+              <th scope="col">Max (ms)</th>
+              <th scope="col">SLA (ms)</th>
+              <SortableTh label="Errors" sortKey="errors" activeKey={effectiveSortKey} direction={sortDir} onSort={sort} />
+              <SortableTh label="Error rate" sortKey="error" activeKey={effectiveSortKey} direction={sortDir} onSort={sort} />
+              {isActionPopulation ? <th scope="col">Result</th> : <SortableTh label="Result" sortKey="result" activeKey={effectiveSortKey} direction={sortDir} onSort={sort} />}
             </tr>
           </thead>
           <tbody>
-            {virtualizeRows && virtualPaddingTop > 0 && <tr aria-hidden="true"><td aria-hidden="true" colSpan={11} style={{ height: virtualPaddingTop }} /></tr>}
+            {virtualizeRows && virtualPaddingTop > 0 && <tr aria-hidden="true"><td aria-hidden="true" colSpan={13} style={{ height: virtualPaddingTop }} /></tr>}
             {rowsToRender.map(({ row }) => (
               <ScoreboardRow key={row.name} row={row} selected={selectedAction === row.name} onSelect={onSelectAction} />
             ))}
-            {virtualizeRows && virtualPaddingBottom > 0 && <tr aria-hidden="true"><td aria-hidden="true" colSpan={11} style={{ height: virtualPaddingBottom }} /></tr>}
+            {virtualizeRows && virtualPaddingBottom > 0 && <tr aria-hidden="true"><td aria-hidden="true" colSpan={13} style={{ height: virtualPaddingBottom }} /></tr>}
           </tbody>
         </table>
       </div>

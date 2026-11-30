@@ -4,7 +4,6 @@ import MessagingDiagnostics from './MessagingDiagnostics'
 import RunReportLLMPanel from './RunReportLLMPanel'
 import RunAnnotations from './RunAnnotations'
 import BaselineComparisonWorkspace from './baselineComparison/BaselineComparisonWorkspace'
-import { loadAllTestSummaries } from './testCatalogPagination'
 import { useExecutionTestManifest } from './useExecutionTestManifest'
 import RunExecutionDetails, { RunExecutionFacts, RetainedRunMetrics, RetainedRunDiagnostics } from './runReport/RunExecutionDetails'
 import { executionFacts, recordedNumber } from './runReport/executionPresentation'
@@ -34,7 +33,7 @@ import { useExecutionArchiveResourceHistory } from './useExecutionArchiveResourc
 import { useExecutionArchiveSummaryHistory } from './useExecutionArchiveSummaryHistory'
 import { useExecutionTestPolling } from './useExecutionTestPolling'
 import { useNavigationGuard, useNavigationGuardRunner, type NavigationGuard } from '../hooks/NavigationGuardProvider'
-import RunReportCompareBar from './runReport/RunReportCompareBar'
+import { useHasTopbarContributionProvider, useTopbarContribution } from '../hooks/TopbarContributionProvider'
 import RunReportDiagnostics from './runReport/RunReportDiagnostics'
 import RootCausePanel, { type RcaHypothesisActions } from './rca/RootCausePanel'
 import BusinessKeyLookup from './runReport/BusinessKeyLookup'
@@ -75,7 +74,7 @@ import {
 import { formatImportProvenanceSummary } from '../utils/importProvenance'
 import './RunReportPage.css'
 
-type ReportArea = 'Summary' | 'Performance' | 'Load Impact' | 'Comparison' | 'Diagnostics' | 'Browser' | 'Evidence' | 'Execution'
+type ReportArea = 'Summary' | 'Performance' | 'Comparison' | 'Diagnostics' | 'Browser' | 'Evidence' | 'Execution'
 
 // The route names a section by its tab's label in kebab case.
 function reportSectionForArea(area: ReportArea): ReportSection {
@@ -93,13 +92,17 @@ interface Props {
   initialComparisonId?: string
   initialTransaction?: string
   initialPopulation?: MetricPopulation
-  initialSection?: ReportSection
+  initialSection?: ReportSection | 'load-impact'
   /** Content an old archive-tab link named: opened and scrolled to once the report loads. */
   initialFocus?: ReportFocus
   initialRootCause?: RootCauseRouteState
   statusOverride?: string
+  currentHash?: string
+  onBack?: () => void
+  onEditScript?: (scriptId: string, projectId?: string) => void
+  onOpenScenario?: (scenarioId: string, projectId?: string) => void
   onOpenCommandCenter: (id?: string) => void
-  onNavigateReport: (next: { lens?: ReportLens; compare?: string; comparisonId?: string; section?: ReportSection; population?: MetricPopulation; focus?: ReportFocus } & RootCauseRouteState) => void
+  onNavigateReport: (next: { lens?: ReportLens; compare?: string; comparisonId?: string; section?: ReportSection; transaction?: string; population?: MetricPopulation; focus?: ReportFocus } & RootCauseRouteState) => void
 }
 
 // runHasBrowserArea: the Browser area appears for runs with browser groups or
@@ -142,24 +145,25 @@ export default function RunReportPage({
   initialFocus,
   initialRootCause,
   statusOverride,
+  currentHash,
+  onBack,
+  onEditScript,
+  onOpenScenario,
   onOpenCommandCenter,
   onNavigateReport,
 }: Props) {
   const api = useApi()
   const datasetApi = useDatasetApi()
   const { runGuarded } = useNavigationGuardRunner()
+  const hasTopbarContributionProvider = useHasTopbarContributionProvider()
   const [activeLens, setActiveLens] = useState<ReportLens>(initialLens || 'executive')
   const [area, setAreaState] = useState<ReportArea>('Summary')
   const [showExport, setShowExport] = useState(false)
   const [showNotes, setShowNotes] = useState(false)
-  const [showCompare, setShowCompare] = useState(Boolean(initialCompare))
   const [showComposer, setShowComposer] = useState(false)
   const [populationChoice, setPopulationChoice] = useState<MetricPopulation | null>(null)
-  const [baselineOptions, setBaselineOptions] = useState<TestSummary[]>([])
-  const [baselineOptionsError, setBaselineOptionsError] = useState('')
-  const [baselineOptionsLoading, setBaselineOptionsLoading] = useState(false)
   const [compareId, setCompareId] = useState(initialCompare || '')
-  const { test, setTest, error: testError, archiveCheckPending, archiveCheckError, checkArchiveAgain } = useExecutionTestPolling(testId, { stopOnTerminal: true })
+  const { test, error: testError, archiveCheckPending, archiveCheckError, checkArchiveAgain } = useExecutionTestPolling(testId, { stopOnTerminal: true })
   const resolvedStatus = test ? resolveTestStatus(test, statusOverride ? { [test.id]: statusOverride } : {}) : ''
   const completed = isCompletedTestStatus(resolvedStatus)
   const archivedTest = useMemo(() => archiveReadyTest(test, resolvedStatus), [resolvedStatus, test])
@@ -201,8 +205,6 @@ export default function RunReportPage({
   const activeVerdictSaveRef = useRef<{ key: string; promise: Promise<boolean> } | null>(null)
   const activeLensRef = useRef(activeLens)
   const testIDRef = useRef(testId)
-  const effectiveCompareIDRef = useRef('')
-  const pinCompareStamp = useRef(0)
   const archiveReportRef = useRef(archiveModel.archiveReport)
   activeLensRef.current = activeLens
   testIDRef.current = testId
@@ -216,21 +218,8 @@ export default function RunReportPage({
   const [baselineError, setBaselineError] = useState('')
   const [baselineLoading, setBaselineLoading] = useState(false)
 
-  const suggestedCompareId = test?.comparison_baseline?.source_test_id || ''
   const population = populationChoice || defaultReportPopulation(archiveModel.archiveReport)
-  useEffect(() => {
-    if (!showCompare || !test) return
-    let cancelled = false
-    setBaselineOptionsError('')
-    setBaselineOptions([])
-    setBaselineOptionsLoading(true)
-    loadAllTestSummaries(api.listTests, { project_id: test.project_id, application_id: test.application_id, summary: true }, 100).then(result => {
-      if (!cancelled) setBaselineOptions((result.tests || []).filter(run => run.id !== testId && isCompletedTestStatus(run.status) && Boolean(run.archive)))
-    }).catch(error => { if (!cancelled) setBaselineOptionsError(getErrorMessage(error, 'Unable to load baseline runs')) }).finally(() => { if (!cancelled) setBaselineOptionsLoading(false) })
-    return () => { cancelled = true }
-  }, [api, showCompare, test, testId])
   const effectiveCompareId = compareId
-  effectiveCompareIDRef.current = effectiveCompareId
   const baselineReadyTest = useMemo(() => baselineTest && isCompletedTestStatus(baselineTest.status) ? baselineTest : null, [baselineTest])
   const { archiveSummaryHistory: baselineSummaryHistory, archiveSummariesLoading: baselineSummaryLoading } = useExecutionArchiveSummaryHistory(baselineReadyTest)
 
@@ -251,12 +240,11 @@ export default function RunReportPage({
   }, [annotations, archiveModel.archiveReport])
 
   useEffect(() => {
-    if (initialLens && isReportLens(initialLens)) setActiveLens(initialLens)
+    setActiveLens(initialLens && isReportLens(initialLens) ? initialLens : 'executive')
   }, [initialLens])
 
   useEffect(() => {
     setCompareId(initialCompare || '')
-    if (initialCompare) setShowCompare(true)
   }, [initialCompare, testId])
   useEffect(() => { setAreaState('Summary'); setShowComposer(false) }, [testId])
   // The population lives in the URL, so a shared link reopens the same view.
@@ -270,13 +258,23 @@ export default function RunReportPage({
     if (stats?.[initialTransaction]) archiveModel.onSelectedArchiveActionChange(initialTransaction)
     appliedAnalysisSelection.current = stamp
   }, [testId, initialTransaction, initialPopulation, archiveModel])
-  // Load impact had been part of Performance: a saved link to it there opens its own section.
-  const legacyLoadImpact = initialFocus === 'load-impact' && initialSection === 'performance'
-  useEffect(() => { setAreaState(legacyLoadImpact ? 'Load Impact' : ({ summary: 'Summary', performance: 'Performance', 'load-impact': 'Load Impact', comparison: 'Comparison', diagnostics: 'Diagnostics', browser: 'Browser', evidence: 'Evidence', execution: 'Execution' } as const)[initialSection ?? 'summary']) }, [testId, initialSection, legacyLoadImpact])
-  const focusHandledRef = useRef('')
   useEffect(() => {
-    pinCompareStamp.current += 1
-  }, [effectiveCompareId])
+    const section = initialSection === 'load-impact' ? 'performance' : (initialSection ?? 'summary')
+    setAreaState(({ summary: 'Summary', performance: 'Performance', comparison: 'Comparison', diagnostics: 'Diagnostics', browser: 'Browser', evidence: 'Evidence', execution: 'Execution' } as const)[section])
+  }, [testId, initialSection])
+  const focusHandledRef = useRef('')
+
+  const reportTopbarContribution = useMemo(() => ({
+    id: 'run-report',
+    title: test?.name || 'Run results',
+    meta: resolvedStatus ? [{ id: 'run-status', label: resolvedStatus }] : undefined,
+    secondaryActions: [
+      ...(onBack ? [{ id: 'back-to-results', label: 'Back to results', onClick: onBack, tone: 'secondary' as const }] : []),
+      ...(test ? [{ id: 'run-notes', label: 'Run notes', onClick: () => setShowNotes(true), tone: 'secondary' as const }] : []),
+    ],
+    priority: 10,
+  }), [onBack, resolvedStatus, test])
+  useTopbarContribution(reportTopbarContribution)
 
   useEffect(() => {
     if (!test) return
@@ -357,7 +355,13 @@ export default function RunReportPage({
     [archiveModel.archiveReport, baselineReport, population],
   )
   const kpis = useMemo(
-    () => buildReportKpis(archiveModel.archiveReport, population === 'transaction' && reportPopulationOverview(archiveModel.archiveReport, population) ? timelineHistory : [], baselineDiff, population),
+    () => buildReportKpis(
+      archiveModel.archiveReport,
+      timelineHistory,
+      baselineDiff,
+      population,
+      population === 'transaction' || !archiveModel.archiveReport?.metric_populations ? timelineHistory : [],
+    ),
     [archiveModel.archiveReport, baselineDiff, timelineHistory, population],
   )
   const slaPopulation: MetricPopulation = archiveModel.archiveReport?.metric_populations ? 'transaction' : 'unknown'
@@ -393,7 +397,12 @@ export default function RunReportPage({
     if (normalized === testId) { setBaselineError('Choose a different run as the baseline.'); return }
     runGuarded(() => {
       setCompareId(normalized)
-      onNavigateReport({ section: reportSectionForArea(area), lens: activeLens, compare: normalized || undefined })
+      onNavigateReport({
+        section: reportSectionForArea(area),
+        lens: activeLens,
+        compare: normalized || undefined,
+        ...(normalized ? { comparisonId: initialComparisonId } : { comparisonId: undefined }),
+      })
     })
   }
 
@@ -495,36 +504,18 @@ export default function RunReportPage({
   }), [discardVerdictDraft, testId])
   useNavigationGuard(verdictNavigationGuard, verdictDirty)
 
-  const pinBaseline = async (): Promise<boolean> => {
-    if (!effectiveCompareId) return false
-    const requestTestID = testId
-    const requestCompareID = effectiveCompareId
-    const requestPinStamp = pinCompareStamp.current
-    try {
-      await api.pinComparisonBaseline(requestCompareID)
-      setBaselineError('')
-      if (testIDRef.current !== requestTestID || effectiveCompareIDRef.current !== requestCompareID) {
-        return true
-      }
-      if (pinCompareStamp.current !== requestPinStamp) return true
-      const refreshed = await api.getTest(requestTestID)
-      setTest(refreshed)
-      return true
-    } catch (error: unknown) {
-      if (testIDRef.current !== requestTestID || effectiveCompareIDRef.current !== requestCompareID) return false
-      setBaselineError(getErrorMessage(error, 'Unable to pin the comparison baseline'))
-      return false
-    }
-  }
-
   // Archive-tab deep links (load impact, action summary, transaction
   // drill-down) and root-cause links open and scroll to their content once
   // the report, and for root cause its analysis, renders.
   const focusReport = archiveModel.archiveReport
   const focusAnalysis = rootCause.response?.analysis_id || rootCause.response?.state || ''
   useEffect(() => {
-    const key = `${testId}:${initialFocus || ''}:${initialRootCause?.analysis || ''}`
-    if (!initialFocus || !focusReport || focusHandledRef.current === key) return
+    if (!initialFocus) {
+      focusHandledRef.current = ''
+      return
+    }
+    const key = `${testId}:${initialFocus}:${initialRootCause?.analysis || ''}`
+    if (!focusReport || focusHandledRef.current === key) return
     const target = document.querySelector<HTMLElement>(`[data-report-focus="${initialFocus}"]`)
     if (!target) return
     focusHandledRef.current = key
@@ -586,16 +577,40 @@ export default function RunReportPage({
   // Error patterns name the root-cause hypotheses they overlap.
   const errorPatternHypotheses = rcaAssessment ? (pattern: RunArchiveErrorPattern) => rcaPatternHypotheses(rcaAssessment, pattern).map(h => ({ id: h.id, rank: h.rank, title: rcaSignatureLabel(h.signature) })) : undefined
   const openHypothesis = (id: string) => selectTimelineOverlay({ id, kind: 'anomaly', start: 0, label: '', tone: 'danger', ref: `hypothesis:${id}` })
-  const renderEvidence = (view: React.ComponentProps<typeof TestExecutionArchive>['view']) => <TestExecutionArchive
+  const renderEvidence = (
+    view: React.ComponentProps<typeof TestExecutionArchive>['view'],
+    extra?: { deduplicateExecutionMetadata?: boolean },
+  ) => <TestExecutionArchive
     {...archiveModel} test={test} manifest={manifestModel.manifest} view={view} hideReportExports errorPatternHypotheses={errorPatternHypotheses} onOpenHypothesis={openHypothesis}
     runInputs={manifestModel.manifest?.inputs}
     loadImpactData={timelineHistory} loadImpactLoading={archiveSummariesLoading || archiveResourcesLoading}
     loadImpactError={archiveSummaryError || archiveResourceError}
+    deduplicateExecutionMetadata={extra?.deduplicateExecutionMetadata}
   />
   const setArea = (next: ReportArea) => {
     // The route changes only after the navigation guard accepts. Keep the
     // current section visible if the user cancels an unsaved-assessment prompt.
-    onNavigateReport({ lens: activeLens, compare: compareId || undefined, comparisonId: initialComparisonId, section: reportSectionForArea(next) })
+    onNavigateReport({
+      lens: activeLens,
+      compare: compareId || undefined,
+      comparisonId: initialComparisonId,
+      section: reportSectionForArea(next),
+      focus: undefined,
+      ...(next !== 'Diagnostics' ? { hypothesis: undefined, window: undefined } : {}),
+    })
+  }
+  const selectActionInPopulation = (nextPopulation: MetricPopulation, name: string, group = '') => {
+    setPopulationChoice(nextPopulation)
+    archiveModel.onSelectedArchiveGroupChange(group)
+    archiveModel.onSelectedArchiveActionChange(name)
+    onNavigateReport({
+      section: 'performance',
+      lens: activeLens,
+      compare: compareId || undefined,
+      comparisonId: initialComparisonId,
+      population: nextPopulation,
+      transaction: name || undefined,
+    })
   }
   const openIteration = (target: IterationReplayTarget) => {
     setIterationTarget(target)
@@ -691,7 +706,7 @@ export default function RunReportPage({
   const hasArchive = Boolean(test.archive)
   // A Browser link keeps its tab (and so a focusable, selected tab) while
   // the report that decides it loads.
-  const areas = (['Summary', 'Performance', 'Load Impact', 'Comparison', 'Diagnostics', 'Browser', 'Evidence', 'Execution'] as const).filter(name => (name !== 'Browser' || hasBrowserEvidence || (area === 'Browser' && !browserDecided)) && (name !== 'Load Impact' || hasArchive || area === 'Load Impact'))
+  const areas = (['Summary', 'Performance', 'Comparison', 'Diagnostics', 'Browser', 'Evidence', 'Execution'] as const).filter(name => name !== 'Browser' || hasBrowserEvidence || (area === 'Browser' && !browserDecided))
   const facts = executionFacts(test, report, manifestModel.manifest)
   const failed = resolvedStatus === 'FAILED'
   return (
@@ -699,12 +714,13 @@ export default function RunReportPage({
       <div className="run-report-toolbar">
         <div><p className="run-report-kicker">Run results · {test.ref_key || test.id}</p><h2 className="run-report-title">{test.name || test.id}</h2><p><StatusBadge status={resolvedStatus} stoppedByOperator={report?.manifest?.termination_reason === 'operator_stopped'} />{test.imported_from && <> · <span className="script-health-token" title={formatImportProvenanceSummary(test.imported_from)}>Imported</span></>} · Configured {recordedNumber(facts.vusers)} VUsers for {facts.duration || 'Not recorded'} · Lifecycle elapsed {facts.lifecycleElapsed}{/* Stated once the archive has loaded; until then it is unknown, not unrecorded. */}{hasArchive && report && <> · Archived evidence elapsed {facts.elapsed}</>}</p></div>
         <div className="run-report-toolbar-actions">
-          <button className="btn btn-secondary" type="button" disabled={!hasArchive} aria-expanded={area === 'Comparison'} onClick={() => { setShowCompare(false); setArea('Comparison') }}>Compare</button>
+          {!hasTopbarContributionProvider && onBack && <button className="btn btn-secondary" type="button" onClick={onBack}>Back to results</button>}
+          <button className="btn btn-secondary" type="button" disabled={!hasArchive} onClick={() => setArea('Comparison')}>Compare</button>
           {hasArchive && <RunReportLensSwitcher activeLens={activeLens} onLensChange={setLens} />}
           <button className="btn btn-primary" type="button" disabled={!hasArchive} aria-expanded={showExport} onClick={() => setShowExport(v => !v)}>Export report</button>
           {/* The desktop window's own address is not a link anyone else can open. */}
           {/^https?:$/.test(window.location.protocol) && <button className="btn btn-ghost" type="button" onClick={() => void copyReportLink()}>Copy link</button>}
-          <button className="btn btn-ghost" type="button" onClick={() => setShowNotes(true)}>Run notes</button>
+          {!hasTopbarContributionProvider && <button className="btn btn-ghost" type="button" onClick={() => setShowNotes(true)}>Run notes</button>}
         </div>
       </div>
       {linkCopied && <p className="run-report-muted" role="status">{linkCopied}</p>}
@@ -744,10 +760,25 @@ export default function RunReportPage({
         {report?.metric_populations?.[population]?.transactions === 0 && <p role="status"><strong>No records in this population.</strong> Choose another population to see results.</p>}
         {report && <p>{populationLabels[population]} · {report.metric_populations?.[population]?.transactions?.toLocaleString() ?? 'Unknown'} samples · Whole captured run. {(report?.metric_populations?.transaction?.transactions || 0) > 0 ? 'Interval graphs show named transaction metrics.' : 'Legacy interval graphs have no identified named transaction population; their values are separate from these KPIs.'} Resource curves show the load generators.</p>}
       </section>}
-      {showCompare && hasArchive && <RunReportCompareBar compareId={effectiveCompareId} suggestedCompareId={suggestedCompareId} baselineName={baselineTest?.name} options={baselineOptions} optionsLoading={baselineOptionsLoading}
-        deltas={baselineDiff} loading={baselineLoading} error={baselineError || baselineOptionsError || (effectiveCompareId && report && baselineReport && (!reportPopulationOverview(report, population) || !reportPopulationOverview(baselineReport, population)) ? 'No comparable samples for the selected population.' : '')}
-        onCompareChange={setCompare} onPinBaseline={pinBaseline} onAnalyzeRootCause={analyzeAgainstBaseline && effectiveCompareId ? () => analyzeAgainstBaseline(effectiveCompareId) : undefined} />}
-      {effectiveCompareId && !showCompare && <p className="run-report-muted">Comparing with {baselineTest?.name || effectiveCompareId}. Open Compare to change or clear the baseline.{baselineError ? ` ${baselineError}` : ''}</p>}
+      {effectiveCompareId && (
+        <div className="run-report-context run-report-baseline-strip" role="region" aria-label="Active baseline comparison">
+          <span>
+            Comparing with <strong>{baselineTest?.name || effectiveCompareId}</strong>
+            {baselineLoading ? ' (loading baseline…)' : ''}
+            {baselineError ? ` · ${baselineError}` : ''}
+          </span>
+          <div className="run-report-toolbar-actions">
+            {area !== 'Comparison' && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setArea('Comparison')}>
+                Change baseline
+              </button>
+            )}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCompare('')}>
+              Clear baseline
+            </button>
+          </div>
+        </div>
+      )}
       {area !== 'Comparison' && effectiveCompareId && comparison && <section className="run-report-panel" role="note" aria-label="Comparison qualification">
         <h3>Comparison qualification</h3><p>{comparison.summary}</p>
         {comparison.missing.length > 0 && <p>Unverified metadata: {comparison.missing.join(', ')}.</p>}
@@ -763,56 +794,87 @@ export default function RunReportPage({
         {archiveModel.archiveError && <section className="run-report-panel" aria-label="Report unavailable">
           <h2>Report could not be loaded</h2><p role="alert" className="run-report-error">{archiveModel.archiveError}</p>
           <p>Retry to load the archived findings. Execution details remain available.</p>
-          <a className="btn btn-ghost" href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'results' }, workspaceScopeForAppView(parseAppViewFromHash(window.location.hash))))}>Back to results</a>
+          {onBack ? (
+            <button type="button" className="btn btn-ghost" onClick={onBack}>Back to results</button>
+          ) : (
+            <a className="btn btn-ghost" href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'results' }, workspaceScopeForAppView(parseAppViewFromHash(window.location.hash))))}>Back to results</a>
+          )}
           <button type="button" className="btn btn-secondary" onClick={archiveModel.retryArchiveReport} disabled={archiveModel.archiveLoading}>Retry report</button>
           <button type="button" className="btn btn-ghost" onClick={() => setArea('Execution')}>View execution details</button>
         </section>}
-        {hasArchive && <div hidden={area !== 'Comparison'}>{(area === 'Comparison' || initialComparisonId) && <BaselineComparisonWorkspace key={`${test.id}/${initialCompare || ''}`} test={test} initialBaseline={initialCompare} comparisonId={initialComparisonId} canEditPolicy={canPublishConfluence} lens={activeLens} reportSeeds={anatomySeeds} onSnapshot={id => onNavigateReport({ section: 'comparison', comparisonId: id, lens: activeLens })} onAnalyzeRootCause={analyzeAgainstBaseline} />}</div>}
+        {hasArchive && <div hidden={area !== 'Comparison'}>{(area === 'Comparison' || initialComparisonId) && <BaselineComparisonWorkspace key={test.id} test={test} initialBaseline={initialCompare} comparisonId={initialComparisonId} canEditPolicy={canPublishConfluence} lens={activeLens} reportSeeds={anatomySeeds} onSnapshot={(id, selectedBaselineId) => { if (selectedBaselineId !== undefined) setCompareId(selectedBaselineId); onNavigateReport({ section: 'comparison', comparisonId: id, compare: selectedBaselineId !== undefined ? (selectedBaselineId || undefined) : (compareId || undefined), lens: activeLens }) }} onAnalyzeRootCause={analyzeAgainstBaseline} />}</div>}
         {area === 'Summary' && hasArchive && !archiveModel.archiveError && <>
           {report && <RunOutcomeSummary report={report} showPopulations={false} rootCauseSummary={liveRootCause} onRootCause={openRootCause} />}
-          <ReleaseReadinessSummary report={report} findings={annotations?.findings} />
+          <ReleaseReadinessSummary report={report} findings={annotations?.findings} showCoverage={false} />
           {/* Values wait for the report: "—" would read as a measured gap. */}
           {report && <RunReportGroupBreakdown key={population} report={report} population={population} kpis={kpis} />}
           <section className="run-report-panel run-report-next-steps"><h2>Findings and next steps</h2>
-            <TimeAnatomyHeadline anatomy={report?.time_anatomy} onOpen={name => { setArea('Performance'); setPopulationChoice('transaction'); archiveModel.onSelectedArchiveGroupChange(''); archiveModel.onSelectedArchiveActionChange(name); setPendingFocus('[data-report-focus="time-anatomy"]') }} />
+            <TimeAnatomyHeadline anatomy={report?.time_anatomy} onOpen={name => { selectActionInPopulation('transaction', name); setPendingFocus('[data-report-focus="time-anatomy"]') }} />
             {/* Each finding is a line with its one action, styled alike. */}
             {report?.error_patterns?.length ? <p>{report.error_patterns.length === 1 ? 'One error pattern was' : `${report.error_patterns.length.toLocaleString()} error patterns were`} captured across all populations. <button type="button" className="btn btn-secondary btn-sm" onClick={() => setArea('Diagnostics')}>Investigate errors</button></p> : <p>{report ? 'No recurring error patterns were captured across all populations.' : 'Findings will appear when the report loads.'}</p>}
             {report?.completeness && report.completeness.score_pct < 100 && <p>Evidence coverage is {formatFixed(report.completeness.score_pct, 0)}%. <button type="button" className="btn btn-secondary btn-sm" onClick={() => setArea('Evidence')}>Review evidence gaps</button></p>}
+            {((report?.llm ?? report?.llm_inference)?.summary?.requests ?? (report?.llm ?? report?.llm_inference)?.total_requests ?? 0) > 0 && (
+              <p>LLM inference diagnostics were captured for this run. <button type="button" className="btn btn-secondary btn-sm" onClick={() => setArea('Performance')}>View LLM diagnostics</button></p>
+            )}
             {annotations?.executive_narrative?.trim() && <div className="run-report-commentary-summary"><strong>{REPORT_LENS_LABELS[activeLens]} commentary:</strong> <p>{annotations.executive_narrative}</p></div>}
             <div className="run-report-commentary-actions"><button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowComposer(true)}>Edit commentary &amp; findings</button></div>
           </section>
           {annotationsError && <p className="run-report-error" role="alert">{annotationsError}</p>}
           <RunReportVerdictBanner report={report} annotations={annotations} status={verdictDraft.status} explanation={verdictDraft.explanation} saving={savingAnnotations || annotationsLoading} disabled={!annotations} onStatusChange={updateVerdictStatus} onExplanationChange={updateVerdictExplanation} onSaveOverride={saveOverride} />
+          <RunAnnotations key={`annotations-${testId}`} testId={testId} startedAt={test.started_at} canEdit={canPublishConfluence} onAnnotationsChange={setTimelineAnnotations} reloadKey={annotationReload} />
         </>}
         {area === 'Performance' && hasArchive && <>
           {/* KPI values wait for the report: "—" would read as a measured gap. */}
           {report && <RunReportKpiScorecard kpis={kpis} />}
           <SynchronizedTimeline startedAt={test.started_at} key={testId} runId={testId} baselineId={effectiveCompareId} data={timelineHistory} annotations={timelineAnnotations} overlays={timelineOverlays} onOverlaySelect={selectTimelineOverlay} goalConfig={goalConfig} loading={archiveSummariesLoading || archiveResourcesLoading || baselineSummaryLoading} error={archiveSummaryError || archiveResourceError} showBaseline={Boolean(effectiveCompareId && timelineHistory.some(point => point.baselineTps !== undefined))} />
+          <div id="load-impact" data-report-focus="load-impact">{renderEvidence('load-impact')}</div>
           <ImportedDashboardPanels test={test} baselineTest={baselineReadyTest} />
-          {(report?.transaction_response_time_sla_results?.length ?? 0) > 0 ? (
-            <TransactionResponseTimeSLATable
-              rows={report?.transaction_response_time_sla_results ?? []}
-              title="Transaction SLA scoreboard"
-              selectedGroup={population === 'transaction' ? archiveModel.selectedArchiveGroup : ''}
-              selectedTransaction={population === 'transaction' ? archiveModel.selectedArchiveAction : ''}
-              drilldownTransactions={population === 'transaction' ? archiveModel.archiveTransactions : []}
-              loadingTransactions={archiveModel.archiveTransactionsLoading}
-              onSelect={row => {
-                setPopulationChoice('transaction')
-                archiveModel.onSelectedArchiveGroupChange(row.group)
-                archiveModel.onSelectedArchiveActionChange(row.transaction)
-              }}
-            />
-          ) : (
-            <TransactionSlaScoreboard rows={slaRows} selectedAction={population === slaPopulation && slaRows.some(row => row.name === archiveModel.selectedArchiveAction) ? archiveModel.selectedArchiveAction : ''} drilldownTransactions={population === slaPopulation ? archiveModel.archiveTransactions : []} loadingTransactions={archiveModel.archiveTransactionsLoading} onSelectAction={name => { setPopulationChoice(slaPopulation); archiveModel.onSelectedArchiveGroupChange(''); archiveModel.onSelectedArchiveActionChange(name) }} />
-          )}
-          {report?.time_anatomy && <TransactionTimeAnatomy testId={testId} anatomy={report.time_anatomy} selectedName={archiveModel.selectedArchiveAction} lens={activeLens} onSelectName={name => { setPopulationChoice('transaction'); archiveModel.onSelectedArchiveGroupChange(''); archiveModel.onSelectedArchiveActionChange(name) }} onOpenIteration={openIteration} />}
+          {(report?.transaction_response_time_sla_results?.length ?? 0) > 0 && population === 'transaction' ? (
+            <div data-report-focus="action-summary">
+              <TransactionResponseTimeSLATable
+                rows={report?.transaction_response_time_sla_results ?? []}
+                title="Transaction SLA scoreboard"
+                selectedGroup={archiveModel.selectedArchiveGroup}
+                selectedTransaction={archiveModel.selectedArchiveAction}
+                drilldownTransactions={archiveModel.archiveTransactions}
+                loadingTransactions={archiveModel.archiveTransactionsLoading}
+                onSelect={row => selectActionInPopulation('transaction', row.transaction, row.group)}
+              />
+            </div>
+          ) : (() => {
+            const actionPopStats = reportPopulationActions(report, 'action')
+            const hasActionPopStats = Boolean(actionPopStats && Object.keys(actionPopStats).length > 0)
+            return (
+              <TransactionSlaScoreboard
+                rows={population === 'action' && hasActionPopStats ? [] : slaRows}
+                actionsStats={reportPopulationActions(report, population) ?? undefined}
+                population={population}
+                reportFocus="action-summary"
+                selectedAction={archiveModel.selectedArchiveAction}
+                drilldownTransactions={archiveModel.archiveTransactions}
+                loadingTransactions={archiveModel.archiveTransactionsLoading}
+                onSelectAction={name => {
+                  const targetPop = population === 'action' && !(report?.by_request?.[name] || (!report?.metric_populations && report?.by_action?.[name])) && report?.sla_rows?.[name]
+                    ? slaPopulation
+                    : (population === 'transaction' || population === 'action' ? population : slaPopulation)
+                  selectActionInPopulation(targetPop, name)
+                }}
+              />
+            )
+          })()}
+          {report?.time_anatomy && <TransactionTimeAnatomy testId={testId} anatomy={report.time_anatomy} selectedName={archiveModel.selectedArchiveAction} lens={activeLens} onSelectName={name => selectActionInPopulation('transaction', name)} onOpenIteration={openIteration} />}
           {report && <IterationReplay testId={testId} index={report.iterations} target={iterationTarget} onTargetChange={setIterationTarget} />}
-          <div data-report-focus="action-summary">{renderEvidence('action-summary')}</div>
-          <JourneyRiskPanel testId={testId} />
+          {!hasBrowserEvidence ? (
+            <JourneyRiskPanel testId={testId} />
+          ) : (
+            <p className="run-report-muted">Browser journey risk and page breakdown live in the <button type="button" className="btn btn-ghost btn-sm" onClick={() => setArea('Browser')}>Browser</button> tab.</p>
+          )}
+          <MessagingProgressDiagnostics snapshot={report?.messaging_progress} />
+          <MessagingDiagnostics series={Object.entries(report?.by_action || {}).map(([name, stats]) => ({ name, messaging: stats.messaging }))} />
+          <RunReportLLMPanel report={report?.llm ?? report?.llm_inference} />
           {test.project_id && <RunReportProjectPanels key={`${testId}-${test.project_id}`} testId={testId} projectId={test.project_id} history={timelineHistory} properties={Object.keys(report?.by_property || {}).sort()} canManage={canManageTests} />}
+          <RunAnnotations key={`annotations-${testId}`} testId={testId} startedAt={test.started_at} canEdit={canPublishConfluence} onAnnotationsChange={setTimelineAnnotations} reloadKey={annotationReload} />
         </>}
-        {area === 'Load Impact' && hasArchive && <div data-report-focus="load-impact">{renderEvidence('load-impact')}</div>}
         {area === 'Diagnostics' && hasArchive && <>
           <RootCausePanel testId={testId} model={rootCause} report={report} history={timelineHistory} historyLoading={archiveSummariesLoading || archiveResourcesLoading}
             canAnalyze={canPublishConfluence} baselineTestId={effectiveCompareId || undefined} baselineName={baselineTest?.name} route={initialRootCause || {}} onRouteChange={navigateRootCause}
@@ -832,12 +894,12 @@ export default function RunReportPage({
         {area === 'Evidence' && hasArchive && <>
           {renderEvidence('report-completeness')}
           {report && <section className="run-outcome-summary run-report-panel"><h2>Metric populations</h2><RunMetricPopulations report={report} /></section>}
-          {renderEvidence('report-metadata')}
+          {renderEvidence('report-metadata', { deduplicateExecutionMetadata: true })}
           <details><summary>Raw evidence downloads</summary><button className="btn btn-secondary" onClick={() => void archiveModel.onDownloadArchive()}>Download evidence bundle</button>{renderEvidence('report-assets')}</details>
-          <details data-report-focus="monitor-evidence"><summary>Archived intervals and monitor evidence</summary>{renderEvidence('report-summary-timeline')}</details>
+          <details><summary>Archived intervals</summary>{renderEvidence('report-summary-timeline')}</details>
         </>}
         {area === 'Execution' && <>
-          <RunExecutionDetails manifestModel={manifestModel} test={test} report={report} history={timelineHistory} historyLoading={archiveSummariesLoading} historyError={archiveSummaryError} />
+          <RunExecutionDetails manifestModel={manifestModel} test={test} report={report} history={timelineHistory} historyLoading={archiveSummariesLoading} historyError={archiveSummaryError} hideFacts={Boolean(hasArchive)} currentHash={currentHash} onEditScript={onEditScript} onOpenScenario={onOpenScenario} />
           {test.data_pools?.some(binding => binding.access_mode === 'live') && <LiveTablesPanel key={`live-${testId}`} testId={testId} projectId={test.project_id} />}
         </>}
         {!hasArchive && area === 'Summary' && <>
@@ -849,14 +911,9 @@ export default function RunReportPage({
         </>}
         {!hasArchive && area === 'Comparison' && <p>Baseline comparison requires saved transaction and resource archives. Check archive availability above.</p>}
         {!hasArchive && area === 'Performance' && <RetainedRunMetrics test={test} />}
-        {!hasArchive && area === 'Load Impact' && <p>Load impact reads the run's archived intervals. Check archive availability above.</p>}
-        {!hasArchive && area === 'Diagnostics' && <><RetainedRunDiagnostics test={test} /><RunExecutionDetails manifestModel={manifestModel} test={test} report={null} evidenceOnly /></>}
-        {!hasArchive && area === 'Evidence' && <RunExecutionDetails manifestModel={manifestModel} test={test} report={null} evidenceOnly />}
+        {!hasArchive && area === 'Diagnostics' && <><RetainedRunDiagnostics test={test} /><RunExecutionDetails manifestModel={manifestModel} test={test} report={null} evidenceOnly currentHash={currentHash} onEditScript={onEditScript} onOpenScenario={onOpenScenario} /></>}
+        {!hasArchive && area === 'Evidence' && <RunExecutionDetails manifestModel={manifestModel} test={test} report={null} evidenceOnly currentHash={currentHash} onEditScript={onEditScript} onOpenScenario={onOpenScenario} />}
       </section>
-      <MessagingProgressDiagnostics snapshot={report?.messaging_progress} />
-      <MessagingDiagnostics series={Object.entries(report?.by_action || {}).map(([name, stats]) => ({ name, messaging: stats.messaging }))} />
-      <RunReportLLMPanel report={report?.llm ?? report?.llm_inference} />
-      <RunAnnotations key={`annotations-${testId}`} testId={testId} startedAt={test.started_at} canEdit={canPublishConfluence} onAnnotationsChange={setTimelineAnnotations} reloadKey={annotationReload} />
       {showNotes && <TestNotesDialog testId={testId} testName={test.name} initialDraft={noteDraft || undefined} onClose={() => { setShowNotes(false); setNoteDraft('') }} />}
       {showComposer && <ReportComposer comparisonId={initialComparisonId} population={population} testId={testId} testName={test.name} profile={activeLens} onAnnotationsSaved={saved => { if (activeLensRef.current === activeLens && testIDRef.current === testId) setAnnotations(saved) }} onClose={() => setShowComposer(false)} />}
     </div>

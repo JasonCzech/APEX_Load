@@ -993,6 +993,7 @@ describe('AppShell hook-order stability across navigation', () => {
 
   it('keeps execution tab routes, sidebar ownership, and browser history in sync', async () => {
     scopeFixturesEnabled = true
+    window.localStorage.setItem('apexload.featureFlags.runReport', 'false')
     window.localStorage.setItem('apexload.activeApplicationId', 'project-b-app-b')
     window.localStorage.setItem('apexload.activeReleaseId', 'project-b-app-b-release-b')
     window.history.replaceState(
@@ -1037,6 +1038,7 @@ describe('AppShell hook-order stability across navigation', () => {
 
   it('replaces the current route when a persisted execution tab supplies the initial destination', async () => {
     scopeFixturesEnabled = true
+    window.localStorage.setItem('apexload.featureFlags.runReport', 'false')
     window.localStorage.setItem('apexload.execution.workspaceProfiles.v1', JSON.stringify([{
       id: 'default',
       name: 'Default Execution Layout',
@@ -1068,6 +1070,7 @@ describe('AppShell hook-order stability across navigation', () => {
     ['live-owned', 'diagnostics', `#/command-center?${projectBWorkspaceQuery}`],
   ])('uses the owning top-level destination for first-entry Back from an %s test view', async (_label, tab, expectedHash) => {
     scopeFixturesEnabled = true
+    window.localStorage.setItem('apexload.featureFlags.runReport', 'false')
     window.history.replaceState(
       withAppHistoryIndex({}, 0),
       '',

@@ -10,7 +10,9 @@
 
 .app-layout:has(.scenario-builder-actions) .admin-support-launcher,
 .app-layout:has(.new-test-workspace) .admin-support-launcher,
-.app-layout:has(.new-test-schedules-layout) .admin-support-launcher {
+.app-layout:has(.new-test-schedules-layout) .admin-support-launcher,
+.app-layout:has(.results-library-panel) .admin-support-launcher,
+.app-layout:has(.run-report-page) .admin-support-launcher {
   inset-block-end: 12px;
   inset-inline-end: 16px;
   min-block-size: 44px;
@@ -22,13 +24,17 @@
 
 .app-layout:has(.scenario-builder-actions) .admin-support-launcher-label,
 .app-layout:has(.new-test-workspace) .admin-support-launcher-label,
-.app-layout:has(.new-test-schedules-layout) .admin-support-launcher-label {
+.app-layout:has(.new-test-schedules-layout) .admin-support-launcher-label,
+.app-layout:has(.results-library-panel) .admin-support-launcher-label,
+.app-layout:has(.run-report-page) .admin-support-launcher-label {
   display: none;
 }
 
 .app-layout:has(.new-test-sidebar-column:not([hidden])) .new-test-sidebar-column:not([hidden]),
 .app-layout:has(.new-test-workspace) .new-test-workspace,
-.app-layout:has(.new-test-schedules-layout) .new-test-schedules-layout {
+.app-layout:has(.new-test-schedules-layout) .new-test-schedules-layout,
+.app-layout:has(.results-library-panel) .settings-right-rail,
+.app-layout:has(.run-report-page) .run-report-page {
   padding-block-end: 68px;
 }
 

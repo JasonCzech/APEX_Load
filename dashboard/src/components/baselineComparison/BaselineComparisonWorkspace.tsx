@@ -12,7 +12,8 @@ import { freezeBrowserPanelDefinition } from '../browserPanelInputs'
 import { comparisonColors, comparisonMagnitude, comparisonApi, comparisonVerdictLabel, type SavedComparisonSummary, comparisonRequestSignature, defaultPolicy, difference, measurementValue, metricOptions, metricUnit, number, resourceProviderLabel, verdictBlockers, withUnit, type ComparisonPolicy, type ComparisonRequest, type ComparisonRow, type ComparisonSnapshot, type MeasurementWindow, type Metric, type ResourceMapping, type RunIdentity } from './model'
 import { ComparisonDetail } from './ComparisonDetail'
 import { useAnatomyReports, type AnatomyReportSeeds } from './useAnatomyReports'
-import type { ReportLens } from '../../appRouting'
+import { parseAppViewFromHash, scopeAppViewToWorkspace, viewToLocationHash, workspaceScopeForAppView, type ReportLens } from '../../appRouting'
+import { isCompletedTestStatus } from '../../utils/testStatusUtils'
 import { REPORT_LENS_LABELS } from '../runReport/reportLensLabels'
 import './BaselineComparisonWorkspace.css'
 
@@ -20,7 +21,7 @@ import './BaselineComparisonWorkspace.css'
 // resolves to what happened.
 // lens is the report audience the page shows; the comparison's exports use it.
 // reportSeeds are archive reports the page already loaded; the time anatomy diff uses them instead of refetching.
-type Props = { test: TestSummary; initialBaseline?: string; comparisonId?: string; canEditPolicy?: boolean; lens?: ReportLens; reportSeeds?: AnatomyReportSeeds; onSnapshot: (id: string) => void; onAnalyzeRootCause?: (baselineId: string) => Promise<string> }
+type Props = { test: TestSummary; initialBaseline?: string; comparisonId?: string; canEditPolicy?: boolean; lens?: ReportLens; reportSeeds?: AnatomyReportSeeds; onSnapshot: (id: string, selectedBaselineId?: string) => void; onAnalyzeRootCause?: (baselineId: string) => Promise<string> }
 const thresholdFields = [['load_tolerance_pct', 'Load tolerance %'], ['latency_pct', 'Latency change %'], ['latency_ms', 'Minimum latency change (ms)'], ['throughput_pct', 'Throughput change %'], ['error_points', 'Error change (percentage points)'], ['resource_pct', 'Resource change %']] as const
 const errorText = (e: unknown) => e instanceof Error ? e.message : 'The comparison could not be loaded.'
 
@@ -64,9 +65,32 @@ export default function BaselineComparisonWorkspace({ test, initialBaseline, com
   const [groupTo, setGroupTo] = useState('')
   const [panelTitle, setPanelTitle] = useState(`${test.name || test.id} browser comparison`)
   const [savedPanel, setSavedPanel] = useState<DashboardDefinition | null>(null)
+  const [candidateRefresh, setCandidateRefresh] = useState(0)
+  const [pinPickerOpen, setPinPickerOpen] = useState(false)
+  const [unpinnedRuns, setUnpinnedRuns] = useState<TestSummary[] | null>(null)
+  const [unpinnedLoading, setUnpinnedLoading] = useState(false)
+  const [unpinnedError, setUnpinnedError] = useState('')
+  const [pinningId, setPinningId] = useState('')
   const defaultSelected = useRef(Boolean(initialBaseline || comparisonId))
+  const prevRouteRef = useRef({ initialBaseline, comparisonId })
   const evaluation = useRef<AbortController | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const prev = prevRouteRef.current
+    if (prev.initialBaseline === initialBaseline && prev.comparisonId === comparisonId) return
+    prevRouteRef.current = { initialBaseline, comparisonId }
+    defaultSelected.current = true
+    if (comparisonId) return
+    evaluation.current?.abort()
+    setBusy(false)
+    if (prev.comparisonId) {
+      setSnapshot(null)
+      setDetail(null)
+      setError('')
+    }
+    setSelected(initialBaseline ? [initialBaseline] : [])
+  }, [comparisonId, initialBaseline])
 
   useEffect(() => {
     const topbar = workspaceRef.current?.closest('.main-content')?.querySelector<HTMLElement>('.main-topbar')
@@ -91,7 +115,25 @@ export default function BaselineComparisonWorkspace({ test, initialBaseline, com
       }
     }).catch(e => { if (!controller.signal.aborted) setError(errorText(e)) }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [test.id, test.started_at, test.created_at, other, query, offset])
+  }, [test.id, test.started_at, test.created_at, other, query, offset, candidateRefresh])
+  useEffect(() => {
+    if (!canEditPolicy || !pinPickerOpen || unpinnedRuns !== null) return
+    const controller = new AbortController()
+    setUnpinnedLoading(true)
+    setUnpinnedError('')
+    const params = new URLSearchParams({ summary: 'true', limit: '50' })
+    if (test.project_id) params.set('project_id', test.project_id)
+    if (test.application_id) params.set('application_id', test.application_id)
+    request<{ tests?: TestSummary[] }>(`/tests?${params.toString()}`, { signal: controller.signal }).then(res => {
+      if (controller.signal.aborted) return
+      setUnpinnedRuns((res.tests || []).filter(run => run.id !== test.id && !run.baseline_pinned && Boolean(run.archive) && isCompletedTestStatus(run.status)))
+    }).catch(err => {
+      if (!controller.signal.aborted) setUnpinnedError(errorText(err))
+    }).finally(() => {
+      if (!controller.signal.aborted) setUnpinnedLoading(false)
+    })
+    return () => controller.abort()
+  }, [canEditPolicy, pinPickerOpen, test.application_id, test.id, test.project_id, unpinnedRuns])
   useEffect(() => {
     if (!test.scenario_id || comparisonId) { setPolicyLoading(false); return }
     setPolicyLoading(true)
@@ -104,11 +146,10 @@ export default function BaselineComparisonWorkspace({ test, initialBaseline, com
     setSnapshot(null); setDetail(null); setError(''); setSnapshotLoading(true)
     evaluation.current?.abort(); setBusy(false)
     const controller = new AbortController()
-    setLoading(true)
     comparisonApi.snapshot(test.id, comparisonId, controller.signal).then(result => {
       if (controller.signal.aborted) return
       setMinimumLoad(result.request.minimum_load || 0); setMaximumLoad(result.request.maximum_load || 0); setSnapshot(result); setSelected(result.request.baseline_ids); setPolicy(result.policy); setWindows(result.request.windows || {}); setOther(result.request.allow_other_scenarios); setPopulation(result.request.population); setRegressionMetrics(result.request.regression_metrics || []); setRegressionProtocols((result.request.regression_protocols || []).join(', ')); setRegressionGroups((result.request.regression_groups || []).join(', ')); setRegressionIdentities((result.request.regression_identities || []).join('\n'))
-    }).catch(e => { if (!controller.signal.aborted) setError(errorText(e)) }).finally(() => { if (!controller.signal.aborted) { setLoading(false); setSnapshotLoading(false) } })
+    }).catch(e => { if (!controller.signal.aborted) setError(errorText(e)) }).finally(() => { if (!controller.signal.aborted) setSnapshotLoading(false) })
     return () => controller.abort()
   }, [test.id, comparisonId, snapshot?.id])
 
@@ -130,6 +171,8 @@ export default function BaselineComparisonWorkspace({ test, initialBaseline, com
   const virtualItems = virtual.getVirtualItems()
   const visibleRows = virtualItems.length ? virtualItems : rows.slice(0, 12).map((_, index) => ({ index, start: index * 76, end: (index + 1) * 76, size: 76, key: index }))
   const shownBaselines = snapshot?.baselines || []
+  const matrixColumnCount = (view === 'resources' ? 2 : 5) + shownBaselines.length
+  const workspaceScope = workspaceScopeForAppView(parseAppViewFromHash(window.location.hash))
   // Both runs' time anatomy loads when a transaction's details open, once per run.
   const anatomyRunIds = useMemo(() => (snapshot ? [snapshot.current.id, ...snapshot.baselines.map(run => run.id)] : []), [snapshot])
   const [anatomyAttempt, setAnatomyAttempt] = useState(0)
@@ -149,7 +192,7 @@ export default function BaselineComparisonWorkspace({ test, initialBaseline, com
   async function apply() {
     evaluation.current?.abort(); const controller = new AbortController(); evaluation.current = controller
     setBusy(true); setError(''); setNotice('')
-    try { const result = await comparisonApi.evaluate(test.id, requestBody, controller.signal); if (controller.signal.aborted) return; setSnapshot(result); setDetail(null); onSnapshot(result.id) }
+    try { const result = await comparisonApi.evaluate(test.id, requestBody, controller.signal); if (controller.signal.aborted) return; setSnapshot(result); setDetail(null); onSnapshot(result.id, selected[0]) }
     catch (e) { if (!controller.signal.aborted) setError(errorText(e)) }
     finally { if (!controller.signal.aborted) setBusy(false) }
   }
@@ -247,6 +290,62 @@ export default function BaselineComparisonWorkspace({ test, initialBaseline, com
         {!loading && !candidates.length && <p>No pinned baselines found. Pin a completed run from Results, or include other scenarios.</p>}
         <div className="bc-candidates">{[...new Set(candidates.map(run => run.release_name || 'No release'))].map(release => <section key={release}><h3>{release}</h3>{candidates.filter(run => (run.release_name || 'No release') === release).map(run => <label key={run.id} className="bc-candidate"><input type="checkbox" checked={selected.includes(run.id)} disabled={!run.archive_available || !selected.includes(run.id) && selected.length >= 5} onChange={() => toggle(run.id)} /><span><strong>{run.name}</strong><small>{run.completed_at ? formatDateTime(run.completed_at) : 'Completion time unavailable'} · {run.status} · scenario {run.scenario_id || 'unassigned'}</small><small>{run.vusers} configured VUsers · {run.peak_vusers || 'unverified'} observed peak · {run.archive_available ? 'Archive available' : 'Archive unavailable'}</small></span></label>)}</section>)}</div>
         <div className="bc-controls"><button type="button" className="btn btn-secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>Previous baselines</button><span>{Math.min(offset + 1, total)}–{Math.min(offset + 50, total)} of {total}</span><button type="button" className="btn btn-secondary" disabled={offset + 50 >= total} onClick={() => setOffset(offset + 50)}>Next baselines</button></div>
+        {canEditPolicy && (
+          <details
+            className="bc-pin-unpinned"
+            open={pinPickerOpen}
+            onToggle={event => setPinPickerOpen((event.currentTarget as HTMLDetailsElement).open)}
+          >
+            <summary>Pin another completed run from this application</summary>
+            {unpinnedLoading && <p role="status">Loading archived runs…</p>}
+            {unpinnedError && <p role="alert" className="run-report-error">{unpinnedError}</p>}
+            {!unpinnedLoading && !unpinnedError && !(unpinnedRuns || []).some(run => !candidates.some(candidate => candidate.id === run.id)) && (
+              <p className="run-report-muted">No unpinned archived runs are available in this application.</p>
+            )}
+            {(() => {
+              const candidateIds = new Set(candidates.map(run => run.id))
+              const visibleUnpinnedRuns = (unpinnedRuns || []).filter(run => !candidateIds.has(run.id))
+              return !!visibleUnpinnedRuns.length && (
+              <div className="bc-candidates">
+                {visibleUnpinnedRuns.map(run => {
+                  const completedAt = run.ended_at || run.archive?.completed_at
+                  return (
+                  <div key={run.id} className="bc-candidate">
+                    <span>
+                      <strong>{run.name || run.id}</strong>
+                      <small>{completedAt ? formatDateTime(completedAt) : 'Completion time unavailable'} · {run.status} · scenario {run.scenario_id || 'unassigned'}</small>
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={pinningId === run.id || selected.length >= 5}
+                      onClick={async () => {
+                        setPinningId(run.id)
+                        setError('')
+                        try {
+                          await request<TestSummary>(`/tests/${encodeURIComponent(run.id)}/comparison-baseline/pin`, { method: 'POST' })
+                          setUnpinnedRuns(prev => prev ? prev.filter(item => item.id !== run.id) : prev)
+                          defaultSelected.current = true
+                          setSelected(prev => prev.includes(run.id) ? prev : prev.length < 5 ? [...prev, run.id] : prev)
+                          setCandidateRefresh(value => value + 1)
+                          setNotice(`Pinned ${run.name || run.id} as a baseline.`)
+                        } catch (err) {
+                          setError(errorText(err))
+                        } finally {
+                          setPinningId('')
+                        }
+                      }}
+                    >
+                      {pinningId === run.id ? 'Pinning…' : 'Pin & select'}
+                    </button>
+                  </div>
+                  )
+                })}
+              </div>
+              )
+            })()}
+          </details>
+        )}
       </fieldset></details>
       <details><summary>Load alignment, thresholds and mappings · policy revision {policy.revision || 'defaults'}</summary><fieldset disabled={busy || policyLoading || snapshotLoading}><div className="bc-controls"><label>Population<select value={population} onChange={e => setPopulation(e.target.value as ComparisonRequest['population'])}><option value="transaction">Named transactions</option><option value="action">Requests / actions</option><option value="unknown">Legacy / unclassified</option></select></label>{thresholdFields.map(([key, label]) => <label key={key}>{label}<input type="number" min="0" max={key === 'load_tolerance_pct' ? 25 : undefined} step="0.1" value={policy[key]} onChange={e => setPolicy(old => ({ ...old, [key]: Number(e.target.value) }))} /></label>)}</div>
         <h3>Regression acceptance</h3><p>Default: successful P95, successful throughput and error rate. Missing evidence prevents a pass. Advisory findings remain separate.</p><div className="bc-controls"><label>Acceptance metrics<select multiple aria-label="Acceptance metrics" value={regressionMetrics} onChange={e => setRegressionMetrics(Array.from(e.target.selectedOptions, o => o.value))}>{['successful_mean', 'successful_p95', 'successful_p99', 'successful_throughput', 'error_rate_pct', 'consumer_lag_ms', 'consumer_offset_lag', 'acknowledgement_ms', 'grpc_call_p95', 'grpc_first_message_p95', 'websocket_handshake_p95', 'websocket_write_wait_p95', 'websocket_ping_rtt_p95', 'grpc_encode_p95', 'grpc_decode_p95', 'grpc_message_throughput', 'websocket_message_throughput', 'websocket_reconnect_p95', 'websocket_send_p95', 'websocket_receive_p95', 'websocket_text_receive_p95', 'websocket_binary_receive_p95'].map(value => <option key={value} value={value}>{value.replace(/_/g, ' ')}</option>)}</select></label><label>Acceptance identities (one per line)<textarea value={regressionIdentities} onChange={e => setRegressionIdentities(e.target.value)} /></label><label>Acceptance protocols (comma separated)<input value={regressionProtocols} onChange={e => setRegressionProtocols(e.target.value)} /></label><label>Acceptance groups (comma separated)<input value={regressionGroups} onChange={e => setRegressionGroups(e.target.value)} /></label></div>
@@ -286,17 +385,17 @@ export default function BaselineComparisonWorkspace({ test, initialBaseline, com
         <details><summary>Evidence notes ({snapshot.warnings.length})</summary><ul>{snapshot.warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul></details>
       </section>
       <section className="run-report-panel" aria-label="Comparison evidence"><nav className="bc-views" aria-label="Comparison views">{(['transactions', 'resources', 'setup'] as const).map(name => <button type="button" className={`btn ${view === name ? 'btn-primary' : 'btn-secondary'}`} aria-pressed={view === name} key={name} onClick={() => setView(name)}>{name === 'setup' ? 'Setup differences' : name[0].toUpperCase() + name.slice(1)}</button>)}</nav>
-        {view === 'setup' ? <div className="bc-table-scroll"><table><thead><tr><th>Setting</th><th>Baseline</th><th>Current</th><th>Reference</th><th>Qualification</th></tr></thead><tbody>{snapshot.setup.map((diff, i) => <tr key={i}><th scope="row">{diff.field}</th><td>{baselineTag(diff.baseline_id)}</td><td>{diff.current}</td><td>{diff.baseline}</td><td>{comparisonVerdictLabel(diff.status)}</td></tr>)}</tbody></table>{!snapshot.setup.length && <p>Recorded setup checks match.</p>}</div> : <>
+        {view === 'setup' ? <div className="bc-table-scroll"><table data-table-pagination="off"><thead><tr><th>Setting</th><th>Baseline</th><th>Current</th><th>Reference</th><th>Qualification</th></tr></thead><tbody>{snapshot.setup.map((diff, i) => <tr key={i}><th scope="row">{diff.field}</th><td>{baselineTag(diff.baseline_id)}</td><td>{diff.current}</td><td>{diff.baseline}</td><td>{comparisonVerdictLabel(diff.status)}</td></tr>)}</tbody></table>{!snapshot.setup.length && <p>Recorded setup checks match.</p>}</div> : <>
           <div className="bc-controls"><label>Filter {view}<input type="search" autoComplete="off" value={search} onChange={e => setSearch(e.target.value)} placeholder="Name, group, or source" /></label>{view === 'transactions' && <label>Comparison metric<select value={metric} onChange={e => setMetric(e.target.value as Metric)}>{metricOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}<label>Sort<select value={sort} onChange={e => setSort(e.target.value as 'change' | 'name')}><option value="change">Largest change</option><option value="name">Name</option></select></label><label className="bc-mobile-picker">Visible baseline<select value={effectiveMobile || ''} onChange={e => setMobileBaseline(e.target.value)}>{shownBaselines.map(run => <option key={run.id} value={run.id}>{run.name}</option>)}</select></label></div>
           <p>{rows.length.toLocaleString()} {rows.length === 1 ? 'row' : 'rows'} · {view === 'resources' ? 'Prometheus means describe settled grid evaluations; other resource means use their recorded intervals. Higher and lower changes both need review.' : 'Successful latency; throughput and error counts include all captured outcomes.'}</p>
-          <div ref={listRef} className="bc-matrix" tabIndex={0} role="region" aria-label={`${view} comparison table`}><table><thead><tr><th scope="col">{view === 'resources' ? 'Resource / system' : 'Transaction / group'} · load</th><th scope="col">Current {view === 'resources' ? 'mean' : metricOptions.find(([value]) => value === metric)?.[1]}</th>{view === 'transactions' && <><th scope="col" className="bc-extra">Attempts/s</th><th scope="col" className="bc-extra">Error rate</th><th scope="col" className="bc-extra">Samples</th></>}{shownBaselines.map((run, i) => <th scope="col" key={run.id} className={`bc-baseline ${run.id === effectiveMobile ? 'bc-visible' : ''}`} style={{ borderTop: `3px solid ${comparisonColors[i + 1]}` }}>Baseline {i + 1}<small>{run.release_name || 'No release'}</small><small>{run.name}</small></th>)}</tr></thead><tbody>
-            {visibleRows.length > 0 && visibleRows[0].start > 0 && <tr aria-hidden="true"><td colSpan={9} aria-hidden="true" style={{ height: visibleRows[0].start, padding: 0 }} /></tr>}
+          <div ref={listRef} className="bc-matrix" tabIndex={0} role="region" aria-label={`${view} comparison table`}><table data-table-pagination="off"><thead><tr><th scope="col">{view === 'resources' ? 'Resource / system' : 'Transaction / group'} · load</th><th scope="col">Current {view === 'resources' ? 'mean' : metricOptions.find(([value]) => value === metric)?.[1]}</th>{view === 'transactions' && <><th scope="col" className="bc-extra">Attempts/s</th><th scope="col" className="bc-extra">Error rate</th><th scope="col" className="bc-extra">Samples</th></>}{shownBaselines.map((run, i) => <th scope="col" key={run.id} className={`bc-baseline ${run.id === effectiveMobile ? 'bc-visible' : ''}`} style={{ borderTop: `3px solid ${comparisonColors[i + 1]}` }}>Baseline {i + 1}<small>{run.release_name || 'No release'}</small><small>{run.name}</small></th>)}</tr></thead><tbody>
+            {visibleRows.length > 0 && visibleRows[0].start > 0 && <tr aria-hidden="true"><td colSpan={matrixColumnCount} aria-hidden="true" style={{ height: visibleRows[0].start, padding: 0 }} /></tr>}
             {visibleRows.map(item => { const row = rows[item.index]; const selectedMetric = view === 'resources' ? 'mean' : metric; const unit = view === 'resources' ? row.unit : metricUnit(metric); return <tr key={row.id} style={{ height: 76 }}><th scope="row"><button type="button" onClick={() => setDetail(row)}>{row.name}</button><small>{row.group || row.source} · {number(row.window?.load)} VUsers</small>{row.provider && <small className="bc-provider" title={resourceProviderLabel(row)}>{resourceProviderLabel(row)}</small>}</th><td className="bc-value">{withUnit(number(measurementValue(row.current, selectedMetric, view === 'resources')), unit)}</td>{view === 'transactions' && <><td className="bc-extra">{withUnit(number(row.current?.throughput), '/s')}</td><td className="bc-extra">{withUnit(number(row.current?.error_pct), '%')}</td><td className="bc-extra">{number(row.current?.samples)}</td></>}{shownBaselines.map(run => { const cell = row.baselines[run.id]; return <td key={run.id} className={`bc-baseline ${run.id === effectiveMobile ? 'bc-visible' : ''}`}><button type="button" className="bc-cell" onClick={() => setDetail(row)}>{withUnit(number(measurementValue(cell?.measurement, selectedMetric, view === 'resources')), unit)}<small>{view === 'resources' && cell?.delta === undefined ? 'Change unavailable' : difference(measurementValue(row.current, selectedMetric, view === 'resources'), measurementValue(cell?.measurement, selectedMetric, view === 'resources'), unit)}</small><small className={cell?.qualification?.length ? 'bc-caution' : ''}>{cell?.qualification?.length ? 'Review comparability' : cell?.approximate ? 'Approximate load match' : 'Exact load match'}</small></button></td> })}</tr> })}
-            {visibleRows.length > 0 && <tr aria-hidden="true"><td colSpan={9} aria-hidden="true" style={{ height: Math.max(0, virtual.getTotalSize() - visibleRows[visibleRows.length - 1].end), padding: 0 }} /></tr>}
+            {visibleRows.length > 0 && <tr aria-hidden="true"><td colSpan={matrixColumnCount} aria-hidden="true" style={{ height: Math.max(0, virtual.getTotalSize() - visibleRows[visibleRows.length - 1].end), padding: 0 }} /></tr>}
           </tbody></table>{!rows.length && <p>No matching evidence. Review the measurement windows and capture notes.</p>}</div>
         </>}
       </section>
-      <section className="run-report-panel bc-controls" aria-label="Share comparison"><div><h3>Share this assessment</h3><a href={`#/report/${encodeURIComponent(test.id)}?section=comparison&comparison_id=${encodeURIComponent(snapshot.id)}`}>Permanent comparison link</a></div><p className="run-report-muted">Reports use the {REPORT_LENS_LABELS[lens]} audience chosen at the top of the page.</p>{/* The report's own export names; the evidence and JSON files are the comparison's. */}{[['html', 'Navigable HTML'], ['pdf', 'Print-ready PDF'], ['docx', 'Editable Word'], ['evidence_csv', 'Evidence CSV'], ['json', 'Comparison JSON']].map(([format, label]) => <button key={format} type="button" className="btn btn-secondary" disabled={busy} onClick={() => void download(format)}>{label}</button>)}
+      <section className="run-report-panel bc-controls" aria-label="Share comparison"><div><h3>Share this assessment</h3><a href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'report', testId: test.id, section: 'comparison', comparisonId: snapshot.id, compare: shownBaselines[0]?.id }, workspaceScope))}>Permanent comparison link</a></div><p className="run-report-muted">Reports use the {REPORT_LENS_LABELS[lens]} audience chosen at the top of the page.</p>{/* The report's own export names; the evidence and JSON files are the comparison's. */}{[['html', 'Navigable HTML'], ['pdf', 'Print-ready PDF'], ['docx', 'Editable Word'], ['evidence_csv', 'Evidence CSV'], ['json', 'Comparison JSON']].map(([format, label]) => <button key={format} type="button" className="btn btn-secondary" disabled={busy} onClick={() => void download(format)}>{label}</button>)}
         {shownBaselines.length > 0 && <div className="bc-controls"><label>Panel title<input aria-label="Panel title" maxLength={256} value={panelTitle} onChange={e => setPanelTitle(e.target.value)} /></label><button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void saveToPanel()}>Save to panel</button></div>}
         {savedPanel && <p role="status">Saved panel: {savedPanel.id} (revision {savedPanel.revision}){savedPanel.tabs[0]?.panels[0]?.query?.browser_inputs?.query_sha256 ? ` · query ${savedPanel.tabs[0].panels[0].query.browser_inputs.query_sha256}` : ''}{savedPanel.tabs[0]?.panels[0]?.query?.browser_inputs?.selection_receipt_sha256 ? ` · selection receipt ${savedPanel.tabs[0].panels[0].query.browser_inputs.selection_receipt_sha256}` : ''}</p>}
       </section>

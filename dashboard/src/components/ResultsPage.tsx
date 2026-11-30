@@ -79,7 +79,16 @@ import { parseDurationToSeconds } from '../utils/timeUtils'
 import { ARCHIVE_CHART_MAX_SAMPLES } from './archiveHistorySampling'
 import { boundedAllSettled } from '../utils/boundedAllSettled'
 import { formatFixed } from '../utils/numberFormat'
-import { MISSING_VALUE } from './runReport/reportPresentation'
+import LoadingState from './ux/LoadingState'
+import EmptyState from './ux/EmptyState'
+import { formatRunClock } from '../utils/timeUtils'
+import {
+  MISSING_VALUE,
+  populationLabels,
+  reportPopulationActions,
+  reportPopulationOverview,
+  type MetricPopulation,
+} from './runReport/reportPresentation'
 import { formatDateTime as formatDisplayDateTime } from '../utils/dateTime'
 
 interface Props {
@@ -88,7 +97,13 @@ interface Props {
   onOpenCommandCenter?: (id: string) => void
   onOpenTestArchive?: (id: string) => void
   onOpenReport?: (id: string) => void
+  onOpenBaselineComparison?: (id: string, baselineIds?: string[]) => void
+  onEditScript?: (scriptId: string, projectId?: string) => void
+  onOpenScenario?: (scenarioId: string, projectId?: string) => void
   onNavigate?: (page: NavPage) => void
+  query?: string
+  onQueryChange?: (query: string) => void
+  currentHash?: string
   activeApplication?: Application | null
   activeRelease?: Release | null
   activeProjectName?: string
@@ -103,8 +118,35 @@ type StatusFilter = 'all' | 'complete' | 'stopped' | 'failed' | 'aborted'
 type ArchiveFilter = 'all' | 'ready' | 'pending'
 type ComparisonBreakdown = BrowserBreakdown
 const MAX_COMPARISON_RUNS = 10
+const DEFAULT_COMPARISON_ROWS = 10
 const ALL_COMPARISON_ACTIONS = 'all'
 const EMPTY_EXTERNAL_IMPORTS: ExternalResultImport[] = []
+const VALID_SORT_FIELDS: readonly SortField[] = ['source', 'name', 'status', 'total_vusers', 'groups', 'created_by', 'started', 'duration', 'archive']
+const VALID_STATUS_FILTERS: readonly StatusFilter[] = ['all', 'complete', 'stopped', 'failed', 'aborted']
+const VALID_ARCHIVE_FILTERS: readonly ArchiveFilter[] = ['all', 'ready', 'pending']
+
+function parseResultsQueryState(rawQuery: string | undefined, defaultReleaseFilter: string) {
+  const params = new URLSearchParams(rawQuery || '')
+  const status = params.get('status')
+  const archive = params.get('archive')
+  const source = params.get('source')
+  const sort = params.get('sort')
+  const dir = params.get('dir')
+  const compare = (params.get('compare') || '').split(',').map(id => id.trim()).filter(Boolean).slice(0, MAX_COMPARISON_RUNS)
+  return {
+    search: params.get('q') || '',
+    fromDate: params.get('from') || '',
+    toDate: params.get('to') || '',
+    releaseFilter: params.get('releaseFilter') || defaultReleaseFilter,
+    statusFilter: (VALID_STATUS_FILTERS.includes(status as StatusFilter) ? status : 'all') as StatusFilter,
+    archiveFilter: (VALID_ARCHIVE_FILTERS.includes(archive as ArchiveFilter) ? archive : 'all') as ArchiveFilter,
+    sourceFilter: (source === 'all' || source === 'local' || source === 'host' ? source : 'all') as 'all' | 'local' | 'host',
+    sortField: (VALID_SORT_FIELDS.includes(sort as SortField) ? sort : 'started') as SortField,
+    sortDirection: (dir === 'asc' || dir === 'desc' ? dir : 'desc') as 'asc' | 'desc',
+    inspectedRowKey: params.get('inspect') || null,
+    comparisonTestIds: compare.length >= 2 ? compare : [],
+  }
+}
 
 function formatDate(value?: string) {
   return formatDisplayDateTime(value, { fallback: 'Never' })
@@ -281,6 +323,16 @@ function comparisonFilenameToken(value: string) {
 }
 
 
+function comparisonActionsForReport(report: RunArchiveReport | null | undefined, population: MetricPopulation): Record<string, RunArchiveActionStats> {
+  if (!report) return {}
+  return report.metric_populations ? reportPopulationActions(report, population) : (report.by_action || {})
+}
+
+function comparisonOverviewForReport(report: RunArchiveReport | null | undefined, population: MetricPopulation) {
+  if (!report) return undefined
+  return report.metric_populations ? reportPopulationOverview(report, population) : report.overview
+}
+
 function peakComparisonSummaryMetric(summaries: IntervalSummaryRecord[], metric: ComparisonChartMetric) {
   const values = summaries
     .map(summary => comparisonChartMetricValue(summary, metric))
@@ -303,13 +355,13 @@ function comparisonTableMetricValue(stats: RunArchiveActionStats | undefined, su
     case 'art':
       return finiteComparisonValue(stats?.avg_response_ms)
     case 'p50':
-      return finiteComparisonValue(stats?.p50_ms) ?? (actionFiltered ? peakComparisonSummaryMetric(summaries, metric) : undefined)
+      return finiteComparisonValue(stats?.p50_ms)
     case 'p90':
-      return finiteComparisonValue(stats?.p90_ms) ?? (actionFiltered ? peakComparisonSummaryMetric(summaries, metric) : undefined)
+      return finiteComparisonValue(stats?.p90_ms)
     case 'p95':
-      return finiteComparisonValue(stats?.p95_ms) ?? (actionFiltered ? peakComparisonSummaryMetric(summaries, metric) : undefined)
+      return finiteComparisonValue(stats?.p95_ms)
     case 'p99':
-      return finiteComparisonValue(stats?.p99_ms) ?? (actionFiltered ? peakComparisonSummaryMetric(summaries, metric) : undefined)
+      return finiteComparisonValue(stats?.p99_ms)
     case 'errors':
       return finiteComparisonValue(stats?.error_pct)
     case 'tps':
@@ -324,12 +376,12 @@ function finiteComparisonValue(value: number | undefined) {
 }
 
 function formatComparisonTableMetricValue(value: number | undefined, metric: ComparisonChartMetric) {
-  if (value === undefined) return '-'
+  if (value === undefined) return MISSING_VALUE
   return formatComparisonChartValue(value, getComparisonChartMetricConfig(metric).valueFormat)
 }
 
 function formatComparisonTableDelta(delta: number | undefined, metric: ComparisonChartMetric) {
-  if (delta === undefined) return '-'
+  if (delta === undefined) return MISSING_VALUE
   const formatted = formatComparisonChartValue(Math.abs(delta), getComparisonChartMetricConfig(metric).valueFormat)
   return `${delta >= 0 ? '+' : '-'}${formatted}`
 }
@@ -346,7 +398,13 @@ function ResultsPage({
   onOpenCommandCenter,
   onOpenTestArchive,
   onOpenReport,
+  onOpenBaselineComparison,
+  onEditScript,
+  onOpenScenario,
   onNavigate,
+  query,
+  onQueryChange,
+  currentHash,
   activeApplication,
   activeRelease,
   activeProjectName,
@@ -357,14 +415,16 @@ function ResultsPage({
 }: Props) {
   const api = useApi()
   const datasetApi = useDatasetApi()
+  const defaultReleaseFilter = activeRelease?.id || 'all'
+  const initialQueryState = useRef(parseResultsQueryState(query, defaultReleaseFilter)).current
   const resultsRailState = useWorkspaceCompanionRailState('apexload.results')
   const [selectedHelpTarget, setSelectedHelpTarget] = useState<WorkspaceHelpTopicTarget | null>(null)
   const { callbackRef: helpSelectionCallbackRef } = useWorkspaceHelpSelection(setSelectedHelpTarget)
-  const [inspectedRowKey, setInspectedRowKey] = useState<string | null>(null)
+  const [inspectedRowKey, setInspectedRowKey] = useState<string | null>(initialQueryState.inspectedRowKey)
   const openResultReport = useCallback((id: string) => {
     ;(onOpenReport ?? onOpenTestArchive ?? onSelectTest)(id)
   }, [onOpenReport, onOpenTestArchive, onSelectTest])
-  const [releaseFilter, setReleaseFilter] = useState(() => activeRelease?.id || 'all')
+  const [releaseFilter, setReleaseFilter] = useState(initialQueryState.releaseFilter)
   const testListParams = useMemo(() => activeApplication?.id ? {
     project_id: activeApplication.project_id,
     application_id: activeApplication.id,
@@ -514,7 +574,7 @@ function ResultsPage({
   const refreshExternalImports = useCallback(async () => {
     const requestScopeKey = externalImportsScopeKey
     const requestGeneration = ++externalImportsGenerationRef.current
-    if (!activeApplication?.id || !activeRelease?.id) {
+    if (!activeApplication?.id) {
       setExternalImportsState({ scopeKey: requestScopeKey, imports: [], error: '' })
       setExternalImportsLoadingScopeKey('')
       return
@@ -525,9 +585,9 @@ function ResultsPage({
       && externalImportsScopeKeyRef.current === requestScopeKey
     try {
       const imports = await loadAllExternalResultImports(params => api.listExternalResultImports(params), {
-        project_id: activeApplication.project_id || activeRelease.project_id,
+        project_id: activeApplication.project_id || activeRelease?.project_id,
         application_id: activeApplication.id,
-        ...(releaseFilter === activeRelease.id ? { release_id: activeRelease.id } : {}),
+        ...(activeRelease?.id && releaseFilter === activeRelease.id ? { release_id: activeRelease.id } : {}),
       }, {
         isCurrent: requestIsCurrent,
       })
@@ -562,7 +622,7 @@ function ResultsPage({
   const [deletedResultIds, setDeletedResultIds] = useState<Set<string>>(new Set())
   const [deletingResultIds, setDeletingResultIds] = useState<Set<string>>(new Set())
   const deletingResultIdsRef = useRef<Set<string>>(new Set())
-  const [comparisonTestIds, setComparisonTestIds] = useState<string[]>([])
+  const [comparisonTestIds, setComparisonTestIds] = useState<string[]>(initialQueryState.comparisonTestIds)
   const [comparisonTestSnapshots, setComparisonTestSnapshots] = useState<TestSummary[]>([])
   const [comparisonReports, setComparisonReports] = useState<Record<string, RunArchiveReport>>({})
   const [comparisonSummaries, setComparisonSummaries] = useState<Record<string, IntervalSummaryRecord[]>>({})
@@ -571,6 +631,8 @@ function ResultsPage({
   const [comparisonBreakdown, setComparisonBreakdown] = useState<ComparisonBreakdown>('device')
   const [comparisonChartMetric, setComparisonChartMetric] = useState<ComparisonChartMetric>('tps')
   const [comparisonActionFilter, setComparisonActionFilter] = useState(ALL_COMPARISON_ACTIONS)
+  const [comparePopulationChoice, setComparePopulationChoice] = useState<MetricPopulation | null>(null)
+  const [showAllComparisonRows, setShowAllComparisonRows] = useState(false)
   const [operationError, setError] = useState('')
   const [showImportDatasetModal, setShowImportDatasetModal] = useState(false)
   const [exportingDatasetId, setExportingDatasetId] = useState('')
@@ -578,13 +640,13 @@ function ResultsPage({
   const [deleteNotice, setDeleteNotice] = useState('')
   // A delete confirmation belongs to the catalog it happened in.
   useEffect(() => { setDeleteNotice('') }, [resultCatalogScopeKey])
-  const [sortField, setSortField] = useState<SortField>('started')
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc')
-  const [search, setSearch] = useState('')
-  const [fromDate, setFromDate] = useState('')
-  const [toDate, setToDate] = useState('')
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
-  const [archiveFilter, setArchiveFilter] = useState<ArchiveFilter>('all')
+  const [sortField, setSortField] = useState<SortField>(initialQueryState.sortField)
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>(initialQueryState.sortDirection)
+  const [search, setSearch] = useState(initialQueryState.search)
+  const [fromDate, setFromDate] = useState(initialQueryState.fromDate)
+  const [toDate, setToDate] = useState(initialQueryState.toDate)
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialQueryState.statusFilter)
+  const [archiveFilter, setArchiveFilter] = useState<ArchiveFilter>(initialQueryState.archiveFilter)
   // A failed list load is not an empty library: report it, with a Retry.
   const resultsLoadFailed = Boolean(listError) && firstResultPage.length === 0
   const error = operationError || listError || resultTailError || externalImportsError
@@ -610,6 +672,7 @@ function ResultsPage({
   })
   const {
     sourceFilter,
+    setSourceFilter,
     localItems,
     remoteItems,
     actionBlockedReason,
@@ -622,6 +685,65 @@ function ResultsPage({
     remoteItemHref,
     selectedRemote,
   } = federation
+
+  const hydratedSourceRef = useRef(false)
+  useEffect(() => {
+    if (hydratedSourceRef.current) return
+    hydratedSourceRef.current = true
+    if (initialQueryState.sourceFilter !== 'all') {
+      setSourceFilter(initialQueryState.sourceFilter)
+    }
+  }, [initialQueryState.sourceFilter, setSourceFilter])
+
+  const lastHandledExternalQueryRef = useRef(query || '')
+  useEffect(() => {
+    const incoming = query || ''
+    if (incoming === lastHandledExternalQueryRef.current) return
+    lastHandledExternalQueryRef.current = incoming
+    const parsed = parseResultsQueryState(incoming, activeRelease?.id || 'all')
+    setSearch(parsed.search)
+    setFromDate(parsed.fromDate)
+    setToDate(parsed.toDate)
+    setReleaseFilter(parsed.releaseFilter)
+    setStatusFilter(parsed.statusFilter)
+    setArchiveFilter(parsed.archiveFilter)
+    setSourceFilter(parsed.sourceFilter)
+    setSortField(parsed.sortField)
+    setSortDirection(parsed.sortDirection)
+    setInspectedRowKey(parsed.inspectedRowKey)
+    if (parsed.comparisonTestIds.length >= 2) {
+      setComparisonTestIds(parsed.comparisonTestIds)
+    } else if (!incoming.includes('compare=')) {
+      setComparisonTestIds([])
+      setComparisonTestSnapshots([])
+    }
+  }, [activeRelease?.id, query, setSourceFilter])
+
+  const currentSerializedQuery = useMemo(() => {
+    const params = new URLSearchParams()
+    if (search.trim()) params.set('q', search.trim())
+    if (fromDate) params.set('from', fromDate)
+    if (toDate) params.set('to', toDate)
+    const explicitAllRelease = new URLSearchParams(query || '').get('releaseFilter') === 'all'
+    if (releaseFilter !== (activeRelease?.id || 'all') || (releaseFilter === 'all' && explicitAllRelease)) {
+      params.set('releaseFilter', releaseFilter)
+    }
+    if (statusFilter !== 'all') params.set('status', statusFilter)
+    if (archiveFilter !== 'all') params.set('archive', archiveFilter)
+    if (sourceFilter !== 'all') params.set('source', sourceFilter)
+    if (sortField !== 'started') params.set('sort', sortField)
+    if (sortDirection !== 'desc') params.set('dir', sortDirection)
+    if (inspectedRowKey) params.set('inspect', inspectedRowKey)
+    if (comparisonTestIds.length >= 2) params.set('compare', comparisonTestIds.join(','))
+    return params.toString()
+  }, [activeRelease?.id, archiveFilter, comparisonTestIds, fromDate, inspectedRowKey, query, releaseFilter, search, sortDirection, sortField, sourceFilter, statusFilter, toDate])
+
+  useEffect(() => {
+    if (!onQueryChange) return
+    if (currentSerializedQuery === (query || '')) return
+    lastHandledExternalQueryRef.current = currentSerializedQuery
+    onQueryChange(currentSerializedQuery)
+  }, [currentSerializedQuery, onQueryChange, query])
   const mappedRemoteApplicationId = activeApplication?.id
     ? selectedRemote?.application_mappings?.[activeApplication.id]
     : undefined
@@ -646,16 +768,33 @@ function ResultsPage({
     return mapped
   }, [selectedRemote?.release_mappings])
 
+  const latestQueryRef = useRef(query)
+  latestQueryRef.current = query
+  const prevScopeRef = useRef({ applicationId: activeApplication?.id, releaseId: activeRelease?.id })
   useEffect(() => {
-    setSelectedIds(new Set())
-    setInspectedRowKey(null)
-    setDeletedResultIds(new Set())
-    setDeletingResultIds(new Set())
-    setComparisonTestIds([])
-    setComparisonTestSnapshots([])
-    setComparisonActionFilter(ALL_COMPARISON_ACTIONS)
-    setReleaseFilter(activeRelease?.id || 'all')
-    setShowImportDatasetModal(false)
+    const prev = prevScopeRef.current
+    if (prev.applicationId === activeApplication?.id && prev.releaseId === activeRelease?.id) return
+    prevScopeRef.current = { applicationId: activeApplication?.id, releaseId: activeRelease?.id }
+    const switchingResolvedScope =
+      (prev.applicationId !== undefined && prev.applicationId !== activeApplication?.id) ||
+      (prev.releaseId !== undefined && prev.releaseId !== activeRelease?.id)
+    if (switchingResolvedScope) {
+      setSelectedIds(new Set())
+      setInspectedRowKey(null)
+      setDeletedResultIds(new Set())
+      setDeletingResultIds(new Set())
+      setComparisonTestIds([])
+      setComparisonTestSnapshots([])
+      setComparisonActionFilter(ALL_COMPARISON_ACTIONS)
+      setComparePopulationChoice(null)
+      setShowAllComparisonRows(false)
+      setReleaseFilter(activeRelease?.id || 'all')
+      setShowImportDatasetModal(false)
+      return
+    }
+    if (!new URLSearchParams(latestQueryRef.current || '').has('releaseFilter')) {
+      setReleaseFilter(activeRelease?.id || 'all')
+    }
   }, [activeApplication?.id, activeRelease?.id])
 
   const completed = useMemo(
@@ -818,6 +957,7 @@ function ResultsPage({
         row.item?.remote_item_id,
         row.test?.id,
         row.test?.ref_key,
+        row.test?.scenario_id,
         row.test?.archive?.ref_key,
         row.createdBySubject,
         row.createdByDisplayName,
@@ -960,6 +1100,13 @@ function ResultsPage({
     [completed, comparisonSnapshotIdKey, comparisonTestIdKey, comparisonTestIds, comparisonTestSnapshots],
   )
 
+  const comparisonTestsRef = useRef(comparisonTests)
+  comparisonTestsRef.current = comparisonTests
+  const comparisonResolvedKey = useMemo(
+    () => comparisonTests.map(test => `${test.id}:${test.archive ? '1' : '0'}`).join('|'),
+    [comparisonTests],
+  )
+
   const comparisonSummaryAction = comparisonActionFilter === ALL_COMPARISON_ACTIONS ? undefined : comparisonActionFilter
 
   const loadComparisonSummaries = useCallback(async (testId: string) => {
@@ -970,7 +1117,13 @@ function ResultsPage({
     return response.summaries || []
   }, [api, comparisonSummaryAction])
 
+  const comparisonCatalogPending = Boolean(testListParams)
+    && !listError
+    && !resultTailError
+    && (resultListUpdatedAt === null || tests.length < resultListTotal)
+
   useEffect(() => {
+    const activeTests = comparisonTestsRef.current
     if (comparisonTestIds.length < 2 || comparisonTestIds.length > MAX_COMPARISON_RUNS) {
       setComparisonReports({})
       setComparisonSummaries({})
@@ -978,7 +1131,12 @@ function ResultsPage({
       setComparisonError('')
       return
     }
-    if (comparisonTests.length !== comparisonTestIds.length) {
+    if (activeTests.length !== comparisonTestIds.length) {
+      if (!activeApplication?.id || resultsLoading || resultTailLoading || comparisonCatalogPending) {
+        setComparisonLoading(true)
+        setComparisonError('')
+        return
+      }
       setComparisonReports({})
       setComparisonSummaries({})
       setComparisonLoading(false)
@@ -992,10 +1150,10 @@ function ResultsPage({
       setComparisonError('')
       try {
         const reports = await Promise.all(
-          comparisonTests.map(async test => [test.id, (await api.getTestArchiveReport(test.id)) as RunArchiveReport] as const),
+          activeTests.map(async test => [test.id, (await api.getTestArchiveReport(test.id)) as RunArchiveReport] as const),
         )
         const summaries = await Promise.all(
-          comparisonTests.map(async test => [test.id, await loadComparisonSummaries(test.id)] as const),
+          activeTests.map(async test => [test.id, await loadComparisonSummaries(test.id)] as const),
         )
         if (!cancelled) {
           setComparisonReports(Object.fromEntries(reports))
@@ -1016,24 +1174,40 @@ function ResultsPage({
     return () => {
       cancelled = true
     }
-  }, [api, comparisonSummaryAction, comparisonTestIdKey, comparisonTestIds.length, comparisonTests, loadComparisonSummaries])
+  }, [activeApplication?.id, api, comparisonCatalogPending, comparisonResolvedKey, comparisonSummaryAction, comparisonTestIdKey, comparisonTestIds.length, loadComparisonSummaries, resultTailLoading, resultsLoading])
 
   const [comparisonBaselineId, setComparisonBaselineId] = useState('')
+  const effectiveComparisonBaselineId = useMemo(() => {
+    if (comparisonBaselineId && comparisonTests.some(test => test.id === comparisonBaselineId)) {
+      return comparisonBaselineId
+    }
+    return comparisonTests.find(test => test.baseline_pinned)?.id || ''
+  }, [comparisonBaselineId, comparisonTests])
   const comparisonCards = useMemo(() => {
     if (comparisonTests.length < 2 || comparisonTests.length > MAX_COMPARISON_RUNS) return []
-    const ordered = [...comparisonTests].sort((a, b) => Number(b.id === comparisonBaselineId) - Number(a.id === comparisonBaselineId))
+    const ordered = [...comparisonTests].sort((a, b) => Number(b.id === effectiveComparisonBaselineId) - Number(a.id === effectiveComparisonBaselineId))
     return ordered.map(test => ({ test, report: comparisonReports[test.id] }))
-  }, [comparisonReports, comparisonTests, comparisonBaselineId])
+  }, [comparisonReports, comparisonTests, effectiveComparisonBaselineId])
+
+  const comparisonSupportsPopulations = useMemo(
+    () => comparisonCards.some(({ report }) => Boolean(report?.metric_populations)),
+    [comparisonCards],
+  )
+  const defaultComparePopulation = useMemo<MetricPopulation>(
+    () => (comparisonCards.some(({ report }) => (report?.metric_populations?.transaction?.transactions ?? 0) > 0) ? 'transaction' : 'action'),
+    [comparisonCards],
+  )
+  const comparePopulation = comparePopulationChoice || defaultComparePopulation
 
   const comparisonActionOptions = useMemo(() => {
     if (comparisonCards.length < 2 || !comparisonCards.every(item => item.report)) return []
-    const actionSets = comparisonCards.map(({ report }) => new Set(Object.keys((report?.metric_populations ? report.by_request : report?.by_action) || {}).filter(Boolean)))
+    const actionSets = comparisonCards.map(({ report }) => new Set(Object.keys(comparisonActionsForReport(report, comparePopulation)).filter(Boolean)))
     if (actionSets.some(set => set.size === 0)) return []
     const [first, ...rest] = actionSets
     return Array.from(first)
       .filter(action => rest.every(set => set.has(action)))
       .sort((left, right) => left.localeCompare(right))
-  }, [comparisonCards])
+  }, [comparePopulation, comparisonCards])
 
   const comparisonActionFiltered = comparisonActionFilter !== ALL_COMPARISON_ACTIONS
 
@@ -1061,7 +1235,10 @@ function ResultsPage({
       // Export the comparison on screen (per action and run, with deltas);
       // a browser breakdown would be empty for protocol-level runs.
       try {
-        await downloadBlob(new Blob([buildComparisonActionCsv(comparisonCards)], { type: 'text/csv' }), comparisonCsvFilename(comparisonCards))
+        await downloadBlob(
+          new Blob([buildComparisonActionCsv(comparisonCards, comparisonSupportsPopulations ? comparePopulation : undefined)], { type: 'text/csv' }),
+          comparisonCsvFilename(comparisonCards),
+        )
         setComparisonError('')
       } catch (error: unknown) {
         setComparisonError(getErrorMessage(error, 'Unable to export comparison CSV'))
@@ -1087,18 +1264,18 @@ function ResultsPage({
     } catch (error: unknown) {
       setComparisonError(getErrorMessage(error, 'Unable to export comparison CSV'))
     }
-  }, [api, comparisonActionFilter, comparisonActionFiltered, selectedComparisonBreakdown, comparisonCards, comparisonHasBrowserBreakdowns])
+  }, [api, comparePopulation, comparisonActionFilter, comparisonActionFiltered, selectedComparisonBreakdown, comparisonCards, comparisonHasBrowserBreakdowns, comparisonSupportsPopulations])
 
   const comparisonActionRows = useMemo(() => {
     if (comparisonCards.length < 2 || !comparisonCards.every(item => item.report)) return []
     const [baseline] = comparisonCards
-    const baselineActions = (baseline.report?.metric_populations ? baseline.report.by_request : baseline.report?.by_action) || {}
+    const baselineActions = comparisonActionsForReport(baseline.report, comparePopulation)
     const actionNames = new Set<string>()
     if (comparisonActionFiltered) {
       actionNames.add(comparisonActionFilter)
     } else {
       comparisonCards.forEach(({ report }) => {
-        Object.keys((report?.metric_populations ? report.by_request : report?.by_action) || {}).forEach(name => actionNames.add(name))
+        Object.keys(comparisonActionsForReport(report, comparePopulation)).forEach(name => actionNames.add(name))
       })
     }
     return Array.from(actionNames)
@@ -1110,7 +1287,7 @@ function ResultsPage({
           comparisonActionFiltered,
         )
         const runs = comparisonCards.map((card, index) => {
-          const stats = (card.report?.metric_populations ? card.report.by_request : card.report?.by_action)?.[name] as RunArchiveActionStats | undefined
+          const stats = comparisonActionsForReport(card.report, comparePopulation)[name] as RunArchiveActionStats | undefined
           const metricValue = comparisonTableMetricValue(
             stats,
             comparisonSummaries[card.test.id] || [],
@@ -1134,20 +1311,52 @@ function ResultsPage({
         }
       })
       .sort((a, b) => b.maxDelta - a.maxDelta)
-      .slice(0, 8)
-  }, [comparisonActionFilter, comparisonActionFiltered, comparisonCards, comparisonChartMetric, comparisonSummaries])
+  }, [comparePopulation, comparisonActionFilter, comparisonActionFiltered, comparisonCards, comparisonChartMetric, comparisonSummaries])
 
-  const comparisonChartData = useMemo(() => {
-    if (comparisonCards.length < 2 || !comparisonCards.every(item => item.report)) return []
-    const maxLength = Math.max(...comparisonCards.map(card => (comparisonSummaries[card.test.id] || []).length))
-    return Array.from({ length: maxLength }, (_, sampleIndex) => {
-      const row: Record<string, number | undefined> & { sample: number } = { sample: sampleIndex + 1 }
-      comparisonCards.forEach((card, runIndex) => {
-        const series = comparisonSummaries[card.test.id] || []
-        row[comparisonSummaryDataKey(card.test.id, comparisonChartMetric, runIndex)] = comparisonChartMetricValue(series[sampleIndex], comparisonChartMetric)
-      })
-      return row
+  const visibleComparisonActionRows = useMemo(
+    () => (showAllComparisonRows ? comparisonActionRows : comparisonActionRows.slice(0, DEFAULT_COMPARISON_ROWS)),
+    [comparisonActionRows, showAllComparisonRows],
+  )
+
+  const { rows: comparisonChartData, usesElapsed: comparisonChartUsesElapsed } = useMemo(() => {
+    if (comparisonCards.length < 2 || !comparisonCards.every(item => item.report)) {
+      return { rows: [] as Array<Record<string, number | undefined> & { sample: number }>, usesElapsed: false }
+    }
+    const runSeries = comparisonCards.map((card, runIndex) => {
+      const series = comparisonSummaries[card.test.id] || []
+      const firstValidMs = series.map(point => Date.parse(point.timestamp)).find(ms => Number.isFinite(ms))
+      return { card, runIndex, series, firstValidMs }
     })
+    const allTimestamped = runSeries.every(item => item.series.length === 0 || item.firstValidMs !== undefined)
+    if (!allTimestamped) {
+      const maxLength = Math.max(0, ...runSeries.map(item => item.series.length))
+      return {
+        usesElapsed: false,
+        rows: Array.from({ length: maxLength }, (_, sampleIndex) => {
+          const row: Record<string, number | undefined> & { sample: number } = { sample: sampleIndex + 1 }
+          runSeries.forEach(({ card, runIndex, series }) => {
+            row[comparisonSummaryDataKey(card.test.id, comparisonChartMetric, runIndex)] = comparisonChartMetricValue(series[sampleIndex], comparisonChartMetric)
+          })
+          return row
+        }),
+      }
+    }
+    const bucketed = new Map<number, Record<string, number | undefined> & { sample: number }>()
+    runSeries.forEach(({ card, runIndex, series, firstValidMs }) => {
+      if (firstValidMs === undefined) return
+      series.forEach(point => {
+        const ms = Date.parse(point.timestamp)
+        if (!Number.isFinite(ms)) return
+        const elapsed = Math.max(0, Math.round((ms - firstValidMs) / 1000))
+        const row = bucketed.get(elapsed) || { sample: elapsed }
+        row[comparisonSummaryDataKey(card.test.id, comparisonChartMetric, runIndex)] = comparisonChartMetricValue(point, comparisonChartMetric)
+        bucketed.set(elapsed, row)
+      })
+    })
+    return {
+      usesElapsed: true,
+      rows: Array.from(bucketed.values()).sort((left, right) => left.sample - right.sample),
+    }
   }, [comparisonCards, comparisonChartMetric, comparisonSummaries])
 
   const comparisonChartMetricConfig = useMemo(
@@ -1225,13 +1434,21 @@ function ResultsPage({
   const closeComparison = useCallback(() => {
     setComparisonTestIds([])
     setComparisonTestSnapshots([])
+    setComparisonBaselineId('')
     setComparisonActionFilter(ALL_COMPARISON_ACTIONS)
+    setComparePopulationChoice(null)
+    setShowAllComparisonRows(false)
     setComparisonError('')
   }, [])
 
   const inspectResultRow = useCallback((row: ResultSourceRow) => {
     setInspectedRowKey(row.rowKey)
     resultsRailState.openDetails()
+    if (typeof window !== 'undefined' && window.innerWidth <= 1320) {
+      window.requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>('.settings-right-rail')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+      })
+    }
   }, [resultsRailState])
 
   const inspectedRow = useMemo(
@@ -1242,7 +1459,10 @@ function ResultsPage({
   const runSelectedComparison = useCallback(() => {
     if (!canCompareSelected) return
     const sortedSelection = sortTestsByStartAscending(selectedArchivedTests)
+    setComparisonBaselineId('')
     setComparisonActionFilter(ALL_COMPARISON_ACTIONS)
+    setComparePopulationChoice(null)
+    setShowAllComparisonRows(false)
     setComparisonTestSnapshots(sortedSelection)
     setComparisonTestIds(sortedSelection.map(test => test.id))
   }, [canCompareSelected, selectedArchivedTests])
@@ -1423,7 +1643,7 @@ function ResultsPage({
               />
             </label>
           ) : (
-            <span className="cell-muted">-</span>
+            <span className="cell-muted">{MISSING_VALUE}</span>
           )}
         </td>
         <td className="results-source-cell">
@@ -1435,7 +1655,6 @@ function ResultsPage({
               type="button"
               className="workspace-row-primary"
               aria-label={row.name}
-              aria-pressed={isInspected}
               title={test?.baseline_pinned ? `${row.name} · Pinned comparison baseline` : row.name}
               onClick={() => inspectResultRow(row)}
             >
@@ -1460,19 +1679,19 @@ function ResultsPage({
             <span className={`script-health-token ${resultSourceStatusTone(row.status)}`}>{row.status}</span>
           )}
         </td>
-        <td className="num">{row.totalVusers ?? '-'}</td>
-        <td className="num">{row.groupCount ?? '-'}</td>
-        <td aria-label="Created by">
+        <td className="num">{row.totalVusers ?? MISSING_VALUE}</td>
+        <td className="num">{row.groupCount ?? MISSING_VALUE}</td>
+        <td data-column="created_by">
           <span className="workspace-cell-truncate" title={formatActorTooltip(rowCreator)}>
             {formatTableActorId(rowCreator)}
           </span>
         </td>
-        <td className="cell-muted">{row.startedAt ? formatDate(row.startedAt) : '-'}</td>
-        <td className="num cell-muted" title={!row.test && row.duration ? 'Source-reported elapsed time' : undefined}>{row.duration || '-'}</td>
+        <td className="cell-muted">{row.startedAt ? formatDate(row.startedAt) : MISSING_VALUE}</td>
+        <td className="num cell-muted" title={!row.test && row.duration ? 'Source-reported elapsed time' : undefined}>{row.duration || MISSING_VALUE}</td>
         <td className="cell-muted">
           {test
             ? (test.archive ? <span className="workspace-cell-truncate" title="Raw archive rows (requests + transactions): each request and each named transaction that wraps it is a separate row, so this exceeds the transaction count.">{test.archive.transaction_count.toLocaleString()} rows</span> : 'Unavailable')
-            : (externalImport && row.archiveCount !== undefined ? `${row.archiveCount} tx` : (row.hasArchive ? 'Ready' : '-'))}
+            : (externalImport && row.archiveCount !== undefined ? `${row.archiveCount} tx` : (row.hasArchive ? 'Ready' : MISSING_VALUE))}
         </td>
         <td className="workspace-col-actions">
           <div className="workspace-inline-actions results-row-actions">
@@ -1497,10 +1716,10 @@ function ResultsPage({
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Open Archive
+                  Open archive
                 </DesktopApiResourceLink>
               ) : (
-                <span className="cell-muted">-</span>
+                <span className="cell-muted">{MISSING_VALUE}</span>
               )
             ) : item ? (
               canManageTests ? (
@@ -1517,7 +1736,7 @@ function ResultsPage({
                 <span className="cell-muted">Read-only</span>
               )
             ) : (
-              <span className="cell-muted">-</span>
+              <span className="cell-muted">{MISSING_VALUE}</span>
             )}
           </div>
         </td>
@@ -1525,45 +1744,64 @@ function ResultsPage({
     )
   }
 
-  if (!activeApplication?.id || !activeRelease?.id) {
+  if (!activeApplication?.id) {
     return (
       <div className="page">
-        <div className="page-header">
-          <div>
-            <h2>Results Library</h2>
-            <p className="page-subtitle">Select an application and release to browse archived runs.</p>
-          </div>
-        </div>
-        <div className="empty-card">
-          <p>No release selected.</p>
-          <p className="empty-hint">Results are scoped to one application and one release so the history stays clear.</p>
-        </div>
+        <EmptyState
+          title="No application selected."
+          hint="Select an application to browse archived runs."
+        />
       </div>
     )
   }
 
+  const selectedReleaseLabel = releaseFilter === 'all'
+    ? 'All releases'
+    : (releaseOptions.find(option => option.value === releaseFilter)?.label || activeRelease?.name || releaseFilter)
+
+  const activeFilterCount = [
+    fromDate,
+    toDate,
+    releaseFilter !== (activeRelease?.id || 'all') ? releaseFilter : '',
+    statusFilter !== 'all' ? statusFilter : '',
+    archiveFilter !== 'all' ? archiveFilter : '',
+    sourceFilter !== 'all' ? sourceFilter : '',
+  ].filter(Boolean).length
+  const filtersActive = Boolean(search.trim()) || activeFilterCount > 0
+  const resetAllResultFilters = () => {
+    setSearch('')
+    setFromDate('')
+    setToDate('')
+    setStatusFilter('all')
+    setArchiveFilter('all')
+    setReleaseFilter(activeRelease?.id || 'all')
+    setSourceFilter('all')
+  }
+
+  const resultsStatusText = resultsSourcesLoading
+    ? 'Loading result sources…'
+    : resultTailLoading
+      ? 'Loading older results…'
+      : resultsRefreshing
+        ? 'Refreshing…'
+        : showResultsLoadErrorCard
+          ? 'Results could not be loaded.'
+          : `${resultsLoadFailed ? 'Local results could not be loaded; showing remote results only. ' : ''}${filteredRows.length} matching run${filteredRows.length === 1 ? '' : 's'} · ${selectedReleaseLabel}`
+
   return (
     <div className="page">
-      <div className="page-header">
-        <div>
-          <h2>Results Library</h2>
-          <p className="page-subtitle">
-            {activeApplication.name} / {activeRelease.name}
-          </p>
+      {showResultsActions && (
+        <div className="results-actions">
+          {showResultsLoadStatus && (
+            <span className={`results-load-status${resultsSourcesLoading || resultTailLoading || resultsRefreshing ? '' : ' idle'}`} aria-live="polite">
+              {resultsSourcesLoading ? 'Loading results…' : resultTailLoading ? 'Loading older results…' : resultsRefreshing ? 'Refreshing…' : 'Results refreshed'}
+            </span>
+          )}
+          {showComparisonLoadedHint && (
+            <span className="results-compare-hint">Comparison loaded</span>
+          )}
         </div>
-        {showResultsActions && (
-          <div className="results-actions">
-            {showResultsLoadStatus && (
-              <span className={`results-load-status${resultsSourcesLoading || resultTailLoading || resultsRefreshing ? '' : ' idle'}`} aria-live="polite">
-                {resultsSourcesLoading ? 'Loading results…' : resultTailLoading ? 'Loading older results…' : resultsRefreshing ? 'Refreshing…' : 'Results refreshed'}
-              </span>
-            )}
-            {showComparisonLoadedHint && (
-              <span className="results-compare-hint">Comparison loaded</span>
-            )}
-          </div>
-        )}
-      </div>
+      )}
 
       <p className="sr-only" role="status" aria-live="polite">{deleteNotice}</p>
       {deleteNotice && !error && <p className="setting-desc results-delete-notice">{deleteNotice}</p>}
@@ -1583,15 +1821,34 @@ function ResultsPage({
               <div className="results-compare-controls">
                 {comparisonCards.length >= 2 && comparisonCards.every(item => item.report) && (
                   <>
-                    <label className="results-compare-filter"><span>Baseline run</span><select className="settings-input" value={comparisonCards[0].test.id} onChange={event => setComparisonBaselineId(event.target.value)}>{comparisonTests.map(run => <option key={run.id} value={run.id}>{formatComparisonRunLabel(run)}</option>)}</select></label>
+                    <label className="project-redaction-rule-field"><span>Baseline run</span><select className="settings-input" value={comparisonCards[0].test.id} onChange={event => setComparisonBaselineId(event.target.value)}>{comparisonTests.map(run => <option key={run.id} value={run.id}>{formatComparisonRunLabel(run)}</option>)}</select></label>
+                    {comparisonSupportsPopulations && (
+                      <label className="results-compare-filter">
+                        <span>Population</span>
+                        <select
+                          className="settings-input library-source-select"
+                          value={comparePopulation}
+                          onChange={event => {
+                            setComparePopulationChoice(event.target.value as MetricPopulation)
+                            setComparisonActionFilter(ALL_COMPARISON_ACTIONS)
+                            setShowAllComparisonRows(false)
+                          }}
+                        >
+                          <option value="transaction">{populationLabels.transaction}</option>
+                          <option value="action">{populationLabels.action}</option>
+                        </select>
+                      </label>
+                    )}
                     <label className="results-compare-filter">
-                      <span>Request / action</span>
+                      <span>{comparePopulation === 'transaction' ? 'Transaction / action' : 'Request / action'}</span>
                       <select
                         className="settings-input library-source-select"
                         value={comparisonActionFilter}
                         onChange={event => setComparisonActionFilter(event.target.value)}
                       >
-                        <option value={ALL_COMPARISON_ACTIONS}>Named transaction population</option>
+                        <option value={ALL_COMPARISON_ACTIONS}>
+                          {comparisonSupportsPopulations ? `${populationLabels[comparePopulation]} overview` : 'All actions'}
+                        </option>
                         {comparisonActionOptions.map(action => (
                           <option key={action} value={action}>{action}</option>
                         ))}
@@ -1604,6 +1861,8 @@ function ResultsPage({
                             key={mode}
                             type="button"
                             role="tab"
+                            id={`results-compare-breakdown-tab-${mode}`}
+                            aria-controls="results-compare-breakdown-panel"
                             aria-selected={comparisonBreakdown === mode}
                             className={`results-breakdown-button${comparisonBreakdown === mode ? ' active' : ''}`}
                             onClick={() => setComparisonBreakdown(mode)} tabIndex={(comparisonBreakdown === mode) ? 0 : -1}
@@ -1613,6 +1872,20 @@ function ResultsPage({
                         ))}
                       </TabList>
                     )}
+                    {onOpenBaselineComparison && comparisonCards.length <= 5 && (() => {
+                      const newestRun = comparisonCards[comparisonCards.length - 1]?.test
+                      const referenceIds = comparisonCards.map(card => card.test.id).filter(id => id !== newestRun?.id)
+                      if (!newestRun) return null
+                      return (
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() => onOpenBaselineComparison(newestRun.id, referenceIds)}
+                        >
+                          Open in baseline comparison
+                        </button>
+                      )
+                    })()}
                     <button type="button" className="btn btn-secondary" onClick={exportComparison}>
                       Export CSV
                     </button>
@@ -1635,13 +1908,12 @@ function ResultsPage({
                       {(() => {
                         const browserOverview = buildBrowserBreakdownData('overall', browserBreakdownSource(report))[0]
                         const browserRuntimeSummary = formatBrowserRuntimeSummary(runtimeBrowserSettings(report?.manifest.provenance?.runtime_settings))
-                        const actionStats = comparisonActionFiltered ? (report?.metric_populations ? report.by_request : report?.by_action)?.[comparisonActionFilter] : undefined
-                        const population = report?.metric_populations?.transaction
-                        const namedPopulation = population?.transactions ? population : undefined
-                        const cardTransactions = comparisonActionFiltered ? actionStats?.transactions ?? 0 : namedPopulation?.transactions
-                        const cardAvgResponseMs = comparisonActionFiltered ? actionStats?.avg_response_ms : namedPopulation?.avg_response_ms
-                        const cardErrorPct = comparisonActionFiltered ? actionStats?.error_pct : namedPopulation?.error_pct
-                        const cardPeakTPS = comparisonActionFiltered ? actionStats?.peak_tps : namedPopulation?.peak_tps
+                        const actionStats = comparisonActionFiltered ? comparisonActionsForReport(report, comparePopulation)[comparisonActionFilter] : undefined
+                        const populationOverview = comparisonOverviewForReport(report, comparePopulation)
+                        const cardTransactions = comparisonActionFiltered ? actionStats?.transactions ?? 0 : populationOverview?.transactions
+                        const cardAvgResponseMs = comparisonActionFiltered ? actionStats?.avg_response_ms : populationOverview?.avg_response_ms
+                        const cardErrorPct = comparisonActionFiltered ? actionStats?.error_pct : populationOverview?.error_pct
+                        const cardPeakTPS = comparisonActionFiltered ? actionStats?.peak_tps : populationOverview?.peak_tps
 
                         return (
                           <>
@@ -1666,20 +1938,20 @@ function ResultsPage({
                             </div>
                             <div className="results-compare-metrics">
                               <div className="results-compare-metric">
-                                <span className="results-compare-label">{comparisonActionFiltered ? 'Requests / actions' : 'Named transactions'}</span>
-                                <span className="results-compare-value">{cardTransactions ?? (population ? 0 : 'Unknown')}</span>
+                                <span className="results-compare-label">{comparePopulation === 'transaction' && !comparisonActionFiltered ? 'Named transactions' : 'Requests / actions'}</span>
+                                <span className="results-compare-value">{cardTransactions ?? MISSING_VALUE}</span>
                               </div>
                               <div className="results-compare-metric">
-                                <span className="results-compare-label">Avg Latency</span>
-                                <span className="results-compare-value">{cardAvgResponseMs === undefined ? 'Unknown' : `${cardAvgResponseMs.toFixed(1)} ms`}</span>
+                                <span className="results-compare-label">Avg latency</span>
+                                <span className="results-compare-value">{cardAvgResponseMs === undefined ? MISSING_VALUE : `${cardAvgResponseMs.toFixed(1)} ms`}</span>
                               </div>
                               <div className="results-compare-metric">
-                                <span className="results-compare-label">Error Rate</span>
-                                <span className="results-compare-value">{cardErrorPct === undefined ? 'Unknown' : `${formatFixed(cardErrorPct, 2)}%`}</span>
+                                <span className="results-compare-label">Error rate</span>
+                                <span className="results-compare-value">{cardErrorPct === undefined ? MISSING_VALUE : `${formatFixed(cardErrorPct, 2)}%`}</span>
                               </div>
                               <div className="results-compare-metric">
-                                <span className="results-compare-label">Peak {comparisonActionFiltered ? 'request' : 'transaction'} attempts/s</span>
-                                <span className="results-compare-value">{cardPeakTPS?.toFixed(1) ?? 'Unknown'}</span>
+                                <span className="results-compare-label">Peak {comparePopulation === 'transaction' && !comparisonActionFiltered ? 'transaction' : 'request'} attempts/s</span>
+                                <span className="results-compare-value">{cardPeakTPS !== undefined && Number.isFinite(cardPeakTPS) ? cardPeakTPS.toFixed(1) : MISSING_VALUE}</span>
                               </div>
                               {!comparisonActionFiltered && (
                                 <>
@@ -1688,7 +1960,7 @@ function ResultsPage({
                                     <span className="results-compare-value">{report!.overview.peak_active_vusers}</span>
                                   </div>
                                   <div className="results-compare-metric">
-                                    <span className="results-compare-label">CPU Peak</span>
+                                    <span className="results-compare-label">CPU peak</span>
                                     <span className="results-compare-value">{formatFixed(report!.resource_peaks.cpu_process_pct, 1)}%</span>
                                   </div>
                                 </>
@@ -1722,7 +1994,12 @@ function ResultsPage({
                   ))}
                 </div>
 
-                <div className="results-compare-table-wrap">
+                <div
+                  id={comparisonHasBrowserBreakdowns ? 'results-compare-breakdown-panel' : undefined}
+                  role={comparisonHasBrowserBreakdowns ? 'tabpanel' : undefined}
+                  aria-labelledby={comparisonHasBrowserBreakdowns ? `results-compare-breakdown-tab-${comparisonBreakdown}` : undefined}
+                  className="results-compare-table-wrap"
+                >
                   {browserBreakdownChartData.length > 0 && comparisonCards.length >= 2 && (
                     <BrowserBreakdownChart
                       title={browserBreakdownChartTitle}
@@ -1749,6 +2026,8 @@ function ResultsPage({
                               key={metric.id}
                               type="button"
                               role="tab"
+                              id={`results-compare-metric-tab-${metric.id}`}
+                              aria-controls="results-compare-metric-panel"
                               aria-selected={comparisonChartMetric === metric.id}
                               className={`results-compare-metric-tab${comparisonChartMetric === metric.id ? ' active' : ''}`}
                               onClick={() => setComparisonChartMetric(metric.id)} tabIndex={(comparisonChartMetric === metric.id) ? 0 : -1}
@@ -1758,7 +2037,8 @@ function ResultsPage({
                           ))}
                         </TabList>
                       </div>
-                      <SeriesChartExport id="archive-comparison" title={`${comparisonChartMetricConfig.label} run comparison`} rows={comparisonChartData} axes={[{ key: "sample", label: "Representative sample index", value: point => point.sample }]} series={comparisonSummarySeries.map(item => ({ key: item.dataKey, label: item.name, unit: comparisonChartMetricConfig.valueFormat === "ms" ? "ms" : comparisonChartMetricConfig.valueFormat === "percent" ? "%" : "/s" }))} context={{ runs: comparisonCards.map(card => card.test.id), sampling: `Up to ${ARCHIVE_CHART_MAX_SAMPLES} representative samples per run`, metric: comparisonChartMetric }}><ResponsiveContainer width="100%" height={260}>
+                      <div id="results-compare-metric-panel" role="tabpanel" aria-labelledby={`results-compare-metric-tab-${comparisonChartMetric}`}>
+                      <SeriesChartExport id="archive-comparison" title={`${comparisonChartMetricConfig.label} run comparison`} rows={comparisonChartData} axes={[{ key: "sample", label: comparisonChartUsesElapsed ? "Elapsed time (s)" : "Representative sample index", value: point => point.sample }]} series={comparisonSummarySeries.map(item => ({ key: item.dataKey, label: item.name, unit: comparisonChartMetricConfig.valueFormat === "ms" ? "ms" : comparisonChartMetricConfig.valueFormat === "percent" ? "%" : "/s" }))} context={{ runs: comparisonCards.map(card => card.test.id), sampling: `Up to ${ARCHIVE_CHART_MAX_SAMPLES} representative samples per run`, metric: comparisonChartMetric }}><ResponsiveContainer width="100%" height={260}>
                         <LineChart data={comparisonChartData} margin={{ top: 10, right: 16, bottom: 12, left: 24 }}>
                           <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
                           <XAxis
@@ -1766,7 +2046,8 @@ function ResultsPage({
                             stroke="var(--text-muted)"
                             fontSize={11}
                             height={42}
-                            label={{ value: 'Sample', position: 'insideBottom', offset: -4, fill: 'var(--text-muted)', fontSize: 11 }}
+                            tickFormatter={comparisonChartUsesElapsed ? (value => formatRunClock(Number(value))) : undefined}
+                            label={{ value: comparisonChartUsesElapsed ? 'Elapsed' : 'Sample', position: 'insideBottom', offset: -4, fill: 'var(--text-muted)', fontSize: 11 }}
                           />
                           <YAxis
                             yAxisId="value"
@@ -1778,7 +2059,7 @@ function ResultsPage({
                           <Tooltip
                             contentStyle={chartTooltipContentStyle}
                             labelStyle={chartTooltipLabelStyle}
-                            labelFormatter={value => `Sample ${value}`}
+                            labelFormatter={value => comparisonChartUsesElapsed ? `Elapsed ${formatRunClock(Number(value))}` : `Sample ${value}`}
                             formatter={(value) => formatComparisonChartValue(value, comparisonChartMetricConfig.valueFormat)}
                             isAnimationActive={false}
                           />
@@ -1792,25 +2073,27 @@ function ResultsPage({
                               name={series.name}
                               stroke={series.stroke}
                               dot={false}
+                              connectNulls
                               isAnimationActive={false}
                             />
                           ))}
                         </LineChart>
                       </ResponsiveContainer></SeriesChartExport>
+                      </div>
                     </div>
                   )}
                   <table data-table-pagination="off" className="results-compare-table">
                     <thead>
                       <tr>
-                        <th>Action</th>
-                        <th>Run</th>
-                        <th>{comparisonTableMetricLabel(comparisonChartMetric)}</th>
-                        <th>Errors</th>
-                        <th>Delta vs Baseline</th>
+                        <th scope="col">{comparePopulation === 'transaction' ? 'Transaction' : 'Action'}</th>
+                        <th scope="col">Run</th>
+                        <th scope="col">{comparisonTableMetricLabel(comparisonChartMetric)}</th>
+                        <th scope="col">Errors</th>
+                        <th scope="col">Delta vs Baseline</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {comparisonActionRows.map(row => (
+                      {visibleComparisonActionRows.map(row => (
                         <Fragment key={row.name}>
                           {row.runs.map((run, index) => (
                             <tr key={`${row.name}-${run.test.id}`} className={index === 0 ? 'results-compare-action-start' : undefined}>
@@ -1832,6 +2115,19 @@ function ResultsPage({
                       ))}
                     </tbody>
                   </table>
+                  {comparisonActionRows.length > DEFAULT_COMPARISON_ROWS && (
+                    <div className="settings-inline-actions">
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setShowAllComparisonRows(current => !current)}
+                      >
+                        {showAllComparisonRows
+                          ? `Show top ${DEFAULT_COMPARISON_ROWS} deltas`
+                          : `Show all ${comparisonActionRows.length} ${comparePopulation === 'transaction' ? 'transactions' : 'requests'}`}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </>
             )}
@@ -1845,7 +2141,10 @@ function ResultsPage({
             <div className="library-source-panel results-library-panel">
               <LibraryFederationControls
                 kind="result"
-                filtersActive={Boolean(search || fromDate || toDate || releaseFilter !== (activeRelease?.id || 'all') || statusFilter !== 'all' || archiveFilter !== 'all')}
+                headingLevel="h2"
+                filtersActive={filtersActive}
+                filterCount={activeFilterCount}
+                onResetFilters={resetAllResultFilters}
                 federation={federation}
                 projectName={activeProjectName}
                 primaryAction={canManageTests && libraryProjectId ? (
@@ -1873,7 +2172,7 @@ function ResultsPage({
                     <label className="project-redaction-rule-field" data-help-topic="from-date"><span>Started from</span><input className="settings-input" type="date" value={fromDate} max={toDate || undefined} onInput={event => setFromDate(event.currentTarget.value)} onChange={event => setFromDate(event.currentTarget.value)} /></label>
                     <label className="project-redaction-rule-field" data-help-topic="to-date"><span>Started through</span><input className="settings-input" type="date" value={toDate} min={fromDate || undefined} onInput={event => setToDate(event.currentTarget.value)} onChange={event => setToDate(event.currentTarget.value)} /></label>
                     <label className="project-redaction-rule-field" data-help-topic="release-filter">
-                      <span>Associated Release</span>
+                      <span>Associated release</span>
                       <select
                         className="settings-input library-source-select library-release-filter"
                         value={releaseFilter}
@@ -1900,7 +2199,7 @@ function ResultsPage({
                       </select>
                     </label>
                     <label className="project-redaction-rule-field" data-help-topic="archive-filter">
-                      <span>Archive State</span>
+                      <span>Archive state</span>
                       <select className="settings-input library-source-select" value={archiveFilter} onChange={event => setArchiveFilter(event.target.value as ArchiveFilter)}>
                         <option value="all">All archive states</option>
                         <option value="ready">Archive ready</option>
@@ -1909,23 +2208,14 @@ function ResultsPage({
                     </label>
                   </>
                 )}
-                summaryText={resultsSourcesLoading
-                  ? 'Loading local and remote result sources…'
-                  : showResultsLoadErrorCard
-                    ? 'Results could not be loaded.'
-                    : `${resultsLoadFailed ? 'Local results could not be loaded; showing remote results only. ' : ''}${filteredRows.length} matching run${filteredRows.length === 1 ? '' : 's'} · ${activeRelease.name}.`}
+                summaryText={resultsStatusText}
               />
-              {(search || fromDate || toDate || statusFilter !== 'all' || archiveFilter !== 'all' || releaseFilter !== (activeRelease?.id || 'all')) && <div className="settings-inline-actions" aria-label="Active result filters">
-                <span>{[search && `Search: ${search}`, fromDate && `From ${fromDate}`, toDate && `Through ${toDate}`, releaseFilter !== (activeRelease?.id || 'all') && `Release: ${releaseFilter === 'all' ? 'All releases' : releaseFilter}`, statusFilter !== 'all' && `Status: ${statusFilter}`, archiveFilter !== 'all' && `Archive: ${archiveFilter === 'ready' ? 'ready' : 'unavailable'}`].filter(Boolean).join(' · ')}</span>
-                <button className="btn btn-secondary btn-sm" type="button" onClick={() => { setSearch(''); setFromDate(''); setToDate(''); setStatusFilter('all'); setArchiveFilter('all'); setReleaseFilter(activeRelease?.id || 'all') }}>Reset result filters</button>
-              </div>}
               <p className="setting-desc">Elapsed is the run's lifecycle time from its recorded start and end; configured duration is never substituted. Report evidence windows may differ.</p>
               {resultsTruncated && (
                 <p className="results-truncation-status" role="status" aria-live="polite">
                   Loaded {tests.length.toLocaleString()} of {resultListTotal.toLocaleString()} local results. Older results continue loading in the background.
                 </p>
               )}
-              {visibleSelectedIds.length === 0 && <p className="setting-desc">Select 2-{MAX_COMPARISON_RUNS} archived local results to compare.</p>}
               <BulkActions count={visibleSelectedIds.length} className="results-table-selection-toolbar">
                 <strong>{selectionState}</strong>
                 <button type="button" className="btn btn-secondary" onClick={runSelectedComparison} disabled={!canCompareSelected}>
@@ -1936,18 +2226,12 @@ function ResultsPage({
                 </button>
                 {canManageTests && (
                   <button type="button" className="btn btn-danger" onClick={deleteSelected} disabled={visibleSelectedIds.length === 0 || selectedDeletePending}>
-                    Delete Selected ({visibleSelectedIds.length})
+                    Delete selected ({visibleSelectedIds.length})
                   </button>
                 )}
               </BulkActions>
               {resultsSourcesLoading ? (
-                <div className="empty-card results-loading-card" role="status" aria-live="polite" aria-busy="true">
-                  <span className="results-loading-spinner" aria-hidden="true" />
-                  <div>
-                    <p>Loading result sources…</p>
-                    <p className="empty-hint">Fetching completed runs and library catalog entries for this release.</p>
-                  </div>
-                </div>
+                <LoadingState what="result sources" />
               ) : showResultsLoadErrorCard ? (
                 <div className="empty-card results-load-error" role="alert">
                   <p>Results could not be loaded.</p>
@@ -1955,16 +2239,17 @@ function ResultsPage({
                   <button className="btn btn-secondary" type="button" onClick={() => { void refreshLocalResults() }}>Retry</button>
                 </div>
               ) : sourceRows.length === 0 ? (
-                <div className="empty-card">
-                  <p>No result sources yet.</p>
-                  <p className="empty-hint">Run a scenario or pull a remote result for this release to populate the library.</p>
-                  {onNavigate && canManageTests && <button type="button" className="btn btn-primary" onClick={() => onNavigate('new-test')}>Create a test</button>}
-                </div>
+                <EmptyState
+                  title="No result sources yet."
+                  hint="Run a scenario or pull a remote result for this release to populate the library."
+                  action={onNavigate && canManageTests ? <button type="button" className="btn btn-primary" onClick={() => onNavigate('new-test')}>Create a test</button> : undefined}
+                />
               ) : filteredRows.length === 0 ? (
-                <div className="empty-card">
-                  <p>No results match the current filters.</p>
-                  <p className="empty-hint">Clear the search or filter values to bring the result sources back into view.</p>
-                </div>
+                <EmptyState
+                  title="No results match the current filters."
+                  hint="Clear the search or filter values to bring the result sources back into view."
+                  action={<button className="btn btn-secondary" type="button" onClick={resetAllResultFilters}>Reset result filters</button>}
+                />
               ) : (
                 <div
                   ref={attachResultsTableRef}
@@ -1989,7 +2274,7 @@ function ResultsPage({
                     </colgroup>
                     <thead>
                       <tr>
-                        <th className="workspace-col-select results-compare-select-header">
+                        <th scope="col" className="workspace-col-select results-compare-select-header">
                           <SelectAllCheckbox
                             selectedCount={visibleSelectedIds.length}
                             visibleCount={visibleSelectableIds.length}
@@ -2006,7 +2291,7 @@ function ResultsPage({
                         <SortHeader label="Started" field="started" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} helpTopic="col-started" />
                         <SortHeader label="Elapsed" field="duration" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} numeric helpTopic="col-elapsed" />
                         <SortHeader label="Archive" field="archive" sort={{ field: sortField, direction: sortDirection }} onSort={handleSort} helpTopic="col-archive" />
-                        <th className="workspace-col-actions results-actions-column">Actions</th>
+                        <th scope="col" className="workspace-col-actions results-actions-column">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2047,7 +2332,7 @@ function ResultsPage({
             defaultHelpTopic={RESULTS_DEFAULT_HELP_TOPIC}
             activeHelpTopic={getResultsHelpTopic(selectedHelpTarget?.key)}
             onClearHelpTopic={() => setSelectedHelpTarget(null)}
-            currentHash={typeof window !== 'undefined' ? window.location.hash : ''}
+            currentHash={currentHash || (typeof window !== 'undefined' ? window.location.hash : '')}
             detailsEmptyTitle="Select a run to inspect"
             detailsEmptyHint="Click any run row to inspect its SLA verdict, script groups, generator shards, archive status, and activity."
             detailsSlot={inspectedRow ? (() => {
@@ -2077,18 +2362,21 @@ function ResultsPage({
                   releaseName={inspectedRow.releaseName || (inspectedRow.releaseId === activeRelease?.id ? activeRelease?.name : undefined)}
                   resolvedStatus={inspectedTest ? testOutcomeStatus(resolveStatus(inspectedTest, testStatuses), Boolean(inspectedTest.stopped_by_subject)) : inspectedRow.status}
                   isSelectedForCompare={Boolean(inspectedTest && selectedIds.has(inspectedTest.id))}
-                  canSelectForCompare={Boolean(inspectedTest)}
+                  canSelectForCompare={Boolean(inspectedTest?.archive)}
                   deleting={Boolean(inspectedTest && deletingResultIds.has(inspectedTest.id))}
                   exportingDataset={Boolean(inspectedTest && exportingDatasetId === inspectedTest.id)}
                   canManageTests={canManageTests}
                   hostItem={inspectedHostItem}
                   remoteItemHref={inspectedRow.source === 'Remote' && inspectedItem ? remoteItemHref(inspectedItem) : undefined}
+                  currentHash={currentHash || (typeof window !== 'undefined' ? window.location.hash : '')}
                   federationActionBlocked={Boolean(inspectedBlockedReason)}
                   federationActionBlockedReason={inspectedBlockedReason}
                   pullDestination={inspectedPullDest}
                   onOpenReport={openResultReport}
                   onExportDataset={test => { void exportDatasetForTest(test) }}
                   onOpenCommandCenter={onOpenCommandCenter}
+                  onEditScript={onEditScript}
+                  onOpenScenario={onOpenScenario}
                   onToggleCompare={toggleCompareById}
                   onToggleBaselinePin={test => { void toggleBaselinePinByTest(test) }}
                   onDelete={test => { void deleteResult(test) }}
@@ -2107,8 +2395,8 @@ function ResultsPage({
           projectName={activeProjectName}
           applicationId={activeApplication.id}
           applicationName={activeApplication.name}
-          releaseId={activeRelease.id}
-          releaseName={activeRelease.name}
+          releaseId={activeRelease?.id}
+          releaseName={activeRelease?.name}
           onClose={() => setShowImportDatasetModal(false)}
           onImport={datasetApi.importTestDataset}
           onImported={() => {

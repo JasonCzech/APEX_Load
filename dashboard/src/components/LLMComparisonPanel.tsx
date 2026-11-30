@@ -1,15 +1,19 @@
 import type { LLMCompareResult } from '../types'
 import { formatFixed } from '../utils/numberFormat'
+import { METRIC_LABELS } from '../metricLabels'
+import { parseAppViewFromHash, scopeAppViewToWorkspace, viewToLocationHash, workspaceScopeForAppView } from '../appRouting'
 
 export default function LLMComparisonPanel({ comparison }: { comparison?: LLMCompareResult }) {
   if (!comparison || !comparison.metrics || comparison.metrics.length === 0) return null
+  const scope = workspaceScopeForAppView(parseAppViewFromHash(window.location.hash))
+  const runHref = (testId: string) => viewToLocationHash(scopeAppViewToWorkspace({ page: 'report', testId }, scope))
 
   return (
     <section aria-label="LLM A/B comparison">
-      <h4>A/B model and engine comparison</h4>
+      <h3>A/B model and engine comparison</h3>
       <p className="run-report-muted">
-        Baseline {comparison.baseline_test_id}
-        {comparison.baseline_model ? ` (${comparison.baseline_model})` : ''} vs candidate {comparison.candidate_test_id}
+        Baseline <a href={runHref(comparison.baseline_test_id)}>{comparison.baseline_test_id}</a>
+        {comparison.baseline_model ? ` (${comparison.baseline_model})` : ''} vs candidate <a href={runHref(comparison.candidate_test_id)}>{comparison.candidate_test_id}</a>
         {comparison.candidate_model ? ` (${comparison.candidate_model})` : ''}.
         {comparison.workload_digest_matched ? ' Workload digest matched.' : ' Workload digest mismatch.'}
       </p>
@@ -34,7 +38,7 @@ export default function LLMComparisonPanel({ comparison }: { comparison?: LLMCom
           <tbody>
             {comparison.metrics.map(m => (
               <tr key={m.metric}>
-                <th scope="row">{m.metric}</th>
+                <th scope="row">{(METRIC_LABELS as Record<string, { label: string }>)[m.metric]?.label || m.metric.replace(/_/g, ' ')}</th>
                 <td>{formatFixed(m.baseline, 2)}</td>
                 <td>{formatFixed(m.candidate, 2)}</td>
                 <td>{formatFixed(m.delta, 2)}</td>

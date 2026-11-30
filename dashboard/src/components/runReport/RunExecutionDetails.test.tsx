@@ -91,9 +91,11 @@ describe('RunExecutionDetails load timeline', () => {
     await act(async () => root.render(<RunExecutionDetails test={withOverrides} report={null} history={[]} manifestModel={manifestModel} />))
     // No disclosure inside a table cell.
     expect(container.querySelector('.run-execution-groups details')).toBeNull()
-    const link = container.querySelector<HTMLAnchorElement>('.run-execution-groups a')
-    expect(link?.textContent).toBe('Runtime settings')
-    const section = container.querySelector(`[id="${link!.getAttribute('href')!.slice(1)}"]`)
+    const trigger = Array.from(container.querySelectorAll<HTMLButtonElement>('.run-execution-groups button')).find(btn => btn.textContent === 'Runtime settings')
+    expect(trigger).toBeTruthy()
+    await act(async () => trigger?.click())
+    const section = document.activeElement as HTMLElement | null
+    expect(section?.id).toBe('run-execution-runtime-0')
     expect(section?.getAttribute('aria-label')).toBe('Browse runtime settings')
     expect(section?.querySelector('h3')?.textContent).toBe('Browse')
     expect(section?.closest('[aria-label="Group runtime settings"]')).toBeTruthy()
