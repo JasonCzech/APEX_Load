@@ -511,11 +511,15 @@ func NewPostgresStore(databaseURL string, options StoreConnectionOptions, timesc
 	}
 	// Scheduler lease calls get their own small pool, so a main pool held by
 	// fenced writes (or anything else) cannot keep a renewal from a connection.
-	leaseConns, err := openPostgresDB(databaseURL, options)
+	// Its connections are opened within a connect timeout (leaseConnector), so
+	// a dial that hangs after a failover fails while the term leaves time to
+	// dial again. The main pool is left as configured.
+	leaseConnector, err := postgresLeaseConnector(databaseURL, options)
 	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("failed to open postgres lease pool: %w", err)
 	}
+	leaseConns := sql.OpenDB(leaseConnector)
 	leaseConns.SetMaxOpenConns(postgresLeasePoolConns)
 	leaseConns.SetMaxIdleConns(postgresLeasePoolConns)
 	leaseConns.SetConnMaxLifetime(options.ConnMaxLifetime)
