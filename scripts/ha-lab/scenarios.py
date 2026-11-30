@@ -150,20 +150,28 @@ def a4_followers(run) -> None:
     run.at(20)
     leader = run.leader()
     observed = {}
+    codes = {}
     for follower in run.followers(leader):
         read, _ = run.api("GET", "/api/v1/tests", via=follower)
         one, _ = run.api("GET", f"/api/v1/tests/{run.test_id}", via=follower)
         dashboard, _, _ = halab.http("GET", halab.controller_url(follower) + "/", timeout=5)
-        stop, _ = run.api("POST", f"/api/v1/tests/{run.test_id}/stop", {}, via=follower)
-        scale, _ = run.api("PATCH", f"/api/v1/tests/{run.test_id}/vusers", {"group": "g1", "target_vusers": 1}, via=follower)
-        create, _ = run.api("POST", "/api/v1/tests", run.test_payload("follower-create"), via=follower)
+        stop, stop_body = run.api("POST", f"/api/v1/tests/{run.test_id}/stop", {}, via=follower)
+        scale, scale_body = run.api("PATCH", f"/api/v1/tests/{run.test_id}/vusers", {"group": "g1", "target_vusers": 1}, via=follower)
+        create, create_body = run.api("POST", "/api/v1/tests", run.test_payload("follower-create"), via=follower)
         observed[follower] = {"list": read, "get": one, "dashboard": dashboard, "stop": stop, "scale": scale, "create": create}
+        # HA-11: a follower's refusal names itself (code not_execution_leader).
+        codes[follower] = {key: (body.get("code") if isinstance(body, dict) else None)
+                           for key, body in (("stop", stop_body), ("scale", scale_body), ("create", create_body))}
     run.notes["follower_http"] = observed
-    run.mark("follower_probe", observed=observed)
+    run.notes["follower_refusal_codes"] = codes
+    run.mark("follower_probe", observed=observed, codes=codes)
     wanted = {"list": 200, "get": 200, "dashboard": 200, "stop": 503, "scale": 503, "create": 503}
     wrong = {f"{name}.{key}": got[key] for name, got in observed.items() for key in wanted if got[key] != wanted[key]}
     if wrong:
         run.failures.append(f"followers must serve reads (200) and refuse execution writes (503); got {wrong}")
+    uncoded = {f"{name}.{key}": code for name, got in codes.items() for key, code in got.items() if code != "not_execution_leader"}
+    if uncoded:
+        run.failures.append(f"a follower's 503 must carry code not_execution_leader; got {uncoded}")
 
 
 register(Scenario("A4", "Followers serve reads and refuse execution writes", a4_followers, policies=("continue",), expect=unaffected))
@@ -1164,13 +1172,13 @@ register(Scenario("H0T", "Generator SIGKILL under a live leader (loss tolerated,
 
 # --- J. control-plane features across a failover ----------------------------------------------------
 
-def configure_webhook(run) -> None:
+def configure_webhook(run, events=("test_complete", "test_failed")) -> None:
     """Send run-completion events to the mock sink (Teams format)."""
     status, settings = run.api("GET", "/api/v1/system/settings")
     if status != 200 or not isinstance(settings, dict):
         raise LabError(f"cannot read system settings: HTTP {status}")
     settings["notifications"] = {"webhooks": [{"name": "halab-sink", "enabled": True, "url": "http://sinks:8091/teams/run-events",
-                                               "format": "teams", "events": ["test_complete", "test_failed"]}]}
+                                               "format": "teams", "events": list(events)}]}
     settings["expected_revision"] = settings.get("revision")
     status, body = run.api("PUT", "/api/v1/system/settings", settings)
     if status != 200:
@@ -1178,9 +1186,9 @@ def configure_webhook(run) -> None:
     run.mark("webhook_configured")
 
 
-def with_webhook(inject: Callable) -> Callable:
+def with_webhook(inject: Callable, events=("test_complete", "test_failed")) -> Callable:
     def wrapped(run) -> None:
-        configure_webhook(run)
+        configure_webhook(run, events)
         inject(run)
     return wrapped
 
@@ -1192,6 +1200,11 @@ register(Scenario("J5a", "Run-completion webhook with no failover (control)", wi
 register(Scenario("J5", "Run-completion webhook across a leader SIGKILL", with_webhook(b3_steady_kill),
                   expect=lambda p: leader_loss(p, **ONE_EVENT)))
 register(Scenario("J5c", "Run-completion webhook across a graceful leader stop", with_webhook(c1_sigterm),
+                  expect=lambda p: graceful_loss(p, **ONE_EVENT)))
+# HA-18: test_aborted is a subscribable event; a subscription that names it
+# hears about a run a graceful leader stop ended ABORTED, exactly once (J5c's
+# subscription, without it, still hears nothing by design).
+register(Scenario("J5d", "test_aborted webhook across a graceful leader stop", with_webhook(c1_sigterm, ("test_complete", "test_failed", "test_aborted")),
                   expect=lambda p: graceful_loss(p, **ONE_EVENT)))
 
 
