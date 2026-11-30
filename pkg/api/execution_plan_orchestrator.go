@@ -432,23 +432,18 @@ func (tr *TestRunner) startExecutionPlanRunWithIDAndTermActor(plan *storage.Exec
 	if hook := tr.sequentialPlanBeforeRegisterHook; hook != nil {
 		hook(st.runID)
 	}
-	tr.seqMu.Lock()
-	if tr.seqPlanRuns == nil {
-		tr.seqPlanRuns = make(map[string]*seqPlanRunState)
-	}
-	if tr.seqPlanByTest == nil {
-		tr.seqPlanByTest = make(map[string]string)
-	}
-	if existing := tr.seqPlanRuns[st.runID]; (existing != nil && existing.leaseTerm != leaseTerm) || !tr.executionLeaseTermCurrent(leaseTerm) {
-		// The term ended after the anchor was written. Its writes are fenced,
-		// so it must not own the run in memory: the anchor was durable before
-		// the term ended, and the next term's recovery lists it and takes the
-		// run over (or already has, and the state here is that term's).
-		tr.seqMu.Unlock()
+	if !tr.registerStartedSequentialPlanRun(st, leaseTerm) {
+		// The term ended after the anchor was written (its writes are fenced,
+		// so it must not own the run in memory; the next term's recovery lists
+		// the durable anchor and takes the run over, or already has), or the
+		// lease could not be read to confirm it. In the latter case the term
+		// may still be current and nothing else comes back for the run: a
+		// recovery pass of this term did, or will, skip it while it was held.
+		// Ask for one once the hold is gone; it is a no-op if the term ended.
+		releaseHold()
+		tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
 		return nil, errNotExecutionLeader
 	}
-	tr.seqPlanRuns[st.runID] = st
-	tr.seqMu.Unlock()
 	releaseHold()
 
 	tr.broadcastExecutionPlanEvent("execution_plan_run_started", st.toStorageRun(), nil)
@@ -479,6 +474,40 @@ func (tr *TestRunner) startExecutionPlanRunWithIDAndTermActor(plan *storage.Exec
 		return current.toStorageRun(), nil
 	}
 	return st.toStorageRun(), nil
+}
+
+// sequentialStartRegisterAttempts bounds how often a sequential start reads
+// the lease again when it cannot confirm its term at registration.
+const sequentialStartRegisterAttempts = durableTransitionAttempts
+
+// registerStartedSequentialPlanRun registers the in-memory state of a run a
+// sequential start has just anchored under leaseTerm, or reports false when
+// the start must not own the run: its term has ended, another term's state is
+// already registered, or the lease stayed unreadable. A failed lease read is
+// not proof the term ended, so it is read again a few times first.
+func (tr *TestRunner) registerStartedSequentialPlanRun(st *seqPlanRunState, leaseTerm executionLeaseTerm) bool {
+	for attempt := 1; ; attempt++ {
+		tr.seqMu.Lock()
+		if tr.seqPlanRuns == nil {
+			tr.seqPlanRuns = make(map[string]*seqPlanRunState)
+		}
+		if tr.seqPlanByTest == nil {
+			tr.seqPlanByTest = make(map[string]string)
+		}
+		existing := tr.seqPlanRuns[st.runID]
+		otherTerm := existing != nil && existing.leaseTerm != leaseTerm
+		current, known := tr.executionLeaseTermState(leaseTerm)
+		if !otherTerm && current {
+			tr.seqPlanRuns[st.runID] = st
+			tr.seqMu.Unlock()
+			return true
+		}
+		tr.seqMu.Unlock()
+		if otherTerm || known || attempt >= sequentialStartRegisterAttempts {
+			return false
+		}
+		time.Sleep(durableTransitionRetryDelay)
+	}
 }
 
 func (tr *TestRunner) failExecutionPlanRunDurably(runID, detail string) error {
@@ -778,8 +807,11 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 			}
 			halted, recordErr := tr.recordPlanEntryFailureWithTerm(runID, idx, entry, err.Error(), leaseTerm)
 			if recordErr != nil {
+				// Rewind only this term's own claim: state another term
+				// registered since is that term's (rehydrated from the durable
+				// row), and rewinding it would stall the run.
 				tr.seqMu.Lock()
-				if current := tr.seqPlanRuns[runID]; current != nil && idx < len(current.statuses) {
+				if current := tr.seqPlanRuns[runID]; current != nil && current.leaseTerm == leaseTerm && idx < len(current.statuses) {
 					current.cursor = previousCursor
 					current.timeslotUsed = previousTimeslotUsed
 					current.statuses[idx] = previousEntry
@@ -860,8 +892,12 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 			// StartTest errors only before spawning the run goroutine, so no
 			// terminal hook can have consumed the mapping yet. Keep the durable
 			// TestID correlation, terminalize the queued row, and apply policy.
+			// The mapping is this term's to drop or restore only while the
+			// run's state is this term's.
 			tr.seqMu.Lock()
-			delete(tr.seqPlanByTest, test.ID)
+			if current := tr.seqPlanRuns[runID]; current != nil && current.leaseTerm == leaseTerm && tr.seqPlanByTest[test.ID] == runID {
+				delete(tr.seqPlanByTest, test.ID)
+			}
 			tr.seqMu.Unlock()
 			if failErr := tr.failExecutionPlanStagedTestWithTerm(test.ID, err.Error(), leaseTerm, test.MaterializationKey); failErr != nil {
 				return errors.Join(err, failErr)
@@ -869,7 +905,7 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 			halted, recordErr := tr.recordPlanEntryFailureWithTerm(runID, idx, entry, err.Error(), leaseTerm)
 			if recordErr != nil {
 				tr.seqMu.Lock()
-				if current := tr.seqPlanRuns[runID]; current != nil && idx < len(current.statuses) {
+				if current := tr.seqPlanRuns[runID]; current != nil && current.leaseTerm == leaseTerm && idx < len(current.statuses) {
 					tr.seqPlanByTest[test.ID] = runID
 				}
 				tr.seqMu.Unlock()
@@ -1067,6 +1103,19 @@ const (
 	executionPlanRetryMaxDelay     = time.Second
 )
 
+// executionPlanTestAdvanceRetryKey and executionPlanRunAdvanceRetryKey key the
+// terminal-transition and advancement retry workers by their lease term as
+// well. A worker of an ended term (still sleeping, its writes fenced) neither
+// swallows the same retry for the current term nor makes recovery under the
+// current term treat the run as owned by a retry.
+func executionPlanTestAdvanceRetryKey(testID string, leaseTerm executionLeaseTerm) string {
+	return fmt.Sprintf("test:%s:%s:%d", testID, leaseTerm.ownerID, leaseTerm.generation)
+}
+
+func executionPlanRunAdvanceRetryKey(runID string, leaseTerm executionLeaseTerm) string {
+	return fmt.Sprintf("run:%s:%s:%d", runID, leaseTerm.ownerID, leaseTerm.generation)
+}
+
 // enqueueExecutionPlanTestAdvanceRetry reconciles a terminal test whose plan
 // entry could not be persisted. The mapping is deliberately retained by
 // advanceExecutionPlanForTest until the durable write succeeds, making retries
@@ -1084,7 +1133,7 @@ func (tr *TestRunner) enqueueExecutionPlanTestAdvanceRetryWithTerm(testID, termi
 	if !tr.executionLeaseTermCurrent(leaseTerm) {
 		return
 	}
-	key := "test:" + testID
+	key := executionPlanTestAdvanceRetryKey(testID, leaseTerm)
 	if !tr.beginExecutionPlanRetry(key) {
 		return
 	}
@@ -1128,7 +1177,7 @@ func (tr *TestRunner) enqueueExecutionPlanRunAdvanceRetryWithTerm(runID string, 
 	if !tr.executionLeaseTermCurrent(leaseTerm) {
 		return
 	}
-	key := "run:" + runID
+	key := executionPlanRunAdvanceRetryKey(runID, leaseTerm)
 	if !tr.beginExecutionPlanRetry(key) {
 		return
 	}

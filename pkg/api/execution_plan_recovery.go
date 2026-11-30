@@ -275,12 +275,131 @@ func (tr *TestRunner) interruptedParallelExecutionPlanRun(run *storage.Execution
 	return current, nil
 }
 
+// abandonedParallelMaterializationDetail is the Detail of every entry of a
+// parallel run whose materialization this process abandoned.
+const abandonedParallelMaterializationDetail = "materialization rolled back: the request that started this run failed"
+
+// markParallelMaterializationAbandoned records that this process gave up on
+// materializing runID and reported the failure to its caller. Until the run's
+// row is closed, recovery rolls it back (rollBackAbandonedParallelExecutionPlanRun)
+// instead of continuing the materialization: the caller was told the run
+// failed and may retry it under a new run id, so starting this one as well
+// would double the load. Mark before the hold is released or handed off.
+func (tr *TestRunner) markParallelMaterializationAbandoned(runID string) {
+	runID = strings.TrimSpace(runID)
+	if tr == nil || runID == "" {
+		return
+	}
+	tr.planMaterializeMu.Lock()
+	defer tr.planMaterializeMu.Unlock()
+	if tr.planAbandoned == nil {
+		tr.planAbandoned = make(map[string]struct{})
+	}
+	tr.planAbandoned[runID] = struct{}{}
+}
+
+func (tr *TestRunner) parallelMaterializationAbandoned(runID string) bool {
+	runID = strings.TrimSpace(runID)
+	if tr == nil || runID == "" {
+		return false
+	}
+	tr.planMaterializeMu.Lock()
+	defer tr.planMaterializeMu.Unlock()
+	_, abandoned := tr.planAbandoned[runID]
+	return abandoned
+}
+
+// forgetParallelMaterializationAbandoned drops the mark once the run's row is
+// no longer running.
+func (tr *TestRunner) forgetParallelMaterializationAbandoned(runID string) {
+	runID = strings.TrimSpace(runID)
+	if tr == nil || runID == "" {
+		return
+	}
+	tr.planMaterializeMu.Lock()
+	defer tr.planMaterializeMu.Unlock()
+	delete(tr.planAbandoned, runID)
+}
+
+// closeAbandonedParallelExecutionPlanRun closes runID, whose materialization
+// this process has just abandoned, as rolled back if its row is still running.
+func (tr *TestRunner) closeAbandonedParallelExecutionPlanRun(runID string, leaseTerm executionLeaseTerm) error {
+	if tr == nil || tr.execPlanRunStore == nil {
+		return nil
+	}
+	run, err := tr.execPlanRunStore.GetExecutionPlanRun(runID)
+	if errors.Is(err, sql.ErrNoRows) {
+		tr.forgetParallelMaterializationAbandoned(runID)
+		return nil
+	}
+	if err != nil {
+		return executionPlanPersistenceError("reload abandoned parallel execution-plan run "+runID, err)
+	}
+	if run == nil || run.RunMode != "parallel" || run.Status != "running" {
+		tr.forgetParallelMaterializationAbandoned(runID)
+		return nil
+	}
+	return tr.rollBackAbandonedParallelExecutionPlanRun(run, leaseTerm)
+}
+
+// rollBackAbandonedParallelExecutionPlanRun closes a running parallel row
+// whose materialization this process abandoned: every staged test it created
+// is ended FAILED, no further test is created, every open entry fails, and the
+// run ends failed. Its approval is not consumed and nothing is handed to the
+// queue, as when the materializer's own rollback commits. The row carries the
+// interrupted-materialization token, so a schedule occurrence for it is
+// recorded failed and never replayed.
+func (tr *TestRunner) rollBackAbandonedParallelExecutionPlanRun(run *storage.ExecutionPlanRun, leaseTerm executionLeaseTerm) error {
+	if run == nil {
+		return nil
+	}
+	if !tr.executionLeaseTermCurrent(leaseTerm) {
+		return errNotExecutionLeader
+	}
+	rolledBack := *run
+	rolledBack.Entries = cloneExecutionPlanRunEntries(run.Entries)
+	for i := range rolledBack.Entries {
+		entry := &rolledBack.Entries[i]
+		if entry.Status == "skipped" || entry.Status == "failed" {
+			continue
+		}
+		if testID, key := strings.TrimSpace(entry.TestID), strings.TrimSpace(entry.MaterializationKey); testID != "" && key != "" {
+			if err := tr.failExecutionPlanStagedTestWithTerm(testID, abandonedParallelMaterializationDetail, leaseTerm, key); err != nil && !errors.Is(err, errExecutionPlanTestOwnership) {
+				return executionPlanPersistenceError("terminalize staged test "+testID+" of an abandoned parallel materialization", err)
+			}
+		}
+		entry.Status = "failed"
+		entry.Detail = abandonedParallelMaterializationDetail
+	}
+	now := atMicrosecond(time.Now().UTC())
+	rolledBack.Status = "failed"
+	rolledBack.UpdatedAt = now
+	rolledBack.CompletedAt = &now
+	rolledBack.TransitionToken = interruptedParallelExecutionPlanTransitionToken
+	if err := tr.persistExecutionPlanRunDurableWithTerm(&rolledBack, leaseTerm); err != nil {
+		if errors.Is(err, errExecutionPlanRunConflict) && tr.execPlanRunStore != nil {
+			current, loadErr := tr.execPlanRunStore.GetExecutionPlanRun(run.ID)
+			if loadErr == nil && current != nil && current.Status != "running" {
+				tr.forgetParallelMaterializationAbandoned(run.ID)
+				return nil
+			}
+		}
+		return executionPlanPersistenceError("roll back abandoned parallel execution-plan run "+run.ID, err)
+	}
+	tr.forgetParallelMaterializationAbandoned(run.ID)
+	tr.broadcastExecutionPlanEvent("execution_plan_run_finished", &rolledBack, nil)
+	return nil
+}
+
 func (tr *TestRunner) failInterruptedParallelExecutionPlanRun(run *storage.ExecutionPlanRun, leaseTerm executionLeaseTerm) error {
 	if run == nil {
 		return nil
 	}
 	if !tr.executionLeaseTermCurrent(leaseTerm) {
 		return errNotExecutionLeader
+	}
+	if tr.parallelMaterializationAbandoned(run.ID) {
+		return tr.rollBackAbandonedParallelExecutionPlanRun(run, leaseTerm)
 	}
 	recovered := *run
 	recovered.Entries = cloneExecutionPlanRunEntries(run.Entries)
@@ -353,6 +472,20 @@ func (tr *TestRunner) failInterruptedParallelExecutionPlanRun(run *storage.Execu
 				continue
 			}
 			newlyCreated = true
+		}
+		tr.mu.RLock()
+		testStatus, testError := test.Status, strings.TrimSpace(test.Error)
+		tr.mu.RUnlock()
+		if isTerminalTestStatus(testStatus) {
+			// A staged test is handed to the queue only after its run's final
+			// transition, so one that has already ended while the row is
+			// still running was ended by its materialization (a rollback, a
+			// governance failure): its entry failed and it is never counted,
+			// or handed off, as created.
+			entry.Status = "failed"
+			entry.Detail = firstNonEmpty(testError, "staged run ended "+testStatus+" before its materialization was recorded")
+			failedCount++
+			continue
 		}
 		// Recovery is the continuation of the original materialization
 		// transaction. Re-run the post-create governance check even when the
@@ -685,13 +818,7 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 	if stopped && (action.test == nil || (action.start && testexec.IsStartableTestStatus(action.test.Status))) {
 		// Stop plan was asked for before this entry's run started: it never
 		// starts, and the plan run ends.
-		if action.testID != "" {
-			tr.seqMu.Lock()
-			if tr.seqPlanByTest[action.testID] == action.runID {
-				delete(tr.seqPlanByTest, action.testID)
-			}
-			tr.seqMu.Unlock()
-		}
+		tr.dropSequentialPlanTestMappingWithTerm(action.runID, action.testID, action.leaseTerm)
 		var cleanupErr error
 		if action.test != nil {
 			cleanupErr = tr.abortExecutionPlanStagedTestWithTerm(action.test.ID, stopDetail, action.leaseTerm, action.snapshot.MaterializationKey)
@@ -807,13 +934,7 @@ func (tr *TestRunner) failRecoveredSequentialEntry(action sequentialPlanRecovery
 	if err != nil {
 		return err
 	}
-	if action.testID != "" {
-		tr.seqMu.Lock()
-		if tr.seqPlanByTest[action.testID] == action.runID {
-			delete(tr.seqPlanByTest, action.testID)
-		}
-		tr.seqMu.Unlock()
-	}
+	tr.dropSequentialPlanTestMappingWithTerm(action.runID, action.testID, action.leaseTerm)
 	if halted {
 		return nil
 	}
@@ -822,6 +943,23 @@ func (tr *TestRunner) failRecoveredSequentialEntry(action sequentialPlanRecovery
 		return err
 	}
 	return nil
+}
+
+// dropSequentialPlanTestMappingWithTerm forgets that testID drives runID, but
+// only while the run's in-memory state is leaseTerm's (or gone): a later term
+// that rehydrated the run owns its mapping.
+func (tr *TestRunner) dropSequentialPlanTestMappingWithTerm(runID, testID string, leaseTerm executionLeaseTerm) {
+	if testID == "" {
+		return
+	}
+	tr.seqMu.Lock()
+	defer tr.seqMu.Unlock()
+	if st := tr.seqPlanRuns[runID]; st != nil && st.leaseTerm != leaseTerm {
+		return
+	}
+	if tr.seqPlanByTest[testID] == runID {
+		delete(tr.seqPlanByTest, testID)
+	}
 }
 
 func (tr *TestRunner) populateSequentialRecoveryTest(action *sequentialPlanRecoveryAction) {
@@ -841,18 +979,19 @@ func (tr *TestRunner) populateSequentialRecoveryTest(action *sequentialPlanRecov
 }
 
 // sequentialRecoveryRetryOwnedLocked reports whether an existing recovery
-// state is currently owned by one of the orchestrator's narrower retry workers.
-// seqMu must be held.
+// state is currently owned by one of the orchestrator's narrower retry workers
+// of the state's own term (a worker of an ended term owns nothing: it exits
+// without writing). seqMu must be held.
 func (tr *TestRunner) sequentialRecoveryRetryOwnedLocked(st *seqPlanRunState) bool {
 	if st == nil {
 		return false
 	}
-	if _, ok := tr.seqPlanRetrying["run:"+st.runID]; ok {
+	if _, ok := tr.seqPlanRetrying[executionPlanRunAdvanceRetryKey(st.runID, st.leaseTerm)]; ok {
 		return true
 	}
 	for _, entry := range st.statuses {
 		if entry.TestID != "" {
-			if _, ok := tr.seqPlanRetrying["test:"+entry.TestID]; ok {
+			if _, ok := tr.seqPlanRetrying[executionPlanTestAdvanceRetryKey(entry.TestID, st.leaseTerm)]; ok {
 				return true
 			}
 		}
@@ -870,14 +1009,16 @@ func (tr *TestRunner) finishSequentialRecoveryAction(runID string, leaseTerm exe
 	tr.seqMu.Unlock()
 }
 
+// sequentialRecoveryActionHasOwnedRetry reports whether a retry worker of the
+// action's own term took the run over after its resume failed.
 func (tr *TestRunner) sequentialRecoveryActionHasOwnedRetry(action sequentialPlanRecoveryAction) bool {
 	tr.seqMu.Lock()
 	defer tr.seqMu.Unlock()
-	if _, ok := tr.seqPlanRetrying["run:"+action.runID]; ok {
+	if _, ok := tr.seqPlanRetrying[executionPlanRunAdvanceRetryKey(action.runID, action.leaseTerm)]; ok {
 		return true
 	}
 	if action.test != nil {
-		_, ok := tr.seqPlanRetrying["test:"+action.test.ID]
+		_, ok := tr.seqPlanRetrying[executionPlanTestAdvanceRetryKey(action.test.ID, action.leaseTerm)]
 		return ok
 	}
 	return false
@@ -921,8 +1062,30 @@ func (tr *TestRunner) enqueueSequentialExecutionPlanRecoveryRetry() {
 	tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
 }
 
+// executionPlanRecoveryRetryAllowed is executionPlanRetryAllowed for the
+// recovery retry worker. That worker is what comes back for runs nothing else
+// drives, so it keeps going while its term may still be current: a lease read
+// that fails does not end it (the pass it runs fails and is retried), only a
+// term known to have ended, the loss of leadership or shutdown does.
+func (tr *TestRunner) executionPlanRecoveryRetryAllowed(leaseTerm executionLeaseTerm) bool {
+	if tr == nil || !tr.isExecutionLeader() || tr.executionLeaseTermEnded(leaseTerm) {
+		return false
+	}
+	tr.mu.RLock()
+	shuttingDown := tr.shuttingDown
+	tr.mu.RUnlock()
+	return !shuttingDown
+}
+
+func (tr *TestRunner) waitExecutionPlanRecoveryRetry(delay time.Duration, leaseTerm executionLeaseTerm) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	<-timer.C
+	return tr.executionPlanRecoveryRetryAllowed(leaseTerm)
+}
+
 func (tr *TestRunner) enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm executionLeaseTerm) {
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
+	if tr.executionLeaseTermEnded(leaseTerm) {
 		return
 	}
 	// One worker per term: a worker still draining for an earlier term must
@@ -960,8 +1123,8 @@ func (tr *TestRunner) enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseT
 			tr.seqMu.Unlock()
 		}()
 		delay := executionPlanRetryInitialDelay
-		for tr.executionPlanRetryAllowed(leaseTerm) {
-			if !tr.waitExecutionPlanRetry(delay, leaseTerm) {
+		for tr.executionPlanRecoveryRetryAllowed(leaseTerm) {
+			if !tr.waitExecutionPlanRecoveryRetry(delay, leaseTerm) {
 				return
 			}
 			// A request made during this pass is answered by the next one.

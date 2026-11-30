@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -366,58 +368,27 @@ func (f *planGateFixture) sequentialState(runID string) *seqPlanRunState {
 // in-memory registration must not register the run under the ended term:
 // such state is never advanced (its writes are fenced) and, before the fix,
 // made the next term's recovery skip the run, which then stayed running until
-// a restart. Both orders around the rotation hand the run to the next term.
+// a restart. (The other order, the next term recovering the run before the
+// start registers, was refused by the start before that fix too, so it is not
+// tested here.)
 func TestSequentialStartAcrossATermRotationIsResumedByTheNextTerm(t *testing.T) {
-	t.Run("next term recovers before the start registers", func(t *testing.T) {
-		f := newPlanGateFixture(t)
-		f.closed.Store(false)
-		plan := f.saveSequentialPlan(t, "sequential-rotated-recovered-first", 1)
-		runID := "exec-plan-run-sequential-rotated-recovered-first"
-		var next executionLeaseTerm
-		var passErr error
-		f.runner.sequentialPlanBeforeRegisterHook = func(string) {
-			next = f.rotateTerm(t)
-			passErr = f.runner.recoverSequentialExecutionPlanRunsWithTerm(next)
-		}
-		if _, err := f.runner.startExecutionPlanRunWithIDAndTerm(plan, "", "", "", runID, f.term); !errors.Is(err, errNotExecutionLeader) {
-			t.Fatalf("start across a rotation = %v, want errNotExecutionLeader", err)
-		}
-		if passErr != nil {
-			t.Fatalf("recovery under the rotated term: %v", passErr)
-		}
-		testID := executionPlanEntryTestID(runID, 0, 0)
-		f.expectStarted(t, testID)
-		if st := f.sequentialState(runID); st == nil || st.leaseTerm != next {
-			t.Fatalf("run state = %+v, want the rotated term's", st)
-		}
-		if term, ok := f.runner.executionPlanTestLeaseTerm(testID); !ok || term != next {
-			t.Fatalf("test lease term = (%+v, %v), want the rotated term", term, ok)
-		}
-		select {
-		case id := <-f.backend.called:
-			t.Fatalf("the ended term's start launched %s a second time", id)
-		case <-time.After(100 * time.Millisecond):
-		}
-	})
-	t.Run("term rotates before the start registers, recovery after", func(t *testing.T) {
-		f := newPlanGateFixture(t)
-		plan := f.saveSequentialPlan(t, "sequential-rotated-registered-first", 1)
-		runID := "exec-plan-run-sequential-rotated-registered-first"
-		var next executionLeaseTerm
-		f.runner.sequentialPlanBeforeRegisterHook = func(string) { next = f.rotateTerm(t) }
-		if _, err := f.runner.startExecutionPlanRunWithIDAndTerm(plan, "", "", "", runID, f.term); !errors.Is(err, errNotExecutionLeader) {
-			t.Fatalf("start across a rotation = %v, want errNotExecutionLeader", err)
-		}
-		if st := f.sequentialState(runID); st != nil && st.leaseTerm == f.term {
-			t.Fatal("the start registered its run under the ended term")
-		}
-		if err := f.runner.recoverSequentialExecutionPlanRunsWithTerm(next); err != nil && !errors.Is(err, errNoUsableGenerator) {
-			t.Fatalf("recovery under the rotated term: %v", err)
-		}
-		if stored := f.expectRunStatus(t, runID, "running"); stored.Entries[0].Status != "running" || stored.Entries[0].TestID == "" {
-			t.Fatalf("entry after the rotated term's recovery = %+v, want claimed", stored.Entries[0])
-		}
-	})
+	f := newPlanGateFixture(t)
+	plan := f.saveSequentialPlan(t, "sequential-rotated-registered-first", 1)
+	runID := "exec-plan-run-sequential-rotated-registered-first"
+	var next executionLeaseTerm
+	f.runner.sequentialPlanBeforeRegisterHook = func(string) { next = f.rotateTerm(t) }
+	if _, err := f.runner.startExecutionPlanRunWithIDAndTerm(plan, "", "", "", runID, f.term); !errors.Is(err, errNotExecutionLeader) {
+		t.Fatalf("start across a rotation = %v, want errNotExecutionLeader", err)
+	}
+	if st := f.sequentialState(runID); st != nil && st.leaseTerm == f.term {
+		t.Fatal("the start registered its run under the ended term")
+	}
+	if err := f.runner.recoverSequentialExecutionPlanRunsWithTerm(next); err != nil && !errors.Is(err, errNoUsableGenerator) {
+		t.Fatalf("recovery under the rotated term: %v", err)
+	}
+	if stored := f.expectRunStatus(t, runID, "running"); stored.Entries[0].Status != "running" || stored.Entries[0].TestID == "" {
+		t.Fatalf("entry after the rotated term's recovery = %+v, want claimed", stored.Entries[0])
+	}
 }
 
 // A sequential run this process started (and registered) before an in-place
@@ -507,9 +478,16 @@ func TestEndedTermRecoveryCleanupLeavesTheCurrentTermsStateAlone(t *testing.T) {
 // retry it hands the rollback to exits on the conflict) asks for a recovery
 // pass once its hold is gone. Before the fix a same-term pass that skipped
 // the held run had already ended, and the anchor stayed running.
+//
+// The caller was told the run failed, so the pass rolls it back: before that
+// fix it found the rolled-back tests by their keys, counted every entry
+// created, completed the run and handed its tests to the queue.
 func TestParallelMaterializationThatGivesUpAsksForARecoveryPass(t *testing.T) {
 	f := newPlanGateFixture(t)
-	plan := f.saveParallelPlan(t, "parallel-gives-up", 1)
+	// Generators are usable: a run handed to the queue would start.
+	f.closed.Store(false)
+	writes := f.recordRunWrites()
+	plan := f.saveParallelPlan(t, "parallel-gives-up", 2)
 	var passErr error
 	f.runner.parallelPlanBeforeFinalTransitionHook = func(runID string) {
 		// A same-term pass while the run is held skips it.
@@ -544,6 +522,146 @@ func TestParallelMaterializationThatGivesUpAsksForARecoveryPass(t *testing.T) {
 	if f.runner.executionPlanRunMaterializationHeld(runID, f.term) {
 		t.Fatal("the hold outlived the record retry")
 	}
+	writes.expectNeverCompleted(t, runID)
+	f.expectRolledBack(t, runID)
+}
+
+// runWriteRecorder records the status of every run write that committed.
+type runWriteRecorder struct {
+	*storage.SQLiteStore
+	mu       sync.Mutex
+	statuses map[string][]string
+}
+
+func (s *runWriteRecorder) CompareAndSwapExecutionPlanRunIfLeaseTermHeld(run *storage.ExecutionPlanRun, expectedRevision int64, leaseName, leaseOwnerID string, leaseGeneration uint64) (bool, error) {
+	updated, err := s.SQLiteStore.CompareAndSwapExecutionPlanRunIfLeaseTermHeld(run, expectedRevision, leaseName, leaseOwnerID, leaseGeneration)
+	if err == nil && updated {
+		s.mu.Lock()
+		s.statuses[run.ID] = append(s.statuses[run.ID], run.Status)
+		s.mu.Unlock()
+	}
+	return updated, err
+}
+
+func (f *planGateFixture) recordRunWrites() *runWriteRecorder {
+	recorder := &runWriteRecorder{SQLiteStore: f.store, statuses: make(map[string][]string)}
+	f.runner.execPlanRunStore = recorder
+	return recorder
+}
+
+// expectNeverCompleted checks that runID was never recorded completed, not
+// even before a later write failed it (a completed write consumes the run's
+// approval, records its schedule occurrence materialized and announces it).
+func (s *runWriteRecorder) expectNeverCompleted(t *testing.T, runID string) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, status := range s.statuses[runID] {
+		if status == "completed" {
+			t.Fatalf("run %s was recorded completed (writes %v)", runID, s.statuses[runID])
+		}
+	}
+}
+
+// expectRolledBack checks that a parallel run ended failed with no entry
+// created, every staged test ended FAILED, and nothing was started.
+func (f *planGateFixture) expectRolledBack(t *testing.T, runID string) {
+	t.Helper()
+	run := f.expectRunStatus(t, runID, "failed")
+	for _, entry := range run.Entries {
+		if entry.Status != "failed" {
+			t.Fatalf("entry %+v of a rolled-back run, want failed", entry)
+		}
+		if record, err := f.store.GetTest(entry.TestID); err == nil && record != nil && record.Status != "FAILED" {
+			t.Fatalf("staged test %s of a rolled-back run = %s, want FAILED", entry.TestID, record.Status)
+		}
+	}
+	select {
+	case id := <-f.backend.called:
+		t.Fatalf("a rolled-back run started %s", id)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if f.runner.parallelMaterializationAbandoned(runID) {
+		t.Fatal("the abandonment mark outlived the run's rollback")
+	}
+}
+
+// parallelAnchor writes a running parallel anchor whose entries are pending
+// with their deterministic test ids, as a materialization leaves it before
+// its final transition.
+func (f *planGateFixture) parallelAnchor(t *testing.T, runID string, entries int) *storage.ExecutionPlanRun {
+	t.Helper()
+	scenarioID := f.storePlanGateScenario(t)
+	now := time.Now().UTC()
+	anchor := &storage.ExecutionPlanRun{
+		ID: runID, PlanID: runID + "-plan", ProjectID: "plan-gate-project", RunMode: "parallel", Status: "running",
+		CreatedAt: now, UpdatedAt: now,
+	}
+	for i := 0; i < entries; i++ {
+		anchor.Entries = append(anchor.Entries, storage.ExecutionPlanRunEntry{
+			Order: i, ScenarioID: scenarioID, Status: "pending", RunName: "Anchored",
+			TestID: executionPlanEntryTestID(runID, i, i), MaterializationKey: executionPlanEntryMaterializationKey(runID, i, i),
+		})
+	}
+	if created, err := f.runner.createExecutionPlanRunDurableWithTerm(anchor, f.term); err != nil || !created {
+		t.Fatalf("create anchor = (%v, %v)", created, err)
+	}
+	return anchor
+}
+
+// A materialization that gives up inside its entry loop (a test it created
+// fails its post-create check and cannot be ended) returns an error with that
+// test still QUEUED and the later entries never created. Before the fix the
+// recovery pass it asks for created the remaining tests, completed the run
+// and started all of them, although the caller was told the run failed and
+// may retry it under a new run id.
+func TestRecoveryRollsBackAParallelMaterializationThisProcessAbandoned(t *testing.T) {
+	f := newPlanGateFixture(t)
+	f.closed.Store(false)
+	writes := f.recordRunWrites()
+	runID := "exec-plan-run-parallel-abandoned-in-loop"
+	anchor := f.parallelAnchor(t, runID, 2)
+	first := anchor.Entries[0]
+	f.stage(t, first.TestID, first.MaterializationKey)
+	f.runner.markParallelMaterializationAbandoned(runID)
+	if err := f.runner.recoverSequentialExecutionPlanRunsWithTerm(f.term); err != nil {
+		t.Fatalf("recovery of an abandoned materialization: %v", err)
+	}
+	f.expectRolledBack(t, runID)
+	run := f.expectRunStatus(t, runID, "failed")
+	if run.Entries[0].Detail != abandonedParallelMaterializationDetail || run.TransitionToken != interruptedParallelExecutionPlanTransitionToken {
+		t.Fatalf("rolled-back run = %+v, want the abandonment detail and the interrupted token", run)
+	}
+	if status := f.storedStatus(t, first.TestID); status != "FAILED" {
+		t.Fatalf("the abandoned entry's QUEUED test = %s, want FAILED", status)
+	}
+	if _, ok := f.runner.GetTestSummary(anchor.Entries[1].TestID); ok {
+		t.Fatal("recovery created a test for an entry the abandoned materialization never reached")
+	}
+	writes.expectNeverCompleted(t, runID)
+}
+
+// Without an abandonment mark (a materialization of another process), a
+// staged test that has already ended was ended by its materialization: its
+// entry fails instead of being counted as created.
+func TestParallelRecoveryDoesNotCountAnEndedStagedTestAsCreated(t *testing.T) {
+	f := newPlanGateFixture(t)
+	writes := f.recordRunWrites()
+	runID := "exec-plan-run-parallel-ended-staged-test"
+	anchor := f.parallelAnchor(t, runID, 1)
+	entry := anchor.Entries[0]
+	f.stage(t, entry.TestID, entry.MaterializationKey)
+	if err := f.runner.failExecutionPlanStagedTestWithTerm(entry.TestID, "rolled back by its materialization", f.term, entry.MaterializationKey); err != nil {
+		t.Fatalf("end the staged test: %v", err)
+	}
+	if err := f.runner.recoverSequentialExecutionPlanRunsWithTerm(f.term); err != nil {
+		t.Fatalf("recovery: %v", err)
+	}
+	run := f.expectRunStatus(t, runID, "failed")
+	if run.Entries[0].Status != "failed" || run.Entries[0].Detail != "rolled back by its materialization" {
+		t.Fatalf("entry of an ended staged test = %+v, want failed with the test's error", run.Entries[0])
+	}
+	writes.expectNeverCompleted(t, runID)
 }
 
 // heldOnReadRunStore takes a materialization hold on the run the first time it
@@ -595,5 +713,230 @@ func TestScheduleOccurrenceRecoveryRechecksTheHoldAfterReadingTheRun(t *testing.
 	f.expectRunStatus(t, runID, "running")
 	if occurrence.Status != "materializing" {
 		t.Fatalf("occurrence = %+v, want untouched", occurrence)
+	}
+}
+
+// sequentialRunAwaitingAdvance anchors a running sequential row whose first
+// entry is complete and whose second is still pending, as a run whose
+// advancement retry has not launched its next entry yet leaves it.
+func (f *planGateFixture) sequentialRunAwaitingAdvance(t *testing.T, runID string) {
+	t.Helper()
+	scenarioID := f.storePlanGateScenario(t)
+	now := time.Now().UTC()
+	run := &storage.ExecutionPlanRun{
+		ID: runID, PlanID: runID + "-plan", ProjectID: "plan-gate-project", RunMode: "sequential", Status: "running",
+		Entries: []storage.ExecutionPlanRunEntry{
+			{Order: 0, ScenarioID: scenarioID, Status: "complete", RunName: "Awaiting", MaterializationKey: executionPlanEntryMaterializationKey(runID, 0, 0)},
+			{Order: 1, ScenarioID: scenarioID, Status: "pending", RunName: "Awaiting", MaterializationKey: executionPlanEntryMaterializationKey(runID, 1, 1)},
+		},
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if created, err := f.runner.createExecutionPlanRunDurableWithTerm(run, f.term); err != nil || !created {
+		t.Fatalf("create anchor = (%v, %v)", created, err)
+	}
+}
+
+// provisionalState registers runID's state under term as the acquire-time
+// recovery pass leaves it while admission is still closed.
+func (f *planGateFixture) provisionalState(t *testing.T, runID string, term executionLeaseTerm) {
+	t.Helper()
+	run, err := f.store.GetExecutionPlanRun(runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	action, claimed, err := f.runner.rehydrateSequentialExecutionPlanRun(run, term)
+	if err != nil || !claimed {
+		t.Fatalf("rehydrate = (%v, %v)", claimed, err)
+	}
+	f.runner.finishSequentialRecoveryAction(action.runID, term)
+}
+
+// Retry workers are keyed by their term. Before the fix an ended term's
+// advancement worker, still sleeping after an in-place rotation, made the
+// next term's on-admit recovery skip the run as retry-owned; the worker then
+// woke, found its term ended and exited, and the run stayed running with
+// nothing driving it. The same key also refused the next term's own retry.
+func TestAnEndedTermsRetryWorkerDoesNotOwnTheRunUnderTheNextTerm(t *testing.T) {
+	t.Run("on-admit recovery resumes the run", func(t *testing.T) {
+		f := newPlanGateFixture(t)
+		f.closed.Store(false)
+		runID := "exec-plan-run-ended-term-retry-recovery"
+		f.sequentialRunAwaitingAdvance(t, runID)
+		endedKey := executionPlanRunAdvanceRetryKey(runID, f.term)
+		if !f.runner.beginExecutionPlanRetry(endedKey) {
+			t.Fatal("could not register the ended term's worker")
+		}
+		defer f.runner.endExecutionPlanRetry(endedKey)
+		next := f.rotateTerm(t)
+		f.provisionalState(t, runID, next)
+		if err := f.runner.recoverSequentialExecutionPlanRunsWithTerm(next); err != nil {
+			t.Fatalf("on-admit recovery: %v", err)
+		}
+		f.expectStarted(t, executionPlanEntryTestID(runID, 1, 1))
+		if stored := f.expectRunStatus(t, runID, "running"); stored.Entries[1].Status != "running" {
+			t.Fatalf("next entry after on-admit recovery = %+v, want running", stored.Entries[1])
+		}
+	})
+	t.Run("the next term's own retry is not refused", func(t *testing.T) {
+		f := newPlanGateFixture(t)
+		f.closed.Store(false)
+		runID := "exec-plan-run-ended-term-retry-advance"
+		f.sequentialRunAwaitingAdvance(t, runID)
+		finishedTest := "ended-term-finished-test"
+		for _, key := range []string{executionPlanRunAdvanceRetryKey(runID, f.term), executionPlanTestAdvanceRetryKey(finishedTest, f.term)} {
+			if !f.runner.beginExecutionPlanRetry(key) {
+				t.Fatalf("could not register the ended term's worker %s", key)
+			}
+			defer f.runner.endExecutionPlanRetry(key)
+		}
+		next := f.rotateTerm(t)
+		f.provisionalState(t, runID, next)
+		action := sequentialPlanRecoveryAction{runID: runID, leaseTerm: next, test: &ManagedTest{ID: finishedTest}}
+		if f.runner.sequentialRecoveryActionHasOwnedRetry(action) {
+			t.Fatal("the ended term's workers were counted as owning the next term's recovery action")
+		}
+		f.runner.enqueueExecutionPlanRunAdvanceRetryWithTerm(runID, next)
+		f.expectStarted(t, executionPlanEntryTestID(runID, 1, 1))
+	})
+}
+
+// flakyLeaseReadStore fails the execution lease read the runner makes to
+// confirm a term: failNext times, or while failing is set.
+type flakyLeaseReadStore struct {
+	*storage.SQLiteStore
+	failNext atomic.Int32
+	failing  atomic.Bool
+}
+
+func (s *flakyLeaseReadStore) GetSchedulerLease(name string) (*storage.SchedulerLease, error) {
+	if s.failing.Load() || s.failNext.Add(-1) >= 0 {
+		return nil, errors.New("injected lease read failure")
+	}
+	return s.SQLiteStore.GetSchedulerLease(name)
+}
+
+func (f *planGateFixture) flakyLeaseReads() *flakyLeaseReadStore {
+	store := &flakyLeaseReadStore{SQLiteStore: f.store}
+	f.runner.scenarioStore = store
+	return store
+}
+
+// A lease read that fails when a sequential start registers its run is not
+// proof that the term ended. Before the fix the start returned 503 and
+// released its hold while the term was still current, and nothing came back
+// for the running anchor.
+func TestSequentialStartThatCannotConfirmItsTermAtRegistration(t *testing.T) {
+	t.Run("a read that fails once does not refuse the start", func(t *testing.T) {
+		f := newPlanGateFixture(t)
+		f.closed.Store(false)
+		store := f.flakyLeaseReads()
+		plan := f.saveSequentialPlan(t, "sequential-lease-read-once", 1)
+		runID := "exec-plan-run-lease-read-once"
+		f.runner.sequentialPlanBeforeRegisterHook = func(string) { store.failNext.Store(1) }
+		if _, err := f.runner.startExecutionPlanRunWithIDAndTerm(plan, "", "", "", runID, f.term); err != nil {
+			t.Fatalf("start with one failed lease read: %v", err)
+		}
+		f.expectStarted(t, executionPlanEntryTestID(runID, 0, 0))
+	})
+	t.Run("a refused start hands the run to recovery", func(t *testing.T) {
+		f := newPlanGateFixture(t)
+		f.closed.Store(false)
+		store := f.flakyLeaseReads()
+		plan := f.saveSequentialPlan(t, "sequential-lease-unreadable", 1)
+		runID := "exec-plan-run-lease-unreadable"
+		f.runner.sequentialPlanBeforeRegisterHook = func(string) { store.failing.Store(true) }
+		if _, err := f.runner.startExecutionPlanRunWithIDAndTerm(plan, "", "", "", runID, f.term); !errors.Is(err, errNotExecutionLeader) {
+			t.Fatalf("start while the lease cannot be read = %v, want errNotExecutionLeader", err)
+		}
+		if f.runner.executionPlanRunMaterializationHeld(runID, f.term) {
+			t.Fatal("the refused start kept its hold")
+		}
+		store.failing.Store(false)
+		f.expectStarted(t, executionPlanEntryTestID(runID, 0, 0))
+		if st := f.sequentialState(runID); st == nil || st.leaseTerm != f.term {
+			t.Fatalf("run state after recovery = %+v, want this term's", st)
+		}
+	})
+}
+
+// stateSwapRunStore fails the write that records an entry's failure and, as
+// if the next term's recovery had just replaced the run's state from its
+// durable row, installs replacement first. The write runs with seqMu held.
+type stateSwapRunStore struct {
+	*storage.SQLiteStore
+	runner      *TestRunner
+	runID       string
+	replacement *seqPlanRunState
+	swapped     bool
+}
+
+func (s *stateSwapRunStore) CompareAndSwapExecutionPlanRunIfLeaseTermHeld(run *storage.ExecutionPlanRun, expectedRevision int64, leaseName, leaseOwnerID string, leaseGeneration uint64) (bool, error) {
+	if run.ID == s.runID && !s.swapped {
+		for _, entry := range run.Entries {
+			if entry.Status == "failed" {
+				s.swapped = true
+				s.runner.seqPlanRuns[s.runID] = s.replacement
+				return false, errors.New("injected failure-record write error")
+			}
+		}
+	}
+	return s.SQLiteStore.CompareAndSwapExecutionPlanRunIfLeaseTermHeld(run, expectedRevision, leaseName, leaseOwnerID, leaseGeneration)
+}
+
+// When an entry's failure cannot be recorded, the launch rewinds its claim in
+// memory. Before the fix it did so in whatever state was registered for the
+// run, including state the next term had registered since, rewinding that
+// term's cursor and entry (and re-mapping its test) and stalling the run.
+func TestAFailedEntryRecordOnlyRewindsItsOwnTermsState(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		validScenario bool
+	}{
+		{name: "the entry's test cannot be created"},
+		{name: "the entry's test cannot be started", validScenario: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPlanGateFixture(t)
+			f.closed.Store(false)
+			scenarioID := "missing-scenario"
+			if tc.validScenario {
+				scenarioID = f.storePlanGateScenario(t)
+			}
+			f.runner.generatorAvailabilityOverride = func() error { return errors.New("injected start refusal") }
+			runID := "exec-plan-run-failure-record-" + strings.ReplaceAll(tc.name, " ", "-")
+			testID := executionPlanEntryTestID(runID, 0, 0)
+			now := time.Now().UTC()
+			run := &storage.ExecutionPlanRun{
+				ID: runID, PlanID: runID + "-plan", ProjectID: "plan-gate-project", RunMode: "sequential", Status: "running",
+				Entries:   []storage.ExecutionPlanRunEntry{{Order: 0, ScenarioID: scenarioID, Status: "pending", RunName: "Rewind", MaterializationKey: executionPlanEntryMaterializationKey(runID, 0, 0)}},
+				CreatedAt: now, UpdatedAt: now,
+			}
+			if created, err := f.runner.createExecutionPlanRunDurableWithTerm(run, f.term); err != nil || !created {
+				t.Fatalf("create anchor = (%v, %v)", created, err)
+			}
+			f.provisionalState(t, runID, f.term)
+			otherTerm := executionLeaseTerm{ownerID: f.term.ownerID, generation: f.term.generation + 1}
+			replacement := &seqPlanRunState{
+				runID: runID, planID: run.PlanID, leaseTerm: otherTerm, status: "running", cursor: 0, timeslotUsed: true,
+				statuses: []storage.ExecutionPlanRunEntry{{Order: 0, ScenarioID: scenarioID, Status: "running", TestID: "next-term-test"}},
+			}
+			swap := &stateSwapRunStore{SQLiteStore: f.store, runner: f.runner, runID: runID, replacement: replacement}
+			f.runner.execPlanRunStore = swap
+			defer func() { f.runner.execPlanRunStore = f.store }()
+			if err := f.runner.launchNextPlanEntryWithTerm(runID, f.term); err == nil {
+				t.Fatal("a launch whose failure record was not written succeeded")
+			}
+			if !swap.swapped {
+				t.Fatal("the entry's failure was never recorded")
+			}
+			f.runner.seqMu.Lock()
+			defer f.runner.seqMu.Unlock()
+			if replacement.cursor != 0 || !replacement.timeslotUsed || replacement.statuses[0].Status != "running" || replacement.statuses[0].TestID != "next-term-test" {
+				t.Fatalf("the next term's state was rewound: cursor %d, timeslotUsed %v, entry %+v", replacement.cursor, replacement.timeslotUsed, replacement.statuses[0])
+			}
+			if mapped, ok := f.runner.seqPlanByTest[testID]; ok {
+				t.Fatalf("the ended term mapped its test %s to run %s in the next term's state", testID, mapped)
+			}
+		})
 	}
 }

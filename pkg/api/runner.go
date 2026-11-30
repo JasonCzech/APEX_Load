@@ -378,6 +378,12 @@ type TestRunner struct {
 	// while another lock is taken.
 	planMaterializeMu sync.Mutex
 	planMaterializing map[string]map[executionLeaseTerm]int
+	// planAbandoned holds the parallel execution-plan runs whose
+	// materialization this process gave up on and reported as failed to its
+	// caller while their anchor may still be running
+	// (markParallelMaterializationAbandoned). Recovery closes such a run as
+	// rolled back instead of completing it. Guarded by planMaterializeMu.
+	planAbandoned map[string]struct{}
 	// parallelPlanBeforeFinalTransitionHook, when set by a test, runs after a
 	// parallel materialization has created its tests and before it persists
 	// the run's final transition.

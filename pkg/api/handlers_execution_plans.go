@@ -492,7 +492,19 @@ func (tr *TestRunner) materializeAndRunExecutionPlanWithRunIDAndTerm(plan *stora
 	// nothing else would come back for it: when the materialization gives up
 	// with the anchor still running, it asks for a pass once the hold is gone.
 	anchorLeftRunning := false
+	// abandoned is set once this materialization gives up and reports an
+	// error to its caller (markParallelMaterializationAbandoned): the run must
+	// then end rolled back, never be completed and started by recovery. While
+	// the hold lasts, it tries to close the run itself.
+	abandoned := false
 	defer func() {
+		if anchorLeftRunning && abandoned {
+			if err := tr.closeAbandonedParallelExecutionPlanRun(runID, leaseTerm); err == nil {
+				anchorLeftRunning = false
+			} else {
+				slog.Warn("abandoned parallel execution-plan run was not rolled back yet; a recovery pass will", "run_id", runID, "error", err)
+			}
+		}
 		releaseHold()
 		if anchorLeftRunning {
 			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
@@ -559,6 +571,10 @@ func (tr *TestRunner) materializeAndRunExecutionPlanWithRunIDAndTerm(plan *stora
 			}
 			if test != nil {
 				if failErr := tr.failExecutionPlanStagedTestWithTerm(testID, err.Error(), leaseTerm, test.MaterializationKey); failErr != nil {
+					// Giving up with this entry's test still QUEUED and the
+					// anchor running: the caller is told the run failed.
+					abandoned = true
+					tr.markParallelMaterializationAbandoned(runID)
 					return nil, errors.Join(err, failErr)
 				}
 			}
@@ -620,6 +636,9 @@ func (tr *TestRunner) materializeAndRunExecutionPlanWithRunIDAndTerm(plan *stora
 			}, leaseTerm, tr.holdExecutionPlanRunMaterialization(runID, leaseTerm))
 			return nil, persistErr
 		}
+		// Rolling back: from here the run must end failed whoever closes it.
+		abandoned = true
+		tr.markParallelMaterializationAbandoned(runID)
 		for _, test := range createdTests {
 			if cleanupErr := tr.failExecutionPlanStagedTestWithTerm(test.ID, "parallel execution-plan final transition was not persisted", leaseTerm, test.MaterializationKey); cleanupErr != nil {
 				persistErr = errors.Join(persistErr, fmt.Errorf("terminalize uncommitted plan test %s: %w", test.ID, cleanupErr))
@@ -638,11 +657,16 @@ func (tr *TestRunner) materializeAndRunExecutionPlanWithRunIDAndTerm(plan *stora
 			Entries: failedEntries, Revision: runRevision, CreatedAt: now, UpdatedAt: failedAt, CompletedAt: &failedAt,
 		}
 		if terminalErr := tr.persistExecutionPlanRunDurableWithTerm(failedRun, leaseTerm); terminalErr != nil {
+			// The retry owns the rollback write now; if it gives up, the
+			// recovery pass it asks for rolls the run back (the mark above).
 			anchorLeftRunning = false
-			tr.enqueueExecutionPlanRunRecordRetryHoldingWithTerm(failedRun, nil, leaseTerm, tr.holdExecutionPlanRunMaterialization(runID, leaseTerm))
+			tr.enqueueExecutionPlanRunRecordRetryHoldingWithTerm(failedRun, func() {
+				tr.forgetParallelMaterializationAbandoned(runID)
+			}, leaseTerm, tr.holdExecutionPlanRunMaterialization(runID, leaseTerm))
 			persistErr = errors.Join(persistErr, executionPlanPersistenceError("terminalize rolled-back parallel execution-plan run", terminalErr))
 		} else {
 			anchorLeftRunning = false
+			tr.forgetParallelMaterializationAbandoned(runID)
 		}
 		return nil, persistErr
 	}
