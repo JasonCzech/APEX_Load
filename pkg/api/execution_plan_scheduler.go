@@ -957,6 +957,13 @@ func (tr *TestRunner) recoverExecutionPlanScheduleOccurrence(schedule *storage.E
 	if tr.execPlanRunStore == nil {
 		return fmt.Errorf("execution-plan run storage is not configured")
 	}
+	if tr.executionPlanRunMaterializationHeld(occurrence.RunID, leaseTerm) {
+		// This process is materializing the occurrence's run under this term
+		// right now. Its running anchor is not an interrupted one; the next
+		// sweep finds the run finished. Checked before the run is read, so a
+		// read after a released hold sees the final transition.
+		return nil
+	}
 	run, err := tr.execPlanRunStore.GetExecutionPlanRun(occurrence.RunID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("load execution-plan run %s while recovering occurrence: %w", occurrence.RunID, err)

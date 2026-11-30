@@ -415,12 +415,17 @@ func (tr *TestRunner) startExecutionPlanRunWithIDAndTermActor(plan *storage.Exec
 		return run, nil
 	}
 
+	// Until st is registered, the running anchor is this start's alone: a
+	// recovery pass of this term must not rehydrate and launch it as well.
+	releaseHold := tr.holdExecutionPlanRunMaterialization(runID, leaseTerm)
+	defer releaseHold()
 	initialRun := st.toStorageRun()
 	created, err := tr.createExecutionPlanRunDurableWithTerm(initialRun, leaseTerm)
 	if err != nil {
 		return nil, executionPlanPersistenceError("persist execution-plan run before launch", err)
 	}
 	if !created {
+		releaseHold()
 		return tr.loadExistingExecutionPlanRun(runID, plan.ID, plan.ProjectID, "sequential")
 	}
 	st.revision = initialRun.Revision
@@ -431,8 +436,15 @@ func (tr *TestRunner) startExecutionPlanRunWithIDAndTermActor(plan *storage.Exec
 	if tr.seqPlanByTest == nil {
 		tr.seqPlanByTest = make(map[string]string)
 	}
+	if existing := tr.seqPlanRuns[st.runID]; existing != nil && existing.leaseTerm != leaseTerm {
+		// The term ended after the anchor was written and a later term's
+		// recovery has already taken the run over: it is that term's now.
+		tr.seqMu.Unlock()
+		return nil, errNotExecutionLeader
+	}
 	tr.seqPlanRuns[st.runID] = st
 	tr.seqMu.Unlock()
+	releaseHold()
 
 	tr.broadcastExecutionPlanEvent("execution_plan_run_started", st.toStorageRun(), nil)
 	if err := tr.launchNextPlanEntry(st.runID); err != nil {
@@ -573,15 +585,30 @@ func (tr *TestRunner) enqueueExecutionPlanRunRecordRetryAfter(run *storage.Execu
 }
 
 func (tr *TestRunner) enqueueExecutionPlanRunRecordRetryAfterWithTerm(run *storage.ExecutionPlanRun, afterCommit func(), leaseTerm executionLeaseTerm) {
+	tr.enqueueExecutionPlanRunRecordRetryHoldingWithTerm(run, afterCommit, leaseTerm, nil)
+}
+
+// enqueueExecutionPlanRunRecordRetryHoldingWithTerm is
+// enqueueExecutionPlanRunRecordRetryAfterWithTerm for a writer that hands its
+// materialization hold (holdExecutionPlanRunMaterialization) to the retry: the
+// retry worker owns the run's next transition, so release runs when it exits,
+// or at once when no worker starts.
+func (tr *TestRunner) enqueueExecutionPlanRunRecordRetryHoldingWithTerm(run *storage.ExecutionPlanRun, afterCommit func(), leaseTerm executionLeaseTerm, release func()) {
+	if release == nil {
+		release = func() {}
+	}
 	if run == nil || !tr.executionLeaseTermCurrent(leaseTerm) {
+		release()
 		return
 	}
 	snapshot := cloneExecutionPlanRunRecord(run)
 	key := "run-record:" + snapshot.ID
 	if !tr.beginExecutionPlanRetry(key) {
+		release()
 		return
 	}
 	go func() {
+		defer release()
 		defer tr.endExecutionPlanRetry(key)
 		delay := executionPlanRetryInitialDelay
 		for tr.executionPlanRetryAllowed(leaseTerm) {

@@ -369,6 +369,18 @@ type TestRunner struct {
 	// were asked for another pass while already running; such a worker runs
 	// it before it exits (guarded by seqMu).
 	seqPlanRecoveryRerun map[string]struct{}
+	// planMaterializing counts, per execution-plan run ID and lease term, the
+	// starts and materializations of that run this process has in flight
+	// (holdExecutionPlanRunMaterialization). Plan recovery leaves a run held
+	// under its own term alone: its running row is a live materialization, not
+	// an interrupted one. Guarded by planMaterializeMu, which is never held
+	// while another lock is taken.
+	planMaterializeMu sync.Mutex
+	planMaterializing map[string]map[executionLeaseTerm]int
+	// parallelPlanBeforeFinalTransitionHook, when set by a test, runs after a
+	// parallel materialization has created its tests and before it persists
+	// the run's final transition.
+	parallelPlanBeforeFinalTransitionHook func(runID string)
 	// executionPlanStarts serializes starting runs of one plan, so the overlap
 	// policy's check and the new run's anchor cannot interleave with another
 	// start of the same plan.
