@@ -417,3 +417,68 @@ func TestPostgresStressEntryPointsWithProjectDeleteNoDeadlock(t *testing.T) {
 		t.Fatalf("%d deadlocks; victims by operation: %v", deadlocks.Load(), byPair)
 	}
 }
+
+// TestPostgresScenarioWriterRacingRecreateDoesNotDeadlockProjectDelete
+// narrows the stress above to the scenario writers that lock a scenario's
+// project only when the scenario exists (lockScenarioExistingProjectTx). A
+// delete that read the scenario as missing, while a save recreated it and
+// committed before the delete's next statement, used to go on and lock the
+// new row with no project lock; its scenario_scripts delete then key-shared
+// the project from the revision trigger's second write of that row, crossing
+// a DeleteProject that held the project FOR UPDATE and waited for the row
+// (about one deadlock a second here before the fix).
+func TestPostgresScenarioWriterRacingRecreateDoesNotDeadlockProjectDelete(t *testing.T) {
+	store := openRaceStore(t, "race_scnrecreate")
+	s := store.SQLiteStore
+	const project = "pd-recreate"
+	ops := map[string]stressOp{}
+	for _, op := range projectDeleteStressOps(s, project) {
+		ops[op.name] = op
+	}
+	seed := rand.New(rand.NewSource(1))
+	for _, name := range []string{"saveProject", "saveScriptEach", "saveScenarioPlain"} {
+		if err := ops[name].run(seed); err != nil {
+			t.Fatalf("seed %s: %v", name, err)
+		}
+	}
+	deadline := time.Now().Add(6 * time.Second)
+	var total, deadlocks atomic.Int64
+	var mu sync.Mutex
+	var first string
+	var wg sync.WaitGroup
+	loop := func(seed int64, names ...string) {
+		defer wg.Done()
+		r := rand.New(rand.NewSource(seed + time.Now().UnixNano()))
+		for time.Now().Before(deadline) {
+			for _, name := range names {
+				err := ops[name].run(r)
+				total.Add(1)
+				if !stressIsDeadlock(err) {
+					continue
+				}
+				deadlocks.Add(1)
+				mu.Lock()
+				if first == "" {
+					first = name + ": " + err.Error()
+					var pgErr *pgconn.PgError
+					if errors.As(err, &pgErr) {
+						first += " | " + pgErr.Detail + " | where: " + pgErr.Where
+					}
+				}
+				mu.Unlock()
+			}
+		}
+	}
+	for w := int64(0); w < 3; w++ {
+		wg.Add(2)
+		go loop(w, "saveScenarioPlain")
+		go loop(10+w, "deleteScenario")
+	}
+	wg.Add(1)
+	go loop(99, "deleteProject", "saveProject", "saveScriptEach")
+	wg.Wait()
+	t.Logf("%d operations, %d deadlocks", total.Load(), deadlocks.Load())
+	if deadlocks.Load() != 0 {
+		t.Fatalf("%d deadlocks; first: %s", deadlocks.Load(), first)
+	}
+}
