@@ -3,6 +3,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import type { RuntimeSettingsOverride, ScenarioRuntimeSettingsDraft } from '../../types'
 import type { ScriptConfig, TransactionSLATarget } from '../../types/scripts'
 import { editorRuntimeFieldLabel as catalogLabel } from '../runtime-settings/effectiveRuntimeSummaryModel'
+import { formatRuntimeUnitValue } from '../runtimeTiming'
+import { DurationHint } from '../MillisecondsInput'
 import type { RuntimeLayerInput } from '../runtimeSettingsModel'
 import {
   BUILTIN_TRANSACTION_SLA_REQUIRED_MET_PCT,
@@ -188,16 +190,14 @@ function OverrideTransactionRow({
   }
 
   const thresholdPlaceholder = focusExcluded
-    ? 'Excluded'
+    ? 'Cleared'
     : row.inheritedThresholdMs !== undefined && row.inheritedThresholdMs > 0
-      ? `${formatTransactionSlaSecondsInput(row.inheritedThresholdMs)} s`
-      : 'Inherit'
+      ? `Inherit (${formatTransactionSlaSecondsInput(row.inheritedThresholdMs)} s)`
+      : 'Inherit (none)'
 
   const pctPlaceholder = focusExcluded
-    ? '—'
-    : row.inheritedRequiredMetPct !== undefined && row.inheritedRequiredMetPct > 0
-      ? String(row.inheritedRequiredMetPct)
-      : String(BUILTIN_TRANSACTION_SLA_REQUIRED_MET_PCT)
+    ? ''
+    : `Inherit (${row.inheritedRequiredMetPct !== undefined && row.inheritedRequiredMetPct > 0 ? row.inheritedRequiredMetPct : BUILTIN_TRANSACTION_SLA_REQUIRED_MET_PCT}%)`
 
   const effectiveSourceText = transactionSlaSourceLabel(row.effectiveSource, {
     groupLabel: groupBadgeLabel,
@@ -503,7 +503,7 @@ export function TransactionSlaOverrideTable({
         </p>
       )}
 
-      <div className="runtime-sla-add-row">
+      <div className="runtime-sla-add-row runtime-override-kv-row">
         <label>
           <span className="sr-only">Add transaction override name</span>
           <input
@@ -561,6 +561,24 @@ export interface TransactionSlaOverrideTabProps {
   children?: ReactNode
 }
 
+function parseTransactionSlaThresholdMs(raw: string): { valid: true; ms?: number } | { valid: false; error: string } {
+  const trimmed = raw.trim()
+  if (!trimmed) return { valid: true, ms: undefined }
+  const ms = Number(trimmed)
+  if (!Number.isFinite(ms) || ms <= 0) {
+    return { valid: false, error: 'Default transaction response-time SLA must be a finite duration greater than 0 ms.' }
+  }
+  if (ms > 3_600_000) {
+    return { valid: false, error: 'Default transaction response-time SLA must be at most 3,600,000 ms.' }
+  }
+  return { valid: true, ms }
+}
+
+function formatTransactionSlaMsInput(ms?: number): string {
+  if (ms === undefined || !Number.isFinite(ms) || ms <= 0) return ''
+  return String(ms)
+}
+
 /**
  * Scenario / run override tab for `config.transaction_sla`: edits the layer's
  * default target & pass share alongside per-transaction overrides while merging
@@ -605,7 +623,7 @@ export default function TransactionSlaOverrideTab({
 
   const thresholdOverridden = ctx.overridden('transaction_sla.default_threshold_ms')
   const rawThresholdMs = thresholdOverridden ? ctx.overrideValue('transaction_sla.default_threshold_ms') : undefined
-  const committedThresholdSec = formatTransactionSlaSecondsInput(typeof rawThresholdMs === 'number' ? rawThresholdMs : undefined)
+  const committedThresholdMs = formatTransactionSlaMsInput(typeof rawThresholdMs === 'number' ? rawThresholdMs : undefined)
 
   const pctOverridden = ctx.overridden('transaction_sla.default_required_met_pct')
   const rawPct = pctOverridden ? ctx.overrideValue('transaction_sla.default_required_met_pct') : undefined
@@ -625,16 +643,16 @@ export default function TransactionSlaOverrideTab({
   }, [editingScenarioRow, scriptConfig?.transaction_sla, scenarioRow, legacyScenarioBlanketMs])
 
   const defaultThresholdPlaceholder = (() => {
-    if (thresholdOverridden && rawThresholdMs === undefined) return 'Cleared (no default)'
+    if (thresholdOverridden && rawThresholdMs == null) return 'Cleared (no default)'
     if (inheritedPolicy.default_threshold_ms !== undefined && inheritedPolicy.default_threshold_ms > 0) {
-      return `Inherit (${formatTransactionSlaSecondsInput(inheritedPolicy.default_threshold_ms)} s)`
+      return `Inherit (${formatRuntimeUnitValue(inheritedPolicy.default_threshold_ms, 'ms')})`
     }
     if (multiGroupWithoutScript || scriptValueUnknown) return INHERIT_SCRIPT_VALUE
     return 'Inherit (none)'
   })()
 
   const defaultPctPlaceholder = (() => {
-    if (pctOverridden && rawPct === undefined) return `Inherit (${BUILTIN_TRANSACTION_SLA_REQUIRED_MET_PCT})`
+    if (pctOverridden && rawPct == null) return `Inherit (${BUILTIN_TRANSACTION_SLA_REQUIRED_MET_PCT})`
     if (multiGroupWithoutScript && inheritedPolicy.default_required_met_pct_source === 'builtin') {
       return INHERIT_SCRIPT_VALUE
     }
@@ -658,27 +676,34 @@ export default function TransactionSlaOverrideTab({
       ),
     [editingScenarioRow, scriptConfig?.transaction_sla, groupRow, scenarioRow, legacyScenarioBlanketMs, legacyGroupBlanketMs],
   )
+  const effectiveHintMs = thresholdOverridden && rawThresholdMs == null
+    ? undefined
+    : activeRuntimeDefaultMs
+      ?? (inheritedPolicy.default_threshold_ms && inheritedPolicy.default_threshold_ms > 0
+        ? inheritedPolicy.default_threshold_ms
+        : (!editingScenarioRow && legacyGroupBlanketMs && legacyGroupBlanketMs > 0 ? legacyGroupBlanketMs : undefined))
 
   return (
     <>
       <div className="scenario-browser-grid">
-        {ctx.field('transaction_sla.default_threshold_ms', catalogLabel('transaction_sla.default_threshold_ms', 'seconds'), (
+        {ctx.field('transaction_sla.default_threshold_ms', catalogLabel('transaction_sla.default_threshold_ms'), (
           <label>
-            <span>{catalogLabel('transaction_sla.default_threshold_ms', 'seconds')}</span>
+            <span>{catalogLabel('transaction_sla.default_threshold_ms')}</span>
             <TransactionSlaDecimalInput
               className="settings-input"
-              aria-label={catalogLabel('transaction_sla.default_threshold_ms', 'seconds')}
+              aria-label={catalogLabel('transaction_sla.default_threshold_ms')}
               draftScope={`${draftScope ?? 'sla'}:default_threshold`}
-              value={committedThresholdSec}
+              value={committedThresholdMs}
               placeholder={defaultThresholdPlaceholder}
-              validateRaw={parseTransactionSlaThresholdSeconds}
+              validateRaw={parseTransactionSlaThresholdMs}
               onDraftValidityChange={setDefaultThresholdError}
               onCommit={raw => {
-                const parsed = parseTransactionSlaThresholdSeconds(raw)
+                const parsed = parseTransactionSlaThresholdMs(raw)
                 if (!parsed.valid) return
                 onSetDefaultThresholdMs(parsed.ms)
               }}
             />
+            <DurationHint valueMs={effectiveHintMs} />
             {defaultThresholdError && !fieldErrors?.['transaction_sla.default_threshold_ms'] && (
               <small className="txn-name-problem" role="alert">{defaultThresholdError}</small>
             )}
@@ -709,33 +734,35 @@ export default function TransactionSlaOverrideTab({
         ))}
       </div>
 
-      {bothDefaultAndLegacySet && effectiveDefaultLookup.thresholdMs && (
+      {bothDefaultAndLegacySet && activeRuntimeDefaultMs !== undefined && activeLegacyBlanket !== undefined && effectiveDefaultLookup.thresholdMs && (
         <p className="form-hint" role="note" data-testid="transaction-sla-blanket-precedence-note">
-          Runtime override default ({formatTransactionSlaSecondsInput(activeRuntimeDefaultMs)} s) is in effect ahead of the Goal/Group SLA blanket ({formatTransactionSlaSecondsInput(activeLegacyBlanket)} s).
+          Runtime override default ({formatRuntimeUnitValue(activeRuntimeDefaultMs, 'ms')}) is in effect ahead of the Goal/Group SLA blanket ({formatRuntimeUnitValue(activeLegacyBlanket, 'ms')}).
         </p>
       )}
       {!bothDefaultAndLegacySet && activeLegacyBlanket !== undefined && activeLegacyBlanket > 0 && !activeRuntimeDefaultMs && (
         <p className="form-hint" role="note" data-testid="transaction-sla-legacy-blanket-note">
-          Goal/Group SLA blanket ({formatTransactionSlaSecondsInput(activeLegacyBlanket)} s) applies when no transaction entry or runtime default overrides it.
+          Goal/Group SLA blanket ({formatRuntimeUnitValue(activeLegacyBlanket, 'ms')}) applies when no transaction entry or runtime default overrides it.
         </p>
       )}
 
-      <TransactionSlaOverrideTable
-        draftScope={draftScope}
-        layerRow={groupRow}
-        scenarioRow={scenarioRow}
-        scriptConfig={editingScenarioRow ? undefined : scriptConfig}
-        emittingTransactionNames={emittingTransactionNames}
-        memberGroups={memberGroups}
-        editingScenarioRow={editingScenarioRow}
-        legacyScenarioBlanketMs={legacyScenarioBlanketMs}
-        legacyGroupBlanketMs={legacyGroupBlanketMs}
-        groupBadgeLabel={groupBadgeLabel}
-        scenarioBadgeLabel={scenarioBadgeLabel}
-        onSaveTransaction={onSaveTransaction}
-        onResetTransaction={onResetTransaction}
-        onValidationChange={setTableError}
-      />
+      {ctx.field('transaction_sla.transactions', catalogLabel('transaction_sla.transactions'), (
+        <TransactionSlaOverrideTable
+          draftScope={draftScope}
+          layerRow={groupRow}
+          scenarioRow={scenarioRow}
+          scriptConfig={editingScenarioRow ? undefined : scriptConfig}
+          emittingTransactionNames={emittingTransactionNames}
+          memberGroups={memberGroups}
+          editingScenarioRow={editingScenarioRow}
+          legacyScenarioBlanketMs={legacyScenarioBlanketMs}
+          legacyGroupBlanketMs={legacyGroupBlanketMs}
+          groupBadgeLabel={groupBadgeLabel}
+          scenarioBadgeLabel={scenarioBadgeLabel}
+          onSaveTransaction={onSaveTransaction}
+          onResetTransaction={onResetTransaction}
+          onValidationChange={setTableError}
+        />
+      ), true)}
 
       {children}
     </>

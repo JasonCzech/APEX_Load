@@ -89,6 +89,12 @@ export function mapExecutionMetricToHistoryPoint(metric: LiveMetrics): MetricsHi
     targetTps: metric.target_tps,
     avgMs: rounded(metric.avg_response_ms),
     errorPct: rounded(metric.error_pct || 0, 100),
+    ...(typeof metric.sla_eligible === 'number'
+      && Number.isFinite(metric.sla_eligible)
+      && typeof metric.sla_missed === 'number'
+      && Number.isFinite(metric.sla_missed)
+      ? { slaEligible: metric.sla_eligible, slaMissed: metric.sla_missed }
+      : {}),
     p50: rounded(metric.p50_ms),
     p90: rounded(metric.p90_ms),
     p95: rounded(metric.p95_ms),
@@ -187,6 +193,15 @@ export function mapExecutionMetricToHistoryPoint(metric: LiveMetrics): MetricsHi
       point[transactionChartSeriesKey(name, 'p90')] = roundedOptional(transactionMetric.p90_ms)
       point[transactionChartSeriesKey(name, 'p95')] = roundedOptional(transactionMetric.p95_ms)
       point[transactionChartSeriesKey(name, 'p99')] = roundedOptional(transactionMetric.p99_ms)
+      if (
+        typeof transactionMetric.sla_eligible === 'number'
+        && Number.isFinite(transactionMetric.sla_eligible)
+        && typeof transactionMetric.sla_missed === 'number'
+        && Number.isFinite(transactionMetric.sla_missed)
+      ) {
+        point[transactionChartSeriesKey(name, 'slaEligible')] = transactionMetric.sla_eligible
+        point[transactionChartSeriesKey(name, 'slaMissed')] = transactionMetric.sla_missed
+      }
       // Each group's own rate: its share, or the whole when one group ran it.
       const shares = Object.entries(transactionMetric.by_group ?? {})
       if (shares.length > 1) shares.forEach(([group, share]) => { point[groupTransactionTpsSeriesKey(group, name)] = roundedOptional(share?.tps) })
@@ -498,6 +513,12 @@ export function mapArchiveSummarySamples(summaries: IntervalSummaryRecord[] | un
         tps: summary.tps,
         avgMs: summary.avg_response_ms,
         errorPct: summary.error_pct || 0,
+        ...(typeof summary.sla_eligible === 'number'
+          && Number.isFinite(summary.sla_eligible)
+          && typeof summary.sla_missed === 'number'
+          && Number.isFinite(summary.sla_missed)
+          ? { slaEligible: summary.sla_eligible, slaMissed: summary.sla_missed }
+          : {}),
         p50: summary.p50_ms,
         p90: summary.p90_ms,
         p95: summary.p95_ms,
@@ -539,6 +560,15 @@ export function mapArchiveSummarySamples(summaries: IntervalSummaryRecord[] | un
           point[transactionChartSeriesKey(name, 'errorPct')] = transactionMetric.count > 0
             ? rounded(transactionMetric.errors / transactionMetric.count * 100, 100)
             : 0
+          if (
+            typeof transactionMetric.sla_eligible === 'number'
+            && Number.isFinite(transactionMetric.sla_eligible)
+            && typeof transactionMetric.sla_missed === 'number'
+            && Number.isFinite(transactionMetric.sla_missed)
+          ) {
+            point[transactionChartSeriesKey(name, 'slaEligible')] = transactionMetric.sla_eligible
+            point[transactionChartSeriesKey(name, 'slaMissed')] = transactionMetric.sla_missed
+          }
         })
       }
       summary.latency?.targets?.forEach((target) => {

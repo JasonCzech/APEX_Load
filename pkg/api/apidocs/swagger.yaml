@@ -22092,6 +22092,8 @@ paths:
                             nullable: true
                           response_time_sla_status:
                             type: string
+                          response_time_sla_threshold_source:
+                            type: string
                           result:
                             type: string
                           result_kind:
@@ -22333,6 +22335,14 @@ paths:
                             format: double
                           percentile_quality:
                             type: string
+                          sla_eligible:
+                            type: integer
+                            format: int64
+                            nullable: true
+                          sla_missed:
+                            type: integer
+                            format: int64
+                            nullable: true
                           target_tps:
                             type: number
                             format: double
@@ -22353,6 +22363,11 @@ paths:
                           tps:
                             type: number
                             format: double
+                          transactions:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              additionalProperties: true
                     telemetry_acceptance:
                       type: object
                       properties:
@@ -565643,6 +565658,8 @@ paths:
                           nullable: true
                         response_time_sla_status:
                           type: string
+                        response_time_sla_threshold_source:
+                          type: string
                         result:
                           type: string
                         result_kind:
@@ -565950,6 +565967,14 @@ paths:
                           format: double
                         percentile_quality:
                           type: string
+                        sla_eligible:
+                          type: integer
+                          format: int64
+                          nullable: true
+                        sla_missed:
+                          type: integer
+                          format: int64
+                          nullable: true
                         target_tps:
                           type: number
                           format: double
@@ -565970,6 +565995,21 @@ paths:
                         tps:
                           type: number
                           format: double
+                        transactions:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              name:
+                                type: string
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
+                                nullable: true
                       required:
                         - active_vusers
                         - error_pct

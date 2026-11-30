@@ -377,10 +377,11 @@ type SLAComplianceRow struct {
 	// ResponseTimeSLA fields enrich the scorecard row with per-transaction
 	// response-time SLA compliance when configured, while keeping global p95 and
 	// error-rate Result/ResultKind evaluation unchanged.
-	ResponseTimeSLAMs             *float64 `json:"response_time_sla_ms,omitempty"`
-	ResponseTimeSLARequiredMetPct *float64 `json:"response_time_sla_required_met_pct,omitempty"`
-	ResponseTimeSLAMetPct         *float64 `json:"response_time_sla_met_pct,omitempty"`
-	ResponseTimeSLAStatus         string   `json:"response_time_sla_status,omitempty"`
+	ResponseTimeSLAMs              *float64 `json:"response_time_sla_ms,omitempty"`
+	ResponseTimeSLARequiredMetPct  *float64 `json:"response_time_sla_required_met_pct,omitempty"`
+	ResponseTimeSLAMetPct          *float64 `json:"response_time_sla_met_pct,omitempty"`
+	ResponseTimeSLAStatus          string   `json:"response_time_sla_status,omitempty"`
+	ResponseTimeSLAThresholdSource string   `json:"response_time_sla_threshold_source,omitempty"`
 }
 
 // RunArchiveSLARollup summarizes the per-action SLA rows for dashboard
@@ -417,7 +418,7 @@ func buildSLAComplianceRows(report *RunArchiveReport) []SLAComplianceRow {
 			continue
 		}
 		existing, ok := rtByTx[key]
-		if !ok || (res.Status == "fail" && existing.Status != "fail") {
+		if !ok || (res.Status == "fail" && existing.Status != "fail") || (existing.Status == "not_observed" && res.Status != "not_observed") {
 			rtByTx[key] = res
 		}
 	}
@@ -453,8 +454,34 @@ func buildSLAComplianceRows(report *RunArchiveReport) []SLAComplianceRow {
 				row.ResponseTimeSLAMetPct = &metPct
 			}
 			row.ResponseTimeSLAStatus = rt.Status
+			row.ResponseTimeSLAThresholdSource = rt.ThresholdSource
 		}
 		rows = append(rows, row)
+	}
+	seenTx := make(map[string]struct{}, len(statsByName))
+	for name := range statsByName {
+		if trimmed := strings.ToLower(strings.TrimSpace(name)); trimmed != "" {
+			seenTx[trimmed] = struct{}{}
+		}
+	}
+	for key, rt := range rtByTx {
+		if _, exists := seenTx[key]; exists || rt.Status != "not_observed" || strings.TrimSpace(rt.Transaction) == "" {
+			continue
+		}
+		thr := rt.ThresholdMs
+		reqPct := rt.RequiredMetPct
+		rows = append(rows, SLAComplianceRow{
+			Name:                           rt.Transaction,
+			Volume:                         0,
+			HasSLA:                         hasSLA,
+			SLAMs:                          slaMs,
+			Result:                         "Not observed",
+			ResultKind:                     "not_observed",
+			ResponseTimeSLAMs:              &thr,
+			ResponseTimeSLARequiredMetPct:  &reqPct,
+			ResponseTimeSLAStatus:          rt.Status,
+			ResponseTimeSLAThresholdSource: rt.ThresholdSource,
+		})
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].Volume == rows[j].Volume {

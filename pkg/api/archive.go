@@ -1023,8 +1023,17 @@ type RunArchiveSummaryPoint struct {
 	ErrorPct               float64                          `json:"error_pct"`
 	P95Ms                  float64                          `json:"p95_ms"`
 	PercentileQuality      string                           `json:"percentile_quality,omitempty"`
-	TotalTx                int64                            `json:"total_transactions"`
-	TotalErrors            int64                            `json:"total_errors"`
+	TotalTx                int64                                     `json:"total_transactions"`
+	TotalErrors            int64                                     `json:"total_errors"`
+	SLAEligible            *int64                                    `json:"sla_eligible,omitempty"`
+	SLAMissed              *int64                                    `json:"sla_missed,omitempty"`
+	Transactions           map[string]RunArchiveSummaryTransactionPoint `json:"transactions,omitempty"`
+}
+
+type RunArchiveSummaryTransactionPoint struct {
+	Name        string `json:"name,omitempty"`
+	SLAEligible *int64 `json:"sla_eligible,omitempty"`
+	SLAMissed   *int64 `json:"sla_missed,omitempty"`
 }
 
 func (point RunArchiveSummaryPoint) HasP95() bool {

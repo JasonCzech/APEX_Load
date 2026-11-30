@@ -60,11 +60,11 @@ describe('TransactionSlaOverrideTab', () => {
     expect(onSaveTransaction).toHaveBeenCalledWith('Login', { threshold_ms: 400 }, undefined)
 
     const defaultThreshold = harness.container.querySelector<HTMLInputElement>(
-      'input[aria-label="Default transaction response-time SLA (seconds)"]',
+      'input[aria-label="Default transaction response-time SLA (ms)"]',
     )!
     act(() => {
       defaultThreshold.focus()
-      changeValue(defaultThreshold, '1.5')
+      changeValue(defaultThreshold, '1500')
       defaultThreshold.blur()
     })
     expect(onSetDefaultThresholdMs).toHaveBeenCalledWith(1500)

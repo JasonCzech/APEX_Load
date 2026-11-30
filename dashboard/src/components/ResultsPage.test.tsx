@@ -7,7 +7,7 @@ import { resetSharedTestListStoreForTests } from '../hooks/useSharedTestList'
 
 import ResultsPage from './ResultsPage'
 import ResultsDetailsPanel from './ResultsDetailsPanel'
-import { buildComparisonSummarySeries, comparisonChartYAxisLabel } from './resultsComparisonChartModel'
+import { COMPARISON_CHART_METRICS, buildComparisonSummarySeries, comparisonChartMetricValue, comparisonChartYAxisLabel, comparisonTableSlaMissPct, getComparisonChartMetricConfig } from './resultsComparisonChartModel'
 import { downloadBlob } from '../utils/fileUtils'
 import type { WailsDesktopBridge } from '../desktop/desktopBridge'
 
@@ -2783,6 +2783,85 @@ describe('ResultsPage', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('supports SLA misses comparison metric across whole-run and action-filtered summaries', () => {
+    expect(COMPARISON_CHART_METRICS.some(m => m.id === 'sla_misses' && m.label === 'SLA misses')).toBe(true)
+    expect(comparisonChartYAxisLabel(getComparisonChartMetricConfig('sla_misses'))).toBe('SLA misses (%)')
+    const summary = {
+      sla_eligible: 50,
+      sla_missed: 5,
+      transactions: {
+        Checkout: { name: 'Checkout', count: 20, errors: 0, avg_ms: 100, sla_eligible: 20, sla_missed: 4 },
+        Empty: { name: 'Empty', count: 0, errors: 0, avg_ms: 0, sla_eligible: 0, sla_missed: 0 },
+      },
+    } as never
+    expect(comparisonChartMetricValue(summary, 'sla_misses')).toBe(10)
+    expect(comparisonChartMetricValue(summary, 'sla_misses', 'Checkout')).toBe(20)
+    expect(comparisonChartMetricValue(summary, 'sla_misses', 'Empty')).toBeUndefined()
+    expect(comparisonChartMetricValue({
+      sla_eligible: 50,
+      sla_missed: 5,
+      transactions: {
+        Checkout: { name: 'Checkout', count: 20, errors: 0, avg_ms: 100 },
+      },
+    } as never, 'sla_misses', 'Checkout')).toBeUndefined()
+
+    expect(
+      comparisonTableSlaMissPct(
+        undefined,
+        [
+          {
+            timestamp: '2026-05-14T10:00:00Z',
+            test_id: 'r1',
+            test_name: 'R1',
+            active_vusers: 2,
+            tps: 10,
+            avg_response_ms: 100,
+            error_pct: 0,
+            total_transactions: 20,
+            total_errors: 0,
+            p50_ms: 90,
+            p90_ms: 110,
+            p95_ms: 120,
+            p99_ms: 130,
+            sla_eligible: 50,
+            sla_missed: 25,
+            transactions: {
+              Browse: { name: 'Browse', tps: 5, count: 10, errors: 0, avg_ms: 80 },
+            },
+          },
+        ],
+        'Browse',
+        true,
+      ),
+    ).toBeUndefined()
+    expect(
+      comparisonTableSlaMissPct(
+        undefined,
+        [
+          {
+            timestamp: '2026-05-14T10:00:00Z',
+            test_id: 'r1',
+            test_name: 'R1',
+            active_vusers: 2,
+            tps: 10,
+            avg_response_ms: 100,
+            error_pct: 0,
+            total_transactions: 20,
+            total_errors: 0,
+            p50_ms: 90,
+            p90_ms: 110,
+            p95_ms: 120,
+            p99_ms: 130,
+            sla_eligible: 20,
+            sla_missed: 4,
+          },
+        ],
+        'Checkout',
+        true,
+      ),
+    ).toBe(20)
   })
 })
 

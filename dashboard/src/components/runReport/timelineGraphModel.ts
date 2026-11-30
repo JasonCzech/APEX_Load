@@ -54,6 +54,13 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
     unit: '%',
     series: [{ key: 'errorPct', name: 'Error rate', transactionMetric: 'errorPct', baselineKey: 'baselineErrorPct' }],
   },
+  {
+    id: 'slaMisses',
+    title: 'SLA Misses',
+    group: 'Performance',
+    unit: '%',
+    series: [{ key: 'slaMissPct', name: 'All SLA transactions', transactionMetric: 'slaMissPct' }],
+  },
   ...(['p50', 'p90', 'p95', 'p99'] as const).map((metric) => ({
     id: metric,
     title: `${metric.toUpperCase()} Response Time`,
@@ -224,6 +231,13 @@ export function graphSupportsTransactions(graph: TimelineGraph): boolean {
 }
 
 export function graphHasData(graph: TimelineGraph, keys: Set<string>, transactions?: string[]): boolean {
+  if (transactions === undefined && graph.id === 'slaMisses') {
+    if (keys.has('slaMissPct')) return true
+    for (const key of keys) {
+      if (key.endsWith(':slaMissPct') || key.endsWith(':slaEligible')) return true
+    }
+    return false
+  }
   return graph.series.some((series) =>
     transactions !== undefined && graphSupportsTransactions(graph)
       ? series.transactionMetric !== undefined &&

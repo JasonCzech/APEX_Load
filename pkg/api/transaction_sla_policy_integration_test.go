@@ -225,8 +225,14 @@ func TestTransactionSLANotObservedStatusAndReportVerdictEnrichment(t *testing.T)
 		TransactionResponseTimeSLAResults: manifest.TransactionResponseTimeSLAResults,
 	}
 	rows := buildSLAComplianceRows(report)
-	if len(rows) != 1 || rows[0].ResponseTimeSLAMs == nil || *rows[0].ResponseTimeSLAMs != 500 || rows[0].ResponseTimeSLAStatus != "pass" {
-		t.Fatalf("enriched SLA compliance rows = %+v", rows)
+	if len(rows) != 2 {
+		t.Fatalf("enriched SLA compliance rows = %+v, want 2 rows (Login + RareTx not_observed)", rows)
+	}
+	if rows[0].Name != "Login" || rows[0].ResponseTimeSLAMs == nil || *rows[0].ResponseTimeSLAMs != 500 || rows[0].ResponseTimeSLAStatus != "pass" || rows[0].ResponseTimeSLAThresholdSource != "script" {
+		t.Fatalf("rows[0] = %+v, want Login pass 500ms script", rows[0])
+	}
+	if rows[1].Name != "RareTx" || rows[1].ResultKind != "not_observed" || rows[1].ResponseTimeSLAMs == nil || *rows[1].ResponseTimeSLAMs != 300 || rows[1].ResponseTimeSLAStatus != "not_observed" || rows[1].ResponseTimeSLAThresholdSource != "script" {
+		t.Fatalf("rows[1] = %+v, want RareTx not_observed 300ms script", rows[1])
 	}
 }
 

@@ -1,7 +1,19 @@
 import { type ComponentProps } from 'react'
 import { LineChart, YAxis } from 'recharts'
 
-import type { ImportedDashboardPanelKind, ImportedDashboardResult, MetricsHistoryPoint, PrometheusGraph } from '../types'
+import type {
+  ImportedDashboardPanelKind,
+  ImportedDashboardResult,
+  MetricsHistoryPoint,
+  PrometheusGraph,
+  TransactionResponseTimeSLAResult,
+} from '../types'
+import type { ResolvedTransactionSLAPolicy } from '../types/scripts'
+import {
+  lookupResolvedTransactionSla,
+  transactionSlaSourceLabel,
+  type TransactionSLASource,
+} from './runtime-settings/transactionSlaPolicyResolver'
 import {
   isRouteLatencyTotalSeriesKey,
   routeLatencyDetailSeriesKey,
@@ -17,8 +29,11 @@ import {
 } from './loadImpactModel'
 import {
   MAX_TRANSACTION_CHART_SERIES,
+  deriveSlaMissPercentages,
   isTransactionChartSeriesKey,
+  isTransactionSlaCountKey,
   transactionChartSeriesKey,
+  transactionChartSeriesName,
   transactionChartSeriesPresentation,
 } from './transactionChartSeries'
 
@@ -251,6 +266,7 @@ export type RouteLatencyMode = 'total' | 'phases' | 'stability'
 
 const LOAD_IMPACT_CHART_ID_PREFIX = 'load_impact_'
 export const LOAD_IMPACT_HEATMAP_CHART_ID = 'load_impact_heatmap'
+export const SLA_MISSES_CHART_ID = 'sla_misses'
 /** L1: the latest window's transactions as aggregate phase bars. */
 export const LIVE_WATERFALL_CHART_ID = 'tx_live_waterfall'
 /** L6: each network phase's share of sampled time per interval. */
@@ -320,6 +336,7 @@ export const chartConfigs: ChartConfig[] = [
   { id: 'latency', title: 'Response Time (ms)', type: 'line-latency' },
   ...responsePercentileCharts,
   { id: 'errors', title: 'Error Rate (%)', type: 'line-multi', totalKey: 'errorPct', color: 'var(--chart-4)', domain: [0, 'auto'] },
+  { id: SLA_MISSES_CHART_ID, title: 'SLA misses (%)', type: 'line-multi', totalKey: 'slaMissPct', color: 'var(--chart-5)', domain: [0, 100] },
   {
     id: 'cpu',
     title: 'CPU Usage — Fleet (%)',
@@ -658,6 +675,8 @@ export function chartPrimaryYAxisLabel(chart: ChartConfig) {
       return 'Response time (ms)'
     case 'errors':
       return 'Error rate (%)'
+    case SLA_MISSES_CHART_ID:
+      return 'SLA misses (%)'
     case 'cpu':
       return 'Fleet CPU (%)'
     case 'mem':
@@ -730,12 +749,17 @@ export function normalizedChartOrder(order: string[], knownIds = chartConfigs.ma
   return [...retained, ...added]
 }
 
-export function defaultHiddenChartIds(charts: ChartConfig[], visibleLoadImpactChartIds: string[] = []) {
-  const explicitlyVisible = new Set(visibleLoadImpactChartIds)
+export function defaultHiddenChartIds(
+  charts: ChartConfig[],
+  visibleLoadImpactChartIds: string[] = [],
+  visibleOptionalChartIds: string[] = [],
+) {
+  const explicitlyVisible = new Set([...visibleLoadImpactChartIds, ...visibleOptionalChartIds])
   return charts
     .filter(chart => (
       (
-        isLoadImpactPercentilesChart(chart)
+        chart.id === SLA_MISSES_CHART_ID
+        || isLoadImpactPercentilesChart(chart)
         || (
           isLoadImpactChart(chart)
           && !DEFAULT_LOAD_IMPACT_GRAPH_METRIC_IDS.includes(chart.loadImpactMetric!.id)
@@ -800,10 +824,10 @@ export function presetExemptChartIds(charts: ChartConfig[]): string[] {
 }
 
 export const monitorPresets = [
-  { id: 'run_operator', label: 'Run Operator', chartIds: ['vusers', 'tps', 'latency', 'errors', 'error_taxonomy'] },
-  { id: 'performance_engineer', label: 'Performance Engineer', chartIds: ['latency', 'latency_p95', 'latency_p99', 'tps', 'errors', 'error_taxonomy', 'tx_network_phases', 'tx_live_waterfall', 'tx_phase_share_heatmap', 'cpu', 'mem', 'io', 'generator_impact', 'network_latency', 'vusers'] },
+  { id: 'run_operator', label: 'Run Operator', chartIds: ['vusers', 'tps', 'latency', 'errors', SLA_MISSES_CHART_ID, 'error_taxonomy'] },
+  { id: 'performance_engineer', label: 'Performance Engineer', chartIds: ['latency', 'latency_p95', 'latency_p99', 'tps', 'errors', SLA_MISSES_CHART_ID, 'error_taxonomy', 'tx_network_phases', 'tx_live_waterfall', 'tx_phase_share_heatmap', 'cpu', 'mem', 'io', 'generator_impact', 'network_latency', 'vusers'] },
   { id: 'platform_admin', label: 'Platform Admin', chartIds: ['cpu', 'mem', 'io', 'tx_network_phases', 'tx_live_waterfall', 'generator_impact', 'network_latency', 'vusers', 'tps'] },
-  { id: 'release_approver', label: 'Release Approver', chartIds: ['latency', 'latency_p95', 'errors', 'error_taxonomy', 'tps'] },
+  { id: 'release_approver', label: 'Release Approver', chartIds: ['latency', 'latency_p95', 'errors', SLA_MISSES_CHART_ID, 'error_taxonomy', 'tps'] },
 ] as const
 
 export function sameStringArray(left: string[], right: string[]) {
@@ -1211,10 +1235,13 @@ export function autoGranularitySeconds(points: MetricsHistoryPoint[]): number {
 }
 
 // aggregateByGranularity averages consecutive points that fall in the same
-// [t0, t0+bucket) window. Gap-boundary spacer rows are preserved (and flush the
-// current bucket) so missing observations survive. Returns the input unchanged for bucket≤0.
+// [t0, t0+bucket) window, while summing SLA eligible/missed count pairs before
+// deriving `slaMissPct` so coarse buckets keep exact weighted SLA miss rates.
+// Gap-boundary spacer rows are preserved (and flush the current bucket) so
+// missing observations survive. Returns points unchanged when bucket<=0 and
+// no SLA miss percentage needs derivation.
 export function aggregateByGranularity(points: MetricsHistoryPoint[], bucketSeconds: number): MetricsHistoryPoint[] {
-  if (bucketSeconds <= 0 || points.length === 0) return points
+  if (bucketSeconds <= 0 || points.length === 0) return deriveSlaMissPercentages(points)
   const bucketMs = bucketSeconds * 1000
   const result: MetricsHistoryPoint[] = []
   let bucketKey: number | null = null
@@ -1231,6 +1258,7 @@ export function aggregateByGranularity(points: MetricsHistoryPoint[], bucketSeco
     for (const point of group) {
       for (const [key, value] of Object.entries(point)) {
         if (NON_AVERAGED_POINT_KEYS.has(key)) continue
+        if (key === 'slaMissPct' || key.endsWith(':slaMissPct')) continue
         if (typeof value === 'number' && Number.isFinite(value)) {
           const agg = sums.get(key) ?? { total: 0, count: 0 }
           agg.total += value
@@ -1240,10 +1268,10 @@ export function aggregateByGranularity(points: MetricsHistoryPoint[], bucketSeco
       }
     }
     // Anchor on the first point so position fields (time/timestampMs/relativeMs)
-    // and any string fields are retained; overwrite only the averaged metrics.
+    // and any string fields are retained; overwrite only the aggregated metrics.
     const merged: MetricsHistoryPoint = { ...group[0] }
     sums.forEach((agg, key) => {
-      merged[key] = agg.total / agg.count
+      merged[key] = isTransactionSlaCountKey(key) ? agg.total : agg.total / agg.count
     })
     result.push(merged)
     group = []
@@ -1265,7 +1293,7 @@ export function aggregateByGranularity(points: MetricsHistoryPoint[], bucketSeco
     group.push(point)
   }
   flush()
-  return result
+  return deriveSlaMissPercentages(result)
 }
 
 function smoothingWeightForOffset(offset: number, radius: number) {
@@ -1499,6 +1527,12 @@ export function chartMetricKeys(
         ...transactionNames.map(name => transactionChartSeriesKey(name, 'errorPct')),
       ]
       break
+    case SLA_MISSES_CHART_ID:
+      keys = [
+        chart.totalKey ?? 'slaMissPct',
+        ...transactionNames.map(name => transactionChartSeriesKey(name, 'slaMissPct')),
+      ]
+      break
     case 'io':
       keys = ['netSent', 'netRecv', 'diskRead', 'diskWrite']
       break
@@ -1691,6 +1725,22 @@ export function chartMetricRows(
           return {
             key: transactionChartSeriesKey(name, 'errorPct'),
             label: `Transaction · ${name}`,
+            color: presentation.color,
+            unit: '%',
+            kind: 'transaction' as const,
+            strokeDasharray: presentation.strokeDasharray,
+          }
+        }),
+      ]
+      break
+    case SLA_MISSES_CHART_ID:
+      rows = [
+        { key: chart.totalKey ?? 'slaMissPct', label: 'All SLA transactions', color: 'var(--text-muted)', unit: '%' },
+        ...transactionNames.map(name => {
+          const presentation = transactionChartSeriesPresentation(name)
+          return {
+            key: transactionChartSeriesKey(name, 'slaMissPct'),
+            label: name,
             color: presentation.color,
             unit: '%',
             kind: 'transaction' as const,
@@ -2061,4 +2111,262 @@ export function formatGraphOverlayMetricValue(value: unknown): string | number {
   if (typeof value === 'string') return value
   if (value === undefined || value === null) return 'n/a'
   return String(value)
+}
+
+export type TransactionSlaPolicyMap = Readonly<Record<string, ResolvedTransactionSLAPolicy | null | undefined>>
+
+export function formatTransactionSlaSourceLabel(source?: string): string | undefined {
+  if (!source) return undefined
+  switch (source) {
+    case 'group_default':
+      return 'Group default'
+    case 'scenario_override':
+      return 'Scenario override'
+    case 'script':
+      return 'Script SLA'
+    case 'script_default':
+      return 'Script default'
+    case 'legacy_group_blanket':
+      return 'Group blanket'
+    case 'legacy_scenario_blanket':
+      return 'Scenario blanket'
+    default:
+      return transactionSlaSourceLabel(source as TransactionSLASource) ?? source
+  }
+}
+
+export function hasActiveTransactionSlaPolicy(policiesByGroup?: TransactionSlaPolicyMap): boolean {
+  if (!policiesByGroup) return false
+  return Object.values(policiesByGroup).some(policy => {
+    if (!policy) return false
+    if (typeof policy.default_threshold_ms === 'number' && policy.default_threshold_ms > 0) {
+      return true
+    }
+    return Object.values(policy.transactions ?? {}).some(
+      entry => !entry.disabled && typeof entry.threshold_ms === 'number' && entry.threshold_ms > 0,
+    )
+  })
+}
+
+export function hasSlaChartSeriesData(
+  points: ReadonlyArray<MetricsHistoryPoint>,
+  policiesByGroup?: TransactionSlaPolicyMap,
+  slaResults?: ReadonlyArray<TransactionResponseTimeSLAResult>,
+): boolean {
+  if (hasActiveTransactionSlaPolicy(policiesByGroup)) return true
+  if (slaResults && slaResults.length > 0) return true
+  return points.some(point => {
+    if (typeof point.slaEligible === 'number' && Number.isFinite(point.slaEligible)) return true
+    return Object.keys(point).some(
+      key => key.endsWith(':slaEligible') && typeof point[key] === 'number' && Number.isFinite(point[key]),
+    )
+  })
+}
+
+interface AgreedTransactionTarget {
+  thresholdMs: number
+  requiredMetPct: number
+  thresholdSourceLabel?: string
+}
+
+function lookupPolicyTarget(policy: ResolvedTransactionSLAPolicy, txName: string) {
+  return lookupResolvedTransactionSla(
+    {
+      default_threshold_ms: policy.default_threshold_ms ?? undefined,
+      default_required_met_pct: policy.default_required_met_pct,
+      default_threshold_source: policy.default_threshold_source as TransactionSLASource | undefined,
+      default_required_met_pct_source: policy.default_required_met_pct_source as TransactionSLASource | undefined,
+      transactions: policy.transactions
+        ? Object.fromEntries(
+            Object.entries(policy.transactions).map(([k, entry]) => [
+              k,
+              {
+                name: entry.name,
+                threshold_ms: entry.threshold_ms ?? undefined,
+                required_met_pct: entry.required_met_pct,
+                disabled: entry.disabled,
+                threshold_source: entry.threshold_source as TransactionSLASource | undefined,
+                required_met_pct_source: entry.required_met_pct_source as TransactionSLASource | undefined,
+              },
+            ]),
+          )
+        : undefined,
+    },
+    txName,
+  )
+}
+
+function resolveAgreedTransactionTarget(
+  txName: string,
+  policiesByGroup?: TransactionSlaPolicyMap,
+  slaResults?: ReadonlyArray<TransactionResponseTimeSLAResult>,
+): AgreedTransactionTarget | undefined {
+  const normalizedTx = txName.trim().toLowerCase()
+  if (!normalizedTx) return undefined
+
+  const candidates: AgreedTransactionTarget[] = []
+  if (policiesByGroup) {
+    for (const policy of Object.values(policiesByGroup)) {
+      if (!policy) continue
+      const resolved = lookupPolicyTarget(policy, txName)
+      if (!resolved.disabled && typeof resolved.thresholdMs === 'number' && resolved.thresholdMs > 0) {
+        candidates.push({
+          thresholdMs: resolved.thresholdMs,
+          requiredMetPct:
+            typeof resolved.requiredMetPct === 'number' && Number.isFinite(resolved.requiredMetPct) && resolved.requiredMetPct > 0
+              ? resolved.requiredMetPct
+              : (policy.default_required_met_pct || 95),
+          thresholdSourceLabel: formatTransactionSlaSourceLabel(resolved.thresholdSource),
+        })
+      }
+    }
+  }
+  if (candidates.length === 0 && slaResults) {
+    for (const result of slaResults) {
+      if (result.transaction.trim().toLowerCase() !== normalizedTx) continue
+      if (result.threshold_ms > 0) {
+        candidates.push({
+          thresholdMs: result.threshold_ms,
+          requiredMetPct: result.required_met_pct > 0 ? result.required_met_pct : 95,
+          thresholdSourceLabel: formatTransactionSlaSourceLabel(result.threshold_source),
+        })
+      }
+    }
+  }
+  if (candidates.length === 0) return undefined
+  const first = candidates[0]
+  const agreesThreshold = candidates.every(c => Math.abs(c.thresholdMs - first.thresholdMs) < 1e-6)
+  if (!agreesThreshold) return undefined
+  const agreesPct = candidates.every(c => Math.abs(c.requiredMetPct - first.requiredMetPct) < 1e-6)
+  const sourceLabels = Array.from(new Set(candidates.map(c => c.thresholdSourceLabel).filter((v): v is string => Boolean(v))))
+  return {
+    thresholdMs: first.thresholdMs,
+    requiredMetPct: agreesPct ? first.requiredMetPct : 0,
+    thresholdSourceLabel: sourceLabels.length === 1 ? sourceLabels[0] : undefined,
+  }
+}
+
+export function resolveTransactionSlaTooltipSummary(
+  txName: string,
+  policiesByGroup?: TransactionSlaPolicyMap,
+  slaResults?: ReadonlyArray<TransactionResponseTimeSLAResult>,
+): { thresholdMs: number; sourceLabel?: string } | undefined {
+  const agreed = resolveAgreedTransactionTarget(txName, policiesByGroup, slaResults)
+  if (!agreed) return undefined
+  return {
+    thresholdMs: agreed.thresholdMs,
+    ...(agreed.thresholdSourceLabel ? { sourceLabel: agreed.thresholdSourceLabel } : {}),
+  }
+}
+
+/**
+ * Returns the breach budget percentage (`100 - required_met_pct`) only when
+ * every shown SLA transaction across active groups shares one `required_met_pct`.
+ */
+export function resolveSharedSlaBreachBudgetPct(
+  shownTransactionNames: ReadonlyArray<string>,
+  policiesByGroup?: TransactionSlaPolicyMap,
+  slaResults?: ReadonlyArray<TransactionResponseTimeSLAResult>,
+): { requiredMetPct: number; maxMissPct: number } | undefined {
+  const pctValues: number[] = []
+  const seenKeys = new Set<string>()
+  const names = shownTransactionNames.map(n => n.trim()).filter(Boolean)
+
+  for (const txName of names) {
+    const normalized = txName.toLowerCase()
+    if (seenKeys.has(normalized)) continue
+    seenKeys.add(normalized)
+    let foundFromPolicy = false
+    if (policiesByGroup) {
+      for (const policy of Object.values(policiesByGroup)) {
+        if (!policy) continue
+        const resolved = lookupPolicyTarget(policy, txName)
+        if (!resolved.disabled && typeof resolved.thresholdMs === 'number' && resolved.thresholdMs > 0) {
+          foundFromPolicy = true
+          pctValues.push(
+            typeof resolved.requiredMetPct === 'number' && Number.isFinite(resolved.requiredMetPct) && resolved.requiredMetPct > 0
+              ? resolved.requiredMetPct
+              : (policy.default_required_met_pct || 95),
+          )
+        }
+      }
+    }
+    if (!foundFromPolicy && slaResults) {
+      for (const result of slaResults) {
+        if (result.transaction.trim().toLowerCase() === normalized && result.threshold_ms > 0) {
+          pctValues.push(result.required_met_pct > 0 ? result.required_met_pct : 95)
+        }
+      }
+    }
+  }
+
+  // Fallback when fleet-only line is shown before per-transaction keys arrive.
+  if (pctValues.length === 0) {
+    if (policiesByGroup) {
+      for (const policy of Object.values(policiesByGroup)) {
+        if (!policy) continue
+        if (typeof policy.default_threshold_ms === 'number' && policy.default_threshold_ms > 0) {
+          pctValues.push(policy.default_required_met_pct || 95)
+        }
+        for (const entry of Object.values(policy.transactions ?? {})) {
+          if (!entry.disabled && typeof entry.threshold_ms === 'number' && entry.threshold_ms > 0) {
+            pctValues.push(
+              typeof entry.required_met_pct === 'number' && entry.required_met_pct > 0
+                ? entry.required_met_pct
+                : (policy.default_required_met_pct || 95),
+            )
+          }
+        }
+      }
+    }
+    if (pctValues.length === 0 && slaResults) {
+      for (const result of slaResults) {
+        if (result.threshold_ms > 0) {
+          pctValues.push(result.required_met_pct > 0 ? result.required_met_pct : 95)
+        }
+      }
+    }
+  }
+
+  if (pctValues.length === 0) return undefined
+  const first = pctValues[0]
+  if (!pctValues.every(v => Math.abs(v - first) < 1e-6)) return undefined
+  return {
+    requiredMetPct: first,
+    maxMissPct: Math.round((100 - first) * 100) / 100,
+  }
+}
+
+/**
+ * Returns the horizontal SLA target threshold (in ms) for latency charts when
+ * exactly one transaction is in scope and all active groups resolving it agree
+ * on the threshold.
+ */
+export function resolveSingleTransactionLatencyTarget(
+  chart: ChartConfig,
+  visibleMetricKeys: ReadonlyArray<string>,
+  allTransactionNames: ReadonlyArray<string>,
+  policiesByGroup?: TransactionSlaPolicyMap,
+  slaResults?: ReadonlyArray<TransactionResponseTimeSLAResult>,
+  overlayMetricKeys: ReadonlyArray<OverlayMetricKey> = [],
+): { transactionName: string; thresholdMs: number; sourceLabel?: string } | undefined {
+  if (chart.id !== 'latency' && !isResponsePercentileChart(chart)) return undefined
+  const overlaySet = new Set<string>(overlayMetricKeys)
+  const primaryKeys = visibleMetricKeys.filter(key => !overlaySet.has(key))
+  const visibleTxNames = Array.from(new Set(
+    primaryKeys.flatMap(key => {
+      const name = transactionChartSeriesName(key)
+      return name ? [name] : []
+    }),
+  ))
+  if (visibleTxNames.length !== 1) return undefined
+  const hasNonTransactionKey = primaryKeys.some(key => transactionChartSeriesName(key) === undefined)
+  if (hasNonTransactionKey && allTransactionNames.length > 1) return undefined
+  const target = resolveAgreedTransactionTarget(visibleTxNames[0], policiesByGroup, slaResults)
+  if (!target) return undefined
+  return {
+    transactionName: visibleTxNames[0],
+    thresholdMs: target.thresholdMs,
+    ...(target.thresholdSourceLabel ? { sourceLabel: target.thresholdSourceLabel } : {}),
+  }
 }

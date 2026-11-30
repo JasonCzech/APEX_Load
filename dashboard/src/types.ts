@@ -2243,6 +2243,9 @@ export interface RunArchiveSummaryPoint {
   p95_ms: number
   total_transactions: number
   total_errors: number
+  sla_eligible?: number
+  sla_missed?: number
+  transactions?: Record<string, { name?: string; sla_eligible?: number; sla_missed?: number }>
 }
 
 export interface RunArchiveVerdict {
@@ -2265,9 +2268,14 @@ export interface RunArchiveSLARow {
   has_sla: boolean
   error_pct: number
   result: string
-  result_kind: 'pass' | 'warn' | 'fail' | 'na' | string
+  result_kind: 'pass' | 'warn' | 'fail' | 'not_observed' | 'na' | string
   /** 'approximate' when the percentiles came from the duration sketch. */
   percentile_quality?: string
+  response_time_sla_ms?: number
+  response_time_sla_required_met_pct?: number
+  response_time_sla_met_pct?: number
+  response_time_sla_status?: string
+  response_time_sla_threshold_source?: string
 }
 
 export interface RunArchiveSLARollup {
@@ -3723,6 +3731,9 @@ export interface MetricsHistoryPoint {
   targetTps?: number
   avgMs: number
   errorPct: number
+  slaEligible?: number
+  slaMissed?: number
+  slaMissPct?: number
   p50: number
   p90: number
   p95?: number

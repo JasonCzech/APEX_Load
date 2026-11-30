@@ -27,4 +27,13 @@ describe('timeline graph catalog', () => {
     expect(graphSupportsTransactions(cpu)).toBe(false)
     expect(graphHasData(cpu, new Set(['cpuProcess']), ['Search'])).toBe(true)
   })
+
+  it('includes the slaMisses lane when fleet or per-transaction SLA keys are present', () => {
+    const slaLane = TIMELINE_GRAPHS.find(item => item.id === 'slaMisses')!
+    expect(slaLane).toMatchObject({ id: 'slaMisses', title: 'SLA Misses', unit: '%' })
+    expect(graphHasData(slaLane, new Set(['tps']))).toBe(false)
+    expect(graphHasData(slaLane, new Set(['slaMissPct']))).toBe(true)
+    expect(graphHasData(slaLane, new Set([transactionChartSeriesKey('Checkout', 'slaMissPct')]))).toBe(true)
+    expect(graphHasData(slaLane, new Set([transactionChartSeriesKey('Checkout', 'slaMissPct')]), ['Checkout'])).toBe(true)
+  })
 })

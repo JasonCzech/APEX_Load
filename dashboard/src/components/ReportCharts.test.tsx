@@ -126,4 +126,43 @@ describe('ReportCharts action bars', () => {
     expect(renderedBars().map(bar => bar.fill)).toEqual([BASE_FILL, BASE_FILL, BASE_FILL])
     expect(document.querySelector('.report-chart-note')).toBeNull()
   })
+
+  it('renders an exportable SLA misses (%) chart when the archive summary timeline carries SLA counts', () => {
+    const withSla = {
+      ...buildReport(100),
+      summary_timeline: [
+        {
+          timestamp: '2026-05-12T20:00:00Z',
+          active_vusers: 5,
+          tps: 10,
+          error_pct: 0,
+          p95_ms: 90,
+          total_transactions: 10,
+          total_errors: 0,
+          sla_eligible: 10,
+          sla_missed: 0,
+          transactions: { Checkout: { name: 'Checkout', sla_eligible: 10, sla_missed: 0 } },
+        },
+        {
+          timestamp: '2026-05-12T20:00:05Z',
+          active_vusers: 5,
+          tps: 10,
+          error_pct: 0,
+          p95_ms: 350,
+          total_transactions: 10,
+          total_errors: 0,
+          sla_eligible: 10,
+          sla_missed: 3,
+          transactions: { Checkout: { name: 'Checkout', sla_eligible: 10, sla_missed: 3 } },
+        },
+      ],
+    } as unknown as RunArchiveReport
+
+    act(() => {
+      root.render(<ReportCharts report={withSla} />)
+    })
+
+    expect(document.querySelector('[data-chart-definition="report-sla-misses"]')).not.toBeNull()
+    expect(document.body.textContent).toContain('SLA misses (%)')
+  })
 })

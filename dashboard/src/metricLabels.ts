@@ -26,6 +26,7 @@ export const METRIC_LABELS = {
   p99: { label: 'P99', unit: 'ms' },
   tps: { label: 'TPS', unit: '' },
   errorRate: { label: 'Error rate', unit: '%' },
+  slaMisses: { label: 'SLA misses', unit: '%' },
   vusers: { label: 'VUsers', unit: '' },
   ttft: { label: 'TTFT', unit: 'ms' },
   tpot: { label: 'TPOT', unit: 'ms/tok' },

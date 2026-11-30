@@ -235,7 +235,7 @@ describe('SynchronizedTimeline', () => {
       root.render(<SynchronizedTimeline data={[samplePoint('00', 100, 0), samplePoint('01', 100, 0)]} />)
     })
     await act(async () => button('Graphs').click())
-    expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(23)
+    expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(24)
     expect(checkbox('CPU Usage').disabled).toBe(true)
     await act(async () => checkbox('P50 Response Time').click())
     await act(async () => checkbox('P99 Response Time').click())
@@ -425,6 +425,39 @@ describe('SynchronizedTimeline', () => {
     expect(container.querySelector('form')).toBeNull()
     expect(container.querySelector('[aria-label="Timeline window start"]')).not.toBeNull()
     expect(container.querySelectorAll('[data-testid="mock-chart"]')).toHaveLength(4)
+  })
+
+  it('auto-includes SLA Misses lane with breach budget and draws single-transaction target line on latency', async () => {
+    const slaKey = transactionChartSeriesKey('Checkout', 'slaMissPct')
+    const avgKey = transactionChartSeriesKey('Checkout', 'avgMs')
+    const data: MetricsHistoryPoint[] = [
+      { ...samplePoint('00', 100, 0), slaEligible: 10, slaMissed: 1, slaMissPct: 10, [transactionChartSeriesKey('Checkout', 'slaEligible')]: 10, [transactionChartSeriesKey('Checkout', 'slaMissed')]: 1, [slaKey]: 10, [avgKey]: 100 },
+      { ...samplePoint('01', 200, 0), slaEligible: 10, slaMissed: 2, slaMissPct: 20, [transactionChartSeriesKey('Checkout', 'slaEligible')]: 10, [transactionChartSeriesKey('Checkout', 'slaMissed')]: 2, [slaKey]: 20, [avgKey]: 200 },
+    ]
+    await act(async () => {
+      root.render(
+        <SynchronizedTimeline
+          data={data}
+          slaPoliciesByGroup={{
+            buyers: {
+              default_required_met_pct: 95,
+              transactions: { Checkout: { name: 'Checkout', threshold_ms: 500, required_met_pct: 95, threshold_source: 'script' } },
+            },
+          }}
+        />,
+      )
+    })
+    const slaLane = container.querySelector('[data-lane="slaMisses"]')
+    expect(slaLane).not.toBeNull()
+    expect(slaLane?.querySelector('[data-testid="mock-reference-line"][data-y="5"]')).not.toBeNull()
+
+    await selectTransactions()
+    const checkoutInput = Array.from(container.querySelectorAll<HTMLLabelElement>('[aria-label="Transaction selection"] label'))
+      .find(label => label.textContent?.trim() === 'Checkout')
+      ?.querySelector<HTMLInputElement>('input')
+    expect(checkoutInput).toBeTruthy()
+    await act(async () => checkoutInput!.click())
+    expect(container.querySelector('[data-lane="latency"] [data-testid="mock-reference-line"][data-y="500"]')).not.toBeNull()
   })
 
 })

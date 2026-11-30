@@ -1,6 +1,16 @@
 import type { MetricsHistoryPoint } from '../types'
 
-export type TransactionChartMetric = 'tps' | 'avgMs' | 'errorPct' | 'p50' | 'p90' | 'p95' | 'p99'
+export type TransactionChartMetric =
+  | 'tps'
+  | 'avgMs'
+  | 'errorPct'
+  | 'p50'
+  | 'p90'
+  | 'p95'
+  | 'p99'
+  | 'slaEligible'
+  | 'slaMissed'
+  | 'slaMissPct'
 
 // Archive interval summaries are compacted to this cardinality. Keep the UI on
 // the same bound so malformed or forward-version payloads cannot create an
@@ -8,7 +18,18 @@ export type TransactionChartMetric = 'tps' | 'avgMs' | 'errorPct' | 'p50' | 'p90
 export const MAX_TRANSACTION_CHART_SERIES = 512
 
 const TRANSACTION_SERIES_PREFIX = 'transaction:'
-const TRANSACTION_SERIES_METRICS: TransactionChartMetric[] = ['tps', 'avgMs', 'errorPct', 'p50', 'p90', 'p95', 'p99']
+const TRANSACTION_SERIES_METRICS: TransactionChartMetric[] = [
+  'tps',
+  'avgMs',
+  'errorPct',
+  'p50',
+  'p90',
+  'p95',
+  'p99',
+  'slaEligible',
+  'slaMissed',
+  'slaMissPct',
+]
 const TRANSACTION_SERIES_COLORS = [
   'var(--chart-1)',
   'var(--chart-2)',
@@ -51,6 +72,85 @@ export function isTransactionChartSeriesKey(key: string) {
   return transactionChartSeriesName(key) !== undefined
 }
 
+export function isTransactionSlaCountKey(key: string): boolean {
+  if (key === 'slaEligible' || key === 'slaMissed') return true
+  return (key.endsWith(':slaEligible') || key.endsWith(':slaMissed'))
+    && transactionChartSeriesName(key) !== undefined
+}
+
+export function computeSlaMissPct(eligible: unknown, missed: unknown): number | undefined {
+  if (
+    typeof eligible !== 'number'
+    || !Number.isFinite(eligible)
+    || typeof missed !== 'number'
+    || !Number.isFinite(missed)
+    || eligible <= 0
+  ) {
+    return undefined
+  }
+  return (Math.max(0, Math.min(missed, eligible)) / eligible) * 100
+}
+
+export function roundedSlaMissPct(eligible: unknown, missed: unknown): number | undefined {
+  const pct = computeSlaMissPct(eligible, missed)
+  return pct === undefined ? undefined : Math.round(pct * 100) / 100
+}
+
+/**
+ * Derives fleet (`slaMissPct`) and per-transaction (`transaction:*:slaMissPct`)
+ * miss percentages strictly from their paired (`slaEligible`, `slaMissed`)
+ * counts. Zero-eligible windows produce `undefined` (a plot gap), never 0.
+ */
+export function deriveSlaMissPercentages(
+  points: ReadonlyArray<MetricsHistoryPoint>,
+): MetricsHistoryPoint[] {
+  if (points.length === 0) return points as MetricsHistoryPoint[]
+  let changed = false
+  const mapped = points.map(point => {
+    if (point.isGapBoundary || point.resourceSampleOnly === 1) {
+      return point
+    }
+    let next: MetricsHistoryPoint | undefined
+    const ensureCopy = () => {
+      if (!next) next = { ...point }
+      return next
+    }
+    const fleetPct = roundedSlaMissPct(point.slaEligible, point.slaMissed)
+    if (fleetPct !== undefined && point.slaMissPct !== fleetPct) {
+      ensureCopy().slaMissPct = fleetPct
+    } else if (fleetPct === undefined && point.slaMissPct !== undefined) {
+      delete ensureCopy().slaMissPct
+    }
+    for (const key of Object.keys(point)) {
+      if (!key.startsWith(TRANSACTION_SERIES_PREFIX)) continue
+      if (key.endsWith(':slaMissPct')) {
+        const txName = transactionChartSeriesName(key)
+        if (txName === undefined) continue
+        const eligible = point[transactionChartSeriesKey(txName, 'slaEligible')]
+        const missed = point[transactionChartSeriesKey(txName, 'slaMissed')]
+        if (roundedSlaMissPct(eligible, missed) === undefined) {
+          delete ensureCopy()[key]
+        }
+        continue
+      }
+      if (!key.endsWith(':slaEligible')) continue
+      const txName = transactionChartSeriesName(key)
+      if (txName === undefined) continue
+      const missedKey = transactionChartSeriesKey(txName, 'slaMissed')
+      const pctKey = transactionChartSeriesKey(txName, 'slaMissPct')
+      const txPct = roundedSlaMissPct(point[key], point[missedKey])
+      if (txPct !== undefined && point[pctKey] !== txPct) {
+        ensureCopy()[pctKey] = txPct
+      } else if (txPct === undefined && point[pctKey] !== undefined) {
+        delete ensureCopy()[pctKey]
+      }
+    }
+    if (next) changed = true
+    return next ?? point
+  })
+  return changed ? mapped : (points as MetricsHistoryPoint[])
+}
+
 function stableTransactionNameHash(name: string) {
   let hash = 2166136261
   for (let index = 0; index < name.length; index += 1) {
@@ -68,12 +168,18 @@ export function transactionChartSeriesPresentation(name: string) {
   }
 }
 
+const FLEET_SLA_KEYS = ['slaEligible', 'slaMissed', 'slaMissPct'] as const
+
 export function omitTransactionChartSeries(point: MetricsHistoryPoint): MetricsHistoryPoint {
   const transactionKeys = Object.keys(point).filter(key => key.startsWith(TRANSACTION_SERIES_PREFIX))
-  if (transactionKeys.length === 0) return point
+  const hasFleetSla = FLEET_SLA_KEYS.some(key => key in point)
+  if (transactionKeys.length === 0 && !hasFleetSla) return point
 
   const scopedPoint = { ...point }
   transactionKeys.forEach(key => {
+    delete scopedPoint[key]
+  })
+  FLEET_SLA_KEYS.forEach(key => {
     delete scopedPoint[key]
   })
   return scopedPoint
@@ -94,6 +200,8 @@ export function transactionChartSeriesNames(
         if (!key.endsWith(`:${metric}`)) return
         const value = point[key]
         if (typeof value !== 'number' || !Number.isFinite(value)) return
+      } else if (isTransactionSlaCountKey(key)) {
+        return
       }
       const name = transactionChartSeriesName(key)
       if (name !== undefined) names.add(name)

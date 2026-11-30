@@ -8199,7 +8199,11 @@ col.results-actions-col {
 
 .transaction-sla-status-pass { background: var(--success-bg); color: var(--success-text); }
 .transaction-sla-status-fail { background: var(--danger-bg); color: var(--danger-text); }
-.transaction-sla-status-not_evaluated { background: color-mix(in srgb, var(--text-secondary) 15%, transparent); color: var(--text-secondary); }
+.transaction-sla-status-not_evaluated,
+.transaction-sla-status-not_observed { background: color-mix(in srgb, var(--text-secondary) 15%, transparent); color: var(--text-secondary); }
+@media (forced-colors: active) {
+  .transaction-sla-status { border: 1px solid CanvasText; }
+}
 
 /* Access administration: keep identity, scope and remediation visible. */
 :is(.access-users-table, .access-accounts-table) :is(th, td):first-child { position: sticky; left: 0; background: var(--bg-secondary); z-index: 2; max-width: 220px; }

@@ -299,6 +299,7 @@ Give actions stable business names such as **Read product**. Avoid embedding acc
 | `continue_on_error: true` | Allow later actions after failure; use only when their inputs remain valid. |
 | `max_retries`, `retry_delay_ms`, `retry_backoff` | Retries add work and can repeat side effects. Decide whether the operation is safe to retry. |
 | `snapshot_on_error` | Capture failure evidence for diagnosis; inspect it during replay. |
+| `config.transaction_sla` | Set response-time targets and required pass percentages (`95` default) for emitting named transactions or a script default, with per-group scenario overrides and live/archived `SLA misses (%)` monitoring. |
 | Scenario stop rules / SLA gates | Control aggregate acceptance and run-stop behavior separately from action checks. |
 
 An omitted error policy can inherit a scenario setting. Inspect the effective policy instead of assuming that standalone replay and a scenario have the same default. See [Runtime settings support](RUNTIME_SETTINGS_PARITY.md).

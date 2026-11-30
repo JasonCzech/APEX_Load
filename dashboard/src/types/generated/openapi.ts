@@ -8036,6 +8036,7 @@ export interface operations {
               "response_time_sla_ms"?: (number) | null;
               "response_time_sla_required_met_pct"?: (number) | null;
               "response_time_sla_status"?: string;
+              "response_time_sla_threshold_source"?: string;
               "result"?: string;
               "result_kind"?: string;
               "sla_ms"?: number;
@@ -8125,6 +8126,8 @@ export interface operations {
               "error_pct"?: number;
               "p95_ms"?: number;
               "percentile_quality"?: string;
+              "sla_eligible"?: (number) | null;
+              "sla_missed"?: (number) | null;
               "target_tps"?: number;
               "throughput_gap_pct"?: number;
               "throughput_target_missed"?: boolean;
@@ -8132,6 +8135,7 @@ export interface operations {
               "total_errors"?: number;
               "total_transactions"?: number;
               "tps"?: number;
+              "transactions"?: Record<string, Record<string, unknown>>;
             }>;
             "telemetry_acceptance"?: ({
               "criteria"?: Array<{
@@ -108546,6 +108550,7 @@ export interface operations {
               "response_time_sla_ms"?: (number) | null;
               "response_time_sla_required_met_pct"?: (number) | null;
               "response_time_sla_status"?: string;
+              "response_time_sla_threshold_source"?: string;
               "result": string;
               "result_kind": string;
               "sla_ms"?: number;
@@ -108635,6 +108640,8 @@ export interface operations {
               "error_pct": number;
               "p95_ms": number;
               "percentile_quality"?: string;
+              "sla_eligible"?: (number) | null;
+              "sla_missed"?: (number) | null;
               "target_tps"?: number;
               "throughput_gap_pct"?: number;
               "throughput_target_missed"?: boolean;
@@ -108642,6 +108649,11 @@ export interface operations {
               "total_errors": number;
               "total_transactions": number;
               "tps": number;
+              "transactions"?: Record<string, {
+                "name"?: string;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
+              }>;
             }>;
             "telemetry_acceptance"?: ({
               "criteria": Array<{

@@ -8,6 +8,7 @@ import {
   sortMetricTableRows,
   ART_STD_DEV_BAND_KEY,
   ART_STD_DEV_VALUE_KEY,
+  SLA_MISSES_CHART_ID,
   buildArtStdDevBandData,
   buildLoadImpactCharts,
   buildPrometheusCharts,
@@ -38,6 +39,8 @@ import {
   prometheusChartData,
   rawGraphMetricKey,
   resolveSharedCursorTime,
+  resolveSharedSlaBreachBudgetPct,
+  resolveSingleTransactionLatencyTarget,
   resolveVisibleChartMetricKeys,
   responsePercentileChartId,
   RESPONSE_PERCENTILE_KEYS,
@@ -53,7 +56,7 @@ import {
   type ChartConfig,
 } from './testExecutionChartModel'
 import { routeLatencyDetailSeriesKey, routeLatencySeriesLabel } from './latencySeries'
-import { MAX_TRANSACTION_CHART_SERIES, transactionChartSeriesKey, transactionChartSeriesNames } from './transactionChartSeries'
+import { MAX_TRANSACTION_CHART_SERIES, omitTransactionChartSeries, transactionChartSeriesKey, transactionChartSeriesNames } from './transactionChartSeries'
 import { buildLoadImpactModel } from './loadImpactModel'
 
 describe('chartStateForMonitorPreset', () => {
@@ -1086,5 +1089,151 @@ describe('resolveVisibleChartMetricKeys and overlay availability', () => {
     expect(isOverlayMetricAvailable(importedStatTile, 'vusers')).toBe(false)
     expect(isOverlayMetricAvailable(importedStatTile, 'avgMs')).toBe(false)
     expect(isOverlayMetricAvailable(importedStatTile, 'tps')).toBe(false)
+  })
+
+  it('registers sla_misses, sums SLA counts across granularity buckets before deriving miss %, and resolves budget/target lines', () => {
+    const slaChart = chartConfigs.find(chart => chart.id === SLA_MISSES_CHART_ID)
+    expect(slaChart).toMatchObject({ id: 'sla_misses', title: 'SLA misses (%)', type: 'line-multi', totalKey: 'slaMissPct', domain: [0, 100] })
+    expect(chartPrimaryYAxisLabel(slaChart!)).toBe('SLA misses (%)')
+    expect(chartMetricRows(slaChart!, [], [], [], false, [], 'total', undefined, ['Checkout'])).toEqual([
+      expect.objectContaining({ key: 'slaMissPct', label: 'All SLA transactions', unit: '%' }),
+      expect.objectContaining({ key: transactionChartSeriesKey('Checkout', 'slaMissPct'), label: 'Checkout', unit: '%', kind: 'transaction' }),
+    ])
+    expect(defaultHiddenChartIds([slaChart!])).toEqual([SLA_MISSES_CHART_ID])
+    expect(defaultHiddenChartIds([slaChart!], [], [SLA_MISSES_CHART_ID])).toEqual([])
+
+    const unevenPoints: MetricsHistoryPoint[] = [
+      {
+        time: '00:00:00',
+        timestampMs: 0,
+        vusers: 10,
+        tps: 20,
+        avgMs: 50,
+        errorPct: 0,
+        p50: 40,
+        p90: 70,
+        p99: 90,
+        slaEligible: 100,
+        slaMissed: 0,
+        [transactionChartSeriesKey('Checkout', 'slaEligible')]: 100,
+        [transactionChartSeriesKey('Checkout', 'slaMissed')]: 0,
+      },
+      {
+        time: '00:00:01',
+        timestampMs: 1000,
+        vusers: 10,
+        tps: 1,
+        avgMs: 500,
+        errorPct: 0,
+        p50: 450,
+        p90: 550,
+        p99: 600,
+        slaEligible: 1,
+        slaMissed: 1,
+        [transactionChartSeriesKey('Checkout', 'slaEligible')]: 1,
+        [transactionChartSeriesKey('Checkout', 'slaMissed')]: 1,
+      },
+      {
+        time: '00:00:10',
+        timestampMs: 10000,
+        vusers: 10,
+        tps: 0,
+        avgMs: 0,
+        errorPct: 0,
+        p50: 0,
+        p90: 0,
+        p99: 0,
+        slaEligible: 0,
+        slaMissed: 0,
+        [transactionChartSeriesKey('Checkout', 'slaEligible')]: 0,
+        [transactionChartSeriesKey('Checkout', 'slaMissed')]: 0,
+      },
+    ]
+
+    const bucketed5s = aggregateByGranularity(unevenPoints, 5)
+    // Weighted ratio = (0 + 1) / (100 + 1) * 100 = 0.99%, never unweighted (0 + 100) / 2 = 50%.
+    expect(bucketed5s[0].slaEligible).toBe(101)
+    expect(bucketed5s[0].slaMissed).toBe(1)
+    expect(bucketed5s[0].slaMissPct).toBeCloseTo(0.99, 2)
+    expect(bucketed5s[0][transactionChartSeriesKey('Checkout', 'slaMissPct')]).toBeCloseTo(0.99, 2)
+    // Zero-eligible idle window stays undefined (gap), never 0.
+    expect(bucketed5s[1].slaMissPct).toBeUndefined()
+    expect(bucketed5s[1][transactionChartSeriesKey('Checkout', 'slaMissPct')]).toBeUndefined()
+
+    const bucketed60s = aggregateByGranularity(unevenPoints, 60)
+    expect(bucketed60s[0].slaMissPct).toBeCloseTo(0.99, 2)
+
+    const native = aggregateByGranularity(unevenPoints, 0)
+    expect(native[0].slaMissPct).toBe(0)
+    expect(native[1].slaMissPct).toBe(100)
+    expect(native[2].slaMissPct).toBeUndefined()
+
+    expect(
+      resolveSharedSlaBreachBudgetPct(['Checkout', 'Search'], {
+        buyers: {
+          default_required_met_pct: 95,
+          transactions: {
+            Checkout: { name: 'Checkout', threshold_ms: 500, required_met_pct: 95 },
+            Search: { name: 'Search', threshold_ms: 300, required_met_pct: 95 },
+          },
+        },
+      }),
+    ).toEqual({ requiredMetPct: 95, maxMissPct: 5 })
+
+    expect(
+      resolveSharedSlaBreachBudgetPct(['Checkout', 'Search'], {
+        buyers: {
+          default_required_met_pct: 95,
+          transactions: {
+            Checkout: { name: 'Checkout', threshold_ms: 500, required_met_pct: 95 },
+            Search: { name: 'Search', threshold_ms: 300, required_met_pct: 99 },
+          },
+        },
+      }),
+    ).toBeUndefined()
+
+    const latencyChart = chartConfigs.find(c => c.id === 'latency')!
+    const checkoutKey = transactionChartSeriesKey('Checkout', 'avgMs')
+    expect(
+      resolveSingleTransactionLatencyTarget(latencyChart, [checkoutKey], ['Checkout', 'Search'], {
+        buyers: { default_required_met_pct: 95, transactions: { Checkout: { name: 'Checkout', threshold_ms: 500 } } },
+        mobile: { default_required_met_pct: 95, transactions: { Checkout: { name: 'Checkout', threshold_ms: 500 } } },
+      }),
+    ).toEqual({ transactionName: 'Checkout', thresholdMs: 500 })
+
+    expect(
+      resolveSingleTransactionLatencyTarget(latencyChart, [checkoutKey], ['Checkout', 'Search'], {
+        buyers: { default_required_met_pct: 95, transactions: { Checkout: { name: 'Checkout', threshold_ms: 500 } } },
+        mobile: { default_required_met_pct: 95, transactions: { Checkout: { name: 'Checkout', threshold_ms: 900 } } },
+      }),
+    ).toBeUndefined()
+
+    const plainPoint: MetricsHistoryPoint = {
+      time: '10:00:00',
+      timestampMs: 1_000,
+      vusers: 2,
+      tps: 5,
+      avgMs: 50,
+      p50: 40,
+      p90: 60,
+      p99: 80,
+      errorPct: 0,
+    }
+    expect(omitTransactionChartSeries(plainPoint)).toBe(plainPoint)
+
+    const slaPoint: MetricsHistoryPoint = {
+      ...plainPoint,
+      slaEligible: 10,
+      slaMissed: 2,
+      slaMissPct: 20,
+      [transactionChartSeriesKey('Checkout', 'slaEligible')]: 10,
+      [transactionChartSeriesKey('Checkout', 'slaMissed')]: 2,
+      [transactionChartSeriesKey('Checkout', 'slaMissPct')]: 20,
+    }
+    const stripped = omitTransactionChartSeries(slaPoint)
+    expect(stripped.slaEligible).toBeUndefined()
+    expect(stripped.slaMissed).toBeUndefined()
+    expect(stripped.slaMissPct).toBeUndefined()
+    expect(stripped[transactionChartSeriesKey('Checkout', 'slaMissPct')]).toBeUndefined()
   })
 })

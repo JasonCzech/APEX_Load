@@ -543,7 +543,7 @@ function describeValue(path: string, value: unknown): Pick<EffectiveRuntimeEntry
       parts.push(`must meet ${value.required_met_pct}%`)
     }
     if (parts.length > 0) return { kind: 'value', text: parts.join(' · ') }
-    return { kind: 'cleared', text: 'Not set (inherits lower layer)' }
+    return { kind: 'cleared', text: 'Not set (inherits)' }
   }
   if (isPlainObject(value)) return { kind: 'value', text: describeObjectFields(path, value) }
   // A millisecond or byte value reads in its unit with the hint the editors show ("45000 ms (45 s)").

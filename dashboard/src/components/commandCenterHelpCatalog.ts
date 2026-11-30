@@ -41,6 +41,7 @@ const OPS_HELP_BY_TABLE_TAB: Record<CommandCenterHelpTableTab, WorkspaceHelpTopi
       'Compare named transactions across groups to spot slow steps, percentile tails, or localized failures before they skew the run average.',
     points: [
       'Multi-group runs show a separate row per group share when generators report group-level transaction breakdowns.',
+      'When response-time SLAs apply, inspect each transaction’s target, cumulative SLA missed %, and pass/fail status alongside the SLA misses (%) chart.',
       'Sort by P95, average response time, or errors to surface the slowest or least reliable flows first.',
       'Use the table filter to isolate a single transaction across all participating groups.',
     ],
