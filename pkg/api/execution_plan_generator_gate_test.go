@@ -850,7 +850,7 @@ func TestSequentialExecutionPlanRecoveryRetriesWithoutAUsableGenerator(t *testin
 	f.stage(t, testID, key)
 	// The entry was claimed and its test staged but not started (the orchestrator
 	// handed it to recovery, or the controller restarted).
-	f.runner.discardRehydratedSequentialPlanRun(runID)
+	f.runner.discardRehydratedSequentialPlanRun(runID, f.term)
 	err := f.runner.recoverSequentialExecutionPlanRunsWithTerm(f.term)
 	if !errors.Is(err, errNoUsableGenerator) {
 		t.Fatalf("recovery with no usable generator = %v, want errNoUsableGenerator", err)

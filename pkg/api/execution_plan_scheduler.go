@@ -957,19 +957,34 @@ func (tr *TestRunner) recoverExecutionPlanScheduleOccurrence(schedule *storage.E
 	if tr.execPlanRunStore == nil {
 		return fmt.Errorf("execution-plan run storage is not configured")
 	}
+	// While this process materializes the occurrence's run under this term,
+	// its running anchor (or the anchor it is about to write) is not an
+	// interrupted one; the next sweep finds the run finished. The hold is
+	// checked on both sides of the read, so either order works: a
+	// materialization that took its hold after the first check and wrote its
+	// anchor before the read still holds the run at the second one (or has
+	// released it, and the row is read again below).
 	if tr.executionPlanRunMaterializationHeld(occurrence.RunID, leaseTerm) {
-		// This process is materializing the occurrence's run under this term
-		// right now. Its running anchor is not an interrupted one; the next
-		// sweep finds the run finished. Checked before the run is read, so a
-		// read after a released hold sees the final transition.
 		return nil
 	}
 	run, err := tr.execPlanRunStore.GetExecutionPlanRun(occurrence.RunID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("load execution-plan run %s while recovering occurrence: %w", occurrence.RunID, err)
 	}
+	if tr.executionPlanRunMaterializationHeld(occurrence.RunID, leaseTerm) {
+		return nil
+	}
 	if run == nil || errors.Is(err, sql.ErrNoRows) {
 		return tr.materializeClaimedExecutionPlanScheduleOccurrence(schedule, occurrence, now, leaseTerm)
+	}
+	if strings.EqualFold(run.RunMode, "parallel") && strings.EqualFold(run.Status, "running") {
+		// The row may predate a final transition made and released between
+		// the read and the second check; never close the run from it.
+		current, loadErr := tr.execPlanRunStore.GetExecutionPlanRun(run.ID)
+		if loadErr != nil || current == nil {
+			return fmt.Errorf("reload running parallel execution-plan run %s while recovering occurrence: %w", run.ID, firstNonNilError(loadErr, sql.ErrNoRows))
+		}
+		run = current
 	}
 
 	// A sequential running anchor is rehydrated independently from its persisted

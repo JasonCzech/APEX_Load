@@ -429,6 +429,9 @@ func (tr *TestRunner) startExecutionPlanRunWithIDAndTermActor(plan *storage.Exec
 		return tr.loadExistingExecutionPlanRun(runID, plan.ID, plan.ProjectID, "sequential")
 	}
 	st.revision = initialRun.Revision
+	if hook := tr.sequentialPlanBeforeRegisterHook; hook != nil {
+		hook(st.runID)
+	}
 	tr.seqMu.Lock()
 	if tr.seqPlanRuns == nil {
 		tr.seqPlanRuns = make(map[string]*seqPlanRunState)
@@ -436,9 +439,11 @@ func (tr *TestRunner) startExecutionPlanRunWithIDAndTermActor(plan *storage.Exec
 	if tr.seqPlanByTest == nil {
 		tr.seqPlanByTest = make(map[string]string)
 	}
-	if existing := tr.seqPlanRuns[st.runID]; existing != nil && existing.leaseTerm != leaseTerm {
-		// The term ended after the anchor was written and a later term's
-		// recovery has already taken the run over: it is that term's now.
+	if existing := tr.seqPlanRuns[st.runID]; (existing != nil && existing.leaseTerm != leaseTerm) || !tr.executionLeaseTermCurrent(leaseTerm) {
+		// The term ended after the anchor was written. Its writes are fenced,
+		// so it must not own the run in memory: the anchor was durable before
+		// the term ended, and the next term's recovery lists it and takes the
+		// run over (or already has, and the state here is that term's).
 		tr.seqMu.Unlock()
 		return nil, errNotExecutionLeader
 	}
@@ -592,9 +597,13 @@ func (tr *TestRunner) enqueueExecutionPlanRunRecordRetryAfterWithTerm(run *stora
 // enqueueExecutionPlanRunRecordRetryAfterWithTerm for a writer that hands its
 // materialization hold (holdExecutionPlanRunMaterialization) to the retry: the
 // retry worker owns the run's next transition, so release runs when it exits,
-// or at once when no worker starts.
+// or at once when no worker starts. A holding worker that exits without
+// committing leaves the run's row as it was, typically still running, and a
+// recovery pass of this term skipped it while it was held: it asks for a pass
+// once the hold is released.
 func (tr *TestRunner) enqueueExecutionPlanRunRecordRetryHoldingWithTerm(run *storage.ExecutionPlanRun, afterCommit func(), leaseTerm executionLeaseTerm, release func()) {
-	if release == nil {
+	holding := release != nil
+	if !holding {
 		release = func() {}
 	}
 	if run == nil || !tr.executionLeaseTermCurrent(leaseTerm) {
@@ -608,7 +617,13 @@ func (tr *TestRunner) enqueueExecutionPlanRunRecordRetryHoldingWithTerm(run *sto
 		return
 	}
 	go func() {
-		defer release()
+		committed := false
+		defer func() {
+			release()
+			if holding && !committed {
+				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+			}
+		}()
 		defer tr.endExecutionPlanRetry(key)
 		delay := executionPlanRetryInitialDelay
 		for tr.executionPlanRetryAllowed(leaseTerm) {
@@ -616,6 +631,7 @@ func (tr *TestRunner) enqueueExecutionPlanRunRecordRetryHoldingWithTerm(run *sto
 				return
 			}
 			if err := tr.persistExecutionPlanRunDurableWithTerm(snapshot, leaseTerm); err == nil {
+				committed = true
 				if afterCommit != nil {
 					afterCommit()
 				}
@@ -837,7 +853,7 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 				// Hand the run to the sequential recovery retry, which
 				// rehydrates it from that row and starts the test once
 				// admission succeeds.
-				tr.discardRehydratedSequentialPlanRun(runID)
+				tr.discardRehydratedSequentialPlanRun(runID, leaseTerm)
 				tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
 				return nil
 			}

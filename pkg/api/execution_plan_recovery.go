@@ -63,6 +63,7 @@ func (tr *TestRunner) recoverSequentialExecutionPlanRunsWithTerm(leaseTerm execu
 	if !tr.holdsExecutionLeadership() || !tr.executionLeaseTermCurrent(leaseTerm) {
 		return errNotExecutionLeader
 	}
+	tr.dropEndedTermSequentialPlanRuns(leaseTerm)
 	runs, err := tr.runningSequentialExecutionPlanRuns()
 	if err != nil {
 		return executionPlanPersistenceError("load running execution-plan runs for recovery", err)
@@ -115,11 +116,11 @@ func (tr *TestRunner) recoverSequentialExecutionPlanRunsWithTerm(leaseTerm execu
 			// provisional state from the durable row and resume it. Discard only
 			// after actual lease loss.
 			if tr.holdsExecutionLeadership() {
-				tr.finishSequentialRecoveryAction(action.runID)
+				tr.finishSequentialRecoveryAction(action.runID, action.leaseTerm)
 				continue
 			}
-			tr.finishSequentialRecoveryAction(action.runID)
-			tr.discardRehydratedSequentialPlanRun(action.runID)
+			tr.finishSequentialRecoveryAction(action.runID, action.leaseTerm)
+			tr.discardRehydratedSequentialPlanRun(action.runID, action.leaseTerm)
 			recoveryErr = errors.Join(recoveryErr, errNotExecutionLeader)
 			continue
 		}
@@ -129,13 +130,13 @@ func (tr *TestRunner) recoverSequentialExecutionPlanRunsWithTerm(leaseTerm execu
 			// persistence) must discard the provisional rehydration so the outer
 			// recovery retry can reconstruct and resume it again.
 			if !tr.sequentialRecoveryActionHasOwnedRetry(action) {
-				tr.discardRehydratedSequentialPlanRun(action.runID)
+				tr.discardRehydratedSequentialPlanRun(action.runID, action.leaseTerm)
 			} else {
-				tr.finishSequentialRecoveryAction(action.runID)
+				tr.finishSequentialRecoveryAction(action.runID, action.leaseTerm)
 			}
 			recoveryErr = errors.Join(recoveryErr, err)
 		} else {
-			tr.finishSequentialRecoveryAction(action.runID)
+			tr.finishSequentialRecoveryAction(action.runID, action.leaseTerm)
 		}
 	}
 	if tr.isExecutionLeader() {
@@ -146,6 +147,43 @@ func (tr *TestRunner) recoverSequentialExecutionPlanRunsWithTerm(leaseTerm execu
 		}
 	}
 	return recoveryErr
+}
+
+// dropEndedTermSequentialPlanRuns forgets the in-memory state of every
+// sequential run registered under a term other than leaseTerm, which must be
+// current. Such a term has ended: its writes are fenced, its retries stop, and
+// its runs' terminal hooks no longer advance them, so the state would only
+// stand in the way of this term's recovery (rehydration would skip a run that
+// looks owned). A run still running durably is rehydrated under leaseTerm by
+// the pass that called this; one that is not was finished by another writer.
+func (tr *TestRunner) dropEndedTermSequentialPlanRuns(leaseTerm executionLeaseTerm) {
+	if tr == nil {
+		return
+	}
+	tr.seqMu.Lock()
+	defer tr.seqMu.Unlock()
+	if len(tr.seqPlanRuns) == 0 || !tr.executionLeaseTermCurrent(leaseTerm) {
+		return
+	}
+	var ended map[string]struct{}
+	for runID, st := range tr.seqPlanRuns {
+		if st == nil || st.leaseTerm == leaseTerm {
+			continue
+		}
+		if ended == nil {
+			ended = make(map[string]struct{})
+		}
+		ended[runID] = struct{}{}
+		delete(tr.seqPlanRuns, runID)
+	}
+	if len(ended) == 0 {
+		return
+	}
+	for testID, runID := range tr.seqPlanByTest {
+		if _, ok := ended[runID]; ok {
+			delete(tr.seqPlanByTest, testID)
+		}
+	}
 }
 
 // holdExecutionPlanRunMaterialization marks runID as being started or
@@ -464,12 +502,24 @@ func (tr *TestRunner) rehydrateSequentialExecutionPlanRun(run *storage.Execution
 	}
 
 	tr.seqMu.Lock()
+	if !tr.executionLeaseTermCurrent(leaseTerm) {
+		// A pass of an ended term never replaces state: the state may be the
+		// current term's.
+		tr.seqMu.Unlock()
+		return sequentialPlanRecoveryAction{}, false, errNotExecutionLeader
+	}
 	if existing, exists := tr.seqPlanRuns[run.ID]; exists {
-		if !existing.rehydrated || existing.recovering || tr.sequentialRecoveryRetryOwnedLocked(existing) {
+		// State registered under another term belongs to a term that has
+		// ended (leaseTerm is current): a start, a rehydration or a retry of
+		// that term can no longer write the run, and its terminal hook no
+		// longer advances it. However it got here, it is stale and replaced.
+		// Only state of this term is left to the live start, the recovery
+		// pass or the retry that owns it.
+		if existing.leaseTerm == leaseTerm && (!existing.rehydrated || existing.recovering || tr.sequentialRecoveryRetryOwnedLocked(existing)) {
 			tr.seqMu.Unlock()
 			return sequentialPlanRecoveryAction{}, false, nil
 		}
-		// Replace stale in-memory recovery state from the latest durable row.
+		// Replace stale in-memory state from the latest durable row.
 		for testID, mappedRunID := range tr.seqPlanByTest {
 			if mappedRunID == run.ID {
 				delete(tr.seqPlanByTest, testID)
@@ -548,7 +598,7 @@ func (tr *TestRunner) haltUnrecoverableSequentialExecutionPlanRun(run *storage.E
 	if err := tr.persistExecutionPlanRunDurableWithTerm(&halted, leaseTerm); err != nil {
 		return executionPlanPersistenceError("halt unrecoverable execution-plan run "+run.ID, err)
 	}
-	tr.discardRehydratedSequentialPlanRun(run.ID)
+	tr.discardRehydratedSequentialPlanRun(run.ID, leaseTerm)
 	tr.broadcastExecutionPlanEvent("execution_plan_run_finished", &halted, nil)
 	slog.Warn("halted unrecoverable sequential execution-plan run for operator review", "run_id", run.ID, "error", cause)
 	return nil
@@ -810,9 +860,11 @@ func (tr *TestRunner) sequentialRecoveryRetryOwnedLocked(st *seqPlanRunState) bo
 	return false
 }
 
-func (tr *TestRunner) finishSequentialRecoveryAction(runID string) {
+// finishSequentialRecoveryAction ends the recovery of runID by a pass under
+// leaseTerm. State another term registered since is left alone.
+func (tr *TestRunner) finishSequentialRecoveryAction(runID string, leaseTerm executionLeaseTerm) {
 	tr.seqMu.Lock()
-	if st := tr.seqPlanRuns[runID]; st != nil {
+	if st := tr.seqPlanRuns[runID]; st != nil && st.leaseTerm == leaseTerm {
 		st.recovering = false
 	}
 	tr.seqMu.Unlock()
@@ -831,8 +883,15 @@ func (tr *TestRunner) sequentialRecoveryActionHasOwnedRetry(action sequentialPla
 	return false
 }
 
-func (tr *TestRunner) discardRehydratedSequentialPlanRun(runID string) {
+// discardRehydratedSequentialPlanRun forgets the in-memory state of runID that
+// was registered under leaseTerm. A late caller of an ended term never drops
+// the state a later term's recovery has registered since.
+func (tr *TestRunner) discardRehydratedSequentialPlanRun(runID string, leaseTerm executionLeaseTerm) {
 	tr.seqMu.Lock()
+	if st := tr.seqPlanRuns[runID]; st != nil && st.leaseTerm != leaseTerm {
+		tr.seqMu.Unlock()
+		return
+	}
 	delete(tr.seqPlanRuns, runID)
 	for testID, mappedRunID := range tr.seqPlanByTest {
 		if mappedRunID == runID {

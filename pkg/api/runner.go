@@ -381,6 +381,10 @@ type TestRunner struct {
 	// parallel materialization has created its tests and before it persists
 	// the run's final transition.
 	parallelPlanBeforeFinalTransitionHook func(runID string)
+	// sequentialPlanBeforeRegisterHook, when set by a test, runs after a
+	// sequential start has written its running anchor and before it registers
+	// the run's in-memory state.
+	sequentialPlanBeforeRegisterHook func(runID string)
 	// executionPlanStarts serializes starting runs of one plan, so the overlap
 	// policy's check and the new run's anchor cannot interleave with another
 	// start of the same plan.
