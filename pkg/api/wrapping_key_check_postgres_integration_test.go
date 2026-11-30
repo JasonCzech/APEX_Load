@@ -83,3 +83,12 @@ func TestRotatedInstallationAcceptsItsCurrentKeyPostgres(t *testing.T) {
 		return store
 	})
 }
+
+// HA-05 on PostgreSQL: a controller with no wrapping key walks every store
+// before it concludes that the installation requires no key.
+func TestKeylessRequirementCheckWalksEveryStorePostgres(t *testing.T) {
+	checkKeylessRequirementCheckWalksEveryStore(t, func(t *testing.T) *storage.SQLiteStore {
+		store, _, _ := openContentRefreshPostgres(t)
+		return store
+	})
+}

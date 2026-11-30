@@ -63,7 +63,9 @@ import (
 //   - A controller with no wrapping key opens nothing sealed: it does not
 //     contend while the installation has a canary or, with none, sealed data
 //     (errInstallationWrappingKeyMissing), unless a REBIND made without a key
-//     marked the installation keyless. Once it contends, a background check
+//     marked the installation keyless. It contends only once it has walked
+//     every store to its end (the same windows, advanced step by step) and
+//     found nothing sealed. Once it contends, a background check
 //     keeps it from contending again when a canary appears.
 //   - A configured PREVIOUS key (keywrap.NewConfiguredKeyWrapper builds a ring)
 //     that opens no canary gets one sealed under it. This is how a rotation
@@ -504,12 +506,20 @@ func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywra
 	// Evidence found by any probe of this process stays evidence: a later
 	// window that happens to hold no sealed item must not let a key that
 	// opened nothing record the first canary (the walking sample changes on
-	// every recheck).
+	// every recheck). The walking windows move on only after a probe that
+	// completed: one that fails (a key service outage while opening the
+	// sample, a timeout) leaves them where they were, so the next probe
+	// samples the same windows instead of skipping them for a whole cycle.
+	sampled := false
+	var nextCursors storage.SealedKeySampleCursors
 	defer func() {
 		if err != nil {
 			return
 		}
 		s.wrappingKey.mu.Lock()
+		if sampled {
+			s.wrappingKey.sampleCursors = nextCursors
+		}
 		if found.sealedEvidence() > 0 {
 			s.wrappingKey.sealedEvidenceSeen = true
 		}
@@ -577,10 +587,12 @@ func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywra
 			}
 		}
 	}
-	stored, err := s.storedSealedKeyEnvelopes(ctx, storedSealedSamplesPerSource)
+	stored, next, err := s.storedSealedKeyEnvelopes(ctx, storedSealedSamplesPerSource)
 	if err != nil {
 		return found, err
 	}
+	sampled = true
+	nextCursors = next
 	for i, sealed := range stored {
 		if i >= maxStoredSealedProbes {
 			break
@@ -724,31 +736,31 @@ type storedSealedEnvelope struct {
 // store the installation's key wrapper seals besides runs, from bounded
 // windows of the store's rows (see storage.SampleSealedKeys), each with the
 // binding its store seals it with. Each call resumes walking the stores where
-// this controller's previous call stopped, so successive checks see every
-// row. A sample that cannot be decoded, or whose store this build does not
-// know, is left out. Nothing is opened here.
-func (s *Server) storedSealedKeyEnvelopes(ctx context.Context, perSource int) ([]storedSealedEnvelope, error) {
+// this controller's previous completed probe stopped, and returns where the
+// next one resumes (next, nil when the store has no sampler), which the probe
+// records only once it has tried every envelope (a probe that fails, as on a
+// key service outage, samples the same windows again), so successive checks
+// see every row. A sample that cannot be decoded, or whose store this build
+// does not know, is left out. Nothing is opened here.
+func (s *Server) storedSealedKeyEnvelopes(ctx context.Context, perSource int) (envelopes []storedSealedEnvelope, next storage.SealedKeySampleCursors, err error) {
 	sampler, ok := s.store.(installationSealedKeySampler)
 	if !ok || sampler == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	s.wrappingKey.mu.Lock()
 	cursors := s.wrappingKey.sampleCursors
 	s.wrappingKey.mu.Unlock()
 	sampled, err := sampler.SampleSealedKeys(ctx, storage.SealedKeySampleRequest{PerSource: perSource, Cursors: cursors})
 	if err != nil {
-		return nil, fmt.Errorf("read the installation's sealed stores: %w", err)
+		return nil, nil, fmt.Errorf("read the installation's sealed stores: %w", err)
 	}
-	s.wrappingKey.mu.Lock()
-	s.wrappingKey.sampleCursors = sampled.Cursors
-	s.wrappingKey.mu.Unlock()
-	envelopes := make([]storedSealedEnvelope, 0, len(sampled.Samples))
+	envelopes = make([]storedSealedEnvelope, 0, len(sampled.Samples))
 	for _, sample := range sampled.Samples {
 		if envelope, ok := storedSealedKeyEnvelope(sample); ok {
 			envelopes = append(envelopes, envelope)
 		}
 	}
-	return envelopes, nil
+	return envelopes, sampled.Cursors, nil
 }
 
 // storedSealedKeyEnvelope is sample's wrapped key and the binding its store
@@ -837,6 +849,12 @@ type wrappingKeyCheck struct {
 	// sampleCursors is where the next store sample of the sealed-data probe
 	// resumes walking each store (storage.SampleSealedKeys).
 	sampleCursors storage.SealedKeySampleCursors
+	// keylessCursors and keylessEnded are the walk of a controller with no
+	// wrapping key (installationRequiresWrappingKey): where its next store
+	// sample resumes, and the stores it has walked to the end since the walk
+	// began.
+	keylessCursors storage.SealedKeySampleCursors
+	keylessEnded   map[storage.SealedKeySource]bool
 	// sealedEvidenceSeen is set once a probe of this process found sealed
 	// evidence (sealedDataProbeResult.evidenceSeen).
 	sealedEvidenceSeen bool
@@ -1162,24 +1180,28 @@ const keylessInstallationCanaries = `{"canaries":[],"keyless":true}`
 // key must not contend ("" when it may): the installation has key canaries,
 // or, with none and not marked keyless, holds sealed data (what stored runs
 // sealed, or a wrapped data key of another store). One sealed item is enough,
-// so the store sample stops at the first store holding one; it reads the
-// same windows as the keyed probe's first sample (storage.SampleSealedKeys),
-// so sealed data that only lies outside them is not seen. With canariesOnly
-// it reads only the canaries. It ends after the requirement timeout
-// (wrappingKeyRequirementTimeout), an error the callers retry like any other
-// failed read.
-func (s *Server) installationRequiresWrappingKey(ctx context.Context, store installationKeyCanaryStore, canariesOnly bool) (string, error) {
+// so each store sample stops at the first store holding one. The stores are
+// walked across calls like the keyed probe's sample (storage.SampleSealedKeys):
+// each call reads the next windows of each store, resuming where the previous
+// call stopped, and "no requirement" is concluded only once every store has
+// been walked to its end with nothing sealed found; until then walking is
+// set (and the reason is ""), and the caller checks again. A call that finds
+// a requirement starts the walk over, and a failed call leaves it where it
+// was. With canariesOnly it reads only the canaries, and never walks. Each
+// call ends after the requirement timeout (wrappingKeyRequirementTimeout), an
+// error the callers retry like any other failed read.
+func (s *Server) installationRequiresWrappingKey(ctx context.Context, store installationKeyCanaryStore, canariesOnly bool) (reason string, walking bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, s.wrappingKey.requirementTimeout())
 	defer cancel()
 	_, set, err := loadInstallationKeyCanariesContext(ctx, store)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if len(set.Canaries) > 0 {
-		return fmt.Sprintf("the installation has %d wrapping key canaries", len(set.Canaries)), nil
+		return fmt.Sprintf("the installation has %d wrapping key canaries", len(set.Canaries)), false, nil
 	}
 	if set.Keyless || canariesOnly {
-		return "", nil
+		return "", false, nil
 	}
 	runItems := 0
 	if s.runner != nil {
@@ -1190,22 +1212,50 @@ func (s *Server) installationRequiresWrappingKey(ctx context.Context, store inst
 		s.runner.mu.RUnlock()
 	}
 	if runItems > 0 {
-		return fmt.Sprintf("stored runs hold %d sealed item(s)", runItems), nil
+		s.wrappingKey.restartKeylessWalk()
+		return fmt.Sprintf("stored runs hold %d sealed item(s)", runItems), false, nil
 	}
 	sampler, ok := s.store.(installationSealedKeySampler)
 	if !ok || sampler == nil {
-		return "", nil
+		return "", false, nil
 	}
-	sampled, err := sampler.SampleSealedKeys(ctx, storage.SealedKeySampleRequest{PerSource: 1, First: true})
+	s.wrappingKey.mu.Lock()
+	cursors := s.wrappingKey.keylessCursors
+	s.wrappingKey.mu.Unlock()
+	sampled, err := sampler.SampleSealedKeys(ctx, storage.SealedKeySampleRequest{PerSource: 1, First: true, Cursors: cursors})
 	if err != nil {
-		return "", fmt.Errorf("read the installation's sealed stores: %w", err)
+		return "", false, fmt.Errorf("read the installation's sealed stores: %w", err)
 	}
 	if len(sampled.Samples) > 0 {
 		// Any wrapped key counts, even one this build could not decode: the
 		// row was sealed under a key.
-		return fmt.Sprintf("the %s store holds sealed data", strings.ReplaceAll(string(sampled.Samples[0].Source), "_", " ")), nil
+		s.wrappingKey.restartKeylessWalk()
+		return fmt.Sprintf("the %s store holds sealed data", strings.ReplaceAll(string(sampled.Samples[0].Source), "_", " ")), false, nil
 	}
-	return "", nil
+	s.wrappingKey.mu.Lock()
+	defer s.wrappingKey.mu.Unlock()
+	s.wrappingKey.keylessCursors = sampled.Cursors
+	if s.wrappingKey.keylessEnded == nil {
+		s.wrappingKey.keylessEnded = map[storage.SealedKeySource]bool{}
+	}
+	for _, source := range sampled.Ended {
+		s.wrappingKey.keylessEnded[source] = true
+	}
+	if len(s.wrappingKey.keylessEnded) < storage.SealedKeySampleStores {
+		return "", true, nil
+	}
+	// Every store was walked to its end: the walk is complete, and a later
+	// call starts it over.
+	s.wrappingKey.keylessCursors, s.wrappingKey.keylessEnded = nil, nil
+	return "", false, nil
+}
+
+// restartKeylessWalk starts the walk of installationRequiresWrappingKey over
+// from the beginning of every store.
+func (c *wrappingKeyCheck) restartKeylessWalk() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.keylessCursors, c.keylessEnded = nil, nil
 }
 
 // markInstallationKeyless applies a rebind requested by a controller with no
@@ -1230,7 +1280,11 @@ func markInstallationKeyless(store installationKeyCanaryStore) (bool, error) {
 // controller with no wrapping key: it waits, reporting the mismatch
 // (errInstallationWrappingKeyMissing), while the installation requires a key
 // (installationRequiresWrappingKey), and returns true once a check completes
-// that finds it does not. A check that cannot be made is retried and never
+// that finds it does not: one whose walk of every store to its end found
+// nothing sealed. The walk's steps follow one another at once (each a bounded
+// read of each store), so an installation with large stores takes longer to
+// conclude; a requirement found is rechecked every recheck interval, the walk
+// starting over. A check that cannot be made is retried and never
 // lets the controller contend (fail closed); after
 // wrappingKeyCheckTransientGrace of failures with no requirement seen,
 // readiness reports errInstallationWrappingKeyRequirementUnknown. rebind (a
@@ -1241,7 +1295,7 @@ func (s *Server) awaitInstallationWithoutWrappingKey(ctx context.Context, store 
 		slog.Warn("this controller has no wrapping key: the installation's wrapping key canaries will be removed and controllers without a key allowed to contend; what the installation's key sealed cannot be opened by them. Stop the other controllers first, and unset the variable once this controller has started", "env", wrappingKeyRebindEnvVar)
 	}
 	var transientSince time.Time
-	requirementSeen, unknownReported := false, false
+	requirementSeen, unknownReported, walkReported := false, false, false
 	delay := time.Second
 	for {
 		wait := delay
@@ -1256,11 +1310,21 @@ func (s *Server) awaitInstallationWithoutWrappingKey(ctx context.Context, store 
 				slog.Warn("marked the installation keyless: controllers without a wrapping key may contend", "env", wrappingKeyRebindEnvVar)
 			}
 		}
-		reason := ""
+		reason, walking := "", false
 		if err == nil && !rebind {
-			reason, err = s.installationRequiresWrappingKey(ctx, store, false)
+			reason, walking, err = s.installationRequiresWrappingKey(ctx, store, false)
 		}
 		switch {
+		case err == nil && walking:
+			// The walk goes on at once: each step is a bounded read, and the
+			// controller does not contend until it ends. A recorded unknown
+			// requirement stays until the walk concludes.
+			transientSince = time.Time{}
+			if !walkReported {
+				slog.Info("this controller has no wrapping key: checking every store of the installation for sealed data before contending for execution leadership")
+				walkReported = true
+			}
+			wait = 0
 		case err != nil || rebind:
 			if transientSince.IsZero() {
 				transientSince = time.Now()
@@ -1340,7 +1404,7 @@ func (s *Server) watchKeylessInstallation(ctx context.Context, store installatio
 				return
 			case <-timer.C:
 			}
-			reason, err := s.installationRequiresWrappingKey(ctx, store, true)
+			reason, _, err := s.installationRequiresWrappingKey(ctx, store, true)
 			if err != nil {
 				if ctx.Err() != nil {
 					return

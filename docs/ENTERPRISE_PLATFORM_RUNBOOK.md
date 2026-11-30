@@ -676,7 +676,8 @@ project secrets, the 64 most recently updated secrets of the last projects by
 ID), and a walking window of the next 256 rows in primary-key order, which
 starts at the beginning of the store and, at every recheck by the same
 controller, resumes after the last row the previous check read, starting over
-once it reaches the end. Run live tables read 4 rows in each window (of which
+once it reaches the end. Run live tables read 4 rows in each window, so a first
+check reads their first 4 and last 4 rows by ID (of which
 the database keeps only the first 4 KiB of the seed metadata; on SQLite that
 still loads each row's whole seed metadata, about 8 MiB at most per check), and
 sessions only the 64 expiring last. Of the rows read, the newest that hold a
@@ -685,7 +686,9 @@ last update, a business key's or live table's creation); a store whose windows
 hold no wrapped key contributes nothing to that check. The sample is
 deterministic: the same rows give the same sample at the same recheck, and a
 controller's restart starts each walk over. Each store's read is bounded to 5
-seconds. Only the wrapped data keys
+seconds. A check that fails (for example a key service outage while the
+sampled keys are opened) does not move the walking windows on: the next check
+samples the same rows. Only the wrapped data keys
 are opened, never the values they seal, and the whole probe is bounded to a
 minute (a probe that runs out of time is retried like a key service that cannot
 be reached). Import artifacts
@@ -758,16 +761,22 @@ a key canary or, with none, sealed data (what a stored run sealed, or a wrapped
 data key of a store above): it logs `refusing execution leadership: this
 controller has no wrapping key` with the remediation and reports `not_ready`
 (`reason: wrapping_key_missing`), rechecking every 30 seconds. Configure the
-installation's key on it. One sealed item is enough, so its store sample stops
-at the first store whose windows hold one, and it reads the same windows as a
-keyed controller's first check (the last rows and the first 256 rows of each
-store in primary-key order; it does not walk): with no canary yet, sealed data
-that lies only outside those windows is not seen, and a controller without a
-key may then contend, until a keyed controller's first check records a canary
-(below). Configure the key on every controller of an installation that uses
-one rather than relying on this check. The check is bounded by the time each
+installation's key on it. With no canary, it walks every store before it
+contends: each step reads the same windows as a keyed controller's check (the
+last 64 rows of each store and the next 256 in primary-key order; for run live
+tables the last 4 and the next 4, so a first step reads their first 4 and last
+4 rows by ID; for sessions the 64 expiring last), the next step resuming where
+the previous one stopped, and it contends only once every store has been read
+to its end with nothing sealed found. The steps follow one another at once, each
+a bounded read through an index, so an installation with large stores takes
+longer to conclude (a store of N rows takes about N/256 steps, run live tables
+N/4). One sealed item is enough, so a step stops at the first store whose
+windows hold one; the controller then refuses, and its next check, 30 seconds
+later, walks from the beginning again. A step that fails leaves the walk where
+it was. Configure the key on every controller of an installation that uses
+one rather than relying on this check. Each step is bounded by the time each
 store's read may take (5 seconds each, 45 seconds with the canary reads), so a
-slow but working database completes it. When it cannot complete (the database
+slow but working database completes it. When a step cannot complete (the database
 does not answer in time) the controller does not contend: it fails closed,
 retrying with a backoff of up to 10 seconds, and after 30 seconds of failures
 logs `refusing execution leadership: this controller has no wrapping key and

@@ -202,6 +202,34 @@ func checkSealedKeySamplesWalkTheStore(t *testing.T, store *SQLiteStore) {
 	if found, _ := sampledProjectSecrets(t, store, next); len(found) != 0 {
 		t.Fatalf("the walk did not start over: %+v", found)
 	}
+	// A store is listed as ended by the call whose walking window reaches the
+	// end of its index; the empty stores, and sessions (no walking window), at
+	// every call.
+	ended := func(cursors SealedKeySampleCursors) (map[SealedKeySource]bool, SealedKeySampleCursors) {
+		t.Helper()
+		set, err := store.SampleSealedKeys(context.Background(), SealedKeySampleRequest{PerSource: 2, Cursors: cursors})
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed := map[SealedKeySource]bool{}
+		for _, source := range set.Ended {
+			if listed[source] {
+				t.Fatalf("%s listed twice: %v", source, set.Ended)
+			}
+			listed[source] = true
+		}
+		return listed, set.Cursors
+	}
+	walked, cursors := ended(nil)
+	if walked[SealedKeyProjectSecret] || len(walked) != SealedKeySampleStores-1 {
+		t.Fatalf("ended at the first call = %v, want every store but project secrets", walked)
+	}
+	if walked, _ = ended(cursors); !walked[SealedKeyProjectSecret] || len(walked) != SealedKeySampleStores {
+		t.Fatalf("ended at the second call = %v, want every store", walked)
+	}
+	if set, err := store.SampleSealedKeys(context.Background(), SealedKeySampleRequest{PerSource: 1, First: true, Cursors: cursors}); err != nil || len(set.Samples) != 1 || len(set.Ended) != 1 || set.Ended[0] != SealedKeyProjectSecret {
+		t.Fatalf("a First call stopping at project secrets = %+v, %v; want only that store listed", set, err)
+	}
 
 	// Keyed rows in the tail window: the newest two of them, at the first
 	// call.
