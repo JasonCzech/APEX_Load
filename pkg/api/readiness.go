@@ -809,7 +809,7 @@ func cacheBackendProbeFailureVerdict(info CacheBackendInfo, reason string, wasRe
 
 // cacheBackendUnreachableMessage names what a controller without its shared
 // cache loses, so a degraded readiness says why it is degraded.
-const cacheBackendUnreachableMessage = "shared cache is unreachable: live updates from other controllers stop, and mutations sent with an Idempotency-Key, service-account API keys under a rate limit, and the CI token exchange are refused until it returns (run stop and abort, sign-in, and generator reconnects still work); the execution lease and stored data are unaffected"
+const cacheBackendUnreachableMessage = "shared cache is unreachable: live updates from other controllers stop, and mutations sent with an Idempotency-Key, service-account API keys under a rate limit, and the CI token exchange are refused until it returns (run, CI and remote-run stops and aborts, execution-plan run stops, sign-in, and generator reconnects still work); the execution lease and stored data are unaffected"
 
 func cacheProbeFailureReason(ctx context.Context, err error, info CacheBackendInfo) string {
 	if info.ConfigError != "" {

@@ -1692,10 +1692,12 @@ type goalControllerState struct {
 	// syncGoalThroughputCaps); it is released with the run's goal state.
 	capSync sync.Mutex
 	// capRetryArmed is set while a retry of caps a generator's epoch fence
-	// refused is scheduled, and capRetries counts the consecutive retries
-	// (see scheduleGoalThroughputCapRetry).
-	capRetryArmed atomic.Bool
-	capRetries    atomic.Int32
+	// refused is scheduled, and capFenceEpisodes counts each shard's retries
+	// under the current term (see claimThroughputCapRetry). Both are
+	// guarded by capRetryMu.
+	capRetryMu       sync.Mutex
+	capRetryArmed    bool
+	capFenceEpisodes map[string]goalThroughputCapFenceEpisode
 	// liveTableEmpties is each live table's empty-outcome count at the last
 	// scale-up check, liveTableNote the starvation reported with it, and
 	// liveTableHolding whether that check held the scale-up.

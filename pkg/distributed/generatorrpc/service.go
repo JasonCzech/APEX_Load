@@ -950,11 +950,13 @@ type Service struct {
 
 	mu       sync.RWMutex
 	adjustMu sync.Mutex
-	// throughputCapMu serializes SetThroughputCap's fence check and engine
-	// write, so a cap that passed an older term's fence cannot land after a
-	// later term's cap. Taken before mu, never while holding it.
-	throughputCapMu sync.Mutex
-	generatorID     string
+	// throughputCapLocks serializes SetThroughputCap's fence check and engine
+	// write per run, so a cap that passed an older term's fence cannot land
+	// after a later term's cap for the same run, while a slow engine of one run
+	// does not hold up another run's caps. Taken before mu, never while holding
+	// it.
+	throughputCapLocks throughputCapRunLocks
+	generatorID        string
 	// now is the service's time source. Execution-epoch expiry reads it, so
 	// tests can drive lapse deterministically via WithClock. Always call
 	// nowTime() rather than this field directly; it may be nil.

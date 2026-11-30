@@ -501,7 +501,7 @@ func enforceServiceAccountRateLimit(w http.ResponseWriter, r *http.Request, stor
 	}
 	key := "service-account:" + account.ID
 	allowed, remaining, err := store.AllowRateLimit(r.Context(), key, limit, time.Minute)
-	if err != nil && fallback != nil && r.Context().Err() == nil && isServiceAccountRunStopRequest(r) {
+	if err != nil && fallback != nil && r.Context().Err() == nil && isRunStopRequest(r) {
 		// A run must stay stoppable while Redis/Valkey is down (HA-09): its
 		// stop is metered by this controller alone until the store returns.
 		allowed, remaining, err = fallback(r.Context(), "service_account_run_stop", key, limit, time.Minute, err)
@@ -543,9 +543,11 @@ func enforceIdempotencyKey(w http.ResponseWriter, r *http.Request, store Idempot
 	}
 	// A run stop or abort is idempotent on its run: repeating one on a
 	// stopping or ended run changes nothing and answers 200 with the run's
-	// status, which a retry needs more than this layer's 409. Skipping the
-	// reservation also keeps a run stoppable while Redis/Valkey is down
-	// (HA-09), without waiting out the cache timeout first.
+	// status (a plan run stop answers 409 once every test of the plan run has
+	// ended, as this layer would for a repeated key), which a retry needs more
+	// than this layer's 409. Skipping the reservation also keeps a run
+	// stoppable while Redis/Valkey is down (HA-09), without waiting out the
+	// cache timeout first.
 	if isRunStopRequest(r) {
 		return nil, true
 	}
@@ -573,18 +575,24 @@ func enforceIdempotencyKey(w http.ResponseWriter, r *http.Request, store Idempot
 }
 
 // runStopRoutePatterns are the routes that stop or abort a test run: the
-// test's own stop and abort, the CI abort, and a linked remote run's stop and
-// abort. Each is idempotent on its run, so none needs the shared cache.
+// test's own stop and abort, the CI abort, a linked remote run's stop and
+// abort, and an execution-plan run's stop. Each is idempotent on its run, so
+// none needs the shared cache. (A plan run stop only moves the plan run to
+// stopped, marking its pending entries skipped, and stops or aborts its tests
+// that have not ended; repeating it changes nothing new.)
 var runStopRoutePatterns = []string{
 	"/api/v1/tests/{id}/stop",
 	"/api/v1/tests/{id}/abort",
 	"/api/v1/ci/runs/{id}/abort",
 	"/api/v1/remotes/{id}/runs/{remote_test_id}/stop",
 	"/api/v1/remotes/{id}/runs/{remote_test_id}/abort",
+	"/api/v1/execution-plans/{id}/runs/{runId}/stop",
 }
 
 // isRunStopRequest reports whether r stops or aborts a run, the requests that
-// are served without the shared cache when Redis/Valkey is unreachable.
+// are served without the shared cache when Redis/Valkey is unreachable: they
+// reserve no Idempotency-Key, and a service account's rate limit for them is
+// metered by this controller alone while the shared store is down.
 func isRunStopRequest(r *http.Request) bool {
 	if r == nil || r.Method != http.MethodPost || r.URL == nil {
 		return false
@@ -595,21 +603,6 @@ func isRunStopRequest(r *http.Request) bool {
 		}
 	}
 	return false
-}
-
-// executionPlanRunStopRoutePattern stops a plan run's tests. It keeps the
-// generic idempotency layer (its handler answers 409 for a finished plan
-// run, so a replayed key is not answered by the run), but a service account
-// may still use it while the shared rate-limit store is down.
-const executionPlanRunStopRoutePattern = "/api/v1/execution-plans/{id}/runs/{runId}/stop"
-
-// isServiceAccountRunStopRequest reports whether r is a stop that a service
-// account may send, metered locally, while the shared rate-limit store is down.
-func isServiceAccountRunStopRequest(r *http.Request) bool {
-	if isRunStopRequest(r) {
-		return true
-	}
-	return r != nil && r.Method == http.MethodPost && r.URL != nil && routePathTemplateMatches(executionPlanRunStopRoutePattern, r.URL.Path)
 }
 
 func serveReservedMutation(w http.ResponseWriter, r *http.Request, store IdempotencyStore, reservation *idempotencyReservation, next http.Handler) {
