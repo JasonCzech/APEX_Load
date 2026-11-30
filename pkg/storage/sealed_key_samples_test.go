@@ -4,70 +4,83 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-// sealedKeySampleIndexName is the index the window of query is read through
-// on store's dialect.
-func sealedKeySampleIndexName(store *SQLiteStore, query sealedKeySampleQuery) string {
-	if query.index != "pk" {
-		return query.index
+// sealedKeySampleIndexName is index ("pk": the primary key) on store's
+// dialect.
+func sealedKeySampleIndexName(store *SQLiteStore, table, index string) string {
+	if index != "pk" {
+		return index
 	}
 	if store.db.dialect == storeDialectPostgres {
-		return query.table + "_pkey"
+		return table + "_pkey"
 	}
-	return "sqlite_autoindex_" + query.table + "_1"
+	return "sqlite_autoindex_" + table + "_1"
 }
 
 // checkSealedKeySampleQueriesReadABoundedWindow: every store's sampling query
-// reads its rows through an index, with a LIMIT, and never scans or sorts the
-// whole table. On PostgreSQL sequential and bitmap scans and sorts are
-// disabled for the plan, so a query with no ordered index path would still
-// plan one of them (the fixture is too small for the cost model to prefer
-// the index on its own).
+// reads each of its windows through the window's index, with a LIMIT, and
+// never scans or sorts the whole table. On PostgreSQL sequential and bitmap
+// scans and sorts are disabled for the plan, so a query with no ordered index
+// path would still plan one of them (the fixture is too small for the cost
+// model to prefer the index on its own).
 func checkSealedKeySampleQueriesReadABoundedWindow(t *testing.T, store *SQLiteStore) {
 	t.Helper()
 	ctx := context.Background()
 	now := time.Now().UTC()
 	queries := sealedKeySampleQueries()
-	if len(queries) != 8 {
-		t.Fatalf("%d sampling queries, want one per store (8)", len(queries))
+	if len(queries) != SealedKeySampleStores {
+		t.Fatalf("%d sampling queries, want one per store (%d)", len(queries), SealedKeySampleStores)
 	}
 	for _, query := range queries {
 		t.Run(string(query.source), func(t *testing.T) {
-			index := sealedKeySampleIndexName(store, query)
-			args := query.args(now, 2)
+			if windows := 1 + min(query.walkWindow, 1); len(query.indexes) != windows {
+				t.Fatalf("%d indexes for %d windows", len(query.indexes), windows)
+			}
+			want := map[string]int{}
+			for _, index := range query.indexes {
+				want[sealedKeySampleIndexName(store, query.table, index)]++
+			}
+			// A cursor part-way through the index, as a later call has.
+			args := query.args(now, 2, []string{"m", "m"})
 			if store.db.dialect == storeDialectPostgres {
-				checkPostgresSealedKeySampleWindow(ctx, t, store, query, index, args)
+				checkPostgresSealedKeySampleWindows(ctx, t, store, query, want, args)
 				return
 			}
 			plan, err := explainStorageQuery(store, query.sql, args)
 			if err != nil {
 				t.Fatalf("explain: %v\n%s", err, query.sql)
 			}
-			uses := regexp.MustCompile(`^(SCAN|SEARCH) ` + query.table + ` USING (COVERING )?INDEX ` + regexp.QuoteMeta(index) + `( |$)`)
-			used := false
+			uses := regexp.MustCompile(`^(SCAN|SEARCH) ` + query.table + ` USING (COVERING )?INDEX (\S+)( |$)`)
+			used := map[string]int{}
 			for _, detail := range plan.sqliteDetails {
-				if detail == "SCAN "+query.table {
-					t.Fatalf("the query scans %s without an index:\n%s", query.table, plan.text)
+				if match := uses.FindStringSubmatch(detail); match != nil {
+					used[match[3]]++
+					continue
 				}
-				used = used || uses.MatchString(detail)
+				if strings.HasPrefix(detail, "SCAN "+query.table) || strings.HasPrefix(detail, "SEARCH "+query.table) {
+					t.Fatalf("the query reads %s without an index (%s):\n%s", query.table, detail, plan.text)
+				}
 			}
-			if !used {
-				t.Fatalf("the query does not read %s through %s:\n%s", query.table, index, plan.text)
+			if !maps.Equal(used, want) {
+				t.Fatalf("the query reads %s through %v, want %v:\n%s", query.table, used, want, plan.text)
 			}
 		})
 	}
 }
 
-// checkPostgresSealedKeySampleWindow explains query with sequential and
-// bitmap scans and sorts disabled and requires a Limit over an index scan of the table through
-// index, with no sort and no other scan of the table under it.
-func checkPostgresSealedKeySampleWindow(ctx context.Context, t *testing.T, store *SQLiteStore, query sealedKeySampleQuery, index string, args []any) {
+// checkPostgresSealedKeySampleWindows explains query with sequential and
+// bitmap scans and sorts disabled and requires each read of the table to be
+// an index scan through one of want's indexes under a Limit, with no sort
+// between the two, and want's indexes to be read once each per entry.
+func checkPostgresSealedKeySampleWindows(ctx context.Context, t *testing.T, store *SQLiteStore, query sealedKeySampleQuery, want map[string]int, args []any) {
 	t.Helper()
 	tx, err := store.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -91,91 +104,127 @@ func checkPostgresSealedKeySampleWindow(ctx context.Context, t *testing.T, store
 	if err := json.Unmarshal([]byte(raw), &explained); err != nil || len(explained) != 1 {
 		t.Fatalf("decode plan (%v): %s", err, raw)
 	}
-	var limit *postgresPlanNode
-	var find func(node *postgresPlanNode)
-	find = func(node *postgresPlanNode) {
-		if node.RelationName == query.table && limit == nil {
-			t.Fatalf("%s is read outside the window's Limit: %s", query.table, raw)
-		}
-		if node.NodeType == "Limit" && limit == nil {
-			limit = node
-			return
-		}
-		for i := range node.Plans {
-			find(&node.Plans[i])
-		}
-	}
-	find(&explained[0].Plan)
-	if limit == nil {
-		t.Fatalf("no Limit in the plan: %s", raw)
-	}
-	indexed := false
-	var walk func(node postgresPlanNode)
-	walk = func(node postgresPlanNode) {
+	used := map[string]int{}
+	var find func(node postgresPlanNode, limited, sorted bool)
+	find = func(node postgresPlanNode, limited, sorted bool) {
 		switch {
-		case node.NodeType == "Sort" || node.NodeType == "Incremental Sort":
-			t.Fatalf("the window sorts the table's rows: %s", raw)
-		case node.RelationName == query.table && (node.NodeType == "Index Scan" || node.NodeType == "Index Only Scan") && node.IndexName == index:
-			indexed = true
-		case node.RelationName == query.table:
-			t.Fatalf("the window reads %s by %s: %s", query.table, node.NodeType, raw)
+		case node.NodeType == "Limit":
+			limited, sorted = true, false
+		case limited && (node.NodeType == "Sort" || node.NodeType == "Incremental Sort"):
+			sorted = true
+		}
+		if node.RelationName == query.table {
+			switch {
+			case !limited:
+				t.Fatalf("%s is read outside a window's Limit: %s", query.table, raw)
+			case sorted:
+				t.Fatalf("a window sorts the table's rows: %s", raw)
+			case node.NodeType != "Index Scan" && node.NodeType != "Index Only Scan":
+				t.Fatalf("a window reads %s by %s: %s", query.table, node.NodeType, raw)
+			}
+			used[node.IndexName]++
 		}
 		for _, child := range node.Plans {
-			walk(child)
+			find(child, limited, sorted)
 		}
 	}
-	walk(*limit)
-	if !indexed {
-		t.Fatalf("the window does not read %s through %s: %s", query.table, index, raw)
+	find(explained[0].Plan, false, false)
+	if !maps.Equal(used, want) {
+		t.Fatalf("the windows read %s through %v, want %v: %s", query.table, used, want, raw)
 	}
 }
 
-// checkSealedKeySamplesReadOnlyTheirWindow: a store's sample comes from the
-// first rows of its index only. Keys beyond the window are not found, however
-// few rows in it hold one; within it, the newest rows holding a key win.
-func checkSealedKeySamplesReadOnlyTheirWindow(t *testing.T, store *SQLiteStore) {
+// sampledProjectSecrets is the project secrets one call samples, at most
+// two, and the cursors it returns.
+func sampledProjectSecrets(t *testing.T, store *SQLiteStore, cursors SealedKeySampleCursors) ([]SealedKeySample, SealedKeySampleCursors) {
 	t.Helper()
-	ctx := context.Background()
-	now := time.Now().UTC().Truncate(time.Second)
-	if err := store.SaveProject(&Project{ID: "sample-project", Name: "sample-project", CreatedAt: now, UpdatedAt: now}); err != nil {
+	set, err := store.SampleSealedKeys(context.Background(), SealedKeySampleRequest{PerSource: 2, Cursors: cursors})
+	if err != nil {
 		t.Fatal(err)
 	}
-	insert := func(name, provider, wrapped string, updated time.Time) {
+	var found []SealedKeySample
+	for _, sample := range set.Samples {
+		if sample.Source == SealedKeyProjectSecret {
+			found = append(found, sample)
+		}
+	}
+	return found, set.Cursors
+}
+
+// checkSealedKeySamplesWalkTheStore: a store's sample comes from its walking
+// window and its tail window only, newest first. A key in neither is not
+// found by that call, but the cursors it returns move the walking window on,
+// so a later call finds it; the walk then starts over. The sample is the same
+// for the same rows and cursors.
+func checkSealedKeySamplesWalkTheStore(t *testing.T, store *SQLiteStore) {
+	t.Helper()
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, project := range []string{"sample-a", "sample-b"} {
+		if err := store.SaveProject(&Project{ID: project, Name: project, CreatedAt: now, UpdatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert := func(project, name, provider, wrapped string, updated time.Time) {
 		t.Helper()
 		if _, err := store.db.Exec(`INSERT INTO project_secrets (project_id, secret_name, provider, ciphertext, wrapped_key_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			"sample-project", name, provider, "ciphertext", wrapped, updated, updated); err != nil {
+			project, name, provider, "ciphertext", wrapped, updated, updated); err != nil {
 			t.Fatal(err)
 		}
 	}
-	projectSecrets := func() []SealedKeySample {
-		t.Helper()
-		samples, err := store.SampleSealedKeys(ctx, 2)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var found []SealedKeySample
-		for _, sample := range samples {
-			if sample.Source == SealedKeyProjectSecret {
-				found = append(found, sample)
-			}
-		}
-		return found
+	// A full walking window of rows without a key in the first project, a
+	// keyed row after them, and, in the last project, a full tail window of
+	// newer rows without a key.
+	for i := range sealedKeySampleWalkWindow {
+		insert("sample-a", fmt.Sprintf("a-%03d", i), "env", "", now)
 	}
-	// A full window of rows without a key, then keyed rows after it.
+	insert("sample-a", "m-keyed", encryptedSecretProvider, `{"ciphertext":"m"}`, now.Add(-time.Hour))
 	for i := range sealedKeySampleWindow {
-		insert(fmt.Sprintf("m-%03d", i), "env", "", now)
+		insert("sample-b", fmt.Sprintf("z-%03d", i), "env", "", now.Add(time.Minute))
 	}
-	insert("z-keyed", encryptedSecretProvider, `{"ciphertext":"z"}`, now.Add(time.Hour))
-	if found := projectSecrets(); len(found) != 0 {
-		t.Fatalf("a key beyond the window was sampled: %+v", found)
+	found, cursors := sampledProjectSecrets(t, store, nil)
+	if len(found) != 0 {
+		t.Fatalf("a key outside both windows was sampled: %+v", found)
 	}
-	// Keyed rows inside the window: the newest two of them.
-	insert("a-old", encryptedSecretProvider, `{"ciphertext":"old"}`, now.Add(-time.Hour))
-	insert("b-newest", encryptedSecretProvider, `{"ciphertext":"newest"}`, now.Add(2*time.Hour))
-	insert("c-newer", encryptedSecretProvider, `{"ciphertext":"newer"}`, now.Add(time.Minute))
-	found := projectSecrets()
-	if len(found) != 2 || found[0].Name != "b-newest" || found[1].Name != "c-newer" || found[0].Wrapped != `{"ciphertext":"newest"}` {
-		t.Fatalf("samples = %+v, want b-newest then c-newer", found)
+	if got := cursors[SealedKeyProjectSecret]; !slices.Equal(got, []string{"sample-a", fmt.Sprintf("a-%03d", sealedKeySampleWalkWindow-1)}) {
+		t.Fatalf("cursor = %q, want the walking window's last key", got)
+	}
+	if again, _ := sampledProjectSecrets(t, store, nil); len(again) != 0 {
+		t.Fatalf("the same rows and cursors sampled differently: %+v", again)
+	}
+	// The next call walks on, across projects, and reaches the end.
+	found, next := sampledProjectSecrets(t, store, cursors)
+	if len(found) != 1 || found[0].ID != "sample-a" || found[0].Name != "m-keyed" || found[0].Wrapped != `{"ciphertext":"m"}` {
+		t.Fatalf("second call = %+v, want m-keyed", found)
+	}
+	if _, ok := next[SealedKeyProjectSecret]; ok {
+		t.Fatalf("cursors after the end = %v, want the walk to start over", next)
+	}
+	if found, _ := sampledProjectSecrets(t, store, next); len(found) != 0 {
+		t.Fatalf("the walk did not start over: %+v", found)
+	}
+
+	// Keyed rows in the tail window: the newest two of them, at the first
+	// call.
+	insert("sample-b", "z-old", encryptedSecretProvider, `{"ciphertext":"old"}`, now.Add(30*time.Second))
+	insert("sample-b", "z-newest", encryptedSecretProvider, `{"ciphertext":"newest"}`, now.Add(3*time.Minute))
+	insert("sample-b", "z-newer", encryptedSecretProvider, `{"ciphertext":"newer"}`, now.Add(2*time.Minute))
+	found, _ = sampledProjectSecrets(t, store, nil)
+	if len(found) != 2 || found[0].Name != "z-newest" || found[1].Name != "z-newer" {
+		t.Fatalf("samples = %+v, want z-newest then z-newer", found)
+	}
+	// Both windows together: the newest of either, each row once.
+	found, _ = sampledProjectSecrets(t, store, cursors)
+	if len(found) != 2 || found[0].Name != "z-newest" || found[1].Name != "z-newer" {
+		t.Fatalf("samples with the walk at m-keyed = %+v, want z-newest then z-newer", found)
+	}
+
+	// First stops at the first store holding a key.
+	set, err := store.SampleSealedKeys(context.Background(), SealedKeySampleRequest{PerSource: 1, First: true})
+	if err != nil || len(set.Samples) != 1 || set.Samples[0].Source != SealedKeyProjectSecret {
+		t.Fatalf("first = %+v, %v", set, err)
+	}
+	if set, err := store.SampleSealedKeys(context.Background(), SealedKeySampleRequest{}); err != nil || len(set.Samples) != 0 {
+		t.Fatalf("zero per source = %+v, %v", set, err)
 	}
 }
 
@@ -183,8 +232,8 @@ func TestSealedKeySampleQueriesReadABoundedWindow(t *testing.T) {
 	checkSealedKeySampleQueriesReadABoundedWindow(t, newSealedKeySampleStore(t))
 }
 
-func TestSealedKeySamplesReadOnlyTheirWindow(t *testing.T) {
-	checkSealedKeySamplesReadOnlyTheirWindow(t, newSealedKeySampleStore(t))
+func TestSealedKeySamplesWalkTheStore(t *testing.T) {
+	checkSealedKeySamplesWalkTheStore(t, newSealedKeySampleStore(t))
 }
 
 func newSealedKeySampleStore(t *testing.T) *SQLiteStore {

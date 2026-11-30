@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 // The start-up wrapping-key check on PostgreSQL: the canary lives in
@@ -71,4 +73,13 @@ func TestFirstCanaryJudgesTheKeyByWhatRetiredRunsKeepPostgres(t *testing.T) {
 func TestStoredSealedDataJudgesTheFirstCanaryPostgres(t *testing.T) {
 	store, _, _ := openContentRefreshPostgres(t)
 	checkStoredSealedDataJudgesTheFirstCanary(t, store)
+}
+
+// HA-05 on PostgreSQL: a rotated installation's current key is accepted once
+// a check reaches rows sealed under it; a wrong key never is.
+func TestRotatedInstallationAcceptsItsCurrentKeyPostgres(t *testing.T) {
+	checkRotatedInstallationAcceptsItsCurrentKey(t, func(t *testing.T) *storage.SQLiteStore {
+		store, _, _ := openContentRefreshPostgres(t)
+		return store
+	})
 }

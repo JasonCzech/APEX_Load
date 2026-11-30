@@ -10,8 +10,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -228,17 +230,17 @@ func TestStoredSealedDataProbeIsBoundedPerStore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	samples, err := store.SampleSealedKeys(ctx, storedSealedSamplesPerSource)
-	if err != nil || len(samples) != storedSealedSamplesPerSource {
-		t.Fatalf("samples = %+v, %v", samples, err)
+	sampled, err := store.SampleSealedKeys(ctx, storage.SealedKeySampleRequest{PerSource: storedSealedSamplesPerSource})
+	if err != nil || len(sampled.Samples) != storedSealedSamplesPerSource {
+		t.Fatalf("samples = %+v, %v", sampled, err)
 	}
-	for _, sample := range samples {
+	for _, sample := range sampled.Samples {
 		if sample.Source != storage.SealedKeyProjectSecret || strings.Contains(sample.Wrapped, "value") {
 			t.Fatalf("sample = %+v", sample)
 		}
 	}
-	if samples, err := store.SampleSealedKeys(ctx, 0); err != nil || len(samples) != 0 {
-		t.Fatalf("zero per source = %+v, %v", samples, err)
+	if sampled, err := store.SampleSealedKeys(ctx, storage.SealedKeySampleRequest{}); err != nil || len(sampled.Samples) != 0 {
+		t.Fatalf("zero per source = %+v, %v", sampled, err)
 	}
 }
 
@@ -422,26 +424,80 @@ func TestControllerWithoutWrappingKeyAndWithoutHAIsUnaffected(t *testing.T) {
 	}
 }
 
-// hangingSealedKeySampler is a store whose sealed-key sampling does not
-// answer until its context ends.
-type hangingSealedKeySampler struct {
+// slowSealedKeySampler is a store whose sealed-key sampling answers only
+// after delay (or when its context ends, whichever is first) while slow is
+// set, and records the requests it is given.
+type slowSealedKeySampler struct {
 	*storage.SQLiteStore
+	delay    time.Duration
+	slow     atomic.Bool
+	mu       sync.Mutex
+	requests []storage.SealedKeySampleRequest
 }
 
-func (h *hangingSealedKeySampler) SampleSealedKeys(ctx context.Context, _ int) ([]storage.SealedKeySample, error) {
-	<-ctx.Done()
-	return nil, ctx.Err()
+func (h *slowSealedKeySampler) SampleSealedKeys(ctx context.Context, request storage.SealedKeySampleRequest) (storage.SealedKeySampleSet, error) {
+	h.mu.Lock()
+	h.requests = append(h.requests, request)
+	h.mu.Unlock()
+	if h.slow.Load() {
+		timer := time.NewTimer(h.delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return storage.SealedKeySampleSet{}, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return h.SQLiteStore.SampleSealedKeys(ctx, request)
+}
+
+// The keyless requirement check is bounded by every store query's own bound
+// (it never times out a database that answers each query in time), and the
+// keyed probe's bound covers the store sample too.
+func TestKeylessRequirementBoundCoversTheStoreQueries(t *testing.T) {
+	if wrappingKeyRequirementTimeout <= storage.SealedKeySampleTimeout {
+		t.Fatalf("requirement bound %v, want more than the store sample's %v", wrappingKeyRequirementTimeout, storage.SealedKeySampleTimeout)
+	}
+	if sealedDataProbeTimeout <= storage.SealedKeySampleTimeout {
+		t.Fatalf("probe bound %v, want more than the store sample's %v", sealedDataProbeTimeout, storage.SealedKeySampleTimeout)
+	}
+	var server Server
+	if got := server.wrappingKey.requirementTimeout(); got != wrappingKeyRequirementTimeout {
+		t.Fatalf("default requirement bound = %v", got)
+	}
 }
 
 // A keyless controller's check of whether the installation requires a key
-// ends after its timeout when a read hangs: it is a failure, so the
-// controller reaches the transient grace and contends unverified instead of
-// waiting for the read forever.
-func TestKeylessRequirementCheckIsBounded(t *testing.T) {
+// samples the stores for one sealed item only, stopping at the first store
+// that holds one; a database that answers slowly but within the bound
+// completes it.
+func TestKeylessRequirementCheckStopsAtTheFirstSealedItem(t *testing.T) {
 	base := testCanaryStore(t)
-	store := sqliteOverlay(&hangingSealedKeySampler{SQLiteStore: base})
-	server, _ := keylessServer(t, base, "keyless-hung")
-	server.store = store
+	sealStoredProjectSecret(t, base, testWrappingKey(t, 1, "installed"))
+	sampler := &slowSealedKeySampler{SQLiteStore: base, delay: 200 * time.Millisecond}
+	sampler.slow.Store(true)
+	server, _ := keylessServer(t, base, "keyless-slow")
+	server.store = sqliteOverlay(sampler)
+	reason, err := server.installationRequiresWrappingKey(context.Background(), base, false)
+	if err != nil || !strings.Contains(reason, "project secret") {
+		t.Fatalf("check = %q, %v; want the sealed project secret", reason, err)
+	}
+	if len(sampler.requests) != 1 || !sampler.requests[0].First || sampler.requests[0].PerSource != 1 {
+		t.Fatalf("requests = %+v, want one for the first sealed item", sampler.requests)
+	}
+}
+
+// A keyless controller whose check of whether the installation requires a key
+// keeps failing (a database slower than the check's bound) does not contend:
+// it fails closed, reports why, and contends once a check completes.
+func TestKeylessRequirementCheckFailsClosed(t *testing.T) {
+	logs := captureLogs(t)
+	base := testCanaryStore(t)
+	saveFailPolicyRun(t, base, "fail-policy-run")
+	sampler := &slowSealedKeySampler{SQLiteStore: base, delay: time.Minute}
+	sampler.slow.Store(true)
+	server, leadership := keylessServer(t, base, "keyless-slow")
+	server.store = sqliteOverlay(sampler)
 	server.wrappingKey.requirement = 50 * time.Millisecond
 
 	started := time.Now()
@@ -459,15 +515,132 @@ func TestKeylessRequirementCheckIsBounded(t *testing.T) {
 
 	result, stop := awaitInBackground(t, server)
 	defer stop()
+	waitFor(t, "the unknown requirement to be reported", func() bool {
+		return errors.Is(server.wrappingKey.mismatchError(), errInstallationWrappingKeyRequirementUnknown)
+	})
+	select {
+	case <-result:
+		t.Fatal("a controller with no wrapping key contended without completing a check")
+	case <-time.After(300 * time.Millisecond):
+	}
+	if check := server.metadataStoreReadiness(context.Background()); check.Status != readinessStatusNotReady || check.Details["reason"] != "wrapping_key_requirement_unknown" {
+		t.Fatalf("readiness = %+v, want not ready for the unknown requirement", check)
+	}
+	leadership.tick()
+	if leadership.IsLeader() {
+		t.Fatal("a controller with no wrapping key led without completing a check")
+	}
+	if !strings.Contains(logs.String(), "could not check whether this installation uses one") {
+		t.Fatalf("the refusal is not logged:\n%s", logs.String())
+	}
+
+	// The database answers again: the check completes, and the installation
+	// holds nothing sealed.
+	sampler.slow.Store(false)
 	select {
 	case ok := <-result:
 		if !ok {
 			t.Fatal("the wait failed")
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("a hung requirement check kept the controller from reaching the transient grace")
+		t.Fatal("the controller did not contend once a check completed")
 	}
 	if server.wrappingKey.mismatchError() != nil {
 		t.Fatalf("mismatch = %v", server.wrappingKey.mismatchError())
 	}
+	if check := server.metadataStoreReadiness(context.Background()); check.Status != readinessStatusReady {
+		t.Fatalf("readiness = %+v, want ready", check)
+	}
+}
+
+// sealProjectSecrets stores one encrypted secret per name in project, sealed
+// under key, in order (each written after the one before).
+func sealProjectSecrets(t *testing.T, store *storage.SQLiteStore, key keywrap.KeyWrapper, project string, names ...string) {
+	t.Helper()
+	now := time.Now().UTC()
+	if project != storage.DefaultProjectID {
+		if err := store.SaveProject(&storage.Project{ID: project, Name: project, CreatedAt: now, UpdatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	secrets := &secretstore.DatabaseStore{Records: store, Wrapper: key}
+	for _, name := range names {
+		if _, err := secrets.Create(context.Background(), project, name, "value", "tester"); err != nil {
+			t.Fatalf("seal %s/%s: %v", project, name, err)
+		}
+	}
+}
+
+func numberedNames(prefix string, n int) []string {
+	names := make([]string, n)
+	for i := range names {
+		names[i] = fmt.Sprintf("%s-%03d", prefix, i)
+	}
+	return names
+}
+
+// checkRotatedInstallationAcceptsItsCurrentKey: an installation without a
+// canary yet rotated its wrapping key from A to B and dropped A. Secrets
+// sealed before the rotation, under A, come first by primary key (and at both
+// ends in the second case); newer ones are sealed under B. A controller
+// configured with B must not be refused for good by a sample of only the
+// pre-rotation rows; one configured with a wrong key C is refused at every
+// check and never records a canary.
+func checkRotatedInstallationAcceptsItsCurrentKey(t *testing.T, newStore func(t *testing.T) *storage.SQLiteStore) {
+	ctx := context.Background()
+	keyA, keyB, keyC := testWrappingKey(t, 1, "key-a"), testWrappingKey(t, 2, "key-b"), testWrappingKey(t, 3, "key-c")
+	t.Run("newer rows last by primary key", func(t *testing.T) {
+		store := newStore(t)
+		saveFailPolicyRun(t, store, "fail-policy-run")
+		// More pre-rotation rows than a sampling window, first by key.
+		sealProjectSecrets(t, store, keyA, storage.DefaultProjectID, numberedNames("a", 300)...)
+		sealProjectSecrets(t, store, keyB, storage.DefaultProjectID, numberedNames("b", 3)...)
+		wrong := probingServer(t, store, keyC)
+		if err := verifyInstallationWrappingKeyWithProbe(ctx, store, keyC, false, wrong.installationSealedDataProbe); !errors.Is(err, errInstallationWrappingKeyUnverified) || canaryRecorded(store) {
+			t.Fatalf("wrong key = %v, recorded %v; want an unverified-sealed-data mismatch", err, canaryRecorded(store))
+		}
+		right := probingServer(t, store, keyB)
+		if err := verifyInstallationWrappingKeyWithProbe(ctx, store, keyB, false, right.installationSealedDataProbe); err != nil || !canaryRecorded(store) {
+			t.Fatalf("the current key = %v, recorded %v; want it accepted at the first check", err, canaryRecorded(store))
+		}
+	})
+	t.Run("newer rows between pre-rotation rows", func(t *testing.T) {
+		store := newStore(t)
+		saveFailPolicyRun(t, store, "fail-policy-run")
+		sealProjectSecrets(t, store, keyA, "project-a", numberedNames("a", 300)...)
+		sealProjectSecrets(t, store, keyA, "project-z", numberedNames("z", 70)...)
+		sealProjectSecrets(t, store, keyB, "project-m", numberedNames("m", 3)...)
+		wrong := probingServer(t, store, keyC)
+		for check := range 4 {
+			if err := verifyInstallationWrappingKeyWithProbe(ctx, store, keyC, false, wrong.installationSealedDataProbe); !errors.Is(err, errInstallationWrappingKeyUnverified) || canaryRecorded(store) {
+				t.Fatalf("wrong key at check %d = %v, recorded %v; want an unverified-sealed-data mismatch", check, err, canaryRecorded(store))
+			}
+		}
+		// The first check sees only pre-rotation rows; a recheck walks on to
+		// the newer ones.
+		right := probingServer(t, store, keyB)
+		right.wrappingKey.recheck = 20 * time.Millisecond
+		right.leadership = newExecutionLeadership(store, "keyed")
+		if err := verifyInstallationWrappingKeyWithProbe(ctx, store, keyB, false, right.installationSealedDataProbe); !errors.Is(err, errInstallationWrappingKeyUnverified) {
+			t.Fatalf("the current key's first check = %v; want only pre-rotation rows sampled", err)
+		}
+		result, stop := awaitInBackground(t, right)
+		select {
+		case ok := <-result:
+			if !ok {
+				t.Fatal("the wait failed")
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("the current key was never accepted (mismatch %v)", right.wrappingKey.mismatchError())
+		}
+		stop()
+		right.backgroundWG.Wait()
+		if !canaryRecorded(store) || right.wrappingKey.mismatchError() != nil {
+			t.Fatalf("recorded %v, mismatch %v", canaryRecorded(store), right.wrappingKey.mismatchError())
+		}
+	})
+}
+
+func TestRotatedInstallationAcceptsItsCurrentKey(t *testing.T) {
+	checkRotatedInstallationAcceptsItsCurrentKey(t, testCanaryStore)
 }
