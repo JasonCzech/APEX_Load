@@ -19,6 +19,9 @@ import ResultHeadline from './ResultHeadline'
 import { formatBaselinePin, type ResultSourceRow, resultSourceStatusTone } from './resultsModels'
 import { formatImportProvenanceSummary } from '../utils/importProvenance'
 import StatusBadge from './StatusBadge'
+import { isCompletedTestStatus } from '../utils/testStatusUtils'
+import { sharedAssetsHrefWithReturn } from './sharedAssetsNavigation'
+import { parseAppViewFromHash, scopeAppViewToWorkspace, viewToLocationHash, workspaceScopeForAppView } from '../appRouting'
 
 interface Props {
   row: ResultSourceRow | null
@@ -33,12 +36,15 @@ interface Props {
   hostItem?: LibraryCatalogItem
   pushItem?: LibraryCatalogItem
   remoteItemHref?: string
+  currentHash?: string
   federationActionBlocked: boolean
   federationActionBlockedReason?: string
   pullDestination: { applicationId?: string; releaseId?: string }
   onOpenReport?: (id: string) => void
   onExportDataset?: (test: TestSummary) => void
   onOpenCommandCenter?: (id: string) => void
+  onEditScript?: (scriptId: string, projectId?: string) => void
+  onOpenScenario?: (scenarioId: string, projectId?: string) => void
   onToggleCompare?: (id: string) => void
   onToggleBaselinePin?: (test: TestSummary) => void
   onDelete?: (test: TestSummary) => void
@@ -60,12 +66,15 @@ export default function ResultsDetailsPanel({
   hostItem,
   pushItem,
   remoteItemHref,
+  currentHash,
   federationActionBlocked,
   federationActionBlockedReason,
   pullDestination,
   onOpenReport,
   onExportDataset,
   onOpenCommandCenter,
+  onEditScript,
+  onOpenScenario,
   onToggleCompare,
   onToggleBaselinePin,
   onDelete,
@@ -143,7 +152,7 @@ export default function ResultsDetailsPanel({
           )}
           {remoteItem.local_item_id && onCompareFederation && (
             <button type="button" className="btn btn-sm btn-secondary" onClick={() => onCompareFederation(remoteItem.local_item_id!, remoteItem)}>
-              Compare
+              Compare remote sync
             </button>
           )}
           {remoteItemHref && (
@@ -193,7 +202,7 @@ export default function ResultsDetailsPanel({
                 target="_blank"
                 rel="noreferrer"
               >
-                Open Archive
+                Open archive
               </DesktopApiResourceLink>
             )}
             {canManageTests && resolvedImportPushItem && onPushLocal && (
@@ -210,7 +219,7 @@ export default function ResultsDetailsPanel({
             )}
             {hostItem?.local_item_id && onCompareFederation && (
               <button type="button" className="btn btn-sm btn-ghost" onClick={() => onCompareFederation(imported.id, hostItem)}>
-                Compare
+                Compare remote sync
               </button>
             )}
           </div>
@@ -264,6 +273,21 @@ export default function ResultsDetailsPanel({
   const pauseSeconds = test.cumulative_pause_ns ? Math.round(test.cumulative_pause_ns / 1_000_000_000) : 0
   const planLink = test.execution_plan
   const lastEditedBy = resolveLastEditorAttribution(test.activity)
+  const routeHash = currentHash || (typeof window !== 'undefined' ? window.location.hash : '#/results') || '#/results'
+  const routeScope = workspaceScopeForAppView(parseAppViewFromHash(routeHash))
+  const resolvedScope = {
+    projectId: test.project_id || routeScope.projectId,
+    applicationId: test.application_id || routeScope.applicationId,
+    releaseId: test.release_id || routeScope.releaseId,
+  }
+  const executionPlanHref = planLink
+    ? viewToLocationHash(scopeAppViewToWorkspace({ page: 'tests', scenarioView: 'plans', projectId: resolvedScope.projectId }, resolvedScope))
+    : ''
+  const scenarioModeLabel = test.scenario_mode === 'goal_oriented'
+    ? 'Goal-oriented'
+    : test.scenario_mode === 'vuser_driven'
+      ? 'VUser-driven'
+      : test.scenario_mode
 
   return (
     <>
@@ -307,7 +331,7 @@ export default function ResultsDetailsPanel({
               {exportingDataset ? 'Exporting dataset…' : 'Export dataset'}
             </button>
           )}
-          {onOpenCommandCenter && (
+          {onOpenCommandCenter && !isCompletedTestStatus(displayStatus) && (
             <button type="button" className="btn btn-sm btn-secondary" onClick={() => onOpenCommandCenter(test.id)}>
               Open in Command Center
             </button>
@@ -322,9 +346,9 @@ export default function ResultsDetailsPanel({
               {isSelectedForCompare ? 'Remove from comparison' : 'Add to comparison'}
             </button>
           )}
-          {canManageTests && onToggleBaselinePin && (
+          {canManageTests && onToggleBaselinePin && (test.archive || test.baseline_pinned) && (
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => onToggleBaselinePin(test)}>
-              {test.baseline_pinned ? 'Unpin Baseline' : 'Pin Baseline'}
+              {test.baseline_pinned ? 'Unpin baseline' : 'Pin baseline'}
             </button>
           )}
           {canManageTests && resolvedPushItem && onPushLocal && (
@@ -341,7 +365,7 @@ export default function ResultsDetailsPanel({
           )}
           {hostItem?.local_item_id && onCompareFederation && (
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => onCompareFederation(test.id, hostItem)}>
-              Compare
+              Compare remote sync
             </button>
           )}
           {canManageTests && onDelete && (
@@ -370,11 +394,25 @@ export default function ResultsDetailsPanel({
           </div>
           <div><dt>Application</dt><dd>{applicationName || test.application_id || 'Unassigned'}</dd></div>
           <div><dt>Release</dt><dd>{releaseName || row.releaseName || test.release_id || 'Unassigned'}</dd></div>
+          {test.scenario_id && (
+            <div>
+              <dt>Scenario</dt>
+              <dd>
+                {onOpenScenario ? (
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => onOpenScenario(test.scenario_id!, resolvedScope.projectId)}>
+                    Open scenario
+                  </button>
+                ) : (
+                  <code>{test.scenario_id}</code>
+                )}
+              </dd>
+            </div>
+          )}
           <div>
             <dt>Execution plan</dt>
             <dd>
               {planLink
-                ? `${planLink.plan_name || planLink.plan_id} (step ${planLink.entry_number ?? planLink.entry_order}${planLink.entry_count ? ` of ${planLink.entry_count}` : ''})`
+                ? <a href={executionPlanHref}>{planLink.plan_name || planLink.plan_id} (step {planLink.entry_number ?? planLink.entry_order}{planLink.entry_count ? ` of ${planLink.entry_count}` : ''})</a>
                 : 'Standalone run'}
             </dd>
           </div>
@@ -429,7 +467,7 @@ export default function ResultsDetailsPanel({
           <div><dt>Peak VUsers</dt><dd>{test.total_vusers}</dd></div>
           <div><dt>Configured duration</dt><dd>{test.duration || 'Not set'}</dd></div>
           <div><dt>Elapsed</dt><dd>{row.duration || 'Unavailable'}</dd></div>
-          {test.scenario_mode && <div><dt>Execution mode</dt><dd>{test.scenario_mode}</dd></div>}
+          {test.scenario_mode && <div><dt>Execution mode</dt><dd>{scenarioModeLabel}</dd></div>}
           {pauseSeconds > 0 && <div><dt>Paused duration</dt><dd>{formatElapsedSeconds(pauseSeconds)}</dd></div>}
         </dl>
         {(test.groups || []).length > 0 && (
@@ -444,10 +482,32 @@ export default function ResultsDetailsPanel({
                       {[group.script_name && group.script_name !== title ? group.script_name : '', `${group.vusers} VUsers`, group.protocol || ''].filter(Boolean).join(' · ')}
                     </span>
                   </div>
+                  {onEditScript && group.script_id && (
+                    <button type="button" className="btn btn-sm btn-ghost" onClick={() => onEditScript(group.script_id, resolvedScope.projectId)}>
+                      Edit script
+                    </button>
+                  )}
                 </li>
               )
             })}
           </ul>
+        )}
+        {(test.data_pools || []).length > 0 && (
+          <div className="settings-help-subsection">
+            <span className="settings-companion-eyebrow">Data pools ({test.data_pools!.length})</span>
+            <ul className="workspace-details-list">
+              {test.data_pools!.map((pool, idx) => (
+                <li key={`${pool.pool_id}-${idx}`} className="workspace-details-list-item">
+                  <div className="workspace-details-list-main">
+                    <a href={sharedAssetsHrefWithReturn('test-data', routeHash, pool.pool_id, 'snapshot')}>
+                      {pool.alias || pool.pool_name || pool.pool_id}
+                    </a>
+                    {pool.pool_name && pool.alias && pool.pool_name !== pool.alias && <span>{pool.pool_name}</span>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
         {(test.generator_shards || []).length > 0 && (
           <div className="settings-help-subsection">

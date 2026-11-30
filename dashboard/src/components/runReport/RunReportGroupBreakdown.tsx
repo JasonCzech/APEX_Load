@@ -3,7 +3,7 @@ import { Fragment, useMemo, useState } from 'react'
 import type { RunArchiveReport } from '../../types'
 import PercentileQualityMark from '../PercentileQualityMark'
 import { groupBreakdown, groupBreakdownLabel, type GroupBreakdownStats } from './groupBreakdownModel'
-import { populationLabels, type MetricPopulation } from './reportPresentation'
+import { MISSING_VALUE, populationLabels, type MetricPopulation } from './reportPresentation'
 import { formatMsValue, formatNumber, formatPct, type ReportKpi } from './runReportModel'
 
 interface Props {
@@ -11,13 +11,14 @@ interface Props {
   population: MetricPopulation
   /** The run's KPIs: the table's whole-run row carries their baseline deltas; the rest are run facts. */
   kpis: ReportKpi[]
+  showFacts?: boolean
 }
 
 // Groups start expanded while the whole table stays short.
 const EXPANDED_ROW_LIMIT = 60
 const COLUMNS = 9
 
-const TABLE_KPIS = new Set(['avgLatency', 'p95', 'errorRate'])
+const TABLE_KPIS = new Set(['avgLatency', 'p95', 'p99', 'errorRate'])
 
 function StatCells({ stats, deltas }: { stats?: GroupBreakdownStats; deltas?: Partial<Record<'avgLatency' | 'p95' | 'errorRate', ReportKpi>> }) {
   const delta = (kpi?: ReportKpi) => kpi?.delta ? <span className={`run-report-delta run-report-delta-${kpi.deltaTone || 'neutral'}`}>{kpi.delta}</span> : null
@@ -34,15 +35,26 @@ function StatCells({ stats, deltas }: { stats?: GroupBreakdownStats; deltas?: Pa
   </>
 }
 
-export default function RunReportGroupBreakdown({ report, population, kpis }: Props) {
+export default function RunReportGroupBreakdown({ report, population, kpis, showFacts = true }: Props) {
   const breakdown = useMemo(() => groupBreakdown(report, population), [report, population])
   const itemCount = breakdown.groups.reduce((total, group) => total + group.items.length, 0)
   const [collapsed, setCollapsed] = useState<Set<string>>(() => itemCount > EXPANDED_ROW_LIMIT ? new Set(breakdown.groups.map(group => group.name)) : new Set())
   const [filter, setFilter] = useState('')
   const query = filter.trim().toLocaleLowerCase()
   const itemNoun = population === 'action' ? 'Request' : population === 'transaction' ? 'Transaction' : 'Record'
+  type BreakdownFact = { id: string; label: string; value: string; tone: ReportKpi['tone']; percentileQuality?: ReportKpi['percentileQuality']; delta?: string; deltaTone?: ReportKpi['deltaTone'] }
   const deltas = Object.fromEntries(kpis.filter(kpi => TABLE_KPIS.has(kpi.id)).map(kpi => [kpi.id, kpi]))
-  const facts = kpis.filter(kpi => !TABLE_KPIS.has(kpi.id))
+  const facts: BreakdownFact[] = showFacts
+    ? [
+        ...kpis.filter(kpi => !TABLE_KPIS.has(kpi.id)),
+        {
+          id: 'completeness',
+          label: 'Evidence coverage',
+          value: report.completeness ? `${formatNumber(report.completeness.score_pct, 0)}%` : MISSING_VALUE,
+          tone: report.completeness && report.completeness.score_pct >= 95 ? 'good' : report.completeness && report.completeness.score_pct >= 75 ? 'warn' : 'danger',
+        },
+      ]
+    : []
   const toggle = (name: string) => setCollapsed(current => {
     const next = new Set(current)
     if (next.has(name)) next.delete(name)

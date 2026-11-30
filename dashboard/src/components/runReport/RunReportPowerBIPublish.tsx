@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { ApiError } from '../../hooks/apiClient'
 import type { DashboardPowerBIPublish, PowerBIPublishResponse, PowerBIPublishStatusResponse } from '../../types/settings'
+import { settingsHref } from '../settingsNavigation'
 
 interface Props {
   testId: string
@@ -88,7 +89,7 @@ export default function RunReportPowerBIPublish({ testId, publish, getStatus }: 
         ? 'Checking Power BI publishing…'
         : statusState === 'failed'
           ? 'Power BI publishing status could not be checked. Try again later.'
-          : 'Power BI publishing is not set up for this deployment. An administrator can configure it under Settings › Connections › Power BI.'}
+          : <>Power BI publishing is not set up for this deployment. An administrator can configure it under <a href={settingsHref('powerbi')}>Settings › Connections › Power BI</a>.</>}
     </p>
   }
 

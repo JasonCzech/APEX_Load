@@ -268,7 +268,7 @@ describe('ReportComposer test notes source panel', () => {
     const banner = container.querySelector('.report-integrity-banner')
     expect(banner).not.toBeNull()
     expect(banner?.className).toContain('pass')
-    expect(banner?.textContent).toContain('Integrity Verified')
+    expect(banner?.textContent).toContain('Integrity verified')
     expect(banner?.textContent).toContain('All 1 artifacts verified')
     // The inventory row reflects the per-artifact verdict.
     expect(container.textContent).toContain('match')
@@ -337,6 +337,10 @@ describe('ReportComposer test notes source panel', () => {
 
     expect(container.textContent).toContain('Action summary')
     expect(container.textContent).not.toContain('Network phase breakdown')
+    const verdictSelect = container.querySelector<HTMLSelectElement>('select.report-select')
+    expect(verdictSelect).not.toBeNull()
+    const conditionalOpt = Array.from(verdictSelect?.options ?? []).find(option => option.text === 'Conditional pass')
+    expect(conditionalOpt?.value).toBe('Conditional Pass')
   })
 
   it('previews headline metrics from the same population as the on-screen KPIs', async () => {
@@ -352,11 +356,11 @@ describe('ReportComposer test notes source panel', () => {
     await renderComposer('executive')
 
     const metrics = container.querySelector('.report-metrics')?.textContent ?? ''
-    expect(metrics).toContain('Peak TPS (attempts/s)')
-    expect(metrics).toContain('61.2')
-    expect(metrics).toContain('1.00%')
+    expect(metrics).toContain('Peak TPS (transactions/s)')
+    expect(metrics).toContain('19.0')
+    expect(metrics).toContain('0.80%')
     expect(metrics).not.toContain('10.20%')
-    expect(container.textContent).toContain('Headline metrics: Requests / actions · whole run')
+    expect(container.textContent).toContain('Headline metrics: Named transactions · whole run')
   })
 
   it('previews the generated root cause apart from the analyst findings', async () => {

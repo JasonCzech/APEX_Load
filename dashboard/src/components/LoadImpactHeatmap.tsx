@@ -183,8 +183,8 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
     return sortState.direction === 'asc' ? '↑' : '↓'
   }
 
-  const ariaSort = (key: string): 'ascending' | 'descending' | 'none' => {
-    if (sortState?.key !== key) return 'none'
+  const ariaSort = (key: string): 'ascending' | 'descending' | undefined => {
+    if (sortState?.key !== key) return undefined
     return sortState.direction === 'asc' ? 'ascending' : 'descending'
   }
 
@@ -193,8 +193,8 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
     return detailSortState.direction === 'asc' ? '↑' : '↓'
   }
 
-  const detailAriaSort = (key: LoadImpactDetailSortKey): 'ascending' | 'descending' | 'none' => {
-    if (detailSortState?.key !== key) return 'none'
+  const detailAriaSort = (key: LoadImpactDetailSortKey): 'ascending' | 'descending' | undefined => {
+    if (detailSortState?.key !== key) return undefined
     return detailSortState.direction === 'asc' ? 'ascending' : 'descending'
   }
 
@@ -388,7 +388,7 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
                 </colgroup>
                 <thead>
                   <tr>
-            <th scope="col" aria-label="Sort by metric" aria-sort={ariaSort(METRIC_SORT_KEY)}>
+            <th scope="col" aria-sort={ariaSort(METRIC_SORT_KEY)}>
                       <button
                         type="button"
                         className="load-impact-sort-header"
@@ -402,7 +402,6 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
                       const columnHighlighted = highlightedAxis?.bucketId === bucket.id
                       return (
               <th
-                          aria-label={`Sort by ${bucket.label}`}
                           key={bucket.id}
                           scope="col"
                           aria-sort={ariaSort(`bucket:${bucket.id}`)}
@@ -461,7 +460,9 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
                                 className={`load-impact-cell${selected ? ' selected' : ''}${isConstant ? ' load-impact-cell-constant' : ''}`}
                                 disabled={cell.sampleCount === 0}
                                 title={title}
-                                aria-label={`${cell.metric.label} at ${cell.bucket.label}: ${title}`}
+                                aria-label={cell.sampleCount === 0
+                                  ? `${cell.metric.label} at ${cell.bucket.label}: no samples`
+                                  : `${cell.metric.label} at ${title.replace(`${cell.bucket.label} | ${cell.metric.label} `, `${cell.bucket.label}: `)}`}
                                 onClick={() => setSelectedCellKey(loadImpactCellKey(cell))}
                                 onFocus={() => highlightCellAxis(cell)}
                                 onBlur={clearHighlightedAxis}
@@ -519,7 +520,6 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
                             type="button"
                             className="load-impact-detail-sort-header"
                             onClick={() => toggleDetailSort(key)}
-                            aria-label={`Sort by ${label}`}
                           >
                             <span>{label}</span>
                             <span className="load-impact-sort-icon" aria-hidden="true">{detailSortIndicator(key)}</span>

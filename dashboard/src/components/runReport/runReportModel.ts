@@ -7,7 +7,7 @@ import type {
   RunArchiveSLARow,
 } from '../../types'
 
-export type ReportKpiID = 'avgLatency' | 'p95' | 'errorRate' | 'peakTps' | 'goalTps' | 'peakVusers' | 'completeness'
+export type ReportKpiID = 'avgLatency' | 'p95' | 'p99' | 'errorRate' | 'peakTps' | 'goalTps' | 'peakVusers'
 
 export interface ReportKpi {
   id: ReportKpiID
@@ -105,9 +105,14 @@ function buildBaselineDelta(value: number, unit: 'ms' | '%' | 'count', lowerIsBe
   return { label: delta.label, value: delta.label, tone: delta.tone }
 }
 
-export function buildReportKpis(report: RunArchiveReport | null, history: MetricsHistoryPoint[], baselineDiff: BaselineOverviewDiff = {}, population: MetricPopulation = defaultReportPopulation(report)): ReportKpi[] {
+export function buildReportKpis(
+  report: RunArchiveReport | null,
+  history: MetricsHistoryPoint[],
+  baselineDiff: BaselineOverviewDiff = {},
+  population: MetricPopulation = defaultReportPopulation(report),
+  metricHistory: MetricsHistoryPoint[] = history,
+): ReportKpi[] {
   const overview = reportPopulationOverview(report, population)
-  const completeness = report?.completeness
 
   return [
     {
@@ -117,7 +122,7 @@ export function buildReportKpis(report: RunArchiveReport | null, history: Metric
       tone: 'neutral',
       delta: baselineDiff.avgLatency?.label,
       deltaTone: baselineDiff.avgLatency?.tone,
-      sparkline: sparkline(history, 'avgMs'),
+      sparkline: sparkline(metricHistory, 'avgMs'),
     },
     {
       id: 'p95',
@@ -126,7 +131,15 @@ export function buildReportKpis(report: RunArchiveReport | null, history: Metric
       tone: overview?.p95_ms && overview.p95_ms > 0 ? 'neutral' : 'warn',
       delta: baselineDiff.p95?.label,
       deltaTone: baselineDiff.p95?.tone,
-      sparkline: sparkline(history, 'p95'),
+      sparkline: sparkline(metricHistory, 'p95'),
+      percentileQuality: overview?.percentile_quality,
+    },
+    {
+      id: 'p99',
+      label: 'P99 latency',
+      value: formatMs(overview?.p99_ms),
+      tone: overview?.p99_ms && overview.p99_ms > 0 ? 'neutral' : 'neutral',
+      sparkline: sparkline(metricHistory, 'p99'),
       percentileQuality: overview?.percentile_quality,
     },
     {
@@ -136,7 +149,7 @@ export function buildReportKpis(report: RunArchiveReport | null, history: Metric
       tone: !overview ? 'neutral' : overview.error_pct ? 'danger' : 'good',
       delta: baselineDiff.errorRate?.label,
       deltaTone: baselineDiff.errorRate?.tone,
-      sparkline: sparkline(history, 'errorPct'),
+      sparkline: sparkline(metricHistory, 'errorPct'),
     },
     goalAttainmentKpi(report?.overview?.goal_attainment, history) ?? {
       id: 'peakTps',
@@ -145,7 +158,7 @@ export function buildReportKpis(report: RunArchiveReport | null, history: Metric
       tone: 'neutral',
       delta: baselineDiff.peakTps?.label,
       deltaTone: baselineDiff.peakTps?.tone,
-      sparkline: sparkline(history, 'tps'),
+      sparkline: sparkline(metricHistory, 'tps'),
     },
     {
       id: 'peakVusers',
@@ -155,13 +168,6 @@ export function buildReportKpis(report: RunArchiveReport | null, history: Metric
       delta: baselineDiff.peakVusers?.label,
       deltaTone: baselineDiff.peakVusers?.tone,
       sparkline: sparkline(history, 'vusers'),
-    },
-    {
-      id: 'completeness',
-      label: 'Evidence coverage',
-      value: formatPct(completeness?.score_pct, 0),
-      tone: completeness?.status && !['complete', 'ok'].includes(completeness.status.toLowerCase()) ? 'warn' : 'good',
-      sparkline: [],
     },
   ]
 }

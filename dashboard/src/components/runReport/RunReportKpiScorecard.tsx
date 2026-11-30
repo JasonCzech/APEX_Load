@@ -30,16 +30,19 @@ function Sparkline({ values }: { values: number[] }) {
 export default function RunReportKpiScorecard({ kpis }: Props) {
   return (
     <section className="run-report-kpis" aria-label="Run KPI scorecard">
-      {kpis.map(kpi => (
-        <article key={kpi.id} className={`run-report-kpi run-report-tone-${kpi.tone}`}>
-          <div>
-            <p>{kpi.label}</p>
-            <strong><PercentileQualityMark quality={kpi.percentileQuality} />{kpi.value}</strong>
-            {kpi.delta && <span className={`run-report-delta run-report-delta-${kpi.deltaTone || 'neutral'}`}>{kpi.delta}</span>}
-          </div>
-          <Sparkline values={kpi.sparkline} />
-        </article>
-      ))}
+      {kpis.map(kpi => {
+        const hasSparkline = kpi.sparkline.length >= 2
+        return (
+          <article key={kpi.id} className={`run-report-kpi run-report-tone-${kpi.tone}${hasSparkline ? '' : ' run-report-kpi--no-sparkline'}`}>
+            <div>
+              <p>{kpi.label}</p>
+              <strong><PercentileQualityMark quality={kpi.percentileQuality} />{kpi.value}</strong>
+              {kpi.delta && <span className={`run-report-delta run-report-delta-${kpi.deltaTone || 'neutral'}`}>{kpi.delta}</span>}
+            </div>
+            <Sparkline values={kpi.sparkline} />
+          </article>
+        )
+      })}
     </section>
   )
 }

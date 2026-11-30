@@ -6,7 +6,7 @@ import { formatFixed } from '../../utils/numberFormat'
  * criteria: how it compares with the release's previous run, the top risks,
  * and how complete the evidence is. It is not a pass/fail verdict.
  */
-export default function ReleaseReadinessSummary({ report, findings }: { report: RunArchiveReport | null; findings?: ReportFinding[] }) {
+export default function ReleaseReadinessSummary({ report, findings, showCoverage = true }: { report: RunArchiveReport | null; findings?: ReportFinding[]; showCoverage?: boolean }) {
   if (!report) return null
   const hasVerdict = Boolean(report.verdict && report.verdict.status !== 'Not assessed')
   const trend = report.release_trend
@@ -32,7 +32,7 @@ export default function ReleaseReadinessSummary({ report, findings }: { report: 
       <li><strong>Top risks:</strong> {risks.length
         ? <ul>{risks.map((risk, i) => <li key={risk.id || i}>{risk.title}{risk.observed ? <span className="run-report-muted"> — {risk.observed}</span> : null}</li>)}</ul>
         : 'None flagged.'}</li>
-      {!hasVerdict && coverage !== undefined && <li><strong>Evidence coverage:</strong> {formatFixed(coverage, 0)}% <span className="run-report-muted">— the share of expected archive evidence that was captured; below 100% means some charts or tables may be incomplete.</span></li>}
+      {!hasVerdict && showCoverage && coverage !== undefined && <li><strong>Evidence coverage:</strong> {formatFixed(coverage, 0)}% <span className="run-report-muted">— the share of expected archive evidence that was captured; below 100% means some charts or tables may be incomplete.</span></li>}
     </ul>
   </section>
 }

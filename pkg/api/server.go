@@ -1757,26 +1757,7 @@ func (s *Server) routes(allowedOrigins []string) {
 			serveDashboardBuildMissingOrNotFound(w, r)
 		}))
 	} else {
-		fileServer := http.FileServer(http.FS(staticSub))
-		s.mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if serveAPINotFound(w, r) {
-				return
-			}
-			setDashboardStaticHeaders(w)
-			// Serve real files directly. Only extensionless client routes fall back to the SPA shell.
-			path := strings.TrimPrefix(r.URL.Path, "/")
-			if path == "" {
-				path = "index.html"
-			}
-			if _, err := fs.Stat(staticSub, path); err != nil {
-				if path != "index.html" && strings.Contains(path, ".") {
-					http.NotFound(w, r)
-					return
-				}
-				r.URL.Path = "/"
-			}
-			fileServer.ServeHTTP(w, r)
-		}))
+		s.mux.Handle("GET /", dashboardStaticHandler(staticSub))
 	}
 }
 
@@ -1829,6 +1810,36 @@ func serveDashboardBuildMissing(w http.ResponseWriter) {
 // the legacy Feature-Policy names the same feature.
 func setDashboardStaticHeaders(w http.ResponseWriter) {
 	w.Header().Set("Permissions-Policy", "clipboard-write=(self)")
+}
+
+func dashboardStaticHandler(staticSub fs.FS) http.Handler {
+	fileServer := http.FileServer(http.FS(staticSub))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveAPINotFound(w, r) {
+			return
+		}
+		setDashboardStaticHeaders(w)
+		// Serve real files directly. Only extensionless client routes fall back to the SPA shell.
+		path := strings.TrimPrefix(r.URL.Path, "/")
+		if path == "" {
+			path = "index.html"
+		}
+		fallbackToSPA := false
+		if _, err := fs.Stat(staticSub, path); err != nil {
+			if path != "index.html" && strings.Contains(path, ".") {
+				http.NotFound(w, r)
+				return
+			}
+			r.URL.Path = "/"
+			fallbackToSPA = true
+		}
+		if fallbackToSPA || path == "index.html" {
+			w.Header().Set("Cache-Control", "no-cache")
+		} else if strings.HasPrefix(path, "assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		fileServer.ServeHTTP(w, r)
+	})
 }
 
 // enforceAuthPosture fails closed when the server is configured for production

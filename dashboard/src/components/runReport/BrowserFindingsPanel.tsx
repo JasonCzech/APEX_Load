@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { parseAppViewFromHash, scopeAppViewToWorkspace, viewToLocationHash, workspaceScopeForAppView } from '../../appRouting'
 import { getErrorMessage } from '../../utils/errorUtils'
 import {
   BROWSER_FINDINGS_POLL_MS, browserCohortLabel, browserFindingBaselineLabel, browserFindingReasonText, browserFindingsApi, browserScoreUnscoredText, formatBrowserMetric,
@@ -123,8 +124,13 @@ export default function BrowserFindingsPanel({ testId, projectId, canEvaluate, b
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => onInspectDocument(document.document_id)} aria-label={`Inspect the resources of document …${document.document_id.slice(-8)}`}>(document …{document.document_id.slice(-8)})</button></span>)
             : finding.evidence.documents.map(document => `${formatBrowserMetric(finding.metric, document.value)} (document …${document.document_id.slice(-8)})`).join(', ')}.</> : null}
           {baselineText ? <>{' '}<span className="browser-finding-baseline">{baselineText}
-            {baseline?.baseline_run_id ? <>{' '}<a href={`#/report/${encodeURIComponent(baseline.baseline_run_id)}?section=browser`}>Baseline run {baseline.baseline_run_id}</a>{baseline.baseline_archive_sha256 ? ` (archive …${baseline.baseline_archive_sha256.slice(-8)})` : ''}</> : null}
-            {baseline?.analysis_id ? <>{' '}· <a href={`#/report/${encodeURIComponent(testId)}?section=diagnostics`}>RCA {baseline.analysis_id}</a></> : null}
+            {(() => {
+              const scope = workspaceScopeForAppView(parseAppViewFromHash(window.location.hash))
+              return <>
+                {baseline?.baseline_run_id ? <>{' '}<a href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'report', testId: baseline.baseline_run_id, section: 'browser' }, scope))}>Baseline run {baseline.baseline_run_id}</a>{baseline.baseline_archive_sha256 ? ` (archive …${baseline.baseline_archive_sha256.slice(-8)})` : ''}</> : null}
+                {baseline?.analysis_id ? <>{' '}· <a href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'report', testId, section: 'diagnostics', analysis: baseline.analysis_id }, scope))}>RCA {baseline.analysis_id}</a></> : null}
+              </>
+            })()}
             {baseline?.selection_receipt_sha256 ? <>{' '}· selection receipt …{baseline.selection_receipt_sha256.slice(-8)}</> : null}
             {baseline?.rejected_candidates?.length ? <>{' '}· rejected: {baseline.rejected_candidates.map(candidate => `${candidate.test_id} (${(candidate.reasons || []).map(reason => reason.replace(/_/g, ' ')).join(', ')})${candidate.digest ? ` […${candidate.digest.slice(-8)}]` : ''}`).join('; ')}</> : null}
             {baseline?.policy_pins?.length ? <>{' '}· pins: {baseline.policy_pins.map(pin => `${pin.kind}:${pin.id}@${pin.revision}`).join(', ')}</> : null}

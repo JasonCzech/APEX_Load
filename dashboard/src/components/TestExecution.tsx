@@ -14,6 +14,7 @@ import {
   TestSummary,
 } from '../types'
 import { isTestWorkspaceTab, type TestWorkspaceTabID } from '../appRouting'
+import { isCompletedTestStatus } from '../utils/testStatusUtils'
 import { topbarRunStatusLabel } from '../appTopbar'
 import { useTopbarContribution, type TopbarContribution, type TopbarMetaTone } from '../hooks/TopbarContributionProvider'
 import { formatRunClock, isValidDurationInput, parseDurationToSeconds } from '../utils/timeUtils'
@@ -30,18 +31,12 @@ import { useRunActionConfirmation } from './useRunActionConfirmation'
 import { useExecutionTestPolling } from './useExecutionTestPolling'
 import { useExecutionViewState } from './useExecutionViewState'
 import TestExecutionCharts from './TestExecutionCharts'
-import TestExecutionHeroMetrics from './TestExecutionHeroMetrics'
-import TestExecutionLiveControls from './TestExecutionLiveControls'
 import TestExecutionManifestCard from './TestExecutionManifestCard'
-import TestExecutionScenarioOverview from './TestExecutionScenarioOverview'
-import GenerateReportModal from './GenerateReportModal'
 import type { ReportProfileId } from './reportTypeOptions'
 import TestNotesDialog from './TestNotesDialog'
 import ConfirmRunActionModal from './ConfirmRunActionModal'
 import { pauseDurationNote } from './runActionConfirmation'
-import TestExecutionScenarioPreview from './TestExecutionScenarioPreview'
 import TestExecutionStatusPanels from './TestExecutionStatusPanels'
-import TestExecutionSummary from './TestExecutionSummary'
 import GRPCDiagnosticsPanel from './GRPCDiagnosticsPanel'
 import WebSocketDiagnosticsPanel from './WebSocketDiagnosticsPanel'
 import PreparationControls from './PreparationControls'
@@ -49,7 +44,6 @@ import { RunMonitorTimeline } from './RunMonitoring'
 import TestExecutionRunState from './TestExecutionRunState'
 import TestExecutionInfrastructure from './TestExecutionInfrastructure'
 import ErrorDiagnostic from './ErrorDiagnostic'
-import { mergeArchiveResourceHistory } from './testExecutionMetricsModel'
 import { buildExecutionPhaseModel } from './testExecutionPhaseModel'
 import { buildExecutionStatusModel, describeGoalController } from './testExecutionStatusModel'
 import DashboardWorkspace, {
@@ -70,9 +64,8 @@ import type { DashboardDefinition, DashboardDefinitionPanel } from '../hooks/api
 import LazyLoadBoundary from './LazyLoadBoundary'
 import LoadingState from './ux/LoadingState'
 
-// A run's saved archive, outcome summary, and the report composer appear only
+// A run's saved outcome summary and the report composer appear only
 // once a run has an archive or a report is being composed, so the live route loads them on use.
-const TestExecutionArchive = lazy(() => import('./TestExecutionArchive'))
 const RunOutcomeSummary = lazy(() => import('./RunOutcomeSummary'))
 const ReportComposer = lazy(() => import('./ReportComposer'))
 // Connection health and live tables are optional workspace panels: load them on use.
@@ -168,6 +161,7 @@ function computeRunRemainingSeconds(test: TestSummary) {
 
 interface Props {
   canManageTests?: boolean
+  runReportEnabled?: boolean
   testId: string
   currentHash?: string
   history: MetricsHistoryPoint[]
@@ -185,6 +179,7 @@ interface Props {
 
 export default function TestExecution({
   canManageTests = false,
+  runReportEnabled = false,
   testId,
   currentHash,
   history,
@@ -209,7 +204,6 @@ export default function TestExecution({
     archiveCheckError,
     checkArchiveAgain,
   } = useExecutionTestPolling(testId)
-  const [showGenerateReport, setShowGenerateReport] = useState(false)
   const [showTestNotes, setShowTestNotes] = useState(false)
   const [reportProfile, setReportProfile] = useState<ReportProfileId | null>(null)
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<TestWorkspaceTabID>(() =>
@@ -241,8 +235,6 @@ export default function TestExecution({
   const {
     expandedChart,
     onExpandedChartChange,
-    expandedScenarioScript,
-    onExpandedScenarioScriptChange,
   } = useExecutionViewState()
 
   const {
@@ -251,37 +243,21 @@ export default function TestExecution({
     manifestLoading,
     reloadManifest,
   } = useExecutionTestManifest(test)
-  const {
-    scenarioSnapshot,
-    snapshotSource,
-    queuedScenarioPreview,
-    queuedScenarioRows,
-    snapshotLoading,
-    snapshotError,
-  } = useExecutionScenarioPreviewModel(test, manifest, manifestLoading, manifestError, api?.getScript, api?.getTestGroupRuntimeSettings)
+  useExecutionScenarioPreviewModel(test, manifest, manifestLoading, manifestError, api?.getScript, api?.getTestGroupRuntimeSettings)
   const { localMetricsHistory, latestMetrics, liveRetention } = useExecutionMetricsStream(testId, test?.status)
   // Outside a project provider (embedded views, tests) nothing has opted in.
   const projectContext = useContext(ProjectContext)
   const clientRenderEvidence = Boolean(projectContext?.projects.find(project => project.id === test?.project_id)?.settings?.telemetry?.client_render_evidence)
   useClientRenderReporter(testId, clientRenderEvidence, latestMetrics)
+  const archiveHookTest = !runReportEnabled || !isCompletedTestStatus(test?.status) ? test : null
   const {
     archiveResourceHistory,
-    archiveResourceError,
-    archiveResourcesLoading,
-  } = useExecutionArchiveResourceHistory(test)
+  } = useExecutionArchiveResourceHistory(archiveHookTest)
   const {
     archiveSummaryHistory,
-    archiveSummaryError,
-    archiveSummariesLoading,
-  } = useExecutionArchiveSummaryHistory(test)
-  const archiveLoadImpactData = useMemo(
-    () => mergeArchiveResourceHistory(archiveSummaryHistory, archiveResourceHistory),
-    [archiveResourceHistory, archiveSummaryHistory],
-  )
-  const archiveLoadImpactError = [archiveSummaryError, archiveResourceError].filter(Boolean).join(' ')
+  } = useExecutionArchiveSummaryHistory(archiveHookTest)
   const {
     filteredData,
-    summary,
     timeRange,
     refAreaLeft,
     refAreaEnd,
@@ -328,13 +304,7 @@ export default function TestExecution({
   const {
     controlFeedback,
     showControlFeedback,
-    startCapacityConflict,
-    startShakeoutConflict,
-    startFeedback,
-    onDismissStartConflict,
     onStart,
-    onConfirmStartAnyway,
-    onContinueAfterShakeoutFailure,
     onStop,
     onAbort,
     onPause,
@@ -359,7 +329,6 @@ export default function TestExecution({
     liveControlPreview,
   } = useExecutionLiveControls(testId, test, showControlFeedback)
   // Legacy saved-layout migration still reads these values; this screen deliberately does not.
-  void TestExecutionLiveControls
   void controlFeedback
   void showControls
   void onToggleControls
@@ -375,45 +344,9 @@ export default function TestExecution({
   void onAdjustDuration
   const {
     hasArchive,
-    archiveError,
-    archiveLoading,
     archiveReport,
-    archiveAnalysis,
-    archiveAnalysisLoading,
-    archiveAnalysisError,
-    archiveActionEntries,
-    selectedArchiveAction,
-    onSelectedArchiveActionChange,
-    archiveSOAPOperationEntries,
-    selectedArchiveSOAPOperation,
-    onSelectedArchiveSOAPOperationChange,
-    archiveGroups,
-    selectedArchiveGroup,
-    onSelectedArchiveGroupChange,
-    archiveErrorsOnly,
-    onArchiveErrorsOnlyChange,
-    archiveTransactionSort,
-    onArchiveTransactionSortChange,
-    archiveTransactionFilters,
-    archiveTransactionFiltersActive,
-    onArchiveTransactionFilterChange,
-    onArchiveTransactionFiltersReset,
-    archiveTransactionsLoading,
-    archiveTransactionsTotal,
-    archivePageStart,
-    archivePageEnd,
-    archiveTransactionsOffset,
-    archivePageSize,
-    onPageSizeChange,
-    onPreviousPage,
-    onNextPage,
-    archiveTransactions,
-    expandedArchiveEvent,
-    onExpandedArchiveEventChange,
     onDownloadArchive,
-    onDownloadBrowserDiagnostics,
-    onDownloadArchiveArtifact,
-  } = useExecutionArchiveModel(test)
+  } = useExecutionArchiveModel(archiveHookTest)
   // Every control that changes what the run is doing to the target environment
   // is confirmed first. The wrappers are applied here, above both the topbar and
   // the live-controls panel, so the two surfaces cannot drift apart. onStart is
@@ -456,7 +389,6 @@ export default function TestExecution({
   const isStopping = executionPhase?.isStopping ?? false
   const showLiveControls = executionPhase?.showLiveControls ?? false
   const showAbortControl = executionPhase?.showAbortControl ?? false
-  const showArchiveSection = executionPhase?.showArchiveSection ?? false
   const showArchiveDownload = executionPhase?.showArchiveDownload ?? false
   const isMultiGroup = executionStatus?.isMultiGroup ?? false
   const hasActiveVUsers = (test?.groups || []).some((group) => {
@@ -588,7 +520,6 @@ export default function TestExecution({
     groupMetrics,
     groupNames,
     isGoalOriented,
-    shakeoutFailed,
   } = executionStatus!
 
   const statusMetrics = latestMetrics
@@ -643,397 +574,6 @@ export default function TestExecution({
     ),
   }
 
-  const renderArchiveWorkspaceView = (
-    view:
-      | 'report'
-      | 'report-overview'
-      | 'report-completeness'
-      | 'report-metadata'
-      | 'report-error-patterns'
-      | 'report-browser-summary'
-      | 'report-browser-resources'
-      | 'report-assets'
-      | 'report-profiles'
-      | 'report-summary-timeline'
-      | 'report-analysis'
-      | 'load-impact'
-      | 'action-summary'
-      | 'transactions',
-  ) => showArchiveSection ? (
-    <LazyLoadBoundary title="The saved run archive could not be loaded.">
-      <Suspense fallback={<LoadingState what="run archive" />}>
-        <TestExecutionArchive
-          view={view}
-          hasArchive={hasArchive}
-          test={test}
-          archiveError={archiveError}
-          archiveLoading={archiveLoading}
-          archiveReport={archiveReport}
-          runInputs={manifest?.inputs}
-          manifest={manifest}
-          archiveAnalysis={archiveAnalysis}
-          archiveAnalysisLoading={archiveAnalysisLoading}
-          archiveAnalysisError={archiveAnalysisError}
-          loadImpactData={archiveLoadImpactData}
-          loadImpactLoading={archiveSummariesLoading || archiveResourcesLoading}
-          loadImpactError={archiveLoadImpactError}
-          onDownloadBrowserDiagnostics={onDownloadBrowserDiagnostics}
-          onDownloadArchiveArtifact={onDownloadArchiveArtifact}
-          archiveActionEntries={archiveActionEntries}
-          selectedArchiveAction={selectedArchiveAction}
-          onSelectedArchiveActionChange={onSelectedArchiveActionChange}
-          archiveSOAPOperationEntries={archiveSOAPOperationEntries}
-          selectedArchiveSOAPOperation={selectedArchiveSOAPOperation}
-          onSelectedArchiveSOAPOperationChange={onSelectedArchiveSOAPOperationChange}
-          archiveGroups={archiveGroups}
-          selectedArchiveGroup={selectedArchiveGroup}
-          onSelectedArchiveGroupChange={onSelectedArchiveGroupChange}
-          archiveErrorsOnly={archiveErrorsOnly}
-          onArchiveErrorsOnlyChange={onArchiveErrorsOnlyChange}
-          archiveTransactionSort={archiveTransactionSort}
-          onArchiveTransactionSortChange={onArchiveTransactionSortChange}
-          archiveTransactionFilters={archiveTransactionFilters}
-          archiveTransactionFiltersActive={archiveTransactionFiltersActive}
-          onArchiveTransactionFilterChange={onArchiveTransactionFilterChange}
-          onArchiveTransactionFiltersReset={onArchiveTransactionFiltersReset}
-          archiveTransactionsLoading={archiveTransactionsLoading}
-          archiveTransactionsTotal={archiveTransactionsTotal}
-          archivePageStart={archivePageStart}
-          archivePageEnd={archivePageEnd}
-          archiveTransactionsOffset={archiveTransactionsOffset}
-          archivePageSize={archivePageSize}
-          onPageSizeChange={onPageSizeChange}
-          onPreviousPage={onPreviousPage}
-          onNextPage={onNextPage}
-          archiveTransactions={archiveTransactions}
-          expandedArchiveEvent={expandedArchiveEvent}
-          onExpandedArchiveEventChange={onExpandedArchiveEventChange}
-        />
-      </Suspense>
-    </LazyLoadBoundary>
-  ) : (
-    <div className="empty-card">
-      <p>Archive details are unavailable while this run is active.</p>
-      <p className="empty-hint">Completed runs with archives show reports, analysis, load impact, action summaries, and transaction drilldown here.</p>
-    </div>
-  )
-
-  // Legacy card catalog is retained for client-side migration of saved layouts,
-  // but is never mounted by the focused Advanced Details surface below.
-  if (test.id === '__legacy-profile-migration__') {
-  const liveControlsCard: DashboardWorkspaceCard = {
-    id: 'live-controls',
-    title: 'Live Controls',
-    category: 'Run Control',
-    description: 'Detailed VUser scaling and duration controls.',
-    render: () => (
-      <div className="empty-card live-controls-pinned-card">
-        <p>Detailed live controls are pinned above this run dashboard while the run is active.</p>
-        <p className="empty-hint">Use the banner for pause, stop, and abort actions; use the live controls panel for VUser scaling and duration changes.</p>
-      </div>
-    ),
-  }
-
-  const legacyExecutionWorkspaceCards: DashboardWorkspaceCard[] = [
-    {
-      id: 'scenario-overview',
-      title: 'Scenario Overview',
-      category: 'Run Overview',
-      description: 'Scenario identity, groups, and run readiness.',
-      defaultWidth: 'natural',
-      render: () => (
-        <TestExecutionScenarioOverview
-          test={test}
-          isMultiGroup={isMultiGroup}
-          shakeoutFailed={shakeoutFailed}
-          groupColors={GROUP_COLORS}
-        />
-      ),
-    },
-    {
-      id: 'hero-metrics',
-      title: 'Hero Metrics',
-      category: 'Run Overview',
-      description: 'Top-line execution and archive metrics.',
-      defaultWidth: 'half',
-      render: () => (
-        <TestExecutionHeroMetrics
-          archiveReport={archiveReport}
-          summary={summary}
-          metrics={metrics}
-          scenarioMode={test.scenario_mode}
-        />
-      ),
-    },
-	{
-		id: 'active-load-levels',
-		title: 'Active Load Levels',
-		category: 'Run Overview',
-		description: 'Current stepped-ramp measurement intervals and load-level metrics.',
-		defaultWidth: 'half',
-		render: () => {
-			const levels = statusMetrics?.load_levels || []
-			return levels.length > 0 ? (
-				<div className="execution-load-levels" aria-live="polite">
-					<table>
-						<thead><tr><th>Group</th><th>Level</th><th>VUsers</th><th>TPS</th><th>Error</th><th>P95</th></tr></thead>
-						<tbody>{levels.map(level => {
-							const group = level.group === '__total__' ? undefined : statusMetrics?.groups?.[level.group]
-							return <tr key={`${level.group}-${level.stage_index}-${level.target_vusers}`}><td>{level.group === '__total__' ? 'Total' : level.group}</td><td>{level.name}</td><td>{level.target_vusers}</td><td>{(group?.tps ?? statusMetrics?.tps ?? 0).toFixed(1)}</td><td>{group ? (group.transactions > 0 ? `${((group.errors / group.transactions) * 100).toFixed(1)}%` : '0.0%') : `${(statusMetrics?.error_pct ?? 0).toFixed(1)}%`}</td><td>{(group?.p95_ms ?? statusMetrics?.p95_ms ?? 0).toFixed(1)} ms</td></tr>
-						})}</tbody>
-					</table>
-				</div>
-			) : <div className="empty-card"><p>No stepped-ramp interval is active.</p><p className="empty-hint">The current group and aggregate load levels appear here as each hold begins.</p></div>
-		},
-	},
-    {
-      id: 'test-manifest',
-      title: 'Test Manifest',
-      category: 'Run Overview',
-      description: 'Canonical live and archived run configuration.',
-      defaultWidth: 'full',
-      render: () => (
-        <TestExecutionManifestCard
-          manifest={manifest}
-          error={manifestError}
-          loading={manifestLoading}
-          onReload={reloadManifest}
-        />
-      ),
-    },
-    {
-      id: 'run-inputs',
-      title: 'Inputs',
-      category: 'Run Overview',
-      description: 'The data and parameter values each group runs with, and where each came from.',
-      defaultWidth: 'full',
-      render: () => <LazyTestExecutionInputsCard testId={testId} status={test.status} canManage={canManageTests} />,
-    },
-    ...(showLiveControls ? [liveControlsCard] : []),
-    {
-      id: 'scenario-preview',
-      title: 'Scenario Preview',
-      category: 'Run Control',
-      description: 'Queued scenario, script preview, and start blockers.',
-      defaultWidth: 'full',
-      render: () => (
-        <TestExecutionScenarioPreview
-          test={scenarioSnapshot || test}
-          startCapacityConflict={startCapacityConflict}
-          startShakeoutConflict={startShakeoutConflict}
-          startFeedback={startFeedback}
-          onDismissStartConflict={onDismissStartConflict}
-          onConfirmStartAnyway={onConfirmStartAnyway}
-          onContinueAfterShakeoutFailure={onContinueAfterShakeoutFailure}
-          onCancelShakeoutRun={onConfirmAbort}
-          queuedScenarioPreview={queuedScenarioPreview}
-          queuedScenarioRows={queuedScenarioRows}
-          snapshotSource={snapshotSource}
-          snapshotLoading={snapshotLoading}
-          snapshotError={snapshotError}
-          expandedScenarioScript={expandedScenarioScript}
-          onExpandedScenarioScriptChange={onExpandedScenarioScriptChange}
-          onEditScript={onEditScript}
-          groupColors={GROUP_COLORS}
-        />
-      ),
-    },
-    {
-      id: 'runtime-graphs',
-      title: 'Runtime Graphs',
-      category: 'Runtime Monitoring',
-      description: 'Live and archived execution charts.',
-      render: () => (
-        <TestExecutionCharts
-          runId={testId}
-          filteredData={filteredData}
-          expandedChart={expandedChart}
-          onExpandedChartChange={onExpandedChartChange}
-          onChartMouseDown={onChartMouseDown}
-          onChartMouseMove={onChartMouseMove}
-          onZoom={onZoom}
-          onResetZoom={onResetZoom}
-          showRefArea={showRefArea}
-          refAreaLeft={refAreaLeft}
-          refAreaEnd={refAreaEnd}
-          timeRange={timeRange}
-          onTimeRangeChange={onTimeRangeChange}
-          isMultiGroup={isMultiGroup}
-          groupNames={groupNames}
-          groupColors={GROUP_COLORS}
-          showLoadImpact={!(showArchiveSection && archiveReport)}
-          loadImpactData={archiveLoadImpactData.length > 0 ? archiveLoadImpactData : filteredData}
-          loadImpactLoading={archiveSummariesLoading || archiveResourcesLoading}
-          loadImpactError={archiveLoadImpactError}
-          prometheusGraphs={prometheusGraphs}
-          prometheusAvailable={prometheusAvailable}
-          prometheusLoading={prometheusLoading}
-          prometheusError={prometheusError}
-          importedDashboards={importedDashboards}
-          importedDashboardsAvailable={importedDashboardsAvailable}
-          importedDashboardsLoading={importedDashboardsLoading}
-          importedDashboardsError={importedDashboardsError}
-          enableGraphGroupTabs={prometheusAvailable || importedDashboardsAvailable || Boolean((latestMetrics ?? test?.live_metrics)?.llm?.summary?.requests) || filteredData.some(point => point.llmOutputTokensPerSec !== undefined || point.llmTtftP95Ms !== undefined)}
-          latestLatency={latestMetrics?.latency ?? test?.live_metrics?.latency}
-          latestMetrics={latestMetrics ?? test?.live_metrics}
-          terminalStatus={test?.status === 'FAILED' || test?.status === 'ABORTED' ? test.status : undefined}
-          runFinished={runFinished}
-          liveRetention={liveRetention}
-        />
-      ),
-    },
-    {
-      id: 'status-panels',
-      title: 'Status Panels',
-      category: 'Runtime Monitoring',
-      description: 'Goal, telemetry, and group status panels.',
-      render: () => (
-        <TestExecutionStatusPanels
-          isGoalOriented={isGoalOriented}
-          goalDescription={describeGoalController(goalStatus)}
-          goalStatus={goalStatus}
-          test={test}
-          metrics={statusMetrics}
-          isMultiGroup={isMultiGroup}
-          groupMetrics={groupMetrics}
-          groupColors={GROUP_COLORS}
-          canChangeTelemetryPolicy={canManageTests}
-        />
-      ),
-    },
-    {
-      id: 'live-summary',
-      title: ['COMPLETE', 'FAILED', 'ABORTED'].includes(test.status) ? 'Captured Summary' : 'Live Summary',
-      category: 'Run Overview',
-      description: 'Current transaction and baseline summary.',
-      defaultWidth: 'full',
-      render: () => (
-        <TestExecutionSummary
-          transactions={summaryTransactions}
-          metrics={statusMetrics}
-          baseline={test.comparison_baseline}
-          history={filteredData}
-          goalConfig={test.goal_config}
-        />
-      ),
-    },
-    {
-      id: 'archive-report',
-      title: 'Archive Report',
-      category: 'Archive Summary',
-      description: 'Full consolidated post-run report.',
-      defaultWidth: 'full',
-      render: () => renderArchiveWorkspaceView('report'),
-    },
-    {
-      id: 'archive-overview',
-      title: 'Archive Overview',
-      category: 'Archive Summary',
-      description: 'Top-line archived run, goal, response, and resource metrics.',
-      defaultWidth: 'full',
-      render: () => renderArchiveWorkspaceView('report-overview'),
-    },
-    {
-      id: 'archive-completeness',
-      title: 'Completeness Score',
-      category: 'Archive Summary',
-      description: 'Archive coverage, quality findings, and retained evidence score.',
-      defaultWidth: 'full',
-      render: () => renderArchiveWorkspaceView('report-completeness'),
-    },
-    {
-      id: 'archive-metadata',
-      title: 'Run Metadata',
-      category: 'Archive Summary',
-      description: 'Telemetry health, schema compatibility, provenance, and attribution.',
-      defaultWidth: 'full',
-      render: () => renderArchiveWorkspaceView('report-metadata'),
-    },
-    {
-      id: 'archive-error-patterns',
-      title: 'Error patterns',
-      category: 'Archive Evidence',
-      description: 'Grouped failure signatures and first retained snapshots.',
-      defaultWidth: 'full',
-      render: () => renderArchiveWorkspaceView('report-error-patterns'),
-    },
-    {
-      id: 'archive-browser-summary',
-      title: 'Browser Metrics',
-      category: 'Archive Evidence',
-      description: 'Browser UX, engine, platform, and device breakdowns.',
-      defaultWidth: 'full',
-      render: () => renderArchiveWorkspaceView('report-browser-summary'),
-    },
-    {
-      id: 'archive-browser-resources',
-      title: 'Browser Resource Waterfall',
-      category: 'Archive Evidence',
-      description: 'Slowest archived browser sub-resources and transfer timings.',
-      defaultWidth: 'full',
-      render: () => renderArchiveWorkspaceView('report-browser-resources'),
-    },
-    {
-      id: 'archive-assets',
-      title: 'Report Assets',
-      category: 'Archive Exports',
-      description: 'Downloadable reports, diagnostics, JSONL, and Parquet artifacts.',
-      defaultWidth: 'full',
-      render: () => renderArchiveWorkspaceView('report-assets'),
-    },
-    {
-      id: 'archive-profiles',
-      title: 'Report Profiles',
-      category: 'Archive Exports',
-      description: 'Profile-specific report packages and export options.',
-      defaultWidth: 'full',
-      render: () => renderArchiveWorkspaceView('report-profiles'),
-    },
-    {
-      id: 'archive-summary-timeline',
-      title: 'Summary Timeline',
-      category: 'Archive Evidence',
-      description: 'Archived interval snapshots for throughput, latency, and errors.',
-      defaultWidth: 'full',
-      render: () => renderArchiveWorkspaceView('report-summary-timeline'),
-    },
-    {
-      id: 'archive-analysis',
-      title: 'Archive analysis',
-      category: 'Analysis & Drilldown',
-      description: 'Graph nodes, links, and transaction path evidence.',
-      defaultWidth: 'full',
-      render: () => renderArchiveWorkspaceView('report-analysis'),
-    },
-    {
-      id: 'action-summary',
-      title: 'Action summary',
-      category: 'Analysis & Drilldown',
-      description: 'Archived totals by action and protocol grouping.',
-      defaultWidth: 'full',
-      render: () => renderArchiveWorkspaceView('action-summary'),
-    },
-    {
-      id: 'load-impact',
-      title: 'Load Impact',
-      category: 'Analysis & Drilldown',
-      description: 'Archive load impact heatmap grouped by active VUser load.',
-      defaultWidth: 'full',
-      render: () => renderArchiveWorkspaceView('load-impact'),
-    },
-    {
-      id: 'transaction-drilldown',
-      title: 'Transaction drill-down',
-      category: 'Analysis & Drilldown',
-      description: 'Archived event table, filters, and transaction evidence.',
-      defaultWidth: 'full',
-      render: () => renderArchiveWorkspaceView('transactions'),
-    },
-  ]
-  // Retained only for legacy profile migration; the Advanced Details surface does not render it.
-  void legacyExecutionWorkspaceCards
-
-  }
   const executionWorkspaceCards: DashboardWorkspaceCard[] = [
     {
       id: 'run-state',
@@ -1270,17 +810,6 @@ export default function TestExecution({
           detail={pendingDetail}
           onConfirm={onConfirmRunAction}
           onCancel={onCancelRunAction}
-        />
-      )}
-
-      {showGenerateReport && (
-        <GenerateReportModal
-          profiles={archiveReport?.report_profiles}
-          onClose={() => setShowGenerateReport(false)}
-          onGenerate={(profile) => {
-            setReportProfile(profile)
-            setShowGenerateReport(false)
-          }}
         />
       )}
 

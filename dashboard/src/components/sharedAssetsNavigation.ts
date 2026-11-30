@@ -5,7 +5,7 @@
 export type SharedAssetsSection = 'test-data' | 'secrets' | 'correlation-rules' | 'object-repositories' | 'saved-blocks'
 
 /** Valid hash origins allowed for `returnTo` handoff links across Settings, Access, Shared assets, and operational workspaces. */
-export const RETURN_TO_ORIGIN_PATTERN = /^#\/(access|settings|repository|monitoring|fleet|dashboard|schedules|command-center(\/[^?#]+)?|new-test|tests|test\/[^?#]+|report\/[^?#]+)(\?|$)/
+export const RETURN_TO_ORIGIN_PATTERN = /^#\/(access|settings|repository|monitoring|fleet|dashboard|schedules|results|command-center(\/[^?#]+)?|new-test|tests|test\/[^?#]+|report\/[^?#]+)(\?|$)/
 
 /** Validates a `returnTo` hash origin and prevents self-referential loops back into `excludedOwner`. */
 export function sanitizeReturnToOrigin(

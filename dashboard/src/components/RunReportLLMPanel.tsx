@@ -105,7 +105,7 @@ export default function RunReportLLMPanel({ report }: { report?: RunArchiveLLMRe
               <td>{summary.requests}</td>
               <td>{summary.streaming_requests ?? summary.streamed_requests ?? 0}</td>
               <td>{formatPercentiles(summary.ttft_ms, ' ms', report.ttft)}</td>
-              <td>{formatPercentiles(summary.tpot_ms, ' ms', report.tpot)}</td>
+              <td>{formatPercentiles(summary.tpot_ms, ' ms/tok', report.tpot)}</td>
               <td>{formatPercentiles(summary.e2e_ms, ' ms', report.e2e)}</td>
               <td>{formatFixed(summary.system_output_tps ?? report.output_tokens_per_sec ?? 0, 2)}</td>
               <td>{formatFixed(summary.output_tps?.p50 ?? 0, 2)}</td>
@@ -125,7 +125,7 @@ export default function RunReportLLMPanel({ report }: { report?: RunArchiveLLMRe
 
       {bandEntries.length > 0 && (
         <section aria-label="LLM input length bands">
-          <h4>Latency by prompt length band</h4>
+          <h3>Latency by prompt length band</h3>
           <div className="run-report-table-wrap" tabIndex={0} role="region" aria-label="Latency by prompt length band">
             <table className="run-report-table">
               <thead>
@@ -147,7 +147,7 @@ export default function RunReportLLMPanel({ report }: { report?: RunArchiveLLMRe
                       <td>{bs?.prompt_tokens ?? band.prompt_tokens ?? 0}</td>
                       <td>{bs?.output_tokens ?? band.completion_tokens ?? 0}</td>
                       <td>{formatPercentiles(bs?.ttft_ms, ' ms', band.ttft)}</td>
-                      <td>{formatPercentiles(bs?.tpot_ms, ' ms', band.tpot)}</td>
+                      <td>{formatPercentiles(bs?.tpot_ms, ' ms/tok', band.tpot)}</td>
                       <td>{formatPercentiles(bs?.e2e_ms, ' ms', band.e2e)}</td>
                     </tr>
                   )
@@ -160,7 +160,7 @@ export default function RunReportLLMPanel({ report }: { report?: RunArchiveLLMRe
 
       {modelEntries.length > 0 && (
         <section aria-label="LLM breakdown by model">
-          <h4>Breakdown by model</h4>
+          <h3>Breakdown by model</h3>
           <div className="run-report-table-wrap" tabIndex={0} role="region" aria-label="Breakdown by model">
             <table className="run-report-table">
               <thead>
@@ -178,7 +178,7 @@ export default function RunReportLLMPanel({ report }: { report?: RunArchiveLLMRe
                     <th scope="row">{model}</th>
                     <td>{m.requests}</td>
                     <td>{formatPercentiles(m.ttft_ms, ' ms', m.ttft)}</td>
-                    <td>{formatPercentiles(m.tpot_ms, ' ms', m.tpot)}</td>
+                    <td>{formatPercentiles(m.tpot_ms, ' ms/tok', m.tpot)}</td>
                     <td>{m.prompt_tokens ?? 0}</td>
                     <td>{m.output_tokens ?? m.completion_tokens ?? 0}</td>
                     <td>{m.truncated ?? m.truncated_requests ?? 0}</td>
@@ -193,7 +193,7 @@ export default function RunReportLLMPanel({ report }: { report?: RunArchiveLLMRe
 
       {actionEntries.length > 0 && (
         <section aria-label="LLM breakdown by action">
-          <h4>Breakdown by action</h4>
+          <h3>Breakdown by action</h3>
           <div className="run-report-table-wrap" tabIndex={0} role="region" aria-label="Breakdown by action">
             <table className="run-report-table">
               <thead>
@@ -211,7 +211,7 @@ export default function RunReportLLMPanel({ report }: { report?: RunArchiveLLMRe
                     <th scope="row">{action}</th>
                     <td>{a.requests}</td>
                     <td>{formatPercentiles(a.ttft_ms, ' ms', a.ttft)}</td>
-                    <td>{formatPercentiles(a.tpot_ms, ' ms', a.tpot)}</td>
+                    <td>{formatPercentiles(a.tpot_ms, ' ms/tok', a.tpot)}</td>
                     <td>{a.prompt_tokens ?? 0}</td>
                     <td>{a.output_tokens ?? a.completion_tokens ?? 0}</td>
                   </tr>
@@ -224,7 +224,7 @@ export default function RunReportLLMPanel({ report }: { report?: RunArchiveLLMRe
 
       {goldenEntries.length > 0 && (
         <section aria-label="Golden prompt variance">
-          <h4>Golden prompt output variance</h4>
+          <h3>Golden prompt output variance</h3>
           <div className="run-report-table-wrap" tabIndex={0} role="region" aria-label="Golden prompt output variance">
             <table className="run-report-table">
               <thead>
@@ -241,12 +241,12 @@ export default function RunReportLLMPanel({ report }: { report?: RunArchiveLLMRe
                   const id = gp.prompt_id ?? gp.name ?? 'golden_prompt'
                   const minTok = gp.min_output_tokens ?? gp.min_completion_tokens ?? 0
                   const maxTok = gp.max_output_tokens ?? gp.max_completion_tokens ?? 0
-                  const meanTok = gp.mean_output_tokens ?? gp.avg_completion_tokens ?? ((minTok + maxTok) / 2)
+                  const meanTok = gp.mean_output_tokens ?? gp.avg_completion_tokens
                   return (
                     <tr key={id}>
                       <th scope="row">{id}</th>
                       <td>{gp.samples}</td>
-                      <td>{formatFixed(meanTok, 1)}</td>
+                      <td>{meanTok !== undefined ? formatFixed(meanTok, 1) : '—'}</td>
                       <td>
                         {minTok} / {maxTok}
                       </td>
