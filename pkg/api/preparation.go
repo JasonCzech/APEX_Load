@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"reflect"
@@ -82,11 +83,11 @@ func (tr *TestRunner) preparationRevision(id string) (string, error) {
 			snapshot.Bindings = &storage.MonitorBindings{Sources: []storage.MonitorBinding{}}
 		}
 		if err != nil {
-			return "", err
+			return "", admissionStoreUnavailable("load monitor bindings", err)
 		}
 		sources, err := store.ListMonitorSources(project)
 		if err != nil {
-			return "", err
+			return "", admissionStoreUnavailable("load monitor sources", err)
 		}
 		for _, source := range sources {
 			for _, binding := range snapshot.Bindings.Sources {
@@ -96,7 +97,7 @@ func (tr *TestRunner) preparationRevision(id string) (string, error) {
 						if connections, ok := tr.testStore.(storage.ELKConnectionStore); ok {
 							c, e := connections.GetELKConnection(source.ConnectionID)
 							if e != nil {
-								return "", e
+								return "", admissionStoreUnavailable("load Elastic connection", e)
 							}
 							snapshot.Connections = append(snapshot.Connections, c.Revision)
 						}
@@ -105,7 +106,7 @@ func (tr *TestRunner) preparationRevision(id string) (string, error) {
 						if connections, ok := tr.testStore.(storage.PrometheusConnectionStore); ok {
 							c, e := connections.GetPrometheusConnection(source.ConnectionID)
 							if e != nil {
-								return "", e
+								return "", admissionStoreUnavailable("load Prometheus connection", e)
 							}
 							snapshot.Connections = append(snapshot.Connections, c.Revision)
 						}
@@ -114,7 +115,7 @@ func (tr *TestRunner) preparationRevision(id string) (string, error) {
 						if connections, ok := tr.testStore.(storage.DynatraceConnectionStore); ok {
 							c, e := connections.GetDynatraceConnection(source.ConnectionID)
 							if e != nil {
-								return "", e
+								return "", admissionStoreUnavailable("load Dynatrace connection", e)
 							}
 							snapshot.Connections = append(snapshot.Connections, c.Revision)
 						}
@@ -157,7 +158,7 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			writeError(w, 503, "cannot read preparation")
+			writePreparationReadFailure(w, id, err)
 			return
 		}
 		writeJSON(w, 200, safePreparation(p))
@@ -168,8 +169,12 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodDelete {
 		p, err := store.LatestPreparation(id)
-		if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, 404, "preparation not found")
+			return
+		}
+		if err != nil {
+			writePreparationReadFailure(w, id, err)
 			return
 		}
 		if p.State == "cancelled" || p.State == "expired" || p.State == "failed" {
@@ -178,6 +183,10 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		}
 		next, err := store.TransitionPreparation(p.ID, p.State, "cancelled", p.Revision, p.OwnerFence, nil)
 		if err != nil {
+			if preparationStoreFailureTransient(err) {
+				writePreparationStoreUnavailable(w, id, "cannot cancel preparation", err)
+				return
+			}
 			writeError(w, 409, err.Error())
 			return
 		}
@@ -224,6 +233,10 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 	}
 	s.runner.mu.RUnlock()
 	if err := s.runner.validateRetiredExecution(id, req.PreparationID); err != nil {
+		if startAdmissionTemporarilyUnavailable(err) {
+			writeStartAdmissionTemporarilyUnavailable(w, id, err)
+			return
+		}
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
@@ -234,6 +247,10 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		}
 		pool, loadErr := s.store.GetFleetPool(assignment.PoolID)
 		if loadErr != nil {
+			if err := admissionStoreUnavailable("load capacity pool", loadErr); startAdmissionTemporarilyUnavailable(err) {
+				writeStartAdmissionTemporarilyUnavailable(w, id, err)
+				return
+			}
 			writeError(w, 422, "capacity pool unavailable")
 			return
 		}
@@ -252,11 +269,21 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.runner.validateStartSecretRequirements(id); err != nil {
+		// A secret requirement Start would retry (a missing secret, a
+		// provider outage) gets Start's answer.
+		if startAdmissionTemporarilyUnavailable(err) {
+			writeStartAdmissionTemporarilyUnavailable(w, id, err)
+			return
+		}
 		writeError(w, 409, err.Error())
 		return
 	}
 	revision, err := s.runner.preparationRevision(id)
 	if err != nil {
+		if startAdmissionTemporarilyUnavailable(err) {
+			writeStartAdmissionTemporarilyUnavailable(w, id, err)
+			return
+		}
 		writeError(w, 409, err.Error())
 		return
 	}
@@ -266,21 +293,43 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 	}
 	term, err := s.runner.captureExecutionLeaseTerm()
 	if err != nil {
-		writeError(w, 409, err.Error())
+		// The leader gate above passed: the term ended since (a rotation, an
+		// idle term release, a lost lease), which a retry resolves.
+		writeExecutionTermEnded(w, s.runner.leadership, id)
 		return
 	}
 	if req.PreparationID != "" {
 		p, err := store.GetPreparation(req.PreparationID)
-		if err != nil || p.TestID != id || p.ExecutionRevision != revision || p.OwnerFence != term.ownerID || p.State != "ready" || req.Revision != p.Revision || !s.runner.preparationReservationValid(id, p) {
+		if err := admissionStoreUnavailable("load preparation", err); startAdmissionTemporarilyUnavailable(err) {
+			writeStartAdmissionTemporarilyUnavailable(w, id, err)
+			return
+		}
+		// A retry of a renewal whose commit succeeded but whose answer was
+		// lost finds the row one revision on: it is answered as that renewal.
+		replay := err == nil && preparationRenewalReplayed(p, req.Revision, time.Duration(req.TTLSeconds)*time.Second, time.Now())
+		if err != nil || p.TestID != id || p.ExecutionRevision != revision || p.OwnerFence != term.ownerID || p.State != "ready" || (req.Revision != p.Revision && !replay) || !s.runner.preparationReservationValid(id, p) {
 			writeError(w, 409, "preparation changed or lost its reservation")
 			return
 		}
 		if err = s.runner.validatePreparedMonitorReadiness(id); err != nil {
+			if startAdmissionTemporarilyUnavailable(err) {
+				writeStartAdmissionTemporarilyUnavailable(w, id, err)
+				return
+			}
 			writeError(w, 409, err.Error())
+			return
+		}
+		if replay {
+			s.recordAuditEvent(r, "test.preparation.renew", "success", "test", id, project, map[string]any{"replayed": true})
+			writeJSON(w, 200, safePreparation(p))
 			return
 		}
 		next, err := store.RenewPreparation(p.ID, p.Revision, p.OwnerFence, time.Duration(req.TTLSeconds)*time.Second)
 		if err != nil {
+			if err := admissionStoreUnavailable("renew preparation", err); startAdmissionTemporarilyUnavailable(err) {
+				writeStartAdmissionTemporarilyUnavailable(w, id, err)
+				return
+			}
 			writeError(w, 409, err.Error())
 			return
 		}
@@ -290,13 +339,133 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	key := r.Header.Get("Idempotency-Key")
-	if key == "" {
+	replay := false
+	if key != "" {
+		if lookup, ok := s.store.(interface {
+			PreparationIdempotencyKeyUsed(string, string) (bool, error)
+		}); ok {
+			used, err := lookup.PreparationIdempotencyKeyUsed(id, key)
+			if err != nil {
+				// The lookup answers only "used" or a storage failure.
+				writeStartAdmissionTemporarilyUnavailable(w, id, admissionStoreUnavailable("look up the Idempotency-Key", err))
+				return
+			}
+			replay = used
+		}
+	} else {
 		key = uuid.NewString()
 	}
-	p, err := store.CreatePreparation(storage.Preparation{Capacity: req.Capacity, ID: uuid.NewString(), TestID: id, ProjectID: project, ExecutionRevision: revision, IdempotencyKey: key, OwnerFence: term.ownerID, CreatedAt: now, ExpiresAt: now.Add(time.Duration(req.TTLSeconds) * time.Second)})
+	// A prepare-only start places the test on generators; refuse a new one,
+	// test unchanged, while none accepts this term (HA-20). A replay of an
+	// existing preparation is answered from that preparation below.
+	if !replay {
+		if err := s.runner.startGeneratorAvailabilityError(); err != nil {
+			writeNoUsableGenerator(w, id, err)
+			return
+		}
+	}
+	create := func() (*storage.Preparation, error) {
+		return store.CreatePreparation(storage.Preparation{Capacity: req.Capacity, ID: uuid.NewString(), TestID: id, ProjectID: project, ExecutionRevision: revision, IdempotencyKey: key, OwnerFence: term.ownerID, CreatedAt: now, ExpiresAt: now.Add(time.Duration(req.TTLSeconds) * time.Second)})
+	}
+	discarder, canDiscard := store.(interface {
+		DiscardPreparation(string, int64, string, string) (bool, error)
+	})
+	// termEnded reports whether this request's term has ended locally.
+	termEnded := func() bool {
+		if term.ownerID == "" {
+			return false
+		}
+		current, err := s.runner.captureExecutionLeaseTerm()
+		return err != nil || current != term
+	}
+	// discard deletes an unbound preparation that never prepared anything,
+	// fenced by this request's term: only while this controller still leads
+	// under exactly that term (checked here and again in the store's
+	// transaction), so a replica that captured an older term never discards
+	// the live leader's preparation (review round 3, M1). It answers
+	// errExecutionTermChangedMidRequest when it did not discard because that
+	// term has ended, which a retry under the next term resolves.
+	discard := func(p *storage.Preparation) (bool, error) {
+		if !canDiscard {
+			return false, nil
+		}
+		if termEnded() {
+			return false, errExecutionTermChangedMidRequest
+		}
+		discarded, err := discarder.DiscardPreparation(p.ID, p.Revision, p.OwnerFence, term.ownerID)
+		if err == nil && !discarded && termEnded() {
+			// The store's own fence refused it: the term ended meanwhile.
+			return false, errExecutionTermChangedMidRequest
+		}
+		return discarded, err
+	}
+	if !replay && canDiscard && term.ownerID != "" {
+		// A preparation an ended execution term left preparing (its
+		// prepare-only start was refused when that term ended, so its own
+		// discard and failed transition were refused by the ended term's
+		// fence, or the controller restarted) could never prepare or be
+		// cancelled, and would refuse this new one as open until its TTL.
+		// Discard it, as the replay branch below does: fenced by this request's
+		// term, so only while the lease still names it and only a preparation
+		// of another owner fence (never one live under the current term), and
+		// only when no run of this controller is bound to it.
+		var open *storage.Preparation
+		err := sql.ErrNoRows
+		if finder, ok := store.(interface {
+			OpenPreparation(string) (*storage.Preparation, error)
+		}); ok {
+			open, err = finder.OpenPreparation(id)
+		}
+		switch {
+		case err == nil && open.State == "preparing" && open.OwnerFence != "" && open.OwnerFence != term.ownerID && !s.runner.preparationBound(id, open.ID):
+			// Not discarded without an error: it changed meanwhile, and the
+			// create below answers.
+			if _, err := discard(open); errors.Is(err, errExecutionTermChangedMidRequest) {
+				writeExecutionTermEnded(w, s.runner.leadership, id)
+				return
+			} else if err != nil {
+				writeStartAdmissionTemporarilyUnavailable(w, id, admissionStoreUnavailable("discard the ended term's preparation", err))
+				return
+			}
+		case err != nil && !errors.Is(err, sql.ErrNoRows):
+			writeStartAdmissionTemporarilyUnavailable(w, id, admissionStoreUnavailable("load the open preparation", err))
+			return
+		}
+	}
+	p, err := create()
 	if err != nil {
-		writeError(w, 409, err.Error())
+		writePreparationCreateRefusal(w, s.runner.leadership, id, err)
 		return
+	}
+	if replay && canDiscard && p.State == "preparing" && p.OwnerFence != term.ownerID && !s.runner.preparationBound(id, p.ID) {
+		// A replay of a preparation an ended execution term left unbound
+		// (a refusal or restart before the term rotated): every transition
+		// of it is fenced by that term, so it could never prepare or be
+		// cancelled. Discard it and answer the replay with a preparation of
+		// the current term.
+		discarded, err := discard(p)
+		if errors.Is(err, errExecutionTermChangedMidRequest) {
+			writeExecutionTermEnded(w, s.runner.leadership, id)
+			return
+		}
+		if err != nil {
+			// The discard answers "not discarded" for every other refusal; an
+			// error is a storage failure.
+			writeStartAdmissionTemporarilyUnavailable(w, id, admissionStoreUnavailable("discard the ended term's preparation", err))
+			return
+		}
+		if !discarded {
+			writeError(w, 409, "the preparation belongs to another execution term")
+			return
+		}
+		if err := s.runner.startGeneratorAvailabilityError(); err != nil {
+			writeNoUsableGenerator(w, id, err)
+			return
+		}
+		if p, err = create(); err != nil {
+			writePreparationCreateRefusal(w, s.runner.leadership, id, err)
+			return
+		}
 	}
 	s.runner.mu.Lock()
 	test = s.runner.tests[id]
@@ -314,15 +483,69 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !already && p.State == "preparing" {
-		actorType, actorSubject, actorName := s.resolveAuditActor(r)
-		opts := StartTestOptions{prepareOnly: true, actor: testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorName}}
-		if err = s.runner.startTestWithOptionsAndExpectedTerm(id, opts, &term); err != nil {
-			_, _ = store.TransitionPreparation(p.ID, "preparing", "failed", p.Revision, p.OwnerFence, nil)
+		// This request starts the prepare-only run (a new preparation, or a
+		// replay of one no run is bound to, as after a restart): refuse it,
+		// test unchanged, while no generator accepts this term (HA-20). The
+		// preparation never prepared anything, so it is discarded: it must
+		// not block another preparation of the test or hold monitor
+		// references until its TTL, and the client's retry with the same
+		// Idempotency-Key (Retry-After) then creates a fresh one under the
+		// term current at that time.
+		if err := s.runner.startGeneratorAvailabilityError(); err != nil {
 			s.runner.mu.Lock()
 			if test != nil && test.preparationID == p.ID && (test.Status == "QUEUED" || test.Status == "PENDING") {
 				test.preparationID = ""
 			}
 			s.runner.mu.Unlock()
+			if discarded, _ := discard(p); !discarded {
+				_, _ = store.TransitionPreparation(p.ID, "preparing", "failed", p.Revision, p.OwnerFence, nil)
+			}
+			writeNoUsableGenerator(w, id, err)
+			return
+		}
+		actorType, actorSubject, actorName := s.resolveAuditActor(r)
+		opts := StartTestOptions{prepareOnly: true, actor: testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorName}}
+		if err = s.runner.startTestWithOptionsAndExpectedTerm(id, opts, &term); err != nil {
+			s.runner.mu.Lock()
+			if test != nil && test.preparationID == p.ID && (test.Status == "QUEUED" || test.Status == "PENDING") {
+				test.preparationID = ""
+			}
+			s.runner.mu.Unlock()
+			// A start refused for a passing reason left the test unchanged
+			// and startable, and the preparation never prepared anything:
+			// discard it, as for the gate above, so the client's retry with
+			// the same Idempotency-Key (Retry-After) gets a fresh one. Its
+			// answer is the start handler's for the same refusal.
+			noGenerator := errors.Is(err, errNoUsableGenerator)
+			// The term this request captured ended while the start was
+			// evaluated: the start admitted nothing, so it is answered like
+			// the passing refusals. The discard and the failed transition
+			// are both fenced by that ended term, so the preparation stays
+			// preparing under it; the next Prepare under the term current
+			// then (the retry with the same key, or one with another or no
+			// key) discards it.
+			termChanged := errors.Is(err, errNotExecutionLeader)
+			if noGenerator || termChanged || startAdmissionTemporarilyUnavailable(err) {
+				if discarded, _ := discard(p); !discarded {
+					_, _ = store.TransitionPreparation(p.ID, "preparing", "failed", p.Revision, p.OwnerFence, nil)
+				}
+				if termChanged && !noGenerator && !startAdmissionTemporarilyUnavailable(err) {
+					writeExecutionTermEnded(w, s.runner.leadership, id)
+				} else if noGenerator {
+					// Answer with the gate's own refusal, not the admission
+					// annotation a start write may have joined to it.
+					var generatorErr *noUsableGeneratorError
+					var answer error = errNoUsableGenerator
+					if errors.As(err, &generatorErr) {
+						answer = generatorErr
+					}
+					writeNoUsableGenerator(w, id, answer)
+				} else {
+					writeStartAdmissionTemporarilyUnavailable(w, id, err)
+				}
+				return
+			}
+			_, _ = store.TransitionPreparation(p.ID, "preparing", "failed", p.Revision, p.OwnerFence, nil)
 			writeError(w, 409, err.Error())
 			return
 		}
@@ -330,6 +553,131 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAuditEvent(r, "test.preparation.create", "started", "test", id, project, map[string]any{"preparation_id": p.ID, "execution_revision": revision})
 	writeJSON(w, 202, safePreparation(p))
+}
+
+// preparationRenewalReplayWindow bounds how long after a renewal committed a
+// retry of it (same revision, same TTL) is answered as that renewal: long
+// enough for a client retrying a lost answer, short enough that a client
+// renewing much later from a stale read gets 409 and reads the preparation
+// again.
+const preparationRenewalReplayWindow = time.Minute
+
+// preparationRenewalReplayed reports whether p, read for a renewal of
+// revision with ttl, is the outcome of exactly that renewal, committed with
+// its answer lost: p is ready one revision on, with the requested TTL, its
+// last transition was a renewal and it was renewed within
+// preparationRenewalReplayWindow of now. Only two transitions leave a row
+// ready: the ready transition, which sets the expiry to ReadyAt plus the TTL
+// exactly, and a renewal of a ready row, which moves it later. The caller
+// checks the test, execution revision, owner and reservation as for a
+// renewal.
+func preparationRenewalReplayed(p *storage.Preparation, revision int64, ttl time.Duration, now time.Time) bool {
+	if p == nil || p.State != "ready" || revision <= 0 || p.Revision != revision+1 || ttl <= 0 ||
+		time.Duration(p.TTLSeconds)*time.Second != ttl || p.ReadyAt.IsZero() || p.ExpiresAt.IsZero() {
+		return false
+	}
+	renewedAt := p.ExpiresAt.Add(-ttl)
+	if !renewedAt.After(p.ReadyAt) {
+		return false
+	}
+	age := now.Sub(renewedAt)
+	return age >= -preparationRenewalReplayWindow && age <= preparationRenewalReplayWindow
+}
+
+// writePreparationCreateRefusal answers a CreatePreparation that failed:
+// its deterministic refusals (a conflicting or invalid preparation, a run
+// that is not queued, a missing test or project) keep their 409, and a
+// storage failure is answered as a retryable start admission (503), with
+// nothing created. A refusal because the execution lease no longer names the
+// request's term (it ended after the request captured it) is no conflict of
+// the preparation: writeExecutionTermEnded answers it.
+func writePreparationCreateRefusal(w http.ResponseWriter, leadership *executionLeadership, testID string, err error) {
+	if errors.Is(err, storage.ErrPreparationOwnerFenceNotHeld) {
+		writeExecutionTermEnded(w, leadership, testID)
+		return
+	}
+	if marked := admissionStoreUnavailable("create preparation", err); startAdmissionTemporarilyUnavailable(marked) {
+		writeStartAdmissionTemporarilyUnavailable(w, testID, marked)
+		return
+	}
+	writeError(w, http.StatusConflict, err.Error())
+}
+
+// preparationStoreFailureTransient reports whether err, from a preparation
+// store call, is a storage failure that may pass rather than one of the
+// store's deterministic answers.
+func preparationStoreFailureTransient(err error) bool {
+	return err != nil && startAdmissionTemporarilyUnavailable(admissionStoreUnavailable("preparation store", err))
+}
+
+// writePreparationReadFailure answers a failed read of a test's latest
+// preparation: a storage failure that may pass is retryable (503
+// preparation_store_unavailable); a deterministic answer (a record that
+// cannot be decoded) is not, so it is a 500 with its cause logged.
+func writePreparationReadFailure(w http.ResponseWriter, testID string, err error) {
+	if !preparationStoreFailureTransient(err) {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writePreparationStoreUnavailable(w, testID, "cannot read preparation", err)
+}
+
+// writePreparationStoreUnavailable answers a read or cancellation of a
+// preparation that failed in storage: 503 with Retry-After, the cause hidden
+// from the client and logged under the ref.
+func writePreparationStoreUnavailable(w http.ResponseWriter, testID, message string, err error) {
+	w.Header().Set("Retry-After", "1")
+	ref := logServerError(w, http.StatusServiceUnavailable, err, "code", "preparation_store_unavailable", "test_id", testID)
+	writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+		"error":   message,
+		"code":    "preparation_store_unavailable",
+		"test_id": testID,
+		"ref":     ref,
+	})
+}
+
+// preparedRunGeneratorLapse reports why a prepared run waiting for its
+// consume can no longer start: an HA-20 rotation asked it to give way
+// (preparedWaitAbort), or a generator its placement uses let the term's
+// generation lapse. nil while the placement is still usable. A closed start
+// gate alone does not fail it: that can be transient (a keeper pass that
+// timed out), and the placement may still hold.
+func (tr *TestRunner) preparedRunGeneratorLapse(test *ManagedTest) error {
+	tr.mu.RLock()
+	abort := test.preparedWaitAbort
+	tr.mu.RUnlock()
+	if abort != "" {
+		return errors.New(abort)
+	}
+	backend, ok := tr.resolveBackend(test).(*distributedExecutionBackend)
+	if !ok {
+		return nil
+	}
+	generation, owner, _, err := tr.generatorExecutionClaim()
+	if err != nil || generation == 0 {
+		return nil
+	}
+	lapsed := backend.lapsedGeneratorTargets(generation, owner)
+	if len(lapsed) == 0 {
+		return nil
+	}
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	for _, shard := range test.GeneratorShards {
+		if _, gone := lapsed[shard.Target]; gone {
+			return fmt.Errorf("prepared run cannot start: load generator %s let execution generation %d lapse", shard.Target, generation)
+		}
+	}
+	return nil
+}
+
+// preparationBound reports whether preparation preparationID is bound to the
+// in-memory run of test testID.
+func (tr *TestRunner) preparationBound(testID, preparationID string) bool {
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	test := tr.tests[testID]
+	return test != nil && test.preparationID == preparationID
 }
 
 // errPreparationCapacityUnavailable refuses a prepare-only start that quota
@@ -352,6 +700,12 @@ func (tr *TestRunner) failBoundPreparation(test *ManagedTest) bool {
 	}
 	return true
 }
+
+// errPreparationAbortedTermRotation refuses the consume of a preparation
+// whose prepared run an HA-20 term rotation asked to give way: the run and
+// its preparation are failed, so the consume can never succeed. A new
+// preparation can be created.
+var errPreparationAbortedTermRotation = errors.New("preparation aborted: the execution term rotated after a load generator lapse; create a new preparation")
 
 // errPreparationInProgress refuses an ordinary start of a run whose
 // preparation is still claiming it.
@@ -403,8 +757,23 @@ func (tr *TestRunner) awaitPreparedStart(test *ManagedTest) error {
 	if err != nil {
 		return err
 	}
-	ticker := time.NewTicker(250 * time.Millisecond)
+	tr.mu.Lock()
+	test.preparedWaiting = true
+	tr.mu.Unlock()
+	defer func() {
+		tr.mu.Lock()
+		test.preparedWaiting = false
+		test.preparedWaitAbort = ""
+		tr.mu.Unlock()
+	}()
+	poll := 250 * time.Millisecond
+	if tr.preparedReadyPollInterval > 0 {
+		poll = tr.preparedReadyPollInterval
+	}
+	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
+	// expiresAt is the expiry the latest read of the preparation showed.
+	expiresAt := p.ExpiresAt
 	for {
 		select {
 		case <-ctx.Done():
@@ -412,8 +781,12 @@ func (tr *TestRunner) awaitPreparedStart(test *ManagedTest) error {
 		case <-ticker.C:
 			current, err := store.GetPreparation(p.ID)
 			if err != nil {
-				return err
+				if endErr := tr.preparedReadyReadFailure(test, err, expiresAt, time.Now()); endErr != nil {
+					return endErr
+				}
+				continue
 			}
+			expiresAt = current.ExpiresAt
 			if !tr.isExecutionLeader() {
 				return errNotExecutionLeader
 			}
@@ -423,13 +796,64 @@ func (tr *TestRunner) awaitPreparedStart(test *ManagedTest) error {
 			if current.State != "ready" {
 				return fmt.Errorf("preparation %s", current.State)
 			}
+			// endReady ends the wait with the preparation moved to state. A
+			// consume that committed after this tick's read wins: the
+			// transition then fails, the latest row says consumed, and the
+			// run goes on.
+			endReady := func(state string, cause error) error {
+				if _, err := tr.transitionPreparation(current.ID, "ready", state, current.Revision, current.OwnerFence, nil); err != nil {
+					if latest, getErr := store.GetPreparation(current.ID); getErr == nil && latest.State == "consumed" {
+						return nil
+					}
+				}
+				return cause
+			}
 			if !current.ExpiresAt.After(time.Now()) {
-				_, _ = tr.transitionPreparation(current.ID, "ready", "expired", current.Revision, current.OwnerFence, nil)
-				return errors.New("preparation expired")
+				return endReady("expired", errors.New("preparation expired"))
+			}
+			if lapseErr := tr.preparedRunGeneratorLapse(test); lapseErr != nil {
+				// The prepared placement is gone (its generators let this
+				// term's generation lapse), or a rotation asked the run to
+				// give way. Waiting would only keep the run INITIALIZING,
+				// which blocks the HA-20 term rotation (and so keeps the
+				// start gate closed) for the rest of the TTL.
+				return endReady("failed", lapseErr)
 			}
 		}
 	}
 }
+
+// preparedReadyReadFailure decides what the ready loop of test does when a
+// read of its preparation failed with err: nil keeps waiting (the next tick
+// reads it again), anything else ends the wait with that error. A
+// deterministic store answer ends it. A storage failure says nothing about
+// the preparation, so it keeps waiting, but not past expiresAt, the expiry
+// the latest successful read showed (the wait still ends on time; the row
+// cannot be moved to expired meanwhile), nor once this replica stopped
+// leading, nor when the run must give way (preparedRunGeneratorLapse: an
+// HA-20 rotation is not held up by a store that fails some reads). Ended so,
+// the preparation is not moved; the run's end fails it (LatestPreparation).
+func (tr *TestRunner) preparedReadyReadFailure(test *ManagedTest, err error, expiresAt, now time.Time) error {
+	if !preparationStoreFailureTransient(err) {
+		return err
+	}
+	if !tr.isExecutionLeader() {
+		return errNotExecutionLeader
+	}
+	if lapseErr := tr.preparedRunGeneratorLapse(test); lapseErr != nil {
+		return lapseErr
+	}
+	if !expiresAt.After(now) {
+		// The cause stays out of the run's error, as storage failures do.
+		slog.Warn("prepared run ends: its preparation expired while it could not be read", "error", err)
+		return errPreparationExpiredUnread
+	}
+	return nil
+}
+
+// errPreparationExpiredUnread ends a prepared run's wait whose preparation
+// reached its expiry while every read of it failed in storage.
+var errPreparationExpiredUnread = errors.New("preparation expired while it could not be read")
 
 func (tr *TestRunner) consumePreparation(id string, opts StartTestOptions) error {
 	if err := tr.validateRetiredExecution(id, opts.PreparationID); err != nil {
@@ -471,6 +895,15 @@ func (tr *TestRunner) consumePreparation(id string, opts StartTestOptions) error
 	test := tr.tests[id]
 	if test == nil || test.Status != "INITIALIZING" || test.preparationID != p.ID || test.executionFence != p.OwnerFence || test.executionCtx == nil || test.executionCtx.Err() != nil || !preparationAllocationMatches(test, p) {
 		return storage.ErrPreparationConflict
+	}
+	if test.preparedWaitAbort != "" {
+		// An HA-20 rotation asked this prepared run to give way; its ready
+		// loop fails it and its preparation within a tick, so no retry of
+		// this consume can succeed: refused for good (409,
+		// preparation_aborted_term_rotation, the reason), and the preparation
+		// is left to that loop. Checked under tr.mu, where the rotation sets
+		// it, so a consume either commits before the request or is refused.
+		return fmt.Errorf("%w: %s", errPreparationAbortedTermRotation, test.preparedWaitAbort)
 	}
 	snapshot, _ := applyTestStartedByActor(test, opts.actor)
 	err = tr.trackDurableWrite(func() error {
@@ -546,7 +979,7 @@ func (tr *TestRunner) validatePreparedMonitorReadiness(id string) error {
 	}
 	bindings, err := tr.resolvedTestMonitorBindings(record)
 	if err != nil {
-		return err
+		return admissionStoreUnavailable("load monitor bindings", err)
 	}
 	if !runMonitoringEnabled(record.ProjectID) {
 		for _, binding := range bindings.Sources {
@@ -568,7 +1001,7 @@ func (tr *TestRunner) validatePreparedMonitorReadiness(id string) error {
 	}
 	sources, err := monitorStore.ListMonitorSources(record.ProjectID)
 	if err != nil {
-		return err
+		return admissionStoreUnavailable("load monitor sources", err)
 	}
 	if err := tr.validateSelectedMonitorRules(bindings, sources, goals); err != nil {
 		return err
@@ -715,6 +1148,15 @@ func (tr *TestRunner) watchPreparation(preparation, id string) {
 			if p.State == "ready" && time.Now().After(nextReadinessCheck) {
 				nextReadinessCheck = time.Now().Add(time.Second)
 				current, revisionErr := tr.preparationRevision(id)
+				if revisionErr != nil && startAdmissionTemporarilyUnavailable(revisionErr) {
+					// The revision's inputs could not be read for a passing
+					// reason (a storage failure, admissionStoreUnavailable):
+					// that proves no change, so the check is retried at the
+					// next one instead of failing the ready preparation and
+					// releasing its reservations. It still expires on time
+					// (above).
+					continue
+				}
 				if revisionErr != nil || current != p.ExecutionRevision || !tr.preparationReservationValid(id, p) {
 					if _, err = tr.transitionPreparation(p.ID, "ready", "failed", p.Revision, p.OwnerFence, nil); err == nil {
 						tr.cancelPreparationExecution(id, preparation)

@@ -1,0 +1,92 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": true,
+  "load": "stops",
+  "skip": [
+   "I6",
+   "I7"
+  ],
+  "stop_bound": 87,
+  "terminal": [
+   "FAILED"
+  ]
+ },
+ "extra_tests": [
+  "c5ea0320-a097-472b-872b-6d2b35f5851a"
+ ],
+ "finished_utc": "2026-11-29T21:18:34.060+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-29T20:12:45.468158175Z",
+   "id": "sha256:702de772528daf9177f78cb463c8f2689c87019870fcd8ca5bae74a1c4cb97c5",
+   "tag": "apexload-halab-controller:1651dba12"
+  },
+  "generator": {
+   "created": "2026-11-29T20:15:14.540732508Z",
+   "id": "sha256:bb658cb3afec870c2c074aa6141a1e7adc81f2bb1ce896a1daf03c0ef7f95b24",
+   "tag": "apexload-halab-generator:1651dba12"
+  }
+ },
+ "instance": 4,
+ "load": {
+  "duration": 110,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {
+  "archive_and_lease_states": [
+   {
+    "finalization_rows": 0,
+    "generation": 2,
+    "open_collection_intents": 1,
+    "owner": "controller-1",
+    "seconds_after_links_restored": 0.2
+   },
+   {
+    "finalization_rows": 0,
+    "generation": 2,
+    "open_collection_intents": 2,
+    "owner": "controller-1",
+    "seconds_after_links_restored": 3.2
+   }
+  ],
+  "first_run_error": "Generator halab-generator-1 (gen-1:9091; group g1) was lost 1m8s into the run: its metrics stream stopped: rpc error: code = Unavailable desc = keepalive ping failed to receive ACK within timeout",
+  "first_run_status": "FAILED",
+  "follow_up_status": "COMPLETE",
+  "generation_before_cut": 1,
+  "seconds_from_links_restored_to_first_accepted_start": 2.5,
+  "seconds_from_links_restored_to_term_change": 0.2,
+  "start_attempts_after_links_restored": [
+   {
+    "answer": "",
+    "code": "",
+    "finalization_rows": 0,
+    "generation": 2,
+    "http": 200,
+    "open_collection_intents": 1,
+    "owner": "controller-1",
+    "phase": "start",
+    "seconds_after_links_restored": 2.5,
+    "test_id": "c5ea0320-a097-472b-872b-6d2b35f5851a",
+    "test_status_after": "started",
+    "test_status_before": "QUEUED"
+   }
+  ]
+ },
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 1,
+ "runner_error": "",
+ "scenario": "E2W",
+ "seed": 20261127,
+ "started_utc": "2026-11-29T21:13:12.612+00:00",
+ "t0": 1795986804.164663,
+ "test_id": "fa99792f-20e4-4f3c-a8aa-e7e2b5d215aa",
+ "title": "Leader loses every generator but keeps PostgreSQL, then one start request once the leader's term has changed",
+ "tooling_commit": "1651dba12",
+ "tooling_dirty": true,
+ "tooling_sha256": "0d6a049f1ed0a56f"
+}

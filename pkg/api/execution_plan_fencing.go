@@ -508,7 +508,10 @@ func (tr *TestRunner) startExecutionPlanTestWithTerm(testID string, term executi
 		opts.actor = testCreationActor{Type: "system", Subject: test.CreatedBySubject, DisplayName: test.CreatedByDisplayName}
 	}
 	tr.mu.RUnlock()
-	if err := tr.startTestWithOptionsAndExpectedTerm(testID, opts, &term); err != nil {
+	// While no generator accepts the term, refuse before admission (HA-20):
+	// the staged test stays QUEUED and every caller re-drives it later
+	// instead of failing the plan entry.
+	if err := tr.startTestUnlessNoUsableGenerator(testID, opts, &term); err != nil {
 		return err
 	}
 	if !tr.executionLeaseTermCurrent(term) {

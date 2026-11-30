@@ -191,9 +191,9 @@ type uncertainIdleReleaseStore struct {
 	commit      bool
 }
 
-func (s *uncertainIdleReleaseStore) ReleaseSchedulerLeaseTermIfTestsIdle(name, owner string, generation uint64) (bool, error) {
+func (s *uncertainIdleReleaseStore) ReleaseSchedulerLeaseTermIfTestsIdle(ctx context.Context, name, owner string, generation uint64) (bool, error) {
 	if s.commit {
-		if _, err := s.SQLiteStore.ReleaseSchedulerLeaseTermIfTestsIdle(name, owner, generation); err != nil {
+		if _, err := s.SQLiteStore.ReleaseSchedulerLeaseTermIfTestsIdle(ctx, name, owner, generation); err != nil {
 			return false, err
 		}
 	}

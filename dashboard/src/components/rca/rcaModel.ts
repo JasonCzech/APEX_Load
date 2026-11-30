@@ -397,7 +397,9 @@ export function rcaErrorPatterns(report: RunArchiveReport | null, names: string[
 }
 
 export function rcaPopulationStats(report: RunArchiveReport | null, population: 'transaction' | 'action', name: string): RunArchiveActionStats | undefined {
-  return population === 'transaction' ? report?.by_transaction?.[name] : report?.by_action?.[name]
+  return population === 'transaction'
+    ? report?.by_transaction?.[name]
+    : (report?.metric_populations ? report?.by_request?.[name] : report?.by_action?.[name])
 }
 
 // rcaLimitationLabel names a limitation code for people.

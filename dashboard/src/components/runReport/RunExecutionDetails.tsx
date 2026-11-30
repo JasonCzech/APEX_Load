@@ -15,6 +15,7 @@ import { effectiveRuntimeGroupSources, withManifestScriptConfigs } from '../runt
 import { formatGroupInitialization } from '../testExecutionScenarioModel'
 import EmptyState from '../ux/EmptyState'
 import LoadingState from '../ux/LoadingState'
+import { parseAppViewFromHash, scopeAppViewToWorkspace, viewToLocationHash, workspaceScopeForAppView } from '../../appRouting'
 
 export function RunExecutionFacts({ test, report, manifest }: { test: TestSummary; report: RunArchiveReport | null; manifest?: TestRunManifest | null }) {
   const facts = executionFacts(test, report, manifest)
@@ -73,10 +74,14 @@ interface Props {
   historyLoading?: boolean
   historyError?: string
   evidenceOnly?: boolean
+  hideFacts?: boolean
+  currentHash?: string
+  onEditScript?: (scriptId: string, projectId?: string) => void
+  onOpenScenario?: (scenarioId: string, projectId?: string) => void
   manifestModel: ReturnType<typeof useExecutionTestManifest>
 }
 
-export default function RunExecutionDetails({ test, report, history = [], historyLoading, historyError, evidenceOnly = false, manifestModel }: Props) {
+export default function RunExecutionDetails({ test, report, history = [], historyLoading, historyError, evidenceOnly = false, hideFacts = false, currentHash, onEditScript, onOpenScenario, manifestModel }: Props) {
   const { manifest, manifestError, manifestLoading, reloadManifest } = manifestModel
   const facts = executionFacts(test, report, manifest)
   const points = executionLoadPoints(history)
@@ -105,7 +110,7 @@ export default function RunExecutionDetails({ test, report, history = [], histor
   return <>
     {!evidenceOnly && <>
       <p className="run-report-muted">Read-only execution record. {facts.immutable ? 'Original configuration is preserved.' : 'Configured values come from a mutable retained record; the original plan is unverified.'} Execution completion and acceptance are assessed separately.</p>
-      <RunExecutionFacts test={test} report={report} manifest={manifest} />
+      {!hideFacts && <RunExecutionFacts test={test} report={report} manifest={manifest} />}
       <section className="run-report-panel" aria-label="Execution load timeline">
         <h2>Planned and observed load</h2>
         <p>The plan is the engine's schedule for {facts.immutable ? 'the preserved configuration' : 'the retained configuration, which may reflect later changes'}: {recordedNumber(facts.vusers)} VUsers, started and stopped as each group ramps. Observed samples cover only the captured intervals.{pauseNote}</p>
@@ -129,15 +134,51 @@ export default function RunExecutionDetails({ test, report, history = [], histor
       <section className="run-report-panel" aria-label="Execution groups">
         <h2>Groups and configuration</h2>
         <p>{facts.immutable ? 'Configuration preserved in the immutable run manifest.' : 'Configuration from the retained test record. It may reflect later changes; the original plan is unverified.'}</p>
+        {test.scenario_id && (
+          <p className="run-report-muted">
+            Scenario:{' '}
+            {onOpenScenario ? (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenScenario(test.scenario_id!, test.project_id)}>
+                Open scenario ({test.scenario_id})
+              </button>
+            ) : (
+              <a href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'tests', scenarioView: 'inspect', scenarioId: test.scenario_id, projectId: test.project_id }, workspaceScopeForAppView(parseAppViewFromHash(currentHash || window.location.hash || '#/results'))))}>
+                {test.scenario_id}
+              </a>
+            )}
+          </p>
+        )}
         {facts.groups.length > 0 ? <div className="run-report-table-wrap"><table className="run-report-table run-execution-groups">
           <thead><tr><th scope="col">Group</th><th scope="col">Script</th><th scope="col">Configured VUsers</th><th scope="col">Runtime settings</th></tr></thead>
           <tbody>{facts.groups.map((group, index) => <tr key={`${group.name}-${index}`}>
-            <th scope="row">{group.name || 'Unnamed group'}</th><td>{group.script_name || group.script_id || 'Not recorded'}</td><td>{recordedNumber(group.vusers)}</td>
-            <td><a href={`#run-execution-runtime-${index}`}>Runtime settings</a></td>
+            <th scope="row">{group.name || 'Unnamed group'}</th>
+            <td>
+              {onEditScript && group.script_id ? (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => onEditScript(group.script_id, test.project_id)}>
+                  {group.script_name || group.script_id}
+                </button>
+              ) : (
+                group.script_name || group.script_id || 'Not recorded'
+              )}
+            </td>
+            <td>{recordedNumber(group.vusers)}</td>
+            <td>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  const target = document.getElementById(`run-execution-runtime-${index}`)
+                  target?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+                  target?.focus({ preventScroll: true })
+                }}
+              >
+                Runtime settings
+              </button>
+            </td>
           </tr>)}</tbody>
         </table></div> : <EmptyState compact title="No group configuration was retained." />}
       </section>
-      <RunInputsSummary inputs={manifest?.inputs} loading={manifestLoading} />
+      <RunInputsSummary inputs={manifest?.inputs} loading={manifestLoading} currentHash={currentHash} />
       {/* Each group's run configuration and runtime settings have their own
           labelled section, by canonical group, rather than a disclosure in a table cell. */}
       {facts.groups.length > 0 && <section className="run-report-panel" aria-label="Group runtime settings" data-testid="run-execution-runtime-settings">
@@ -149,7 +190,7 @@ export default function RunExecutionDetails({ test, report, history = [], histor
           const manifestScript = manifest?.scripts?.find(script => script.group_name === group.name)
           const protocol = manifestScript?.protocol || group.protocol
           const groupName = group.name || `Group ${index + 1}`
-          return <section key={`${group.name}-${index}`} id={`run-execution-runtime-${index}`} className="run-execution-group-runtime" aria-label={`${groupName} runtime settings`}>
+          return <section key={`${group.name}-${index}`} id={`run-execution-runtime-${index}`} tabIndex={-1} className="run-execution-group-runtime" aria-label={`${groupName} runtime settings`}>
             <h3>{groupName}</h3>
             <dl className="manifest-definition-grid run-execution-group-config">
               <div className="manifest-definition"><dt>Protocol</dt><dd>{protocol || 'Not recorded'}</dd></div>

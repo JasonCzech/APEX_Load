@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
-  "version": 101,
-  "fingerprint": "4f2f1d636e84eb4dc0a7b608469457ae8cdb4486361587102c151870386971c0",
+  "version": 102,
+  "fingerprint": "ec4ee518d6a9ca5879e120d889ae1ace852750fcc569aec204907386224f994b",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3143,6 +3143,7 @@
         {"name":"exhausted","type":"bigint","not_null":true,"default":"0"},
         {"name":"intent_token","type":"text","not_null":true},
         {"name":"project_id","type":"text","not_null":true},
+        {"name":"replaced_sources_json","type":"text"},
         {"name":"resolved","type":"bigint","not_null":true,"default":"0"},
         {"name":"sources_json","type":"text","not_null":true},
         {"name":"test_id","type":"text","not_null":true},

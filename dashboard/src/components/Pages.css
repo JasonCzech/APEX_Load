@@ -2762,6 +2762,7 @@
 }
 
 .reference-key-value {
+  min-width: 0;
   overflow-wrap: anywhere;
   color: var(--text-secondary);
   font-weight: 700;
@@ -2771,6 +2772,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   min-width: 24px;
   min-height: 24px;
   padding: 2px 6px;
@@ -2780,6 +2782,9 @@
   background: transparent;
   font-size: 10px;
   font-weight: 700;
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
   text-transform: var(--label-case, uppercase);
   cursor: pointer;
 }
@@ -6513,7 +6518,7 @@ col.results-source-col {
 }
 
 col.results-scenario-col {
-  width: 138px;
+  width: clamp(180px, 24vw, 340px);
 }
 
 col.results-status-col {

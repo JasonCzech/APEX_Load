@@ -133,6 +133,11 @@ func (tr *TestRunner) StartTest(id string) error {
 }
 
 func (tr *TestRunner) StartTestWithOptions(id string, opts StartTestOptions) error {
+	// Refuse before any admission work while no generator accepts this term,
+	// so the test stays startable instead of being recorded FAILED (HA-20).
+	if err := tr.startGeneratorAvailabilityErrorFor(id); err != nil {
+		return err
+	}
 	if opts.PreparationID != "" {
 		return tr.consumePreparation(id, opts)
 	}
@@ -2969,6 +2974,35 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		tr.mu.Unlock()
 		return nil
 	}
+	if test.executionCtx == nil {
+		// Phase A deferred this run and its interrupted hold is still being
+		// written (runAdoptionHoldRetry): the stop writes that hold now, as a
+		// stopping run, or asks the caller to retry.
+		if handled, held, err := tr.stopRunWithPendingHoldLocked(test, abortReason, actor); handled {
+			tr.mu.Unlock()
+			if held {
+				tr.notifyInterruptedRunHeld()
+			}
+			return err
+		}
+		// The same for a run under its evacuation journal, whose deferral
+		// is an interrupted evacuation hold: written now with the stop's
+		// actor (its reason kept), or the caller retries.
+		if handled, err := tr.stopRunWithPendingEvacuationHoldLocked(test, actor); handled {
+			tr.mu.Unlock()
+			return err
+		}
+	}
+	if interruptedDistributedRunLocked(test) || interruptedEvacuationAwaitingProofLocked(test) {
+		// Already held as interrupted: its outcome is decided by the
+		// settle loop or an attestation, which only its generators' proof
+		// or an administrator can give. A repeated stop, abort or CI abort
+		// answers idempotently: no backend call, no teardown fence, and its
+		// reason is kept; only who stopped it is recorded.
+		err := tr.recordHeldRunStopActorLocked(test, actor, requireLeadership)
+		tr.mu.Unlock()
+		return err
+	}
 	status := test.Status
 	control := testexec.ControlStop
 	controlResult := "stopped"
@@ -3395,11 +3429,35 @@ func stopTeardownRequiresExternalFence(err error) bool {
 	return true
 }
 
+// recordHeldRunStopActorLocked records who stopped a run that is already held
+// as interrupted, unless someone already did, in a fenced write. The caller
+// holds tr.mu.
+func (tr *TestRunner) recordHeldRunStopActorLocked(test *ManagedTest, actor testCreationActor, requireLeadership bool) error {
+	snapshot, changed := applyTestStoppedByActor(test, actor)
+	if !changed {
+		return nil
+	}
+	if requireLeadership {
+		if err := tr.claimTestExecutionFence(test); err != nil {
+			restoreTestStoppedByActor(test, snapshot)
+			return err
+		}
+	}
+	if err := tr.saveManagedTestRecord(test); err != nil {
+		restoreTestStoppedByActor(test, snapshot)
+		// The hold and its outcome are untouched: the caller retries.
+		return fmt.Errorf("%w: persist stopped-by actor: %w", errRunAdoptionHoldStopRetry, err)
+	}
+	return nil
+}
+
 func (tr *TestRunner) recordStopTeardownExternalFenceRequired(testID string) error {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 	test := tr.tests[testID]
-	if test == nil || test.Status != "STOPPING" {
+	if test == nil || test.Status != "STOPPING" || interruptedDistributedRunLocked(test) || interruptedEvacuationAwaitingProofLocked(test) {
+		// A held run's reason carries its decided outcome; the hold already
+		// says its generators must be proven stopped.
 		return nil
 	}
 	previous := test.Error
@@ -6528,6 +6586,14 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				}
 			}
 			continue
+		}
+		// Promotion is an automatic start: while no generator accepts the term,
+		// keep the queue as it is and retry (HA-20) instead of admitting runs
+		// that placement can only fail. Finishing a retained shakeout outcome
+		// above admits nothing, and must not wait: its SHAKEOUT row would block
+		// the term rotation that reopens this gate.
+		if gateErr := tr.startGeneratorAvailabilityError(); gateErr != nil {
+			return errors.Join(errStartAdmissionEvidenceStale, gateErr)
 		}
 		tr.mu.RLock()
 		selectionState := tr.pendingQueueMetadataStateLocked()

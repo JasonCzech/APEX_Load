@@ -14,8 +14,10 @@ import (
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
+// checkpointTestRun started in the past: a restore cuts restored coverage at
+// the restore time, so evidence dated after it would be dropped as clock skew.
 func checkpointTestRun() *ManagedTest {
-	return &ManagedTest{ID: "durable-run", RefKey: "RUN-durable", ProjectID: storage.DefaultProjectID, Status: "RUNNING", Groups: []TestGroup{{Name: "checkout"}}, Assignment: &GeneratorAssignmentSettings{FailoverPolicy: failoverPolicyContinue}, CreatedAt: time.Unix(1800000000, 0).UTC(), executionGeneration: 7, initialArchiveProvenance: &RunArchiveProvenance{RunIncarnation: "incarnation-1"}}
+	return &ManagedTest{ID: "durable-run", RefKey: "RUN-durable", ProjectID: storage.DefaultProjectID, Status: "RUNNING", Groups: []TestGroup{{Name: "checkout"}}, Assignment: &GeneratorAssignmentSettings{FailoverPolicy: failoverPolicyContinue}, CreatedAt: time.Unix(1700000000, 0).UTC(), executionGeneration: 7, initialArchiveProvenance: &RunArchiveProvenance{RunIncarnation: "incarnation-1"}}
 }
 func checkpointBatch(test *ManagedTest, collection uint64) generatorrpc.MetricsBatch {
 	start := test.CreatedAt.Add(time.Duration(collection-1) * time.Second)
@@ -231,11 +233,11 @@ func TestTelemetryCheckpointFromAnEarlierTermIsSuperseded(t *testing.T) {
 	successor.RefKey, successor.executionGeneration = durable.RefKey, 0
 	next := &TestRunner{tests: map[string]*ManagedTest{test.ID: successor}, historyStore: store}
 	// Term 1 armed continuity after this snapshot; term 2 adopts.
-	next.restoreTelemetryCheckpoint(successor, 2, 1)
+	next.restoreTelemetryCheckpoint(successor, 2, 1, nil)
 	if successor.telemetryCheckpointRestored || successor.telemetryCheckpointReadOnly || successor.telemetrySources != nil || successor.runTotals.initialized || successor.telemetryCheckpointRevision != revision {
 		t.Fatalf("superseded snapshot restored=%v readOnly=%v revision=%d", successor.telemetryCheckpointRestored, successor.telemetryCheckpointReadOnly, successor.telemetryCheckpointRevision)
 	}
-	next.restoreTelemetryCheckpoint(successor, 2, 0)
+	next.restoreTelemetryCheckpoint(successor, 2, 0, nil)
 	if !successor.telemetryCheckpointRestored || successor.runTotals.total.tx != 8 {
 		t.Fatal("snapshot from the adopted term was refused")
 	}
@@ -356,7 +358,7 @@ func TestTelemetryCheckpointDurableRestartAndAtomicFailure(t *testing.T) {
 	successor.RefKey = durable.RefKey
 	successor.executionGeneration = 0
 	nextRunner := &TestRunner{tests: map[string]*ManagedTest{test.ID: successor}, historyStore: store}
-	nextRunner.restoreTelemetryCheckpoint(successor, 1, 0)
+	nextRunner.restoreTelemetryCheckpoint(successor, 1, 0, nil)
 	if !successor.telemetryCheckpointRestored || successor.runTotals.total.tx != 8 || successor.runTotals.windows["generator"].collection != 1 || len(successor.telemetrySources.collections) != 1 {
 		t.Fatalf("cursor/effects split on restart: %+v", successor.runTotals)
 	}
@@ -503,7 +505,7 @@ func TestTelemetryCheckpointLegacyAndAmbiguousCommit(t *testing.T) {
 	}
 	test.RefKey = row.RefKey
 	runner := &TestRunner{tests: map[string]*ManagedTest{test.ID: test}, historyStore: checkpointReplyFailureStore{store}}
-	runner.restoreTelemetryCheckpoint(test, 0, 0)
+	runner.restoreTelemetryCheckpoint(test, 0, 0, nil)
 	if test.telemetryCheckpointRestored || test.telemetrySources != nil || test.runTotals.initialized {
 		t.Fatal("legacy absence acquired durable evidence")
 	}
@@ -520,7 +522,7 @@ func TestTelemetryCheckpointLegacyAndAmbiguousCommit(t *testing.T) {
 		t.Fatal("accepted window rejected")
 	}
 	// The real acceptance seam commits cursor and totals despite a lost reply.
-	runner.restoreTelemetryCheckpoint(test, 0, 0)
+	runner.restoreTelemetryCheckpoint(test, 0, 0, nil)
 	if !test.telemetryCheckpointRestored || test.runTotals.total.tx != 8 || test.runTotals.windows["generator"].collection != 1 {
 		t.Fatal("ambiguous successful commit lost cursor or effects")
 	}
@@ -538,7 +540,7 @@ func TestTelemetryCheckpointLegacyAndAmbiguousCommit(t *testing.T) {
 	if ok, err := store.SaveTelemetryCheckpoint(storage.TelemetryCheckpointWrite{ID: test.ID, RefKey: test.RefKey, ProjectID: test.ProjectID, StartTime: test.CreatedAt, RunIncarnation: managedTestRunIncarnation(test), Revision: cp.Revision, Payload: string(future)}); err != nil || !ok {
 		t.Fatalf("future fixture %v %v", ok, err)
 	}
-	runner.restoreTelemetryCheckpoint(test, 0, 0)
+	runner.restoreTelemetryCheckpoint(test, 0, 0, nil)
 	if test.telemetryCheckpointRestored || !test.telemetryCheckpointReadOnly || test.telemetrySources != nil {
 		t.Fatal("future schema accepted or writable")
 	}

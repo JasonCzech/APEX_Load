@@ -83,8 +83,16 @@ func TestPreparationLocalZeroTrafficUntilStart(t *testing.T) {
 					if !p.ExpiresAt.After(old.ExpiresAt) || p.Revision != old.Revision+1 || requests.Load() != 0 || connections.Load() != 0 {
 						t.Fatalf("renewal: %+v", p)
 					}
-					if r := timeslotRequest(t, server, "POST", path, map[string]any{"preparation_id": p.ID, "revision": old.Revision, "ttl_seconds": 3600}); r.Code != 409 {
+					if r := timeslotRequest(t, server, "POST", path, map[string]any{"preparation_id": p.ID, "revision": old.Revision, "ttl_seconds": 1800}); r.Code != 409 {
 						t.Fatal("stale renewal accepted")
+					}
+					// The same renewal repeated at once is the retry of a lost
+					// answer (review round 14): answered with the renewal it
+					// repeats, nothing renewed again.
+					if r := timeslotRequest(t, server, "POST", path, map[string]any{"preparation_id": p.ID, "revision": old.Revision, "ttl_seconds": 3600}); r.Code != 200 {
+						t.Fatalf("repeated renewal: %d %s", r.Code, r.Body.String())
+					} else if stored, err := server.store.(storage.PreparationStore).GetPreparation(p.ID); err != nil || stored.Revision != p.Revision || !stored.ExpiresAt.Equal(p.ExpiresAt) {
+						t.Fatalf("repeated renewal renewed again: %+v (%v)", stored, err)
 					}
 				}
 				r := timeslotRequest(t, server, "POST", "/api/v1/tests/"+run.ID+"/start", opts)

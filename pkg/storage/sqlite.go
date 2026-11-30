@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -116,6 +117,38 @@ type storeDB struct {
 	// database (schema_baseline.go): every statement then runs in its one
 	// transaction, and BeginTx opens a savepoint inside it.
 	schemaBuild *schemaBuildTx
+	// localFences holds the lease holders' local-deadline providers that
+	// bound fenced transactions (scheduler_lease_local_fence.go).
+	localFences *schedulerLeaseLocalFences
+	// leaseDB is a small pool reserved for scheduler lease acquire, renew,
+	// read and release on PostgreSQL (nil elsewhere): fenced writes and other
+	// work that exhaust the main pool cannot starve a healthy leader's renewal
+	// of a connection (HA-19, R-01). See leasePool.
+	leaseDB *storeDB
+}
+
+// postgresLeasePoolConns is the size of the PostgreSQL lease pool: one lease
+// call at a time per lease holder, plus one so a release or read is not
+// queued behind a renewal.
+const postgresLeasePoolConns = 2
+
+// ExecutionLeaseName is the scheduler lease that elects the execution leader.
+// Its holder's fenced writes are bounded by its local lease deadline (HA-19),
+// and its renewals use the reserved PostgreSQL lease pool.
+const ExecutionLeaseName = "controller-execution-leader"
+
+// leasePoolFor is the pool the scheduler lease calls for lease name use: the
+// reserved lease pool for the execution lease when there is one, else this
+// pool. Only the execution lease is reserved: other leases (the scenario
+// scheduler, secret-reference mutations) may wait on a row lock without a
+// deadline and must not take the connections the execution lease renewal
+// needs. SQLite has a single connection, which every statement shares, so
+// there is nothing to reserve there.
+func (db *storeDB) leasePoolFor(name string) *storeDB {
+	if db != nil && db.leaseDB != nil && name == ExecutionLeaseName {
+		return db.leaseDB
+	}
+	return db
 }
 
 // storeTxHandle is what a storeTx runs on: a *sql.Tx, or a savepoint inside
@@ -132,6 +165,18 @@ type storeTx struct {
 	// ended is set by the first Commit or Rollback, so only that one is
 	// reported to the query observer (observedTxEnd).
 	ended atomic.Bool
+	// localFences, cancel and the fence fields bound a fenced transaction by
+	// its writer's local lease deadline (scheduler_lease_local_fence.go).
+	// cancel ends the BeginTx context, which makes database/sql roll the
+	// transaction back; it is nil for a schema-build savepoint.
+	localFences        *schedulerLeaseLocalFences
+	cancel             context.CancelFunc
+	fenceMu            sync.Mutex
+	fence              *storeTxLeaseFence
+	fenceCancels       []context.CancelFunc
+	fenceRollbackStops []func() bool
+	statementParent    context.Context
+	statementCtx       context.Context
 }
 
 const (
@@ -464,6 +509,23 @@ func NewPostgresStore(databaseURL string, options StoreConnectionOptions, timesc
 		_ = db.Close()
 		return nil, err
 	}
+	// Scheduler lease calls get their own small pool, so a main pool held by
+	// fenced writes (or anything else) cannot keep a renewal from a connection.
+	leaseConns, err := openPostgresDB(databaseURL, options)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("failed to open postgres lease pool: %w", err)
+	}
+	leaseConns.SetMaxOpenConns(postgresLeasePoolConns)
+	leaseConns.SetMaxIdleConns(postgresLeasePoolConns)
+	leaseConns.SetConnMaxLifetime(options.ConnMaxLifetime)
+	leaseConns.SetConnMaxIdleTime(options.ConnMaxIdleTime)
+	if err := leaseConns.Ping(); err != nil {
+		_ = leaseConns.Close()
+		_ = db.Close()
+		return nil, fmt.Errorf("failed to ping postgres lease pool: %w", err)
+	}
+	s.db.leaseDB = &storeDB{db: leaseConns, dialect: storeDialectPostgres, localFences: s.db.localFences}
 	// After initializePostgres returned: its session and lock are released.
 	s.startOnlineSchemaBuilder()
 	return &PostgresStore{SQLiteStore: s}, nil
@@ -522,8 +584,9 @@ func applyConnectionOptions(db *sql.DB, options StoreConnectionOptions) {
 func newSQLStore(db *sql.DB, dialect storeDialect, info StoreBackendInfo) *SQLiteStore {
 	return &SQLiteStore{
 		db: &storeDB{
-			db:      db,
-			dialect: dialect,
+			db:          db,
+			dialect:     dialect,
+			localFences: &schedulerLeaseLocalFences{},
 		},
 		backend:     info,
 		timescaleDB: info.TimescaleDBEnabled,
@@ -603,15 +666,24 @@ func (db *storeDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*storeTx, 
 	if db.initializationConn != nil {
 		beginner = db.initializationConn
 	}
-	tx, err := observedBeginTx(ctx, beginner, db.dialect, opts)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	txCtx, cancel := context.WithCancel(ctx)
+	tx, err := observedBeginTx(txCtx, beginner, db.dialect, opts)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
-	return &storeTx{tx: tx, dialect: db.dialect}, nil
+	return &storeTx{tx: tx, dialect: db.dialect, localFences: db.localFences, cancel: cancel}, nil
 }
 
 func (db *storeDB) Close() error {
-	return db.db.Close()
+	err := db.db.Close()
+	if db.leaseDB != nil {
+		err = errors.Join(err, db.leaseDB.Close())
+	}
+	return err
 }
 
 func (db *storeDB) Ping() error {
@@ -625,7 +697,8 @@ func (tx *storeTx) Exec(query string, args ...any) (sql.Result, error) {
 }
 
 func (tx *storeTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	return observedExecContext(ctx, tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
+	result, err := observedExecContext(tx.statementContext(ctx), tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
+	return result, tx.leaseDeadlineError(err)
 }
 
 func (tx *storeTx) Query(query string, args ...any) (*sql.Rows, error) {
@@ -633,7 +706,8 @@ func (tx *storeTx) Query(query string, args ...any) (*sql.Rows, error) {
 }
 
 func (tx *storeTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	return observedQueryContext(ctx, tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
+	rows, err := observedQueryContext(tx.statementContext(ctx), tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
+	return rows, tx.leaseDeadlineError(err)
 }
 
 func (tx *storeTx) QueryRow(query string, args ...any) *sql.Row {
@@ -641,14 +715,31 @@ func (tx *storeTx) QueryRow(query string, args ...any) *sql.Row {
 }
 
 func (tx *storeTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	return observedQueryRowContext(ctx, tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
+	return observedQueryRowContext(tx.statementContext(ctx), tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
 }
 
+// Commit refuses a fenced transaction whose writer's local lease deadline has
+// passed: it rolls it back and returns ErrSchedulerLeaseLocalDeadline, so a
+// deposed writer never sends a COMMIT after its own lease has ended. A COMMIT
+// sent before the deadline is not cancelled when the deadline passes while
+// it is in flight, so its reported outcome is the database's. The rollback is
+// disarmed first and the deadline checked after, so no COMMIT leaves once the
+// deadline has passed.
 func (tx *storeTx) Commit() error {
+	defer tx.releaseLeaseFence()
+	disarmed := tx.disarmLeaseRollback()
+	if !disarmed || tx.leaseDeadlinePassed() {
+		_ = observedTxEnd(tx, tx.tx.Rollback, QueryOperationRollback, "ROLLBACK")
+		return ErrSchedulerLeaseLocalDeadline
+	}
+	// A COMMIT that was sent reports the database's outcome as it is, never
+	// relabelled: it may be ambiguous, and only the refusal above is known
+	// to have rolled back.
 	return observedTxEnd(tx, tx.tx.Commit, QueryOperationCommit, "COMMIT")
 }
 
 func (tx *storeTx) Rollback() error {
+	defer tx.releaseLeaseFence()
 	return observedTxEnd(tx, tx.tx.Rollback, QueryOperationRollback, "ROLLBACK")
 }
 

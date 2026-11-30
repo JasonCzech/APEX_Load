@@ -59,6 +59,7 @@ class Run:
         self.test_id = ""
         self.script_id = ""
         self.extra_tests: list[str] = []
+        self.last_created_status = ""
         self.notes: dict = {}
         # Claims a scenario checked and found broken. They are raised after the repetition has
         # run to its end, so the outcome, convergence and hygiene checks still have evidence.
@@ -158,6 +159,7 @@ class Run:
         status, body = self.api("POST", "/api/v1/tests", self.test_payload(name, **overrides))
         if status not in (200, 201) or not isinstance(body, dict) or not body.get("id"):
             raise LabError(f"test create failed: HTTP {status} {str(body)[:300]}")
+        self.last_created_status = str(body.get("status") or "")
         return body["id"]
 
     def start_test(self, test_id: str | None = None) -> tuple[int, object]:

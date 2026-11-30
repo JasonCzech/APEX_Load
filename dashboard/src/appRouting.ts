@@ -5,6 +5,7 @@ import { isScriptImportLauncher, LEGACY_IMPORT_ROUTE_LAUNCHER, normalizeScriptEd
 import { isSharedAssetsSection, isTestDataKind, LEGACY_LIVE_TABLES_SECTION, sanitizeReturnToOrigin, type SharedAssetsSection, type TestDataKind } from './components/sharedAssetsNavigation'
 import type { ScenarioWizardStep } from './components/scenarioWizardUtils'
 import { settingsDestination, settingsOwner, sharedAssetsKindForSetting, sharedAssetsSectionForSetting } from './components/settingsNavigation'
+import { isCompletedTestStatus } from './utils/testStatusUtils'
 
 export type AppWorkspaceScope = {
   projectId?: string
@@ -13,8 +14,9 @@ export type AppWorkspaceScope = {
 }
 
 export type AppView = AppWorkspaceScope & (
-  | { page: Exclude<NavPage, 'command-center' | 'new-test' | 'scripts' | 'shared-assets' | 'tests' | 'docs' | 'monitoring' | 'settings' | 'access' | 'repository' | 'activity'> }
+  | { page: Exclude<NavPage, 'command-center' | 'new-test' | 'scripts' | 'shared-assets' | 'tests' | 'docs' | 'monitoring' | 'settings' | 'access' | 'repository' | 'activity' | 'results'> }
   | { page: 'shared-assets'; section?: SharedAssetsSection; resourceId?: string; kind?: TestDataKind; returnTo?: string }
+  | { page: 'results'; resultsQuery?: string }
   | { page: 'activity'; activityQuery?: string }
   | { page: 'settings' | 'access' | 'repository'; setting?: string; returnTo?: string; resourceId?: string; accessView?: AccessView }
   | { page: 'monitoring'; category?: MonitoringCategoryID }
@@ -98,14 +100,23 @@ export type CommandCenterRouteView = 'analysis' | 'wall'
 const COMMAND_CENTER_ROUTE_VIEWS: readonly CommandCenterRouteView[] = ['analysis', 'wall']
 
 export const ACTIVITY_QUERY_KEYS = ['q', 'actor', 'type', 'action', 'after', 'before', 'page'] as const
+export const RESULTS_QUERY_KEYS = ['q', 'from', 'to', 'releaseFilter', 'status', 'archive', 'source', 'sort', 'dir', 'inspect', 'compare'] as const
 
-function activityQueryFromParams(params: URLSearchParams): string {
+function filterQueryFromParams(params: URLSearchParams, keys: readonly string[]): string {
   const query = new URLSearchParams()
-  for (const key of ACTIVITY_QUERY_KEYS) {
+  for (const key of keys) {
     const value = params.get(key)
-    if (value) query.set(key, value.slice(0, 240))
+    if (value) query.set(key, value.slice(0, key === 'compare' ? 600 : 240))
   }
   return query.toString()
+}
+
+function activityQueryFromParams(params: URLSearchParams): string {
+  return filterQueryFromParams(params, ACTIVITY_QUERY_KEYS)
+}
+
+function resultsQueryFromParams(params: URLSearchParams): string {
+  return filterQueryFromParams(params, RESULTS_QUERY_KEYS)
 }
 // RootCauseRouteState is a root-cause investigation's shareable state: the
 // analysis and its revision, the hypothesis being investigated and the time
@@ -133,7 +144,7 @@ export function rootCauseRouteState(params: URLSearchParams): RootCauseRouteStat
   }
 }
 
-export const REPORT_SECTIONS = ['summary', 'performance', 'load-impact', 'comparison', 'diagnostics', 'browser', 'evidence', 'execution'] as const
+export const REPORT_SECTIONS = ['summary', 'performance', 'comparison', 'diagnostics', 'browser', 'evidence', 'execution'] as const
 export type ReportSection = typeof REPORT_SECTIONS[number]
 export const REPORT_LENSES = ['executive', 'engineer', 'audit'] as const
 
@@ -296,22 +307,33 @@ export function parseAppViewFromHash(hash: string): AppView {
   }
 
   if (page === 'report' && segments[1]) {
-    const section = params.get('section') as ReportSection | null
+    const rawSection = params.get('section')
+    const section = rawSection === 'load-impact'
+      ? 'performance'
+      : rawSection && REPORT_SECTIONS.includes(rawSection as ReportSection)
+        ? rawSection as ReportSection
+        : undefined
     const lens = params.get('lens')
     const compare = params.get('compare') || undefined
     const transaction = params.get('transaction') || undefined
     const population = params.get('population')
+    const rawFocus = params.get('focus')
+    const focus = REPORT_FOCUS.includes(rawFocus as ReportFocus)
+      ? rawFocus as ReportFocus
+      : rawSection === 'load-impact'
+        ? 'load-impact'
+        : undefined
     return {
       page: 'report',
       testId: segments[1],
       ...rootCauseRouteState(params),
       ...(isReportLens(lens) ? { lens } : {}),
-      ...(section && REPORT_SECTIONS.includes(section) ? { section } : {}),
+      ...(section ? { section } : {}),
       ...(compare ? { compare } : {}),
       ...(params.get('comparison_id') ? { comparisonId: params.get('comparison_id')! } : {}),
       ...(transaction ? { transaction } : {}),
       ...(population === 'action' || population === 'transaction' || population === 'unknown' ? { population } : {}),
-      ...(REPORT_FOCUS.includes(params.get('focus') as ReportFocus) ? { focus: params.get('focus') as ReportFocus } : {}),
+      ...(focus ? { focus } : {}),
       ...workspaceScope,
     }
   }
@@ -410,6 +432,11 @@ export function parseAppViewFromHash(hash: string): AppView {
   if (page === 'activity') {
     const activityQuery = activityQueryFromParams(params)
     return { page: 'activity', ...(activityQuery ? { activityQuery } : {}), ...workspaceScope }
+  }
+
+  if (page === 'results') {
+    const resultsQuery = resultsQueryFromParams(params)
+    return { page: 'results', ...(resultsQuery ? { resultsQuery } : {}), ...workspaceScope }
   }
 
   if (page === 'swagger') {
@@ -626,6 +653,13 @@ export function viewToLocationHash(view: AppView): string {
     appendWorkspaceScope(params, view)
     const query = params.toString()
     return query ? `#/activity?${query}` : '#/activity'
+  }
+
+  if (view.page === 'results') {
+    const params = new URLSearchParams(resultsQueryFromParams(new URLSearchParams(view.resultsQuery || '')))
+    appendWorkspaceScope(params, view)
+    const query = params.toString()
+    return query ? `#/results?${query}` : '#/results'
   }
 
   if (view.page === 'swagger') {
@@ -892,6 +926,7 @@ export function resetProjectScopedAssetView(view: AppView, projectId?: string): 
     return { page: 'command-center', ...(projectId ? { projectId } : {}) }
   }
   if (view.page === 'report') return { page: 'results' }
+  if (view.page === 'results') return { page: 'results', ...(projectId ? { projectId } : {}) }
   // Activity filters and paging belong to the project they were set in.
   if (view.page === 'activity') return { page: 'activity', ...(projectId ? { projectId } : {}) }
   // The section and Test data's filter stay; the pool, table or application it named belongs to the previous project.
@@ -945,14 +980,14 @@ export function handleGuardedRouteChange({
 
 /** Preserve old bookmarks while keeping ended runs in the Results workspace. */
 export function terminalRunReportView(view: AppView, status: string, enabled: boolean): AppView {
-  if (!enabled || !['COMPLETE', 'FAILED', 'ABORTED'].includes(status)) return view
+  if (!enabled || !isCompletedTestStatus(status)) return view
   if (view.page !== 'test' && view.page !== 'command-center') return view
   if (!view.testId) return view
   // A run's overview (and Command Center) hands over to the report's Summary;
   // its configuration and control tabs to Execution.
   const sections: Partial<Record<TestWorkspaceTabID, ReportSection>> = {
     overview: 'summary', configuration: 'execution', infrastructure: 'execution', control: 'execution', graphs: 'performance', diagnostics: 'diagnostics',
-    archive: 'evidence', 'action-summary': 'performance', 'load-impact': 'load-impact', 'transaction-drilldown': 'diagnostics',
+    archive: 'evidence', 'action-summary': 'performance', 'load-impact': 'performance', 'transaction-drilldown': 'diagnostics',
   }
   const focus = view.page === 'test' && REPORT_FOCUS.includes(view.tab as ReportFocus) ? view.tab as ReportFocus : undefined
   return { page: 'report', testId: view.testId, ...workspaceScopeForAppView(view),

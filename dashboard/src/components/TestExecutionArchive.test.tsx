@@ -587,7 +587,7 @@ describe('TestExecutionArchive', () => {
     expect(container.textContent).toContain('soap fault: Request validation failed for order 1001')
     expect(container.textContent).toContain('CreateOrder')
     expect(container.textContent).toContain('retained')
-    expect(container.textContent).toContain('goal_oriented · 1 VUsers · 1m')
+    expect(container.textContent).toContain('Goal-oriented · 1 VUsers · 1m')
     expect(container.textContent).toContain('project-1 / release-7 / scenario-9')
     expect(container.textContent).toContain('Shakeout Enabled · Baseline Enabled')
     expect(container.textContent).toContain('Change Attribution')

@@ -1,6 +1,7 @@
 package generatorrpc
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -53,7 +54,18 @@ type executionEpochManager struct {
 	// restore the volatile expiry lost with the process. Ordinary timer expiry
 	// never restores it, so an expired live session remains non-revivable.
 	executionRestartRevalidation bool
-	readinessChanged             chan struct{}
+	// canceledClaimRetryUntil/canceledClaimAdoptions are set when the caller of
+	// a higher-generation claim that adopted (or found stopped, completed or
+	// finalizing) runs went away after the
+	// generation became durable but before its lease was installed (HA-04).
+	// Until that instant (the expiry the canceled claim asked for) the same
+	// owner may retry the claim at the same generation, carrying the same
+	// adoptions, and install the lease so it can confirm and supervise the runs
+	// it adopted. A canceled claim whose runs were all unknown or rejected stays
+	// non-revivable.
+	canceledClaimRetryUntil time.Time
+	canceledClaimAdoptions  map[string][]byte
+	readinessChanged        chan struct{}
 
 	pendingPersistence   *executionEpochPersistence
 	nextPersistenceToken uint64
@@ -137,7 +149,13 @@ func (manager *executionEpochManager) planClaimLocked(service *Service, generati
 		}
 	}
 	revalidatingRestart := generation == current && current > 0 && manager.executionRestartRevalidation && (manager.executionExpiresAt.IsZero() || !now.Before(manager.executionExpiresAt))
-	if generation == current && current > 0 && !revalidatingRestart && (manager.executionExpiresAt.IsZero() || !now.Before(manager.executionExpiresAt)) {
+	// A retry of a claim whose caller was canceled mid-commit: the generation is
+	// current and owned by this caller, but its lease was never installed.
+	retryingCanceledClaim := generation == current && current > 0 && manager.executionExpiresAt.IsZero() &&
+		!manager.canceledClaimRetryUntil.IsZero() && now.Before(manager.canceledClaimRetryUntil) &&
+		manager.executionLeaseOwner != "" && // a different owner was already rejected above
+		manager.retryRepeatsCanceledAdoptions(adoptions)
+	if generation == current && current > 0 && !revalidatingRestart && !retryingCanceledClaim && (manager.executionExpiresAt.IsZero() || !now.Before(manager.executionExpiresAt)) {
 		return executionEpochClaimDecision{
 			kind:              executionEpochClaimReject,
 			currentGeneration: current,
@@ -172,6 +190,66 @@ func (manager *executionEpochManager) planClaimLocked(service *Service, generati
 	decision := manager.installLeaseLocked(service, generation, expiresAt)
 	decision.adoptionResults = adoptionResults
 	return decision
+}
+
+// armCanceledClaimRetry opens the retry window for the runs about which the
+// canceled claim learned something the successor must still be told: runs it
+// adopted, runs already stopped or completed here, and runs still finalizing.
+// A claim whose adoptions were all unknown here or rejected told the successor
+// nothing it could act on, and stays non-revivable (that is what a restarted
+// generator answers, see TestCanceledEpochClaimThatAdoptedNothingIsNotRevived).
+func (manager *executionEpochManager) armCanceledClaimRetry(persistence *executionEpochPersistence, results []*pb.RunAdoptionResult) {
+	manager.clearCanceledClaimRetry()
+	adopted := make(map[string]bool, len(results))
+	for _, result := range results {
+		if canceledClaimResultNeedsRetry(result) {
+			adopted[strings.TrimSpace(result.GetTestId())] = true
+		}
+	}
+	adoptions := make(map[string][]byte, len(adopted))
+	for _, adoption := range persistence.adoptions {
+		if testID := strings.TrimSpace(adoption.GetTestId()); adopted[testID] {
+			adoptions[testID] = append([]byte(nil), adoption.GetNewRunSupervisionToken()...)
+		}
+	}
+	if len(adoptions) == 0 {
+		return
+	}
+	manager.canceledClaimRetryUntil = persistence.expiresAt
+	manager.canceledClaimAdoptions = adoptions
+}
+
+func canceledClaimResultNeedsRetry(result *pb.RunAdoptionResult) bool {
+	switch result.GetOutcome() {
+	case pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ADOPTED,
+		pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ALREADY_STOPPED,
+		pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ALREADY_COMPLETED:
+		return true
+	}
+	return result.GetFinalizing()
+}
+
+func (manager *executionEpochManager) clearCanceledClaimRetry() {
+	manager.canceledClaimRetryUntil = time.Time{}
+	manager.canceledClaimAdoptions = nil
+}
+
+// retryRepeatsCanceledAdoptions reports whether a retried claim carries every
+// adoption of the canceled claim, each under the same new supervision token.
+func (manager *executionEpochManager) retryRepeatsCanceledAdoptions(adoptions []*pb.RunAdoption) bool {
+	if len(manager.canceledClaimAdoptions) == 0 {
+		return false
+	}
+	carried := make(map[string][]byte, len(adoptions))
+	for _, adoption := range adoptions {
+		carried[strings.TrimSpace(adoption.GetTestId())] = adoption.GetNewRunSupervisionToken()
+	}
+	for testID, token := range manager.canceledClaimAdoptions {
+		if got, ok := carried[testID]; !ok || !bytes.Equal(got, token) {
+			return false
+		}
+	}
+	return true
 }
 
 func (manager *executionEpochManager) persistenceCurrentLocked(persistence *executionEpochPersistence) bool {
@@ -212,6 +290,7 @@ func (manager *executionEpochManager) commitPersistenceLocked(service *Service, 
 		manager.executionGeneration = persistence.generation
 		manager.executionLeaseOwner = persistence.leaseOwner
 		manager.executionRestartRevalidation = false
+		manager.clearCanceledClaimRetry()
 		manager.runSupervisionRestartFenceArmed = false
 		manager.runSupervisionRestartFenceInherited = false
 		manager.runSupervisionRestartFenceDisarming = false
@@ -228,6 +307,9 @@ func (manager *executionEpochManager) commitPersistenceLocked(service *Service, 
 	if canceled != nil {
 		if persistence.higher {
 			manager.executionExpiresAt = time.Time{}
+			// The successor did not learn the outcome of an adoption; let it
+			// retry the same claim within the window it asked for (HA-04).
+			manager.armCanceledClaimRetry(persistence, adoptionResults)
 		}
 		lowerTestIDs := service.testIDsBeforeGenerationLocked(persistence.generation)
 		if len(lowerTestIDs) > 0 {
@@ -254,6 +336,7 @@ func (manager *executionEpochManager) installLeaseLocked(service *Service, gener
 	}
 	manager.executionExpiresAt = expiresAt
 	manager.executionRestartRevalidation = false
+	manager.clearCanceledClaimRetry()
 	now := service.nowTime()
 	manager.lastRenewedAt = now
 	manager.lastGrantedTTL = expiresAt.Sub(now)

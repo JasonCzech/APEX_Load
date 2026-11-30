@@ -111,7 +111,8 @@ cannot enlarge an already frozen run ceiling.
 
 These limits cover the collection cache; transfer spools, merged sources, producer
 archives, filesystem metadata and publication backlog still require separate sizing.
-No unconfirmed cache evidence is automatically pruned. Terminal bound runs now have
+No unconfirmed cache evidence of a required source is automatically pruned; the
+replaced-generator rules below are the only exceptions. Terminal bound runs now have
 a durable, bounded collection retry worker as described below.
 This cache has source/unit/database validation; deployed fault qualification is pending.
 
@@ -190,8 +191,11 @@ must match their creation timestamp instead. The SQL orphan-insertion fence rece
 the inspected request time separately and never rewrites the immutable creation time.
 
 A separate leader-only collection worker checks unresolved terminal intents at startup
-and once per minute. It scans at most 100 due intents per sweep, with a 30-minute
-operation context and one-second source-lock acquisition budget. Each network attempt
+and once per minute. It scans at most 100 due intents per sweep. Each collection
+has its own 30-minute deadline and one-second source-lock acquisition budget,
+and decides its finality and retry interval at its own start. A sweep starts no
+further collection once it has run for 30 minutes (the next sweep lists the rest
+again), so one sweep lasts at most an hour. Each network attempt
 is claimed in SQL before I/O; retries wait at least one minute and cannot reset their
 three-attempt budget after controller restart. Only the recorded generator targets
 are dialed (at most eight concurrently), using the configured distributed transport.
@@ -203,6 +207,155 @@ an explicitly partial archive; no usable sources or invalid retained evidence ma
 collection exhausted while preserving files. Shutdown or leadership cancellation
 leaves the final decision for a later owner. Existing merged sources are recovered
 through the same terminal-incarnation and integrity fences instead of being replaced.
+
+### Replaced generator archives
+
+A generator that was fenced and replaced by evacuation in a distributed run is
+a replaced source: one lost and evacuated under
+`assignment.tolerate_generator_loss`, or one an operator evacuated
+(`POST /api/v1/fleet/generators/{id}/evacuate`) in any distributed run. Its
+archive is optional: when it cannot be fetched (the generator died with it),
+collection continues with the other sources and the run keeps its outcome,
+normally `COMPLETE`, instead of failing at the archive stage. The manifest's
+source coverage records the source as not collected. Every generator that was
+not replaced stays required.
+
+A replaced archive is fetched only after every required source of the attempt
+has been fetched, and the replaced phase may use at most half of the
+attempt's remaining time, so the merge and publication keep the rest.
+Replaced archives ask for their manifests concurrently, without a transfer
+slot, so stalled manifests, however many, never keep a reachable replaced
+archive's manifest from being asked. Each then takes one of the attempt's
+eight transfer slots for its archive transfer only, and gives it back when
+that transfer ends. An archive transfer has its own timeout (two to thirty
+minutes, from the generator RPC timeout), so eight slow archive streams can
+keep a ninth replaced archive's transfer, though not its manifest, waiting
+until one of them ends, its own archive-transfer timeout passes, or the
+replaced phase's deadline passes, whichever comes first. Each archive
+then fetches its HARs and interactions and decides its collection-cache save
+one source at a time, after giving its transfer slot back: a source waiting
+for that step, or holding it, never holds a transfer slot, so optional
+fetches never keep a replaced archive from being asked or transferred. The
+source holding the step keeps it through all of its optional fetches and its
+cache save: each optional fetch has its own timeout (a cached copy that fails
+is fetched live instead), a source whose live fetch stalls past its timeout
+is asked for no more live evidence, and the save may wait for the collection
+cache's capacity lock. The replaced phase's deadline bounds the whole step. A
+replaced archive is merged like any other when it arrives in time, but it is
+still recorded as not collected when its fetch fails or runs out of that
+time, or when its copy cannot be saved to the collection cache; its staged
+files are then discarded, never merged, and the transfer, HAR and interaction
+allowances it took go back before the next replaced archive reserves its
+optional evidence, so no other source's HAR is omitted for an allowance the
+archive does not use.
+
+Replaced archives share the attempt's transfer allowance chunk by chunk; the
+allowance cannot know an archive's size before it has streamed. A replaced
+archive whose chunk is refused by it is dropped the same way, but only when
+waiting cannot help:
+
+- A chunk refused while another replaced archive's drop is still handing its
+  bytes back waits for that drop to end and tries again.
+- A chunk that would not fit even if every other replaced archive still in
+  its archive transfer were dropped drops its archive.
+- Otherwise, while another replaced archive in its archive transfer holds
+  bytes and is still streaming, the refused archive waits, keeping its
+  transfer slot if it holds one, until that one ends its transfer (keeping its bytes, and the
+  refused chunk is decided again on what is left) or is dropped (handing them
+  back). The wait is bounded by the replaced phase's deadline. Another
+  replaced archive that was waiting for room and whose chunk now fits what is
+  free (room came back and it is about to take it) counts as still streaming
+  too, whether or not it holds bytes.
+- When every other replaced archive in its transfer that holds bytes is
+  itself waiting for room, the largest of the waiting archives, the refused
+  archive included (what each holds plus the chunk it asks for), is dropped,
+  one at a time, and the rest decide again once its bytes are back. The
+  refused archive is the one dropped unless another is strictly larger, so it
+  loses a tie.
+
+So two replaced archives never wait for each other, and of the archives
+competing for room at the same time, the last whose refused chunk fits alone
+is never dropped for room. A survivor whose later chunks do not fit once it
+is alone is still dropped, and an archive that already ended its transfer is
+not waited for, even if it is dropped later (for example at its cache save);
+its bytes then go back to archives still transferring.
+
+The export status every export of the archive carries depends on where it
+was staged:
+
+- The controller's own archive stage of a run that ends `COMPLETE` requires
+  every source that was not replaced. When it misses a replaced source, it
+  carries `N replaced generator archive(s) were not collected; complete
+  export cannot be verified` (a count, never generator names).
+- The controller's own archive stage of a run that does not end `COMPLETE`
+  (failed, aborted, or failed closed by an evacuation) requires no source and
+  carries `not all generator archives were required; complete export cannot
+  be verified`, with no replaced-source count.
+- Every attempt of the collection retry worker is a recovery and carries
+  `archive recovered from retained generator sources; controller-only
+  timeline and telemetry evidence may be unavailable`. Its attempts before
+  the final one require every source that was not replaced and append
+  `; N replaced generator archive(s) were not collected; complete export
+  cannot be verified` when they miss a replaced source. Its final cache-only
+  pass requires no source and carries the recovery text alone.
+
+The replaced set is recorded with the collection intent
+(`replaced_sources_json`), so the retry worker and a successor controller apply
+the same rule. A generator evacuated and later reused by the same run is
+required again from its reuse: it is not in the replaced set, and its archive
+is required. The time between its evacuation and its reuse (its reuse gap)
+is not required for telemetry coverage; see `telemetry_coverage` below. An
+evacuation checkpoints the run's telemetry ledger before it commits the new
+topology. A successor can still restore a ledger older than the topology it
+adopts (a crash before that ledger checkpoint, or a checkpoint that was not
+written). When it restores the ledger it reconciles it with the topology it
+adopts (an armed checkpoint, the prior topology of an evacuation it rolls
+back, or the next topology of one it rolls forward or restarts), which it
+holds in memory, so no store read is involved:
+
+- a generator the ledger calls evacuated that the adopted topology assigns
+  was reused at a time the successor cannot know: it is required throughout,
+  with no reuse gap;
+- a generator the ledger calls evacuated that the adopted topology does not
+  assign, but that the run's continuity record says ran after that (the prior
+  topology of the interrupted evacuation, or its next topology once its
+  replacement commit may have been sent), was reused and retired again: it is
+  required up to the restore;
+- a generator the ledger still requires that the record calls fenced and
+  replaced (the interrupted evacuation's fenced source, or an archive target
+  of the adopted checkpoint) is retired as evacuated at the restore;
+- a generator the ledger calls evacuated that ran nothing since, such as a
+  replacement that an evacuation the successor rolls back only staged, keeps
+  its recorded evacuation. The collection retry worker likewise does not count
+  such a replacement as assigned.
+
+A cached copy of a replaced source is the only cache evidence that can be
+removed before publication confirms it. When a required source does not fit
+the frozen per-run ceiling (`APEXLOAD_ARCHIVE_COLLECTION_MAX_BYTES`), this
+run's cached replaced sources are evicted first (their SQL anchors, then their
+directories); when it does not fit this root's aggregate limit
+(`APEXLOAD_ARCHIVE_COLLECTION_CACHE_MAX_BYTES`), only this run's replaced
+copies on this root are evicted, since only they free this root's room.
+Cleanup also removes a copy whose
+anchor is gone (an eviction on another root, or one whose directory removal
+failed), the copy of a replaced source the published archive did not collect,
+and this root's cache directory for a deleted test or a superseded intent
+token. Empty token and test directories go with their last copy. A root whose
+remaining copies are all ones the published archive did not collect reads the
+published manifest once and then remembers, in memory, that nothing there is
+retirable until the catalog record or the copies change; a restart reads it
+again. That memory holds at most one verdict per collection, and each pass
+forgets the verdict of a collection whose directory is gone from this root,
+whoever removed it. Repeated cleanup faults are logged when the error changes,
+after a clean pass, and at most hourly otherwise.
+
+Upgrade caveat: the replaced set, the source ledger's evacuation flags
+(`Evacuated`) and reuse gaps (`RequirementGaps`) are new checkpoint and intent
+fields. During a rolling upgrade, a controller built before them that adopts
+or retries the run ignores them: it treats every generator as required, so the
+run can again end `FAILED` at the archive stage, and it counts a reuse gap as
+required, unknown time. Neither leads to a wrong archive or to coverage
+overstated; finish the upgrade before relying on tolerated generator loss.
 
 Recovered manifests retain the exact durable terminal outcome and completion time.
 They use best-effort coverage and an explicit incompleteness notice even when all
@@ -556,16 +709,40 @@ some generator was required then and every generator required then was
 observed: each is required from its assignment (or first publication) until
 its retirement — an evacuation, its terminal publication, or completion
 before an HA adoption — and a placed generator this controller has no record
-of for the whole window. Time no observation covers, time no generator was
-required for, an unclassified or `unscored` interval, and time before an HA
-adoption are unknown, never healthy. A run is distributed when it has a
+of for the whole window. A generator evacuated and later reused is required
+again from its reuse; the time between the evacuation and the reuse (its
+reuse gap) is not required. Reuse gaps are kept in the source ledger and its
+HA checkpoint, merged when they overlap (a successor's clock can be behind
+its predecessor's), and capped at 128 per generator: past that the shortest
+gap counts as required again, which can only add unknown time. Time no
+observation covers, time no generator was required for, and an unclassified
+or `unscored` interval are unknown, never healthy.
+
+Time before an HA adoption depends on the predecessor's telemetry
+checkpoint. When the successor restores it, the time the predecessor observed
+up to its last checkpoint stays observed, and its reuse gaps stay not
+required. The takeover gap, from that checkpoint to the adoption, which
+neither controller observed, is unknown. The restored spans, gaps,
+assignment and retirement times are in the predecessor's clock. The successor
+cuts every span and gap at its restore, just before the adoption, in its own
+clock, and moves an assignment stamped after the restore back to it; a
+retirement stamped after the restore is kept, which only adds required time.
+So a predecessor whose clock was ahead can never make time after the adoption
+observed or not required. Before the
+adoption, a predecessor clock that was ahead can still count up to that skew
+of the takeover gap as observed (overstated by at most the skew, like a
+backward clock step below); one that was behind only adds unknown time.
+Without a restored checkpoint (none was written, it is unreadable, or it
+predates the adopted execution term) the run is unknown before the adoption.
+
+A run is distributed when it has a
 source ledger, clients or a durable generator placement (a local run's
 runtime-resource placement, which names the controller's own process, is
 not one), so one finalized without its source ledger (after a restart, or by
 a controller that never executed it) is unknown throughout, never observed
-throughout, and one adopted mid-run is unknown before the adoption. Either
-way `observer_lost` (`ledger_lost` or `adopted`) says observed time is a lower
-bound, live and at finalize. Each source records `required_ms`, the time it
+throughout. `observer_lost` (`ledger_lost` for a lost ledger, `adopted`
+after any adoption) says observed time is a lower bound (within the
+clock-skew and clock-step bounds stated here), live and at finalize. Each source records `required_ms`, the time it
 had to be observed, and `unknown_ms`, the part of that it was not;
 `source_requirements` marks coverage that records them (coverage written
 before them lists only each source's observed time). Spans are timed by the controller's

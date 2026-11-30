@@ -194,12 +194,31 @@ func (s *projectLiveTableService) reserve(project string, budget int64) error {
 	if err := s.tr.liveTableBudgetError(project, budget, ""); err != nil {
 		return err
 	}
+	s.reserveLocked(project, budget)
+	return nil
+}
+
+// reserveRecovery is reserve for a load that a run's adoption may wait for:
+// a shortfall is classified as liveTableRecoveryBudgetErrorLocked does, own
+// being the recovery reservation the caller's restore holds in project.
+func (s *projectLiveTableService) reserveRecovery(project string, budget, own int64) error {
+	s.tr.liveTablesMu.Lock()
+	defer s.tr.liveTablesMu.Unlock()
+	if err := s.tr.liveTableRecoveryBudgetErrorLocked(project, budget, "", own); err != nil {
+		return err
+	}
+	s.reserveLocked(project, budget)
+	return nil
+}
+
+// reserveLocked adds budget to the recovery reservations; the caller holds
+// liveTablesMu and checked the budget.
+func (s *projectLiveTableService) reserveLocked(project string, budget int64) {
 	s.tr.liveTablesRecoveryReserved += budget
 	if s.tr.liveTablesRecoveryByProject == nil {
 		s.tr.liveTablesRecoveryByProject = map[string]int64{}
 	}
 	s.tr.liveTablesRecoveryByProject[project] += budget
-	return nil
 }
 func (s *projectLiveTableService) unreserve(project string, budget int64) {
 	s.tr.liveTablesMu.Lock()
@@ -210,6 +229,34 @@ func (s *projectLiveTableService) unreserve(project string, budget int64) {
 		delete(s.tr.liveTablesRecoveryByProject, project)
 	}
 }
+
+// retirePriorTermActorLocked removes prior, the actor of another term than
+// the caller's, from the map so the caller can load its own, once nothing
+// uses it. An actor of the current term is never removed for a caller whose
+// term ended after it was captured (storage.ErrLiveTableFenced). An ended
+// term's actor still serving its last calls (an HA-20 rotation in this
+// process) has its waits ended now, so its pins drain within a retry rather
+// than at their own deadlines (errRunAdoptionLiveTableBusy). The caller holds
+// liveTablesMu.
+func (s *projectLiveTableService) retirePriorTermActorLocked(prior *projectLiveTableRuntime) error {
+	if s.tr.projectLiveTableTermCurrent(prior.term) {
+		return storage.ErrLiveTableFenced
+	}
+	ready := false
+	select {
+	case <-prior.ready:
+		ready = true
+	default:
+	}
+	prior.supersedeLocked()
+	if !ready || prior.pins != 0 {
+		return liveTableBusyError("project table prior owner is draining")
+	}
+	prior.evicting = true
+	delete(s.tr.projectLiveTables, prior.instanceID)
+	return nil
+}
+
 func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expected string) (*projectLiveTableRuntime, error) {
 	term, err := s.require(ctx, project)
 	if err != nil {
@@ -221,7 +268,7 @@ func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expe
 	}
 	d, err := store.GetProjectLiveTable(ctx, project, id)
 	if err != nil {
-		return nil, err
+		return nil, runAdoptionStoreError(err)
 	}
 	if expected != "" && expected != d.CurrentInstanceID {
 		return nil, storage.ErrLiveTableConflict
@@ -231,23 +278,15 @@ func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expe
 	}
 	s.tr.liveTablesMu.Lock()
 	if prior := s.tr.projectLiveTables[d.CurrentInstanceID]; prior != nil && prior.term != term {
-		ready := false
-		select {
-		case <-prior.ready:
-			ready = true
-		default:
-		}
-		if !ready || prior.pins != 0 {
+		if err := s.retirePriorTermActorLocked(prior); err != nil {
 			s.tr.liveTablesMu.Unlock()
-			return nil, errors.New("project table prior owner is draining")
+			return nil, err
 		}
-		prior.evicting = true
-		delete(s.tr.projectLiveTables, d.CurrentInstanceID)
 	}
 	if rt := s.tr.projectLiveTables[d.CurrentInstanceID]; rt != nil && rt.term == term {
 		if rt.evicting {
 			s.tr.liveTablesMu.Unlock()
-			return nil, errors.New("project live table is checkpointing for idle release")
+			return nil, liveTableBusyError("project live table is checkpointing for idle release")
 		}
 		ready := rt.ready
 		s.tr.liveTablesMu.Unlock()
@@ -270,7 +309,7 @@ func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expe
 		rt.mu.Unlock()
 		if !rt.table.Stats().Unavailable {
 			if !s.pin(rt) {
-				return nil, errors.New("project table changed during acquisition")
+				return nil, liveTableBusyError("project table changed during acquisition")
 			}
 			return rt, nil
 		}
@@ -280,7 +319,7 @@ func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expe
 		s.tr.liveTablesMu.Lock()
 		if s.tr.projectLiveTables[rt.instanceID] != rt || rt.pins != 0 {
 			s.tr.liveTablesMu.Unlock()
-			return nil, errors.New("project table recovery is waiting for in-flight operations")
+			return nil, liveTableBusyError("project table recovery is waiting for in-flight operations")
 		}
 		rt.evicting = true
 		delete(s.tr.projectLiveTables, rt.instanceID)
@@ -295,12 +334,14 @@ func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expe
 		if cleanupErr := s.evictIdle(ctx, true); cleanupErr != nil {
 			return nil, errors.Join(err, cleanupErr)
 		}
-		if err = s.reserve(project, budget); err != nil {
+		if err = s.reserveRecovery(project, budget, liveTableOwnRecoveryBudget(ctx, project)); err != nil {
+			// Busy only when other preparations' recovery reservations,
+			// which end with them, are what the table does not fit beside.
 			return nil, err
 		}
 	}
 	defer s.unreserve(project, budget)
-	rt := &projectLiveTableRuntime{term: term, definition: *d, budget: 0, projectID: project, instanceID: d.CurrentInstanceID, ready: make(chan struct{}), attachments: map[string]storage.ProjectLiveTableAttachment{}, lastUsed: time.Now()}
+	rt := &projectLiveTableRuntime{term: term, definition: *d, budget: 0, projectID: project, instanceID: d.CurrentInstanceID, ready: make(chan struct{}), superseded: make(chan struct{}), attachments: map[string]storage.ProjectLiveTableAttachment{}, lastUsed: time.Now()}
 	s.tr.liveTablesMu.Lock()
 	if existing := s.tr.projectLiveTables[d.CurrentInstanceID]; existing != nil && existing.term == term {
 		s.tr.liveTablesMu.Unlock()
@@ -315,11 +356,11 @@ func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expe
 	// the map entry avoids charging it twice during that bounded interval.
 	loadErr := func() error {
 		if err := store.ClaimProjectLiveTableInstance(ctx, project, d.CurrentInstanceID, liveStorageTerm(term)); err != nil {
-			return err
+			return runAdoptionStoreError(err)
 		}
 		recovery, err := store.ReadProjectLiveTableRecovery(ctx, project, d.CurrentInstanceID)
 		if err != nil {
-			return err
+			return runAdoptionStoreError(err)
 		}
 		rt.instance = recovery.Instance
 		bytes := len(recovery.Checkpoint) + len(recovery.Instance.SeedMetadata)
@@ -336,7 +377,10 @@ func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expe
 		}
 		rt.cipher, err = restoreLiveTableCipher(ctx, s.tr.continuityKeyWrapper, recovery.Instance.ID, metadata.Key)
 		if err != nil {
-			return err
+			// Classified as a run's key material is (its message kept): a key
+			// that cannot open it holds an adopted run at once, a key service
+			// that cannot answer is retried.
+			return runAdoptionKeyMarker(err)
 		}
 		var snapshot livetable.Snapshot
 		if err := rt.cipher.open(recovery.Checkpoint, projectTableAAD(recovery.Instance.ID, "checkpoint", recovery.Instance.CheckpointRevision), &snapshot); err != nil {
@@ -371,7 +415,7 @@ func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expe
 		rt.lastCheckpoint = recovery.Instance.CheckpointRevision
 		attachments, err := store.ListProjectLiveTableAttachments(ctx, project, id)
 		if err != nil {
-			return err
+			return runAdoptionStoreError(err)
 		}
 		for _, a := range attachments {
 			if a.InstanceID == rt.instance.ID {

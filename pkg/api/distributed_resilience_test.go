@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1566,9 +1567,29 @@ func runEvacuationProvisionScenarioWithOptions(t *testing.T, continuity bool, ch
 		sourceClient = &supervisedEvacuationSource{failedClient}
 		test.remoteClientsByTarget["gen-a"] = sourceClient
 		backend.enableRunSupervision(time.Minute, 10*time.Second)
-		if err := store.SaveTest(&storage.TestRecord{ID: test.ID, Name: test.Name, Status: test.Status, StartTime: started, Groups: []any{}}); err != nil {
+		// Stored as a real run is, under its project with a UTC start time:
+		// the archive collection intent is read joined to this row on both.
+		test.ProjectID = storage.DefaultProjectID
+		if err := store.SaveTest(&storage.TestRecord{ID: test.ID, Name: test.Name, ProjectID: test.ProjectID, Status: test.Status, StartTime: started.UTC(), Groups: []any{}}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// With a durable collection intent, the evacuation records the fenced
+	// source as a replaced archive source (HA-17), so a collection retry
+	// after a crash does not require it.
+	collectionIntent := continuity && checkpointFailure == ""
+	if collectionIntent {
+		if err := runner.prepareRunArchiveSources(test, []string{"gen-a"}, generation, token); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Called from generator hooks too, so it reports instead of failing.
+	replacedSources := func() ([]string, error) {
+		intent, err := store.GetRunArchiveCollection(test.ID)
+		if err != nil {
+			return nil, fmt.Errorf("read archive collection intent: %w", err)
+		}
+		return intent.ReplacedSources, nil
 	}
 
 	// A version 5 journal holds the commit intent while CommitWork and the
@@ -1602,6 +1623,13 @@ func runEvacuationProvisionScenarioWithOptions(t *testing.T, continuity bool, ch
 			}
 			if guard.Phase != commitPhase || guard.StagedAt.IsZero() || len(guard.StagedTargets) != 1 || guard.StagedTargets[0] != "gen-b" || guard.SourceFencedAt.IsZero() {
 				return errors.New("replacement commit preceded durable positive source fence")
+			}
+			// Recorded at the durable source fence, before the replacement
+			// commits: a crash from here on leaves a retry that knows.
+			if collectionIntent {
+				if got, err := replacedSources(); err != nil || !slices.Equal(got, []string{"gen-a"}) {
+					return fmt.Errorf("replaced archive sources at the replacement commit = %v, %v; want [gen-a]", got, err)
+				}
 			}
 			if rollForward {
 				// The staged timing is the paused run's, and the commit intent
@@ -1724,6 +1752,12 @@ func runEvacuationProvisionScenarioWithOptions(t *testing.T, continuity bool, ch
 	}
 	if len(impacts) != 1 || len(impacts[0].ToShards) != 1 || impacts[0].ToShards[0].Target != "gen-b" {
 		t.Fatalf("evacuation impacts = %+v, want replacement shard on gen-b", impacts)
+	}
+	if collectionIntent {
+		// The replacement gen-b is required; the fenced source gen-a is not.
+		if got, err := replacedSources(); err != nil || !slices.Equal(got, []string{"gen-a"}) {
+			t.Fatalf("replaced archive sources after the evacuation = %v, %v; want [gen-a]", got, err)
+		}
 	}
 	select {
 	case requestsAtFence := <-sourceStopped:

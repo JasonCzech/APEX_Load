@@ -339,15 +339,34 @@ def archive_work() -> dict:
         return {"error": str(err)[-120:]}
 
 
+# The keeper passes every 5 s and the term rotation is one statement; 60 s leaves room for a slow lab.
+START_BOUND = 60
+
+
 def e2_then_start(probe: bool) -> Callable:
     """E2, then the question E2 never asked: can this installation start a test once the links are back?
 
     The leader keeps its lease through the cut, so no other controller takes over. Its generators'
-    epoch has lapsed, and it gets them back only by releasing its term and taking the lease again.
-    With `probe` a new short test is started every 10 s from the moment the links are restored (what
-    an operator retrying would do); without it the lab only watches until the term changes and then
-    starts one test, so the two variants separate "how long does it last" from "what do retries do".
+    epoch has lapsed; since the HA-20 fix it rotates its own term in place (one generation higher, no
+    wait for archive work) as soon as a generator answers "expired". With `probe` a new short test is
+    started every 10 s from the moment the links are restored (what an operator retrying would do);
+    without it the lab only watches until the term changes and then starts one test.
     Times are counted from the heal call's return.
+
+    Pass: a start is accepted within START_BOUND s of the restoration and that test ends COMPLETE;
+    every refusal before it is a 503 (the documented "no usable generator" answer, a transient
+    admission refusal, or a not-yet-admitted leader during the rotation) that leaves its test
+    startable. A 500, any other answer, a start request that got no answer, or a refused test whose
+    status is not the one it had before the request (right after the answer or at the end of the
+    watch: failed, or started anyway) is a failure. When the pre-start status could not be read,
+    the refused test must still be in a not-yet-started state (QUEUED, RESERVED, SCHEDULED, DRAFT,
+    PENDING) at the
+    end; a status read that fails (right after the answer or at the end) is judged by the other read,
+    and an attempt whose status could not be read at all is judged on its HTTP answer alone. A 409
+    counts as wrong on purpose: the start gate is meant to answer the no-usable-generator state
+    with 503 before placement can report "0 available VUsers". Attempts the lab itself could not
+    set up (creating the test failed) are recorded, not judged. An attempt's time is taken just
+    before its start request.
     """
     def inject(run) -> None:
         run.at(run.profile["fault_at"])
@@ -382,15 +401,26 @@ def e2_then_start(probe: bool) -> Callable:
             nonlocal started_after, test_id
             since = round(time.time() - restored, 1)
             state = observe()
+            phase, attempt_test, before = "create", "", ""
             try:
                 run.wait_edge(10)
-                test_id = run.create_test(f"halab-after-partition-{len(attempts) + 1}", duration=30)
+                attempt_test = test_id = run.create_test(f"halab-after-partition-{len(attempts) + 1}", duration=30)
+                before = run.status_anywhere(test_id) or (time.sleep(1) or run.status_anywhere(test_id)) or run.last_created_status
+                phase = "start"
+                # Time the attempt by the start request itself, not by the setup before it.
+                since = round(time.time() - restored, 1)
                 status, body = run.start_test(test_id)
-                after = (run.test(test_id).get("status") or "") if status not in (200, 202) else "started"
+                after = "started"
+                if status not in (200, 202):
+                    after = run.status_anywhere(test_id) or (time.sleep(1) or run.status_anywhere(test_id))
             except LabError as err:
                 status, body, after = 0, str(err), ""
-            attempts.append(dict(state, seconds_after_links_restored=since, http=status, test_status_after=after,
-                                 answer="" if status in (200, 202) else str(body)[:160]))
+            code = body.get("code", "") if isinstance(body, dict) else ""
+            attempts.append(dict(state, seconds_after_links_restored=since, http=status, test_status_before=before, test_status_after=after,
+                                 code=code, phase=phase, test_id=attempt_test, answer="" if status in (200, 202) else str(body)[:160]))
+            if status == 0 and phase == "start":
+                # The request got no answer but may still have started the test: track it like any other.
+                run.extra_tests.append(test_id)
             if status in (200, 202):
                 started_after = since
                 run.extra_tests.append(test_id)
@@ -415,12 +445,47 @@ def e2_then_start(probe: bool) -> Callable:
         run.mark("start_after_partition", accepted_after=started_after, refused=len(refused), term_changed_after=released_after)
         if started_after is not None:
             run.notes["follow_up_status"] = run.wait_terminal(120, test_id)
+        # A refused test must be left exactly as it was before the start request, right after the answer
+        # and at the end of the watch: neither failed nor quietly started.
+        for a in refused:
+            if a.get("test_id"):
+                a["test_status_at_end"] = run.status_anywhere(a["test_id"]) or (time.sleep(1) or run.status_anywhere(a["test_id"]))
+                if a["http"] == 0 and a.get("phase") == "start" and a["test_status_at_end"] not in ("", a.get("test_status_before")):
+                    a["test_status_at_end"] = run.wait_terminal(120, a["test_id"]) or a["test_status_at_end"]
+        # A refusal is acceptable only as a 503 that leaves the test untouched. A start request that got
+        # no answer at all (HTTP 0 in the start phase: hung or reset) is a failure too; only attempts the
+        # lab could not set up (HTTP 0 while creating the test) are left unjudged.
+        # The pre-start status comes from a read, or else from the create answer. If neither is known,
+        # the refused test must at least be unchanged between the answer and the end of the watch and
+        # never have started.
+        # A new test is QUEUED (or RESERVED/SCHEDULED for a reserved or scheduled one) until it starts;
+        # DRAFT and PENDING are the other statuses a test has before it has ever run.
+        not_started = {"QUEUED", "RESERVED", "SCHEDULED", "DRAFT", "PENDING"}
+
+        def refused_wrongly(a: dict) -> bool:
+            if a["http"] != 503:
+                return True
+            before, after, at_end = a.get("test_status_before"), a["test_status_after"], a.get("test_status_at_end")
+            if not after and not at_end:
+                # Neither read after the answer succeeded: nothing to judge the status by.
+                return False
+            if before:
+                # A status that could not be read is judged by the other one alone.
+                return any(seen not in ("", before) for seen in (after, at_end))
+            return any(seen not in ("",) and seen not in not_started for seen in (after, at_end)) or \
+                (after and at_end and after != at_end)
+
+        wrong = [a for a in refused if not (a["http"] == 0 and a.get("phase") == "create") and refused_wrongly(a)]
         if started_after is None:
             run.failures.append(f"no test could be started in the {int(time.time() - restored)} s after the generator links were restored: {refused[:2]}")
-        elif probe and refused:
-            run.failures.append(f"{len(refused)} start(s) were refused after the generator links were restored (first accepted {started_after} s after): "
-                                f"HTTP {refused[0]['http']} {refused[0]['answer'][:80]}; the refused test was left {refused[0]['test_status_after'] or 'unknown'}")
-        elif not probe and released_after is None:
+        elif started_after > START_BOUND:
+            run.failures.append(f"the first start was accepted {started_after} s after the generator links were restored (bound {START_BOUND} s)")
+        if wrong:
+            run.failures.append(f"{len(wrong)} start(s) were refused the wrong way after the generator links were restored: "
+                                f"HTTP {wrong[0]['http']} {wrong[0]['answer'][:80]}; the refused test was left {wrong[0]['test_status_after'] or 'unknown'}")
+        if started_after is not None and run.notes.get("follow_up_status") != "COMPLETE":
+            run.failures.append(f"the test accepted {started_after} s after the links were restored ended {run.notes.get('follow_up_status') or 'unknown'}, not COMPLETE")
+        if not probe and released_after is None:
             run.failures.append("the leader's term did not change in the 600 s after the generator links were restored")
     return inject
 

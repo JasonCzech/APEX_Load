@@ -163,6 +163,100 @@ requests and its WebSocket connection to that controller for the session's
 lifetime. The example deployment does not configure this affinity. A controller
 failure ends its local debugger sessions.
 
+#### Starts while no load generator accepts the execution term
+
+Generators accept work only for the leader's current execution term. If they
+let that term lapse, the leader refuses new starts before any admission work
+until a generator accepts its term again. This happens, for example, after a
+network cut between the leader and its generators, or a database outage that
+ends too late for the leader to renew its lease before the generators' term
+runs out. (A leader whose renewal fails with an error retries every 2 seconds
+instead of waiting for the next 10-second renewal, so a database outage that
+refuses connections, spans two renewals and ends a few seconds before the
+lease would expire usually leaves the term in place. A renewal that hangs
+instead, for example on a network path that drops packets, waits up to the
+leader's local lease deadline before it is retried, so the term usually
+lapses.) The leader rebinds the term itself, usually within a few seconds.
+
+While it does, a start answers `503` with code `load_generators_unavailable`
+and `Retry-After: 5`. The test is unchanged and can be started again; it is not
+recorded as failed.
+
+Start paths and what each does with that answer:
+
+- A start through the API or CLI (`POST /api/v1/tests/{id}/start`) returns
+  the 503 to the caller, who retries after `Retry-After`.
+- A scheduled start is retried by the controller. The occurrence stays
+  `queued` with reason `start_retrying` until a generator accepts the term.
+- A CI run start returns the 503 to the CI caller and is also retried in the
+  background by the queued-CI recovery.
+- An execution plan entry keeps its test `QUEUED` and is started later. A
+  sequential plan's entry stays `running`. A parallel plan's entry shows
+  "waiting to be admitted" until it starts.
+- Preparing a run (`POST /api/v1/tests/{id}/preparation`) returns the 503, as
+  it does `start_admission_temporarily_unavailable` (`Retry-After: 1`) for a
+  start refused because admission state changed. A
+  preparation the refusal left behind is discarded, so a retry with the same
+  `Idempotency-Key` creates a fresh one. That also holds after a term change,
+  because the old term's preparation is discarded on the retry. Only a discard
+  that fails while the term is current (for example on a database error)
+  leaves the preparation marked `failed`, and the retry then needs a new
+  `Idempotency-Key`.
+- Starting a ready preparation whose run had to give way to the term rotation
+  answers `409` with code `preparation_aborted_term_rotation` and no
+  `Retry-After`. That preparation has failed; create a new one.
+
+#### PostgreSQL role privileges for lease takeover
+
+A controller that froze or lost its network while inside a fenced write can
+keep the execution lease's row locked after its lease expired, which would
+block the successor. The successor therefore ends that controller's database
+session when it takes over:
+
+- Each fenced transaction marks its session, for the rest of the transaction
+  only, with an `application_name` of the form
+  `apexload-fence/<lease>/<owner>/<deadline>`. `<lease>` identifies this
+  installation's lease table and lease, so installations that share a
+  database in different schemas never match each other.
+- The mark carries the transaction's deadline, so its value changes with every
+  fenced transaction, and the session's own name (default
+  `apexload-controller`) returns when the transaction ends. Tools that group or
+  filter by `application_name` therefore see one distinct value per fenced
+  transaction. Examples are RDS Performance Insights, Datadog Database
+  Monitoring's `app` tag, and `log_line_prefix` with `%a`. Filters that select
+  controller sessions should also match the `apexload-fence/` prefix.
+  `application_name` is the only `pg_stat_activity` column every role can
+  read, which is why the mark lives there, and a mark that also kept the
+  session's own name would not fit its 63 bytes.
+- The deadline is the controller's own local lease deadline when its store
+  knows it; past that, the controller refuses to commit, so nothing it could
+  still commit is lost. Otherwise the deadline is the lease's expiry. In that
+  case a write that was slow but still alive is rolled back, and the
+  controller sees a failed write, as for any lost database session.
+- A takeover that cannot lock the lease row within one second calls
+  `pg_terminate_backend` on sessions so marked. It does so only when all of
+  these hold: the mark names the same lease and another owner, the mark's
+  deadline has passed by the database clock, and the lease row is expired.
+- Renewals, other acquisitions and every other session carry no mark and are
+  never ended. A takeover that ends nothing keeps waiting for the lock, as
+  before.
+
+Required privileges:
+
+- Finding the session needs none: `application_name` is visible in
+  `pg_stat_activity` to every role.
+- Ending it needs either that every controller replica connects as the same
+  database role (the default), or `GRANT pg_signal_backend TO <role>` for each
+  controller role when replicas use different roles. `pg_signal_backend` cannot
+  end superuser sessions, so the controllers must not connect as a superuser.
+- Without the privilege, the controller logs once
+  (`cannot terminate an expired scheduler lease holder ...`, naming the grant)
+  and waits for the frozen session to end on its own. The fenced transaction's
+  idle limit ends it on the server: the time left until its deadline plus half
+  a second, counted from its last statement. That is up to about as long
+  again as the time the frozen controller had left. On PostgreSQL 17 and
+  later, `transaction_timeout` ends a fenced transaction with a known local
+  deadline at that deadline.
 
 ## Enterprise Platform Architecture Runbook
 
@@ -206,9 +300,16 @@ single-owner even though read/API traffic is multi-replica. With
 owner token, expiry, and monotonic generation. Execution-state writes verify the
 owner/generation in the same database transaction; a newly elected replica stays
 unadmitted until durable recovery finishes, and leadership loss synchronously
-closes admission. Local runs and default `fail` policy distributed runs stop;
-armed `continue` policy distributed runs can be handed off to a successor within
-the bounded adoption grace.
+closes admission. A renewal continues the leader's term only while the lease
+row still names its token: if the lease expired in the database before the
+controller's own deadline and another controller held it meanwhile, the
+renewal does not carry the term on under a later generation; the controller
+steps down (ordinary loss handling), releases the lease, and contends afresh.
+Its writes fenced by the lease owner alone are refused from that step-down on,
+although the row names its token until the release.
+Local runs and default `fail` policy distributed runs stop; armed `continue`
+policy distributed runs can be handed off to a successor within the bounded
+adoption grace.
 
 The execution owner gates scenario and execution-plan materialization, queued-run
 promotion/reconciliation, provisioning recovery, usage-accounting cadence,
@@ -299,6 +400,292 @@ adoption follows fail-closed cleanup. Preserve generator epoch high-water state,
 controller checkpoints, wrapping keys and retained archive sources across
 restarts; never erase a fence to make adoption succeed. A replacement pod cannot
 restore the old goroutines or protocol sessions from a volume.
+
+Every controller of an HA installation must use a wrapping key the installation
+knows. The installation keeps a set of key canaries in the metadata store, one
+per accepted key, each a random value sealed under that key; canaries are only
+added, never rewrapped or replaced (except by a rebind, below), and the set
+holds at most 32. A controller contends for execution leadership only when its
+active key opens one of them. A controller whose key is refused does not
+contend, logs `refusing execution leadership: wrapping key mismatch` with the
+remediation, and reports the `metadata_store` readiness check `not_ready`
+(`reason: wrapping_key_mismatch`); a wrapping key that is configured but cannot
+be built (a malformed key, or more than one previous key) does the same with
+`reason: wrapping_key_configuration_invalid`. Fix its key configuration and
+restart it. The `wrapping_key` readiness details name the active and previous
+key providers, never key material.
+
+The key service may also refuse a controller's active key for good (Azure Key
+Vault 403 or 404; AWS KMS `AccessDeniedException`, `DisabledException`,
+`KMSInvalidStateException` or `NotFoundException`): the key is disabled, deleted
+or pending deletion, or the controller's identity may not use it. That is not a
+mismatch: it says nothing about which key the installation knows. The rules:
+
+- Two checks keep a controller that is not leading from contending while its
+  active key is refused: the start-up check, and the background recheck (which
+  runs while a start-up check could not complete, or a previous key's canary
+  is not recorded yet). The controller logs `refusing execution leadership: the
+  key service refuses the active wrapping key` (at start-up) or `the
+  installation refuses this controller's wrapping key` (in the recheck), reports
+  `not_ready` (`reason: wrapping_key_refused`), and rechecks from every 30
+  seconds backing off to every 4 minutes. It contends once a check succeeds. A
+  refusal does not use up a requested rebind. (A refusal the recheck sees
+  between two terms of the controller's own counts as one seen while leading,
+  below.)
+- A leading controller whose active key becomes refused keeps leading: the
+  periodic check (below) or the background recheck reports `degraded` (`reason:
+  wrapping_key_refused`), no mismatch is recorded, and no run is handed off. A
+  takeover by that controller would hold the continue-policy runs. Such a
+  refusal, seen by the background recheck while the controller leads (or
+  after it ended a term of its own, while it knows of no other controller
+  holding the lease since), blocks contention once another controller has held
+  the lease. The controller decides that whenever it contends without leading,
+  from the lease row's last owner: the database reports the owner the row
+  named before an acquisition, in the same transaction, and after an attempt
+  refused because the lease is held the controller reads the holder, within
+  that attempt's time (also before any refusal is recorded, while the row's
+  last known owner is the controller's own, so that a holder of its own, such
+  as an ended term of its own whose release failed, keeps a refusal seen next
+  a leading one). If the last owner is another controller (an earlier run of
+  the same controller counts as one; after a restart no refusal is remembered
+  and the start-up check decides), or an attempt of the controller's own
+  whose predecessor it could not learn (a database error lost the answer of an
+  attempt made while not leading; a lost answer to a leading controller's
+  renewal is not counted), the refusal becomes the block above, and a lease
+  just acquired is released unused. A leading controller's renewal that the
+  database answers by taking the row over from another controller (its expiry
+  in the database passed before the controller's local deadline) ends the term
+  and counts as another controller's too, also when that answer is too late to
+  use or the term ended meanwhile, and when a later renewal finds the row's
+  generation moved on after an earlier renewal's answer was lost. Known
+  limitation: when such a takeover's answer is lost and the term then ends
+  without another successful renewal (for example a renewal outage past the
+  local deadline), the takeover is not detected and the refusal stays a
+  leading one, because a lost renewal answer cannot be told from an ordinary
+  renewal outage, which is no loss. If the last owner is the controller's own
+  term, it contends and leads again, readiness still degraded: ending a term of its own (releasing an idle term to recover load
+  generators whose execution epoch lapsed, or an in-place term rotation that
+  steps down because the database's answer to its commit was an error or came
+  too late), a renewal outage past its local deadline, a failed recovery and
+  the like are no loss while no other controller took the lease, however long
+  ago the term ended and however many of its attempts failed since. An
+  attempt that fails with a database error, or a holder read that fails or
+  runs out of time, decides nothing; the next attempt, one renewal interval
+  later (10 seconds by default), does.
+- The periodic check never blocks contention: a follower whose active key
+  becomes refused after it was verified keeps contending (blocking it could
+  leave no leader if every controller's key were refused) and reports
+  `degraded` (`reason: wrapping_key_refused`).
+- A key the installation does not know (a mismatch) is different: a leading
+  controller steps down, as described below.
+
+Fix the key's state or the controller identity's permission to encrypt and
+decrypt with it.
+
+The first controller to start records the first canary, after trying its keys
+on what the installation already sealed (stored runs' adoption tokens, active
+runs first, and the authoring receipt key). It records nothing and refuses to
+lead when every configured key refuses an active run's token, or when none of
+the sealed data opens and a run's token (active or ended) refuses the keys, or an
+active run's token cannot be opened by any of them for a reason of its own (the
+previous key that sealed it is refused by its key service, or it lacks its KMS
+encryption context) (`reason: wrapping_key_unverified_sealed_data`); an ended
+run's token of that kind is skipped. Either this controller has the
+wrong key, or the installation's key was replaced on purpose and the old data is
+unreadable, which only a rebind (below) accepts. When some of the data opens, an
+ended run's token that refuses the key only logs a warning. The authoring receipt
+key alone never refuses a key, it only logs a warning: it is sealed once and
+never again, so it predates any key change made since. With no sealed data at
+all, the first controller's key defines the installation.
+
+To rotate the wrapping key, roll out twice, on every controller:
+
+1. Keep the old key active and set the new key as the previous key, in one of
+   `APEXLOAD_WRAPPING_PREVIOUS_MASTER_KEY`,
+   `APEXLOAD_WRAPPING_PREVIOUS_KEY_VAULT_KEY_ID` (for example the next version of
+   a versioned Key Vault key) or `APEXLOAD_WRAPPING_PREVIOUS_KMS_KEY_ID`. At most
+   one previous key may be configured: setting more than one is a configuration
+   error (`reason: wrapping_key_configuration_invalid`). Each controller can then
+   open what either key seals, and tries to record the new key's canary. Before
+   step 2, check that the `metadata_store` readiness check of every controller is
+   `ready`. While it is `degraded` the new key's canary may not be recorded:
+   - `reason: wrapping_key_previous_unrecorded`: the new key could not seal it
+     (for example a key-service permission not granted yet, or the store
+     failed). The controller retries it, from every 30 seconds backing off to
+     every 4 minutes; fix the cause and wait for the reason to clear.
+   - `reason: wrapping_key_unverified`: the key service could not be reached
+     when the controller started, so it contends without the check (below) and
+     completes it, recording the canary, once the key service answers.
+   - `reason: wrapping_key_canary_set_full`: the set is full. Reset it with a
+     rebind (below) while the old key is active and the new key previous.
+   - `reason: wrapping_key_rebind_set`: unset `APEXLOAD_WRAPPING_KEY_REBIND`
+     first; the message names any other condition that also applies.
+2. Make the new key active and set the old key as the previous key. New data is
+   sealed with the new key; what the old key sealed still opens.
+
+A controller still on the old key that restarts during the rollout is accepted.
+A mistyped new key opens no canary in step 2 and is refused, while correctly
+configured controllers are never locked out; a mistyped previous key in step 1
+only adds a canary no key uses (one of the 32). There is no rewrap tool: keep the
+old key configured as the previous key for as long as data it sealed exists.
+
+A rebind replaces the canaries with one for the active key (and one for the
+previous key, if configured): use it to clear a full set, or when the
+installation's key was replaced on purpose, accepting that what the old key
+sealed can no longer be opened. Stop the other controllers and start one with
+`APEXLOAD_WRAPPING_KEY_REBIND=1`: the first check of that process that completes
+applies it (a check that cannot reach the key service does not use it up).
+Unset the variable afterwards; while it is set the controller warns and the
+`metadata_store` readiness check is `degraded` (`reason:
+wrapping_key_rebind_set`). A key service that cannot be reached is retried; after
+30 seconds of such failures in a row the controller contends without the check,
+but never once its key was refused. It then reports `degraded` (`reason:
+wrapping_key_unverified`) and completes the check in the background. A rebind
+requested for that start (`APEXLOAD_WRAPPING_KEY_REBIND=1`) that no check could
+use yet is applied by the background check once the key service answers. A key
+the installation does not know is then reported `not_ready` (`reason:
+wrapping_key_mismatch`) and logged with the remediation (each distinct condition
+is logged once); a controller that leads
+at that moment steps down (at the next check if it acquired the term while the
+refusal was being recorded) and does not contend again until a later background
+check accepts its key. It marks its adoptable runs for hand-off, but that rarely
+saves them: their key material (the runs it started, and the rotated tokens of
+runs it adopted) is sealed with the refused key, which a successor can open only
+if it has that key configured, for example as a previous key it could not record
+a canary for because the set is full. Otherwise the successor holds them, and
+they end `FAILED`, or `ABORTED` for an operator stop, once their generators
+confirm they stopped.
+
+The `metadata_store` check reports one reason. `not_ready` reasons, in order:
+`wrapping_key_configuration_invalid`, `wrapping_key_unverified_sealed_data`,
+`wrapping_key_refused`, `wrapping_key_mismatch`; while
+`APEXLOAD_WRAPPING_KEY_REBIND` is set their message says so as well. `degraded`
+reasons, in order: `wrapping_key_rebind_set`, `wrapping_key_unverified`,
+`wrapping_key_refused` (a refusal seen while contending or leading) or else
+`wrapping_key_unreachable`, `wrapping_key_canary_set_full`,
+`wrapping_key_previous_unrecorded`; the first that applies is the reason, and the
+message names every one that applies. `wrapping_key_refused` is therefore
+`not_ready` for a controller the start-up check or the background recheck keeps
+from contending, and `degraded` for one that contends or leads (the periodic
+check, or a recheck while leading).
+
+Once a controller contends, it seals and opens a random value with its active key
+every 5 minutes (two key-service calls). While that fails (the key service
+stopped answering, a permission was removed, the key was disabled after
+start-up), the check is repeated from every 30 seconds backing off to every 5
+minutes and `metadata_store` is `degraded` (`reason: wrapping_key_refused` for a
+refusal, `wrapping_key_unreachable` otherwise): a takeover by that controller
+now would hold the continue-policy runs. It affects neither leadership nor
+contention. The check sees only the active key; a previous key that stopped
+working is not noticed until a takeover needs it.
+
+During a takeover the new leader prepares every orphaned run (opens its key
+material and records its adoption intent), one run per worker, up to 64 at a
+time, within one 10-second preparation window, before it claims the generators;
+the claims then have their own 15 seconds. Both fit, with the acquisition and a
+margin, inside the generators' default 45-second adoption grace. Preparing a run
+takes, one after another, one key-service call for its prior token, one per
+pending adoption intent, one for its pinned-secret snapshot if it has one, one
+per durable live table, and one to seal its successor token; on a key ring whose
+active key does not open what a previous key sealed, each of those opens tries
+both keys. With `c` calls a run at `l` seconds a call, and a key-service request
+quota of `q` calls a second for the key (see your provider's documented
+quotas: Azure Key Vault limits key operations per vault, AWS KMS limits
+cryptographic requests per account and Region), a takeover prepares about
+min(64 x floor(10 / (c x l)), 10 x q / c) runs; the others are held. Calls
+beyond the quota are throttled; a throttle is retried, but the runs not
+prepared by the end of the window are held all the same. What happens to each
+run:
+
+- A key-service call that fails transiently is retried for that run, waiting
+  from 0.2 up to 1 second between attempts, until the window ends: a service
+  that cannot be reached or does not answer (a black-holed egress hangs until
+  the window ends), a throttle (HTTP 429, `ThrottlingException`), a server error
+  (5xx), and a credential the service rejects or that cannot be obtained (an
+  expired token or bad signature, Azure Key Vault 401, a missing workload
+  identity). A metadata-store error while the run's live tables or rendezvous
+  are listed, claimed or read, its project tables attached, or the project's
+  live table policy or the run initiator's permission to write those tables
+  read (a store restarting or failing over, a statement or connect timeout), is
+  retried the same way and holds the run if it lasts the window; the store's
+  answer about that state itself (missing, claimed by another term, closed,
+  corrupt, over its recovery limit, changed under the restore, its project
+  gone, live tables disabled for the domain, or the initiator no longer active
+  or allowed) ends the run as before. A live table this controller cannot
+  restore yet for a reason that ends on its own is retried the same way: a
+  project table still served by this process's actor of an ended term (a term
+  rotation in the same process; the calls waiting in that actor end at once,
+  so it drains within a retry), being checkpointed for an idle release, or with
+  an operation still in flight, and live table memory held for the moment by
+  another in-flight recovery reservation (another run being prepared, or a
+  project table, or a retained instance of one, being created or loaded, by an
+  ordinary API call or the maintenance sweep as well as by another run's
+  restore) or by a project table being released (checkpointed for an idle
+  release), when the run's tables fit once those end. Memory held
+  by this controller's running runs' live tables and its other loaded project
+  tables is not freed within the window: a run whose tables do not fit beside
+  them, even once the reservations and releases end, ends as before.
+- A failure that retrying cannot change holds the run at once: its key material
+  was sealed by another key (its key id names a key that is not configured, or
+  the key rejects it), the ciphertext lacks its KMS encryption context, or the
+  key service refuses the key, either the active key or a previous key that
+  sealed the run (Azure Key Vault 403 or 404; AWS KMS `DisabledException`,
+  `KMSInvalidStateException`, `AccessDeniedException` or `NotFoundException`).
+- A run still not prepared when the window ends, including one whose turn never
+  came, is held.
+- A held run is offered to no generator, so the claims fence it, and it stays
+  `STOPPING` until its generators confirm its work stopped (or an administrator
+  attests it); it then ends `FAILED`, or `ABORTED` for an operator stop. When the
+  hold itself cannot be written (the metadata store failed), it is retried in
+  the background while that leader's term lasts and until shutdown; meanwhile
+  the run shows `RUNNING` with no runtime, and a later takeover pass of the same
+  term leaves it to that hold (the hold is never written over a run that has a
+  runtime). An operator stop or CI abort of such a run writes the hold at once,
+  as a stopping run, with the stop's actor. An operator stop then ends it
+  `ABORTED`, except that a run whose outcome was already decided `FAILED` keeps
+  `FAILED`; a CI abort records its reason and ends it `ABORTED`. A run still
+  under its evacuation journal is held as an interrupted evacuation instead: a
+  stop or CI abort writes that hold at once with the stop's actor and, as for an
+  already-held run, changes nothing else (the hold's reason is kept, a CI
+  abort's reason is not recorded, and the attestation or the generators' proof
+  decides the outcome). If that write fails too, or another write of the hold
+  is in progress at that moment (any of them: the takeover pass's first write
+  as well as a background retry), the stop answers `503` with `Retry-After`;
+  the stop's actor is written with the hold either way, by the write in
+  progress or by the background retry (once the store answers), and retrying
+  the stop is safe. A stop that arrives
+  once the retry can no longer write the hold (its term ended, or the
+  controller is shutting down) takes the ordinary stop path.
+- A stop, abort or CI abort of a run that is already held (as interrupted, or
+  as an interrupted evacuation) answers successfully and changes nothing but
+  who stopped it, if no one was recorded yet: no stop reaches the generators,
+  and the held reason, with its decided outcome, is kept. If recording who
+  stopped it fails, the request answers `503` with `Retry-After`; nothing else
+  changed. These `503` answers carry the code `run_stop_record_retry` and a
+  `ref`; the store's error is in the controller log under that ref, not in the
+  answer. A stop or abort that reaches a replica that is not the execution
+  leader answers `503`; retry it against the leader. A CI abort that fails for
+  any other reason answers `409`.
+
+The runs that were prepared are claimed, and recovery completes: a key-service
+fault never keeps admission closed, and the takeover is neither retried nor
+handed to another controller for runs that could not be prepared.
+
+Known limitation: a key-service fault on the new leader holds every
+continue-policy run it affects, and those runs end `FAILED` (or `ABORTED` for an
+operator stop), even when the fault is only that controller's (a missing
+workload identity, a black-holed egress, a key permission granted to the other
+controllers' identity but not to this one), or when the key service is merely
+slower than the capacity above allows. Another controller does not take them
+over automatically. A controller whose identity alone may not use a previous key
+is still accepted (its active key opens a canary), reports `metadata_store`
+`degraded` with `reason: wrapping_key_previous_unrecorded` because it cannot
+check that key, and holds the runs sealed under it at a takeover. Before
+failovers and rollouts, make sure every controller can reach and use the
+wrapping keys, and that no controller's `metadata_store` readiness check reports
+a `wrapping_key_*` reason. Readiness covers the active key continuously (the
+periodic check above) and a previous key only at start-up and while its canary
+is being recorded; the key-service latency is not checked.
 
 Inspect `/api/v1/system/execution-readiness` for recovery/admission state and the
 run's continuity history for adopted generations and observation gaps. Missing

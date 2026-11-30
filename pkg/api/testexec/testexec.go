@@ -9,6 +9,7 @@
 package testexec
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -68,9 +69,24 @@ func IsStartableTestStatus(status string) bool {
 	return AllowsLifecycleControl(status, ControlStart)
 }
 
+// notStartableError is the error returned when a test is not in a startable
+// status.
+type notStartableError struct{ status string }
+
+func (e *notStartableError) Error() string {
+	return fmt.Sprintf("test is %s, must be QUEUED, PENDING, RESERVED, SCHEDULED, or SHAKEOUT_REVIEW to start", e.status)
+}
+
 // StartableTestStatusError is the error returned when a test is not in a startable status.
 func StartableTestStatusError(status string) error {
-	return fmt.Errorf("test is %s, must be QUEUED, PENDING, RESERVED, SCHEDULED, or SHAKEOUT_REVIEW to start", status)
+	return &notStartableError{status: status}
+}
+
+// IsNotStartableError reports whether err (or one it wraps) is a
+// StartableTestStatusError: the start found the test already past QUEUED.
+func IsNotStartableError(err error) bool {
+	var target *notStartableError
+	return errors.As(err, &target)
 }
 
 // AbsInt returns the absolute value of an int.

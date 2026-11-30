@@ -144,6 +144,14 @@ func subtractSpans(a, b [][2]int64) [][2]int64 {
 type telemetrySourceRequirement struct {
 	assignedAtMs int64
 	retiredAtMs  int64
+	// evacuated says the retirement was an evacuation that replaced the
+	// source, not its own terminal publication or a completion before an
+	// adoption: only such a source is a replaced archive source (HA-17).
+	evacuated bool
+	// gaps are the sorted, disjoint [from, to) spans between an evacuation
+	// and the source's reuse as a replacement: it ran nothing of the run
+	// then, so it was not required.
+	gaps [][2]int64
 }
 
 // coverageCursor keeps the current epoch's publication and collection high
@@ -343,6 +351,92 @@ func (l *telemetrySourceLedger) assign(source string, at time.Time) {
 	if requirement.assignedAtMs == 0 {
 		requirement.assignedAtMs = at.UnixMilli()
 	}
+	if requirement.evacuated {
+		// An evacuated source assigned again (reused as a replacement) is a
+		// participant again: it is no longer replaced, and it is required
+		// from its reuse until it retires anew. The time between its
+		// evacuation and its reuse, when it ran nothing, stays not required.
+		// A retirement by its own terminal publication keeps its boundary.
+		if reusedAt := at.UnixMilli(); reusedAt > requirement.retiredAtMs {
+			requirement.gaps = normalizedRequirementGaps(append(requirement.gaps, [2]int64{requirement.retiredAtMs, reusedAt}))
+		}
+		requirement.evacuated = false
+		requirement.retiredAtMs = 0
+	}
+}
+
+// reconcileAdoptedTopology brings a restored ledger up to the topology the
+// successor adopts, for changes after the ledger's checkpoint that it does
+// not know the time of (a crash before the next checkpoint, or a checkpoint
+// that was not written). at is the restore, after the successor secured the
+// run's generators. For each source the ledger knows:
+//   - one it calls evacuated that the adopted topology assigns was reused: it
+//     is required again with no reuse gap, from its first assignment;
+//   - one it calls evacuated that the run's continuity record says ran (or
+//     may have run) after that but that the adopted topology does not assign
+//     was reused and retired again: it is required up to at;
+//   - one it still requires that the record calls fenced and replaced, and
+//     the adopted topology does not assign, was retired by that evacuation:
+//     it is evacuated at at.
+//
+// Each time it did not observe counts as required (unknown), never as a gap,
+// and a known retirement is never moved earlier. A source the adopted
+// topology does not assign, and that the record says never ran since (a
+// replacement an evacuation that is rolled back only staged), keeps its
+// recorded evacuation. With no topology at all, every evacuated source is
+// required up to at.
+func (l *telemetrySourceLedger) reconcileAdoptedTopology(topology *adoptedSourceTopology, at time.Time) {
+	if l == nil {
+		return
+	}
+	atMs := at.UnixMilli()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for source, requirement := range l.requirements {
+		if requirement == nil {
+			continue
+		}
+		switch {
+		case topology == nil:
+			if requirement.evacuated {
+				requirement.retiredAtMs = max(requirement.retiredAtMs, atMs)
+			}
+		case topology.assigned[source]:
+			if requirement.evacuated {
+				requirement.evacuated = false
+				requirement.retiredAtMs = 0
+			}
+		case requirement.evacuated:
+			if topology.ran[source] {
+				requirement.retiredAtMs = max(requirement.retiredAtMs, atMs)
+			}
+		case requirement.retiredAtMs == 0 && requirement.assignedAtMs != 0 && topology.retired[source]:
+			requirement.retiredAtMs = atMs
+			requirement.evacuated = true
+		}
+	}
+}
+
+// normalizedRequirementGaps returns gaps sorted and disjoint (a clock step,
+// or a successor whose clock is behind, can record a gap that overlaps or
+// precedes an earlier one), at most maxTelemetrySourceRanges of them: past
+// that, the shortest gaps are dropped, their time counted as required again,
+// so coverage may report more unknown time but never less than it should.
+func normalizedRequirementGaps(gaps [][2]int64) [][2]int64 {
+	normalized := unionSpans(append([][2]int64(nil), gaps...))
+	for len(normalized) > maxTelemetrySourceRanges {
+		shortest := 0
+		for i, gap := range normalized {
+			if gap[1]-gap[0] < normalized[shortest][1]-normalized[shortest][0] {
+				shortest = i
+			}
+		}
+		normalized = append(normalized[:shortest], normalized[shortest+1:]...)
+	}
+	if len(normalized) == 0 {
+		return nil
+	}
+	return normalized
 }
 
 // retire records that source is no longer required after at.
@@ -353,6 +447,18 @@ func (l *telemetrySourceLedger) retire(source string, at time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.retireLocked(source, at)
+}
+
+// retireEvacuated retires source at at because an evacuation replaced it, and
+// records that it was replaced.
+func (l *telemetrySourceLedger) retireEvacuated(source string, at time.Time) {
+	if l == nil || source == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.retireLocked(source, at)
+	l.requirementLocked(source).evacuated = true
 }
 
 // retireAtAdoption retires a source that completed during a takeover gap. A
@@ -402,15 +508,18 @@ func (l *telemetrySourceLedger) coverageSnapshot() (map[string]*coverageSpans, m
 	}
 	requirements := make(map[string]telemetrySourceRequirement, len(l.requirements))
 	for source, requirement := range l.requirements {
-		requirements[source] = *requirement
+		copied := *requirement
+		copied.gaps = append([][2]int64(nil), requirement.gaps...)
+		requirements[source] = copied
 	}
 	return observed, requirements, l.truncated
 }
 
 // telemetryCoverageInterval is when one source had to be observed, clipped
-// to the run's window.
+// to the run's window: [startMs, endMs) less its gaps.
 type telemetryCoverageInterval struct {
 	startMs, endMs int64
+	gaps           [][2]int64
 }
 
 // telemetryCoverageOver measures coverage in [from, to): a moment is
@@ -447,13 +556,23 @@ func telemetryCoverageOver(observed map[string]*coverageSpans, required map[stri
 				coverage.Sources = append(coverage.Sources, entry)
 				continue
 			}
-			requiredSpans = append(requiredSpans, span)
+			sourceRequired := [][2]int64{span}
+			if len(interval.gaps) > 0 {
+				sourceRequired = subtractSpans(sourceRequired, unionSpans(interval.gaps))
+			}
+			if len(sourceRequired) == 0 {
+				coverage.Sources = append(coverage.Sources, entry)
+				continue
+			}
+			requiredSpans = append(requiredSpans, sourceRequired...)
 			var seen [][2]int64
 			if spans != nil {
 				seen = spans.spans
 			}
-			unseen := subtractSpans([][2]int64{span}, seen)
-			entry.RequiredMs = span[1] - span[0]
+			unseen := subtractSpans(sourceRequired, seen)
+			for _, part := range sourceRequired {
+				entry.RequiredMs += part[1] - part[0]
+			}
 			for _, gap := range unseen {
 				entry.UnknownMs += gap[1] - gap[0]
 			}
@@ -502,6 +621,7 @@ func requiredTelemetrySources(observed map[string]*coverageSpans, requirements m
 		if requirement.retiredAtMs > 0 {
 			interval.endMs = requirement.retiredAtMs
 		}
+		interval.gaps = requirement.gaps
 		out[source] = interval
 	}
 	return out

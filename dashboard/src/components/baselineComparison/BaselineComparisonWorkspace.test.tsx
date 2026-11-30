@@ -198,4 +198,123 @@ describe('BaselineComparisonWorkspace saved assessments', () => {
     expect(request).toHaveBeenCalledTimes(2)
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Mean +50.0 ms')
   })
+
+  it('pins and selects an unpinned completed run inline and marks virtualized tables off pagination', async () => {
+    request.mockReset()
+    request.mockImplementation(async (path: string, init?: { method?: string }) => {
+      if (path.startsWith('/tests?') && !init?.method) {
+        return {
+          tests: [
+            { id: 'run-unpinned', name: 'Older Archived Run', status: 'COMPLETED', project_id: 'p', application_id: 'a', archive: { test_id: 'run-unpinned' }, created_at: '2026-10-01T00:00:00Z' },
+          ],
+        }
+      }
+      if (path === '/tests/run-unpinned/comparison-baseline/pin' && init?.method === 'POST') {
+        return { id: 'run-unpinned', baseline_pinned: true }
+      }
+      return {}
+    })
+    const test = { id: 'run-b', name: 'Candidate', status: 'COMPLETED', project_id: 'p', application_id: 'a', created_at: '2026-10-08T09:00:00Z', groups: [] } as unknown as TestSummary
+    await act(async () => root.render(<BaselineComparisonWorkspace test={test} canEditPolicy onSnapshot={vi.fn()} />))
+    for (let i = 0; i < 4; i++) await act(async () => { await Promise.resolve() })
+    const pinDetails = container.querySelector<HTMLDetailsElement>('.bc-pin-unpinned')!
+    expect(pinDetails).toBeTruthy()
+    pinDetails.open = true
+    await act(async () => { pinDetails.dispatchEvent(new Event('toggle')) })
+    for (let i = 0; i < 4; i++) await act(async () => { await Promise.resolve() })
+    const pinBtn = Array.from(pinDetails.querySelectorAll('button')).find(btn => btn.textContent === 'Pin & select')!
+    expect(pinBtn).toBeTruthy()
+    await act(async () => pinBtn.click())
+    for (let i = 0; i < 4; i++) await act(async () => { await Promise.resolve() })
+    expect(request).toHaveBeenCalledWith('/tests/run-unpinned/comparison-baseline/pin', expect.objectContaining({ method: 'POST' }))
+    expect(container.querySelector('[aria-label="Selected baselines"]')?.textContent).toContain('run-unpinned')
+  })
+
+  it('sets data-table-pagination="off" on comparison and setup tables', async () => {
+    const run = (id: string, name: string) => ({ id, name, release_id: id, release_name: 'R1', scenario_id: 's', status: 'COMPLETE', vusers: 4, peak_vusers: 4, pinned: true, archive_available: true })
+    const tx = { id: 'tx/0', name: 'Login', group: 'g', source: 'transaction', unit: 'ms', current: { samples: 10, p95: 20 }, baselines: { 'run-a': { measurement: { samples: 10, p95: 10 }, qualification: [], approximate: false } } }
+    api.snapshot.mockResolvedValue({
+      id: 'cmp-1', project_id: 'p', created_at: '2026-10-08T10:00:00Z', rule_version: 'v1', current: run('run-b', 'Candidate'), baselines: [run('run-a', 'Baseline')],
+      request: { baseline_ids: ['run-a'], population: 'transaction' }, policy: {}, transactions: [tx], resources: [], warnings: [], setup: [], findings: [],
+      verdict: { status: 'not_evaluated', evaluated: 0, unavailable: 0, metrics: [], evidence: [] },
+    })
+    const test = { id: 'run-b', name: 'Candidate', status: 'COMPLETE', created_at: '2026-10-08T09:00:00Z', groups: [] } as unknown as TestSummary
+    await act(async () => root.render(<BaselineComparisonWorkspace test={test} comparisonId="cmp-1" onSnapshot={vi.fn()} />))
+    for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve() })
+    expect(container.querySelector('.bc-matrix table')?.getAttribute('data-table-pagination')).toBe('off')
+    const setupBtn = Array.from(container.querySelectorAll('.bc-views button')).find(btn => btn.textContent === 'Setup differences') as HTMLButtonElement
+    await act(async () => setupBtn.click())
+    expect(container.querySelector('.bc-table-scroll table')?.getAttribute('data-table-pagination')).toBe('off')
+  })
+
+  it('clears baseline selection when initialBaseline is cleared without re-suggesting a baseline', async () => {
+    const test = { id: 'run-b', name: 'Candidate', status: 'COMPLETE', created_at: '2026-10-08T09:00:00Z', groups: [] } as unknown as TestSummary
+    await act(async () => root.render(<BaselineComparisonWorkspace test={test} initialBaseline="run-a" onSnapshot={vi.fn()} />))
+    for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve() })
+    expect(container.querySelector('[aria-label="Selected baselines"]')?.textContent).toContain('run-a')
+
+    await act(async () => root.render(<BaselineComparisonWorkspace test={test} initialBaseline="" onSnapshot={vi.fn()} />))
+    for (let i = 0; i < 4; i++) await act(async () => { await Promise.resolve() })
+    expect(container.querySelector('[aria-label="Selected baselines"]')?.textContent).toBe('0/5 baselines')
+  })
+
+  it('retains up to 5 baselines when onSnapshot sets comparisonId, aborts pending apply on clear, and resets on bare ?compare= switch', async () => {
+    const run = (id: string, name: string) => ({ id, name, release_id: id, release_name: 'R1', scenario_id: 's', status: 'COMPLETE', vusers: 4, peak_vusers: 4, pinned: true, archive_available: true })
+    const allIds = ['run-1', 'run-2', 'run-3', 'run-4', 'run-5']
+    api.candidates.mockResolvedValueOnce({
+      runs: allIds.map(id => run(id, id)),
+      total: 5,
+      suggested_baseline: null,
+    } as never)
+    api.snapshot.mockReset()
+    api.evaluate.mockReset()
+    api.evaluate.mockResolvedValueOnce({
+      id: 'cmp-5', project_id: 'p', created_at: '2026-10-08T10:00:00Z', rule_version: 'v1', current: run('run-cur', 'Candidate'),
+      baselines: allIds.map(id => run(id, id)),
+      request: { baseline_ids: allIds, population: 'transaction' },
+      policy: {}, transactions: [], resources: [], warnings: [], setup: [], findings: [],
+      verdict: { status: 'not_evaluated', evaluated: 0, unavailable: 0, metrics: [], evidence: [] },
+    })
+    const onSnapshot = vi.fn()
+    const test = { id: 'run-cur', name: 'Candidate', status: 'COMPLETE', created_at: '2026-10-08T09:00:00Z', groups: [] } as unknown as TestSummary
+    await act(async () => root.render(<BaselineComparisonWorkspace test={test} initialBaseline="" onSnapshot={onSnapshot} />))
+    for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve() })
+    for (const id of allIds) {
+      const cb = Array.from(container.querySelectorAll<HTMLInputElement>('.bc-candidates label')).find(label => label.textContent?.includes(id))?.querySelector('input')
+      await act(async () => cb?.click())
+    }
+    expect(container.querySelector('[aria-label="Selected baselines"]')?.textContent).toContain('5/5 baselines')
+
+    // Apply calls api.evaluate + onSnapshot('cmp-5', 'run-1'); parent updates comparisonId + initialBaseline.
+    await act(async () => { (Array.from(container.querySelectorAll('button')).find(btn => btn.textContent === 'Compare selected baselines') as HTMLButtonElement).click() })
+    for (let i = 0; i < 4; i++) await act(async () => { await Promise.resolve() })
+    expect(onSnapshot).toHaveBeenCalledWith('cmp-5', 'run-1')
+    await act(async () => root.render(<BaselineComparisonWorkspace test={test} initialBaseline="run-1" comparisonId="cmp-5" onSnapshot={onSnapshot} />))
+    for (let i = 0; i < 4; i++) await act(async () => { await Promise.resolve() })
+    expect(api.snapshot).not.toHaveBeenCalled()
+    expect(container.querySelector('[aria-label="Selected baselines"]')?.textContent).toContain('5/5 baselines')
+
+    // Direct ?compare=run-2 navigation (without comparisonId) resets selection to run-2 only and clears snapshot.
+    await act(async () => root.render(<BaselineComparisonWorkspace test={test} initialBaseline="run-2" onSnapshot={onSnapshot} />))
+    for (let i = 0; i < 4; i++) await act(async () => { await Promise.resolve() })
+    expect(container.querySelector('[aria-label="Selected baselines"]')?.textContent).toContain('1/5 baselines')
+    const run2Cb = Array.from(container.querySelectorAll<HTMLInputElement>('.bc-candidates label')).find(label => label.textContent?.includes('run-2'))?.querySelector('input')
+    expect(run2Cb?.checked).toBe(true)
+    expect(container.querySelector('.bc-empty')).not.toBeNull()
+
+    // In-flight apply() must be aborted if Clear baseline clears initialBaseline mid-request.
+    let rejectEval!: (reason?: unknown) => void
+    let capturedSignal!: AbortSignal
+    api.evaluate.mockImplementationOnce((_testId: string, _req: unknown, signal: AbortSignal) => new Promise((_resolve, reject) => {
+      capturedSignal = signal
+      rejectEval = reject
+      signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+    }))
+    await act(async () => { (Array.from(container.querySelectorAll('button')).find(btn => btn.textContent === 'Compare selected baselines') as HTMLButtonElement).click() })
+    expect(capturedSignal.aborted).toBe(false)
+    await act(async () => root.render(<BaselineComparisonWorkspace test={test} initialBaseline="" onSnapshot={onSnapshot} />))
+    expect(capturedSignal.aborted).toBe(true)
+    await act(async () => { rejectEval(new DOMException('Aborted', 'AbortError')); await Promise.resolve() })
+    expect(container.querySelector('[aria-label="Selected baselines"]')?.textContent).toBe('0/5 baselines')
+  })
 })

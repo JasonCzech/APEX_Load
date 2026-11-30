@@ -224,6 +224,10 @@ type TestRunner struct {
 	executionWorkerChanged chan struct{}
 
 	archiveCacheOwner archiveCacheOwner
+	// collectionCacheVerdicts remembers the collection-cache publications
+	// that leave nothing retirable on this controller's root
+	// (keptCollectionCacheVerdict), so cleanup does not re-read them.
+	collectionCacheVerdicts sync.Map
 	// evidenceAcknowledgements tracks background acknowledgements of
 	// published run evidence to generators.
 	evidenceAcknowledgements sync.WaitGroup
@@ -361,6 +365,10 @@ type TestRunner struct {
 	seqPlanRuns      map[string]*seqPlanRunState
 	seqPlanByTest    map[string]string
 	seqPlanRetrying  map[string]struct{}
+	// seqPlanRecoveryRerun holds the recovery retry workers (by retry key) that
+	// were asked for another pass while already running; such a worker runs
+	// it before it exits (guarded by seqMu).
+	seqPlanRecoveryRerun map[string]struct{}
 	// executionPlanStarts serializes starting runs of one plan, so the overlap
 	// policy's check and the new run's anchor cannot interleave with another
 	// start of the same plan.
@@ -448,6 +456,18 @@ type TestRunner struct {
 	// acquire-time run adoption (Phase A) has finished. The generator epoch
 	// keeper waits for it instead of for the whole reconcile.
 	runAdoptionDoneGeneration atomic.Uint64
+	// runAdoptionHolds are Phase A holds whose write failed and is retried
+	// (run_adoption_hold_retry.go), one per run; runAdoptionHoldWG counts
+	// their goroutines for shutdown, and runAdoptionHoldStop ends them.
+	runAdoptionHoldMu      sync.Mutex
+	runAdoptionHolds       map[string]*runAdoptionHoldRetry
+	runAdoptionHoldWG      sync.WaitGroup
+	runAdoptionHoldStop    chan struct{}
+	runAdoptionHoldStopped bool
+	// interruptedRunHeldHook, when set, is called after a run is held as an
+	// interrupted run, so the server's settle loop for this term sees it even
+	// if it had already finished (holdInterruptedDistributedRun).
+	interruptedRunHeldHook atomic.Pointer[func()]
 	// testOnlyAllowUnfencedDeploymentLeaseStart is never enabled by production
 	// construction. A test-only option defined in a _test.go file enables it for
 	// narrow fault-injection stores that intentionally implement only SaveTest.
@@ -456,6 +476,12 @@ type TestRunner struct {
 	// an execution-plan caller's outer term check and the term-aware StartTest
 	// mutation. Production leaves it nil.
 	beforeExecutionPlanStartMutation func()
+	// generatorAvailabilityOverride, when set (tests only), replaces the
+	// start gate's judgment of the fleet (startGeneratorAvailabilityError).
+	generatorAvailabilityOverride func() error
+	// preparedReadyPollInterval, when positive (tests only), replaces the
+	// 250 ms poll of a prepared run waiting for its consume.
+	preparedReadyPollInterval time.Duration
 	// afterExecutionPlanEntryClaim is a test barrier between a sequential
 	// entry's durable claim and the creation of its run.
 	afterExecutionPlanEntryClaim func()
@@ -632,6 +658,12 @@ type ManagedTest struct {
 	ScriptSourcedRedactionDroppedGroups []string               `json:"script_sourced_redaction_dropped_groups,omitempty"`
 	Activity                            *ObjectActivitySummary `json:"activity,omitempty"`
 	preparationID                       string
+	// preparedWaiting is set while the prepared run waits in the ready loop
+	// for its consume; preparedWaitAbort, when set, makes that loop fail the
+	// run and its preparation with this reason (an HA-20 rotation that must
+	// not wait for it). Both protected by tr.mu.
+	preparedWaiting   bool
+	preparedWaitAbort string
 	// Immutable controller-resolved placement, protected by tr.mu. Preparations
 	// retain the authored assignment in their revision while provisioned targets
 	// are used for execution.

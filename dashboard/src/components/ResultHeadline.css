@@ -13,7 +13,7 @@
   min-width: 138px;
 }
 
-.results-library-source-table .workspace-row-primary { max-width: 124px; }
+.results-library-source-table .workspace-row-primary { min-width: 0; max-width: clamp(124px, 20vw, 300px); }
 .results-library-source-table .results-actions-col { width: 104px; }
 .results-library-source-table .results-actor-col { width: 92px; }
 .results-library-source-table .results-select-col { width: 36px; }

@@ -775,6 +775,10 @@ receiveLoop:
 				return
 			}
 			slog.Warn("distributed metrics stream stopped", "test_id", test.ID, "error", err)
+			// A continue-policy run whose generation lapsed is rebound, not failed (HA-20).
+			if b.rebindFencedContinuityStream(ctx, tr, test, target, executionGeneration, err) || ctx.Err() != nil {
+				return
+			}
 			b.failDistributedTestOnStreamError(tr, test, target, err)
 			return
 		}

@@ -27,11 +27,6 @@ import halab
 from halab import LabError
 
 BUILD_DIR = halab.STATE_DIR / "build"
-# Files that main embeds with go:embed but the repository's .dockerignore drops
-# from the build context. Without them neither image compiles (audit defect
-# HA-BUILD-1); the lab re-includes them through a per-Dockerfile ignore file
-# and leaves the repository's Dockerfiles and .dockerignore untouched.
-REINCLUDED = ("pkg/storage/testdata/schema-head.sqlite.json", "pkg/storage/testdata/schema-head.postgres.json")
 
 
 def commit() -> str:
@@ -94,7 +89,6 @@ def build() -> None:
     env = halab.load_env()
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
     ignore = (halab.REPO / ".dockerignore").read_text(encoding="utf-8")
-    ignore += "\n# HA lab: embedded by pkg/storage/schema_golden.go\n" + "".join(f"!{path}\n" for path in REINCLUDED)
     jobs = (
         ("controller", halab.REPO / "Dockerfile.controller", env["HALAB_CONTROLLER_IMAGE"]),
         ("generator", halab.REPO / "Dockerfile", env["HALAB_GENERATOR_IMAGE"]),

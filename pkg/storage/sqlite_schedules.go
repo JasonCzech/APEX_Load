@@ -3,10 +3,13 @@ package storage
 // SQLite store — schedules. Split from sqlite.go (same package, behavior-preserving).
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -1592,7 +1595,21 @@ func (s *SQLiteStore) TryAcquireSchedulerLeaseWithGeneration(name string, ownerI
 // transaction as acquisition. The owner and generation form an atomic fencing
 // term; timestamps remain useful database metadata, while callers maintain a
 // conservative request-anchored deadline in their own monotonic clock domain.
-func (s *SQLiteStore) TryAcquireSchedulerLeaseTerm(name string, ownerID string, _ time.Time, ttl time.Duration) (bool, *SchedulerLease, error) {
+func (s *SQLiteStore) TryAcquireSchedulerLeaseTerm(name string, ownerID string, now time.Time, ttl time.Duration) (bool, *SchedulerLease, error) {
+	return s.TryAcquireSchedulerLeaseTermContext(context.Background(), name, ownerID, now, ttl)
+}
+
+// maxLeaseGeneration is the largest generation a lease row can reach; a
+// takeover beyond it is refused as exhausted.
+const maxLeaseGeneration = int64(^uint64(0) >> 1)
+
+// TryAcquireSchedulerLeaseTermContext is TryAcquireSchedulerLeaseTerm bounded
+// by ctx: a renewal that cannot reach the lease row before ctx ends gives up
+// instead of waiting without limit (HA-19, R-01). On PostgreSQL the server
+// also abandons the row lock wait, a margin before that deadline
+// (postgresLeaseLockBudget), so on a link faster than the margin a renewal
+// the caller gave up on does not land later.
+func (s *SQLiteStore) TryAcquireSchedulerLeaseTermContext(ctx context.Context, name string, ownerID string, _ time.Time, ttl time.Duration) (bool, *SchedulerLease, error) {
 	name = strings.TrimSpace(name)
 	ownerID = strings.TrimSpace(ownerID)
 	if name == "" {
@@ -1604,18 +1621,185 @@ func (s *SQLiteStore) TryAcquireSchedulerLeaseTerm(name string, ownerID string, 
 	if ttl <= 0 {
 		return false, nil, errors.New("scheduler lease ttl must be positive")
 	}
-	tx, err := s.db.Begin()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if s.db.dialect == storeDialectPostgres {
+		return s.tryAcquireSchedulerLeaseTermPostgres(ctx, name, ownerID, ttl)
+	}
+	return s.tryAcquireSchedulerLeaseTermSQLite(ctx, name, ownerID, ttl)
+}
+
+// postgresSchedulerLeaseUpsert acquires or renews the lease in one autocommit
+// statement, so the row lock it takes is held for the statement's own
+// execution and never across a client round trip. Every timestamp of an
+// existing row comes from clock_timestamp() evaluated after the row lock is
+// granted (ON CONFLICT's WHERE and SET run on the locked row), so a renewal
+// that waited for the lock starts its term when it is applied, not when it
+// was sent. Before the insert can wait for the row, the source subquery's
+// WHERE sets this statement's lock_timeout to the caller's deadline, never
+// above an operator-configured lock_timeout, and leaves it unchanged when
+// the caller has no deadline. The last parameter is the owner the caller's
+// plain read found: an existing row is updated only while it still names that
+// owner, so the owner the row named before a successful acquisition is known
+// exactly (SchedulerLease.PreviousOwnerID). A row that changed hands since the
+// read is not acquired; the next attempt reads it again.
+const postgresSchedulerLeaseUpsert = `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at)
+SELECT ?, ?, 1, lease_clock.now, lease_clock.now + CAST(? AS BIGINT) * INTERVAL '1 microsecond', lease_clock.now
+FROM (SELECT clock_timestamp() AS now) AS lease_clock
+WHERE set_config('lock_timeout', (
+	SELECT CASE
+		WHEN CAST(? AS BIGINT) <= 0 THEN current_setting('lock_timeout')
+		WHEN CAST(setting AS BIGINT) > 0 AND CAST(setting AS BIGINT) < CAST(? AS BIGINT) THEN setting
+		ELSE CAST(? AS TEXT)
+	END FROM pg_settings WHERE name = 'lock_timeout'), true) IS NOT NULL
+ON CONFLICT (name) DO UPDATE SET (owner_id, generation, acquired_at, expires_at, updated_at) = (
+	SELECT EXCLUDED.owner_id,
+		CASE WHEN scheduler_leases.owner_id = EXCLUDED.owner_id THEN scheduler_leases.generation ELSE scheduler_leases.generation + 1 END,
+		CASE WHEN scheduler_leases.owner_id = EXCLUDED.owner_id THEN scheduler_leases.acquired_at ELSE renewal_clock.now END,
+		renewal_clock.now + CAST(? AS BIGINT) * INTERVAL '1 microsecond',
+		renewal_clock.now
+	FROM (SELECT clock_timestamp() AS now) AS renewal_clock)
+WHERE (scheduler_leases.expires_at <= clock_timestamp() OR scheduler_leases.owner_id = EXCLUDED.owner_id)
+	AND scheduler_leases.generation > 0
+	AND (scheduler_leases.owner_id = EXCLUDED.owner_id OR scheduler_leases.generation < ?)
+	AND scheduler_leases.owner_id = ?
+RETURNING name, owner_id, generation, acquired_at, expires_at, updated_at`
+
+// postgresSchedulerLeaseRead reads the lease row and the database clock
+// without locking: a plain read never waits for a row lock.
+const postgresSchedulerLeaseRead = `SELECT owner_id, generation, expires_at, clock_timestamp() FROM scheduler_leases WHERE name = ?`
+
+// tryAcquireSchedulerLeaseTermPostgres acquires or renews on PostgreSQL. A
+// replica that does not own an unexpired lease learns so from a plain read
+// and returns without touching the row lock, so a slow follower's attempts
+// never queue the leader's renewals and fenced writes behind it.
+func (s *SQLiteStore) tryAcquireSchedulerLeaseTermPostgres(ctx context.Context, name string, ownerID string, ttl time.Duration) (bool, *SchedulerLease, error) {
+	current, found, err := s.readPostgresSchedulerLease(ctx, name)
+	if err != nil {
+		return false, nil, err
+	}
+	if found && current.ownerID != ownerID && current.expiresAt.After(current.databaseNow) {
+		return false, nil, nil
+	}
+	// The owner the row names now ("" for no row): the upsert takes the row
+	// only while it still names it (postgresSchedulerLeaseUpsert).
+	previousOwner := ""
+	if found {
+		previousOwner = current.ownerID
+	}
+	ttlMicros := int64((ttl + time.Microsecond - 1) / time.Microsecond)
+	lockBudget := func() int64 {
+		if deadline, ok := ctx.Deadline(); ok {
+			return postgresTimeoutMilliseconds(postgresLeaseLockBudget(time.Until(deadline)))
+		}
+		return 0
+	}
+	var lease SchedulerLease
+	var storedGeneration int64
+	upsert := func(lockTimeoutMillis int64) error {
+		return s.db.leasePoolFor(name).QueryRowContext(ctx, postgresSchedulerLeaseUpsert,
+			name, ownerID, ttlMicros,
+			lockTimeoutMillis, lockTimeoutMillis, strconv.FormatInt(lockTimeoutMillis, 10),
+			ttlMicros, maxLeaseGeneration, previousOwner).
+			Scan(&lease.Name, &lease.OwnerID, &storedGeneration, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt)
+	}
+	// A takeover of an expired lease first waits only briefly for the row
+	// lock: an expired fenced writer that keeps it (frozen or partitioned) is
+	// then evicted, and the upsert keeps waiting for the rest of its budget,
+	// whether or not anything was evicted (another holder may simply be about
+	// to finish).
+	takeover := found && current.ownerID != ownerID
+	budget := lockBudget()
+	probed := false
+	firstLock := budget
+	if takeover && s.db.dialect == storeDialectPostgres {
+		probe := postgresTimeoutMilliseconds(postgresTakeoverLockProbe)
+		if budget == 0 || budget > probe {
+			firstLock, probed = probe, true
+		}
+	}
+	err = upsert(firstLock)
+	if probed && postgresLockNotAvailable(err) && ctx.Err() == nil {
+		if _, evictErr := s.evictExpiredSchedulerLeaseHolder(ctx, name, ownerID); evictErr != nil {
+			slog.Warn("could not look for an expired scheduler lease holder to evict", "lease", name, "err", evictErr)
+		}
+		if ctx.Err() == nil {
+			err = upsert(lockBudget())
+		}
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		// The upsert changed nothing: explain it from a plain read.
+		current, found, err := s.readPostgresSchedulerLease(ctx, name)
+		if err != nil || !found {
+			return false, nil, err
+		}
+		if current.ownerID != ownerID && !current.expiresAt.After(current.databaseNow) && current.generation >= maxLeaseGeneration {
+			return false, nil, fmt.Errorf("scheduler lease %q generation exhausted at %d", name, current.generation)
+		}
+		return false, nil, nil
+	}
+	if err != nil {
+		return false, nil, err
+	}
+	if storedGeneration <= 0 {
+		return false, nil, fmt.Errorf("scheduler lease %q has invalid generation %d", name, storedGeneration)
+	}
+	lease.Generation = uint64(storedGeneration)
+	lease.PreviousOwnerID, lease.PreviousOwnerKnown = previousOwner, true
+	return true, &lease, nil
+}
+
+// postgresLeaseLockBudget is the server-side lock_timeout for a lease call
+// with remaining time left on its context. The server's timer starts only
+// when the statement arrives, so it is set short of the client's deadline by
+// a margin: when the one-way latency is below the margin the server gives up
+// first and a call the client abandoned does not acquire the row afterwards.
+// On a slower link it can still land after the client gave up; the caller
+// then releases its token on timeout (executionLeadership.tick).
+func postgresLeaseLockBudget(remaining time.Duration) time.Duration {
+	margin := max(100*time.Millisecond, remaining/10)
+	return max(remaining-margin, time.Millisecond)
+}
+
+// readPostgresSchedulerLease reads the lease row with the database clock and
+// takes no lock. An invalid generation is an error, as on every lease path.
+func (s *SQLiteStore) readPostgresSchedulerLease(ctx context.Context, name string) (schedulerLeaseFenceRow, bool, error) {
+	var row schedulerLeaseFenceRow
+	err := s.db.leasePoolFor(name).QueryRowContext(ctx, postgresSchedulerLeaseRead, name).Scan(&row.ownerID, &row.generation, &row.expiresAt, &row.databaseNow)
+	if errors.Is(err, sql.ErrNoRows) {
+		return row, false, nil
+	}
+	if err != nil {
+		return row, false, err
+	}
+	if row.generation <= 0 {
+		return row, false, fmt.Errorf("scheduler lease %q has invalid generation %d", name, row.generation)
+	}
+	return row, true, nil
+}
+
+// tryAcquireSchedulerLeaseTermSQLite is the SQLite acquisition. SQLite has one
+// connection and no row locks, so the clock read first cannot go stale behind
+// another session's lock.
+func (s *SQLiteStore) tryAcquireSchedulerLeaseTermSQLite(ctx context.Context, name string, ownerID string, ttl time.Duration) (bool, *SchedulerLease, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, nil, err
 	}
 	defer tx.Rollback()
-	now, err := preciseDatabaseTime(tx, s.db.dialect)
+	now, err := preciseDatabaseTimeContext(ctx, tx, s.db.dialect)
 	if err != nil {
 		return false, nil, fmt.Errorf("read scheduler database clock: %w", err)
 	}
+	// The owner the row names before this acquisition, in the same
+	// transaction: SQLite serializes it with the write below.
+	previousOwner := ""
+	if err := tx.QueryRowContext(ctx, `SELECT owner_id FROM scheduler_leases WHERE name = ?`, name).Scan(&previousOwner); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, nil, err
+	}
 	expiresAt := now.Add(ttl)
-	const maxLeaseGeneration = int64(^uint64(0) >> 1)
-	result, err := tx.Exec(`INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at)
+	result, err := tx.ExecContext(ctx, `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at)
 		VALUES (?, ?, 1, ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET
 		owner_id=excluded.owner_id,
@@ -1640,7 +1824,7 @@ func (s *SQLiteStore) TryAcquireSchedulerLeaseTerm(name string, ownerID string, 
 			currentGeneration int64
 			currentExpiresAt  time.Time
 		)
-		queryErr := tx.QueryRow(`SELECT owner_id, generation, expires_at FROM scheduler_leases WHERE name = ?`, name).
+		queryErr := tx.QueryRowContext(ctx, `SELECT owner_id, generation, expires_at FROM scheduler_leases WHERE name = ?`, name).
 			Scan(&currentOwner, &currentGeneration, &currentExpiresAt)
 		if queryErr != nil && !errors.Is(queryErr, sql.ErrNoRows) {
 			return false, nil, queryErr
@@ -1655,7 +1839,7 @@ func (s *SQLiteStore) TryAcquireSchedulerLeaseTerm(name string, ownerID string, 
 	}
 	var lease SchedulerLease
 	var storedGeneration int64
-	if err := tx.QueryRow(`SELECT name, owner_id, generation, acquired_at, expires_at, updated_at FROM scheduler_leases WHERE name = ? AND owner_id = ?`, name, ownerID).
+	if err := tx.QueryRowContext(ctx, `SELECT name, owner_id, generation, acquired_at, expires_at, updated_at FROM scheduler_leases WHERE name = ? AND owner_id = ?`, name, ownerID).
 		Scan(&lease.Name, &lease.OwnerID, &storedGeneration, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt); err != nil {
 		return false, nil, err
 	}
@@ -1663,6 +1847,7 @@ func (s *SQLiteStore) TryAcquireSchedulerLeaseTerm(name string, ownerID string, 
 		return false, nil, fmt.Errorf("scheduler lease %q has invalid generation %d", name, storedGeneration)
 	}
 	lease.Generation = uint64(storedGeneration)
+	lease.PreviousOwnerID, lease.PreviousOwnerKnown = previousOwner, true
 	if err := tx.Commit(); err != nil {
 		return false, nil, err
 	}
@@ -1673,16 +1858,47 @@ func (s *SQLiteStore) TryAcquireSchedulerLeaseTerm(name string, ownerID string, 
 // ownership predicate prevents a delayed shutdown from expiring a successor's
 // lease after failover.
 func (s *SQLiteStore) ReleaseSchedulerLease(name string, ownerID string) error {
+	return s.ReleaseSchedulerLeaseContext(context.Background(), name, ownerID)
+}
+
+// ReleaseSchedulerLeaseContext is ReleaseSchedulerLease bounded by ctx, for a
+// caller that must not wait without limit for the lease row or a connection.
+func (s *SQLiteStore) ReleaseSchedulerLeaseContext(ctx context.Context, name string, ownerID string) error {
 	name = strings.TrimSpace(name)
 	ownerID = strings.TrimSpace(ownerID)
 	if name == "" || ownerID == "" {
 		return errors.New("scheduler lease name and owner_id are required")
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// Keep the row (and therefore its monotonic generation) while making it
 	// immediately eligible for takeover. A delayed release remains fenced by the
 	// exact owner predicate and cannot expire a successor's lease.
-	_, err := s.db.Exec(`UPDATE scheduler_leases SET expires_at = updated_at WHERE name = ? AND owner_id = ?`, name, ownerID)
+	_, err := s.db.leasePoolFor(name).ExecContext(ctx, `UPDATE scheduler_leases SET expires_at = updated_at WHERE name = ? AND owner_id = ?`, name, ownerID)
 	return err
+}
+
+// SchedulerLeaseOwnerContext reports which owner token the lease row names
+// (found is false when there is no row), expired or not. It is a plain read on
+// the lease's own pool, bounded by ctx, and takes no lock.
+func (s *SQLiteStore) SchedulerLeaseOwnerContext(ctx context.Context, name string) (string, bool, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", false, errors.New("scheduler lease name is required")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var ownerID string
+	err := s.db.leasePoolFor(name).QueryRowContext(ctx, `SELECT owner_id FROM scheduler_leases WHERE name = ?`, name).Scan(&ownerID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return ownerID, true, nil
 }
 
 func (s *SQLiteStore) GetSchedulerLease(name string) (*SchedulerLease, error) {

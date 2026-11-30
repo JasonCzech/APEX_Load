@@ -2639,6 +2639,15 @@ func (o *sqliteStoreOverlay) DeleteRunArchive(a0 string) error {
 	return o.base().DeleteRunArchive(a0)
 }
 
+func (o *sqliteStoreOverlay) DeleteRunArchiveCollectionSource(a0 string, a1 string, a2 string, a3 storage.RunArchiveCollectionSource, a4 string, a5 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteRunArchiveCollectionSource(string, string, string, storage.RunArchiveCollectionSource, string, string) (bool, error)
+	}); ok {
+		return fake.DeleteRunArchiveCollectionSource(a0, a1, a2, a3, a4, a5)
+	}
+	return o.base().DeleteRunArchiveCollectionSource(a0, a1, a2, a3, a4, a5)
+}
+
 func (o *sqliteStoreOverlay) DeleteRunArchiveIfUnchanged(a0 *storage.RunArchiveRecord) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		DeleteRunArchiveIfUnchanged(*storage.RunArchiveRecord) (bool, error)
@@ -2913,6 +2922,15 @@ func (o *sqliteStoreOverlay) DetachProjectLiveTableAttachments(a0 context.Contex
 		return fake.DetachProjectLiveTableAttachments(a0, a1, a2, a3, a4)
 	}
 	return o.base().DetachProjectLiveTableAttachments(a0, a1, a2, a3, a4)
+}
+
+func (o *sqliteStoreOverlay) DiscardPreparation(a0 string, a1 int64, a2 string, a3 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		DiscardPreparation(string, int64, string, string) (bool, error)
+	}); ok {
+		return fake.DiscardPreparation(a0, a1, a2, a3)
+	}
+	return o.base().DiscardPreparation(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) DynatraceCollectorPublicKey(a0 string, a1 string, a2 string, a3 time.Time) (string, error) {
@@ -6337,6 +6355,15 @@ func (o *sqliteStoreOverlay) OnboardEntraUser(a0 context.Context, a1 storage.Ent
 	return o.base().OnboardEntraUser(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) OpenPreparation(a0 string) (*storage.Preparation, error) {
+	if fake, ok := o.fake.(interface {
+		OpenPreparation(string) (*storage.Preparation, error)
+	}); ok {
+		return fake.OpenPreparation(a0)
+	}
+	return o.base().OpenPreparation(a0)
+}
+
 func (o *sqliteStoreOverlay) PatchGeneratorMetadata(a0 string, a1 storage.GeneratorMetadataPatch) (*storage.GeneratorMetadata, error) {
 	if fake, ok := o.fake.(interface {
 		PatchGeneratorMetadata(string, storage.GeneratorMetadataPatch) (*storage.GeneratorMetadata, error)
@@ -6398,6 +6425,15 @@ func (o *sqliteStoreOverlay) PollRunMonitorJobs(a0 string, a1 string, a2 time.Ti
 		return fake.PollRunMonitorJobs(a0, a1, a2)
 	}
 	return o.base().PollRunMonitorJobs(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) PreparationIdempotencyKeyUsed(a0 string, a1 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		PreparationIdempotencyKeyUsed(string, string) (bool, error)
+	}); ok {
+		return fake.PreparationIdempotencyKeyUsed(a0, a1)
+	}
+	return o.base().PreparationIdempotencyKeyUsed(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) PrepareArchiveFinalizationManifestIfToken(a0 string, a1 string, a2 *storage.RunArchiveRecord, a3 string) (bool, error) {
@@ -6639,6 +6675,15 @@ func (o *sqliteStoreOverlay) RecordDynatraceRunTraceIDsFencedContext(a0 context.
 	return o.base().RecordDynatraceRunTraceIDsFencedContext(a0, a1, a2, a3, a4, a5, a6, a7)
 }
 
+func (o *sqliteStoreOverlay) RecordRunArchiveCollectionReplacedSources(a0 string, a1 string, a2 []string, a3 string, a4 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		RecordRunArchiveCollectionReplacedSources(string, string, []string, string, string) (bool, error)
+	}); ok {
+		return fake.RecordRunArchiveCollectionReplacedSources(a0, a1, a2, a3, a4)
+	}
+	return o.base().RecordRunArchiveCollectionReplacedSources(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) RecordThresholdEvaluation(a0 string, a1 string, a2 string, a3 time.Time, a4 bool, a5 []storage.ThresholdIncident) error {
 	if fake, ok := o.fake.(interface {
 		RecordThresholdEvaluation(string, string, string, time.Time, bool, []storage.ThresholdIncident) error
@@ -6664,6 +6709,15 @@ func (o *sqliteStoreOverlay) RecoverEntraAuth(a0 context.Context, a1 string, a2 
 		return fake.RecoverEntraAuth(a0, a1, a2, a3, a4, a5)
 	}
 	return o.base().RecoverEntraAuth(a0, a1, a2, a3, a4, a5)
+}
+
+func (o *sqliteStoreOverlay) RegisterSchedulerLeaseLocalDeadline(a0 storage.SchedulerLeaseLocalDeadline) func() {
+	if fake, ok := o.fake.(interface {
+		RegisterSchedulerLeaseLocalDeadline(storage.SchedulerLeaseLocalDeadline) func()
+	}); ok {
+		return fake.RegisterSchedulerLeaseLocalDeadline(a0)
+	}
+	return o.base().RegisterSchedulerLeaseLocalDeadline(a0)
 }
 
 func (o *sqliteStoreOverlay) ReleaseAuthoringMutationReceiptLease(a0 string, a1 string) (bool, error) {
@@ -6752,13 +6806,22 @@ func (o *sqliteStoreOverlay) ReleaseSchedulerLease(a0 string, a1 string) error {
 	return o.base().ReleaseSchedulerLease(a0, a1)
 }
 
-func (o *sqliteStoreOverlay) ReleaseSchedulerLeaseTermIfTestsIdle(a0 string, a1 string, a2 uint64) (bool, error) {
+func (o *sqliteStoreOverlay) ReleaseSchedulerLeaseContext(a0 context.Context, a1 string, a2 string) error {
 	if fake, ok := o.fake.(interface {
-		ReleaseSchedulerLeaseTermIfTestsIdle(string, string, uint64) (bool, error)
+		ReleaseSchedulerLeaseContext(context.Context, string, string) error
 	}); ok {
-		return fake.ReleaseSchedulerLeaseTermIfTestsIdle(a0, a1, a2)
+		return fake.ReleaseSchedulerLeaseContext(a0, a1, a2)
 	}
-	return o.base().ReleaseSchedulerLeaseTermIfTestsIdle(a0, a1, a2)
+	return o.base().ReleaseSchedulerLeaseContext(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) ReleaseSchedulerLeaseTermIfTestsIdle(a0 context.Context, a1 string, a2 string, a3 uint64) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		ReleaseSchedulerLeaseTermIfTestsIdle(context.Context, string, string, uint64) (bool, error)
+	}); ok {
+		return fake.ReleaseSchedulerLeaseTermIfTestsIdle(a0, a1, a2, a3)
+	}
+	return o.base().ReleaseSchedulerLeaseTermIfTestsIdle(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) RenewAnalysisImportAttempt(a0 context.Context, a1 string, a2 string, a3 string, a4 int64, a5 time.Duration) (time.Time, error) {
@@ -7212,6 +7275,15 @@ func (o *sqliteStoreOverlay) RevokeGitHubConnection(a0 string, a1 time.Time) err
 		return fake.RevokeGitHubConnection(a0, a1)
 	}
 	return o.base().RevokeGitHubConnection(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) RotateSchedulerLeaseTerm(a0 context.Context, a1 string, a2 string, a3 uint64, a4 string, a5 time.Duration, a6 []string) (bool, *storage.SchedulerLease, error) {
+	if fake, ok := o.fake.(interface {
+		RotateSchedulerLeaseTerm(context.Context, string, string, uint64, string, time.Duration, []string) (bool, *storage.SchedulerLease, error)
+	}); ok {
+		return fake.RotateSchedulerLeaseTerm(a0, a1, a2, a3, a4, a5, a6)
+	}
+	return o.base().RotateSchedulerLeaseTerm(a0, a1, a2, a3, a4, a5, a6)
 }
 
 func (o *sqliteStoreOverlay) RotateServiceAccountKey(a0 string, a1 string, a2 time.Time) error {
@@ -8168,6 +8240,15 @@ func (o *sqliteStoreOverlay) SchedulerContentVersion() (string, error) {
 	return o.base().SchedulerContentVersion()
 }
 
+func (o *sqliteStoreOverlay) SchedulerLeaseOwnerContext(a0 context.Context, a1 string) (string, bool, error) {
+	if fake, ok := o.fake.(interface {
+		SchedulerLeaseOwnerContext(context.Context, string) (string, bool, error)
+	}); ok {
+		return fake.SchedulerLeaseOwnerContext(a0, a1)
+	}
+	return o.base().SchedulerLeaseOwnerContext(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) SchemaDriftCheckedAt() time.Time {
 	if fake, ok := o.fake.(interface{ SchemaDriftCheckedAt() time.Time }); ok {
 		return fake.SchemaDriftCheckedAt()
@@ -8408,6 +8489,15 @@ func (o *sqliteStoreOverlay) TryAcquireSchedulerLeaseTerm(a0 string, a1 string, 
 		return fake.TryAcquireSchedulerLeaseTerm(a0, a1, a2, a3)
 	}
 	return o.base().TryAcquireSchedulerLeaseTerm(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) TryAcquireSchedulerLeaseTermContext(a0 context.Context, a1 string, a2 string, a3 time.Time, a4 time.Duration) (bool, *storage.SchedulerLease, error) {
+	if fake, ok := o.fake.(interface {
+		TryAcquireSchedulerLeaseTermContext(context.Context, string, string, time.Time, time.Duration) (bool, *storage.SchedulerLease, error)
+	}); ok {
+		return fake.TryAcquireSchedulerLeaseTermContext(a0, a1, a2, a3, a4)
+	}
+	return o.base().TryAcquireSchedulerLeaseTermContext(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) TryAcquireSchedulerLeaseWithGeneration(a0 string, a1 string, a2 time.Time, a3 time.Duration) (bool, uint64, error) {

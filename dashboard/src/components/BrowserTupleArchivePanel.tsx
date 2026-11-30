@@ -2,6 +2,7 @@ import './BrowserTupleArchivePanel.css'
 import { Line, LineChart, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
 import type { DashboardDefinitionPanel } from '../hooks/api/useDashboardDefinitionsApi'
 import ExportableChart from './ExportableChart'
+import { chartTooltipContentStyle } from './chartTooltipTheme'
 
 interface Bucket { from: string; to: string; offset_seconds: number; count: number; value: number | null; reason?: string }
 interface Tuple { id: string; label: string; cohort_digest: string; measurement: { metric: string; unit: string; algorithm: string; algorithm_sha256: string; engine: string; device_profile?: string; group?: string; region?: string; frame_scope: string; lifecycle_phase: string }; buckets: Bucket[] }
@@ -51,7 +52,7 @@ export default function BrowserTupleArchivePanel({ panel, unit, current, baselin
           { key: 'value', label: `Current (${unit})`, value: row => row.value ?? '' }, { key: 'count', label: 'Current final documents', value: row => row.count ?? '' },
           ...(baseline ? [{ key: 'baselineRun', label: 'Baseline run', value: () => baseline.run_id }, { key: 'baselineValue', label: `Baseline (${unit})`, value: (row: typeof rows[number]) => row.baselineValue ?? '' }, { key: 'baselineCount', label: 'Baseline final documents', value: (row: typeof rows[number]) => row.baselineCount ?? '' }, { key: 'compatibility', label: 'Comparison', value: () => comparison?.reason || comparison?.status || 'unavailable' }] : [])
         ]}>
-          {panel.kind === 'line' && <ResponsiveContainer width="100%" height={240}><LineChart data={rows}><XAxis dataKey="offset_seconds" /><YAxis /><Tooltip /><Line name={`Current (${unit})`} dataKey="value" stroke="var(--chart-5)" connectNulls={false} dot={false} isAnimationActive={false} />{match && <Line name={`Baseline (${unit})`} dataKey="baselineValue" stroke="var(--chart-3)" connectNulls={false} dot={false} isAnimationActive={false} />}</LineChart></ResponsiveContainer>}
+          {panel.kind === 'line' && <ResponsiveContainer width="100%" height={240}><LineChart data={rows}><XAxis dataKey="offset_seconds" /><YAxis /><Tooltip contentStyle={chartTooltipContentStyle} /><Line name={`Current (${unit})`} dataKey="value" stroke="var(--chart-5)" connectNulls={false} dot={false} isAnimationActive={false} />{match && <Line name={`Baseline (${unit})`} dataKey="baselineValue" stroke="var(--chart-3)" connectNulls={false} dot={false} isAnimationActive={false} />}</LineChart></ResponsiveContainer>}
         </ExportableChart>
         <details><summary>Inspect tuple time buckets ({rows.length})</summary><div className="browser-tuple-table"><table><thead><tr><th>Elapsed seconds</th><th>Current ({unit})</th><th>Current final documents</th>{baseline && <><th>Baseline ({unit})</th><th>Baseline final documents</th></>}</tr></thead><tbody>{rows.map(row => <tr key={row.from}><td>{row.offset_seconds}</td><td>{row.value ?? 'Missing'}</td><td>{row.count ?? 'Missing'}</td>{baseline && <><td>{row.baselineValue ?? 'Missing'}</td><td>{row.baselineCount ?? 'Missing'}</td></>}</tr>)}</tbody></table></div></details>
       </section>

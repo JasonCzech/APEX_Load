@@ -684,6 +684,7 @@ func retryableCIRunStartError(err error) bool {
 	return errors.Is(err, errNotExecutionLeader) ||
 		errors.Is(err, errRunnerShuttingDown) ||
 		errors.Is(err, errStartAdmissionEvidenceStale) ||
+		errors.Is(err, errNoUsableGenerator) ||
 		retryableStartSecretRequirement(err)
 }
 
@@ -793,6 +794,10 @@ func (s *Server) respondFailedCIRunStart(w http.ResponseWriter, r *http.Request,
 		if term, err := s.runner.captureExecutionLeaseTerm(); err == nil {
 			s.runner.enqueueQueuedCIRecoveryRetryForManagedTestWithTerm(test, term)
 		}
+		if errors.Is(startErr, errNoUsableGenerator) {
+			writeNoUsableGenerator(w, test.ID, startErr)
+			return
+		}
 		writeError(w, http.StatusServiceUnavailable, startErr.Error())
 		return
 	}
@@ -898,6 +903,10 @@ func (s *Server) handleAbortCIRun(w http.ResponseWriter, r *http.Request) {
 	if !ciRunTerminal(test.Status) {
 		actorType, actorSubject, actorDisplayName := s.resolveAuditActor(r)
 		if err := s.runner.AbortCIRunAsActor(test.ID, abortReason, testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName}); err != nil {
+			if errors.Is(err, errRunAdoptionHoldStopRetry) {
+				writeRunStopRecordRetry(w, "failed to abort CI run: ", err)
+				return
+			}
 			status := http.StatusConflict
 			if errors.Is(err, errNotExecutionLeader) {
 				status = http.StatusServiceUnavailable
@@ -2362,13 +2371,20 @@ func normalizeCIAbortReason(reason string) string {
 	}
 }
 
+// ciAbortReasonFromError reads the CI abort reason a run's error records: the
+// word after "ci abort reason: ", up to the first separator, since a held or
+// finalized run appends its own detail ("ci abort reason: timed_out; ...").
 func ciAbortReasonFromError(testError string) string {
 	const prefix = "ci abort reason: "
 	trimmed := strings.TrimSpace(testError)
 	if !strings.HasPrefix(trimmed, prefix) {
 		return ""
 	}
-	return normalizeCIAbortReason(strings.TrimPrefix(trimmed, prefix))
+	reason := strings.TrimPrefix(trimmed, prefix)
+	if end := strings.IndexAny(reason, "; ,\t\n("); end >= 0 {
+		reason = reason[:end]
+	}
+	return normalizeCIAbortReason(reason)
 }
 
 func ciRunTerminal(status string) bool {

@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -724,28 +726,41 @@ func userHasProjectOrParentRole(store storage.Store, user *AuthenticatedUser, pr
 // Local Test Login identities so adding the test personas cannot alter OIDC,
 // trusted-header, or service-account authorization semantics.
 func userProjectRoleGrantSource(store storage.Store, user *AuthenticatedUser, projectID string, roles ...string) (string, bool) {
+	source, ok, _ := userProjectRoleGrantSourceChecked(store, user, projectID, roles...)
+	return source, ok
+}
+
+// userProjectRoleGrantSourceChecked is userProjectRoleGrantSource that also
+// returns, when no grant was found, the store failure (other than a missing
+// row) that kept a parent-scope grant from being checked. The grant decision
+// is the same.
+func userProjectRoleGrantSourceChecked(store storage.Store, user *AuthenticatedUser, projectID string, roles ...string) (string, bool, error) {
 	if user == nil || len(roles) == 0 {
-		return "", false
+		return "", false, nil
 	}
 	projectID = normalizeProjectID(projectID)
 	if user.hasProjectRole(projectID, roles...) {
-		return "project", true
+		return "project", true, nil
 	}
 	if store == nil || (!user.LocalScopeBoundViewer && !user.EntraIdentity) {
-		return "", false
+		return "", false, nil
 	}
 	project, err := store.GetProject(projectID)
 	if err != nil || project == nil {
-		return "", false
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		}
+		return "", false, err
 	}
 	domainID := normalizeDomainID(project.DomainID)
 	if user.hasDomainRole(domainID, roles...) {
-		return "domain", true
+		return "domain", true, nil
 	}
-	if repositoryID := repositoryIDForProject(store, project); user.hasRepositoryRole(repositoryID, roles...) {
-		return "application_repository", true
+	repositoryID, err := repositoryIDForProjectChecked(store, project)
+	if user.hasRepositoryRole(repositoryID, roles...) {
+		return "application_repository", true, nil
 	}
-	return "", false
+	return "", false, err
 }
 
 func resolveRequirementProject(w http.ResponseWriter, r *http.Request, store storage.Store, requirement accessRequirement) (string, bool, bool) {

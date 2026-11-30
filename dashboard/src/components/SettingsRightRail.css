@@ -229,6 +229,13 @@ body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help
   overflow-wrap: anywhere;
 }
 
+.settings-help-kv dd button,
+.settings-help-kv dd .btn {
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
 .settings-help-subsection {
   display: flex;
   flex-direction: column;

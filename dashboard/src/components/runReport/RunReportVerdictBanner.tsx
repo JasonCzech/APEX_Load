@@ -76,7 +76,7 @@ export default function RunReportVerdictBanner({
           <select value={status} onChange={event => onStatusChange(event.currentTarget.value)} disabled={controlsDisabled}>
             <option value="">No analyst assessment</option>
             <option value="Pass">Pass</option>
-            <option value="Conditional Pass">Conditional Pass</option>
+            <option value="Conditional Pass">Conditional pass</option>
             <option value="Fail">Fail</option>
           </select>
         </label>

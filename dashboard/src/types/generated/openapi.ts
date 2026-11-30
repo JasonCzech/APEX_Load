@@ -12435,7 +12435,20 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        headers: {
+          "Retry-After"?: string;
+        };
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -12469,6 +12482,14 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        headers: {
+          "Retry-After"?: string;
+        };
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -230148,6 +230169,14 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        headers: {
+          "Retry-After"?: string;
+        };
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };

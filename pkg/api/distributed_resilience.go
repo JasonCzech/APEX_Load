@@ -744,6 +744,22 @@ sourceFenced:
 		}
 		evacuationGuard = fencedGuard
 	}
+	// From here the source never runs the run again: the evacuation commits
+	// its replacement or fails closed. Record it as a replaced archive source
+	// now, so a collection retry owned by another controller after a crash
+	// later in this evacuation does not require it (HA-17). Before the fence
+	// above was durable, a successor treats the source as a participant, so
+	// requiring it then matches the durable state. A failure only costs a
+	// retry that knowledge; the commit below records the set again.
+	// The staged replacements hold assignments the topology does not list
+	// until the commit; they are never recorded as replaced.
+	staged := make([]string, 0, len(newlyAssigned))
+	for replacementTarget := range newlyAssigned {
+		staged = append(staged, replacementTarget)
+	}
+	if err := tr.recordReplacedArchiveSources(test, []string{target}, staged); err != nil {
+		slog.Warn("could not record the fenced source as a replaced archive source", "test_id", testID, "target", target, "error", err)
+	}
 	if len(podClaims) > 0 {
 		if store, ok := tr.testStore.(podCapacityStore); ok {
 			if rows, err := store.ListPodCapacityReservations(); err == nil {
@@ -991,7 +1007,7 @@ sourceFenced:
 	// Coverage stops requiring the evacuated source and requires each
 	// replacement from now.
 	evacuatedAt := time.Now()
-	telemetrySourceLedgerLocked(test).retire(target, evacuatedAt)
+	telemetrySourceLedgerLocked(test).retireEvacuated(target, evacuatedAt)
 	if restart != nil {
 		// The checkpoint written below records that this failover restarted
 		// the share, so a later archive says so.
@@ -1032,6 +1048,13 @@ sourceFenced:
 	runCtx := remoteLifecycleCtx
 	shardsSnapshot := cloneGroupShardMap(test.remoteGroupShards)
 	tr.mu.Unlock()
+	// The source ledger now records the evacuation and each replacement's
+	// assignment (a reused generator's included): checkpoint it before the
+	// topology is committed, so a successor never restores a ledger older
+	// than the topology it adopts. A successor that restores an older
+	// ledger anyway (a crash before this write, or a write that failed)
+	// reconciles it with the topology it adopts (reconcileAdoptedTopology).
+	tr.persistTelemetryCheckpoint(test)
 	if evacuationGuard != "" {
 		if err := tr.writeRunContinuity(executionCtx, test, executionGeneration, executionLeaseOwnerID, runSupervisionToken, shardsSnapshot, evacuationGuard); err != nil {
 			closeUntouchedDialedClients(touchedTargets)
@@ -1063,6 +1086,13 @@ sourceFenced:
 
 	if stream := streamsByTarget[target]; stream != nil {
 		_ = stream.CloseSend()
+	}
+	// Record the replaced source with the collection intent at once, so a
+	// collection retry after this controller is gone does not require it
+	// (HA-17). The archive stage records the set again; a failure here only
+	// costs a retry that knowledge until then.
+	if err := tr.recordReplacedArchiveSources(test, nil, nil); err != nil {
+		slog.Warn("could not record the evacuated source as a replaced archive source", "test_id", testID, "target", target, "error", err)
 	}
 	return impacts, nil
 }

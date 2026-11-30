@@ -29,4 +29,18 @@ describe('comparison CSV', () => {
   it('names the file after the runs’ reference keys', () => {
     expect(comparisonCsvFilename([card('a', 'LOC-RUN-1', 1, 0), card('b', 'LOC-RUN-2', 1, 0)])).toBe('run-comparison-LOC-RUN-1-vs-LOC-RUN-2.csv')
   })
+
+  it('exports named transactions when transaction population is selected', () => {
+    const withTransactions = (id: string, p95: number): ComparisonCsvCard => ({
+      test: { id, ref_key: id, name: `Run ${id}` } as ComparisonCsvCard['test'],
+      report: {
+        metric_populations: { transaction: { transactions: 50 }, action: { transactions: 100 } },
+        by_transaction: { Checkout_Tx: { transactions: 50, errors: 0, error_pct: 0, avg_response_ms: 80, p95_ms: p95 } },
+        by_request: { 'GET /api': { transactions: 100, errors: 0, error_pct: 0, avg_response_ms: 20, p95_ms: 30 } },
+      } as unknown as ComparisonCsvCard['report'],
+    })
+    const csv = buildComparisonActionCsv([withTransactions('a', 110), withTransactions('b', 140)], 'transaction')
+    expect(csv).toContain('Checkout_Tx,a,Run a,true')
+    expect(csv).not.toContain('GET /api')
+  })
 })

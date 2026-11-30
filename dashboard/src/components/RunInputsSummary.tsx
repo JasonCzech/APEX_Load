@@ -3,6 +3,7 @@ import { formatDataSelectionStrategy } from './dataSelectionStrategy'
 import { canonicalParameterType, parameterReadsDataset, parameterUsesInlineValues } from './dslParameterCatalog'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
+import { sharedAssetsHrefWithReturn } from './sharedAssetsNavigation'
 import './parityPanels.css'
 
 /** What this view reads of the "Effective inputs" contract. Kept structural so the manifest's own type is assignable. */
@@ -11,6 +12,8 @@ export interface RunInputsDataNeed {
   columns?: string[]
   /** script | data_pool | live_table | project_table | missing */
   source: string
+  /** The data pool's ID, when bound. */
+  pool_id?: string
   /** The data pool's name, when the snapshot has one. */
   pool_name?: string
   /** The project live table's ID or name, when the snapshot has one. */
@@ -92,10 +95,11 @@ interface Props {
   /** The section heading's level; group names use the next level. */
   headingLevel?: 2 | 3 | 4
   className?: string
+  currentHash?: string
 }
 
 /** A run's inputs as its manifest recorded them: per group, the data each alias read and the parameters with their overrides. */
-export default function RunInputsSummary({ inputs, loading = false, headingLevel = 2, className = 'run-report-panel' }: Props) {
+export default function RunInputsSummary({ inputs, loading = false, headingLevel = 2, className = 'run-report-panel', currentHash }: Props) {
   const Heading = `h${headingLevel}` as 'h2' | 'h3' | 'h4'
   const GroupHeading = `h${headingLevel + 1}` as 'h3' | 'h4' | 'h5'
   const groups = (inputs?.groups || []).filter(group => (group.data?.length || 0) + (group.parameters?.length || 0) > 0)
@@ -130,7 +134,19 @@ export default function RunInputsSummary({ inputs, loading = false, headingLevel
                           {group.data.map(need => (
                             <tr key={need.alias}>
                               <th scope="row"><code>{need.alias}</code></th>
-                              <td>{sourceText(need)}</td>
+                              <td>
+                                {(() => {
+                                  const label = sourceText(need)
+                                  const hash = currentHash || (typeof window !== 'undefined' ? window.location.hash : '#/results') || '#/results'
+                                  if (need.source === 'data_pool' && need.pool_id) {
+                                    return <a href={sharedAssetsHrefWithReturn('test-data', hash, need.pool_id, 'snapshot')}>{label}</a>
+                                  }
+                                  if ((need.source === 'project_table' || need.source === 'live_table') && need.project_table_id) {
+                                    return <a href={sharedAssetsHrefWithReturn('test-data', hash, need.project_table_id, 'live')}>{label}</a>
+                                  }
+                                  return label
+                                })()}
+                              </td>
                               <td>{need.columns?.length ? need.columns.join(', ') : '—'}</td>
                               <td>{formatDataSelectionStrategy(need.strategy, need.source)}</td>
                             </tr>

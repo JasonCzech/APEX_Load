@@ -19,11 +19,11 @@ import { RunArchiveReport } from '../types'
 import ExportableChart from './ExportableChart'
 import { type ChartExportColumn } from './exportableChartUtils'
 
-const ACCENT = '#0f766e'
-const ACCENT_2 = '#b45309'
-const GRID = '#e2e8f0'
-const INK = '#1f2933'
-const SURFACE = '#ffffff'
+const ACCENT = 'var(--accent, #0f766e)'
+const ACCENT_2 = 'var(--warning-text, #b45309)'
+const GRID = 'var(--border, #e2e8f0)'
+const INK = 'var(--text-primary, #1f2933)'
+const SURFACE = 'var(--bg-card, #ffffff)'
 
 const tooltipStyle = {
   background: SURFACE,

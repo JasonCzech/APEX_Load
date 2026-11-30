@@ -97,7 +97,7 @@ func (tr *TestRunner) finishUnrestoredLiveTables(test *ManagedTest, registered *
 	}
 	finish := tr.unrestoredLiveTableFinalizer(test, term, finalStatus)
 	if err := finish(); err != nil {
-		tr.enqueueTerminalRetry(liveTableRetryKey(test.ID, &runLiveTables{term: term}), "live table finalization", finish)
+		tr.enqueueTerminalRetry(liveTableTermRetryKey(test.ID, term), "live table finalization", finish)
 	}
 }
 
