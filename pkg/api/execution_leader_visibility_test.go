@@ -195,7 +195,7 @@ func TestRecoveringLeaseHolderRefusesWithTheCodedAnswerAndNamesItself(t *testing
 	if code != http.StatusServiceUnavailable || !body.Recovering || lease == nil {
 		t.Fatalf("readiness while recovering = %d %+v, want 503 recovering with the lease", code, body)
 	}
-	if lease.State != executionLeaseStateHeld || !lease.HolderIsSelf || lease.Holder != server.leadership.ownerID || lease.Generation != generation || generation == 0 {
+	if lease.State != executionLeaseStateHeld || !lease.holderIsSelf() || lease.Holder != server.leadership.ownerID || lease.Generation != generation || generation == 0 {
 		t.Fatalf("HA-13: recovering holder's lease = %+v, want held by itself (%s) at generation %d", lease, server.leadership.ownerID, generation)
 	}
 }
@@ -212,7 +212,7 @@ func TestExecutionReadinessNamesTheLeaseHolderOnEveryReplica(t *testing.T) {
 	if code != http.StatusServiceUnavailable || body.ExecutionLeader || lease == nil {
 		t.Fatalf("follower readiness = %d %+v, want 503 with the lease", code, body)
 	}
-	if lease.State != executionLeaseStateHeld || lease.Holder != "controller-a" || lease.HolderIsSelf || lease.Generation != generation {
+	if lease.State != executionLeaseStateHeld || lease.Holder != "controller-a" || lease.HolderIsSelf == nil || *lease.HolderIsSelf || lease.Generation != generation {
 		t.Fatalf("HA-13: follower sees lease %+v, want held by controller-a at generation %d", lease, generation)
 	}
 	if lease.AcquiredAt == nil || lease.ExpiresAt == nil || !lease.ExpiresAt.After(time.Now().Add(-time.Second)) {
@@ -221,7 +221,7 @@ func TestExecutionReadinessNamesTheLeaseHolderOnEveryReplica(t *testing.T) {
 	raw := httptest.NewRecorder()
 	follower.mux.ServeHTTP(raw, httptest.NewRequest(http.MethodGet, "/api/v1/system/execution-readiness", nil))
 	if strings.Contains(raw.Body.String(), leaderToken) {
-		t.Fatalf("the unauthenticated readiness body leaks the holder's owner token %q: %s", leaderToken, raw.Body.String())
+		t.Fatalf("the readiness body leaks the holder's owner token %q: %s", leaderToken, raw.Body.String())
 	}
 
 	var metrics strings.Builder
@@ -251,7 +251,7 @@ func TestExecutionReadinessNamesTheLeaseHolderOnEveryReplica(t *testing.T) {
 	waitForCondition(t, 5*time.Second, follower.isExecutionLeader, "the follower's takeover")
 	time.Sleep(executionLeaseObservationMaxAge + 50*time.Millisecond)
 	code, body = readExecutionReadiness(t, follower)
-	if lease := body.ExecutionLease; code != http.StatusOK || lease == nil || lease.State != executionLeaseStateHeld || !lease.HolderIsSelf || lease.Generation != generation+1 {
+	if lease := body.ExecutionLease; code != http.StatusOK || lease == nil || lease.State != executionLeaseStateHeld || !lease.holderIsSelf() || lease.Generation != generation+1 {
 		t.Fatalf("new leader readiness = %d %+v, want 200 with itself holding generation %d", code, body.ExecutionLease, generation+1)
 	}
 }

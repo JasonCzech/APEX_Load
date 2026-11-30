@@ -50,13 +50,16 @@ type ExecutionLeaseObservation struct {
 	// has ever held it) or unavailable (the lease store could not be read).
 	State string `json:"state"`
 	// Holder is the controller identity of the holder (State held), or of
-	// the last holder (State expired).
+	// the last holder (State expired). Authenticated callers only.
 	Holder string `json:"holder,omitempty"`
-	// HolderIsSelf reports whether that holder is this controller process.
-	HolderIsSelf bool `json:"holder_is_self"`
+	// HolderIsSelf reports whether that holder is this controller process
+	// (State held or expired). Authenticated callers only.
+	HolderIsSelf *bool `json:"holder_is_self,omitempty"`
 	// Generation is the lease's monotonic generation: the holder's term, or
 	// the last term while expired.
-	Generation uint64     `json:"generation,omitempty"`
+	Generation uint64 `json:"generation,omitempty"`
+	// AcquiredAt and ExpiresAt bound the holder's term. Authenticated
+	// callers only.
 	AcquiredAt *time.Time `json:"acquired_at,omitempty"`
 	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 	// ObservedAt is when the lease row was read (reads are shared for up to
@@ -133,9 +136,25 @@ func (l *executionLeadership) observeLease(ctx context.Context) ExecutionLeaseOb
 		observation.ExpiresAt = &expiresAt
 	}
 	l.mu.Lock()
-	_, observation.HolderIsSelf = l.ownLeaseAttemptLocked(row.OwnerID)
+	_, self := l.ownLeaseAttemptLocked(row.OwnerID)
 	l.mu.Unlock()
+	observation.HolderIsSelf = &self
 	return observation
+}
+
+// holderIsSelf is HolderIsSelf, false when it is not known.
+func (o ExecutionLeaseObservation) holderIsSelf() bool {
+	return o.HolderIsSelf != nil && *o.HolderIsSelf
+}
+
+// withoutHolder is the observation an unauthenticated caller sees: its state,
+// generation and read time, without the holder's identity or term times.
+func (o ExecutionLeaseObservation) withoutHolder() ExecutionLeaseObservation {
+	o.Holder = ""
+	o.HolderIsSelf = nil
+	o.AcquiredAt = nil
+	o.ExpiresAt = nil
+	return o
 }
 
 // executionLeaseHolderIdentity is the controller identity in an execution
@@ -188,5 +207,21 @@ func (s *Server) writeExecutionLeaseMetrics(body *strings.Builder) {
 	fmt.Fprintf(body, "apexload_execution_lease_generation %d\n", observation.Generation)
 	body.WriteString("# HELP apexload_execution_lease_holder The execution lease's holder (state held) or last holder (state expired), as the lease store records it; always 1.\n")
 	body.WriteString("# TYPE apexload_execution_lease_holder gauge\n")
-	fmt.Fprintf(body, "apexload_execution_lease_holder{holder=%q,state=%q,self=%q} 1\n", observation.Holder, observation.State, strconv.FormatBool(observation.HolderIsSelf))
+	fmt.Fprintf(body, "apexload_execution_lease_holder{holder=\"%s\",state=\"%s\",self=\"%s\"} 1\n",
+		prometheusLabelValue(observation.Holder), prometheusLabelValue(observation.State), strconv.FormatBool(observation.holderIsSelf()))
+}
+
+// prometheusLabelReplacer escapes the three characters the Prometheus text
+// exposition format requires escaped inside a quoted label value.
+var prometheusLabelReplacer = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
+
+// prometheusLabelValue is value as the inside of a quoted label value in the
+// Prometheus text exposition format: backslash, double quote and line feed
+// escaped, and each invalid UTF-8 sequence replaced by U+FFFD (the format
+// requires UTF-8). Go's %q is not that format: it writes \x.., \u.... and \t
+// escapes the format does not define, which a strict parser (expfmt) rejects,
+// so one odd value (an operator-set APEXLOAD_CONTROLLER_ID) would fail the
+// whole scrape.
+func prometheusLabelValue(value string) string {
+	return prometheusLabelReplacer.Replace(strings.ToValidUTF8(value, "\uFFFD"))
 }

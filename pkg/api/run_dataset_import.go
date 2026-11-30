@@ -100,7 +100,9 @@ func (s *Server) handleImportRunDataset(w http.ResponseWriter, r *http.Request) 
 	}
 	leaseTerm, leaseErr := s.runner.captureExecutionLeaseTerm()
 	if leaseErr != nil {
-		writeError(w, http.StatusServiceUnavailable, leaseErr.Error())
+		// The leader gate above passed, but this replica holds no execution
+		// term (it stepped down meanwhile): the same retryable refusal.
+		writeNotExecutionLeader(w, "", leaseErr)
 		return
 	}
 
@@ -120,6 +122,10 @@ func (s *Server) handleImportRunDataset(w http.ResponseWriter, r *http.Request) 
 
 	resp, statusCode, importErr := s.importRunDatasetZip(r, upload, leaseTerm)
 	if importErr != nil {
+		if errors.Is(importErr, errNotExecutionLeader) {
+			writeNotExecutionLeader(w, "", importErr)
+			return
+		}
 		if statusCode <= 0 {
 			statusCode = http.StatusBadRequest
 		}
@@ -503,7 +509,8 @@ func (s *Server) importRunDatasetZip(r *http.Request, upload *runDatasetUploadIn
 			_ = deleteArchiveBackendObjects(context.Background(), archiveRecord)
 		}
 		if errors.Is(err, errNotExecutionLeader) {
-			return nil, http.StatusServiceUnavailable, err
+			// handleImportRunDataset answers it with writeNotExecutionLeader.
+			return nil, 0, err
 		}
 		return nil, http.StatusInternalServerError, fmt.Errorf("persist imported test record: %w", err)
 	}
