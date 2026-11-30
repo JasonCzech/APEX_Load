@@ -76,12 +76,21 @@ func newSlowLeaseHolderFixture(t *testing.T) slowLeaseHolderFixture {
 // commit.
 func holdLeaseRowLock(t *testing.T, raw *sql.DB, leaseName string) func() time.Time {
 	t.Helper()
+	release, _ := holdLeaseRowLockWithPID(t, raw, leaseName)
+	return release
+}
+
+// holdLeaseRowLockWithPID is holdLeaseRowLock that also reports the backend
+// process ID of the session holding the lock.
+func holdLeaseRowLockWithPID(t *testing.T, raw *sql.DB, leaseName string) (func() time.Time, int) {
+	t.Helper()
 	tx, err := raw.BeginTx(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var owner string
-	if err := tx.QueryRow(`SELECT owner_id FROM scheduler_leases WHERE name = $1 FOR UPDATE`, leaseName).Scan(&owner); err != nil {
+	var pid int
+	if err := tx.QueryRow(`SELECT owner_id, pg_backend_pid() FROM scheduler_leases WHERE name = $1 FOR UPDATE`, leaseName).Scan(&owner, &pid); err != nil {
 		_ = tx.Rollback()
 		t.Fatalf("lock lease row: %v", err)
 	}
@@ -101,7 +110,30 @@ func holdLeaseRowLock(t *testing.T, raw *sql.DB, leaseName string) func() time.T
 		return now.UTC()
 	}
 	t.Cleanup(func() { release() })
-	return release
+	return release, pid
+}
+
+// waitForLeaseRowLockWaiter waits until a session is blocked by the session
+// holderPID (holdLeaseRowLockWithPID) and returns the database clock read in
+// the same statement: a statement seen waiting then was received by the
+// server no later than that instant.
+func waitForLeaseRowLockWaiter(t *testing.T, raw *sql.DB, holderPID int) time.Time {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var observedAt time.Time
+		err := raw.QueryRow(`SELECT clock_timestamp() FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) LIMIT 1`, holderPID).Scan(&observedAt)
+		if err == nil {
+			return observedAt.UTC()
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("look for a session waiting for the lease row lock: %v", err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no session waited for the lease row lock within 10s")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 type leaseCallResult struct {
@@ -120,12 +152,15 @@ func TestPostgresSchedulerLeaseRenewalExpiryIsTakenAfterTheLockWait(t *testing.T
 	if acquired, _, err := f.a.TryAcquireSchedulerLeaseTerm(leaseName, "owner-a", time.Time{}, ttl); err != nil || !acquired {
 		t.Fatalf("acquire = (%v, %v)", acquired, err)
 	}
-	release := holdLeaseRowLock(t, f.raw, leaseName)
+	release, holderPID := holdLeaseRowLockWithPID(t, f.raw, leaseName)
 	done := make(chan leaseCallResult, 1)
 	go func() {
 		acquired, lease, err := f.a.TryAcquireSchedulerLeaseTerm(leaseName, "owner-a", time.Time{}, ttl)
 		done <- leaseCallResult{acquired: acquired, lease: lease, err: err}
 	}()
+	// Hold the lock for 1.5 s from when the renewal is seen waiting for it,
+	// however long the renewal took to reach the server.
+	waitingAt := waitForLeaseRowLockWaiter(t, f.raw, holderPID)
 	time.Sleep(1500 * time.Millisecond)
 	releasedAt := release()
 	result := <-done
@@ -140,9 +175,15 @@ func TestPostgresSchedulerLeaseRenewalExpiryIsTakenAfterTheLockWait(t *testing.T
 		t.Fatalf("renewal updated_at %s predates the lock release at %s", result.lease.UpdatedAt, releasedAt)
 	}
 	// The renewal reports its wait for the lock, so the execution leader
-	// keeps it out of the link latency it bounds renewal attempts by.
-	if result.lease.LockWait < 1400*time.Millisecond || result.lease.LockWait > 10*time.Second {
-		t.Fatalf("renewal lock wait = %s, want about the 1.5 s the row lock was held", result.lease.LockWait)
+	// keeps it out of the link latency it bounds renewal attempts by. On the
+	// server's clock the statement was received before it was seen waiting
+	// and updated the row after the release, so its wait covers at least
+	// that span (allowing the clock's microsecond precision).
+	if waited := releasedAt.Sub(waitingAt); waited < 1400*time.Millisecond {
+		t.Fatalf("test precondition: the lock was held %s after the renewal was seen waiting, want about 1.5 s", waited)
+	}
+	if minWait := releasedAt.Sub(waitingAt) - time.Millisecond; result.lease.LockWait < minWait || result.lease.LockWait > 10*time.Second {
+		t.Fatalf("renewal lock wait = %s, want at least the %s from when it was seen waiting to the release", result.lease.LockWait, minWait)
 	}
 	// A renewal that waits for nothing reports (almost) no wait.
 	acquired, lease, err := f.a.TryAcquireSchedulerLeaseTerm(leaseName, "owner-a", time.Time{}, ttl)
