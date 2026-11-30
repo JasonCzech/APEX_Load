@@ -785,16 +785,25 @@ finished run still needs: its failover history (report, API, comparisons),
 its participant targets (an archive collection retry still pending reads
 them), and the sealed pinned secrets (a support bundle's redaction opens
 them). The sealed run-supervision token, the adoption intents and the
-per-generator stop proofs are dropped in the run's terminal status
-transaction. A failed-closed evacuation journal left in the column is kept
-as it is. Rows of runs that ended before this release are not rewritten.
+per-generator stop proofs are dropped in the transaction that writes the
+run's terminal status, whichever write it is (a status transition or a full
+save, such as a run aborted while it was still initializing); its telemetry
+recovery checkpoint is dropped there too. A failed-closed evacuation journal
+left in the column keeps its topology, fenced source and failover history;
+the checkpoints it nests lose their sealed tokens, adoption intents and stop
+proofs. Rows of runs that ended before this release are not rewritten.
 
 A run aborted by a controller, for example a fail-policy run that a
 gracefully stopped leader stops on a rolling restart, sends a `test_aborted`
 notification. Subscribe webhooks to `test_aborted` (Settings → Integrations →
 Notifications) to be told; its `aborted_by` condition is `user`,
 `controller_shutdown`, `controller_failover` or `controller`. Webhooks with
-no event filter already receive it.
+no event filter already receive it. The origin is held in the memory of the
+controller that ends the run: a lost leader's shutdown stop that a successor
+finishes is reported as `controller_failover`, and a stop recorded with an
+operator (`stopped_by`) as `user` on any controller. A run a plan's Stop
+plan ends before it started is reported as `user` when a user stopped the
+plan, `controller` otherwise.
 
 `scripts/ha-failover-harness.sh` waits on `/api/v1/system/health` for each
 controller before it starts the run.

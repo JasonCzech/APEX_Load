@@ -710,7 +710,12 @@ systems can tell a load step from an incident:
   because it was shutting down (a rolling restart stops fail-policy runs),
   `controller_failover` when a successor controller finished a stop that was
   in flight at a failover, and `controller` for any other stop the
-  controller made itself. A controller's abort has severity `warning` and is
+  controller made itself. The origin lives in the memory of the controller
+  that ends the run, so a lost leader's shutdown stop that a successor
+  finishes reports `controller_failover`; a stop recorded with an operator
+  (`stopped_by`) is `user` on any controller. A plan's staged run that Stop
+  plan ends before it started sends it too, as `user` when a user stopped
+  the plan. A controller's abort has severity `warning` and is
   a Dynatrace `CUSTOM_ALERT`; a user's is `CUSTOM_INFO`. The summary says
   which, never the operator's identity (that stays on the run as
   `stopped_by`). Subscribing to `test_aborted` is opt-in: webhooks that

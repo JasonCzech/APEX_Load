@@ -45,7 +45,13 @@ func (tr *TestRunner) noteTestAbortOriginLocked(test *ManagedTest, actor testCre
 }
 
 // noteFailoverAbortOriginLocked marks a run whose ABORTED outcome a
-// successor decided without having received its stop. The caller holds tr.mu.
+// successor decided without having received its stop. It is noted when the
+// outcome is applied (completeAdoptedRunAfterStopProof, the interrupted-run
+// finalizer), never when Phase A binds it: stop proof can still fail, and
+// the run, held as interrupted, then be ended by another stop, whose origin
+// is the one reported. The origin is held in memory only: a lost leader's
+// shutdown stop that a successor finishes reports controller_failover, as
+// the successor never saw the shutdown. The caller holds tr.mu.
 func noteFailoverAbortOriginLocked(test *ManagedTest) {
 	if test != nil && test.abortOrigin == "" {
 		test.abortOrigin = testAbortOriginControllerFailover

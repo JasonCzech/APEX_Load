@@ -340,10 +340,42 @@ func (tr *TestRunner) failExecutionPlanStagedTestWithTerm(testID, detail string,
 	return tr.endExecutionPlanStagedTestWithTerm(testID, "FAILED", detail, term, expectedMaterializationKeys...)
 }
 
+// executionPlanStagedRunStoppedDetail is the error of a staged run Stop plan
+// ended before it started.
+const executionPlanStagedRunStoppedDetail = "execution plan stopped before this run started"
+
+// abortExecutionPlanStagedTestWithTerm ends a plan's staged run ABORTED
+// because Stop plan was asked for before it started. planStopDetail is the
+// plan run's stop description (StopExecutionPlanRun): it names the operator
+// when a user stopped the plan, so the run's test_aborted notification is a
+// user's, and the controller's otherwise.
+func (tr *TestRunner) abortExecutionPlanStagedTestWithTerm(testID, planStopDetail string, term executionLeaseTerm, expectedMaterializationKey string) error {
+	return tr.endExecutionPlanStagedTestWithTermAndOrigin(testID, "ABORTED", executionPlanStagedRunStoppedDetail, executionPlanStopAbortOrigin(planStopDetail), term, expectedMaterializationKey)
+}
+
+// executionPlanStopAbortOrigin is who stopped a plan, from its stop
+// description: StopExecutionPlanRun appends " by <operator>" when the stop
+// has an actor.
+func executionPlanStopAbortOrigin(planStopDetail string) string {
+	if strings.HasPrefix(strings.TrimSpace(planStopDetail), executionPlanRunStopDetail+" by ") {
+		return testAbortOriginUser
+	}
+	return testAbortOriginController
+}
+
 // endExecutionPlanStagedTestWithTerm ends a plan's staged run with a terminal
 // status: FAILED when materialization failed, ABORTED when the plan was stopped
-// before the run started.
+// before the run started (abortExecutionPlanStagedTestWithTerm).
 func (tr *TestRunner) endExecutionPlanStagedTestWithTerm(testID, terminalStatus, detail string, term executionLeaseTerm, expectedMaterializationKeys ...string) error {
+	return tr.endExecutionPlanStagedTestWithTermAndOrigin(testID, terminalStatus, detail, testAbortOriginController, term, expectedMaterializationKeys...)
+}
+
+// endExecutionPlanStagedTestWithTermAndOrigin is endExecutionPlanStagedTestWithTerm.
+// A run it ends ABORTED sends one test_aborted notification, attributed to
+// abortOrigin, from the call whose transition changed the durable row (a
+// repeated or fenced call sends none): a staged run never started, so no
+// terminal path of its own sends it.
+func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, terminalStatus, detail, abortOrigin string, term executionLeaseTerm, expectedMaterializationKeys ...string) error {
 	if testID == "" {
 		return nil
 	}
@@ -366,6 +398,16 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTerm(testID, terminalStatus,
 	}
 	now := atMicrosecond(time.Now().UTC())
 	var durable *storage.TestRecord
+	// Without a store the in-memory transition below is the only one.
+	transitioned := tr.testStore == nil
+	// The guarded transitions also report a row already in terminalStatus as
+	// updated, so a repeated abort is told apart by the row read before it.
+	alreadyEnded := false
+	if tr.testStore != nil && terminalStatus == "ABORTED" {
+		if prior, err := tr.testStore.GetTest(testID); err == nil && prior != nil && isTerminalTestStatus(prior.Status) {
+			alreadyEnded = true
+		}
+	}
 	if tr.testStore != nil {
 		summary := tr.executionPlanStagedTestTerminalSummary(testID, expectedKey, terminalStatus)
 		var result storage.TestStatusTransitionResult
@@ -409,7 +451,9 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTerm(testID, terminalStatus,
 			return transitionErr
 		}
 		switch result {
-		case storage.TestStatusTransitionUpdated, storage.TestStatusTransitionUnchanged:
+		case storage.TestStatusTransitionUpdated:
+			transitioned = !alreadyEnded
+		case storage.TestStatusTransitionUnchanged:
 		case storage.TestStatusTransitionMissing:
 			return nil
 		default:
@@ -448,6 +492,7 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTerm(testID, terminalStatus,
 	}
 	tr.mu.Lock()
 	slotID := ""
+	var abortedEvent *ManagedTest
 	if test := tr.tests[testID]; test != nil {
 		ownedCache := strings.TrimSpace(test.MaterializationKey) == expectedKey && (durable == nil || sameStoredTestIdentity(test, durable))
 		if durable == nil && !ownedCache {
@@ -465,12 +510,22 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTerm(testID, terminalStatus,
 			if test.cancel != nil {
 				test.cancel()
 			}
+			if terminalStatus == "ABORTED" && test.Status == terminalStatus {
+				// Already ended here: its notification was sent.
+				transitioned = false
+			}
 			test.Status = terminalStatus
 			test.Error = detail
 			test.EndedAt = &now
 			test.PendingSince = nil
 			test.PendingReason = ""
 			test.QueuePosition = 0
+			if terminalStatus == "ABORTED" && transitioned {
+				if test.abortOrigin == "" {
+					test.abortOrigin = abortOrigin
+				}
+				abortedEvent = cloneManagedTestFieldsLocked(test)
+			}
 			compactTerminalManagedTestLocked(test)
 			if test.TimeslotID != nil {
 				slotID = strings.TrimSpace(*test.TimeslotID)
@@ -478,6 +533,15 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTerm(testID, terminalStatus,
 		}
 	}
 	tr.mu.Unlock()
+	if terminalStatus == "ABORTED" && transitioned && abortedEvent == nil && durable != nil {
+		// No owned in-memory run (a recovered entry): the durable row is the
+		// run the notification names.
+		abortedEvent = &ManagedTest{ID: durable.ID, ProjectID: durable.ProjectID, Name: durable.Name, Status: terminalStatus,
+			StoppedBySubject: durable.StoppedBySubject, abortOrigin: abortOrigin}
+	}
+	if abortedEvent != nil {
+		tr.broadcastEvent(notificationEventTestAborted, abortedEvent)
+	}
 	if slotID == "" && durable != nil && durable.TimeslotID != nil {
 		slotID = strings.TrimSpace(*durable.TimeslotID)
 	}

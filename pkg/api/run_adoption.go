@@ -1669,13 +1669,10 @@ func (tr *TestRunner) bindRunAdoptionOutcome(b *distributedExecutionBackend, tes
 			ledger.assign(target, adoptedAt)
 			ledger.retireAtAdoption(target, adoptedAt)
 		}
+		// An ABORTED outcome's test_aborted origin is noted only when Phase B
+		// applies it (completeAdoptedRunAfterStopProof): proof can still fail
+		// and the run be held, then ended by another stop.
 		test.adoptedResume = &adoptedRunResume{generation: generation, ownerID: ownerID, completed: cloneClientMap(completed), adoptedAt: adoptedAt, finishStatus: status, finishMessage: message, finishTargets: append([]string(nil), targets...)}
-		if status == "ABORTED" {
-			// The stop reached the lost leader, not this one: its
-			// test_aborted notification is the failover's unless stopped_by
-			// names a user.
-			noteFailoverAbortOriginLocked(test)
-		}
 	}
 	tr.mu.Unlock()
 	if err != nil {
@@ -2012,6 +2009,15 @@ func (tr *TestRunner) completeAdoptedRunAfterStopProof(b *distributedExecutionBa
 	tr.mu.RUnlock()
 	if !current || terminal {
 		return nil
+	}
+	if status == "ABORTED" {
+		// The stop reached the lost leader, not this one: its test_aborted
+		// notification is the failover's unless stopped_by names a user. It
+		// is noted here, where the outcome is applied (a terminal write that
+		// fails is retried with the same outcome), not when Phase A bound it.
+		tr.mu.Lock()
+		noteFailoverAbortOriginLocked(test)
+		tr.mu.Unlock()
 	}
 	b.completeDistributedTestRun(tr, test, status, message)
 	tr.mu.RLock()
