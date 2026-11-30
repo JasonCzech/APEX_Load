@@ -841,7 +841,14 @@ controller that ends the run: a lost leader's shutdown stop that a successor
 finishes is reported as `controller_failover`, and a stop recorded with an
 operator (`stopped_by`) as `user` on any controller. A run a plan's Stop
 plan ends before it started is reported as `user` when a user stopped the
-plan, `controller` otherwise.
+plan, `controller` otherwise. When a shutting-down controller closes its
+notification dispatcher, it admits no new deliveries but waits for the ones
+already admitted (such as the `test_aborted` of a run its stop pass ended),
+retries included, for up to 10 seconds of its 30-second shutdown deadline
+(inside the Deployments' 45-second `terminationGracePeriodSeconds`), keeping 2
+seconds for the rest of the teardown. A delivery still in flight then is
+cancelled; the controller logs `notification deliveries cancelled at the
+shutdown deadline` with the number cancelled.
 
 `scripts/ha-failover-harness.sh` waits on `/api/v1/system/health` for each
 controller before it starts the run.

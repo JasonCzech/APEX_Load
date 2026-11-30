@@ -2643,7 +2643,9 @@ func (s *Server) shutdown(ctx context.Context) error {
 		s.hub.Stop()
 	}
 	if s.runner != nil && s.runner.notifier != nil {
-		s.runner.notifier.Close()
+		// Let admitted webhook deliveries (the stop pass's test_aborted among
+		// them) finish, bounded by the shutdown deadline.
+		shutdownNotifications(ctx, s.runner.notifier)
 	}
 	if err := s.closeReplayManagers(ctx); err != nil {
 		shutdownErr = errors.Join(shutdownErr, err)
