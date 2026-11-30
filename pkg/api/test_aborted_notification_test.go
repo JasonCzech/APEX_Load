@@ -477,6 +477,25 @@ func TestStagedPlanRunAbortNotificationComesFromTheWrite(t *testing.T) {
 		expectNoNotification(t, received)
 	})
 
+	// Review round 5: a return after the commit that skipped the tr.mu
+	// section left the cached run QUEUED and unmarked, so a user's StopTest
+	// took its pre-start branch, overwrote the ended row and sent a second
+	// test_aborted.
+	t.Run("a user stop after the reread fails", func(t *testing.T) {
+		const id = "staged-reread-then-stop"
+		stagedPlanRun(t, runner, store, id, true)
+		runner.testStore = &stagedAbortReadFaults{SQLiteStore: store, fail: map[int]bool{2: true}}
+		if err := abort(id); err == nil {
+			t.Fatal("the failed read after the commit was not reported")
+		}
+		expectAborted(t, id)
+		runner.testStore = store
+		if err := runner.StopTest(id); err != nil {
+			t.Fatalf("user stop after the staged abort: %v", err)
+		}
+		expectNoNotification(t, received)
+	})
+
 	t.Run("both reads fail: the cached run names it", func(t *testing.T) {
 		stagedPlanRun(t, runner, store, "staged-reads-fail", true)
 		runner.testStore = &stagedAbortReadFaults{SQLiteStore: store, fail: map[int]bool{1: true, 2: true}}

@@ -429,6 +429,25 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 		if owed != nil {
 			event := owed
 			owed, sent = nil, true
+			// A return after the commit that skipped the tr.mu section below
+			// (a failed reread, a term lost) still brings the cached run under
+			// this plan entry's key in line with the row this call ended:
+			// ABORTED and marked notified, so a user's StopTest finds it
+			// ended (and sends nothing) instead of taking its pre-start
+			// branch and overwriting the row with a second test_aborted. The
+			// rest of the cleanup is left to the caller's retry, which finds
+			// the row ended (Unchanged) and the run marked. Never called with
+			// tr.mu held.
+			tr.mu.Lock()
+			if test := tr.tests[testID]; test != nil && strings.TrimSpace(test.MaterializationKey) == expectedKey {
+				if !isTerminalTestStatus(test.Status) {
+					test.Status = "ABORTED"
+					endedAt := now
+					test.EndedAt = &endedAt
+				}
+				test.abortNotified = true
+			}
+			tr.mu.Unlock()
 			tr.broadcastEvent(notificationEventTestAborted, event)
 		}
 	}
