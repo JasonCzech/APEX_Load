@@ -203,7 +203,19 @@ renewal has completed, later renewals are given at least four times as long
 (all the time their lease has left, on a link slower than about 4 seconds).
 Two hung attempts in a row lose the lease, since the retry is the last
 attempt; a second dead pooled connection does not cause that, because it is
-discarded with the first. The attempt that cannot be followed by another before the last 3
+discarded with the first. Opening a connection for a renewal is bounded on its
+own, by 5 seconds (or four times the slowest recent renewal on a slow link),
+including the host name lookup, which is made afresh for every connection. So
+a retry whose new connection hangs after a failover, because a DNS answer
+still names the old address (cluster DNS such as CoreDNS can cache it for up
+to 30 seconds) or a virtual IP or Service endpoint has not moved yet, fails
+after 5 seconds instead of holding the rest of the lease, and the renewal is
+tried again on another new connection while the lease lasts (with the
+defaults, after a renewal 10 seconds into a 30-second lease hangs, new
+connections are tried at about 17, 22 and 29 seconds). A database that answers new connections at the new address
+within that time keeps the lease; keep the DNS TTL of the database host name
+short. A link that suddenly becomes so slow that opening a connection takes
+more than 5 seconds loses the lease after a renewal is given up. The attempt that cannot be followed by another before the last 3
 seconds of the lease waits for the rest of it, so a renewal queued behind the
 lease row's lock still lands; the time a renewal waited for that lock is not
 counted as link latency. A renewal given up can still reach the database

@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"strconv"
 	"strings"
@@ -64,6 +65,15 @@ func openPostgresDB(databaseURL string, options StoreConnectionOptions) (*sql.DB
 // openPostgresDBWith is openPostgresDB with adjust applied to every
 // connection's config (nil for none).
 func openPostgresDBWith(databaseURL string, options StoreConnectionOptions, adjust func(*pgx.ConnConfig)) (*sql.DB, error) {
+	connector, err := postgresConnector(databaseURL, options, adjust)
+	if err != nil {
+		return nil, err
+	}
+	return sql.OpenDB(connector), nil
+}
+
+// postgresConnector is the connector openPostgresDBWith opens its pool on.
+func postgresConnector(databaseURL string, options StoreConnectionOptions, adjust func(*pgx.ConnConfig)) (driver.Connector, error) {
 	config, err := postgresConnConfig(databaseURL, options)
 	if err != nil {
 		return nil, err
@@ -71,7 +81,7 @@ func openPostgresDBWith(databaseURL string, options StoreConnectionOptions, adju
 	if adjust != nil {
 		adjust(config)
 	}
-	return stdlib.OpenDB(*config, stdlib.OptionBeforeConnect(func(_ context.Context, connConfig *pgx.ConnConfig) error {
+	return stdlib.GetConnector(*config, stdlib.OptionBeforeConnect(func(_ context.Context, connConfig *pgx.ConnConfig) error {
 		fresh, err := postgresConnConfig(databaseURL, options)
 		if err != nil {
 			return err

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -200,6 +201,8 @@ type delayedLeaseStore struct {
 	fail  atomic.Bool
 	// block makes a call wait until its context ends.
 	block atomic.Bool
+	// failWith, when set, is the error every call fails with.
+	failWith atomic.Value
 }
 
 func (s *delayedLeaseStore) TryAcquireSchedulerLease(string, string, time.Time, time.Duration) (bool, error) {
@@ -212,6 +215,9 @@ func (s *delayedLeaseStore) TryAcquireSchedulerLeaseTermContext(ctx context.Cont
 		return false, nil, ctx.Err()
 	}
 	time.Sleep(s.delay)
+	if err, ok := s.failWith.Load().(error); ok {
+		return false, nil, err
+	}
 	if s.fail.Load() {
 		return false, nil, errors.New("store unavailable")
 	}
@@ -247,6 +253,12 @@ type simulatedLeaseCall struct {
 	endedAt  time.Time
 	granted  bool
 	deadline time.Time // the leader's local deadline when the call was sent
+	// connectTimeout bounds a connection the call opens
+	// (storage.SchedulerLeaseConnectTimeout).
+	connectTimeout time.Duration
+	// dialTimedOut: the call failed because its dial hung past the connect
+	// timeout (storage.ErrSchedulerLeaseConnectTimeout).
+	dialTimedOut bool
 }
 
 // simulatedLeaseStore answers lease calls on the virtual clock without
@@ -266,6 +278,11 @@ type simulatedLeaseStore struct {
 	// lockWait, when set, is the row-lock wait the store reports for a
 	// granted call (storage.SchedulerLease.LockWait).
 	lockWait func(call int, sentAt, answer time.Time) time.Duration
+	// dialHangs, when set, reports that call number call opens a connection
+	// whose dial hangs (a stale DNS answer or an endpoint not yet moved after
+	// a failover): the call fails at its connect timeout, or at its own
+	// timeout when that comes first.
+	dialHangs func(call int, sentAt time.Time) bool
 
 	mu    sync.Mutex
 	owner string
@@ -287,7 +304,19 @@ func (s *simulatedLeaseStore) TryAcquireSchedulerLeaseTermContext(ctx context.Co
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sentAt := s.clock.Now()
-	record := simulatedLeaseCall{sentAt: sentAt, timeout: timeout, deadline: s.leaderDeadline()}
+	record := simulatedLeaseCall{sentAt: sentAt, timeout: timeout, deadline: s.leaderDeadline(), connectTimeout: storage.SchedulerLeaseConnectTimeout(ctx)}
+	if s.dialHangs != nil && s.dialHangs(len(s.calls), sentAt) {
+		if record.connectTimeout < timeout {
+			record.endedAt, record.dialTimedOut = sentAt.Add(record.connectTimeout), true
+			s.advance(record.endedAt)
+			s.calls = append(s.calls, record)
+			return false, nil, fmt.Errorf("%w (%s): dial hung", storage.ErrSchedulerLeaseConnectTimeout, record.connectTimeout)
+		}
+		record.endedAt = sentAt.Add(timeout)
+		s.advance(record.endedAt)
+		s.calls = append(s.calls, record)
+		return false, nil, context.DeadlineExceeded
+	}
 	answer, answers := s.answerAt(len(s.calls), sentAt)
 	if !answers || answer.Sub(sentAt) > timeout {
 		record.endedAt = sentAt.Add(timeout)
@@ -484,6 +513,19 @@ func TestExecutionLeadershipRenewalOnASuddenlySlowLinkKeepsTheTerm(t *testing.T)
 				t.Fatalf("calls = %+v, want renewals to go on", calls)
 			}
 			first := calls[1]
+			// A connection opened for a renewal is bounded by the base 5 s
+			// until a slow renewal has completed, then by four times its
+			// latency: a link known to be slow opens connections slowly too.
+			// The attempt given up does not raise it.
+			for i, call := range calls[1:] {
+				want := 4 * latency
+				if i == 0 || (latency > 5*time.Second && i == 1) {
+					want = 5 * time.Second
+				}
+				if call.connectTimeout != want {
+					t.Fatalf("renewal %d connect timeout = %v, want %v; calls %+v", i+1, call.connectTimeout, want, calls)
+				}
+			}
 			if latency <= 5*time.Second {
 				if !first.granted || first.timeout != 5*time.Second {
 					t.Fatalf("first renewal = %+v, want granted under the 5s bound", first)
@@ -549,6 +591,156 @@ func TestExecutionLeadershipRenewalTwoHungAttemptsWithProductionTimings(t *testi
 	calls := sim.store.snapshot()
 	if len(calls) != 3 || calls[2].sentAt != sim.at(17*time.Second) || calls[2].timeout != 13*time.Second || !calls[2].endedAt.Equal(sim.at(30*time.Second)) {
 		t.Fatalf("calls = %+v, want the retry at 17s given the rest of the term", calls)
+	}
+}
+
+// After a failover the retry of a renewal given up on a dead pooled
+// connection opens a new connection, and that dial can hang too (a DNS answer
+// still cached with the old address, or an endpoint not yet moved). The
+// retry has the rest of the term as its bound, but its dial is bounded by the
+// connect timeout (5 s): it fails while the term goes on, without raising the
+// bound as a cut would, and the next attempt dials again. Here dials hang
+// until the DNS answer changes (dialsHangUntil); the term is kept as long as a
+// dial is started after that and before the deadline. Before the connect
+// timeout the retry at 17 s hung to the 30 s deadline and lost the term.
+func TestExecutionLeadershipRenewalRetryWhoseDialHangsDialsAgainWithinTheTerm(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		dialsHangUntil time.Duration
+		// attempts are the renewal attempts from the hung one on: when sent,
+		// their bound, and whether their dial timed out or they were granted.
+		attempts []dialAttempt
+	}{
+		{
+			// The retry's dial fails at 22 s; the renewal tick due at 20 s,
+			// pending meanwhile, dials again at once with the 8 s left.
+			name:           "one hung dial",
+			dialsHangUntil: 20 * time.Second,
+			attempts: []dialAttempt{
+				{sentAt: 10 * time.Second, timeout: 5 * time.Second},
+				{sentAt: 17 * time.Second, timeout: 13 * time.Second, dialTimedOut: true},
+				{sentAt: 22 * time.Second, timeout: 8 * time.Second, granted: true},
+				{sentAt: 30 * time.Second, timeout: 5 * time.Second, granted: true},
+			},
+		},
+		{
+			// Two hung dials: the retry 2 s after the second dials in the
+			// term's last second.
+			name:           "two hung dials",
+			dialsHangUntil: 25 * time.Second,
+			attempts: []dialAttempt{
+				{sentAt: 10 * time.Second, timeout: 5 * time.Second},
+				{sentAt: 17 * time.Second, timeout: 13 * time.Second, dialTimedOut: true},
+				{sentAt: 22 * time.Second, timeout: 8 * time.Second, dialTimedOut: true},
+				{sentAt: 29 * time.Second, timeout: time.Second, granted: true},
+				{sentAt: 30 * time.Second, timeout: 5 * time.Second, granted: true},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sim := newSimulatedLeadership(t, func(call int, sentAt time.Time) (time.Time, bool) {
+				// The first renewal hangs on a dead pooled connection.
+				return sentAt, call != 1
+			})
+			sim.store.dialHangs = func(call int, sentAt time.Time) bool {
+				// Every renewal after the hung one opens a connection.
+				return call >= 2 && sentAt.Before(sim.at(tc.dialsHangUntil))
+			}
+			sim.run(sim.at(45 * time.Second))
+			sim.assertKeptLeadership(t)
+			sim.assertGrantsBeforeDeadline(t)
+			calls := sim.store.snapshot()
+			if len(calls) < 1+len(tc.attempts) {
+				t.Fatalf("calls = %+v, want %d renewal attempts", calls, len(tc.attempts))
+			}
+			for i, want := range tc.attempts {
+				got := calls[i+1]
+				if got.sentAt != sim.at(want.sentAt) || got.timeout != want.timeout || got.granted != want.granted || got.dialTimedOut != want.dialTimedOut {
+					t.Fatalf("renewal attempt %d = sent %v, timeout %v, granted %v, dial timed out %v; want %+v",
+						i+1, got.sentAt.Sub(sim.start), got.timeout, got.granted, got.dialTimedOut, want)
+				}
+				// The connect timeout stays the base attempt bound: neither the
+				// attempt given up nor a dial that timed out raises it.
+				if got.connectTimeout != 5*time.Second {
+					t.Fatalf("renewal attempt %d connect timeout = %v, want 5s", i+1, got.connectTimeout)
+				}
+				if got.dialTimedOut && !got.endedAt.Equal(got.sentAt.Add(5*time.Second)) {
+					t.Fatalf("renewal attempt %d dial ended after %v, want at the 5s connect timeout", i+1, got.endedAt.Sub(got.sentAt))
+				}
+			}
+		})
+	}
+}
+
+// dialAttempt is one expected renewal attempt of a simulated leadership:
+// sent at an offset from its start, with its bound and outcome.
+type dialAttempt struct {
+	sentAt       time.Duration
+	timeout      time.Duration
+	dialTimedOut bool
+	granted      bool
+}
+
+// A connection the store's lease pool could not open within the connect
+// timeout fails the renewal with an error that is not a cut: it records
+// nothing, so it does not raise the next attempt's bound, and the leader
+// retries soon.
+func TestExecutionLeadershipRenewalDialTimeoutIsNotACut(t *testing.T) {
+	store := &delayedLeaseStore{}
+	leadership := newExecutionLeadership(store, "controller-dial-timeout")
+	leadership.tick()
+	if !leadership.IsLeader() {
+		t.Fatal("leadership was not acquired")
+	}
+	store.failWith.Store(fmt.Errorf("%w (5s): failed to connect: timeout: %w", storage.ErrSchedulerLeaseConnectTimeout, errors.New("i/o timeout")))
+	if !leadership.tick() {
+		t.Fatal("a renewal whose dial timed out did not ask for a retry")
+	}
+	leadership.mu.Lock()
+	cut, latencies := leadership.renewalCutElapsed, leadership.renewalLatencies
+	bound := leadership.renewAttemptTimeoutLocked(30*time.Second, time.Second)
+	leadership.mu.Unlock()
+	if cut != 0 || latencies != ([executionLeaseCallLatencySamples]time.Duration{}) || bound != 5*time.Second {
+		t.Fatalf("after a dial timeout: cut %v, latencies %v, bound %v; want nothing recorded and the 5s bound", cut, latencies, bound)
+	}
+	if !leadership.IsLeader() {
+		t.Fatal("a dial timeout ended leadership")
+	}
+}
+
+// The connect timeout a lease call carries: the base attempt bound, raised
+// by completed renewals' latency but not by attempts given up.
+func TestExecutionLeadershipLeaseConnectTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		ttl       time.Duration
+		latencies []time.Duration
+		cut       time.Duration
+		want      time.Duration
+	}{
+		{name: "defaults", ttl: 30 * time.Second, want: 5 * time.Second},
+		{name: "after a cut", ttl: 30 * time.Second, cut: 5 * time.Second, want: 5 * time.Second},
+		{name: "slow link", ttl: 30 * time.Second, latencies: []time.Duration{50 * time.Millisecond, 2 * time.Second}, want: 8 * time.Second},
+		{name: "slow link and a cut", ttl: 30 * time.Second, latencies: []time.Duration{2 * time.Second}, cut: 6 * time.Second, want: 8 * time.Second},
+		{name: "minimum", ttl: 3 * time.Second, want: time.Second},
+		{name: "short ttl", ttl: 100 * time.Millisecond, want: 100 * time.Millisecond},
+		{name: "unset ttl", want: 5 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			leadership := newExecutionLeadership(&localDeadlineLeaseStore{}, "controller-connect-timeout")
+			leadership.ttl = tc.ttl
+			leadership.mu.Lock()
+			defer leadership.mu.Unlock()
+			for _, latency := range tc.latencies {
+				leadership.recordRenewalAttemptLocked(latency, true, false, 0)
+			}
+			if tc.cut > 0 {
+				leadership.recordRenewalAttemptLocked(tc.cut, false, true, 0)
+			}
+			if got := leadership.leaseConnectTimeoutLocked(); got != tc.want {
+				t.Fatalf("leaseConnectTimeoutLocked = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
