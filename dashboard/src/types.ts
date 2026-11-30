@@ -1873,6 +1873,8 @@ export interface IntervalSummaryRecord {
   error_pct: number
   total_transactions: number
   total_errors: number
+  sla_eligible?: number
+  sla_missed?: number
   p50_ms: number
   p90_ms: number
   p95_ms: number
@@ -1903,6 +1905,8 @@ export interface IntervalTransactionMetrics {
   count: number
   errors: number
   avg_ms: number
+  sla_eligible?: number
+  sla_missed?: number
 }
 
 export interface GRPCDiagnostics {
@@ -3071,6 +3075,8 @@ export interface LiveMetrics {
   phase_percentiles?: PhasePercentileSet
   error_breakdown?: Record<string, number>
   transactions?: Record<string, TxMetrics>
+  sla_eligible?: number
+  sla_missed?: number
 	transaction_response_time_sla?: TransactionResponseTimeSLAResult[]
   dependency_health?: Record<string, TxMetrics>
   dependency_map?: LiveDependencyMap
@@ -3457,6 +3463,8 @@ export interface TxMetrics {
   correlation_count?: number
   count: number
   errors: number
+  sla_eligible?: number
+  sla_missed?: number
   bytes_sent?: number
   bytes_received?: number
   byte_evidence?: string
@@ -3493,6 +3501,8 @@ export interface TransactionGroupShare {
   tps: number
   count: number
   errors: number
+  sla_eligible?: number
+  sla_missed?: number
   avg_ms: number
   p50_ms: number
   p90_ms: number

@@ -73,20 +73,69 @@ func effectiveTransactionResponseTimeSLAPolicies(manifest *RunArchiveManifest) m
 	return policies
 }
 
-func applyTransactionResponseTimeSLAs(root string, manifest *RunArchiveManifest) error {
+func transactionSLAJudgesFromManifest(manifest *RunArchiveManifest) map[string]*dsl.TransactionSLAJudge {
 	policies := effectiveTransactionResponseTimeSLAPolicies(manifest)
 	if len(policies) == 0 {
 		return nil
 	}
 	judges := make(map[string]*dsl.TransactionSLAJudge, len(policies))
 	for group, policy := range policies {
-		if judge := dsl.NewTransactionSLAJudgeFromResolved(policy, 0); judge != nil {
+		if judge := dsl.NewTransactionSLAJudgeFromResolved(policy, 0); judge != nil && judge.HasActiveTarget() {
 			judges[group] = judge
 		}
 	}
+	return judges
+}
+
+type archiveWindowSLACoverage uint8
+
+const (
+	archiveWindowSLANone archiveWindowSLACoverage = iota
+	archiveWindowSLACovered
+	archiveWindowSLAMissing
+)
+
+func scanArchiveFleetSLACoverage(decoder *json.Decoder) (bool, error) {
+	if decoder == nil {
+		return false, nil
+	}
+	var previousAttempts int64
+	hasFleetSLA := false
+	for {
+		var record IntervalSummaryRecord
+		if err := decoder.Decode(&record); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return false, err
+		}
+		cumulative := record.TotalTx + record.TotalErrors
+		windowAttempts := cumulative - previousAttempts
+		previousAttempts = cumulative
+		if record.SLAEligible != nil && record.SLAMissed != nil {
+			hasFleetSLA = true
+		} else if windowAttempts > 0 {
+			return false, nil
+		}
+	}
+	return hasFleetSLA, nil
+}
+
+func clearIntervalTransactionSLACounts(metrics map[string]*IntervalTransactionMetrics) {
+	for _, metric := range metrics {
+		if metric != nil {
+			metric.SLAEligible = nil
+			metric.SLAMissed = nil
+		}
+	}
+}
+
+func applyTransactionResponseTimeSLAs(root string, manifest *RunArchiveManifest) error {
+	judges := transactionSLAJudgesFromManifest(manifest)
 	if len(judges) == 0 {
 		return nil
 	}
+	policies := effectiveTransactionResponseTimeSLAPolicies(manifest)
 	file, _, err := openArchiveArtifactForRead(root, manifest.TransactionsFile)
 	if err != nil {
 		return fmt.Errorf("open transaction evidence for response-time SLA evaluation: %w", err)

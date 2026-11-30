@@ -4076,9 +4076,12 @@ type MetricsBatch struct {
 	// phase_sketch_version is 1 when the fleet, transaction and action
 	// aggregates carry phase_sketches. Older generators send 0: their
 	// per-phase percentiles are unknown.
-	PhaseSketchVersion uint32 `protobuf:"varint,46,opt,name=phase_sketch_version,json=phaseSketchVersion,proto3" json:"phase_sketch_version,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	PhaseSketchVersion          uint32 `protobuf:"varint,46,opt,name=phase_sketch_version,json=phaseSketchVersion,proto3" json:"phase_sketch_version,omitempty"`
+	SlaEligible                 *int64 `protobuf:"varint,47,opt,name=sla_eligible,json=slaEligible,proto3,oneof" json:"sla_eligible,omitempty"`
+	SlaMissed                   *int64 `protobuf:"varint,48,opt,name=sla_missed,json=slaMissed,proto3,oneof" json:"sla_missed,omitempty"`
+	TransactionSlaCountsVersion uint32 `protobuf:"varint,49,opt,name=transaction_sla_counts_version,json=transactionSlaCountsVersion,proto3" json:"transaction_sla_counts_version,omitempty"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *MetricsBatch) Reset() {
@@ -4429,6 +4432,27 @@ func (x *MetricsBatch) GetLlmSummaryVersion() uint32 {
 func (x *MetricsBatch) GetPhaseSketchVersion() uint32 {
 	if x != nil {
 		return x.PhaseSketchVersion
+	}
+	return 0
+}
+
+func (x *MetricsBatch) GetSlaEligible() int64 {
+	if x != nil && x.SlaEligible != nil {
+		return *x.SlaEligible
+	}
+	return 0
+}
+
+func (x *MetricsBatch) GetSlaMissed() int64 {
+	if x != nil && x.SlaMissed != nil {
+		return *x.SlaMissed
+	}
+	return 0
+}
+
+func (x *MetricsBatch) GetTransactionSlaCountsVersion() uint32 {
+	if x != nil {
+		return x.TransactionSlaCountsVersion
 	}
 	return 0
 }
@@ -5580,6 +5604,8 @@ type MetricAggregate struct {
 	// batch with phase_sketch_version 1, and only for the fleet, transaction
 	// and action aggregates. Unset there means unknown, never zero.
 	PhaseSketches *PhaseSketches `protobuf:"bytes,28,opt,name=phase_sketches,json=phaseSketches,proto3" json:"phase_sketches,omitempty"`
+	SlaEligible   *int64         `protobuf:"varint,29,opt,name=sla_eligible,json=slaEligible,proto3,oneof" json:"sla_eligible,omitempty"`
+	SlaMissed     *int64         `protobuf:"varint,30,opt,name=sla_missed,json=slaMissed,proto3,oneof" json:"sla_missed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5808,6 +5834,20 @@ func (x *MetricAggregate) GetPhaseSketches() *PhaseSketches {
 		return x.PhaseSketches
 	}
 	return nil
+}
+
+func (x *MetricAggregate) GetSlaEligible() int64 {
+	if x != nil && x.SlaEligible != nil {
+		return *x.SlaEligible
+	}
+	return 0
+}
+
+func (x *MetricAggregate) GetSlaMissed() int64 {
+	if x != nil && x.SlaMissed != nil {
+		return *x.SlaMissed
+	}
+	return 0
 }
 
 // Version 1 network-phase sketches. An unset phase had no sample in it.
@@ -11087,7 +11127,7 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x15run_supervision_token\x18\x04 \x01(\fR\x13runSupervisionToken\"T\n" +
 	"\aStopAck\x12\"\n" +
 	"\facknowledged\x18\x01 \x01(\bR\facknowledged\x12%\n" +
-	"\x0epending_vusers\x18\x02 \x01(\x05R\rpendingVusers\"\x84\x17\n" +
+	"\x0epending_vusers\x18\x02 \x01(\x05R\rpendingVusers\"\xb5\x18\n" +
 	"\fMetricsBatch\x12\x17\n" +
 	"\atest_id\x18\x01 \x01(\tR\x06testId\x12!\n" +
 	"\fgenerator_id\x18\x02 \x01(\tR\vgeneratorId\x12*\n" +
@@ -11135,7 +11175,13 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x13live_journey_events\x18+ \x03(\v2\x1d.apexload.v1.LiveJourneyEventR\x11liveJourneyEvents\x12Z\n" +
 	"\x17live_browser_truncation\x18, \x01(\v2\".apexload.v1.LiveBrowserTruncationR\x15liveBrowserTruncation\x12.\n" +
 	"\x13llm_summary_version\x18- \x01(\rR\x11llmSummaryVersion\x120\n" +
-	"\x14phase_sketch_version\x18. \x01(\rR\x12phaseSketchVersion\"\xc2\x01\n" +
+	"\x14phase_sketch_version\x18. \x01(\rR\x12phaseSketchVersion\x12&\n" +
+	"\fsla_eligible\x18/ \x01(\x03H\x00R\vslaEligible\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"sla_missed\x180 \x01(\x03H\x01R\tslaMissed\x88\x01\x01\x12C\n" +
+	"\x1etransaction_sla_counts_version\x181 \x01(\rR\x1btransactionSlaCountsVersionB\x0f\n" +
+	"\r_sla_eligibleB\r\n" +
+	"\v_sla_missed\"\xc2\x01\n" +
 	"\x13BrowserAuthoredStep\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x05R\aversion\x12#\n" +
 	"\rscript_sha256\x18\x02 \x01(\tR\fscriptSha256\x126\n" +
@@ -11252,7 +11298,7 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\n" +
 	"zero_count\x18\a \x01(\x04R\tzeroCount\x12\x1c\n" +
 	"\tcollapsed\x18\b \x01(\bR\tcollapsed\x122\n" +
-	"\x04bins\x18\t \x03(\v2\x1e.apexload.v1.DurationSketchBinR\x04bins\"\xe0\b\n" +
+	"\x04bins\x18\t \x03(\v2\x1e.apexload.v1.DurationSketchBinR\x04bins\"\xcc\t\n" +
 	"\x0fMetricAggregate\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12'\n" +
 	"\x0fdependency_type\x18\x02 \x01(\tR\x0edependencyType\x12+\n" +
@@ -11285,7 +11331,12 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\fbyte_samples\x18\x19 \x01(\x03R\vbyteSamples\x12)\n" +
 	"\x03llm\x18\x1a \x01(\v2\x17.apexload.v1.LLMSummaryR\x03llm\x12E\n" +
 	"\x0ephase_observed\x18\x1b \x01(\v2\x1e.apexload.v1.PhaseObservationsR\rphaseObserved\x12A\n" +
-	"\x0ephase_sketches\x18\x1c \x01(\v2\x1a.apexload.v1.PhaseSketchesR\rphaseSketches\"\xd4\x02\n" +
+	"\x0ephase_sketches\x18\x1c \x01(\v2\x1a.apexload.v1.PhaseSketchesR\rphaseSketches\x12&\n" +
+	"\fsla_eligible\x18\x1d \x01(\x03H\x00R\vslaEligible\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"sla_missed\x18\x1e \x01(\x03H\x01R\tslaMissed\x88\x01\x01B\x0f\n" +
+	"\r_sla_eligibleB\r\n" +
+	"\v_sla_missed\"\xd4\x02\n" +
 	"\rPhaseSketches\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x125\n" +
 	"\x03dns\x18\x02 \x01(\v2#.apexload.v1.DurationSketchSnapshotR\x03dns\x12=\n" +
@@ -12236,8 +12287,10 @@ func file_api_proto_generator_proto_init() {
 	if File_api_proto_generator_proto != nil {
 		return
 	}
+	file_api_proto_generator_proto_msgTypes[42].OneofWrappers = []any{}
 	file_api_proto_generator_proto_msgTypes[47].OneofWrappers = []any{}
 	file_api_proto_generator_proto_msgTypes[48].OneofWrappers = []any{}
+	file_api_proto_generator_proto_msgTypes[55].OneofWrappers = []any{}
 	file_api_proto_generator_proto_msgTypes[59].OneofWrappers = []any{}
 	file_api_proto_generator_proto_msgTypes[63].OneofWrappers = []any{}
 	file_api_proto_generator_proto_msgTypes[69].OneofWrappers = []any{}

@@ -1293,7 +1293,11 @@ func (service *Service) prepareAssignmentStage(ctx context.Context, plan *assign
 	for _, warning := range preflight.Warnings {
 		slog.Warn("assignment runtime preflight warning", "protocol", script.Protocol, "code", normalizedRuntimeWarningCode(warning))
 	}
-	results := &transactionBuffer{lastDrainAt: time.Now()}
+	slaJudge := dsl.NewTransactionSLAJudgeFromScriptConfig(script.Config.TransactionSLA, request.GetTransactionResponseTimeSlaMs())
+	results := &transactionBuffer{
+		slaJudge:    slaJudge,
+		lastDrainAt: time.Now(),
+	}
 	writer, created, archiveErr := service.archiveManager.ensureWriter(request.GetTestId(), script.Name)
 	if archiveErr != nil {
 		return nil, status.Errorf(codes.Internal, "initialize archive recorder: %v", archiveErr)

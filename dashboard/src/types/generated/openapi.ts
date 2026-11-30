@@ -47841,6 +47841,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "policy"?: string;
@@ -47879,6 +47881,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
               }) | null;
@@ -48693,6 +48697,8 @@ export interface operations {
                 "run_total_errors"?: (number) | null;
                 "run_total_requests"?: (number) | null;
                 "run_total_transactions"?: (number) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "soap_operations"?: Record<string, (Record<string, unknown>) | null>;
                 "statistical_findings"?: Array<Record<string, unknown>>;
                 "target_tps"?: number;
@@ -49027,6 +49033,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "capacity_status"?: ({
@@ -49073,6 +49081,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "dependency_map"?: ({
@@ -49502,6 +49512,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "observation_state"?: string;
@@ -49560,6 +49572,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "request_errors"?: number;
@@ -49618,6 +49632,8 @@ export interface operations {
                 "run_total_errors"?: (number) | null;
                 "run_total_requests"?: (number) | null;
                 "run_total_transactions"?: (number) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "soap_operations"?: Record<string, ({
                   "avg_connect_ms"?: number;
                   "avg_dns_ms"?: number;
@@ -49651,6 +49667,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "statistical_findings"?: Array<{
@@ -49889,6 +49907,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
               }) | null;
@@ -58131,6 +58151,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "policy"?: string;
@@ -58515,6 +58537,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
             }) | null;
@@ -59322,6 +59346,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "capacity_status"?: ({
@@ -59368,6 +59394,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "dependency_map"?: ({
@@ -59948,6 +59976,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "observation_state"?: string;
@@ -60036,6 +60066,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "request_errors"?: number;
@@ -60094,6 +60126,8 @@ export interface operations {
               "run_total_errors"?: (number) | null;
               "run_total_requests"?: (number) | null;
               "run_total_transactions"?: (number) | null;
+              "sla_eligible"?: (number) | null;
+              "sla_missed"?: (number) | null;
               "soap_operations"?: Record<string, ({
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
@@ -60127,6 +60161,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "statistical_findings"?: Array<{
@@ -60388,6 +60424,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
             }) | null>;
@@ -60884,6 +60922,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "capacity_status"?: ({
@@ -61284,6 +61324,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "dependency_map"?: ({
@@ -62440,6 +62482,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "observation_state"?: string;
@@ -62874,6 +62918,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "request_errors"?: number;
@@ -62932,6 +62978,8 @@ export interface operations {
               "run_total_errors"?: (number) | null;
               "run_total_requests"?: (number) | null;
               "run_total_transactions"?: (number) | null;
+              "sla_eligible"?: (number) | null;
+              "sla_missed"?: (number) | null;
               "soap_operations"?: Record<string, ({
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
@@ -63311,6 +63359,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "statistical_findings"?: Array<{
@@ -63978,6 +64028,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
             }) | null;
@@ -85991,6 +86043,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "capacity_status"?: ({
@@ -86037,6 +86091,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "dependency_map"?: ({
@@ -86617,6 +86673,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "observation_state"?: string;
@@ -86705,6 +86763,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "request_errors"?: number;
@@ -86763,6 +86823,8 @@ export interface operations {
               "run_total_errors"?: (number) | null;
               "run_total_requests"?: (number) | null;
               "run_total_transactions"?: (number) | null;
+              "sla_eligible"?: (number) | null;
+              "sla_missed"?: (number) | null;
               "soap_operations"?: Record<string, ({
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
@@ -86796,6 +86858,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "statistical_findings"?: Array<{
@@ -87057,6 +87121,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
             }) | null>) | null;
@@ -87533,6 +87599,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "capacity_status"?: ({
@@ -87933,6 +88001,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "dependency_map"?: ({
@@ -89089,6 +89159,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "observation_state"?: string;
@@ -89523,6 +89595,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "request_errors"?: number;
@@ -89581,6 +89655,8 @@ export interface operations {
               "run_total_errors"?: (number) | null;
               "run_total_requests"?: (number) | null;
               "run_total_transactions"?: (number) | null;
+              "sla_eligible"?: (number) | null;
+              "sla_missed"?: (number) | null;
               "soap_operations"?: Record<string, ({
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
@@ -89960,6 +90036,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "statistical_findings"?: Array<{
@@ -90627,6 +90705,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
             }) | null;
@@ -93511,6 +93591,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "policy"?: string;
@@ -93549,6 +93631,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
               }) | null;
@@ -94363,6 +94447,8 @@ export interface operations {
                 "run_total_errors"?: (number) | null;
                 "run_total_requests"?: (number) | null;
                 "run_total_transactions"?: (number) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "soap_operations"?: Record<string, (Record<string, unknown>) | null>;
                 "statistical_findings"?: Array<Record<string, unknown>>;
                 "target_tps"?: number;
@@ -94697,6 +94783,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "capacity_status"?: ({
@@ -94743,6 +94831,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "dependency_map"?: ({
@@ -95172,6 +95262,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "observation_state"?: string;
@@ -95230,6 +95322,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "request_errors"?: number;
@@ -95288,6 +95382,8 @@ export interface operations {
                 "run_total_errors"?: (number) | null;
                 "run_total_requests"?: (number) | null;
                 "run_total_transactions"?: (number) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "soap_operations"?: Record<string, ({
                   "avg_connect_ms"?: number;
                   "avg_dns_ms"?: number;
@@ -95321,6 +95417,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "statistical_findings"?: Array<{
@@ -95559,6 +95657,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
               }) | null;
@@ -116991,6 +117091,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "policy"?: string;
@@ -117375,6 +117477,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
             }) | null;
@@ -118182,6 +118286,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "capacity_status"?: ({
@@ -118228,6 +118334,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "dependency_map"?: ({
@@ -118808,6 +118916,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "observation_state"?: string;
@@ -118896,6 +119006,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "request_errors"?: number;
@@ -118954,6 +119066,8 @@ export interface operations {
               "run_total_errors"?: (number) | null;
               "run_total_requests"?: (number) | null;
               "run_total_transactions"?: (number) | null;
+              "sla_eligible"?: (number) | null;
+              "sla_missed"?: (number) | null;
               "soap_operations"?: Record<string, ({
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
@@ -118987,6 +119101,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "statistical_findings"?: Array<{
@@ -119248,6 +119364,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
             }) | null>;
@@ -119744,6 +119862,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "capacity_status"?: ({
@@ -120144,6 +120264,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "dependency_map"?: ({
@@ -121300,6 +121422,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "observation_state"?: string;
@@ -121734,6 +121858,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "request_errors"?: number;
@@ -121792,6 +121918,8 @@ export interface operations {
               "run_total_errors"?: (number) | null;
               "run_total_requests"?: (number) | null;
               "run_total_transactions"?: (number) | null;
+              "sla_eligible"?: (number) | null;
+              "sla_missed"?: (number) | null;
               "soap_operations"?: Record<string, ({
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
@@ -122171,6 +122299,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "statistical_findings"?: Array<{
@@ -122838,6 +122968,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
             }) | null;
@@ -130802,6 +130934,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "policy"?: string;
@@ -130840,6 +130974,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
               }) | null;
@@ -131654,6 +131790,8 @@ export interface operations {
                 "run_total_errors"?: (number) | null;
                 "run_total_requests"?: (number) | null;
                 "run_total_transactions"?: (number) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "soap_operations"?: Record<string, (Record<string, unknown>) | null>;
                 "statistical_findings"?: Array<Record<string, unknown>>;
                 "target_tps"?: number;
@@ -131988,6 +132126,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "capacity_status"?: ({
@@ -132034,6 +132174,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "dependency_map"?: ({
@@ -132463,6 +132605,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "observation_state"?: string;
@@ -132521,6 +132665,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "request_errors"?: number;
@@ -132579,6 +132725,8 @@ export interface operations {
                 "run_total_errors"?: (number) | null;
                 "run_total_requests"?: (number) | null;
                 "run_total_transactions"?: (number) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "soap_operations"?: Record<string, ({
                   "avg_connect_ms"?: number;
                   "avg_dns_ms"?: number;
@@ -132612,6 +132760,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "statistical_findings"?: Array<{
@@ -132850,6 +133000,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
               }) | null;
@@ -149823,6 +149975,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "policy"?: string;
@@ -150207,6 +150361,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
             }) | null;
@@ -151014,6 +151170,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "capacity_status"?: ({
@@ -151060,6 +151218,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "dependency_map"?: ({
@@ -151640,6 +151800,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "observation_state"?: string;
@@ -151728,6 +151890,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "request_errors"?: number;
@@ -151786,6 +151950,8 @@ export interface operations {
               "run_total_errors"?: (number) | null;
               "run_total_requests"?: (number) | null;
               "run_total_transactions"?: (number) | null;
+              "sla_eligible"?: (number) | null;
+              "sla_missed"?: (number) | null;
               "soap_operations"?: Record<string, ({
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
@@ -151819,6 +151985,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "statistical_findings"?: Array<{
@@ -152080,6 +152248,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
             }) | null>;
@@ -152576,6 +152746,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "capacity_status"?: ({
@@ -152976,6 +153148,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "dependency_map"?: ({
@@ -154132,6 +154306,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "observation_state"?: string;
@@ -154566,6 +154742,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "request_errors"?: number;
@@ -154624,6 +154802,8 @@ export interface operations {
               "run_total_errors"?: (number) | null;
               "run_total_requests"?: (number) | null;
               "run_total_transactions"?: (number) | null;
+              "sla_eligible"?: (number) | null;
+              "sla_missed"?: (number) | null;
               "soap_operations"?: Record<string, ({
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
@@ -155003,6 +155183,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "statistical_findings"?: Array<{
@@ -155670,6 +155852,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
             }) | null;
@@ -172397,6 +172581,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "policy"?: string;
@@ -172435,6 +172621,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
               }) | null;
@@ -173249,6 +173437,8 @@ export interface operations {
                 "run_total_errors"?: (number) | null;
                 "run_total_requests"?: (number) | null;
                 "run_total_transactions"?: (number) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "soap_operations"?: Record<string, (Record<string, unknown>) | null>;
                 "statistical_findings"?: Array<Record<string, unknown>>;
                 "target_tps"?: number;
@@ -173583,6 +173773,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "capacity_status"?: ({
@@ -173629,6 +173821,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "dependency_map"?: ({
@@ -174058,6 +174252,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "observation_state"?: string;
@@ -174116,6 +174312,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "request_errors"?: number;
@@ -174174,6 +174372,8 @@ export interface operations {
                 "run_total_errors"?: (number) | null;
                 "run_total_requests"?: (number) | null;
                 "run_total_transactions"?: (number) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "soap_operations"?: Record<string, ({
                   "avg_connect_ms"?: number;
                   "avg_dns_ms"?: number;
@@ -174207,6 +174407,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "statistical_findings"?: Array<{
@@ -174445,6 +174647,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
               }) | null;
@@ -175327,6 +175531,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "policy"?: string;
@@ -175365,6 +175571,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
               }) | null;
@@ -176179,6 +176387,8 @@ export interface operations {
                 "run_total_errors"?: (number) | null;
                 "run_total_requests"?: (number) | null;
                 "run_total_transactions"?: (number) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "soap_operations"?: Record<string, (Record<string, unknown>) | null>;
                 "statistical_findings"?: Array<Record<string, unknown>>;
                 "target_tps"?: number;
@@ -176513,6 +176723,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "capacity_status"?: ({
@@ -176559,6 +176771,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "dependency_map"?: ({
@@ -176988,6 +177202,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "observation_state"?: string;
@@ -177046,6 +177262,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "request_errors"?: number;
@@ -177104,6 +177322,8 @@ export interface operations {
                 "run_total_errors"?: (number) | null;
                 "run_total_requests"?: (number) | null;
                 "run_total_transactions"?: (number) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "soap_operations"?: Record<string, ({
                   "avg_connect_ms"?: number;
                   "avg_dns_ms"?: number;
@@ -177137,6 +177357,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "statistical_findings"?: Array<{
@@ -177375,6 +177597,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
               }) | null;
@@ -178257,6 +178481,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "policy"?: string;
@@ -178295,6 +178521,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
               }) | null;
@@ -179109,6 +179337,8 @@ export interface operations {
                 "run_total_errors"?: (number) | null;
                 "run_total_requests"?: (number) | null;
                 "run_total_transactions"?: (number) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "soap_operations"?: Record<string, (Record<string, unknown>) | null>;
                 "statistical_findings"?: Array<Record<string, unknown>>;
                 "target_tps"?: number;
@@ -179443,6 +179673,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "capacity_status"?: ({
@@ -179489,6 +179721,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "dependency_map"?: ({
@@ -179918,6 +180152,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "observation_state"?: string;
@@ -179976,6 +180212,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "request_errors"?: number;
@@ -180034,6 +180272,8 @@ export interface operations {
                 "run_total_errors"?: (number) | null;
                 "run_total_requests"?: (number) | null;
                 "run_total_transactions"?: (number) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "soap_operations"?: Record<string, ({
                   "avg_connect_ms"?: number;
                   "avg_dns_ms"?: number;
@@ -180067,6 +180307,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "statistical_findings"?: Array<{
@@ -180305,6 +180547,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
               }) | null;
@@ -181187,6 +181431,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "policy"?: string;
@@ -181225,6 +181471,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
               }) | null;
@@ -182039,6 +182287,8 @@ export interface operations {
                 "run_total_errors"?: (number) | null;
                 "run_total_requests"?: (number) | null;
                 "run_total_transactions"?: (number) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "soap_operations"?: Record<string, (Record<string, unknown>) | null>;
                 "statistical_findings"?: Array<Record<string, unknown>>;
                 "target_tps"?: number;
@@ -182373,6 +182623,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "capacity_status"?: ({
@@ -182419,6 +182671,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "dependency_map"?: ({
@@ -182848,6 +183102,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "observation_state"?: string;
@@ -182906,6 +183162,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "request_errors"?: number;
@@ -182964,6 +183222,8 @@ export interface operations {
                 "run_total_errors"?: (number) | null;
                 "run_total_requests"?: (number) | null;
                 "run_total_transactions"?: (number) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "soap_operations"?: Record<string, ({
                   "avg_connect_ms"?: number;
                   "avg_dns_ms"?: number;
@@ -182997,6 +183257,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "statistical_findings"?: Array<{
@@ -183235,6 +183497,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
               }) | null;
@@ -184117,6 +184381,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "policy"?: string;
@@ -184155,6 +184421,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
               }) | null;
@@ -184969,6 +185237,8 @@ export interface operations {
                 "run_total_errors"?: (number) | null;
                 "run_total_requests"?: (number) | null;
                 "run_total_transactions"?: (number) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "soap_operations"?: Record<string, (Record<string, unknown>) | null>;
                 "statistical_findings"?: Array<Record<string, unknown>>;
                 "target_tps"?: number;
@@ -185303,6 +185573,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "capacity_status"?: ({
@@ -185349,6 +185621,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "dependency_map"?: ({
@@ -185778,6 +186052,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "observation_state"?: string;
@@ -185836,6 +186112,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "request_errors"?: number;
@@ -185894,6 +186172,8 @@ export interface operations {
                 "run_total_errors"?: (number) | null;
                 "run_total_requests"?: (number) | null;
                 "run_total_transactions"?: (number) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "soap_operations"?: Record<string, ({
                   "avg_connect_ms"?: number;
                   "avg_dns_ms"?: number;
@@ -185927,6 +186207,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
                 "statistical_findings"?: Array<{
@@ -186165,6 +186447,8 @@ export interface operations {
                   "phase_observed"?: (Record<string, unknown>) | null;
                   "phase_percentiles"?: (Record<string, unknown>) | null;
                   "server_telemetry"?: (Record<string, unknown>) | null;
+                  "sla_eligible"?: (number) | null;
+                  "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
               }) | null;
@@ -190420,6 +190704,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "policy"?: string;
@@ -190804,6 +191090,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
             }) | null;
@@ -191611,6 +191899,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "capacity_status"?: ({
@@ -191657,6 +191947,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "dependency_map"?: ({
@@ -192237,6 +192529,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "observation_state"?: string;
@@ -192325,6 +192619,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "request_errors"?: number;
@@ -192383,6 +192679,8 @@ export interface operations {
               "run_total_errors"?: (number) | null;
               "run_total_requests"?: (number) | null;
               "run_total_transactions"?: (number) | null;
+              "sla_eligible"?: (number) | null;
+              "sla_missed"?: (number) | null;
               "soap_operations"?: Record<string, ({
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
@@ -192416,6 +192714,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "statistical_findings"?: Array<{
@@ -192677,6 +192977,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
             }) | null>;
@@ -193173,6 +193475,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "capacity_status"?: ({
@@ -193573,6 +193877,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "dependency_map"?: ({
@@ -194729,6 +195035,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "observation_state"?: string;
@@ -195163,6 +195471,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "request_errors"?: number;
@@ -195221,6 +195531,8 @@ export interface operations {
               "run_total_errors"?: (number) | null;
               "run_total_requests"?: (number) | null;
               "run_total_transactions"?: (number) | null;
+              "sla_eligible"?: (number) | null;
+              "sla_missed"?: (number) | null;
               "soap_operations"?: Record<string, ({
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
@@ -195600,6 +195912,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "statistical_findings"?: Array<{
@@ -196267,6 +196581,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
             }) | null;
@@ -231399,6 +231715,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "policy"?: string;
@@ -231783,6 +232101,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
             }) | null;
@@ -232590,6 +232910,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "capacity_status"?: ({
@@ -232636,6 +232958,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "dependency_map"?: ({
@@ -233216,6 +233540,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "observation_state"?: string;
@@ -233304,6 +233630,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "request_errors"?: number;
@@ -233362,6 +233690,8 @@ export interface operations {
               "run_total_errors"?: (number) | null;
               "run_total_requests"?: (number) | null;
               "run_total_transactions"?: (number) | null;
+              "sla_eligible"?: (number) | null;
+              "sla_missed"?: (number) | null;
               "soap_operations"?: Record<string, ({
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
@@ -233395,6 +233725,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "statistical_findings"?: Array<{
@@ -233656,6 +233988,8 @@ export interface operations {
                 "phase_observed"?: (Record<string, unknown>) | null;
                 "phase_percentiles"?: (Record<string, unknown>) | null;
                 "server_telemetry"?: (Record<string, unknown>) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
             }) | null>;
@@ -234152,6 +234486,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "capacity_status"?: ({
@@ -234552,6 +234888,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "dependency_map"?: ({
@@ -235708,6 +236046,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "observation_state"?: string;
@@ -236142,6 +236482,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "request_errors"?: number;
@@ -236200,6 +236542,8 @@ export interface operations {
               "run_total_errors"?: (number) | null;
               "run_total_requests"?: (number) | null;
               "run_total_transactions"?: (number) | null;
+              "sla_eligible"?: (number) | null;
+              "sla_missed"?: (number) | null;
               "soap_operations"?: Record<string, ({
                 "avg_connect_ms"?: number;
                 "avg_dns_ms"?: number;
@@ -236579,6 +236923,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
               "statistical_findings"?: Array<{
@@ -237246,6 +237592,8 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "sla_eligible"?: (number) | null;
+                "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
             }) | null;

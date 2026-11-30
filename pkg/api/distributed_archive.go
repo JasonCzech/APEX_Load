@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -1391,7 +1392,7 @@ func writeMergedRemoteArchiveFilesWithBudget(rootDir string, manifest *RunArchiv
 	if err != nil {
 		return err
 	}
-	count, err := mergeRemoteArchiveIntervalSummariesWithCoverage(summariesPath, bundles, targetHistory, manifest.SourceCoverage, budget)
+	count, err := mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(summariesPath, bundles, targetHistory, manifest.SourceCoverage, manifest, budget)
 	if err != nil {
 		return err
 	}
@@ -1691,6 +1692,10 @@ func mergeRemoteArchiveIntervalSummariesWithTargets(destinationPath string, bund
 }
 
 func mergeRemoteArchiveIntervalSummariesWithCoverage(destinationPath string, bundles []remoteArchiveBundle, targetHistory []remoteArchiveTargetSnapshot, sourceCoverage *RunArchiveSourceCoverage, budgets ...*archiveOutputBudget) (count int64, err error) {
+	return mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath, bundles, targetHistory, sourceCoverage, nil, budgets...)
+}
+
+func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath string, bundles []remoteArchiveBundle, targetHistory []remoteArchiveTargetSnapshot, sourceCoverage *RunArchiveSourceCoverage, manifest *RunArchiveManifest, budgets ...*archiveOutputBudget) (count int64, err error) {
 	outputBudget, err := mergeBudget(filepath.Dir(destinationPath), budgets)
 	if err != nil {
 		return 0, err
@@ -1760,6 +1765,29 @@ func mergeRemoteArchiveIntervalSummariesWithCoverage(destinationPath string, bun
 
 	windowCapacity := len(cursors)
 	singleGenerator := len(bundles) == 1
+	slaJudges := transactionSLAJudgesFromManifest(manifest)
+	bundleHasSLA := make([]bool, len(bundles))
+	bundleSLAUnknown := make([]bool, len(bundles))
+	for i, bundle := range bundles {
+		if execGroups := remoteArchiveBundleExecutionGroups(bundle); len(execGroups) > 0 {
+			for _, g := range execGroups {
+				if slaJudges[strings.TrimSpace(g)].HasActiveTarget() {
+					bundleHasSLA[i] = true
+					break
+				}
+			}
+		} else {
+			if len(slaJudges) > 0 {
+				bundleSLAUnknown[i] = true
+			}
+			for _, judge := range slaJudges {
+				if judge.HasActiveTarget() {
+					bundleHasSLA[i] = true
+					break
+				}
+			}
+		}
+	}
 	missingSourceCoverage := false
 	if sourceCoverage != nil {
 		for _, source := range sourceCoverage.Sources {
@@ -1771,13 +1799,18 @@ func mergeRemoteArchiveIntervalSummariesWithCoverage(destinationPath string, bun
 	output := newArchiveMergeOutput(provisional, outputBudget)
 	encoder := json.NewEncoder(output)
 	windowEnds := make([]time.Time, 0, min(len(bundles)*16, maxArchiveAnalysisRecords))
+	windowSLACoverages := make([]archiveWindowSLACoverage, 0, min(len(bundles)*16, maxArchiveAnalysisRecords))
 	collectWindowEnds := true
+	collectWindowSLACoverages := true
+	anyWindowSLAMissing := false
+	anyWindowSLACovered := false
 	sourceWindows := make([][]remoteArchiveSourceWindow, len(bundles))
 	collectSourceWindows := true
 	sourceWindowCount := 0
 	windowGeneratorMarks := make([]int64, len(bundles))
 	windowRecords := make([]IntervalSummaryRecord, 0, windowCapacity)
 	windowOrigins := make([]string, 0, windowCapacity)
+	windowBundleIndexes := make([]int, 0, windowCapacity)
 	progressExpected := make([]bool, len(bundles))
 	for index, bundle := range bundles {
 		progressExpected[index] = bundle.processorProgressExpected
@@ -1822,8 +1855,10 @@ func mergeRemoteArchiveIntervalSummariesWithCoverage(destinationPath string, bun
 		windowEnd := anchor.timestamp.Add(remoteArchiveSummaryMaxClockSkew)
 		windowRecords = windowRecords[:0]
 		windowOrigins = windowOrigins[:0]
+		windowBundleIndexes = windowBundleIndexes[:0]
 		windowRecords = append(windowRecords, anchor.record)
 		windowOrigins = append(windowOrigins, bundles[anchor.index].target)
+		windowBundleIndexes = append(windowBundleIndexes, anchor.index)
 		if progress := anchor.record.MessagingProgress; progress != nil {
 			progressExpected[anchor.index] = progress.Lifecycle != "released"
 		}
@@ -1849,6 +1884,7 @@ func mergeRemoteArchiveIntervalSummariesWithCoverage(destinationPath string, bun
 			}
 			windowRecords = append(windowRecords, cursor.record)
 			windowOrigins = append(windowOrigins, bundles[cursor.index].target)
+			windowBundleIndexes = append(windowBundleIndexes, cursor.index)
 			if progress := cursor.record.MessagingProgress; progress != nil {
 				progressExpected[cursor.index] = progress.Lifecycle != "released"
 			}
@@ -1876,6 +1912,37 @@ func mergeRemoteArchiveIntervalSummariesWithCoverage(destinationPath string, bun
 		// Retain observed volumes and moments without qualifying fleet skew.
 		messagingIncomplete := missingSourceCoverage || len(windowRecords) < len(bundles)
 		dropCounterAvailable := !messagingIncomplete
+		var windowSLAEligibleSum, windowSLAMissedSum int64
+		windowHasSLA := false
+		windowSLAMissing := missingSourceCoverage
+		anyRowHasSLA := false
+		if !windowSLAMissing {
+			for recordIndex, record := range windowRecords {
+				bundleIdx := windowBundleIndexes[recordIndex]
+				rowHasSLA := record.SLAEligible != nil && record.SLAMissed != nil
+				if rowHasSLA {
+					anyRowHasSLA = true
+					windowHasSLA = true
+					windowSLAEligibleSum += *record.SLAEligible
+					windowSLAMissedSum += *record.SLAMissed
+				} else if bundleHasSLA[bundleIdx] {
+					windowSLAMissing = true
+					break
+				} else if record.TotalTx+record.TotalErrors > 0 && bundleSLAUnknown[bundleIdx] {
+					windowSLAMissing = true
+					break
+				}
+			}
+			if !windowSLAMissing && anyRowHasSLA {
+				for _, record := range windowRecords {
+					rowAttempts := record.TotalTx + record.TotalErrors
+					if rowAttempts > 0 && (record.SLAEligible == nil || record.SLAMissed == nil) && len(slaJudges) == 0 {
+						windowSLAMissing = true
+						break
+					}
+				}
+			}
+		}
 		for recordIndex, record := range windowRecords {
 			if record.MessagingProgress != nil {
 				protocol.MergeMessagingProgress(&aggregate.MessagingProgress, record.MessagingProgress, windowOrigins[recordIndex])
@@ -1910,7 +1977,7 @@ func mergeRemoteArchiveIntervalSummariesWithCoverage(destinationPath string, bun
 				aggregate.Messaging[name] = existing
 			}
 			aggregate.Messaging = protocol.CloneMessagingSummaries(aggregate.Messaging)
-			aggregate.Transactions = mergeIntervalTransactions(aggregate.Transactions, record.Transactions)
+			aggregate.Transactions = mergeRemoteWindowIntervalTransactions(aggregate.Transactions, record.Transactions)
 			aggregate.ByRegion = mergeIntervalTransactions(aggregate.ByRegion, record.ByRegion)
 			aggregate.Browser = mergeRemoteArchiveSummaryBrowser(aggregate.Browser, record.Browser)
 			protocol.MergeBrowserDocumentSummaries(&aggregate.BrowserDocuments, browserDocumentsForLive(record.BrowserDocuments, record.Browser != nil || len(record.BrowserByDevice) > 0))
@@ -1992,6 +2059,25 @@ func mergeRemoteArchiveIntervalSummariesWithCoverage(destinationPath string, bun
 		}
 		aggregate.Transactions = compactIntervalTransactions(aggregate.Transactions)
 		aggregate.ByRegion = compactIntervalTransactions(aggregate.ByRegion)
+		if !windowSLAMissing && windowHasSLA {
+			eligible, missed := windowSLAEligibleSum, windowSLAMissedSum
+			aggregate.SLAEligible = &eligible
+			aggregate.SLAMissed = &missed
+			anyWindowSLACovered = true
+		} else {
+			if windowSLAMissing {
+				anyWindowSLAMissing = true
+			}
+			aggregate.SLAEligible = nil
+			aggregate.SLAMissed = nil
+			clearIntervalTransactionSLACounts(aggregate.Transactions)
+		}
+		winCov := archiveWindowSLANone
+		if windowSLAMissing {
+			winCov = archiveWindowSLAMissing
+		} else if windowHasSLA {
+			winCov = archiveWindowSLACovered
+		}
 		for _, iterations := range sourceIterations {
 			aggregate.CompletedIterations += iterations
 		}
@@ -2019,6 +2105,14 @@ func mergeRemoteArchiveIntervalSummariesWithCoverage(destinationPath string, bun
 			return count, err
 		}
 		count++
+		if collectWindowSLACoverages {
+			if len(windowSLACoverages) >= maxArchiveAnalysisRecords {
+				windowSLACoverages = nil
+				collectWindowSLACoverages = false
+			} else {
+				windowSLACoverages = append(windowSLACoverages, winCov)
+			}
+		}
 		if collectWindowEnds {
 			if len(windowEnds) >= maxArchiveAnalysisRecords {
 				windowEnds = nil
@@ -2039,13 +2133,21 @@ func mergeRemoteArchiveIntervalSummariesWithCoverage(destinationPath string, bun
 	}
 	provisionalOpen = false
 
-	intervals, exact, err := remoteArchiveFleetIntervalMetrics(
-		bundles, windowEnds, sourceWindows, collectWindowEnds && collectSourceWindows,
+	intervals, exact, err := remoteArchiveFleetIntervalMetricsWithManifest(
+		bundles, windowEnds, sourceWindows, collectWindowEnds && collectSourceWindows, slaJudges,
 	)
 	if err != nil {
 		return count, err
 	}
-	written, err := writeRemoteArchiveFleetSummaries(destinationPath, provisionalPath, intervals, exact, targetHistory, outputBudget)
+	var coverageHint *remoteArchiveSLACoverageHint
+	if len(slaJudges) > 0 || anyWindowSLAMissing || anyWindowSLACovered {
+		coverageHint = &remoteArchiveSLACoverageHint{
+			hasLegacyMissing: anyWindowSLAMissing,
+			hasAnyCovered:    anyWindowSLACovered,
+			perWindow:        windowSLACoverages,
+		}
+	}
+	written, err := writeRemoteArchiveFleetSummariesWithManifest(destinationPath, provisionalPath, intervals, exact, targetHistory, slaJudges, coverageHint, outputBudget)
 	if err != nil {
 		return count, err
 	}
@@ -2053,6 +2155,27 @@ func mergeRemoteArchiveIntervalSummariesWithCoverage(destinationPath string, bun
 		return count, fmt.Errorf("remote interval summary rewrite count %d does not match merged count %d", written, count)
 	}
 	return count, nil
+}
+
+func remoteArchiveBundleExecutionGroups(bundle remoteArchiveBundle) []string {
+	var raw struct {
+		ExecutionGroups []string `json:"execution_groups"`
+	}
+	if len(bundle.manifestData) > 0 && json.Unmarshal(bundle.manifestData, &raw) == nil && len(raw.ExecutionGroups) > 0 {
+		return raw.ExecutionGroups
+	}
+	if len(bundle.manifest.Provenance.Groups) > 0 {
+		groups := make([]string, 0, len(bundle.manifest.Provenance.Groups))
+		for _, g := range bundle.manifest.Provenance.Groups {
+			if name := strings.TrimSpace(g.Name); name != "" {
+				groups = append(groups, name)
+			}
+		}
+		if len(groups) > 0 {
+			return groups
+		}
+	}
+	return nil
 }
 
 func mergeRemoteArchiveSummaryGroups(destination, source map[string]*GroupLiveMetrics) map[string]*GroupLiveMetrics {
@@ -2410,18 +2533,27 @@ func controllerApprovedIntervalRegion(in map[string]*IntervalTransactionMetrics,
 // This keeps finalization memory predictable. Returning exact=false is a normal
 // outcome; callers preserve generator counts/rates and expose unavailable
 // percentile quality instead of fabricating a weighted percentile.
+type remoteArchiveSLACoverageHint struct {
+	hasLegacyMissing bool
+	hasAnyCovered    bool
+	perWindow        []archiveWindowSLACoverage
+}
+
 type remoteArchiveFleetIntervalMetric struct {
-	successes       int64
-	errors          int64
-	totalDurationMs float64
-	p50             float64
-	p90             float64
-	p95             float64
-	p99             float64
-	hasPercentiles  bool
-	groups          map[string]*remoteArchiveFleetGroupMetric
-	transactions    map[string]*intervalTransactionAccumulator
-	phases          archiveRawPhaseSums
+	successes         int64
+	errors            int64
+	slaEligible       int64
+	slaMissed         int64
+	hasTransactionSLA bool
+	totalDurationMs   float64
+	p50               float64
+	p90               float64
+	p95               float64
+	p99               float64
+	hasPercentiles    bool
+	groups            map[string]*remoteArchiveFleetGroupMetric
+	transactions      map[string]*intervalTransactionAccumulator
+	phases            archiveRawPhaseSums
 }
 
 type remoteArchiveFleetGroupMetric struct {
@@ -2439,6 +2571,8 @@ type remoteArchiveFleetGroupMetric struct {
 type remoteArchiveFleetRawMetric struct {
 	successes       int64
 	errors          int64
+	slaEligible     int64
+	slaMissed       int64
 	totalDurationMs float64
 	durations       []float64
 	groups          map[string]*remoteArchiveFleetGroupMetric
@@ -2446,6 +2580,10 @@ type remoteArchiveFleetRawMetric struct {
 }
 
 func addRemoteArchiveFleetRawMetric(metric *remoteArchiveFleetRawMetric, transaction TransactionEvent) {
+	addRemoteArchiveFleetRawMetricWithJudge(metric, transaction, nil)
+}
+
+func addRemoteArchiveFleetRawMetricWithJudge(metric *remoteArchiveFleetRawMetric, transaction TransactionEvent, judge *dsl.TransactionSLAJudge) {
 	if metric == nil {
 		return
 	}
@@ -2457,6 +2595,16 @@ func addRemoteArchiveFleetRawMetric(metric *remoteArchiveFleetRawMetric, transac
 	metric.totalDurationMs += transaction.DurationMs
 	metric.durations = append(metric.durations, transaction.DurationMs)
 	metric.phases.observe(transaction)
+	if judge != nil {
+		decision := judge.JudgeSample(transaction.BusinessTransaction, transaction.ActionName, transaction.Success, transaction.DurationMs, transaction.PropertyDimensions)
+		switch decision.Judgement {
+		case dsl.TransactionSLAMet:
+			metric.slaEligible++
+		case dsl.TransactionSLAMissed:
+			metric.slaEligible++
+			metric.slaMissed++
+		}
+	}
 	groupName := strings.TrimSpace(transaction.Group)
 	if groupName == "" {
 		return
@@ -2484,6 +2632,8 @@ func mergeRemoteArchiveFleetRawMetric(interval *remoteArchiveFleetIntervalMetric
 	}
 	interval.successes += incoming.successes
 	interval.errors += incoming.errors
+	interval.slaEligible += incoming.slaEligible
+	interval.slaMissed += incoming.slaMissed
 	interval.totalDurationMs += incoming.totalDurationMs
 	interval.phases.add(incoming.phases)
 	*durations = append(*durations, incoming.durations...)
@@ -2510,6 +2660,10 @@ func mergeRemoteArchiveFleetRawMetric(interval *remoteArchiveFleetIntervalMetric
 }
 
 func remoteArchiveFleetIntervalMetrics(bundles []remoteArchiveBundle, windowEnds []time.Time, sourceWindows [][]remoteArchiveSourceWindow, completeWindows bool) ([]remoteArchiveFleetIntervalMetric, bool, error) {
+	return remoteArchiveFleetIntervalMetricsWithManifest(bundles, windowEnds, sourceWindows, completeWindows, nil)
+}
+
+func remoteArchiveFleetIntervalMetricsWithManifest(bundles []remoteArchiveBundle, windowEnds []time.Time, sourceWindows [][]remoteArchiveSourceWindow, completeWindows bool, slaJudges map[string]*dsl.TransactionSLAJudge) ([]remoteArchiveFleetIntervalMetric, bool, error) {
 	if !completeWindows || len(windowEnds) == 0 {
 		return nil, false, nil
 	}
@@ -2583,9 +2737,10 @@ func remoteArchiveFleetIntervalMetrics(bundles []remoteArchiveBundle, windowEnds
 				_ = file.Close()
 				return nil, false, fmt.Errorf("remote archive target %q maps a source interval to invalid fleet window %d", bundle.target, index)
 			}
-			addRemoteArchiveFleetRawMetric(&bundleMetrics[index], transaction)
+			txJudge := slaJudges[strings.TrimSpace(transaction.Group)]
+			addRemoteArchiveFleetRawMetricWithJudge(&bundleMetrics[index], transaction, txJudge)
 			if transaction.BusinessTransaction {
-				addRemoteArchiveFleetRawMetric(&bundleBusinessMetrics[index], transaction)
+				addRemoteArchiveFleetRawMetricWithJudge(&bundleBusinessMetrics[index], transaction, txJudge)
 			}
 			transactionName := intervalTransactionName(transaction.ActionName)
 			if _, exists := transactionNames[transactionName]; !exists {
@@ -2612,6 +2767,17 @@ func remoteArchiveFleetIntervalMetrics(bundles []remoteArchiveBundle, windowEnds
 					transactionMetric.sourceTPS += 1 / windows[sourceIndex].seconds
 				}
 				transactionMetric.totalDurationMs += transaction.DurationMs
+				if transaction.BusinessTransaction && txJudge != nil && txJudge.HasTargetFor(transaction.ActionName) {
+					transactionMetric.slaActive = true
+					decision := txJudge.JudgeSample(transaction.BusinessTransaction, transaction.ActionName, transaction.Success, transaction.DurationMs, transaction.PropertyDimensions)
+					switch decision.Judgement {
+					case dsl.TransactionSLAMet:
+						transactionMetric.slaEligible++
+					case dsl.TransactionSLAMissed:
+						transactionMetric.slaEligible++
+						transactionMetric.slaMissed++
+					}
+				}
 			}
 			addIntervalTransaction(bundleTransactions)
 			if transaction.BusinessTransaction {
@@ -2661,6 +2827,12 @@ func remoteArchiveFleetIntervalMetrics(bundles []remoteArchiveBundle, windowEnds
 				current.totalDurationMs += incoming.totalDurationMs
 				current.sourceTPS += incoming.sourceTPS
 				current.sourceWindows += incoming.sourceWindows
+				if incoming.slaActive {
+					current.slaActive = true
+					current.slaEligible += incoming.slaEligible
+					current.slaMissed += incoming.slaMissed
+					intervals[intervalIndex].hasTransactionSLA = true
+				}
 			}
 		}
 	}
@@ -2691,6 +2863,10 @@ func remoteArchiveFleetIntervalMetrics(bundles []remoteArchiveBundle, windowEnds
 }
 
 func writeRemoteArchiveFleetSummaries(destinationPath, provisionalPath string, intervals []remoteArchiveFleetIntervalMetric, exact bool, targetHistory []remoteArchiveTargetSnapshot, budgets ...*archiveOutputBudget) (count int64, err error) {
+	return writeRemoteArchiveFleetSummariesWithManifest(destinationPath, provisionalPath, intervals, exact, targetHistory, nil, nil, budgets...)
+}
+
+func writeRemoteArchiveFleetSummariesWithManifest(destinationPath, provisionalPath string, intervals []remoteArchiveFleetIntervalMetric, exact bool, targetHistory []remoteArchiveTargetSnapshot, slaJudges map[string]*dsl.TransactionSLAJudge, coverageHint *remoteArchiveSLACoverageHint, budgets ...*archiveOutputBudget) (count int64, err error) {
 	outputBudget, err := mergeBudget(filepath.Dir(destinationPath), budgets)
 	if err != nil {
 		return 0, err
@@ -2699,6 +2875,7 @@ func writeRemoteArchiveFleetSummaries(destinationPath, provisionalPath string, i
 		defer outputBudget.close()
 	}
 	var phaseCoverage archiveFleetPhaseCoverage
+	var slaCoverage bool
 	if exact {
 		scan, _, err := openArchiveArtifactForRead(filepath.Dir(provisionalPath), filepath.Base(provisionalPath))
 		if err != nil {
@@ -2709,6 +2886,20 @@ func writeRemoteArchiveFleetSummaries(destinationPath, provisionalPath string, i
 		if err != nil {
 			return 0, err
 		}
+		if coverageHint == nil && len(slaJudges) > 0 {
+			scanSLA, _, err := openArchiveArtifactForRead(filepath.Dir(provisionalPath), filepath.Base(provisionalPath))
+			if err != nil {
+				return 0, err
+			}
+			slaCoverage, err = scanArchiveFleetSLACoverage(json.NewDecoder(scanSLA))
+			_ = scanSLA.Close()
+			if err != nil {
+				return 0, err
+			}
+		}
+	}
+	if coverageHint != nil && len(slaJudges) > 0 && !coverageHint.hasLegacyMissing && coverageHint.hasAnyCovered {
+		slaCoverage = true
 	}
 	source, _, err := openArchiveArtifactForRead(filepath.Dir(provisionalPath), filepath.Base(provisionalPath))
 	if err != nil {
@@ -2788,6 +2979,27 @@ func writeRemoteArchiveFleetSummaries(destinationPath, provisionalPath string, i
 			}
 			record.Groups = recomputeRemoteArchiveSummaryGroups(record.Groups, interval.groups, windowSeconds)
 			record.Transactions = intervalTransactionsFromAccumulators(interval.transactions, windowSeconds)
+			windowCovered := slaCoverage && len(slaJudges) > 0
+			if coverageHint != nil && int(count) < len(coverageHint.perWindow) {
+				windowCovered = windowCovered && (coverageHint.hasAnyCovered || coverageHint.perWindow[count] == archiveWindowSLACovered || interval.hasTransactionSLA)
+			}
+			if windowCovered {
+				eligible, missed := interval.slaEligible, interval.slaMissed
+				record.SLAEligible = &eligible
+				record.SLAMissed = &missed
+			} else {
+				record.SLAEligible = nil
+				record.SLAMissed = nil
+				clearIntervalTransactionSLACounts(record.Transactions)
+			}
+		} else if coverageHint != nil && coverageHint.hasLegacyMissing {
+			record.SLAEligible = nil
+			record.SLAMissed = nil
+			clearIntervalTransactionSLACounts(record.Transactions)
+		} else if slaCoverage && coverageHint != nil && coverageHint.hasAnyCovered && record.SLAEligible == nil {
+			zeroEligible, zeroMissed := int64(0), int64(0)
+			record.SLAEligible = &zeroEligible
+			record.SLAMissed = &zeroMissed
 		}
 		applyRemoteArchiveTargetSnapshot(&record, targetHistory)
 		if err := encoder.Encode(record); err != nil {

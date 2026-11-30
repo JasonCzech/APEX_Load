@@ -726,6 +726,9 @@ message MetricsBatch {
   // aggregates carry phase_sketches. Older generators send 0: their
   // per-phase percentiles are unknown.
   uint32 phase_sketch_version = 46;
+  optional int64 sla_eligible = 47;
+  optional int64 sla_missed = 48;
+  uint32 transaction_sla_counts_version = 49;
 }
 
 message BrowserAuthoredStep {
@@ -918,6 +921,8 @@ message MetricAggregate {
   // batch with phase_sketch_version 1, and only for the fleet, transaction
   // and action aggregates. Unset there means unknown, never zero.
   PhaseSketches phase_sketches = 28;
+  optional int64 sla_eligible = 29;
+  optional int64 sla_missed = 30;
 }
 
 // Version 1 network-phase sketches. An unset phase had no sample in it.

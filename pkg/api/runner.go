@@ -1266,6 +1266,8 @@ type LiveMetrics struct {
 	PhasePercentiles           *engine.PhasePercentileSet            `json:"phase_percentiles,omitempty"`
 	ErrorBreakdown             map[string]int64                      `json:"error_breakdown,omitempty"`
 	Transactions               map[string]*TxMetrics                 `json:"transactions,omitempty"`
+	SLAEligible                *int64                                `json:"sla_eligible,omitempty"`
+	SLAMissed                  *int64                                `json:"sla_missed,omitempty"`
 	TransactionResponseTimeSLA []TransactionResponseTimeSLAResult    `json:"transaction_response_time_sla,omitempty"`
 	HTTPVersions               *RunArchiveHTTPVersionMix             `json:"http_versions,omitempty"` // run-to-date version mix, ratios and Protocol Mix finding
 	DependencyHealth           map[string]*TxMetrics                 `json:"dependency_health,omitempty"`
@@ -1706,6 +1708,8 @@ type TxMetrics struct {
 	CorrelationCount   int64                   `json:"correlation_count,omitempty"`
 	Count              int64                   `json:"count"`
 	Errors             int64                   `json:"errors"`
+	SLAEligible        *int64                  `json:"sla_eligible,omitempty"`
+	SLAMissed          *int64                  `json:"sla_missed,omitempty"`
 	BytesSent          int64                   `json:"bytes_sent,omitempty"`
 	BytesReceived      int64                   `json:"bytes_received,omitempty"`
 	ByteEvidence       string                  `json:"byte_evidence,omitempty"`
@@ -1743,10 +1747,12 @@ type TxMetrics struct {
 // TransactionGroupShare is one group's part of a transaction more than one
 // group ran in the window: its attempts, failures, rate and response times.
 type TransactionGroupShare struct {
-	TPS    float64 `json:"tps"`
-	Count  int64   `json:"count"`
-	Errors int64   `json:"errors"`
-	AvgMs  float64 `json:"avg_ms"`
+	TPS         float64 `json:"tps"`
+	Count       int64   `json:"count"`
+	Errors      int64   `json:"errors"`
+	SLAEligible *int64  `json:"sla_eligible,omitempty"`
+	SLAMissed   *int64  `json:"sla_missed,omitempty"`
+	AvgMs       float64 `json:"avg_ms"`
 	P50Ms  float64 `json:"p50_ms"`
 	P90Ms  float64 `json:"p90_ms"`
 	P95Ms  float64 `json:"p95_ms,omitempty"`

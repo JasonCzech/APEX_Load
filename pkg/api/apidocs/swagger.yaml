@@ -114019,6 +114019,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -114146,6 +114154,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -116826,6 +116842,14 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             soap_operations:
                               type: object
                               additionalProperties:
@@ -117888,6 +117912,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -118054,6 +118086,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -119493,6 +119533,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -119690,6 +119738,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -119886,6 +119942,14 @@ paths:
                             type: integer
                             format: int64
                             nullable: true
+                          sla_eligible:
+                            type: integer
+                            format: int64
+                            nullable: true
+                          sla_missed:
+                            type: integer
+                            format: int64
+                            nullable: true
                           soap_operations:
                             type: object
                             additionalProperties:
@@ -119994,6 +120058,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -120748,6 +120820,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -123203,6 +123283,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -123330,6 +123418,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -126010,6 +126106,14 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             soap_operations:
                               type: object
                               additionalProperties:
@@ -127072,6 +127176,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -127238,6 +127350,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -128677,6 +128797,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -128874,6 +129002,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -129070,6 +129206,14 @@ paths:
                             type: integer
                             format: int64
                             nullable: true
+                          sla_eligible:
+                            type: integer
+                            format: int64
+                            nullable: true
+                          sla_missed:
+                            type: integer
+                            format: int64
+                            nullable: true
                           soap_operations:
                             type: object
                             additionalProperties:
@@ -129178,6 +129322,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -129932,6 +130084,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -132382,6 +132542,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -132509,6 +132677,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -135189,6 +135365,14 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             soap_operations:
                               type: object
                               additionalProperties:
@@ -136251,6 +136435,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -136417,6 +136609,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -137856,6 +138056,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -138053,6 +138261,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -138249,6 +138465,14 @@ paths:
                             type: integer
                             format: int64
                             nullable: true
+                          sla_eligible:
+                            type: integer
+                            format: int64
+                            nullable: true
+                          sla_missed:
+                            type: integer
+                            format: int64
+                            nullable: true
                           soap_operations:
                             type: object
                             additionalProperties:
@@ -138357,6 +138581,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -139111,6 +139343,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -141573,6 +141813,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -141700,6 +141948,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -144380,6 +144636,14 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             soap_operations:
                               type: object
                               additionalProperties:
@@ -145442,6 +145706,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -145608,6 +145880,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -147047,6 +147327,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -147244,6 +147532,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -147440,6 +147736,14 @@ paths:
                             type: integer
                             format: int64
                             nullable: true
+                          sla_eligible:
+                            type: integer
+                            format: int64
+                            nullable: true
+                          sla_missed:
+                            type: integer
+                            format: int64
+                            nullable: true
                           soap_operations:
                             type: object
                             additionalProperties:
@@ -147548,6 +147852,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -148302,6 +148614,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -150764,6 +151084,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -150891,6 +151219,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -153571,6 +153907,14 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             soap_operations:
                               type: object
                               additionalProperties:
@@ -154633,6 +154977,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -154799,6 +155151,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -156238,6 +156598,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -156435,6 +156803,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -156631,6 +157007,14 @@ paths:
                             type: integer
                             format: int64
                             nullable: true
+                          sla_eligible:
+                            type: integer
+                            format: int64
+                            nullable: true
+                          sla_missed:
+                            type: integer
+                            format: int64
+                            nullable: true
                           soap_operations:
                             type: object
                             additionalProperties:
@@ -156739,6 +157123,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -157493,6 +157885,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -159955,6 +160355,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -160082,6 +160490,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -162762,6 +163178,14 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             soap_operations:
                               type: object
                               additionalProperties:
@@ -163824,6 +164248,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -163990,6 +164422,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -165429,6 +165869,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -165626,6 +166074,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -165822,6 +166278,14 @@ paths:
                             type: integer
                             format: int64
                             nullable: true
+                          sla_eligible:
+                            type: integer
+                            format: int64
+                            nullable: true
+                          sla_missed:
+                            type: integer
+                            format: int64
+                            nullable: true
                           soap_operations:
                             type: object
                             additionalProperties:
@@ -165930,6 +166394,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -166684,6 +167156,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -169146,6 +169626,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -169273,6 +169761,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -171953,6 +172449,14 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             soap_operations:
                               type: object
                               additionalProperties:
@@ -173015,6 +173519,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -173181,6 +173693,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -174620,6 +175140,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -174817,6 +175345,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -175013,6 +175549,14 @@ paths:
                             type: integer
                             format: int64
                             nullable: true
+                          sla_eligible:
+                            type: integer
+                            format: int64
+                            nullable: true
+                          sla_missed:
+                            type: integer
+                            format: int64
+                            nullable: true
                           soap_operations:
                             type: object
                             additionalProperties:
@@ -175121,6 +175665,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -175875,6 +176427,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -477973,6 +478533,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -479319,6 +479887,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -481702,6 +482278,14 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
+                                nullable: true
                               tps:
                                 type: number
                                 format: double
@@ -481865,6 +482449,14 @@ paths:
                               server_telemetry:
                                 type: object
                                 additionalProperties: true
+                                nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
                                 nullable: true
                               tps:
                                 type: number
@@ -483796,6 +484388,14 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
+                                nullable: true
                               tps:
                                 type: number
                                 format: double
@@ -484097,6 +484697,14 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
+                                nullable: true
                               tps:
                                 type: number
                                 format: double
@@ -484293,6 +484901,14 @@ paths:
                           type: integer
                           format: int64
                           nullable: true
+                        sla_eligible:
+                          type: integer
+                          format: int64
+                          nullable: true
+                        sla_missed:
+                          type: integer
+                          format: int64
+                          nullable: true
                         soap_operations:
                           type: object
                           additionalProperties:
@@ -484400,6 +485016,14 @@ paths:
                               server_telemetry:
                                 type: object
                                 additionalProperties: true
+                                nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
                                 nullable: true
                               tps:
                                 type: number
@@ -485228,6 +485852,14 @@ paths:
                               server_telemetry:
                                 type: object
                                 additionalProperties: true
+                                nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
                                 nullable: true
                               tps:
                                 type: number
@@ -486939,6 +487571,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -488340,6 +488980,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -492189,6 +492837,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -493710,6 +494366,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -493903,6 +494567,14 @@ paths:
                         format: int64
                         nullable: true
                       run_total_transactions:
+                        type: integer
+                        format: int64
+                        nullable: true
+                      sla_eligible:
+                        type: integer
+                        format: int64
+                        nullable: true
+                      sla_missed:
                         type: integer
                         format: int64
                         nullable: true
@@ -495233,6 +495905,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -497477,6 +498157,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -501671,6 +502359,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -503017,6 +503713,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -505400,6 +506104,14 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
+                                nullable: true
                               tps:
                                 type: number
                                 format: double
@@ -505563,6 +506275,14 @@ paths:
                               server_telemetry:
                                 type: object
                                 additionalProperties: true
+                                nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
                                 nullable: true
                               tps:
                                 type: number
@@ -507494,6 +508214,14 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
+                                nullable: true
                               tps:
                                 type: number
                                 format: double
@@ -507795,6 +508523,14 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
+                                nullable: true
                               tps:
                                 type: number
                                 format: double
@@ -507991,6 +508727,14 @@ paths:
                           type: integer
                           format: int64
                           nullable: true
+                        sla_eligible:
+                          type: integer
+                          format: int64
+                          nullable: true
+                        sla_missed:
+                          type: integer
+                          format: int64
+                          nullable: true
                         soap_operations:
                           type: object
                           additionalProperties:
@@ -508098,6 +508842,14 @@ paths:
                               server_telemetry:
                                 type: object
                                 additionalProperties: true
+                                nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
                                 nullable: true
                               tps:
                                 type: number
@@ -508926,6 +509678,14 @@ paths:
                               server_telemetry:
                                 type: object
                                 additionalProperties: true
+                                nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
                                 nullable: true
                               tps:
                                 type: number
@@ -510637,6 +511397,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -512038,6 +512806,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -515887,6 +516663,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -517408,6 +518192,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -517601,6 +518393,14 @@ paths:
                         format: int64
                         nullable: true
                       run_total_transactions:
+                        type: integer
+                        format: int64
+                        nullable: true
+                      sla_eligible:
+                        type: integer
+                        format: int64
+                        nullable: true
+                      sla_missed:
                         type: integer
                         format: int64
                         nullable: true
@@ -518931,6 +519731,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -521175,6 +521983,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -584030,6 +584846,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -585376,6 +586200,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -587759,6 +588591,14 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
+                                nullable: true
                               tps:
                                 type: number
                                 format: double
@@ -587922,6 +588762,14 @@ paths:
                               server_telemetry:
                                 type: object
                                 additionalProperties: true
+                                nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
                                 nullable: true
                               tps:
                                 type: number
@@ -589853,6 +590701,14 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
+                                nullable: true
                               tps:
                                 type: number
                                 format: double
@@ -590154,6 +591010,14 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
+                                nullable: true
                               tps:
                                 type: number
                                 format: double
@@ -590350,6 +591214,14 @@ paths:
                           type: integer
                           format: int64
                           nullable: true
+                        sla_eligible:
+                          type: integer
+                          format: int64
+                          nullable: true
+                        sla_missed:
+                          type: integer
+                          format: int64
+                          nullable: true
                         soap_operations:
                           type: object
                           additionalProperties:
@@ -590457,6 +591329,14 @@ paths:
                               server_telemetry:
                                 type: object
                                 additionalProperties: true
+                                nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
                                 nullable: true
                               tps:
                                 type: number
@@ -591285,6 +592165,14 @@ paths:
                               server_telemetry:
                                 type: object
                                 additionalProperties: true
+                                nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
                                 nullable: true
                               tps:
                                 type: number
@@ -592996,6 +593884,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -594397,6 +595293,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -598246,6 +599150,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -599767,6 +600679,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -599960,6 +600880,14 @@ paths:
                         format: int64
                         nullable: true
                       run_total_transactions:
+                        type: integer
+                        format: int64
+                        nullable: true
+                      sla_eligible:
+                        type: integer
+                        format: int64
+                        nullable: true
+                      sla_missed:
                         type: integer
                         format: int64
                         nullable: true
@@ -601290,6 +602218,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -603534,6 +604470,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -607561,6 +608505,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -608907,6 +609859,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -611290,6 +612250,14 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
+                                nullable: true
                               tps:
                                 type: number
                                 format: double
@@ -611453,6 +612421,14 @@ paths:
                               server_telemetry:
                                 type: object
                                 additionalProperties: true
+                                nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
                                 nullable: true
                               tps:
                                 type: number
@@ -613384,6 +614360,14 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
+                                nullable: true
                               tps:
                                 type: number
                                 format: double
@@ -613685,6 +614669,14 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
+                                nullable: true
                               tps:
                                 type: number
                                 format: double
@@ -613881,6 +614873,14 @@ paths:
                           type: integer
                           format: int64
                           nullable: true
+                        sla_eligible:
+                          type: integer
+                          format: int64
+                          nullable: true
+                        sla_missed:
+                          type: integer
+                          format: int64
+                          nullable: true
                         soap_operations:
                           type: object
                           additionalProperties:
@@ -613988,6 +614988,14 @@ paths:
                               server_telemetry:
                                 type: object
                                 additionalProperties: true
+                                nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
                                 nullable: true
                               tps:
                                 type: number
@@ -614816,6 +615824,14 @@ paths:
                               server_telemetry:
                                 type: object
                                 additionalProperties: true
+                                nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
                                 nullable: true
                               tps:
                                 type: number
@@ -616527,6 +617543,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -617928,6 +618952,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -621777,6 +622809,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -623298,6 +624338,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -623491,6 +624539,14 @@ paths:
                         format: int64
                         nullable: true
                       run_total_transactions:
+                        type: integer
+                        format: int64
+                        nullable: true
+                      sla_eligible:
+                        type: integer
+                        format: int64
+                        nullable: true
+                      sla_missed:
                         type: integer
                         format: int64
                         nullable: true
@@ -624821,6 +625877,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -627065,6 +628129,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -640432,6 +641504,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -641778,6 +642858,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -644161,6 +645249,14 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
+                                nullable: true
                               tps:
                                 type: number
                                 format: double
@@ -644324,6 +645420,14 @@ paths:
                               server_telemetry:
                                 type: object
                                 additionalProperties: true
+                                nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
                                 nullable: true
                               tps:
                                 type: number
@@ -646255,6 +647359,14 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
+                                nullable: true
                               tps:
                                 type: number
                                 format: double
@@ -646556,6 +647668,14 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
+                                nullable: true
                               tps:
                                 type: number
                                 format: double
@@ -646752,6 +647872,14 @@ paths:
                           type: integer
                           format: int64
                           nullable: true
+                        sla_eligible:
+                          type: integer
+                          format: int64
+                          nullable: true
+                        sla_missed:
+                          type: integer
+                          format: int64
+                          nullable: true
                         soap_operations:
                           type: object
                           additionalProperties:
@@ -646859,6 +647987,14 @@ paths:
                               server_telemetry:
                                 type: object
                                 additionalProperties: true
+                                nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
                                 nullable: true
                               tps:
                                 type: number
@@ -647687,6 +648823,14 @@ paths:
                               server_telemetry:
                                 type: object
                                 additionalProperties: true
+                                nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
                                 nullable: true
                               tps:
                                 type: number
@@ -649398,6 +650542,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -650799,6 +651951,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -654648,6 +655808,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -656169,6 +657337,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -656362,6 +657538,14 @@ paths:
                         format: int64
                         nullable: true
                       run_total_transactions:
+                        type: integer
+                        format: int64
+                        nullable: true
+                      sla_eligible:
+                        type: integer
+                        format: int64
+                        nullable: true
+                      sla_missed:
                         type: integer
                         format: int64
                         nullable: true
@@ -657692,6 +658876,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -659936,6 +661128,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -670579,6 +671779,14 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
+                                nullable: true
                               tps:
                                 type: number
                                 format: double
@@ -670742,6 +671950,14 @@ paths:
                               server_telemetry:
                                 type: object
                                 additionalProperties: true
+                                nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
                                 nullable: true
                               tps:
                                 type: number
@@ -672673,6 +673889,14 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
+                                nullable: true
                               tps:
                                 type: number
                                 format: double
@@ -672974,6 +674198,14 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
+                                nullable: true
                               tps:
                                 type: number
                                 format: double
@@ -673170,6 +674402,14 @@ paths:
                           type: integer
                           format: int64
                           nullable: true
+                        sla_eligible:
+                          type: integer
+                          format: int64
+                          nullable: true
+                        sla_missed:
+                          type: integer
+                          format: int64
+                          nullable: true
                         soap_operations:
                           type: object
                           additionalProperties:
@@ -673277,6 +674517,14 @@ paths:
                               server_telemetry:
                                 type: object
                                 additionalProperties: true
+                                nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
                                 nullable: true
                               tps:
                                 type: number
@@ -674105,6 +675353,14 @@ paths:
                               server_telemetry:
                                 type: object
                                 additionalProperties: true
+                                nullable: true
+                              sla_eligible:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              sla_missed:
+                                type: integer
+                                format: int64
                                 nullable: true
                               tps:
                                 type: number
@@ -675764,6 +677020,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -677165,6 +678429,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -681014,6 +682286,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -682535,6 +683815,14 @@ paths:
                               required:
                                 - samples
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             tps:
                               type: number
                               format: double
@@ -682728,6 +684016,14 @@ paths:
                         format: int64
                         nullable: true
                       run_total_transactions:
+                        type: integer
+                        format: int64
+                        nullable: true
+                      sla_eligible:
+                        type: integer
+                        format: int64
+                        nullable: true
+                      sla_missed:
                         type: integer
                         format: int64
                         nullable: true
@@ -684058,6 +685354,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -686302,6 +687606,14 @@ paths:
                                   nullable: true
                               required:
                                 - samples
+                              nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
                               nullable: true
                             tps:
                               type: number
@@ -700334,6 +701646,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -700461,6 +701781,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -703141,6 +704469,14 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            sla_eligible:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            sla_missed:
+                              type: integer
+                              format: int64
+                              nullable: true
                             soap_operations:
                               type: object
                               additionalProperties:
@@ -704203,6 +705539,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -704369,6 +705713,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -705808,6 +707160,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -706005,6 +707365,14 @@ paths:
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
                                   nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
                                 tps:
                                   type: number
                                   format: double
@@ -706201,6 +707569,14 @@ paths:
                             type: integer
                             format: int64
                             nullable: true
+                          sla_eligible:
+                            type: integer
+                            format: int64
+                            nullable: true
+                          sla_missed:
+                            type: integer
+                            format: int64
+                            nullable: true
                           soap_operations:
                             type: object
                             additionalProperties:
@@ -706309,6 +707685,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number
@@ -707063,6 +708447,14 @@ paths:
                                   type: object
                                   description: 'Go type: ServerTelemetrySummary'
                                   additionalProperties: true
+                                  nullable: true
+                                sla_eligible:
+                                  type: integer
+                                  format: int64
+                                  nullable: true
+                                sla_missed:
+                                  type: integer
+                                  format: int64
                                   nullable: true
                                 tps:
                                   type: number

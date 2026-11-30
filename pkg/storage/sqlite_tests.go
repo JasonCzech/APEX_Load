@@ -2062,7 +2062,7 @@ func (s *SQLiteStore) SaveHistory(testID string, timestamp time.Time, metrics an
 		if err != nil {
 			return err
 		}
-		networkPhasesJSON, err := marshalNullableJSON(record.NetworkPhases)
+		networkPhasesJSON, err := marshalIntervalNetworkPhasesAndSLA(record.NetworkPhases, record.SLAEligible, record.SLAMissed)
 		if err != nil {
 			return err
 		}
@@ -2472,9 +2472,13 @@ func scanTypedHistoryRecord(rows *sql.Rows, leading ...any) (IntervalSummaryReco
 		}
 	}
 	if networkPhasesJSON.Valid && strings.TrimSpace(networkPhasesJSON.String) != "" {
-		if err := json.Unmarshal([]byte(networkPhasesJSON.String), &record.NetworkPhases); err != nil {
+		phases, slaEligible, slaMissed, err := unmarshalIntervalNetworkPhasesAndSLA(networkPhasesJSON.String)
+		if err != nil {
 			return IntervalSummaryRecord{}, err
 		}
+		record.NetworkPhases = phases
+		record.SLAEligible = slaEligible
+		record.SLAMissed = slaMissed
 	}
 	record.DroppedResultsAvailable = droppedResultsAvailable.Valid && droppedResultsAvailable.Bool
 	if droppedResults.Valid {
@@ -2576,6 +2580,8 @@ func intervalSummaryRecordFromMetrics(timestamp time.Time, metrics any) (Interva
 		ErrorPct            float64                               `json:"error_pct"`
 		TotalTx             int64                                 `json:"total_transactions"`
 		TotalErrors         int64                                 `json:"total_errors"`
+		SLAEligible         *int64                                `json:"sla_eligible,omitempty"`
+		SLAMissed           *int64                                `json:"sla_missed,omitempty"`
 		P50Ms               float64                               `json:"p50_ms"`
 		P90Ms               float64                               `json:"p90_ms"`
 		P95Ms               float64                               `json:"p95_ms"`
@@ -2676,6 +2682,11 @@ func intervalSummaryRecordFromMetrics(timestamp time.Time, metrics any) (Interva
 		record.Latency = &NetworkLatencySummaryRecord{
 			Targets: append([]NetworkLatencyTargetRecord(nil), summary.Latency.Targets...),
 		}
+	}
+	if summary.SLAEligible != nil && summary.SLAMissed != nil {
+		eligible, missed := *summary.SLAEligible, *summary.SLAMissed
+		record.SLAEligible = &eligible
+		record.SLAMissed = &missed
 	}
 	record.NetworkPhases = intervalNetworkPhasesRecord(summary.AvgDNSMs, summary.AvgConnectMs, summary.AvgTLSMs, summary.AvgTTFBMs, summary.AvgWaitMs, summary.AvgServerMs, summary.AvgNoResponseMs, summary.PhaseObserved)
 	if record.Timestamp.IsZero() {
@@ -2804,6 +2815,14 @@ func mergeIntervalSummaryTransaction(destination map[string]*IntervalTransaction
 	if current == nil {
 		copy := *incoming
 		copy.Name = name
+		if name == intervalSummaryTransactionOverflow || copy.SLAEligible == nil || copy.SLAMissed == nil {
+			copy.SLAEligible = nil
+			copy.SLAMissed = nil
+		} else {
+			eligible, missed := *copy.SLAEligible, *copy.SLAMissed
+			copy.SLAEligible = &eligible
+			copy.SLAMissed = &missed
+		}
 		destination[name] = &copy
 		return
 	}
@@ -2814,6 +2833,99 @@ func mergeIntervalSummaryTransaction(destination map[string]*IntervalTransaction
 	current.TPS += incoming.TPS
 	current.Count = combinedCount
 	current.Errors += incoming.Errors
+	if name != intervalSummaryTransactionOverflow &&
+		current.SLAEligible != nil && current.SLAMissed != nil &&
+		incoming.SLAEligible != nil && incoming.SLAMissed != nil {
+		eligible := *current.SLAEligible + *incoming.SLAEligible
+		missed := *current.SLAMissed + *incoming.SLAMissed
+		current.SLAEligible = &eligible
+		current.SLAMissed = &missed
+	} else {
+		current.SLAEligible = nil
+		current.SLAMissed = nil
+	}
+}
+
+type storedIntervalNetworkPhasesEnvelope struct {
+	AvgDNSMs        *float64        `json:"avg_dns_ms,omitempty"`
+	AvgConnectMs    *float64        `json:"avg_connect_ms,omitempty"`
+	AvgTLSMs        *float64        `json:"avg_tls_ms,omitempty"`
+	AvgTTFBMs       *float64        `json:"avg_ttfb_ms,omitempty"`
+	AvgWaitMs       *float64        `json:"avg_wait_ms,omitempty"`
+	AvgServerMs     *float64        `json:"avg_server_ms,omitempty"`
+	AvgNoResponseMs *float64        `json:"avg_no_response_ms,omitempty"`
+	PhaseObserved   json.RawMessage `json:"phase_observed,omitempty"`
+	SLAEligible     *int64          `json:"sla_eligible,omitempty"`
+	SLAMissed       *int64          `json:"sla_missed,omitempty"`
+}
+
+func marshalIntervalNetworkPhasesAndSLA(phases *IntervalNetworkPhasesRecord, slaEligible, slaMissed *int64) (any, error) {
+	hasSLA := slaEligible != nil && slaMissed != nil
+	if phases == nil && !hasSLA {
+		return nil, nil
+	}
+	var env storedIntervalNetworkPhasesEnvelope
+	if phases != nil {
+		dns, connect, tls, ttfb, wait := phases.AvgDNSMs, phases.AvgConnectMs, phases.AvgTLSMs, phases.AvgTTFBMs, phases.AvgWaitMs
+		env.AvgDNSMs = &dns
+		env.AvgConnectMs = &connect
+		env.AvgTLSMs = &tls
+		env.AvgTTFBMs = &ttfb
+		env.AvgWaitMs = &wait
+		env.AvgServerMs = phases.AvgServerMs
+		env.AvgNoResponseMs = phases.AvgNoResponseMs
+		env.PhaseObserved = phases.PhaseObserved
+	}
+	if hasSLA {
+		eligible, missed := *slaEligible, *slaMissed
+		env.SLAEligible = &eligible
+		env.SLAMissed = &missed
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		return nil, err
+	}
+	return string(raw), nil
+}
+
+func unmarshalIntervalNetworkPhasesAndSLA(raw string) (*IntervalNetworkPhasesRecord, *int64, *int64, error) {
+	var env storedIntervalNetworkPhasesEnvelope
+	if err := json.Unmarshal([]byte(raw), &env); err != nil {
+		return nil, nil, nil, err
+	}
+	var slaEligible, slaMissed *int64
+	if env.SLAEligible != nil && env.SLAMissed != nil {
+		eligible, missed := *env.SLAEligible, *env.SLAMissed
+		slaEligible = &eligible
+		slaMissed = &missed
+	}
+	trimmedObserved := strings.TrimSpace(string(env.PhaseObserved))
+	hasObserved := trimmedObserved != "" && trimmedObserved != "null"
+	hasPhases := env.AvgDNSMs != nil || env.AvgConnectMs != nil || env.AvgTLSMs != nil ||
+		env.AvgTTFBMs != nil || env.AvgWaitMs != nil || env.AvgServerMs != nil ||
+		env.AvgNoResponseMs != nil || hasObserved
+	if !hasPhases {
+		return nil, slaEligible, slaMissed, nil
+	}
+	floatVal := func(ptr *float64) float64 {
+		if ptr == nil {
+			return 0
+		}
+		return *ptr
+	}
+	phases := &IntervalNetworkPhasesRecord{
+		AvgDNSMs:        floatVal(env.AvgDNSMs),
+		AvgConnectMs:    floatVal(env.AvgConnectMs),
+		AvgTLSMs:        floatVal(env.AvgTLSMs),
+		AvgTTFBMs:       floatVal(env.AvgTTFBMs),
+		AvgWaitMs:       floatVal(env.AvgWaitMs),
+		AvgServerMs:     env.AvgServerMs,
+		AvgNoResponseMs: env.AvgNoResponseMs,
+	}
+	if hasObserved {
+		phases.PhaseObserved = env.PhaseObserved
+	}
+	return phases, slaEligible, slaMissed, nil
 }
 
 func persistedIntervalTransactionName(name string) string {

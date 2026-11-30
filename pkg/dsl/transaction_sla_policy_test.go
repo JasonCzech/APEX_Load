@@ -510,3 +510,44 @@ func TestResolveTransactionSLAPolicySharedParityVectors(t *testing.T) {
 		})
 	}
 }
+
+func TestTransactionSLAJudgeHasActiveTargetAndHasTargetFor(t *testing.T) {
+	var nilJudge *TransactionSLAJudge
+	if nilJudge.HasActiveTarget() || nilJudge.HasTargetFor("Login") {
+		t.Fatal("nil judge must report false")
+	}
+
+	disabledOnly := NewTransactionSLAJudgeFromScriptConfig(&TransactionSLAConfig{
+		Transactions: map[string]TransactionSLATarget{
+			"Login": {Disabled: true},
+		},
+	}, 0)
+	if disabledOnly.HasActiveTarget() || disabledOnly.HasTargetFor("Login") || disabledOnly.HasTargetFor("Other") {
+		t.Fatalf("disabled-only judge unexpectedly active")
+	}
+
+	explicitOnly := NewTransactionSLAJudgeFromScriptConfig(&TransactionSLAConfig{
+		Transactions: map[string]TransactionSLATarget{
+			"Login": {ThresholdMs: floatPtr(500)},
+		},
+	}, 0)
+	if !explicitOnly.HasActiveTarget() {
+		t.Fatal("explicit rule must activate judge")
+	}
+	if !explicitOnly.HasTargetFor(" login ") {
+		t.Fatal("expected case/trim match for Login")
+	}
+	if explicitOnly.HasTargetFor("Checkout") || explicitOnly.HasTargetFor("") || explicitOnly.HasTargetFor("__other__") {
+		t.Fatal("unconfigured/empty/overflow must not have target without default")
+	}
+
+	withDefault := NewTransactionSLAJudgeFromScriptConfig(&TransactionSLAConfig{
+		DefaultThresholdMs: floatPtr(1200),
+		Transactions: map[string]TransactionSLATarget{
+			"Disabled": {Disabled: true},
+		},
+	}, 0)
+	if !withDefault.HasActiveTarget() || !withDefault.HasTargetFor("Checkout") || withDefault.HasTargetFor("Disabled") {
+		t.Fatalf("default+disabled HasTargetFor mismatch")
+	}
+}

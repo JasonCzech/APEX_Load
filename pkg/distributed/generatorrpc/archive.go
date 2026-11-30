@@ -259,6 +259,8 @@ type archiveIntervalSummary struct {
 	ErrorPct            float64                                       `json:"error_pct"`
 	TotalTx             int64                                         `json:"total_transactions"`
 	TotalErrors         int64                                         `json:"total_errors"`
+	SLAEligible         *int64                                        `json:"sla_eligible,omitempty"`
+	SLAMissed           *int64                                        `json:"sla_missed,omitempty"`
 	P50Ms               float64                                       `json:"p50_ms"`
 	P90Ms               float64                                       `json:"p90_ms"`
 	P95Ms               float64                                       `json:"p95_ms"`
@@ -309,17 +311,40 @@ func (summary *archiveIntervalSummary) setNetworkPhases(aggregate *MetricAggrega
 // projection of api.IntervalTransactionMetrics. Count includes all attempts,
 // Errors is a subset of Count, and TPS is the successful transaction rate.
 type archiveIntervalTransactionMetrics struct {
-	Name   string  `json:"name"`
-	TPS    float64 `json:"tps"`
-	Count  int64   `json:"count"`
-	Errors int64   `json:"errors"`
-	AvgMs  float64 `json:"avg_ms"`
+	Name        string  `json:"name"`
+	TPS         float64 `json:"tps"`
+	Count       int64   `json:"count"`
+	Errors      int64   `json:"errors"`
+	AvgMs       float64 `json:"avg_ms"`
+	SLAEligible *int64  `json:"sla_eligible,omitempty"`
+	SLAMissed   *int64  `json:"sla_missed,omitempty"`
 }
 
 const (
 	maxArchiveIntervalSummaryTransactions     = 512
 	archiveIntervalSummaryTransactionOverflow = "__other__"
 )
+
+func archiveSLACountFromBatch(batch *pb.MetricsBatch, eligible bool) *int64 {
+	if batch == nil || batch.GetTransactionSlaCountsVersion() != CurrentTransactionSLACountsVersion {
+		return nil
+	}
+	var raw *int64
+	if batch.SlaEligible != nil && batch.SlaMissed != nil {
+		if eligible {
+			raw = batch.SlaEligible
+		} else {
+			raw = batch.SlaMissed
+		}
+	} else if fm := batch.GetFleetMetrics(); fm != nil && fm.SlaEligible != nil && fm.SlaMissed != nil {
+		if eligible {
+			raw = fm.SlaEligible
+		} else {
+			raw = fm.SlaMissed
+		}
+	}
+	return cloneInt64Ptr(raw)
+}
 
 func archiveIntervalTransactionName(name string) string {
 	if name = strings.TrimSpace(scrub.ValueLabel(name, scrub.Policy{})); name != "" {
@@ -329,21 +354,33 @@ func archiveIntervalTransactionName(name string) string {
 }
 
 func archiveSummaryTransactionsFromBatch(values []*pb.MetricAggregate) map[string]*archiveIntervalTransactionMetrics {
+	return archiveSummaryTransactionsFromBatchWithVersion(values, 0)
+}
+
+func archiveSummaryTransactionsFromBatchWithVersion(values []*pb.MetricAggregate, slaCountsVersion uint32) map[string]*archiveIntervalTransactionMetrics {
 	if len(values) == 0 {
 		return nil
 	}
+	keepSLA := slaCountsVersion == CurrentTransactionSLACountsVersion
 	metrics := make(map[string]*archiveIntervalTransactionMetrics, len(values))
 	for _, value := range values {
 		if value == nil {
 			continue
 		}
 		name := archiveIntervalTransactionName(value.GetName())
+		var slaEligible, slaMissed *int64
+		if keepSLA && name != archiveIntervalSummaryTransactionOverflow && strings.TrimSpace(value.GetName()) != metricOverflowSeries && value.SlaEligible != nil && value.SlaMissed != nil {
+			slaEligible = cloneInt64Ptr(value.SlaEligible)
+			slaMissed = cloneInt64Ptr(value.SlaMissed)
+		}
 		mergeArchiveIntervalTransactionMetric(metrics, name, &archiveIntervalTransactionMetrics{
-			Name:   name,
-			TPS:    value.GetTps(),
-			Count:  value.GetCount(),
-			Errors: value.GetErrors(),
-			AvgMs:  value.GetAvgMs(),
+			Name:        name,
+			TPS:         value.GetTps(),
+			Count:       value.GetCount(),
+			Errors:      value.GetErrors(),
+			AvgMs:       value.GetAvgMs(),
+			SLAEligible: slaEligible,
+			SLAMissed:   slaMissed,
 		})
 	}
 	return compactArchiveIntervalTransactions(metrics)
@@ -358,6 +395,13 @@ func mergeArchiveIntervalTransactionMetric(destination map[string]*archiveInterv
 	if current == nil {
 		copy := *incoming
 		copy.Name = name
+		if name == archiveIntervalSummaryTransactionOverflow || copy.SLAEligible == nil || copy.SLAMissed == nil {
+			copy.SLAEligible = nil
+			copy.SLAMissed = nil
+		} else {
+			copy.SLAEligible = cloneInt64Ptr(copy.SLAEligible)
+			copy.SLAMissed = cloneInt64Ptr(copy.SLAMissed)
+		}
 		destination[name] = &copy
 		return
 	}
@@ -369,6 +413,17 @@ func mergeArchiveIntervalTransactionMetric(destination map[string]*archiveInterv
 	current.TPS += incoming.TPS
 	current.Count = combinedCount
 	current.Errors += incoming.Errors
+	if name != archiveIntervalSummaryTransactionOverflow &&
+		current.SLAEligible != nil && current.SLAMissed != nil &&
+		incoming.SLAEligible != nil && incoming.SLAMissed != nil {
+		eligible := *current.SLAEligible + *incoming.SLAEligible
+		missed := *current.SLAMissed + *incoming.SLAMissed
+		current.SLAEligible = &eligible
+		current.SLAMissed = &missed
+	} else {
+		current.SLAEligible = nil
+		current.SLAMissed = nil
+	}
 }
 
 func compactArchiveIntervalTransactions(metrics map[string]*archiveIntervalTransactionMetrics) map[string]*archiveIntervalTransactionMetrics {

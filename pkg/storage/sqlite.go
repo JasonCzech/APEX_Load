@@ -216,6 +216,8 @@ type IntervalSummaryRecord struct {
 	ErrorPct                 float64                                `json:"error_pct"`
 	TotalTx                  int64                                  `json:"total_transactions"`
 	TotalErrors              int64                                  `json:"total_errors"`
+	SLAEligible              *int64                                 `json:"sla_eligible,omitempty"`
+	SLAMissed                *int64                                 `json:"sla_missed,omitempty"`
 	P50Ms                    float64                                `json:"p50_ms"`
 	P90Ms                    float64                                `json:"p90_ms"`
 	P95Ms                    float64                                `json:"p95_ms"`
@@ -265,11 +267,13 @@ type IntervalNetworkPhasesRecord struct {
 // attempts, Errors is a subset of Count, and TPS is the successful transaction
 // rate for the interval.
 type IntervalTransactionRecord struct {
-	Name   string  `json:"name"`
-	TPS    float64 `json:"tps"`
-	Count  int64   `json:"count"`
-	Errors int64   `json:"errors"`
-	AvgMs  float64 `json:"avg_ms"`
+	Name        string  `json:"name"`
+	TPS         float64 `json:"tps"`
+	Count       int64   `json:"count"`
+	Errors      int64   `json:"errors"`
+	AvgMs       float64 `json:"avg_ms"`
+	SLAEligible *int64  `json:"sla_eligible,omitempty"`
+	SLAMissed   *int64  `json:"sla_missed,omitempty"`
 }
 
 // sqliteDSN adds pragmas for integrity and the controller's high-read,

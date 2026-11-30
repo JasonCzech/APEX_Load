@@ -2398,6 +2398,8 @@ func intervalSummaryRecordToLiveMetrics(record storage.IntervalSummaryRecord) *L
 		ErrorPct:            record.ErrorPct,
 		TotalTx:             record.TotalTx,
 		TotalErrors:         record.TotalErrors,
+		SLAEligible:         cloneInt64Ptr(record.SLAEligible),
+		SLAMissed:           cloneInt64Ptr(record.SLAMissed),
 		P50Ms:               record.P50Ms,
 		P90Ms:               record.P90Ms,
 		P95Ms:               record.P95Ms,
@@ -2445,12 +2447,19 @@ func intervalTransactionRecordsToLiveMetrics(records map[string]*storage.Interva
 		if record == nil {
 			continue
 		}
+		var slaEligible, slaMissed *int64
+		if record.SLAEligible != nil && record.SLAMissed != nil {
+			slaEligible = cloneInt64Ptr(record.SLAEligible)
+			slaMissed = cloneInt64Ptr(record.SLAMissed)
+		}
 		transactions[name] = &TxMetrics{
-			Name:   record.Name,
-			TPS:    record.TPS,
-			Count:  record.Count,
-			Errors: record.Errors,
-			AvgMs:  record.AvgMs,
+			Name:        record.Name,
+			TPS:         record.TPS,
+			Count:       record.Count,
+			Errors:      record.Errors,
+			SLAEligible: slaEligible,
+			SLAMissed:   slaMissed,
+			AvgMs:       record.AvgMs,
 		}
 	}
 	if len(transactions) == 0 {

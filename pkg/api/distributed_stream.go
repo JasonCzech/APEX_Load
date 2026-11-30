@@ -1634,6 +1634,10 @@ func (b *distributedExecutionBackend) storeRemoteMetricsBatchOnly(tr *TestRunner
 			if len(batch.TransactionResponseTimeSLA) == 0 {
 				batch.TransactionResponseTimeSLA = prior.TransactionResponseTimeSLA
 			}
+			if batch.SLAEligible == nil && batch.SLAMissed == nil && batch.TransactionSLACountsVersion == prior.TransactionSLACountsVersion {
+				batch.SLAEligible = cloneInt64Ptr(prior.SLAEligible)
+				batch.SLAMissed = cloneInt64Ptr(prior.SLAMissed)
+			}
 		}
 	}
 	if prior, ok := test.remoteMetricsBatchesByTarget[target]; ok {
@@ -2184,6 +2188,13 @@ func (b *distributedExecutionBackend) applyRemoteMetricsBatchWithFreshness(tr *T
 				}
 				if len(batch.Groups) == 0 {
 					batch.Groups = prior.Groups
+				}
+				if len(batch.TransactionResponseTimeSLA) == 0 {
+					batch.TransactionResponseTimeSLA = prior.TransactionResponseTimeSLA
+				}
+				if batch.SLAEligible == nil && batch.SLAMissed == nil && batch.TransactionSLACountsVersion == prior.TransactionSLACountsVersion {
+					batch.SLAEligible = cloneInt64Ptr(prior.SLAEligible)
+					batch.SLAMissed = cloneInt64Ptr(prior.SLAMissed)
 				}
 			}
 		}

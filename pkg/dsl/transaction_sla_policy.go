@@ -533,6 +533,32 @@ func (j *TransactionSLAJudge) HasDefault() bool {
 	return j != nil && j.hasDefault && j.defaultThreshold > 0
 }
 
+// HasActiveTarget reports whether any transaction in this judge's group can be
+// judged against a positive response-time target.
+func (j *TransactionSLAJudge) HasActiveTarget() bool {
+	if j == nil {
+		return false
+	}
+	return j.HasDefault() || len(j.orderedRules) > 0
+}
+
+// HasTargetFor reports whether rawName maps to an active SLA target under this
+// judge (false for empty, overflow, disabled entries, or when neither rule nor
+// default applies).
+func (j *TransactionSLAJudge) HasTargetFor(rawName string) bool {
+	if j == nil {
+		return false
+	}
+	norm := NormalizeTransactionSLAMetricName(rawName)
+	if norm == "" || norm == "__other__" {
+		return false
+	}
+	if rule, ok := j.rules[strings.ToLower(norm)]; ok {
+		return !rule.disabled && rule.thresholdMs > 0
+	}
+	return j.HasDefault()
+}
+
 // DefaultTarget returns the judge's default target (ms) and required pass share (%).
 func (j *TransactionSLAJudge) DefaultTarget() (thresholdMs, requiredMetPct float64, ok bool) {
 	if !j.HasDefault() {

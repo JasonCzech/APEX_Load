@@ -606,6 +606,19 @@ func boundedTxMetricsMap(in map[string]*TxMetrics, limit int) map[string]*TxMetr
 			continue
 		}
 		clone := *tx
+		clone.SLAEligible = cloneInt64Ptr(tx.SLAEligible)
+		clone.SLAMissed = cloneInt64Ptr(tx.SLAMissed)
+		if len(tx.ByGroup) > 0 {
+			clone.ByGroup = make(map[string]*TransactionGroupShare, len(tx.ByGroup))
+			for group, share := range tx.ByGroup {
+				if share != nil {
+					copied := *share
+					copied.SLAEligible = cloneInt64Ptr(share.SLAEligible)
+					copied.SLAMissed = cloneInt64Ptr(share.SLAMissed)
+					clone.ByGroup[group] = &copied
+				}
+			}
+		}
 		clone.DurationDigest = engine.CloneTDigestSnapshot(tx.DurationDigest)
 		clone.DurationSketch = engine.CloneDurationSketchSnapshot(tx.DurationSketch)
 		out[key] = &clone
@@ -641,6 +654,8 @@ func cloneTxMetricsMap(in map[string]*TxMetrics) map[string]*TxMetrics {
 			continue
 		}
 		clone := *tx
+		clone.SLAEligible = cloneInt64Ptr(tx.SLAEligible)
+		clone.SLAMissed = cloneInt64Ptr(tx.SLAMissed)
 		if tx.ServerTelemetry != nil {
 			telemetry := *tx.ServerTelemetry
 			telemetry.Messaging = telemetry.Messaging.Clone()
@@ -669,6 +684,8 @@ func cloneTxMetricsMap(in map[string]*TxMetrics) map[string]*TxMetrics {
 			for group, share := range tx.ByGroup {
 				if share != nil {
 					copied := *share
+					copied.SLAEligible = cloneInt64Ptr(share.SLAEligible)
+					copied.SLAMissed = cloneInt64Ptr(share.SLAMissed)
 					clone.ByGroup[group] = &copied
 				}
 			}
@@ -1177,6 +1194,8 @@ func cloneLiveMetrics(metrics *LiveMetrics) *LiveMetrics {
 	cloned.MessagingProgress = metrics.MessagingProgress.Clone()
 	cloned.Messaging = protocol.CloneMessagingSummaries(metrics.Messaging)
 	cloned.Transactions = cloneTxMetricsMap(metrics.Transactions)
+	cloned.SLAEligible = cloneInt64Ptr(metrics.SLAEligible)
+	cloned.SLAMissed = cloneInt64Ptr(metrics.SLAMissed)
 	cloned.TransactionResponseTimeSLA = append([]TransactionResponseTimeSLAResult(nil), metrics.TransactionResponseTimeSLA...)
 	cloned.HTTPVersions = cloneRunArchiveHTTPVersionMix(metrics.HTTPVersions)
 	cloned.DependencyHealth = cloneTxMetricsMap(metrics.DependencyHealth)
