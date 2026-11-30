@@ -485,6 +485,27 @@ func TestStagedPlanRunAbortNotificationComesFromTheWrite(t *testing.T) {
 		}
 		expectAborted(t, "staged-reads-fail")
 	})
+
+	// Review round 3: a user's StopTest that runs between this call's
+	// committed write and its tr.mu section ends the cached run (and sends its
+	// own test_aborted); this call must not send a second one.
+	t.Run("a user stop between the commit and the lock", func(t *testing.T) {
+		const id = "staged-user-stop-race"
+		stagedPlanRun(t, runner, store, id, true)
+		userStop := func() {
+			runner.mu.Lock()
+			runner.tests[id].Status = "ABORTED"
+			runner.mu.Unlock()
+		}
+		runner.testStore = &stagedAbortReadFaults{SQLiteStore: store, before: map[int]func(){2: userStop}}
+		if err := abort(id); err != nil {
+			t.Fatalf("abort racing a user stop: %v", err)
+		}
+		expectNoNotification(t, received)
+		if record, err := store.GetTest(id); err != nil || record.Status != "ABORTED" {
+			t.Fatalf("staged run row = %+v, %v; want ABORTED", record, err)
+		}
+	})
 	runner.testStore = store
 
 	t.Run("the term is lost between the commit and the send", func(t *testing.T) {

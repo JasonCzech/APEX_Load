@@ -110,6 +110,13 @@ func (tr *TestRunner) adoptedRunFailoverGapStart(ctx context.Context, candidate 
 // stamped its armed_at with that successor's planning time, so it is never
 // read; nor is the checkpoint this pass builds from the journal. Zero when the
 // record holds neither.
+//
+// One case cannot be told apart: an ordinary checkpoint that an older
+// release's successor promoted from a journal carries that successor's
+// planning time (the older promotion re-stamped armed_at). If that successor
+// was lost before it adopted and the history read then fails, the gap starts
+// at its planning time and is understated. Only a rolling upgrade from such a
+// release meets it, and only with a failed history read.
 func lostTermArmedAt(record string) time.Time {
 	if checkpoint, present, err := decodeRunContinuityCheckpoint(record); err == nil {
 		if !present {

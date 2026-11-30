@@ -548,10 +548,16 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 			if test.cancel != nil {
 				test.cancel()
 			}
-			if tr.testStore == nil && terminalStatus == "ABORTED" && test.Status == terminalStatus {
-				// Without a store the run's in-memory status is the only
-				// record: already ended here, its notification was sent.
+			if terminalStatus == "ABORTED" && isTerminalTestStatus(test.Status) {
+				// The owned run already ended here: whoever ended it did so
+				// holding tr.mu and sent its own notification. Without a store
+				// that is an earlier call of this one; with a store it is also
+				// a user's StopTest that ran between this call's committed
+				// write and this lock (its full-row save is fenced only by the
+				// lease, so it succeeds on the row this call just ended).
+				// Either way this call sends nothing.
 				transitioned = false
+				owed = nil
 			}
 			test.Status = terminalStatus
 			test.Error = detail
