@@ -278,6 +278,13 @@ func (s *ProtectedSourceSessionStore) DeleteExpired(now time.Time) (int64, error
 	return s.Records.DeleteExpiredProtectedSourceSecretSessions(now.UTC())
 }
 
+// ProtectedSourceSessionKeyAAD is what binds a stored protected-source
+// session's wrapped data key. It lets a wrapping-key check open the data key
+// without reading the session.
+func ProtectedSourceSessionKeyAAD(id, projectID, actor string, expiresAt time.Time) []byte {
+	return protectedSourceSessionAAD(id, projectID, actor, expiresAt)
+}
+
 func protectedSourceSessionAAD(id, projectID, actor string, expiresAt time.Time) []byte {
 	return []byte("apexload/source-secret-session/v1\x00" + strings.TrimSpace(projectID) + "\x00" +
 		strings.TrimSpace(id) + "\x00" + strings.TrimSpace(actor) + "\x00" +

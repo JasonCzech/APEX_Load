@@ -581,20 +581,33 @@ Fix the key's state or the controller identity's permission to encrypt and
 decrypt with it.
 
 The first controller to start records the first canary, after trying its keys
-on what the installation already sealed (what stored runs sealed, active runs'
-adoption tokens first, at most 16 items, and the authoring receipt key). What a
+on what the installation already sealed: what stored runs sealed (active runs'
+adoption tokens first, at most 16 items), the two newest wrapped data keys of
+each other store the same key seals (at most 16 in all: encrypted project and
+application secrets, unexpired protected-source sessions, business keys, run
+and project live tables, and cluster and cloud connection credentials), and the
+authoring receipt key. Only the wrapped data keys are opened, never the values
+they seal, and the whole probe is bounded to a minute (a probe that runs out of
+time is retried like a key service that cannot be reached). Import artifacts
+(files under the protected import root) and the AI agent and administrator
+support credentials are not sampled. What a
 run sealed is its adoption token, its sealed pinned secrets' key, and the tokens
 and pinned-secret keys an evacuation journal in its record nests. It records
 nothing and refuses to lead when every configured key refuses an active run's
-token, or when none of the sealed data opens and something a run sealed (active
-or ended) refuses the keys, or an active run's token cannot be opened by any of
-them for a reason of its own (the previous key that sealed it is refused by its
-key service, or it lacks its KMS encryption context)
+token, or when none of the sealed data opens and something a run or a store
+sealed (an active or ended run, a stored secret, session, business key, live
+table or connection credential) refuses the keys, or an active run's token
+cannot be opened by any of them for a reason of its own (the previous key that
+sealed it is refused by its key service, or it lacks its KMS encryption context)
 (`reason: wrapping_key_unverified_sealed_data`); any other item of that kind is
-skipped. Either this controller has the
+skipped. An installation that upgrades with only fail-policy run history (no
+sealed adoption tokens) is therefore still judged by its stored secrets and
+credentials: a replica with the wrong key that checks first is refused instead
+of defining the installation's key. Either this controller has the
 wrong key, or the installation's key was replaced on purpose and the old data is
 unreadable, which only a rebind (below) accepts. When some of the data opens, an
-ended run's token or any other item that refuses the key only logs a warning.
+ended run's token, a stored item or any other item that refuses the key only
+logs a warning.
 Only an active run's own adoption token refuses a key on its own: it is sealed
 again by every arm. Pinned secrets carried from an earlier arm and what an
 evacuation journal nests (copies of an earlier arm's) are not, so they may predate a deliberate
@@ -609,7 +622,27 @@ contended unverified, before a first check completed) counts through its sealed
 pinned secrets, and one that pinned no secrets counts for nothing. The authoring receipt
 key alone never refuses a key, it only logs a warning: it is sealed once and
 never again, so it predates any key change made since. With no sealed data at
-all, the first controller's key defines the installation.
+all, the first controller's key defines the installation. The check proves that
+a controller's key is one the installation accepted, not that it opens every
+sealed item: data sealed under a key no controller has configured any more stays
+unreadable.
+
+A controller of an HA installation with no wrapping key configured opens nothing
+sealed. It does not contend for execution leadership while the installation has
+a key canary or, with none, sealed data (what a stored run sealed, or a wrapped
+data key of a store above): it logs `refusing execution leadership: this
+controller has no wrapping key` with the remediation and reports `not_ready`
+(`reason: wrapping_key_missing`), rechecking every 30 seconds. Configure the
+installation's key on it. An installation that never used a key is unaffected,
+as is a single-active controller (no `APEXLOAD_CONTROLLER_HA`), which makes no
+wrapping key check at all. A controller without a key that contends keeps
+checking every 30 seconds: once a keyed controller records a canary, it stops
+contending (a leading one steps down). To run an HA installation without a key
+on purpose, accepting that what its key sealed can no longer be opened, stop
+the other controllers and start one without a key once with
+`APEXLOAD_WRAPPING_KEY_REBIND=1`: the canaries are replaced by a keyless marker
+that lets controllers without a key contend, until a keyed controller's first
+check records a canary over it.
 
 To rotate the wrapping key, roll out twice, on every controller:
 
@@ -671,7 +704,7 @@ confirm they stopped.
 
 The `metadata_store` check reports one reason. `not_ready` reasons, in order:
 `wrapping_key_configuration_invalid`, `wrapping_key_unverified_sealed_data`,
-`wrapping_key_refused`, `wrapping_key_mismatch`; while
+`wrapping_key_refused`, `wrapping_key_missing`, `wrapping_key_mismatch`; while
 `APEXLOAD_WRAPPING_KEY_REBIND` is set their message says so as well. `degraded`
 reasons, in order: `wrapping_key_rebind_set`, `wrapping_key_unverified`,
 `wrapping_key_refused` (a refusal seen while contending or leading) or else
