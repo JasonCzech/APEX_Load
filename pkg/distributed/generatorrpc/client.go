@@ -244,14 +244,14 @@ type MetricsBatch struct {
 	SLAEligible                 *int64
 	SLAMissed                   *int64
 	PropertyMetrics             []MetricAggregate
-	RegionMetrics              []MetricAggregate
-	Browser                    *BrowserMetrics
-	BrowserByDevice            []BrowserDeviceMetrics
-	Groups                     []GroupMetric
-	LifecycleState             string
-	LifecycleError             string
-	Telemetry                  *MetricsTelemetry
-	TransactionResponseTimeSLA []TransactionResponseTimeSLACompliance
+	RegionMetrics               []MetricAggregate
+	Browser                     *BrowserMetrics
+	BrowserByDevice             []BrowserDeviceMetrics
+	Groups                      []GroupMetric
+	LifecycleState              string
+	LifecycleError              string
+	Telemetry                   *MetricsTelemetry
+	TransactionResponseTimeSLA  []TransactionResponseTimeSLACompliance
 	// HTTPVersionMix is the generator's run-to-date HTTP version mix; nil
 	// from older generators or before any HTTP action.
 	HTTPVersionMix              *protocol.HTTPVersionMix

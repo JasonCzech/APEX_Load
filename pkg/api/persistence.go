@@ -1811,13 +1811,13 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 			Assignment:                           cloneGeneratorAssignmentSettings(group.Assignment),
 			TransactionResponseTimeSLAMs:         cloneFloat64Ptr(group.TransactionResponseTimeSLAMs),
 			scenarioTransactionResponseTimeSLAMs: scenarioSLABlanket,
-			InitStrategy:                 group.Initialization,
-			ParameterOverrides:           dsl.CloneParameterPatches(group.ParameterOverrides),
-			runtimeSecretScope:           test.ID,
-			literalRuntimeIdentities:     literalIdentities,
-			iterationCompletion:          test.TerminationMode == dsl.TerminationIterations,
-			linkedRowsSource:             linkedRowsSource,
-			dataBindings:                 cloneScenarioDataPoolBindings(test.DataPools),
+			InitStrategy:                         group.Initialization,
+			ParameterOverrides:                   dsl.CloneParameterPatches(group.ParameterOverrides),
+			runtimeSecretScope:                   test.ID,
+			literalRuntimeIdentities:             literalIdentities,
+			iterationCompletion:                  test.TerminationMode == dsl.TerminationIterations,
+			linkedRowsSource:                     linkedRowsSource,
+			dataBindings:                         cloneScenarioDataPoolBindings(test.DataPools),
 		})
 	}
 	// The recompile enforces project feature gates the way creation does, so

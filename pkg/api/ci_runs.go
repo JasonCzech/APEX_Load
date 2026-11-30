@@ -174,26 +174,26 @@ type ciRunMetadata struct {
 }
 
 type ciRunResponse struct {
-	MonitoringStatus     string                       `json:"monitoring_status,omitempty"`
-	MonitorRuleResults   []analysis.MonitorRuleResult `json:"monitor_rule_results,omitempty"`
-	MonitoringIncomplete bool                         `json:"-"`
-	SchemaVersion        int                          `json:"schema_version"`
-	TestID               string                       `json:"test_id"`
-	Status               string                       `json:"status"`
-	Outcome              string                       `json:"outcome"`
+	MonitoringStatus                  string                             `json:"monitoring_status,omitempty"`
+	MonitorRuleResults                []analysis.MonitorRuleResult       `json:"monitor_rule_results,omitempty"`
+	MonitoringIncomplete              bool                               `json:"-"`
+	SchemaVersion                     int                                `json:"schema_version"`
+	TestID                            string                             `json:"test_id"`
+	Status                            string                             `json:"status"`
+	Outcome                           string                             `json:"outcome"`
 	SLAEvaluated                      bool                               `json:"sla_evaluated"`
 	SLABreached                       bool                               `json:"sla_breached"`
 	SLADetails                        []string                           `json:"sla_details,omitempty"`
 	TransactionResponseTimeSLAResults []TransactionResponseTimeSLAResult `json:"transaction_response_time_sla_results,omitempty"`
-	Transactions         int64                        `json:"transactions"`
-	Errors               int64                        `json:"errors"`
-	TPS                  float64                      `json:"tps"`
-	DurationMs           int64                        `json:"duration_ms"`
-	ResultsPresent       bool                         `json:"results_present"`
-	StatusURL            string                       `json:"status_url"`
-	ReportURL            string                       `json:"report_url"`
-	CheckURL             string                       `json:"check_url,omitempty"`
-	Error                string                       `json:"error,omitempty"`
+	Transactions                      int64                              `json:"transactions"`
+	Errors                            int64                              `json:"errors"`
+	TPS                               float64                            `json:"tps"`
+	DurationMs                        int64                              `json:"duration_ms"`
+	ResultsPresent                    bool                               `json:"results_present"`
+	StatusURL                         string                             `json:"status_url"`
+	ReportURL                         string                             `json:"report_url"`
+	CheckURL                          string                             `json:"check_url,omitempty"`
+	Error                             string                             `json:"error,omitempty"`
 
 	terminalEvidenceChecked  bool `json:"-"`
 	terminalEvidenceVerified bool `json:"-"`
@@ -1002,7 +1002,7 @@ func validateCIRunRequest(req ciRunCreateRequest, policy storage.GitHubActionsPo
 			return fmt.Errorf("execution.variables[%q] is invalid or too large", key)
 		}
 	}
-	hasScriptSLA := script != nil && dsl.TransactionSLAConfigHasJudgedTarget(script.Config.TransactionSLA)
+	hasScriptSLA := dsl.TransactionSLAConfigHasJudgedTarget(script.Config.TransactionSLA)
 	if req.Goals.RequireSLA && !req.Goals.evaluated() && !hasScriptSLA {
 		return fmt.Errorf("goals.require_sla is true but no SLA threshold was supplied")
 	}

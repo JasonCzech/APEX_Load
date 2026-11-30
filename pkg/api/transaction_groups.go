@@ -73,10 +73,10 @@ func groupTransactionShareFromAction(am *engine.ActionMetrics, window time.Durat
 		SLAEligible: cloneInt64Ptr(am.SLAEligible),
 		SLAMissed:   cloneInt64Ptr(am.SLAMissed),
 		AvgMs:       float64(am.AvgDuration.Microseconds()) / 1000.0,
-		P50Ms:  float64(am.P50.Microseconds()) / 1000.0,
-		P90Ms:  float64(am.P90.Microseconds()) / 1000.0,
-		P95Ms:  float64(am.P95.Microseconds()) / 1000.0,
-		P99Ms:  float64(am.P99.Microseconds()) / 1000.0,
+		P50Ms:       float64(am.P50.Microseconds()) / 1000.0,
+		P90Ms:       float64(am.P90.Microseconds()) / 1000.0,
+		P95Ms:       float64(am.P95.Microseconds()) / 1000.0,
+		P99Ms:       float64(am.P99.Microseconds()) / 1000.0,
 	}
 }
 
@@ -93,9 +93,9 @@ func groupTransactionShareFromAggregate(aggregate generatorrpc.MetricAggregate) 
 		SLAEligible: cloneInt64Ptr(aggregate.SLAEligible),
 		SLAMissed:   cloneInt64Ptr(aggregate.SLAMissed),
 		AvgMs:       aggregate.AvgMs,
-		P50Ms:  aggregate.P50Ms,
-		P90Ms:  aggregate.P90Ms,
-		P95Ms:  aggregate.P95Ms,
-		P99Ms:  aggregate.P99Ms,
+		P50Ms:       aggregate.P50Ms,
+		P90Ms:       aggregate.P90Ms,
+		P95Ms:       aggregate.P95Ms,
+		P99Ms:       aggregate.P99Ms,
 	}
 }

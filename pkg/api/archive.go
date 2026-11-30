@@ -1013,20 +1013,20 @@ type BrowserResourceTiming struct {
 }
 
 type RunArchiveSummaryPoint struct {
-	BrowserDocuments       *protocol.BrowserDocumentSummary `json:"browser_documents,omitempty"`
-	Timestamp              time.Time                        `json:"timestamp"`
-	ActiveVUsers           int64                            `json:"active_vusers"`
-	TPS                    float64                          `json:"tps"`
-	TargetTPS              float64                          `json:"target_tps,omitempty"`
-	ThroughputGapPct       float64                          `json:"throughput_gap_pct,omitempty"`
-	ThroughputTargetMissed bool                             `json:"throughput_target_missed,omitempty"`
-	ErrorPct               float64                          `json:"error_pct"`
-	P95Ms                  float64                          `json:"p95_ms"`
-	PercentileQuality      string                           `json:"percentile_quality,omitempty"`
-	TotalTx                int64                                     `json:"total_transactions"`
-	TotalErrors            int64                                     `json:"total_errors"`
-	SLAEligible            *int64                                    `json:"sla_eligible,omitempty"`
-	SLAMissed              *int64                                    `json:"sla_missed,omitempty"`
+	BrowserDocuments       *protocol.BrowserDocumentSummary             `json:"browser_documents,omitempty"`
+	Timestamp              time.Time                                    `json:"timestamp"`
+	ActiveVUsers           int64                                        `json:"active_vusers"`
+	TPS                    float64                                      `json:"tps"`
+	TargetTPS              float64                                      `json:"target_tps,omitempty"`
+	ThroughputGapPct       float64                                      `json:"throughput_gap_pct,omitempty"`
+	ThroughputTargetMissed bool                                         `json:"throughput_target_missed,omitempty"`
+	ErrorPct               float64                                      `json:"error_pct"`
+	P95Ms                  float64                                      `json:"p95_ms"`
+	PercentileQuality      string                                       `json:"percentile_quality,omitempty"`
+	TotalTx                int64                                        `json:"total_transactions"`
+	TotalErrors            int64                                        `json:"total_errors"`
+	SLAEligible            *int64                                       `json:"sla_eligible,omitempty"`
+	SLAMissed              *int64                                       `json:"sla_missed,omitempty"`
 	Transactions           map[string]RunArchiveSummaryTransactionPoint `json:"transactions,omitempty"`
 }
 

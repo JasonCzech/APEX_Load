@@ -510,23 +510,23 @@ func validateControllerURL(raw string) error {
 }
 
 type CIResult struct {
-	MonitoringStatus   string                       `json:"monitoring_status,omitempty"`
-	MonitorRuleResults []analysis.MonitorRuleResult `json:"monitor_rule_results,omitempty"`
-	SchemaVersion      int                          `json:"schema_version"`
-	Outcome            string                       `json:"outcome"`
-	TestID             string                       `json:"test_id,omitempty"`
-	Status             string                       `json:"status"`
+	MonitoringStatus                  string                                         `json:"monitoring_status,omitempty"`
+	MonitorRuleResults                []analysis.MonitorRuleResult                   `json:"monitor_rule_results,omitempty"`
+	SchemaVersion                     int                                            `json:"schema_version"`
+	Outcome                           string                                         `json:"outcome"`
+	TestID                            string                                         `json:"test_id,omitempty"`
+	Status                            string                                         `json:"status"`
 	SLAEvaluated                      bool                                           `json:"sla_evaluated"`
 	SLABreached                       bool                                           `json:"sla_breached"`
 	SLADetails                        []string                                       `json:"sla_details,omitempty"`
 	TransactionResponseTimeSLAResults []runcontract.TransactionResponseTimeSLAResult `json:"transaction_response_time_sla_results,omitempty"`
-	Transactions       int64                        `json:"transactions"`
-	Errors             int64                        `json:"errors"`
-	TPS                float64                      `json:"tps"`
-	DurationMS         int64                        `json:"duration_ms"`
-	ReportURL          string                       `json:"report_url,omitempty"`
-	CheckURL           string                       `json:"check_url,omitempty"`
-	Message            string                       `json:"message,omitempty"`
+	Transactions                      int64                                          `json:"transactions"`
+	Errors                            int64                                          `json:"errors"`
+	TPS                               float64                                        `json:"tps"`
+	DurationMS                        int64                                          `json:"duration_ms"`
+	ReportURL                         string                                         `json:"report_url,omitempty"`
+	CheckURL                          string                                         `json:"check_url,omitempty"`
+	Message                           string                                         `json:"message,omitempty"`
 
 	// Validity is the controller's run validity verdict and the project's
 	// CI validity gate.
@@ -1697,7 +1697,7 @@ func ciResultFromResponse(response *CIRunResponse) CIResult {
 		MonitoringStatus: response.MonitoringStatus, MonitorRuleResults: append([]analysis.MonitorRuleResult(nil), response.MonitorRuleResults...), SchemaVersion: ciSchemaVersion, Outcome: response.Outcome, TestID: response.TestID, Status: response.Status,
 		SLAEvaluated: response.SLAEvaluated, SLABreached: response.SLABreached, SLADetails: append([]string(nil), response.SLADetails...),
 		TransactionResponseTimeSLAResults: append([]runcontract.TransactionResponseTimeSLAResult(nil), response.TransactionResponseTimeSLAResults...),
-		Transactions: transactions, Errors: errorsCount, TPS: tps,
+		Transactions:                      transactions, Errors: errorsCount, TPS: tps,
 		DurationMS: durationMS, ReportURL: response.ReportURL, CheckURL: response.CheckURL, Message: response.Error,
 		Validity: response.Validity.clone(), TelemetryVerdict: response.TelemetryVerdict.clone(), RootCause: response.RootCause.clone(),
 		TelemetryBudgetPolicyID:  response.TelemetryBudgetPolicyID,

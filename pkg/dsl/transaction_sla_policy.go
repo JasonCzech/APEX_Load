@@ -38,11 +38,11 @@ type ResolvedTransactionSLAEntry struct {
 // ResolvedTransactionSLAPolicy is the frozen per-group SLA configuration saved on
 // TestGroup / archive manifests and compiled into the shipped script copy.
 type ResolvedTransactionSLAPolicy struct {
-	DefaultThresholdMs          *float64                                `json:"default_threshold_ms,omitempty"`
-	DefaultRequiredMetPct       float64                                 `json:"default_required_met_pct"`
-	DefaultThresholdSource      string                                  `json:"default_threshold_source,omitempty"`
-	DefaultRequiredMetPctSource string                                  `json:"default_required_met_pct_source,omitempty"`
-	Transactions                map[string]ResolvedTransactionSLAEntry  `json:"transactions,omitempty"`
+	DefaultThresholdMs          *float64                               `json:"default_threshold_ms,omitempty"`
+	DefaultRequiredMetPct       float64                                `json:"default_required_met_pct"`
+	DefaultThresholdSource      string                                 `json:"default_threshold_source,omitempty"`
+	DefaultRequiredMetPctSource string                                 `json:"default_required_met_pct_source,omitempty"`
+	Transactions                map[string]ResolvedTransactionSLAEntry `json:"transactions,omitempty"`
 }
 
 // TransactionSLALayer describes one override row's contribution to
@@ -430,7 +430,7 @@ const (
 	TransactionSLANotJudged                                    // Disabled or no resolved threshold
 	TransactionSLAExcludedError                                // Failed transaction excluded from pass/miss denominator
 	TransactionSLAMet                                          // Success and durationMs <= thresholdMs
-	TransactionSLAMissed                                         // Success and durationMs > thresholdMs
+	TransactionSLAMissed                                       // Success and durationMs > thresholdMs
 )
 
 // TransactionSLADecision carries both the sample judgement and the canonical

@@ -168,8 +168,8 @@ type TestGroupRuntimeSettingsView struct {
 	EffectiveSettings        *RuntimeSettingsOverride        `json:"effective_settings,omitempty"`
 	EmittingTransactionNames []string                        `json:"emitting_transaction_names,omitempty"`
 	ImportedRuntimeSource    *TestGroupImportedRuntimeSource `json:"imported_runtime_source,omitempty"`
-	ProjectID             string                          `json:"-"`
-	TestName              string                          `json:"-"`
+	ProjectID                string                          `json:"-"`
+	TestName                 string                          `json:"-"`
 }
 
 type TestGroupImportedRuntimeDisposition struct {
@@ -747,9 +747,9 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		InitStrategy:                         oldGroup.Initialization,
 		TransactionResponseTimeSLAMs:         cloneFloat64Ptr(oldGroup.TransactionResponseTimeSLAMs),
 		scenarioTransactionResponseTimeSLAMs: scenarioSLABlanket,
-		dataBindings:                 cloneScenarioDataPoolBindings(test.DataPools),
-		runtimeSecretScope:           test.ID,
-		iterationCompletion:          test.TerminationMode == dsl.TerminationIterations,
+		dataBindings:                         cloneScenarioDataPoolBindings(test.DataPools),
+		runtimeSecretScope:                   test.ID,
+		iterationCompletion:                  test.TerminationMode == dsl.TerminationIterations,
 		// A plan entry run keeps its root row's plain usernames literal, as
 		// creation and restore compile it.
 		literalRuntimeIdentities: managedTestLiteralRuntimeIdentities(test),

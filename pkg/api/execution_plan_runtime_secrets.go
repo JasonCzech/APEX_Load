@@ -1060,8 +1060,8 @@ var jsonUnmarshalerType = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
 // letter case as one name (HTTP header names, gRPC metadata keys), so
 // case-variant keys there collide like struct fields.
 var executionPlanCaseInsensitiveMaps = map[string]bool{
-	"http.default_headers":       true,
-	"grpc.metadata":              true,
+	"http.default_headers":         true,
+	"grpc.metadata":                true,
 	"transaction_sla.transactions": true,
 }
 

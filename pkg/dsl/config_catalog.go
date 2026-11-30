@@ -128,9 +128,9 @@ type ConfigFieldMeta struct {
 }
 
 var (
-	allScopes          = []string{ConfigScopeImport, ConfigScopeAuthor, ConfigScopeDebug, ConfigScopeScenario}
+	allScopes           = []string{ConfigScopeImport, ConfigScopeAuthor, ConfigScopeDebug, ConfigScopeScenario}
 	runtimeConfigScopes = []string{ConfigScopeAuthor, ConfigScopeDebug, ConfigScopeScenario}
-	nonScenarioScopes  = []string{ConfigScopeImport, ConfigScopeAuthor, ConfigScopeDebug}
+	nonScenarioScopes   = []string{ConfigScopeImport, ConfigScopeAuthor, ConfigScopeDebug}
 	// sourceOwnedScopes marks source-provenance settings (JMeter compatibility
 	// identity and sampler schedules) that an import draft keeps exactly as the
 	// importer produced them; only the guarded import repairs may change them.

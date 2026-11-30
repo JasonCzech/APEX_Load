@@ -673,9 +673,9 @@ func TestPR4ReviewFindingRegressions(t *testing.T) {
 			SLAEligible:                 int64PtrPR4(0), SLAMissed: int64PtrPR4(0),
 			Groups: []generatorrpc.GroupMetric{{Name: "B", ActiveVUsers: 1}},
 		}
-		live, _, _, _, _ := backend.applyRemoteMetricsBatchWithFreshness(tr, run, "gen-1", terminalGen1, false)
+		_, _, _, _, _ = backend.applyRemoteMetricsBatchWithFreshness(tr, run, "gen-1", terminalGen1, false)
 		_ = backend.storeRemoteMetricsBatchOnly(tr, run, "gen-2", idleGen2)
-		live, _, _, _, _ = backend.applyRemoteMetricsBatchWithFreshness(tr, run, "gen-2", idleGen2, true)
+		live, _, _, _, _ := backend.applyRemoteMetricsBatchWithFreshness(tr, run, "gen-2", idleGen2, true)
 		if live == nil || live.SLAEligible == nil || *live.SLAEligible != 5 || live.SLAMissed == nil || *live.SLAMissed != 1 {
 			t.Fatalf("terminal carry-over + idle peer fleet SLA = %v/%v, want 5/1", live.SLAEligible, live.SLAMissed)
 		}
@@ -739,7 +739,7 @@ func TestPR4ReviewFindingRegressions(t *testing.T) {
 			SLAMissed:    int64PtrPR4(2),
 			GroupMetrics: map[string]*GroupLiveMetrics{"GroupA": {Name: "GroupA"}, "GroupB": {Name: "GroupB"}},
 			Transactions: map[string]*TxMetrics{
-				"Pay":     {Name: "Pay", Count: 5, Groups: []string{"GroupA"}, SLAEligible: int64PtrPR4(5), SLAMissed: int64PtrPR4(1)},
+				"Pay":       {Name: "Pay", Count: 5, Groups: []string{"GroupA"}, SLAEligible: int64PtrPR4(5), SLAMissed: int64PtrPR4(1)},
 				"__other__": {Name: "__other__", Count: 5, Groups: []string{"GroupA", "GroupB"}},
 			},
 		}
