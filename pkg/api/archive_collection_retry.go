@@ -333,6 +333,12 @@ func continuityAssignedTargets(raw string) map[string]bool {
 // records it. fenced is the journal's source when it was positively fenced,
 // otherwise "". A run without continuity has no participants.
 func continuityParticipants(raw string) (map[string]bool, string) {
+	return continuityParticipantsFor(raw, runEvacuationNextMayHaveRun)
+}
+
+// continuityParticipantsFor is continuityParticipants with nextMayHaveRun
+// deciding whether an evacuation journal's next topology may have run.
+func continuityParticipantsFor(raw string, nextMayHaveRun func(runEvacuationCheckpoint) bool) (map[string]bool, string) {
 	participants := map[string]bool{}
 	add := func(shards map[string][]GeneratorShardSummary) {
 		for target := range groupShardTargets(shards) {
@@ -351,7 +357,7 @@ func continuityParticipants(raw string) (map[string]bool, string) {
 	}
 	add(guard.BeforeShards)
 	add(guard.Prior.Shards)
-	if runEvacuationNextMayHaveRun(guard) {
+	if nextMayHaveRun(guard) {
 		add(guard.NextShards)
 		if guard.RollForwardCheckpoint != nil {
 			add(guard.RollForwardCheckpoint.Shards)

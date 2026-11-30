@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -303,11 +304,11 @@ type failingRetractionStore struct {
 	failures    atomic.Int32
 }
 
-func (s *failingRetractionStore) RetractRunArchiveCollectionSources(testID, token string, targets []string, lease, owner string) (bool, error) {
+func (s *failingRetractionStore) RetractRunArchiveCollectionSources(testID, token string, targets, restore []string, lease, owner string) (bool, error) {
 	if s.failures.Add(-1) >= 0 {
 		return false, errors.New("injected retraction failure")
 	}
-	return s.SQLiteStore.RetractRunArchiveCollectionSources(testID, token, targets, lease, owner)
+	return s.SQLiteStore.RetractRunArchiveCollectionSources(testID, token, targets, restore, lease, owner)
 }
 
 // A retraction whose write failed stays queued in memory and the archive
@@ -350,7 +351,7 @@ func TestFailedRetractionIsCompletedByTheArchiveStage(t *testing.T) {
 func TestStagingACandidateAgainDropsItsQueuedRetraction(t *testing.T) {
 	tr, store, run, _ := collectionCacheFixture(t, "gen-1", "gen-2")
 	tr.mu.Lock()
-	run.rolledBackArchiveSources = map[string]struct{}{"gen-again": {}, "gen-other": {}}
+	run.rolledBackArchiveSources = map[string]string{"gen-again": "", "gen-other": ""}
 	tr.mu.Unlock()
 	if err := tr.extendRunArchiveSources(run, []string{"gen-again"}, 0, bytes.Repeat([]byte{1}, 32)); err != nil {
 		t.Fatal(err)
@@ -406,5 +407,202 @@ func TestEvacuationRollbackRetractsTheReplacementArchiveSource(t *testing.T) {
 	}
 	if got := collectionSources(t, f.store, f.test.ID); !slices.Equal(got, []string{"gen-a"}) {
 		t.Fatalf("sources after the successor's rollback = %v, want gen-b retracted", got)
+	}
+}
+
+// A proof made under a source-fenced journal that records no commit (the
+// live-table-channel rollback) retracts a fresh candidate and puts a reused
+// one back in the replaced set while that journal is still the run's
+// continuity record, although the journal's next topology lists both; once
+// the record is no longer that journal, its next topology counts again.
+func TestRolledBackProofUnderASourceFencedJournal(t *testing.T) {
+	for _, sameJournal := range []bool{true, false} {
+		t.Run(map[bool]string{true: "journal unchanged", false: "journal changed"}[sameJournal], func(t *testing.T) {
+			tr, store, run, _ := collectionCacheFixture(t, "gen-1", "gen-2", "fresh", "reused")
+			intent, err := store.GetRunArchiveCollection(run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			guard := runEvacuationCheckpoint{Version: runEvacuationCheckpointVersion, TestID: run.ID, Source: "gen-2", Phase: runEvacuationPhaseSourceFenced,
+				PreparedAt: time.Now().UTC(), SourceFencedAt: time.Now().UTC(),
+				BeforeShards: map[string][]GeneratorShardSummary{"g": {{Group: "g", Target: "gen-1", VUsers: 1}, {Group: "g", Target: "gen-2", VUsers: 1}}},
+				NextShards:   map[string][]GeneratorShardSummary{"g": {{Group: "g", Target: "gen-1", VUsers: 1}, {Group: "g", Target: "fresh", VUsers: 1}}, "h": {{Group: "h", Target: "reused", VUsers: 1}}}}
+			raw, err := json.Marshal(guard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const lease, owner = "retract-proof-journal", "retract-owner"
+			if held, err := store.TryAcquireSchedulerLease(lease, owner, time.Now(), time.Minute); err != nil || !held {
+				t.Fatalf("lease = %v, %v", held, err)
+			}
+			if result, err := store.UpdateTestContinuityCheckpointIfLeaseHeld(run.ID, string(raw), lease, owner); err != nil || result != storage.TestStatusTransitionUpdated {
+				t.Fatalf("continuity = %v, %v", result, err)
+			}
+			tr.mu.Lock()
+			setContinuityCheckpointLocked(run, string(raw))
+			// Only gen-1 and gen-2 participate; "reused" was fenced and
+			// replaced earlier, then staged again.
+			run.remoteClientsByTarget = map[string]generatorClient{"gen-1": nil, "gen-2": nil}
+			run.remoteArchiveClientsByTarget = map[string]generatorClient{"reused": nil}
+			run.remoteTargetStates = map[string]string{"reused": remoteTargetStateEvacuated}
+			tr.mu.Unlock()
+			if !sameJournal {
+				// The proof was made under another record.
+				tr.mu.Lock()
+				run.rolledBackArchiveSources = map[string]string{"fresh": "{}", "reused": "{}"}
+				tr.mu.Unlock()
+			}
+			var rolledBack []string
+			if sameJournal {
+				rolledBack = []string{"fresh", "reused"}
+			}
+			if err := tr.retractRolledBackArchiveSources(run, rolledBack, ""); err != nil {
+				t.Fatal(err)
+			}
+			got, err := store.GetRunArchiveCollection(run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, freshKept := got.Sources["fresh"]
+			if sameJournal {
+				if freshKept || !slices.Equal(got.ReplacedSources, []string{"reused"}) || got.Sources["reused"] != intent.Sources["reused"] {
+					t.Fatalf("sources %v replaced %v; want fresh retracted and reused replaced again", got.Sources, got.ReplacedSources)
+				}
+				return
+			}
+			if !freshKept || len(got.ReplacedSources) != 0 {
+				t.Fatalf("sources %v replaced %v; want both still required", got.Sources, got.ReplacedSources)
+			}
+		})
+	}
+}
+
+// A clean rollback keeps its staged journal instead of restoring it while a
+// rolled-back candidate's retraction has not committed: the journal is the
+// only durable proof a successor can roll back from. The next evacuation
+// retries the retraction and restores the journal it kept.
+func TestRolledBackJournalIsKeptUntilTheRetractionCommits(t *testing.T) {
+	tr, sqlite, run, _ := collectionCacheFixture(t, "gen-1", "gen-2")
+	if err := tr.extendRunArchiveSources(run, []string{"gen-new"}, 0, bytes.Repeat([]byte{1}, 32)); err != nil {
+		t.Fatal(err)
+	}
+	const owner = "rollback-owner"
+	const generation = uint64(7)
+	if held, err := sqlite.TryAcquireSchedulerLease(executionLeaseName, owner, time.Now(), time.Minute); err != nil || !held {
+		t.Fatalf("lease = %v, %v", held, err)
+	}
+	guard := runEvacuationCheckpoint{Version: runEvacuationRollForwardCheckpointVersion, TestID: run.ID, Source: "gen-2", Generation: generation, OwnerID: owner,
+		PreparedAt: time.Now().UTC(), Phase: runEvacuationPhaseStaged, StagedAt: time.Now().UTC(), StagedTargets: []string{"gen-new"},
+		BeforeShards: map[string][]GeneratorShardSummary{"g": {{Group: "g", Target: "gen-1", VUsers: 1}, {Group: "g", Target: "gen-2", VUsers: 1}}},
+		NextShards:   map[string][]GeneratorShardSummary{"g": {{Group: "g", Target: "gen-1", VUsers: 1}, {Group: "g", Target: "gen-new", VUsers: 1}}}}
+	encoded, err := json.Marshal(guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := string(encoded)
+	if result, err := sqlite.UpdateTestContinuityCheckpointIfLeaseHeld(run.ID, raw, executionLeaseName, owner); err != nil || result != storage.TestStatusTransitionUpdated {
+		t.Fatalf("continuity = %v, %v", result, err)
+	}
+	tr.mu.Lock()
+	setContinuityCheckpointLocked(run, raw)
+	tr.mu.Unlock()
+	durable := func() string {
+		t.Helper()
+		record, err := sqlite.GetTest(run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record.ContinuityCheckpoint
+	}
+	store := &failingRetractionStore{SQLiteStore: sqlite}
+	store.failures.Store(2)
+	tr.testStore = sqliteOverlay(store)
+	// The rollback's own retraction and the restore's retry both fail.
+	if err := tr.retractRolledBackArchiveSources(run, []string{"gen-new"}, owner); err == nil {
+		t.Fatal("the injected retraction failure was not reported")
+	}
+	tr.restoreRolledBackEvacuationJournal(run, raw, generation, owner)
+	tr.mu.RLock()
+	kept := run.keptEvacuationJournal
+	tr.mu.RUnlock()
+	if got := durable(); got != raw || kept != raw {
+		t.Fatalf("journal restored over a pending retraction: durable %q kept %q", got, kept)
+	}
+	if got := collectionSources(t, sqlite, run.ID); !slices.Contains(got, "gen-new") {
+		t.Fatalf("sources = %v; the injected failures should have kept gen-new", got)
+	}
+	// The next evacuation retries the retraction, then restores the journal
+	// (its prior was never armed, so the column is empty again).
+	tr.restoreKeptEvacuationJournal(run, generation, owner)
+	tr.mu.RLock()
+	kept = run.keptEvacuationJournal
+	tr.mu.RUnlock()
+	if got := durable(); got != "" || kept != "" {
+		t.Fatalf("kept journal not restored: durable %q kept %q", got, kept)
+	}
+	if got := collectionSources(t, sqlite, run.ID); !slices.Equal(got, []string{"gen-1", "gen-2"}) {
+		t.Fatalf("sources = %v, want gen-new retracted", got)
+	}
+}
+
+// racingRetractionStore runs during once, the first time the retraction reads
+// the run's row: after it has read its proofs and the intent, before it
+// writes.
+type racingRetractionStore struct {
+	SQLiteStore *storage.SQLiteStore
+	once        sync.Once
+	during      func()
+}
+
+func (s *racingRetractionStore) GetTest(id string) (*storage.TestRecord, error) {
+	s.once.Do(s.during)
+	return s.SQLiteStore.GetTest(id)
+}
+
+// An evacuation that stages a candidate again while a retraction for it is
+// in flight waits for that retraction, then adds the candidate back: a
+// staged candidate is never left out of the archive sources.
+func TestStagingACandidateAgainWaitsForAnInFlightRetraction(t *testing.T) {
+	tr, sqlite, run, _ := collectionCacheFixture(t, "gen-1", "gen-2")
+	token := bytes.Repeat([]byte{1}, 32)
+	if err := tr.extendRunArchiveSources(run, []string{"gen-new"}, 0, token); err != nil {
+		t.Fatal(err)
+	}
+	tr.mu.Lock()
+	run.rolledBackArchiveSources = map[string]string{"gen-new": ""}
+	tr.mu.Unlock()
+	staged := make(chan error, 1)
+	var stagedDuringRetraction atomic.Bool
+	tr.testStore = sqliteOverlay(&racingRetractionStore{SQLiteStore: sqlite, during: func() {
+		go func() { staged <- tr.extendRunArchiveSources(run, []string{"gen-new"}, 0, token) }()
+		select {
+		case err := <-staged:
+			stagedDuringRetraction.Store(true)
+			staged <- err
+		case <-time.After(200 * time.Millisecond):
+		}
+	}})
+	if err := tr.retractRolledBackArchiveSources(run, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-staged:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("staging the candidate again never finished")
+	}
+	if stagedDuringRetraction.Load() {
+		t.Fatal("the candidate was staged again while its retraction was in flight")
+	}
+	if got := collectionSources(t, sqlite, run.ID); !slices.Equal(got, []string{"gen-1", "gen-2", "gen-new"}) {
+		t.Fatalf("sources = %v, want the staged candidate required", got)
+	}
+	tr.mu.RLock()
+	pending := len(run.rolledBackArchiveSources)
+	tr.mu.RUnlock()
+	if pending != 0 {
+		t.Fatalf("retraction still pending: %v", run.rolledBackArchiveSources)
 	}
 }

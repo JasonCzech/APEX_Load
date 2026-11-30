@@ -144,11 +144,16 @@ func (b *distributedExecutionBackend) stageRemoteArchiveUnderSourceFence(sourceC
 		return nil, statErr
 	}
 
+	// retractErr explains a required collection that fails on a rolled-back
+	// candidate this stage could not retract.
+	var retractErr error
 	if !recovered {
 		// An evacuation candidate whose rollback this process saw but could
 		// not yet take out of the collection intent is retracted first, so
-		// it is not required below. A failure leaves it required.
+		// it is not required below. A failure leaves it required: a required
+		// collection then fails on it, and that failure names this one.
 		if err := tr.retractRolledBackArchiveSources(test, nil, ""); err != nil {
+			retractErr = err
 			slog.Warn("rolled-back evacuation candidates stay archive sources", "test_id", test.ID, "error", err)
 		}
 		// This stage decides which generators were replaced; a later
@@ -167,6 +172,9 @@ func (b *distributedExecutionBackend) stageRemoteArchiveUnderSourceFence(sourceC
 	}
 	bundles, coverage, err := b.fetchRemoteArchiveBundlesWithCache(sourceCtx, tr, test, requireAll, cache)
 	if err != nil {
+		if retractErr != nil {
+			err = fmt.Errorf("%w (rolled-back evacuation candidates that never ran the run's load are still required archive sources: %v)", err, retractErr)
+		}
 		return nil, err
 	}
 	defer cleanupRemoteArchiveBundles(bundles)
