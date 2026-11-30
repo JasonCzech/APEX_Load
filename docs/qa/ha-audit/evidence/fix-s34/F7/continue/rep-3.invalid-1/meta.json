@@ -1,0 +1,49 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": false,
+  "leader_stable": true,
+  "load": "continuous",
+  "ready_without_redis": true,
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED"
+  ]
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-11-30T06:09:04.944+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-11-30T05:56:40.276475044Z",
+   "id": "sha256:aa9390c8a3d919d45c76e3bbe3de18e23566037faa87b81e0c23bcf8501d7b94",
+   "tag": "apexload-halab-controller:97c6b7496"
+  },
+  "generator": {
+   "created": "2026-11-30T05:58:37.061316251Z",
+   "id": "sha256:1cf8ce6c70cf116687f6c8cc460ad9560e25d1e53a4c7fc77e22001c73786d42",
+   "tag": "apexload-halab-generator:97c6b7496"
+  }
+ },
+ "instance": 1,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {},
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 3,
+ "runner_error": "",
+ "scenario": "F7",
+ "seed": 20261127,
+ "started_utc": "2026-11-30T06:05:33.068+00:00",
+ "t0": 1796018769.0411599,
+ "test_id": "0aa38846-8469-4709-ba23-14003125a713",
+ "title": "Redis down 60 s",
+ "tooling_commit": "97c6b7496",
+ "tooling_dirty": true,
+ "tooling_sha256": "cef0ee38cfb67aaf"
+}

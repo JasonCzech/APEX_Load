@@ -423,6 +423,28 @@ The eight S2 defects are fixed on `fix/ha-s2-defects`. The lab results below com
 
 Known limitation of the HA-20 fix: a renewal that hangs, for example on a path that drops packets, rather than failing at once, waits up to the leader's local deadline before it is retried, so the term usually lapses and rotates. The lab's F1T stops the database, so its renewals fail at once.
 
+#### Fix status of the S3 and S4 findings (branch `fix/ha-s3s4-defects`, 2026-11-30)
+
+The S2 fixes were merged in #476. The 13 S3 and S4 findings are fixed on `fix/ha-s3s4-defects`, except HA-12, which on review is not a defect. The lab results below come from images built from `97c6b7496`. Evidence is in `evidence/fix-s34/`. Two repetitions marked INVALID (lab stall) were rerun.
+
+| ID | Fix | Verification |
+|---|---|---|
+| HA-01 | On every lease-loss path, runs adoptable under the ended term are detached without a Stop | `execution_lease_loss_handoff_test.go`; E1 continue: PASS 3/3, no "failed to tear down stale runtimes" on any controller |
+| HA-02 | The gap starts at the newest stored history sample; on a failed read, at the previous failover or the lost term's own arm; never omitted | `TestHAAuditFailoverGapStartsAtTheLastRecordedSample` (ordinary suite); B3L continue: PASS 3/3, recorded gap 27.0 to 27.8 s (was 117 to 118 s) |
+| HA-06 | `SetThroughputCap` is fenced by the epoch session, and a fenced cap is retried under the current term | `TestHAAuditThroughputCapIsFencedAfterEpochLapse` (ordinary suite) |
+| HA-08 | A Redis outage degrades readiness (200) instead of failing it | F7 continue: PASS 3/3 (I11) |
+| HA-09 | Stop and abort routes skip the Idempotency-Key reservation; sign-in and reverse-generator reconnects fall back to local rate limits | `middleware_cache_outage_test.go` |
+| HA-10 | The fan-out subscription is retried with backoff | `server_cache_fanout_test.go` |
+| HA-11 | Follower refusals answer 503 `not_execution_leader` with `Retry-After: 1`, logged at INFO | A4: PASS 2/2, every follower refusal coded |
+| HA-12 | Not a defect: the acknowledgement is bound to the source identity and file digests, after a fenced archive commit | Code review |
+| HA-13 | `execution_lease` in execution-readiness (holder for authenticated callers) and lease metrics | `execution_leader_visibility_test.go`, `execution_lease_review_test.go` |
+| HA-14 | Already fixed with the S2 defects | `TestHAAuditRecoveryPanicReleasesLeaseOnlyAfterLossCleanup` |
+| HA-15 | The harness polls `/api/v1/system/health` | `scripts/ha_failover_harness_routes_test.go` |
+| HA-16 | Every terminal write retires the continuity checkpoint (sealed token, intents and stop proofs dropped) | `run_continuity_retire_test.go` (SQLite and PostgreSQL) |
+| HA-18 | `test_aborted` is a subscribable notification with `aborted_by` | J5d (a webhook that subscribes to it) fail policy: PASS 2/2, exactly one call. J5c keeps its subscription without `test_aborted` and so by design still receives nothing |
+
+Regression check on the same images: H1 continue PASS 2/2; F1T PASS 4/4 (2 per policy).
+
 ### HA-03 (S2): one unreachable generator uses up the whole adoption budget
 
 - **What.** The adoption claim worker retries `Unavailable` until the shared 15 s context expires, and the phase waits for every worker. The capacity confirmation for every other run then goes out on an expired context, so a healthy run on healthy generators is failed with the unhealthy one; the later stop for generators that did adopt takes a fresh 15 s budget and spends it the same way *(code: `pkg/api/run_adoption.go:46, 242, 869-879, 906, 629, 1202-1251`)*.
