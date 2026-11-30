@@ -977,6 +977,15 @@ func (s *Server) metadataStoreReadiness(ctx context.Context) SystemReadinessChec
 		// misconfigured start replace the installation's key canaries.
 		degraded = append(degraded, degradation{"wrapping_key_rebind_set", wrappingKeyRebindEnvVar + " is set; unset it"})
 	}
+	if status.walking {
+		// The controller does not contend until its walk of every store
+		// concludes: a check in progress, not a refusal.
+		if s.runner != nil && s.runner.continuityKeyWrapper == nil {
+			degraded = append(degraded, degradation{"wrapping_key_requirement_checking", "this controller has no wrapping key and is reading every store for sealed data; it does not contend for execution leadership until that completes"})
+		} else {
+			degraded = append(degraded, degradation{"wrapping_key_checking_sealed_data", "this controller's wrapping key opened none of the installation's sealed data sampled so far, and is reading every store before it records the first wrapping key canary; it does not contend for execution leadership until that completes"})
+		}
+	}
 	if status.unverified {
 		// The key service could not be reached for the transient grace: the
 		// controller contends unverified and completes the check later.

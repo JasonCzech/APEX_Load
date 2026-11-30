@@ -230,6 +230,15 @@ func checkSealedKeySamplesWalkTheStore(t *testing.T, store *SQLiteStore) {
 	if set, err := store.SampleSealedKeys(context.Background(), SealedKeySampleRequest{PerSource: 1, First: true, Cursors: cursors}); err != nil || len(set.Samples) != 1 || len(set.Ended) != 1 || set.Ended[0] != SealedKeyProjectSecret {
 		t.Fatalf("a First call stopping at project secrets = %+v, %v; want only that store listed", set, err)
 	}
+	// A larger walking window (a caller walking every store to its end) reads
+	// past the default window at once.
+	set, err := store.SampleSealedKeys(context.Background(), SealedKeySampleRequest{PerSource: 2, WalkWindow: 2 * sealedKeySampleWalkWindow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(set.Samples) != 1 || set.Samples[0].Name != "m-keyed" || !slices.Contains(set.Ended, SealedKeyProjectSecret) {
+		t.Fatalf("a larger walking window = %+v, want m-keyed and the walk ended", set)
+	}
 
 	// Keyed rows in the tail window: the newest two of them, at the first
 	// call.
@@ -247,7 +256,7 @@ func checkSealedKeySamplesWalkTheStore(t *testing.T, store *SQLiteStore) {
 	}
 
 	// First stops at the first store holding a key.
-	set, err := store.SampleSealedKeys(context.Background(), SealedKeySampleRequest{PerSource: 1, First: true})
+	set, err = store.SampleSealedKeys(context.Background(), SealedKeySampleRequest{PerSource: 1, First: true})
 	if err != nil || len(set.Samples) != 1 || set.Samples[0].Source != SealedKeyProjectSecret {
 		t.Fatalf("first = %+v, %v", set, err)
 	}
@@ -272,6 +281,36 @@ func newSealedKeySampleStore(t *testing.T) *SQLiteStore {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store
+}
+
+// A requested walking window replaces a smaller default, up to its bound;
+// run live tables are bounded by their dialect's seed window, and a store
+// without a walking window keeps none.
+func TestSealedKeySampleWalkWindowFor(t *testing.T) {
+	queries := map[SealedKeySource]sealedKeySampleQuery{}
+	for _, query := range sealedKeySampleQueries() {
+		queries[query.source] = query
+	}
+	secrets, seeded, sessions := queries[SealedKeyProjectSecret], queries[SealedKeyRunLiveTable], queries[SealedKeyProtectedSourceSession]
+	for _, tc := range []struct {
+		query     sealedKeySampleQuery
+		requested int
+		dialect   storeDialect
+		want      int
+	}{
+		{secrets, 0, storeDialectSQLite, sealedKeySampleWalkWindow},
+		{secrets, 10, storeDialectSQLite, sealedKeySampleWalkWindow},
+		{secrets, 1024, storeDialectSQLite, 1024},
+		{secrets, 1 << 20, storeDialectPostgres, sealedKeySampleMaxWalkWindow},
+		{seeded, 0, storeDialectPostgres, sealedKeySampleSeedWindow},
+		{seeded, 1024, storeDialectSQLite, sealedKeySampleSeedWalkWindowSQLite},
+		{seeded, 1024, storeDialectPostgres, sealedKeySampleSeedWalkWindowPostgres},
+		{sessions, 1024, storeDialectPostgres, 0},
+	} {
+		if got := sealedKeySampleWalkWindowFor(tc.query, tc.requested, tc.dialect); got != tc.want {
+			t.Errorf("%s with %d on %v = %d, want %d", tc.query.source, tc.requested, tc.dialect, got, tc.want)
+		}
+	}
 }
 
 // A live table's key is read from a prefix of its seed metadata: the key

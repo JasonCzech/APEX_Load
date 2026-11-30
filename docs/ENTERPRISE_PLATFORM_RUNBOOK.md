@@ -721,13 +721,13 @@ authoring receipt key. Each store is sampled from two windows of its rows, each
 read through an index, never from a scan of the whole table, so the cost does
 not grow with the installation: the last 64 rows in primary-key order (for
 project secrets, the 64 most recently updated secrets of the last projects by
-ID), and a walking window of the next 256 rows in primary-key order, which
+ID), and a walking window of the next 1024 rows in primary-key order, which
 starts at the beginning of the store and, at every recheck by the same
 controller, resumes after the last row the previous check read, starting over
-once it reaches the end. Run live tables read 4 rows in each window, so a first
-check reads their first 4 and last 4 rows by ID (of which
-the database keeps only the first 4 KiB of the seed metadata; on SQLite that
-still loads each row's whole seed metadata, about 8 MiB at most per check), and
+once it reaches the end. Run live tables read their last 4 rows, and a walking
+window of 256 rows on PostgreSQL or 16 on SQLite (of each row the database
+keeps only the first 4 KiB of the seed metadata; on SQLite that still loads
+each row's whole seed metadata, about 1 MiB at most, one row at a time), and
 sessions only the 64 expiring last. Of the rows read, the newest that hold a
 wrapped key are tried (by when the key was sealed: a secret's or connection's
 last update, a business key's or live table's creation); a store whose windows
@@ -765,13 +765,38 @@ nothing opens. The controller rechecks every 30 seconds, each time with the
 walking windows further on, so when items sealed under its key exist anywhere in
 a sampled store (a secret or connection credential written since the rotation,
 a project, live table or session created since), a recheck reaches them and the
-key is accepted; in a large store this can take a while (256 rows per store per
-recheck, 4 for run live tables). Once a check of a controller has found sealed
-data, that controller records the first canary only with a key that opens some
-of it: a later recheck whose windows happen to hold no sealed item does not let
-a key that opened nothing through, so a wrong key never records the first
-canary. (A restart forgets this, and its first check judges its own sample
-again.) When everything sealed
+key is accepted; in a large store this can take a while (1024 rows per store per
+recheck; for run live tables 256 on PostgreSQL, 16 on SQLite).
+
+A key that opens nothing records the first canary only once the controller has
+read every store to its end, since it started, with nothing sealed found: a
+check whose windows happen to hold no sealed item proves nothing. Until then the
+controller does not contend and reports `degraded` (`reason:
+wrapping_key_checking_sealed_data`), taking the next step of the walk 50
+milliseconds later (each step is one bounded read per store, so a store of N
+rows takes about N/1024 steps; run live tables N/256 on PostgreSQL, N/16 on
+SQLite). An installation with nothing sealed is read in one step, and its first
+controller records its key at once. Once a check of a controller has found
+sealed data, that controller records the first canary only with a key that
+opens some of it: a later recheck whose windows happen to hold no sealed item
+does not let a key that opened nothing through. It forgets that evidence only
+when a later walk of every store finds none (for example after the unreadable
+items were removed); a restart forgets it too, and walks again from the
+beginning. What stored runs sealed and the authoring receipt key are tried at
+the first step of a walk and at the step that completes it, not at the steps
+between. A stored item whose opening fails the same way at three checks in a
+row (an error of the key service other than a refused key or a failed
+authentication, for example an Azure Key Vault `400` for that one envelope) is
+skipped, with a warning, so the walk moves on; it counts as neither opened nor
+evidence, and a walk that skipped one and opened nothing does not record the
+canary: the check reports it as not verified and is treated like a key service
+that cannot be reached (after 30 seconds the controller contends unverified,
+`reason: wrapping_key_unverified`, and keeps checking in the background, without
+recording the canary until a check opens something or a whole walk skips
+nothing). A walk reads each store once in primary-key order, so a row sealed
+while a walk goes on, behind the walk's position in its store, is found only by
+a later walk; that needs a keyed controller sealing data without a canary,
+which only a controller contending unverified does. When everything sealed
 predates the rotation, no recheck opens anything: that data is already
 unreadable with the configured keys; the check only reports it. If the old key
 still exists, configure it as the previous key
@@ -811,17 +836,24 @@ controller has no wrapping key` with the remediation and reports `not_ready`
 (`reason: wrapping_key_missing`), rechecking every 30 seconds. Configure the
 installation's key on it. With no canary, it walks every store before it
 contends: each step reads the same windows as a keyed controller's check (the
-last 64 rows of each store and the next 256 in primary-key order; for run live
-tables the last 4 and the next 4, so a first step reads their first 4 and last
-4 rows by ID; for sessions the 64 expiring last), the next step resuming where
-the previous one stopped, and it contends only once every store has been read
-to its end with nothing sealed found. The steps follow one another at once, each
-a bounded read through an index, so an installation with large stores takes
-longer to conclude (a store of N rows takes about N/256 steps, run live tables
-N/4). One sealed item is enough, so a step stops at the first store whose
-windows hold one; the controller then refuses, and its next check, 30 seconds
-later, walks from the beginning again. A step that fails leaves the walk where
-it was. Configure the key on every controller of an installation that uses
+last 64 rows of each store and the next 1024 in primary-key order; for run live
+tables the last 4 and the next 256 on PostgreSQL or 16 on SQLite; for sessions
+the 64 expiring last), the next step resuming where the previous one stopped,
+and it contends only once every store has been read to its end with nothing
+sealed found. The steps follow one another 50 milliseconds apart, each a
+bounded read through an index, so an installation with large stores takes
+longer to conclude (a store of N rows takes about N/1024 steps; run live tables
+N/256 on PostgreSQL, N/16 on SQLite); meanwhile the controller reports
+`degraded` (`reason: wrapping_key_requirement_checking`). What stored runs
+sealed is counted at the first step and at the step that completes the walk.
+One sealed item is enough, so a step stops at the first store whose windows
+hold one; the controller then refuses, and its next check, 30 seconds later,
+walks from the beginning again. A step that fails leaves the walk where it was.
+A walk reads each store once in primary-key order, so a row sealed while it
+goes on, behind its position in the store that ends last, is not found by it;
+that needs a keyed controller sealing data with no canary recorded, which only
+one contending unverified does, and its canary, once recorded, stops the
+keyless controller (below). Configure the key on every controller of an installation that uses
 one rather than relying on this check. Each step is bounded by the time each
 store's read may take (5 seconds each, 45 seconds with the canary reads), so a
 slow but working database completes it. When a step cannot complete (the database
@@ -829,8 +861,10 @@ does not answer in time) the controller does not contend: it fails closed,
 retrying with a backoff of up to 10 seconds, and after 30 seconds of failures
 logs `refusing execution leadership: this controller has no wrapping key and
 could not check whether this installation uses one` and reports `not_ready`
-(`reason: wrapping_key_requirement_unknown`) until a check completes. An installation that never used a key is unaffected,
-as is a single-active controller (no `APEXLOAD_CONTROLLER_HA`), which makes no
+(`reason: wrapping_key_requirement_unknown`) until a check completes. An
+installation that never used a key is otherwise unaffected: its controllers
+contend once their walk concludes, which takes one step when the stores are
+small. So is a single-active controller (no `APEXLOAD_CONTROLLER_HA`), which makes no
 wrapping key check at all. A controller without a key that contends keeps
 checking every 30 seconds: once a keyed controller records a canary, it stops
 contending (a leading one steps down). To run an HA installation without a key
@@ -907,7 +941,10 @@ The `metadata_store` check reports one reason. `not_ready` reasons, in order:
 `wrapping_key_refused`, `wrapping_key_missing`, `wrapping_key_requirement_unknown`,
 `wrapping_key_mismatch`; while
 `APEXLOAD_WRAPPING_KEY_REBIND` is set their message says so as well. `degraded`
-reasons, in order: `wrapping_key_rebind_set`, `wrapping_key_unverified`,
+reasons, in order: `wrapping_key_rebind_set`,
+`wrapping_key_checking_sealed_data` or `wrapping_key_requirement_checking` (a
+walk of the stores before contending, by a controller with or without a key),
+`wrapping_key_unverified`,
 `wrapping_key_refused` (a refusal seen while contending or leading) or else
 `wrapping_key_unreachable`, `wrapping_key_canary_set_full`,
 `wrapping_key_previous_unrecorded`; the first that applies is the reason, and the
