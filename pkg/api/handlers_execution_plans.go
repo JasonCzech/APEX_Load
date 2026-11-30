@@ -481,14 +481,27 @@ func (tr *TestRunner) materializeAndRunExecutionPlanWithRunIDAndTerm(plan *stora
 		RunMode: "parallel", Status: "running", Entries: initialEntries,
 		CreatedAt: now, UpdatedAt: now,
 	}
+	// From the anchor write to the final transition (or its rollback) the
+	// running row is this materialization in progress, not an interrupted one:
+	// plan recovery passes of this term (a deferred sequential start's retry,
+	// a project update's reconcile) leave it alone while the hold lasts.
+	releaseHold := tr.holdExecutionPlanRunMaterialization(runID, leaseTerm)
+	defer releaseHold()
 	createdAnchor, err := tr.createExecutionPlanRunDurableWithTerm(anchor, leaseTerm)
 	if err != nil {
 		return nil, executionPlanPersistenceError("persist parallel execution-plan run before materialization", err)
 	}
 	if !createdAnchor {
+		releaseHold()
 		existing, err := tr.loadExistingExecutionPlanRun(runID, plan.ID, plan.ProjectID, "parallel")
 		if err != nil {
 			return nil, err
+		}
+		if existing.Status == "running" {
+			// Another controller's anchor, possibly interrupted. A recovery
+			// pass that saw it while the hold above was taken skipped it; run
+			// one now.
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
 		}
 		tr.handoffParallelExecutionPlanTestsWithTerm(existing, leaseTerm)
 		return executionPlanMaterializeResultFromRun(existing), nil
@@ -554,6 +567,9 @@ func (tr *TestRunner) materializeAndRunExecutionPlanWithRunIDAndTerm(plan *stora
 		runEntries = append(runEntries, runEntry)
 	}
 
+	if hook := tr.parallelPlanBeforeFinalTransitionHook; hook != nil {
+		hook(runID)
+	}
 	runStatus := "completed"
 	if failed > 0 {
 		runStatus = "failed"
@@ -579,14 +595,15 @@ func (tr *TestRunner) materializeAndRunExecutionPlanWithRunIDAndTerm(plan *stora
 			// A lost commit response is not proof that the final transition failed.
 			// Keep the silently staged tests intact and reconcile the exact snapshot;
 			// deleting them could corrupt a run the database already accepted.
-			tr.enqueueExecutionPlanRunRecordRetryAfterWithTerm(finalRun, func() {
+			// The retry owns the final transition now, so it keeps the run held.
+			tr.enqueueExecutionPlanRunRecordRetryHoldingWithTerm(finalRun, func() {
 				for _, test := range createdTests {
 					tr.broadcastEvent("test_created", cloneManagedTestLifecycleEvent(test))
 				}
 				tr.consumeExecutionPlanApprovalWithTerm(gateApproval, finalRun.ID, leaseTerm)
 				tr.handoffParallelExecutionPlanTestsWithTerm(finalRun, leaseTerm)
 				tr.broadcastExecutionPlanEvent("execution_plan_run_finished", finalRun, nil)
-			}, leaseTerm)
+			}, leaseTerm, tr.holdExecutionPlanRunMaterialization(runID, leaseTerm))
 			return nil, persistErr
 		}
 		for _, test := range createdTests {
@@ -607,7 +624,7 @@ func (tr *TestRunner) materializeAndRunExecutionPlanWithRunIDAndTerm(plan *stora
 			Entries: failedEntries, Revision: runRevision, CreatedAt: now, UpdatedAt: failedAt, CompletedAt: &failedAt,
 		}
 		if terminalErr := tr.persistExecutionPlanRunDurableWithTerm(failedRun, leaseTerm); terminalErr != nil {
-			tr.enqueueExecutionPlanRunRecordRetryAfterWithTerm(failedRun, nil, leaseTerm)
+			tr.enqueueExecutionPlanRunRecordRetryHoldingWithTerm(failedRun, nil, leaseTerm, tr.holdExecutionPlanRunMaterialization(runID, leaseTerm))
 			persistErr = errors.Join(persistErr, executionPlanPersistenceError("terminalize rolled-back parallel execution-plan run", terminalErr))
 		}
 		return nil, persistErr

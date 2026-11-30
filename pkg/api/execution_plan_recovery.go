@@ -5,10 +5,12 @@ package api
 // entry that may have been active when the prior controller stopped.
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/api/testexec"
@@ -71,12 +73,25 @@ func (tr *TestRunner) recoverSequentialExecutionPlanRunsWithTerm(leaseTerm execu
 		if run == nil || run.RunMode != "parallel" || run.Status != "running" {
 			continue
 		}
-		if err := tr.failInterruptedParallelExecutionPlanRun(run, leaseTerm); err != nil {
+		interrupted, err := tr.interruptedParallelExecutionPlanRun(run, leaseTerm)
+		if err != nil {
+			recoveryErr = errors.Join(recoveryErr, err)
+			continue
+		}
+		if interrupted == nil {
+			continue
+		}
+		if err := tr.failInterruptedParallelExecutionPlanRun(interrupted, leaseTerm); err != nil {
 			recoveryErr = errors.Join(recoveryErr, err)
 		}
 	}
 	for _, run := range runs {
 		if run == nil || run.RunMode != "sequential" || run.Status != "running" {
+			continue
+		}
+		if tr.executionPlanRunMaterializationHeld(run.ID, leaseTerm) {
+			// Started by this process under this term and not yet registered
+			// in seqPlanRuns: the start owns the run, not recovery.
 			continue
 		}
 		action, claimed, err := tr.rehydrateSequentialExecutionPlanRun(run, leaseTerm)
@@ -131,6 +146,95 @@ func (tr *TestRunner) recoverSequentialExecutionPlanRunsWithTerm(leaseTerm execu
 		}
 	}
 	return recoveryErr
+}
+
+// holdExecutionPlanRunMaterialization marks runID as being started or
+// materialized by this process under leaseTerm until the returned release runs
+// (release is idempotent; holds are counted). Take it before the run's anchor
+// is written and release it once the start no longer needs the running row to
+// itself: after the final transition (or its rollback) of a parallel
+// materialization, after the in-memory registration of a sequential start.
+//
+// A running anchor carries no lease term, so recovery cannot tell from the row
+// whether it was left by an earlier term or is being written right now. The
+// hold tells it: a run held under the recovery pass's own term is live and is
+// skipped. A hold under another term is ignored. That term has ended, so its
+// writes are fenced and it can no longer finish or roll back the run; the
+// current term's recovery must close it, including a run an earlier term of
+// this same process was materializing. A run anchored by another process or by
+// a materialization that ended without its final transition is not held and is
+// recovered by any pass, as after a crash.
+func (tr *TestRunner) holdExecutionPlanRunMaterialization(runID string, leaseTerm executionLeaseTerm) func() {
+	runID = strings.TrimSpace(runID)
+	if tr == nil || runID == "" {
+		return func() {}
+	}
+	tr.planMaterializeMu.Lock()
+	if tr.planMaterializing == nil {
+		tr.planMaterializing = make(map[string]map[executionLeaseTerm]int)
+	}
+	terms := tr.planMaterializing[runID]
+	if terms == nil {
+		terms = make(map[executionLeaseTerm]int)
+		tr.planMaterializing[runID] = terms
+	}
+	terms[leaseTerm]++
+	tr.planMaterializeMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			tr.planMaterializeMu.Lock()
+			defer tr.planMaterializeMu.Unlock()
+			terms := tr.planMaterializing[runID]
+			if terms == nil {
+				return
+			}
+			if terms[leaseTerm] <= 1 {
+				delete(terms, leaseTerm)
+			} else {
+				terms[leaseTerm]--
+			}
+			if len(terms) == 0 {
+				delete(tr.planMaterializing, runID)
+			}
+		})
+	}
+}
+
+// executionPlanRunMaterializationHeld reports whether this process holds runID
+// for a start or materialization under exactly leaseTerm.
+func (tr *TestRunner) executionPlanRunMaterializationHeld(runID string, leaseTerm executionLeaseTerm) bool {
+	runID = strings.TrimSpace(runID)
+	if tr == nil || runID == "" {
+		return false
+	}
+	tr.planMaterializeMu.Lock()
+	defer tr.planMaterializeMu.Unlock()
+	return tr.planMaterializing[runID][leaseTerm] > 0
+}
+
+// interruptedParallelExecutionPlanRun returns the durable row of a running
+// parallel run that recovery under leaseTerm may close, or nil when the run is
+// held by a live materialization of this term or is no longer running. The
+// listed row is read again after the hold check: a materialization that
+// released its hold since the list was read has made its final transition
+// durable first, and closing the run from the stale row would re-create the
+// tests of entries that failed and hand off ones that were rolled back.
+func (tr *TestRunner) interruptedParallelExecutionPlanRun(run *storage.ExecutionPlanRun, leaseTerm executionLeaseTerm) (*storage.ExecutionPlanRun, error) {
+	if run == nil || tr.executionPlanRunMaterializationHeld(run.ID, leaseTerm) {
+		return nil, nil
+	}
+	current, err := tr.execPlanRunStore.GetExecutionPlanRun(run.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, executionPlanPersistenceError("reload running parallel execution-plan run "+run.ID, err)
+	}
+	if current == nil || current.RunMode != "parallel" || current.Status != "running" {
+		return nil, nil
+	}
+	return current, nil
 }
 
 func (tr *TestRunner) failInterruptedParallelExecutionPlanRun(run *storage.ExecutionPlanRun, leaseTerm executionLeaseTerm) error {

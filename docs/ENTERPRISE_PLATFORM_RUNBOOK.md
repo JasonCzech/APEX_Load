@@ -209,7 +209,12 @@ Start paths and what each does with that answer:
   background by the queued-CI recovery.
 - An execution plan entry keeps its test `QUEUED` and is started later. A
   sequential plan's entry stays `running`. A parallel plan's entry shows
-  "waiting to be admitted" until it starts.
+  "waiting to be admitted" until it starts. While a sequential entry waits,
+  the leader re-checks its plan runs with backoff. Those checks leave alone a
+  parallel plan the leader is creating at that moment, so a plan started
+  during the outage is created normally. Only a parallel plan run that an
+  earlier leader term or a stopped controller left unfinished is closed by
+  recovery.
 - Preparing a run (`POST /api/v1/tests/{id}/preparation`) returns the 503, as
   it does `start_admission_temporarily_unavailable` (`Retry-After: 1`) for a
   start refused because admission state changed. A
