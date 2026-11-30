@@ -5,6 +5,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
@@ -24,10 +25,15 @@ import (
 // the retry does not get the dead connection back: a lease call whose
 // context ends must leave the lease pool without its connection. pgx's
 // default context watcher sets a past deadline on the socket, the read fails,
-// and pgconn closes the connection, which database/sql then discards. This
+// and pgconn closes the connection, which database/sql then discards. The
+// other pooled lease connection, idle and just as dead, is closed too
+// (discardIdleLeaseConnections), so the single retry opens a fresh one. This
 // test pins that on the real lease pool, through a proxy that stops
 // forwarding the connections open when a "failover" happens and forwards new
-// ones normally.
+// ones normally. It also pins that pgconn, closing the interrupted
+// connection, sends a best-effort cancel request on a new connection: a
+// cancel that cannot stop statement bytes already on their way, which is why
+// a renewal given up can still land late (executionLeadership.tick).
 func TestSchedulerLeaseRenewalGivenUpOnAHungConnectionRetriesOnAFreshOne(t *testing.T) {
 	databaseURL := strings.TrimSpace(os.Getenv("APEXLOAD_TEST_POSTGRES_URL"))
 	if databaseURL == "" {
@@ -74,10 +80,29 @@ func TestSchedulerLeaseRenewalGivenUpOnAHungConnectionRetriesOnAFreshOne(t *test
 		t.Fatalf("acquisition = (%v, %+v, %v), want acquired", acquired, term, err)
 	}
 
+	// Fill the lease pool: both of its connections open and idle.
+	var held []*sql.Conn
+	for range postgresLeasePoolConns {
+		conn, err := store.db.leaseDB.db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.PingContext(ctx); err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, conn)
+	}
+	for _, conn := range held {
+		_ = conn.Close()
+	}
+	if idle := store.db.leaseDB.db.Stats().Idle; idle != postgresLeasePoolConns {
+		t.Fatalf("test precondition: idle lease connections = %d, want %d", idle, postgresLeasePoolConns)
+	}
+
 	// The "failover": every connection open now goes silent.
 	frozen := proxy.freezeAll()
-	if frozen == 0 {
-		t.Fatal("test precondition: no connection to freeze")
+	if frozen < postgresLeasePoolConns {
+		t.Fatalf("test precondition: froze %d connections, want at least the %d pooled lease ones", frozen, postgresLeasePoolConns)
 	}
 	failed := 0
 	for {
@@ -96,23 +121,31 @@ func TestSchedulerLeaseRenewalGivenUpOnAHungConnectionRetriesOnAFreshOne(t *test
 		if elapsed := time.Since(started); elapsed > 10*time.Second {
 			t.Fatalf("renewal attempt %d took %v, past its 2s context", failed, elapsed)
 		}
-		// Each given-up attempt can hang only on a connection opened before
-		// the freeze; were its connection returned to the pool, the next
-		// attempt would hang on it again.
-		if failed > postgresLeasePoolConns {
-			t.Fatalf("renewal still hanging after %d attempts: a given-up lease call's connection was reused", failed)
+		// Only the first attempt may hang: its connection is discarded, and
+		// so is the other pooled connection, idle and frozen too. Were either
+		// handed to the retry, it would hang again.
+		if failed > 1 {
+			t.Fatalf("renewal still hanging after %d attempts: the retry was given a pooled dead connection", failed)
 		}
 	}
 	if failed == 0 {
 		t.Fatal("test precondition: no renewal attempt hung on a frozen connection")
 	}
-	// The connection of every given-up attempt was closed by the client.
-	deadline := time.Now().Add(20 * time.Second)
-	for proxy.frozenClosedByClient() < failed {
+	if closed := store.db.leaseDB.db.Stats().MaxIdleClosed; closed < 1 {
+		t.Fatalf("idle lease connections closed after the given-up attempt = %d, want the other pooled one", closed)
+	}
+	// Both frozen lease connections were closed by the client: the given-up
+	// attempt's (pgconn's asynchronous close, which waits up to 15 s for the
+	// server) and the idle one. (The main pool's frozen connections stay.)
+	deadline := time.Now().Add(25 * time.Second)
+	for proxy.frozenClosedByClient() < postgresLeasePoolConns {
 		if time.Now().After(deadline) {
-			t.Fatalf("frozen connections closed by the client = %d, want at least %d (one per given-up attempt)", proxy.frozenClosedByClient(), failed)
+			t.Fatalf("frozen connections closed by the client = %d, want the %d lease connections", proxy.frozenClosedByClient(), postgresLeasePoolConns)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	if proxy.cancelRequests.Load() == 0 {
+		t.Fatal("no cancel request was sent for the given-up attempt")
 	}
 }
 
@@ -125,6 +158,9 @@ type blackholeProxy struct {
 
 	mu    sync.Mutex
 	conns []*blackholeConn
+	// cancelRequests counts connections that opened with a PostgreSQL
+	// CancelRequest (plaintext connections only).
+	cancelRequests atomic.Int32
 }
 
 type blackholeConn struct {
@@ -161,13 +197,17 @@ func startBlackholeProxy(t *testing.T, upstream string) *blackholeProxy {
 			wg.Add(2)
 			go func() {
 				defer wg.Done()
-				conn.pipe(client, server)
+				conn.pipe(client, server, func(first []byte) {
+					if isPostgresCancelRequest(first) {
+						p.cancelRequests.Add(1)
+					}
+				})
 				conn.clientClosed.Store(true)
 				_ = server.Close()
 			}()
 			go func() {
 				defer wg.Done()
-				conn.pipe(server, client)
+				conn.pipe(server, client, nil)
 				_ = client.Close()
 			}()
 		}
@@ -220,12 +260,22 @@ func (p *blackholeProxy) frozenClosedByClient() int {
 	return n
 }
 
+// isPostgresCancelRequest reports whether a connection's first bytes are a
+// PostgreSQL CancelRequest: length 16, request code 80877102.
+func isPostgresCancelRequest(first []byte) bool {
+	return len(first) >= 8 && binary.BigEndian.Uint32(first[:4]) == 16 && binary.BigEndian.Uint32(first[4:8]) == 80877102
+}
+
 // pipe copies src to dst until src ends, dropping everything once the
-// connection is frozen.
-func (c *blackholeConn) pipe(src, dst net.Conn) {
+// connection is frozen. onFirst, when set, sees the first bytes read.
+func (c *blackholeConn) pipe(src, dst net.Conn, onFirst func([]byte)) {
 	buf := make([]byte, 32*1024)
 	for {
 		n, err := src.Read(buf)
+		if n > 0 && onFirst != nil {
+			onFirst(buf[:n])
+			onFirst = nil
+		}
 		if n > 0 && !c.frozen.Load() {
 			if _, werr := dst.Write(buf[:n]); werr != nil {
 				_, _ = io.Copy(io.Discard, src)

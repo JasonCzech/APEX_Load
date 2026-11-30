@@ -139,6 +139,19 @@ func TestPostgresSchedulerLeaseRenewalExpiryIsTakenAfterTheLockWait(t *testing.T
 	if result.lease.UpdatedAt.Before(releasedAt.Add(-50 * time.Millisecond)) {
 		t.Fatalf("renewal updated_at %s predates the lock release at %s", result.lease.UpdatedAt, releasedAt)
 	}
+	// The renewal reports its wait for the lock, so the execution leader
+	// keeps it out of the link latency it bounds renewal attempts by.
+	if result.lease.LockWait < 1400*time.Millisecond || result.lease.LockWait > 10*time.Second {
+		t.Fatalf("renewal lock wait = %s, want about the 1.5 s the row lock was held", result.lease.LockWait)
+	}
+	// A renewal that waits for nothing reports (almost) no wait.
+	acquired, lease, err := f.a.TryAcquireSchedulerLeaseTerm(leaseName, "owner-a", time.Time{}, ttl)
+	if err != nil || !acquired || lease == nil {
+		t.Fatalf("uncontended renewal = (%v, %#v, %v)", acquired, lease, err)
+	}
+	if lease.LockWait > 500*time.Millisecond {
+		t.Fatalf("uncontended renewal lock wait = %s, want about none", lease.LockWait)
+	}
 }
 
 // A replica that is not the owner must not take (or wait for) the row lock to
@@ -270,12 +283,12 @@ func TestPostgresSchedulerLeaseUpsertCarriesItsOwnLockTimeout(t *testing.T) {
 		started := time.Now()
 		var name, owner string
 		var generation int64
-		var acquiredAt, expiresAt, updatedAt time.Time
+		var acquiredAt, expiresAt, updatedAt, receivedAt time.Time
 		err := f.a.db.QueryRowContext(ctx, postgresSchedulerLeaseUpsert,
 			leaseName, "owner-a", int64(30_000_000),
 			lockTimeoutMillis, lockTimeoutMillis, fmt.Sprint(lockTimeoutMillis),
 			int64(30_000_000), maxLeaseGeneration, "owner-a").
-			Scan(&name, &owner, &generation, &acquiredAt, &expiresAt, &updatedAt)
+			Scan(&name, &owner, &generation, &acquiredAt, &expiresAt, &updatedAt, &receivedAt)
 		return time.Since(started), err
 	}
 	elapsed, err := upsert(300)
@@ -299,7 +312,7 @@ func TestPostgresSchedulerLeaseUpsertCarriesItsOwnLockTimeout(t *testing.T) {
 	var name, owner string
 	err = conn.QueryRowContext(context.Background(), rewriteSQL(postgresSchedulerLeaseUpsert, storeDialectPostgres),
 		leaseName, "owner-a", int64(30_000_000), int64(5000), int64(5000), "5000",
-		int64(30_000_000), maxLeaseGeneration, "owner-a").Scan(&name, &owner, new(int64), new(time.Time), new(time.Time), new(time.Time))
+		int64(30_000_000), maxLeaseGeneration, "owner-a").Scan(&name, &owner, new(int64), new(time.Time), new(time.Time), new(time.Time), new(time.Time))
 	if elapsed := time.Since(started); err == nil || elapsed > 2*time.Second {
 		t.Fatalf("upsert with operator lock_timeout 200ms and budget 5s = %v after %s, want the operator's 200ms", err, elapsed)
 	}
