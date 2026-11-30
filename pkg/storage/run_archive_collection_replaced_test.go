@@ -15,6 +15,104 @@ func TestDeleteRunArchiveCollectionSource(t *testing.T) {
 	checkDeleteRunArchiveCollectionSource(t, newHAFencingStore(t))
 }
 
+func TestRetractRunArchiveCollectionSources(t *testing.T) {
+	checkRetractRunArchiveCollectionSources(t, newHAFencingStore(t))
+}
+
+// checkRetractRunArchiveCollectionSources: a rolled-back evacuation candidate
+// leaves the intent's sources, fenced by the lease, the intent token and an
+// open collection; a target that is no source is skipped; a replaced or
+// cached source, or the last source, is never retracted; the source can be
+// merged again later, and the replaced set stays valid.
+func checkRetractRunArchiveCollectionSources(t *testing.T, s *SQLiteStore) {
+	t.Helper()
+	const lease, owner = "collection-retract", "retract-owner"
+	if held, err := s.TryAcquireSchedulerLease(lease, owner, time.Now(), time.Minute); err != nil || !held {
+		t.Fatal(err)
+	}
+	started := time.Now().UTC()
+	row := &TestRecord{ID: "collection-retract-run", ProjectID: DefaultProjectID, Name: "retract", Status: "RUNNING", StartTime: started, StartedAt: &started, Groups: []any{}}
+	if err := s.SaveTest(row); err != nil {
+		t.Fatal(err)
+	}
+	sources := map[string]string{"a": strings.Repeat("a", 64), "b": strings.Repeat("b", 64), "c": strings.Repeat("c", 64), "candidate": strings.Repeat("d", 64)}
+	intent, ok, err := s.PrepareRunArchiveCollection(row.ID, row.ProjectID, row.StartTime, sources, lease, owner)
+	if err != nil || !ok {
+		t.Fatalf("prepare = %v, %v", ok, err)
+	}
+	if saved, err := s.RecordRunArchiveCollectionReplacedSources(row.ID, intent.IntentToken, []string{"b"}, lease, owner); err != nil || !saved {
+		t.Fatalf("record replaced = %v, %v", saved, err)
+	}
+	get := func() *RunArchiveCollectionIntent {
+		t.Helper()
+		job, err := s.GetRunArchiveCollection(row.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return job
+	}
+	retract := func(token, who string, targets ...string) (bool, error) {
+		return s.RetractRunArchiveCollectionSources(row.ID, token, targets, lease, who)
+	}
+	if saved, err := retract(intent.IntentToken, "stale", "candidate"); err != nil || saved {
+		t.Fatalf("retract without the lease = %v, %v", saved, err)
+	}
+	if saved, err := retract("00000000-0000-0000-0000-000000000000", owner, "candidate"); err != nil || saved {
+		t.Fatalf("retract with a stale token = %v, %v", saved, err)
+	}
+	if saved, err := retract(intent.IntentToken, owner, "b"); err == nil || saved {
+		t.Fatalf("retract of a replaced source = %v, %v; want refused", saved, err)
+	}
+	if _, err := s.RetractRunArchiveCollectionSources(row.ID, intent.IntentToken, nil, lease, owner); err == nil {
+		t.Fatal("an empty retraction was accepted")
+	}
+	if got := get(); len(got.Sources) != 4 {
+		t.Fatalf("refused retractions changed the sources: %v", got.Sources)
+	}
+	if saved, err := retract(intent.IntentToken, owner, "candidate", "not-a-source"); err != nil || !saved {
+		t.Fatalf("retract = %v, %v", saved, err)
+	}
+	got := get()
+	if _, kept := got.Sources["candidate"]; kept || len(got.Sources) != 3 || !slices.Equal(got.ReplacedSources, []string{"b"}) {
+		t.Fatalf("after retract: sources %v, replaced %v", got.Sources, got.ReplacedSources)
+	}
+	// Retracting it again, or a target that is no source, changes nothing.
+	if saved, err := retract(intent.IntentToken, owner, "candidate"); err != nil || !saved {
+		t.Fatalf("repeat retract = %v, %v", saved, err)
+	}
+	// A later evacuation may stage the same generator again.
+	if _, ok, err := s.PrepareRunArchiveCollection(row.ID, row.ProjectID, row.StartTime, map[string]string{"candidate": strings.Repeat("e", 64)}, lease, owner); err != nil || !ok {
+		t.Fatalf("merge after retract = %v, %v", ok, err)
+	}
+	if got := get(); got.Sources["candidate"] != strings.Repeat("e", 64) {
+		t.Fatalf("re-added source identity = %q", got.Sources["candidate"])
+	}
+	// A source with a cached archive produced evidence: it is never retracted.
+	if _, ok, err := s.ConfigureRunArchiveCollectionCache(row.ID, intent.IntentToken, 1000, lease, owner); err != nil || !ok {
+		t.Fatalf("configure = %v, %v", ok, err)
+	}
+	if ok, err := s.SaveRunArchiveCollectionSource(row.ID, intent.IntentToken, "c", RunArchiveCollectionSource{ReceiptSHA256: strings.Repeat("1", 64), Bytes: 10}, lease, owner); err != nil || !ok {
+		t.Fatalf("cache c = %v, %v", ok, err)
+	}
+	if saved, err := retract(intent.IntentToken, owner, "c"); err == nil || saved {
+		t.Fatalf("retract of a cached source = %v, %v; want refused", saved, err)
+	}
+	// The last source is never retracted.
+	if _, err := s.db.Exec(`UPDATE run_archive_collection_intents SET sources_json = ?, replaced_sources_json = NULL, cached_sources_json = '{}' WHERE test_id = ?`, `{"a":"`+strings.Repeat("a", 64)+`"}`, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := retract(intent.IntentToken, owner, "a"); err == nil || saved {
+		t.Fatalf("retract of the last source = %v, %v; want refused", saved, err)
+	}
+	// A closed collection is frozen.
+	if _, err := s.db.Exec(`UPDATE run_archive_collection_intents SET sources_json = ?, exhausted = 1 WHERE test_id = ?`, `{"a":"`+strings.Repeat("a", 64)+`","x":"`+strings.Repeat("f", 64)+`"}`, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := retract(intent.IntentToken, owner, "x"); err != nil || saved {
+		t.Fatalf("retract on an exhausted collection = %v, %v", saved, err)
+	}
+}
+
 // checkDeleteRunArchiveCollectionSource: only a replaced source's cache anchor
 // can be removed, only with the lease and the intent token, and only while it
 // is the anchor the caller saw; every other anchor stays.

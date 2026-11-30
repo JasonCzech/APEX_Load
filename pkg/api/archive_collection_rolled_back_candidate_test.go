@@ -1,0 +1,410 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
+	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/storage"
+)
+
+// rolledBackCandidateClient is an evacuation replacement candidate: it
+// accepts staged work (or loses its AssignWork response, assignErr) and
+// acknowledges an exact-generation stop unless stopErr is set. CommitWork,
+// the only call that would release its VUsers, is counted and refused.
+type rolledBackCandidateClient struct {
+	*evacuationFakeGeneratorClient
+	assignErr error
+	stopErr   error
+	assigns   atomic.Int32
+	commits   atomic.Int32
+	stopCalls atomic.Int32
+}
+
+func (c *rolledBackCandidateClient) AssignWork(context.Context, generatorrpc.Assignment) (generatorrpc.AssignmentResult, error) {
+	c.assigns.Add(1)
+	if c.assignErr != nil {
+		return generatorrpc.AssignmentResult{}, c.assignErr
+	}
+	return generatorrpc.AssignmentResult{Accepted: true}, nil
+}
+
+func (c *rolledBackCandidateClient) CommitWorkAt(context.Context, string, uint64, time.Time) (generatorrpc.WorkCommitResult, error) {
+	c.commits.Add(1)
+	return generatorrpc.WorkCommitResult{}, errors.New("a rolled-back candidate is never committed")
+}
+
+func (c *rolledBackCandidateClient) StopTestAtGenerationWithToken(ctx context.Context, testID string, graceful bool, generation uint64, _ []byte) (generatorrpc.StopResult, error) {
+	c.stopCalls.Add(1)
+	if c.stopErr != nil {
+		return generatorrpc.StopResult{}, c.stopErr
+	}
+	return c.evacuationFakeGeneratorClient.StopTestAtGeneration(ctx, testID, graceful, generation)
+}
+
+var rolledBackCandidateScript = &dsl.Script{
+	ID: "rolled-back-script", Name: "Checkout", Protocol: "http",
+	Config:  dsl.ScriptConfig{BaseURL: "http://127.0.0.1"},
+	Actions: []dsl.Action{{Name: "home", Type: "GET", Target: "/"}},
+}
+
+// stageRolledBackCandidate runs the replacement staging of an evacuation of
+// gen-2 to gen-new on a run whose durable collection intent lists gen-1 and
+// gen-2, as the evacuation does (distributed_resilience.go): gen-new joins
+// the intent before its AssignWork. It returns the staging's result.
+func stageRolledBackCandidate(t *testing.T, tr *TestRunner, run *ManagedTest, candidate *rolledBackCandidateClient) (func() error, error) {
+	t.Helper()
+	group := TestGroup{Name: "checkout", ScriptID: rolledBackCandidateScript.ID, ScriptName: rolledBackCandidateScript.Name, Protocol: "http", VUsers: 2, script: rolledBackCandidateScript}
+	tr.mu.Lock()
+	run.Groups = []TestGroup{group}
+	run.GeneratorShards = []GeneratorShardSummary{{Group: "checkout", Target: "gen-1", VUsers: 1}, {Group: "checkout", Target: "gen-2", VUsers: 1}}
+	clients := map[string]generatorClient{"gen-1": run.remoteClientsByTarget["gen-1"], "gen-new": candidate}
+	tr.mu.Unlock()
+	b := newDistributedExecutionBackend([]string{"gen-1", "gen-2", "gen-new"}, time.Second, nil)
+	_, _, _, rollback, err := b.applyEvacuationShardAdjustments(context.Background(), nil, tr, run, run.ID, 0, false, time.Minute, 0, false,
+		map[string]TestGroup{"checkout": group}, []TestGroup{group}, clients, nil,
+		map[string][]GeneratorShardSummary{"checkout": {{Group: "checkout", Target: "gen-1", VUsers: 1}, {Group: "checkout", Target: "gen-2", VUsers: 1}}},
+		map[string][]GeneratorShardSummary{"checkout": {{Group: "checkout", Target: "gen-1", VUsers: 1}, {Group: "checkout", Target: "gen-new", VUsers: 1}}},
+		"gen-2", bytes.Repeat([]byte{1}, 32))
+	return rollback, err
+}
+
+func collectionSources(t *testing.T, store *storage.SQLiteStore, id string) []string {
+	t.Helper()
+	intent, err := store.GetRunArchiveCollection(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources := make([]string, 0, len(intent.Sources))
+	for target := range intent.Sources {
+		sources = append(sources, target)
+	}
+	slices.Sort(sources)
+	return sources
+}
+
+// A replacement candidate whose staging is positively rolled back before any
+// CommitWork ran none of the run's load: it leaves the collection intent, and
+// the required archive stage of the run, which stays on gen-1 and gen-2,
+// publishes an archive instead of failing on a source that never held one
+// ("archive not available from targets: gen-new"). That holds whether the
+// rollback ran inside the staging (its AssignWork response was lost) or
+// after it (the caller rolled back a staged assignment: lease, supervision
+// or stale-control failure).
+func TestRolledBackEvacuationCandidateIsNotARequiredArchiveSource(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		assignErr error
+	}{
+		{"AssignWork never succeeded", errors.New("assignment response lost")},
+		{"rolled back after AssignWork staged it", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr, store, run, backend := collectionCacheFixture(t, "gen-1", "gen-2")
+			candidate := &rolledBackCandidateClient{evacuationFakeGeneratorClient: newEvacuationFakeGeneratorClient("gen-new"), assignErr: tc.assignErr}
+			rollback, err := stageRolledBackCandidate(t, tr, run, candidate)
+			if tc.assignErr != nil {
+				if err == nil || rollback != nil {
+					t.Fatalf("staging with a lost AssignWork response = %v", err)
+				}
+			} else {
+				if err != nil || rollback == nil {
+					t.Fatalf("staging = %v", err)
+				}
+				// The defect's precondition: the candidate is an expected source.
+				if got := collectionSources(t, store, run.ID); !slices.Equal(got, []string{"gen-1", "gen-2", "gen-new"}) {
+					t.Fatalf("staged sources = %v", got)
+				}
+				if err := rollback(); err != nil {
+					t.Fatalf("rollback = %v", err)
+				}
+			}
+			if candidate.assigns.Load() != 1 || candidate.stopCalls.Load() != 1 || candidate.commits.Load() != 0 {
+				t.Fatalf("candidate assigns=%d stops=%d commits=%d", candidate.assigns.Load(), candidate.stopCalls.Load(), candidate.commits.Load())
+			}
+			if got := collectionSources(t, store, run.ID); !slices.Equal(got, []string{"gen-1", "gen-2"}) {
+				t.Fatalf("sources after the rollback = %v, want gen-new retracted", got)
+			}
+			record, err := backend.stageRemoteArchive(tr, run, "COMPLETE", "", time.Now(), true)
+			if err != nil || record == nil {
+				t.Fatalf("required archive stage = %+v, %v; want the run's archive", record, err)
+			}
+			manifest, err := loadRunArchiveManifest(record.ManifestPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if manifest.SourceCoverage == nil || manifest.SourceCoverage.Mode != "required" || len(manifest.SourceCoverage.Sources) != 2 {
+				t.Fatalf("coverage = %+v, want gen-1 and gen-2 only", manifest.SourceCoverage)
+			}
+			for _, source := range manifest.SourceCoverage.Sources {
+				if !source.Collected || source.Target == "gen-new" {
+					t.Fatalf("coverage = %+v", manifest.SourceCoverage)
+				}
+			}
+		})
+	}
+}
+
+// Control: a rollback whose stop on the candidate is not acknowledged proves
+// nothing (the evacuation fails closed instead), so the candidate stays a
+// required source, as the source-coverage contract for a durable source
+// without transport requires.
+func TestUncertainCandidateRollbackKeepsTheArchiveSource(t *testing.T) {
+	tr, store, run, _ := collectionCacheFixture(t, "gen-1", "gen-2")
+	candidate := &rolledBackCandidateClient{evacuationFakeGeneratorClient: newEvacuationFakeGeneratorClient("gen-new"), stopErr: errors.New("stop response lost")}
+	rollback, err := stageRolledBackCandidate(t, tr, run, candidate)
+	if err != nil || rollback == nil {
+		t.Fatalf("staging = %v", err)
+	}
+	if err := rollback(); err == nil {
+		t.Fatal("an unacknowledged candidate stop was reported as a clean rollback")
+	}
+	if got := collectionSources(t, store, run.ID); !slices.Equal(got, []string{"gen-1", "gen-2", "gen-new"}) {
+		t.Fatalf("sources = %v, want gen-new still required", got)
+	}
+	tr.mu.RLock()
+	pending := len(run.rolledBackArchiveSources)
+	tr.mu.RUnlock()
+	if pending != 0 {
+		t.Fatal("an unproven candidate was queued for retraction")
+	}
+}
+
+// The collection retry worker reads the same intent: a retracted candidate is
+// not required there either, while a candidate left in the intent (the
+// defect) fails the attempt on it.
+func TestArchiveCollectionRetryAgreesOnRolledBackCandidate(t *testing.T) {
+	for _, retracted := range []bool{true, false} {
+		t.Run(map[bool]string{true: "retracted", false: "left in the intent"}[retracted], func(t *testing.T) {
+			tr, store, run, _ := collectionCacheFixture(t, "gen-1", "gen-2")
+			sources := run.remoteClientsByTarget
+			if retracted {
+				candidate := &rolledBackCandidateClient{evacuationFakeGeneratorClient: newEvacuationFakeGeneratorClient("gen-new")}
+				rollback, err := stageRolledBackCandidate(t, tr, run, candidate)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := rollback(); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := tr.extendRunArchiveSources(run, []string{"gen-new"}, 0, bytes.Repeat([]byte{1}, 32)); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC()
+			if _, err := store.UpdateTestStatusIfActive(run.ID, "COMPLETE", &now, ""); err != nil {
+				t.Fatal(err)
+			}
+			var reads, closes atomic.Int32
+			tr.setExecutionBackend(newDistributedExecutionBackend([]string{"unrelated"}, time.Second, func(_ context.Context, target string) (generatorClient, error) {
+				source := sources[target]
+				if source == nil {
+					return nil, errors.New("connection refused: candidate holds no archive")
+				}
+				return &collectionRetryArchiveClient{source: source, reads: &reads, closes: &closes}, nil
+			}))
+			err := tr.retryRunArchiveCollections(context.Background(), time.Now())
+			intent, getErr := store.GetRunArchiveCollection(run.ID)
+			if getErr != nil {
+				t.Fatal(getErr)
+			}
+			if retracted {
+				if err != nil || !intent.Resolved {
+					t.Fatalf("retry = %v, resolved=%v; want the archive published without gen-new", err, intent.Resolved)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "gen-new") || intent.Resolved {
+				t.Fatalf("retry = %v, resolved=%v; want the attempt to fail on gen-new", err, intent.Resolved)
+			}
+		})
+	}
+}
+
+// retractRolledBackArchiveSources retracts only a candidate nothing else says
+// took part in the run: one the run assigned (a committed replacement that
+// ran load), one the durable continuity record says may have run, or one
+// with a cached archive stays required; a candidate the run fenced and
+// replaced earlier and then reused goes back to the replaced set (HA-17).
+func TestRetractRolledBackArchiveSourcesKeepsSourcesThatRan(t *testing.T) {
+	tr, store, run, _ := collectionCacheFixture(t, "gen-1", "gen-2", "assigned", "reused", "cached", "fresh", "journaled")
+	intent, err := store.GetRunArchiveCollection(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := store.ConfigureRunArchiveCollectionCache(run.ID, intent.IntentToken, 1000, "", ""); err != nil || !ok {
+		t.Fatalf("configure cache = %v, %v", ok, err)
+	}
+	if ok, err := store.SaveRunArchiveCollectionSource(run.ID, intent.IntentToken, "cached", storage.RunArchiveCollectionSource{ReceiptSHA256: strings.Repeat("1", 64), Bytes: 10}, "", ""); err != nil || !ok {
+		t.Fatalf("cache = %v, %v", ok, err)
+	}
+	// A continuity journal whose source was fenced: its next topology may
+	// have run.
+	guard := runEvacuationCheckpoint{Source: "gen-2", Phase: runEvacuationPhaseSourceFenced, SourceFencedAt: time.Now().UTC(),
+		BeforeShards: map[string][]GeneratorShardSummary{"g": {{Group: "g", Target: "gen-2", VUsers: 1}}},
+		NextShards:   map[string][]GeneratorShardSummary{"g": {{Group: "g", Target: "journaled", VUsers: 1}}}}
+	raw, err := json.Marshal(guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const lease, owner = "retract-continuity", "retract-owner"
+	if held, err := store.TryAcquireSchedulerLease(lease, owner, time.Now(), time.Minute); err != nil || !held {
+		t.Fatalf("lease = %v, %v", held, err)
+	}
+	if result, err := store.UpdateTestContinuityCheckpointIfLeaseHeld(run.ID, string(raw), lease, owner); err != nil || result != storage.TestStatusTransitionUpdated {
+		t.Fatalf("continuity = %v, %v", result, err)
+	}
+	tr.mu.Lock()
+	run.remoteClientsByTarget = map[string]generatorClient{"gen-1": nil, "assigned": nil}
+	run.remoteArchiveClientsByTarget = map[string]generatorClient{"gen-2": nil, "reused": nil}
+	run.remoteTargetStates = map[string]string{"gen-2": remoteTargetStateEvacuated, "reused": remoteTargetStateEvacuated}
+	tr.mu.Unlock()
+	// The stored replaced set lost "reused" when it was staged again.
+	if saved, err := store.RecordRunArchiveCollectionReplacedSources(run.ID, intent.IntentToken, []string{"gen-2"}, "", ""); err != nil || !saved {
+		t.Fatalf("replaced = %v, %v", saved, err)
+	}
+	if err := tr.retractRolledBackArchiveSources(run, []string{"assigned", "reused", "cached", "fresh", "journaled", "not-a-source"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.GetRunArchiveCollection(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"gen-1", "gen-2", "assigned", "reused", "cached", "journaled"} {
+		if _, kept := got.Sources[target]; !kept {
+			t.Fatalf("%s left the sources: %v", target, got.Sources)
+		}
+	}
+	if _, kept := got.Sources["fresh"]; kept {
+		t.Fatalf("fresh rolled-back candidate stayed a source: %v", got.Sources)
+	}
+	if !slices.Equal(got.ReplacedSources, []string{"gen-2", "reused"}) {
+		t.Fatalf("replaced sources = %v, want the reused candidate back", got.ReplacedSources)
+	}
+	tr.mu.RLock()
+	pending := len(run.rolledBackArchiveSources)
+	tr.mu.RUnlock()
+	if pending != 0 {
+		t.Fatalf("decided candidates stay queued: %v", run.rolledBackArchiveSources)
+	}
+}
+
+// failingRetractionStore fails the first retraction, as a transient database
+// error does.
+type failingRetractionStore struct {
+	SQLiteStore *storage.SQLiteStore
+	failures    atomic.Int32
+}
+
+func (s *failingRetractionStore) RetractRunArchiveCollectionSources(testID, token string, targets []string, lease, owner string) (bool, error) {
+	if s.failures.Add(-1) >= 0 {
+		return false, errors.New("injected retraction failure")
+	}
+	return s.SQLiteStore.RetractRunArchiveCollectionSources(testID, token, targets, lease, owner)
+}
+
+// A retraction whose write failed stays queued in memory and the archive
+// stage completes it, so the run is still COMPLETE; staging the candidate
+// again drops the queued retraction, because it is a live candidate again.
+func TestFailedRetractionIsCompletedByTheArchiveStage(t *testing.T) {
+	tr, sqlite, run, backend := collectionCacheFixture(t, "gen-1", "gen-2")
+	store := &failingRetractionStore{SQLiteStore: sqlite}
+	store.failures.Store(1)
+	tr.testStore = sqliteOverlay(store)
+	candidate := &rolledBackCandidateClient{evacuationFakeGeneratorClient: newEvacuationFakeGeneratorClient("gen-new")}
+	rollback, err := stageRolledBackCandidate(t, tr, run, candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rollback(); err != nil {
+		t.Fatalf("a failed retraction failed the rollback: %v", err)
+	}
+	if got := collectionSources(t, sqlite, run.ID); !slices.Contains(got, "gen-new") {
+		t.Fatalf("sources = %v; the injected failure should have kept gen-new", got)
+	}
+	tr.mu.RLock()
+	_, pending := run.rolledBackArchiveSources["gen-new"]
+	tr.mu.RUnlock()
+	if !pending {
+		t.Fatal("the failed retraction was not queued")
+	}
+	record, err := backend.stageRemoteArchive(tr, run, "COMPLETE", "", time.Now(), true)
+	if err != nil || record == nil {
+		t.Fatalf("archive stage = %+v, %v; want the queued retraction completed first", record, err)
+	}
+	if got := collectionSources(t, sqlite, run.ID); slices.Contains(got, "gen-new") {
+		t.Fatalf("sources = %v, want gen-new retracted", got)
+	}
+
+}
+
+// Staging a candidate again drops a retraction still queued for it: an
+// earlier rollback no longer proves it ran nothing.
+func TestStagingACandidateAgainDropsItsQueuedRetraction(t *testing.T) {
+	tr, store, run, _ := collectionCacheFixture(t, "gen-1", "gen-2")
+	tr.mu.Lock()
+	run.rolledBackArchiveSources = map[string]struct{}{"gen-again": {}, "gen-other": {}}
+	tr.mu.Unlock()
+	if err := tr.extendRunArchiveSources(run, []string{"gen-again"}, 0, bytes.Repeat([]byte{1}, 32)); err != nil {
+		t.Fatal(err)
+	}
+	tr.mu.RLock()
+	_, again := run.rolledBackArchiveSources["gen-again"]
+	_, other := run.rolledBackArchiveSources["gen-other"]
+	tr.mu.RUnlock()
+	if again || !other {
+		t.Fatalf("queued retractions = %v, want only gen-other", run.rolledBackArchiveSources)
+	}
+	// The archive stage then retracts only what is still queued: gen-again,
+	// staged again, stays required (here it is not even dialed).
+	if err := tr.retractRolledBackArchiveSources(run, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := collectionSources(t, store, run.ID); !slices.Equal(got, []string{"gen-1", "gen-2", "gen-again"}) {
+		t.Fatalf("sources = %v", got)
+	}
+}
+
+// A successor that rolls back the lost leader's staged evacuation also takes
+// the replacement, whose staged assignment its epoch claim drained, out of
+// the collection intent: it is not required at the archive stage.
+func TestEvacuationRollbackRetractsTheReplacementArchiveSource(t *testing.T) {
+	token := bytes.Repeat([]byte{9}, generatorrpc.RunSupervisionTokenSize)
+	f := newEvacuationRollbackFixture(t, runEvacuationPhaseStaged, false, func(f *evacuationRollbackFixture) {
+		record, err := f.store.GetTest(f.test.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.test.ProjectID, f.test.CreatedAt = record.ProjectID, record.StartTime
+		// The lost leader bound gen-a at start, then added the replacement
+		// before it staged work there.
+		if err := f.tr.prepareRunArchiveSources(f.test, []string{"gen-a"}, f.oldGen, token); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.tr.extendRunArchiveSources(f.test, []string{"gen-b"}, f.oldGen, token); err != nil {
+			t.Fatal(err)
+		}
+		if got := collectionSources(t, f.store, f.test.ID); !slices.Equal(got, []string{"gen-a", "gen-b"}) {
+			t.Fatalf("lost leader's sources = %v", got)
+		}
+	})
+	if err := f.tr.reconcileStoredActiveTest(f.test); err != nil || f.test.Status != "RUNNING" {
+		t.Fatalf("rollback candidate reconciled to %s: %v", f.test.Status, err)
+	}
+	if err := f.tr.adoptOrphanedRuns(); err != nil {
+		t.Fatal(err)
+	}
+	if resume := f.test.adoptedResume; resume == nil || resume.adopted["gen-a"] == nil {
+		t.Fatalf("prior topology not adopted: %+v", resume)
+	}
+	if got := collectionSources(t, f.store, f.test.ID); !slices.Equal(got, []string{"gen-a"}) {
+		t.Fatalf("sources after the successor's rollback = %v, want gen-b retracted", got)
+	}
+}

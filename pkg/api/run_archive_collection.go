@@ -2,6 +2,7 @@ package api
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -319,10 +320,283 @@ func (tr *TestRunner) extendRunArchiveSources(test *ManagedTest, targets []strin
 	if len(token) == 0 {
 		return errors.New("bound archive collection requires the supervised assignment token")
 	}
+	// A target staged again is a live candidate: an earlier rollback no longer
+	// proves it ran nothing, so a retraction still pending for it is dropped.
+	tr.mu.Lock()
+	for _, target := range targets {
+		delete(test.rolledBackArchiveSources, strings.TrimSpace(target))
+	}
+	tr.mu.Unlock()
 	if err := tr.prepareRunArchiveSources(test, targets, generation, token); err != nil {
 		return err
 	}
 	return tr.unrecordReplacedArchiveSources(test, targets)
+}
+
+type runArchiveSourceRetractionStore interface {
+	RetractRunArchiveCollectionSources(string, string, []string, string, string) (bool, error)
+}
+
+// retractRolledBackArchiveSources takes evacuation replacement candidates out
+// of the run's archive collection intent once their staging was positively
+// rolled back. An evacuation adds each candidate to the intent before it
+// stages work there (extendRunArchiveSources), and the intent only grows, so
+// without this a rolled-back candidate stayed an expected source that holds
+// no archive for the run, and a required collection then failed a run that
+// was otherwise COMPLETE ("archive not available from targets").
+//
+// rolledBack must hold only candidates proven to have run none of the run's
+// load: CommitWork, which alone releases a staged assignment's VUsers, was
+// never sent to them, and either no AssignWork was ever sent or the rollback's
+// exact-generation StopTest (or a successor's epoch claim, which drains a
+// staged assignment) was acknowledged. The proof is kept in memory first, so
+// a failed write is retried by the archive stage (rolledBack nil retries only
+// those). A candidate is retracted only when nothing else says it took part
+// in the run: not a participant, replaced or archive-only source in memory or
+// in the telemetry ledger, not in the run's durable continuity record, not a
+// stored replaced source and not cached. A candidate the run had fenced and
+// replaced earlier, and then reused (extendRunArchiveSources took it out of
+// the replaced set), is put back in the replaced set instead (HA-17). owner
+// is the execution lease holder to write under; "" uses this process's
+// current claim. A run without a collection intent, or a store without the
+// method, retracts nothing.
+func (tr *TestRunner) retractRolledBackArchiveSources(test *ManagedTest, rolledBack []string, owner string) error {
+	if tr == nil || test == nil {
+		return nil
+	}
+	store, ok := tr.testStore.(runArchiveSourceRetractionStore)
+	if !ok {
+		return nil
+	}
+	tr.mu.Lock()
+	for _, target := range rolledBack {
+		if target = strings.TrimSpace(target); target != "" {
+			if test.rolledBackArchiveSources == nil {
+				test.rolledBackArchiveSources = make(map[string]struct{})
+			}
+			test.rolledBackArchiveSources[target] = struct{}{}
+		}
+	}
+	pending := make([]string, 0, len(test.rolledBackArchiveSources))
+	for target := range test.rolledBackArchiveSources {
+		pending = append(pending, target)
+	}
+	tr.mu.Unlock()
+	if len(pending) == 0 {
+		return nil
+	}
+	slices.Sort(pending)
+	forget := func(targets []string) {
+		tr.mu.Lock()
+		for _, target := range targets {
+			delete(test.rolledBackArchiveSources, target)
+		}
+		tr.mu.Unlock()
+	}
+	intent, err := tr.runArchiveCollectionIntent(test)
+	if err != nil {
+		return err
+	}
+	if intent == nil {
+		forget(pending)
+		return nil
+	}
+	row, err := tr.testStore.GetTest(test.ID)
+	if err != nil {
+		return err
+	}
+	var durableTook, durableReplaced, durableAssigned map[string]bool
+	if row != nil {
+		var known bool
+		durableTook, durableReplaced, known = continuityArchiveSourceHistory(row.ContinuityCheckpoint)
+		if !known {
+			return errors.New("the run's continuity record cannot be read; rolled-back candidates stay archive sources")
+		}
+		durableAssigned = continuityAssignedTargets(row.ContinuityCheckpoint)
+	}
+	tr.mu.RLock()
+	memoryTook := archiveSourceHistoryLocked(test)
+	memoryReplaced := replacedArchiveSourcesLocked(test)
+	tr.mu.RUnlock()
+	storedReplaced := make(map[string]bool, len(intent.ReplacedSources))
+	for _, target := range intent.ReplacedSources {
+		storedReplaced[target] = true
+	}
+	var retract, restore []string
+	for _, target := range pending {
+		if _, expected := intent.Sources[target]; !expected || storedReplaced[target] {
+			continue
+		}
+		if memoryTook[target] || durableTook[target] {
+			if (memoryReplaced[target] || durableReplaced[target]) && !durableAssigned[target] {
+				restore = append(restore, target)
+			}
+			continue
+		}
+		if _, cached := intent.CachedSources[target]; cached {
+			continue
+		}
+		retract = append(retract, target)
+	}
+	if len(retract) > 0 || len(restore) > 0 {
+		lease := ""
+		if tr.durableExecutionFence {
+			if owner == "" {
+				_, holder, _, err := tr.generatorExecutionClaim()
+				if err != nil {
+					return err
+				}
+				owner = holder
+			}
+			lease = executionLeaseName
+		} else {
+			owner = ""
+		}
+		if len(retract) > 0 {
+			var saved bool
+			err := tr.trackDurableWrite(func() error {
+				var err error
+				saved, err = store.RetractRunArchiveCollectionSources(intent.TestID, intent.IntentToken, retract, lease, owner)
+				return err
+			})
+			if err != nil {
+				return fmt.Errorf("retract rolled-back evacuation candidates from the archive sources: %w", err)
+			}
+			if !saved {
+				return errors.New("retracting rolled-back evacuation candidates from the archive sources was fenced or the collection closed")
+			}
+		}
+		if len(restore) > 0 {
+			replacedStore, ok := tr.testStore.(runArchiveReplacedSourceStore)
+			if ok {
+				next := append(slices.Clone(intent.ReplacedSources), restore...)
+				slices.Sort(next)
+				next = slices.Compact(next)
+				var saved bool
+				err := tr.trackDurableWrite(func() error {
+					var err error
+					saved, err = replacedStore.RecordRunArchiveCollectionReplacedSources(intent.TestID, intent.IntentToken, next, lease, owner)
+					return err
+				})
+				if err != nil {
+					forget(retract)
+					return fmt.Errorf("restore rolled-back reused replacements as replaced archive sources: %w", err)
+				}
+				if !saved {
+					forget(retract)
+					return errors.New("restoring rolled-back reused replacements as replaced archive sources was fenced or the collection closed")
+				}
+			}
+		}
+	}
+	forget(pending)
+	return nil
+}
+
+// archiveSourceHistoryLocked names every generator the run's in-memory state
+// knows to take part in the run or to keep an archive for it: participants
+// and their shards, retired archive sources, any target with a lifecycle
+// state, the first target, and every source the telemetry ledger knows. An
+// evacuation candidate whose staging was rolled back is none of these. The
+// caller holds tr.mu (read).
+func archiveSourceHistoryLocked(test *ManagedTest) map[string]bool {
+	known := replacedArchiveSourcesLocked(test)
+	add := func(target string) {
+		if target = strings.TrimSpace(target); target != "" {
+			known[target] = true
+		}
+	}
+	for target := range test.remoteClientsByTarget {
+		add(target)
+	}
+	for target := range test.remoteArchiveClientsByTarget {
+		add(target)
+	}
+	for target := range test.remoteTargetStates {
+		add(target)
+	}
+	for _, shard := range test.GeneratorShards {
+		add(shard.Target)
+	}
+	for _, shards := range test.remoteGroupShards {
+		for _, shard := range shards {
+			add(shard.Target)
+		}
+	}
+	add(test.remoteTarget)
+	for _, target := range telemetryKnownSources(test.telemetrySources) {
+		add(target)
+	}
+	return known
+}
+
+// telemetryKnownSources lists every source the ledger has a requirement,
+// coverage or publication epoch for. It never creates the ledger.
+func telemetryKnownSources(ledger *telemetrySourceLedger) []string {
+	if ledger == nil {
+		return nil
+	}
+	ledger.mu.Lock()
+	defer ledger.mu.Unlock()
+	sources := make([]string, 0, len(ledger.requirements)+len(ledger.coverage))
+	for source := range ledger.requirements {
+		sources = append(sources, source)
+	}
+	for source := range ledger.coverage {
+		sources = append(sources, source)
+	}
+	for key := range ledger.epochs {
+		sources = append(sources, key.source)
+	}
+	return sources
+}
+
+// continuityArchiveSourceHistory reads a run's durable continuity record: took
+// names every target it says ran or may have run part of the run
+// (continuityParticipants, the fenced source included) or that keeps an
+// archive, completed or was stopped; replaced names its archive-only targets.
+// An evacuation journal answers for its prior topology (and its next one once
+// that may have run). known is false for a record that is neither empty, a
+// continuity checkpoint nor an evacuation journal.
+func continuityArchiveSourceHistory(raw string) (took, replaced map[string]bool, known bool) {
+	took, fenced := continuityParticipants(raw)
+	replaced = map[string]bool{}
+	if fenced != "" {
+		took[fenced] = true
+	}
+	add := func(checkpoint runContinuityCheckpoint) {
+		for _, target := range checkpoint.ArchiveTargets {
+			took[target], replaced[target] = true, true
+		}
+		for _, target := range append(slices.Clone(checkpoint.CompletedTargets), checkpoint.StoppedTargets...) {
+			took[target] = true
+		}
+		for target := range groupShardTargets(checkpoint.Shards) {
+			took[target] = true
+		}
+	}
+	if strings.TrimSpace(raw) == "" {
+		return took, replaced, true
+	}
+	if checkpoint, present, err := decodeRunContinuityCheckpoint(raw); err == nil {
+		if present {
+			add(checkpoint)
+		}
+		return took, replaced, true
+	}
+	var guard runEvacuationCheckpoint
+	if json.Unmarshal([]byte(raw), &guard) != nil || strings.TrimSpace(guard.Source) == "" {
+		return nil, nil, false
+	}
+	took[strings.TrimSpace(guard.Source)] = true
+	add(guard.Prior)
+	if guard.RollForwardCheckpoint != nil {
+		add(*guard.RollForwardCheckpoint)
+	}
+	if guard.RestartCheckpoint != nil {
+		add(*guard.RestartCheckpoint)
+	}
+	return took, replaced, true
 }
 
 // unrecordReplacedArchiveSources durably removes targets from the run's
