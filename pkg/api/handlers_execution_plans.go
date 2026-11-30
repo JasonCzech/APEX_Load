@@ -486,11 +486,23 @@ func (tr *TestRunner) materializeAndRunExecutionPlanWithRunIDAndTerm(plan *stora
 	// plan recovery passes of this term (a deferred sequential start's retry,
 	// a project update's reconcile) leave it alone while the hold lasts.
 	releaseHold := tr.holdExecutionPlanRunMaterialization(runID, leaseTerm)
-	defer releaseHold()
+	// anchorLeftRunning is set while this materialization owns a running
+	// anchor it has not yet closed or handed to a record retry. A recovery
+	// pass of this term that ran while the hold lasted skipped the run, and
+	// nothing else would come back for it: when the materialization gives up
+	// with the anchor still running, it asks for a pass once the hold is gone.
+	anchorLeftRunning := false
+	defer func() {
+		releaseHold()
+		if anchorLeftRunning {
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+		}
+	}()
 	createdAnchor, err := tr.createExecutionPlanRunDurableWithTerm(anchor, leaseTerm)
 	if err != nil {
 		return nil, executionPlanPersistenceError("persist parallel execution-plan run before materialization", err)
 	}
+	anchorLeftRunning = createdAnchor
 	if !createdAnchor {
 		releaseHold()
 		existing, err := tr.loadExistingExecutionPlanRun(runID, plan.ID, plan.ProjectID, "parallel")
@@ -595,7 +607,9 @@ func (tr *TestRunner) materializeAndRunExecutionPlanWithRunIDAndTerm(plan *stora
 			// A lost commit response is not proof that the final transition failed.
 			// Keep the silently staged tests intact and reconcile the exact snapshot;
 			// deleting them could corrupt a run the database already accepted.
-			// The retry owns the final transition now, so it keeps the run held.
+			// The retry owns the final transition now, so it keeps the run held
+			// (and asks for a recovery pass if it gives up).
+			anchorLeftRunning = false
 			tr.enqueueExecutionPlanRunRecordRetryHoldingWithTerm(finalRun, func() {
 				for _, test := range createdTests {
 					tr.broadcastEvent("test_created", cloneManagedTestLifecycleEvent(test))
@@ -624,11 +638,15 @@ func (tr *TestRunner) materializeAndRunExecutionPlanWithRunIDAndTerm(plan *stora
 			Entries: failedEntries, Revision: runRevision, CreatedAt: now, UpdatedAt: failedAt, CompletedAt: &failedAt,
 		}
 		if terminalErr := tr.persistExecutionPlanRunDurableWithTerm(failedRun, leaseTerm); terminalErr != nil {
+			anchorLeftRunning = false
 			tr.enqueueExecutionPlanRunRecordRetryHoldingWithTerm(failedRun, nil, leaseTerm, tr.holdExecutionPlanRunMaterialization(runID, leaseTerm))
 			persistErr = errors.Join(persistErr, executionPlanPersistenceError("terminalize rolled-back parallel execution-plan run", terminalErr))
+		} else {
+			anchorLeftRunning = false
 		}
 		return nil, persistErr
 	}
+	anchorLeftRunning = false
 	for _, test := range createdTests {
 		tr.broadcastEvent("test_created", cloneManagedTestLifecycleEvent(test))
 	}

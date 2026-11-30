@@ -290,3 +290,74 @@ func TestTelemetryNotificationRuntimeSaturationAndShutdownRemainRetryable(t *tes
 	}
 	awaitNotificationState(t, store, map[string]int64{"pending": 1})
 }
+
+// Shutdown cancels the telemetry notification worker before it drains the
+// notifier, which lets an admitted request finish. A request the drain lets
+// through is delivered, so its claim must be recorded delivered, not left for
+// the next leader to send again (chat destinations do not deduplicate).
+func TestTelemetryNotificationDeliveredDuringTheShutdownDrainIsRecordedDelivered(t *testing.T) {
+	t.Setenv("APEXLOAD_ALLOW_PRIVATE_WEBHOOKS", "true")
+	s, store, m := notificationRuntimeFixture(t)
+	entered := make(chan struct{}, 1)
+	released := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(released) }) }
+	defer release()
+	var requests atomic.Int32
+	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		entered <- struct{}{}
+		select {
+		case <-r.Context().Done():
+		case <-released:
+			w.WriteHeader(http.StatusAccepted)
+		}
+	}))
+	defer func() { release(); receiver.Close() }()
+	s.runner.notifier.Close()
+	s.runner.notifier = newNotificationDispatcher(receiver.Client())
+	saveNotificationRuntimeRoutes(t, s, NotificationWebhookSettings{Enabled: true, URL: receiver.URL, Format: "slack"})
+	commitNotificationRuntimeFixture(t, s, store, m)
+	// Keep the reconcile pass from delivering, so the claim below is this
+	// test's own.
+	for i := 0; i < maxNotificationDeliveries; i++ {
+		s.runner.notifier.deliverySlots <- struct{}{}
+	}
+	s.reconcileTelemetryNotifications(context.Background())
+	awaitNotificationState(t, store, map[string]int64{"pending": 1})
+	for i := 0; i < maxNotificationDeliveries; i++ {
+		<-s.runner.notifier.deliverySlots
+	}
+	due, err := store.ListDueTelemetryNotificationDeliveries(context.Background(), time.Now().Add(2*time.Second), 16)
+	if err != nil || len(due) != 1 {
+		t.Fatal(due, err)
+	}
+	claim, err := store.ClaimTelemetryNotificationDelivery(context.Background(), due[0], time.Now().Add(2*time.Second), time.Minute)
+	if err != nil || claim == nil {
+		t.Fatal(claim, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if !s.launchBackground(func() { s.deliverTelemetryNotification(ctx, store, *claim) }) {
+		t.Fatal("delivery not owned")
+	}
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("delivery did not start")
+	}
+	// The worker is cancelled first, as Shutdown does; the request is still
+	// in flight and answers during the drain.
+	cancel()
+	time.Sleep(50 * time.Millisecond)
+	release()
+	wait, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	if err := s.Shutdown(wait); err != nil {
+		t.Fatal("shutdown did not join observer", err)
+	}
+	awaitNotificationState(t, store, map[string]int64{"delivered": 1, "pending": 0})
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("webhook requests = %d, want 1", got)
+	}
+}
