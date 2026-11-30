@@ -675,7 +675,7 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 	transitionGeneration := l.generation
 	wasLeader := l.leader.Load()
 	callTimeout := l.leaseCallTimeoutLocked(wasLeader, requestStartedAt)
-	connectTimeout := l.leaseConnectTimeoutLocked()
+	connectTimeout := l.leaseConnectTimeoutLocked(wasLeader)
 	l.mu.Unlock()
 	l.registerLocalLeaseDeadline()
 
@@ -1269,6 +1269,8 @@ func (l *executionLeadership) releaseLeaseToken(ownerID string) error {
 		if timeout <= 0 {
 			timeout = defaultExecutionLeaseTTL
 		}
+		// A connection opened for it gets the connect bound the last lease
+		// call named (the store keeps it), as tick's dials do.
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		return store.ReleaseSchedulerLeaseContext(ctx, executionLeaseName, ownerID)
@@ -1293,6 +1295,8 @@ func (l *executionLeadership) leaseHolderIsPeer(deadline time.Time) (peer, known
 	if !time.Now().Before(deadline) {
 		return false, false
 	}
+	// A connection opened for it gets the connect bound the tick's lease call
+	// named (the store keeps the last one).
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	holder, found, err := store.SchedulerLeaseOwnerContext(ctx, executionLeaseName)
 	cancel()
@@ -1372,7 +1376,12 @@ func (l *executionLeadership) ownLeaseAttemptLocked(ownerID string) (uint64, boo
 // again (resolving the host name afresh). With the defaults: given up at
 // 15 s, retried at 17 s, that dial fails at 22 s, the renewal tick due at
 // 20 s (pending meanwhile) dials again at once with 8 s left, and if that
-// dial hangs too the retry at 29 s dials in the last second. The connect
+// dial hangs too the retry at 29 s dials in the last second. The bound is
+// per address: a DSN that lists several hosts, or a host name with several
+// addresses, gives the dial the bound once for each address it tries, so an
+// address that black-holes the dial does not keep the next one (the new
+// primary) from being tried, and such a dial fails correspondingly later
+// when every address hangs. The connect
 // timeout is not raised by an attempt given up (which may have hung rather
 // than been slow), only by completed renewals' latency, so on a link that
 // suddenly became so slow that opening a connection takes longer than the
@@ -1447,15 +1456,22 @@ func (l *executionLeadership) completedRenewalBoundLocked(ttl, floor time.Durati
 	return attempt
 }
 
-// leaseConnectTimeoutLocked bounds a connection the store opens for one
-// lease call (storage.WithSchedulerLeaseConnectTimeout), whatever the call's
-// own bound: the base renewal attempt bound, raised by completed renewals'
-// latency (a slow link known to work, where opening a connection takes
-// longer too) but not by attempts given up, which may have hung on a dead
-// connection (leaseCallTimeoutLocked). The samples are those of the current
-// or last leadership (a new one starts without any), so a replica that has
-// not led gets the base bound. l.mu must be held.
-func (l *executionLeadership) leaseConnectTimeoutLocked() time.Duration {
+// leaseConnectTimeoutLocked bounds each address a connection the store opens
+// for one lease call tries (storage.WithSchedulerLeaseConnectTimeout),
+// whatever the call's own bound. A leader's renewal gets the base renewal
+// attempt bound, raised by completed renewals' latency (a slow link known to
+// work, where opening a connection takes longer too) but not by attempts
+// given up, which may have hung on a dead connection
+// (leaseCallTimeoutLocked): its retries have to dial again within the term.
+// The samples are those of the current or last leadership (a new one starts
+// without any). An acquisition (leading false) has no term to keep and gets
+// the store's default, which leaves room for a DNS lookup's second try. The
+// store keeps the last bound named for the dials that name none (a release,
+// a holder read, database/sql's background opener). l.mu must be held.
+func (l *executionLeadership) leaseConnectTimeoutLocked(leading bool) time.Duration {
+	if !leading {
+		return storage.DefaultSchedulerLeaseConnectTimeout
+	}
 	ttl := l.ttl
 	if ttl <= 0 {
 		ttl = defaultExecutionLeaseTTL

@@ -513,7 +513,9 @@ func NewPostgresStore(databaseURL string, options StoreConnectionOptions, timesc
 	// fenced writes (or anything else) cannot keep a renewal from a connection.
 	// Its connections are opened within a connect timeout (leaseConnector), so
 	// a dial that hangs after a failover fails while the term leaves time to
-	// dial again. The main pool is left as configured.
+	// dial again. The main pool is left as configured. The startup check
+	// below gets the longer startup bound: a slow lookup here would stop the
+	// controller, not just delay a lease call.
 	leaseConnector, err := postgresLeaseConnector(databaseURL, options)
 	if err != nil {
 		_ = db.Close()
@@ -524,7 +526,7 @@ func NewPostgresStore(databaseURL string, options StoreConnectionOptions, timesc
 	leaseConns.SetMaxIdleConns(postgresLeasePoolConns)
 	leaseConns.SetConnMaxLifetime(options.ConnMaxLifetime)
 	leaseConns.SetConnMaxIdleTime(options.ConnMaxIdleTime)
-	if err := leaseConns.Ping(); err != nil {
+	if err := leaseConns.PingContext(withSchedulerLeaseStartupConnect(context.Background())); err != nil {
 		_ = leaseConns.Close()
 		_ = db.Close()
 		return nil, fmt.Errorf("failed to ping postgres lease pool: %w", err)
