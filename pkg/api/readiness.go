@@ -945,6 +945,17 @@ func (s *Server) metadataStoreReadiness(ctx context.Context) SystemReadinessChec
 			Details: details,
 		}
 	}
+	if errors.Is(s.wrappingKey.mismatchError(), errInstallationWrappingKeyRequirementUnknown) {
+		// This controller has no wrapping key and could not check whether the
+		// installation uses one: it does not contend until a check completes.
+		details["reason"] = "wrapping_key_requirement_unknown"
+		return SystemReadinessCheck{
+			Name:    "metadata_store",
+			Status:  readinessStatusNotReady,
+			Message: "this controller has no wrapping key and could not check whether this installation uses one; it does not contend until a check completes; see the controller log" + rebindNote,
+			Details: details,
+		}
+	}
 	if s.wrappingKey.mismatchError() != nil {
 		// Encrypted records sealed by the other controllers cannot be opened
 		// here, and this controller refuses execution leadership.

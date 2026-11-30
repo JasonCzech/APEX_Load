@@ -603,12 +603,23 @@ adoption tokens first, at most 16 items), up to two wrapped data keys of each
 other store the same key seals (at most 16 in all: encrypted project and
 application secrets, unexpired protected-source sessions, business keys, run
 and project live tables, and cluster and cloud connection credentials), and the
-authoring receipt key. Each store is sampled from a fixed window of its rows
-read through an index (64 rows in primary-key order, 8 for run live tables, of
-which only the first 4 KiB of the seed metadata is read; the 64 sessions
-expiring last), never from a scan of the whole table, so the cost does not grow
-with the installation; a store whose window holds no wrapped key contributes
-nothing. Each store's read is bounded to 5 seconds. Only the wrapped data keys
+authoring receipt key. Each store is sampled from two windows of its rows, each
+read through an index, never from a scan of the whole table, so the cost does
+not grow with the installation: the last 64 rows in primary-key order (for
+project secrets, the 64 most recently updated secrets of the last projects by
+ID), and a walking window of the next 256 rows in primary-key order, which
+starts at the beginning of the store and, at every recheck by the same
+controller, resumes after the last row the previous check read, starting over
+once it reaches the end. Run live tables read 4 rows in each window (of which
+the database keeps only the first 4 KiB of the seed metadata; on SQLite that
+still loads each row's whole seed metadata, about 8 MiB at most per check), and
+sessions only the 64 expiring last. Of the rows read, the newest that hold a
+wrapped key are tried (by when the key was sealed: a secret's or connection's
+last update, a business key's or live table's creation); a store whose windows
+hold no wrapped key contributes nothing to that check. The sample is
+deterministic: the same rows give the same sample at the same recheck, and a
+controller's restart starts each walk over. Each store's read is bounded to 5
+seconds. Only the wrapped data keys
 are opened, never the values they seal, and the whole probe is bounded to a
 minute (a probe that runs out of time is retried like a key service that cannot
 be reached). Import artifacts
@@ -632,9 +643,17 @@ configures. The second happens without anything being wrong when an
 installation with no canary yet rotated its key earlier and then dropped the old
 key: items sealed once and never sealed again (a project's business key, a
 cluster or cloud connection credential not edited since, a secret not changed
-since) still need the old key, and if the sample holds only such items nothing
-opens. That data is already unreadable with the configured keys; the check only
-reports it. If the old key still exists, configure it as the previous key
+since) still need the old key, and if a check's sample holds only such items
+nothing opens. The controller rechecks every 30 seconds, each time with the
+walking windows further on, so when items sealed under its key exist anywhere in
+a sampled store (a secret or connection credential written since the rotation,
+a project, live table or session created since), a recheck reaches them and the
+key is accepted; in a large store this can take a while (256 rows per store per
+recheck, 4 for run live tables). A key that opens nothing is refused at every
+recheck, so a wrong key never records the first canary. When everything sealed
+predates the rotation, no recheck opens anything: that data is already
+unreadable with the configured keys; the check only reports it. If the old key
+still exists, configure it as the previous key
 (`APEXLOAD_WRAPPING_PREVIOUS_MASTER_KEY`,
 `APEXLOAD_WRAPPING_PREVIOUS_KEY_VAULT_KEY_ID` or
 `APEXLOAD_WRAPPING_PREVIOUS_KMS_KEY_ID`): the data opens again and the check
@@ -669,7 +688,21 @@ a key canary or, with none, sealed data (what a stored run sealed, or a wrapped
 data key of a store above): it logs `refusing execution leadership: this
 controller has no wrapping key` with the remediation and reports `not_ready`
 (`reason: wrapping_key_missing`), rechecking every 30 seconds. Configure the
-installation's key on it. An installation that never used a key is unaffected,
+installation's key on it. One sealed item is enough, so its store sample stops
+at the first store whose windows hold one, and it reads the same windows as a
+keyed controller's first check (the last rows and the first 256 rows of each
+store in primary-key order; it does not walk): with no canary yet, sealed data
+that lies only outside those windows is not seen, and a controller without a
+key may then contend, until a keyed controller's first check records a canary
+(below). Configure the key on every controller of an installation that uses
+one rather than relying on this check. The check is bounded by the time each
+store's read may take (5 seconds each, 45 seconds with the canary reads), so a
+slow but working database completes it. When it cannot complete (the database
+does not answer in time) the controller does not contend: it fails closed,
+retrying with a backoff of up to 10 seconds, and after 30 seconds of failures
+logs `refusing execution leadership: this controller has no wrapping key and
+could not check whether this installation uses one` and reports `not_ready`
+(`reason: wrapping_key_requirement_unknown`) until a check completes. An installation that never used a key is unaffected,
 as is a single-active controller (no `APEXLOAD_CONTROLLER_HA`), which makes no
 wrapping key check at all. A controller without a key that contends keeps
 checking every 30 seconds: once a keyed controller records a canary, it stops
@@ -744,7 +777,8 @@ confirm they stopped.
 
 The `metadata_store` check reports one reason. `not_ready` reasons, in order:
 `wrapping_key_configuration_invalid`, `wrapping_key_unverified_sealed_data`,
-`wrapping_key_refused`, `wrapping_key_missing`, `wrapping_key_mismatch`; while
+`wrapping_key_refused`, `wrapping_key_missing`, `wrapping_key_requirement_unknown`,
+`wrapping_key_mismatch`; while
 `APEXLOAD_WRAPPING_KEY_REBIND` is set their message says so as well. `degraded`
 reasons, in order: `wrapping_key_rebind_set`, `wrapping_key_unverified`,
 `wrapping_key_refused` (a refusal seen while contending or leading) or else
