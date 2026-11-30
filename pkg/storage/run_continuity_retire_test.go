@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -392,4 +393,276 @@ func TestTerminalSaveRetiresRecoveryState(t *testing.T) {
 
 func TestTerminalTransitionRetiresContinuityCheckpoint(t *testing.T) {
 	checkTerminalTransitionRetiresContinuityCheckpoint(t, newHAFencingStore(t))
+}
+
+// recoveryStateStatements lists the statements write sends that read or write
+// a run's recovery columns.
+func recoveryStateStatements(t *testing.T, write func()) []string {
+	t.Helper()
+	var mu sync.Mutex
+	var statements []string
+	previous := SetQueryObserver(func(event QueryEvent) {
+		if !strings.Contains(event.Statement, "continuity_checkpoint_json") && !strings.Contains(event.Statement, "telemetry_checkpoint_json") {
+			return
+		}
+		mu.Lock()
+		statements = append(statements, string(event.Operation)+": "+event.Statement)
+		mu.Unlock()
+	})
+	defer SetQueryObserver(previous)
+	write()
+	mu.Lock()
+	defer mu.Unlock()
+	return append([]string(nil), statements...)
+}
+
+// checkTerminalMetadataSaveLeavesRecoveryStateAlone: a full-row save that
+// keeps a finished run's terminal status (a rename, a tag edit, a baseline
+// pin) is not a terminal transition. It sends no retire statement, leaves a
+// retired record and the run-change log as they are, and leaves the record
+// of a run that ended before HA-16 (still holding its adoption token) for
+// the first wrapping-key canary check to count. A status write still retires
+// that record, and a save that moves the run to a terminal status still
+// retires its own. It runs on SQLite and on PostgreSQL (review of HA-16).
+func checkTerminalMetadataSaveLeavesRecoveryStateAlone(t *testing.T, store *SQLiteStore) {
+	t.Helper()
+	const owner = "controller-b/epoch-3"
+	if acquired, err := store.TryAcquireSchedulerLease(testExecutionLeaseName, owner, time.Now(), time.Minute); err != nil || !acquired {
+		t.Fatalf("acquire lease = (%v, %v)", acquired, err)
+	}
+	want, _ := RetireRunContinuityCheckpointJSON(armedContinuityCheckpointFixture)
+	continuityOf := func(id string) string {
+		t.Helper()
+		var continuity sql.NullString
+		if err := store.db.QueryRow(`SELECT continuity_checkpoint_json FROM tests WHERE id = ?`, id).Scan(&continuity); err != nil {
+			t.Fatal(err)
+		}
+		return continuity.String
+	}
+	changesOf := func(id string) int {
+		t.Helper()
+		changes, err := store.ListRunChangesAfter(0, 10000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, change := range changes {
+			if change.TestID == id {
+				count++
+			}
+		}
+		return count
+	}
+
+	// A run that ended through a status write: its record is retired.
+	start := time.Now().UTC()
+	ended := &TestRecord{ID: "metadata-save-retired", Name: "before", Status: "RUNNING", StartTime: start, StartedAt: &start, Groups: []any{}}
+	if saved, err := store.SaveTestIfLeaseHeld(ended, testExecutionLeaseName, owner); err != nil || !saved {
+		t.Fatalf("save = (%v, %v)", saved, err)
+	}
+	if result, err := store.UpdateTestContinuityCheckpointIfLeaseHeld(ended.ID, armedContinuityCheckpointFixture, testExecutionLeaseName, owner); err != nil || result != TestStatusTransitionUpdated {
+		t.Fatalf("arm = (%q, %v)", result, err)
+	}
+	endedAt := time.Now().UTC()
+	if result, err := store.UpdateTestStatusIfActiveAndLeaseHeld(ended.ID, "COMPLETE", &endedAt, "", testExecutionLeaseName, owner); err != nil || result != TestStatusTransitionUpdated {
+		t.Fatalf("end = (%q, %v)", result, err)
+	}
+	if got := continuityOf(ended.ID); got != want {
+		t.Fatalf("ended run's record = %s, want the retired one", got)
+	}
+	record, err := store.GetTest(ended.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := changesOf(ended.ID)
+	record.Name = "renamed"
+	statements := recoveryStateStatements(t, func() {
+		if err := store.SaveTest(record); err != nil {
+			t.Fatalf("rename: %v", err)
+		}
+	})
+	if len(statements) != 0 {
+		t.Errorf("a rename of a finished run sent retire statements: %q", statements)
+	}
+	if got := continuityOf(ended.ID); got != want {
+		t.Errorf("a rename changed the retired record: %s", got)
+	}
+	// The rename itself is one run change; the retire adds none.
+	if after := changesOf(ended.ID); after != before+1 {
+		t.Errorf("run changes after the rename = %d, want %d (the rename's only)", after, before+1)
+	}
+
+	// A run that ended before HA-16: a terminal row still holding the full
+	// record. A metadata save keeps it; a status write retires it.
+	legacy := &TestRecord{ID: "metadata-save-legacy", Name: "legacy", Status: "ABORTED", StartTime: start, EndTime: &endedAt, Groups: []any{}}
+	if err := store.SaveTest(legacy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`UPDATE tests SET continuity_checkpoint_json = ? WHERE id = ?`, armedContinuityCheckpointFixture, legacy.ID); err != nil {
+		t.Fatal(err)
+	}
+	legacy.Name = "legacy, tagged"
+	if statements := recoveryStateStatements(t, func() {
+		if err := store.SaveTest(legacy); err != nil {
+			t.Fatalf("metadata save: %v", err)
+		}
+	}); len(statements) != 0 {
+		t.Errorf("a metadata save of a pre-HA-16 run sent retire statements: %q", statements)
+	}
+	if got := continuityOf(legacy.ID); got != armedContinuityCheckpointFixture {
+		t.Errorf("a metadata save rewrote a pre-HA-16 record: %s", got)
+	}
+	if err := store.UpdateTestStatus(legacy.ID, "ABORTED", &endedAt, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := continuityOf(legacy.ID); got != want {
+		t.Errorf("a status write left a pre-HA-16 record unretired: %s", got)
+	}
+
+	// A save that changes one terminal status to another is a terminal
+	// transition: it retires.
+	legacy.Status = "FAILED"
+	if _, err := store.db.Exec(`UPDATE tests SET continuity_checkpoint_json = ? WHERE id = ?`, armedContinuityCheckpointFixture, legacy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveTest(legacy); err != nil {
+		t.Fatal(err)
+	}
+	if got := continuityOf(legacy.ID); got != want {
+		t.Errorf("a save from ABORTED to FAILED left the record unretired: %s", got)
+	}
+
+	// A status write over an already retired record reads it once and
+	// writes nothing.
+	statements = recoveryStateStatements(t, func() {
+		if err := store.UpdateTestStatus(ended.ID, "COMPLETE", &endedAt, ""); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, statement := range statements {
+		if strings.HasPrefix(statement, string(QueryOperationExec)+":") {
+			t.Errorf("a repeated status write of a retired run wrote its recovery state: %q", statement)
+		}
+	}
+}
+
+func TestTerminalMetadataSaveLeavesRecoveryStateAlone(t *testing.T) {
+	checkTerminalMetadataSaveLeavesRecoveryStateAlone(t, newHAFencingStore(t))
+}
+
+// Retiring a retired record re-encodes nothing and reports no change.
+func TestRetireRunContinuityCheckpointJSONLeavesARetiredRecordAsItIs(t *testing.T) {
+	retired, changed := RetireRunContinuityCheckpointJSON(armedContinuityCheckpointFixture)
+	if !changed {
+		t.Fatal("the armed fixture was not retired")
+	}
+	// Spacing the canonical encoding would lose shows the value is returned
+	// as read, not re-encoded.
+	spaced := strings.Replace(retired, `"shards":{`, `"shards": {`, 1)
+	if again, changedAgain := RetireRunContinuityCheckpointJSON(spaced); changedAgain || again != spaced {
+		t.Fatalf("retiring a retired record = (%s, %v), want it unchanged", again, changedAgain)
+	}
+	// A shard with one more field than group and target is still reduced.
+	partial := strings.Replace(retired, `"target":"gen-b:9091"}`, `"target":"gen-b:9091","vusers":5}`, 1)
+	if partial == retired {
+		t.Fatal("fixture shape changed")
+	}
+	if again, changedAgain := RetireRunContinuityCheckpointJSON(partial); !changedAgain || again != retired {
+		t.Fatalf("a partly retired record = (%s, %v), want the retired one", again, changedAgain)
+	}
+}
+
+// checkMaterializationStatusWriteReportsTheTransitionOnce: the
+// materialization-keyed terminal writes report Updated only to the call that
+// moved the run from an active status. A repeated write is still applied (a
+// retry, a provisional summary replaced) and reported Unchanged, and of
+// concurrent writes exactly one is Updated (review of HA-18: the API sends a
+// staged run's test_aborted from that result). It runs on SQLite and on
+// PostgreSQL.
+func checkMaterializationStatusWriteReportsTheTransitionOnce(t *testing.T, store *SQLiteStore) {
+	t.Helper()
+	const leaseName, owner = "materialization-once-lease", "materialization-once-owner"
+	acquired, generation, err := store.TryAcquireSchedulerLeaseWithGeneration(leaseName, owner, time.Time{}, time.Hour)
+	if err != nil || !acquired {
+		t.Fatalf("acquire lease: %v %v", acquired, err)
+	}
+	for _, writer := range []struct {
+		name  string
+		write func(id string, errStr string) (TestStatusTransitionResult, error)
+	}{
+		{"keyed", func(id, errStr string) (TestStatusTransitionResult, error) {
+			ended := time.Now().UTC()
+			return store.UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(id, "key-"+id, "ABORTED", &ended, errStr, "")
+		}},
+		{"keyed lease term", func(id, errStr string) (TestStatusTransitionResult, error) {
+			ended := time.Now().UTC()
+			return store.UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeldWithSummary(id, "key-"+id, "ABORTED", &ended, errStr, "", leaseName, owner, generation)
+		}},
+	} {
+		t.Run(writer.name, func(t *testing.T) {
+			queued := func(id string) {
+				t.Helper()
+				if err := store.SaveTest(&TestRecord{ID: id, Name: id, Status: "QUEUED", StartTime: time.Now().UTC(), MaterializationKey: "key-" + id, Groups: []any{}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			id := "once-" + strings.ReplaceAll(writer.name, " ", "-")
+			queued(id)
+			if result, err := writer.write(id, "first"); err != nil || result != TestStatusTransitionUpdated {
+				t.Fatalf("first write = (%q, %v), want updated", result, err)
+			}
+			if result, err := writer.write(id, "again"); err != nil || result != TestStatusTransitionUnchanged {
+				t.Fatalf("repeated write = (%q, %v), want unchanged", result, err)
+			}
+			// The repeat is still applied, as before.
+			if record, err := store.GetTest(id); err != nil || record.Status != "ABORTED" || record.Error != "again" {
+				t.Fatalf("row after the repeat = %+v, %v", record, err)
+			}
+			// A wrong key is fenced, not unchanged.
+			ended := time.Now().UTC()
+			if result, err := store.UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(id, "other-key", "ABORTED", &ended, "", ""); err != nil || result != TestStatusTransitionFenced {
+				t.Fatalf("wrong-key write = (%q, %v), want fenced", result, err)
+			}
+
+			concurrent := id + "-concurrent"
+			queued(concurrent)
+			const writers = 6
+			results := make(chan TestStatusTransitionResult, writers)
+			var start sync.WaitGroup
+			start.Add(1)
+			var done sync.WaitGroup
+			for range writers {
+				done.Add(1)
+				go func() {
+					defer done.Done()
+					start.Wait()
+					result, err := writer.write(concurrent, "concurrent")
+					if err != nil {
+						t.Errorf("concurrent write: %v", err)
+					}
+					results <- result
+				}()
+			}
+			start.Done()
+			done.Wait()
+			close(results)
+			updated := 0
+			for result := range results {
+				switch result {
+				case TestStatusTransitionUpdated:
+					updated++
+				case TestStatusTransitionUnchanged:
+				default:
+					t.Errorf("concurrent write result %q", result)
+				}
+			}
+			if updated != 1 {
+				t.Fatalf("%d concurrent writes reported the transition, want exactly 1", updated)
+			}
+		})
+	}
+}
+
+func TestMaterializationStatusWriteReportsTheTransitionOnce(t *testing.T) {
+	checkMaterializationStatusWriteReportsTheTransitionOnce(t, newHAFencingStore(t))
 }

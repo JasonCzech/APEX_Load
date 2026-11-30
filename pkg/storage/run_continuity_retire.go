@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -110,27 +111,45 @@ func retireContinuityCheckpointFields(fields map[string]json.RawMessage, reduceS
 	if err := json.Unmarshal(shardsRaw, &shards); err != nil {
 		return false, false
 	}
+	// A retired map (every shard already reduced) is left as it was read:
+	// nothing is re-encoded, so retiring a retired record costs one decode.
+	shardsChanged := false
 	for group, list := range shards {
 		for i, shard := range list {
+			if retiredContinuityShard(shard) {
+				continue
+			}
 			kept := make(map[string]json.RawMessage, len(retiredContinuityShardFields))
 			for _, key := range retiredContinuityShardFields {
 				if value, found := shard[key]; found {
 					kept[key] = value
 				}
 			}
-			if len(kept) != len(shard) {
-				changed = true
-			}
 			list[i] = kept
+			shardsChanged = true
 		}
 		shards[group] = list
+	}
+	if !shardsChanged {
+		return changed, true
 	}
 	encoded, err := json.Marshal(shards)
 	if err != nil {
 		return false, false
 	}
 	fields["shards"] = encoded
-	return changed, true
+	return true, true
+}
+
+// retiredContinuityShard reports whether a shard holds only the fields a
+// terminal run keeps.
+func retiredContinuityShard(shard map[string]json.RawMessage) bool {
+	for key := range shard {
+		if !slices.Contains(retiredContinuityShardFields, key) {
+			return false
+		}
+	}
+	return true
 }
 
 // retireEvacuationJournalFields drops the adoption credentials of each
@@ -168,41 +187,50 @@ func retireEvacuationJournalFields(fields map[string]json.RawMessage) (changed, 
 // revision is retained) and the HA continuity checkpoint is retired. A
 // terminal run is never adopted again, whether or not its archive ever
 // commits. Every writer of a terminal status calls it: the UpdateTestStatus*
-// transitions (recordUnconfirmedTerminalArchive) and the full-row test save
-// (writePreparedTestWithExecutor), so no caller can leave a pre-start abort or
-// any other terminal save with a sealed adoption credential. A non-terminal
-// status is a no-op.
+// transitions (recordUnconfirmedTerminalArchive) and a full-row test save
+// that moves the run to a terminal status (writePreparedTestWithExecutor), so
+// no caller can leave a pre-start abort or any other terminal transition with
+// a sealed adoption credential. A non-terminal status is a no-op.
+//
+// It reads both columns once and writes only what would change: a run whose
+// recovery state is already gone (every terminal run since HA-16) costs one
+// SELECT and no write, so it never moves the run-change revision.
 func retireTerminalRunRecoveryState(executor testSaveExecutor, id, status string) error {
 	if !isTerminalRunStatus(status) {
 		return nil
 	}
-	if _, err := executor.Exec(`UPDATE tests SET telemetry_checkpoint_json = NULL WHERE id = ? AND status = ? AND telemetry_checkpoint_json IS NOT NULL`, id, status); err != nil {
-		return err
-	}
-	return retireTerminalContinuityCheckpoint(executor, id, status)
-}
-
-// retireTerminalContinuityCheckpoint rewrites a terminal run's continuity
-// column to its retired form (RetireRunContinuityCheckpointJSON). Both
-// dialects store the column as TEXT and the rewrite is done in Go, so the
-// statements need no dialect handling. The UPDATE is bound to the value read,
-// so it never replaces a record another writer changed. An unreadable record
-// is kept as it is and never fails the terminal transaction.
-func retireTerminalContinuityCheckpoint(executor testSaveExecutor, id, status string) error {
-	var raw sql.NullString
-	if err := executor.QueryRow(`SELECT continuity_checkpoint_json FROM tests WHERE id = ? AND status = ?`, id, status).Scan(&raw); err != nil {
+	var telemetryHeld int
+	var continuity sql.NullString
+	if err := executor.QueryRow(`SELECT CASE WHEN telemetry_checkpoint_json IS NULL THEN 0 ELSE 1 END, continuity_checkpoint_json
+		FROM tests WHERE id = ? AND status = ?`, id, status).Scan(&telemetryHeld, &continuity); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		return err
 	}
-	if !raw.Valid {
+	if telemetryHeld != 0 {
+		if _, err := executor.Exec(`UPDATE tests SET telemetry_checkpoint_json = NULL WHERE id = ? AND status = ? AND telemetry_checkpoint_json IS NOT NULL`, id, status); err != nil {
+			return err
+		}
+	}
+	if !continuity.Valid {
 		return nil
 	}
-	retired, changed := RetireRunContinuityCheckpointJSON(raw.String)
+	return retireTerminalContinuityCheckpoint(executor, id, status, continuity.String)
+}
+
+// retireTerminalContinuityCheckpoint rewrites a terminal run's continuity
+// column, read as raw, to its retired form (RetireRunContinuityCheckpointJSON).
+// Both dialects store the column as TEXT and the rewrite is done in Go, so the
+// statement needs no dialect handling. The UPDATE is bound to the value read,
+// so it never replaces a record another writer changed. A record that is
+// already retired or unreadable is kept as it is (no write), and never fails
+// the terminal transaction.
+func retireTerminalContinuityCheckpoint(executor testSaveExecutor, id, status, raw string) error {
+	retired, changed := RetireRunContinuityCheckpointJSON(raw)
 	if !changed {
 		return nil
 	}
-	_, err := executor.Exec(`UPDATE tests SET continuity_checkpoint_json = ? WHERE id = ? AND status = ? AND continuity_checkpoint_json = ?`, retired, id, status, raw.String)
+	_, err := executor.Exec(`UPDATE tests SET continuity_checkpoint_json = ? WHERE id = ? AND status = ? AND continuity_checkpoint_json = ?`, retired, id, status, raw)
 	return err
 }

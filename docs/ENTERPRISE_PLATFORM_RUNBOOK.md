@@ -556,9 +556,10 @@ evacuation journal nests (copies of an earlier arm's) are not, so they may preda
 key change and count like an ended run's token. A run that ends keeps no adoption
 token (its continuity record is retired), only its sealed pinned secrets, so an
 ended run is evidence through its token only in records written by a release
-that did not retire them; such records are not rewritten on upgrade, so a first
-check made right after upgrading to a release that retires them still finds
-those tokens. A run that ended on such a release (for example while a controller
+that did not retire them; such records are not rewritten on upgrade, nor by a
+later edit of the finished run (a rename, a tag, a baseline pin: only a write of
+a run's status retires its record), so a first check made after upgrading to a
+release that retires them still finds those tokens. A run that ended on such a release (for example while a controller
 contended unverified, before a first check completed) counts through its sealed
 pinned secrets, and one that pinned no secrets counts for nothing. The authoring receipt
 key alone never refuses a key, it only logs a warning: it is sealed once and
