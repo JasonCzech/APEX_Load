@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"time"
 )
@@ -22,15 +23,18 @@ import (
 //     the end of the load).
 //  2. The adoption time of the run's previous failover, from the failover
 //     history its checkpoint carries: a term that adopted the run and was
-//     lost before its first sample. (The checkpoint's armed_at is not used:
-//     an evacuation the successor promotes or rolls forward re-stamps it.)
+//     lost before its first sample.
 //  3. The live metrics this replica holds in memory, which can only matter
 //     when the history could not be read.
-//  4. When the history could not be read: the checkpoint's armed_at, the last
-//     moment the term that armed it observed the run. It can be later than
-//     the last sample (a re-stamp by an evacuation), so it is a candidate
-//     only then; an unreadable history otherwise brings the HA-02
-//     overstatement back.
+//  4. When the history could not be read: checkpoint.ArmedAt, which the
+//     caller sets to the lost term's own arm (lostTermArmedAt), the last
+//     moment that term is known to have observed the run. It is never later
+//     than the last sample that term persisted, so it is a candidate only
+//     when the history could not be read; an unreadable history otherwise
+//     brings the HA-02 overstatement back. Never an armed_at a successor
+//     stamped (an evacuation it promoted, rolled forward or restarted): that
+//     is this pass or an earlier successor's planning, seconds before the
+//     adoption, and would understate the gap.
 //  5. The run's start: a run lost before its first sample was persisted.
 //
 // The history is read under ctx, the adoption pass's context, bounded to
@@ -86,6 +90,38 @@ func (tr *TestRunner) failoverGapStart(ctx context.Context, test *ManagedTest, c
 			"test_id", test.ID, "gap_start", start.UTC(), "gap_seconds", adoptedAt.Sub(start).Seconds(), "error", historyErr)
 	}
 	return start.UTC()
+}
+
+// adoptedRunFailoverGapStart is failoverGapStart for an adoption candidate:
+// the armed_at it considers is the lost term's own (lostTermArmedAt), not the
+// one on the checkpoint the candidate adopts.
+func (tr *TestRunner) adoptedRunFailoverGapStart(ctx context.Context, candidate *runAdoptionCandidate, adoptedAt time.Time) time.Time {
+	checkpoint := candidate.checkpoint
+	checkpoint.ArmedAt = lostTermArmedAt(candidate.continuityRecord)
+	return tr.failoverGapStart(ctx, candidate.test, checkpoint, adoptedAt)
+}
+
+// lostTermArmedAt is the armed_at that the arm of the term the run was lost
+// with wrote, read from the continuity record a candidate was prepared from
+// (before a committed evacuation's journal was promoted): an ordinary
+// checkpoint's own armed_at, and an evacuation journal's prior checkpoint's,
+// which the term that began the evacuation armed. A journal's roll-forward or
+// restart checkpoint is a successor's planned adoption, and an older release
+// stamped its armed_at with that successor's planning time, so it is never
+// read; nor is the checkpoint this pass builds from the journal. Zero when the
+// record holds neither.
+func lostTermArmedAt(record string) time.Time {
+	if checkpoint, present, err := decodeRunContinuityCheckpoint(record); err == nil {
+		if !present {
+			return time.Time{}
+		}
+		return checkpoint.ArmedAt
+	}
+	var guard runEvacuationCheckpoint
+	if json.Unmarshal([]byte(record), &guard) != nil || guard.Prior.Version != runContinuityCheckpointVersion {
+		return time.Time{}
+	}
+	return guard.Prior.ArmedAt
 }
 
 // failoverGapHistoryReadBudget bounds failoverGapStart's history read inside

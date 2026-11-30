@@ -1539,7 +1539,7 @@ func (tr *TestRunner) installAdoptedRun(ctx context.Context, b *distributedExecu
 	}
 	// The gap starts at the latest durable observation of the run, never at
 	// this replica's possibly stale copy, and every adoption records one.
-	observed := tr.failoverGapStart(ctx, test, candidate.checkpoint, adoptedAt)
+	observed := tr.adoptedRunFailoverGapStart(ctx, candidate, adoptedAt)
 	failover.LastObservedAt = &observed
 	failover.GapSeconds = adoptedAt.Sub(observed).Seconds()
 	tr.mu.Lock()

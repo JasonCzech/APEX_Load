@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -374,4 +375,165 @@ func TestStagedPlanRunAbortedByStopPlanSendsOneTestAborted(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectNoNotification(t, received)
+}
+
+// stagedAbortReadFaults is a store whose GetTest calls can fail or run a hook,
+// numbered from 1.
+type stagedAbortReadFaults struct {
+	*storage.SQLiteStore
+	mu     sync.Mutex
+	calls  int
+	fail   map[int]bool
+	before map[int]func()
+}
+
+func (s *stagedAbortReadFaults) GetTest(id string) (*storage.TestRecord, error) {
+	s.mu.Lock()
+	s.calls++
+	call := s.calls
+	s.mu.Unlock()
+	if hook := s.before[call]; hook != nil {
+		hook()
+	}
+	if s.fail[call] {
+		return nil, errors.New("temporary database outage")
+	}
+	return s.SQLiteStore.GetTest(id)
+}
+
+// HA-18 (review): whether a staged abort sends test_aborted came from a read
+// before the write, so a repeated abort whose read failed, or two aborts that
+// both read before either committed, sent it twice; and a failed read after
+// the commit, or a term lost between the commit and the send, sent nothing.
+// The store's write now says which call ended the run, and that call sends it
+// once its write committed.
+func TestStagedPlanRunAbortNotificationComesFromTheWrite(t *testing.T) {
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	runner := NewTestRunner(1, NewHub(), store)
+	t.Cleanup(runner.beginShutdown)
+	received := abortedRunCapture(t, runner, notificationEventTestAborted)
+	stopDetail := executionPlanRunStopDetail + " by Operator One"
+	abort := func(id string) error {
+		return runner.abortExecutionPlanStagedTestWithTerm(id, stopDetail, executionLeaseTerm{}, "plan-key-"+id)
+	}
+	expectAborted := func(t *testing.T, id string) {
+		t.Helper()
+		payload := slackPayloadText(expectNotification(t, received))
+		if !strings.Contains(payload, id) || !strings.Contains(payload, "Aborted by a user") || strings.Contains(payload, "Operator One") {
+			t.Fatalf("notification = %s, want %s aborted by a user, without the operator's name", payload, id)
+		}
+	}
+
+	t.Run("a repeated abort whose read before the write fails", func(t *testing.T) {
+		runner.testStore = store
+		stagedPlanRun(t, runner, store, "staged-repeat-read-fails", false)
+		if err := abort("staged-repeat-read-fails"); err != nil {
+			t.Fatal(err)
+		}
+		expectAborted(t, "staged-repeat-read-fails")
+		runner.testStore = &stagedAbortReadFaults{SQLiteStore: store, fail: map[int]bool{1: true}}
+		if err := abort("staged-repeat-read-fails"); err != nil {
+			t.Fatalf("repeated abort: %v", err)
+		}
+		expectNoNotification(t, received)
+	})
+
+	t.Run("two aborts that both read before either writes", func(t *testing.T) {
+		stagedPlanRun(t, runner, store, "staged-concurrent", false)
+		var both sync.WaitGroup
+		both.Add(2)
+		meet := func() { both.Done(); both.Wait() }
+		runner.testStore = &stagedAbortReadFaults{SQLiteStore: store, before: map[int]func(){1: meet, 2: meet}}
+		errs := make(chan error, 2)
+		for range 2 {
+			go func() { errs <- abort("staged-concurrent") }()
+		}
+		for range 2 {
+			if err := <-errs; err != nil {
+				t.Fatalf("concurrent abort: %v", err)
+			}
+		}
+		expectAborted(t, "staged-concurrent")
+		expectNoNotification(t, received)
+	})
+
+	t.Run("the read after the commit fails", func(t *testing.T) {
+		stagedPlanRun(t, runner, store, "staged-reread-fails", false)
+		runner.testStore = &stagedAbortReadFaults{SQLiteStore: store, fail: map[int]bool{2: true}}
+		if err := abort("staged-reread-fails"); err == nil {
+			t.Fatal("the failed read after the commit was not reported")
+		}
+		expectAborted(t, "staged-reread-fails")
+		// The plan advance retries the end: the run is already ended, and
+		// nothing more is sent.
+		runner.testStore = store
+		if err := abort("staged-reread-fails"); err != nil {
+			t.Fatalf("retried abort: %v", err)
+		}
+		expectNoNotification(t, received)
+	})
+
+	t.Run("both reads fail: the cached run names it", func(t *testing.T) {
+		stagedPlanRun(t, runner, store, "staged-reads-fail", true)
+		runner.testStore = &stagedAbortReadFaults{SQLiteStore: store, fail: map[int]bool{1: true, 2: true}}
+		if err := abort("staged-reads-fail"); err == nil {
+			t.Fatal("the failed read after the commit was not reported")
+		}
+		expectAborted(t, "staged-reads-fail")
+	})
+	runner.testStore = store
+
+	t.Run("the term is lost between the commit and the send", func(t *testing.T) {
+		termStore, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "term.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = termStore.Close() })
+		leadership := newExecutionLeadership(termStore, "staged-abort-term")
+		leadership.tick()
+		if !leadership.IsAdmitted() {
+			t.Fatal("leadership acquisition was not admitted")
+		}
+		termRunner := NewTestRunner(1, NewHub(), termStore, WithExecutionLeadership(leadership))
+		t.Cleanup(termRunner.beginShutdown)
+		termReceived := abortedRunCapture(t, termRunner, notificationEventTestAborted)
+		term, err := termRunner.captureExecutionLeaseTerm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		const id = "staged-term-lost"
+		stagedPlanRun(t, termRunner, termStore, id, true)
+		termRunner.testStore = &stagedAbortReadFaults{SQLiteStore: termStore, before: map[int]func(){2: leadership.relinquish}}
+		if err := termRunner.abortExecutionPlanStagedTestWithTerm(id, stopDetail, term, "plan-key-"+id); !errors.Is(err, errNotExecutionLeader) {
+			t.Fatalf("abort across a term loss = %v, want errNotExecutionLeader", err)
+		}
+		if record, err := termStore.GetTest(id); err != nil || record.Status != "ABORTED" {
+			t.Fatalf("staged run row = %+v, %v; want ABORTED by the committed write", record, err)
+		}
+		if payload := slackPayloadText(expectNotification(t, termReceived)); !strings.Contains(payload, id) || !strings.Contains(payload, "Aborted by a user") {
+			t.Fatalf("notification = %s, want the committed abort's", payload)
+		}
+		expectNoNotification(t, termReceived)
+	})
+}
+
+// HA-18 (review): the recovered-entry event copied the row's stopped_by,
+// which a staged end never sets. It carries none: who stopped the plan comes
+// from the plan's stop detail as the abort origin, and the operator's
+// identity is never sent.
+func TestStagedPlanRunAbortedEventCarriesTheOriginNotTheOperator(t *testing.T) {
+	record := &storage.TestRecord{ID: "staged", ProjectID: "p", Name: "Staged", StoppedBySubject: "ops@example.test"}
+	for _, origin := range []string{testAbortOriginUser, testAbortOriginController} {
+		event := executionPlanStagedRunAbortedEvent(record, origin)
+		if event.StoppedBySubject != "" || event.StoppedByDisplayName != "" {
+			t.Errorf("%s: event carries the operator %q", origin, event.StoppedBySubject)
+		}
+		if got := testAbortOrigin(event); got != origin || event.ID != "staged" || event.ProjectID != "p" || event.Name != "Staged" || event.Status != "ABORTED" {
+			t.Errorf("%s: event = %+v, origin %q", origin, event, got)
+		}
+	}
 }

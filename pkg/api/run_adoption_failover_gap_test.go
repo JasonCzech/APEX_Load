@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -430,8 +431,7 @@ func TestFailoverGapHistoryReadFailureFallsBackToTheCheckpointNotTheRunStart(t *
 		{"read error: a later previous adoption", &failoverGapHistoryFake{err: errors.New("connection reset")},
 			runContinuityCheckpoint{ArmedAt: armedAt, Failovers: []RunFailover{{AdoptedAt: now.Add(-5 * time.Second)}}}, now.Add(-5 * time.Second)},
 		{"read timeout: armed_at", &failoverGapHistoryFake{block: true}, runContinuityCheckpoint{ArmedAt: armedAt}, armedAt},
-		// A readable history wins over a later armed_at (an evacuation can
-		// re-stamp it), as before.
+		// A readable history wins over a later armed_at, as before.
 		{"read ok: the newest sample", &failoverGapHistoryFake{newest: now.Add(-30 * time.Second)}, runContinuityCheckpoint{ArmedAt: now.Add(-time.Second)}, now.Add(-30 * time.Second)},
 		// With nothing durable the run's start is still the last resort.
 		{"read error, no checkpoint time: the run start", &failoverGapHistoryFake{err: errors.New("connection reset")}, runContinuityCheckpoint{}, runStart},
@@ -489,5 +489,115 @@ func TestFailoverGapHistoryReadIsBoundedByTheAdoptionPass(t *testing.T) {
 	}
 	if history.sawDeadline != 0 {
 		t.Fatal("an expired pass still read the history")
+	}
+}
+
+// HA-02 (review): with the history unreadable, the gap of a run adopted from
+// an evacuation journal took the armed_at of the checkpoint this pass built
+// (time.Now) or of a successor's planned roll-forward or restart, seconds
+// before the adoption, and recorded a near-zero gap. It now takes only the
+// lost term's own arm, the journal's prior checkpoint's, or the previous
+// failover when that is later.
+func TestFailoverGapOfAnEvacuationJournalNeverStartsAtASuccessorsArm(t *testing.T) {
+	adoptedAt := time.Now().UTC().Truncate(time.Millisecond)
+	runStart := adoptedAt.Add(-time.Hour)
+	priorArm := adoptedAt.Add(-3 * time.Minute)
+	successorPlan := adoptedAt.Add(-2 * time.Second)
+	shards := map[string][]GeneratorShardSummary{"g": {{Group: "g", Target: "gen-a", VUsers: 1}}}
+	next := map[string][]GeneratorShardSummary{"g": {{Group: "g", Target: "gen-b", VUsers: 1}}}
+	prior := func(failovers ...RunFailover) runContinuityCheckpoint {
+		return runContinuityCheckpoint{Version: runContinuityCheckpointVersion, ExecutionGeneration: 7, ExecutionLeaseOwnerID: "lost", Shards: shards, ArmedAt: priorArm, Failovers: failovers}
+	}
+	planned := func(p runContinuityCheckpoint) *runContinuityCheckpoint {
+		// A successor's plan as an older release stamped it.
+		plan := p
+		plan.Shards = next
+		plan.ArmedAt = successorPlan
+		plan.PendingAdoptions = []runAdoptionIntent{{Generation: 8, OwnerID: "earlier-successor", PreparedAt: successorPlan}}
+		return &plan
+	}
+	journal := func(p runContinuityCheckpoint) runEvacuationCheckpoint {
+		return runEvacuationCheckpoint{
+			Version: runEvacuationRollForwardCheckpointVersion, TestID: "gap-journal", Source: "gen-a", Generation: 7, OwnerID: "lost",
+			PreparedAt: priorArm, Phase: runEvacuationPhaseReplacementCommitting, SourceFencedAt: priorArm, CommittingAt: priorArm,
+			BeforeShards: shards, Prior: p, NextShards: next,
+		}
+	}
+	previousFailover := adoptedAt.Add(-time.Minute)
+	for _, tc := range []struct {
+		name  string
+		guard func() runEvacuationCheckpoint
+		// adopted is the checkpoint the candidate adopts.
+		adopted func(runEvacuationCheckpoint) runContinuityCheckpoint
+		want    time.Time
+	}{
+		{"roll-forward built in this pass", func() runEvacuationCheckpoint { return journal(prior()) },
+			func(g runEvacuationCheckpoint) runContinuityCheckpoint {
+				c := runEvacuationRollForwardCheckpoint(g)
+				c.ArmedAt = adoptedAt.Add(-time.Second) // as this pass stamped it before the fix
+				return c
+			}, priorArm},
+		{"an earlier successor's persisted roll-forward", func() runEvacuationCheckpoint {
+			g := journal(prior())
+			g.Phase, g.RollForwardCheckpoint, g.RollForwardGeneration, g.RollForwardOwnerID = runEvacuationPhaseRollingForward, planned(g.Prior), 8, "earlier-successor"
+			return g
+		}, runEvacuationRollForwardCheckpoint, priorArm},
+		{"restart built in this pass", func() runEvacuationCheckpoint {
+			g := journal(prior())
+			g.Version, g.SourceAbsentAt = runEvacuationRestartCheckpointVersion, priorArm
+			return g
+		}, func(g runEvacuationCheckpoint) runContinuityCheckpoint {
+			return runEvacuationRestartCheckpoint(g, "gen-b")
+		}, priorArm},
+		{"an earlier successor's persisted restart", func() runEvacuationCheckpoint {
+			g := journal(prior())
+			g.Version, g.Phase, g.RestartCheckpoint, g.RestartGeneration, g.RestartOwnerID = runEvacuationRestartCheckpointVersion, runEvacuationPhaseReplacementRestarting, planned(g.Prior), 8, "earlier-successor"
+			return g
+		}, func(g runEvacuationCheckpoint) runContinuityCheckpoint {
+			return runEvacuationRestartCheckpoint(g, "gen-b")
+		}, priorArm},
+		{"a later previous failover", func() runEvacuationCheckpoint {
+			g := journal(prior(RunFailover{PriorGeneration: 6, Generation: 7, AdoptedAt: previousFailover}))
+			g.Phase, g.RollForwardCheckpoint, g.RollForwardGeneration, g.RollForwardOwnerID = runEvacuationPhaseRollingForward, planned(g.Prior), 8, "earlier-successor"
+			return g
+		}, runEvacuationRollForwardCheckpoint, previousFailover},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			guard := tc.guard()
+			raw, err := json.Marshal(guard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			adopted := tc.adopted(guard)
+			runner := NewTestRunner(1, NewHub(), nil)
+			runner.historyStore = &failoverGapHistoryFake{err: errors.New("connection reset")}
+			test := &ManagedTest{ID: "gap-journal", StartedAt: &runStart}
+			candidate := &runAdoptionCandidate{test: test, checkpoint: adopted, continuityRecord: string(raw)}
+			ctx, cancel := context.WithTimeout(context.Background(), runAdoptionClaimBudget)
+			defer cancel()
+			if got := runner.adoptedRunFailoverGapStart(ctx, candidate, adoptedAt); !got.Equal(tc.want) {
+				t.Fatalf("gap start = %v (gap %v), want %v (gap %v)", got, adoptedAt.Sub(got), tc.want, adoptedAt.Sub(tc.want))
+			}
+		})
+	}
+
+	// The checkpoints built from a journal keep the lost term's arm.
+	g := journal(prior())
+	if got := runEvacuationRollForwardCheckpoint(g).ArmedAt; !got.Equal(priorArm) {
+		t.Errorf("roll-forward checkpoint armed_at = %v, want the prior arm %v", got, priorArm)
+	}
+	if got := runEvacuationRestartCheckpoint(g, "gen-b").ArmedAt; !got.Equal(priorArm) {
+		t.Errorf("restart checkpoint armed_at = %v, want the prior arm %v", got, priorArm)
+	}
+	// An ordinary checkpoint is the lost term's own arm; an unreadable record
+	// gives none.
+	plain, _ := json.Marshal(prior())
+	if got := lostTermArmedAt(string(plain)); !got.Equal(priorArm) {
+		t.Errorf("plain checkpoint's lost-term arm = %v, want %v", got, priorArm)
+	}
+	for _, record := range []string{"", "not json", `{"version":9}`} {
+		if got := lostTermArmedAt(record); !got.IsZero() {
+			t.Errorf("lostTermArmedAt(%q) = %v, want zero", record, got)
+		}
 	}
 }
