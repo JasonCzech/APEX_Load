@@ -1497,6 +1497,9 @@ type TestRecord struct {
 	// run continuity (docs/HA_RUN_CONTINUITY_PLAN.md). It is opaque JSON written
 	// only through UpdateTestContinuityCheckpointIfLeaseHeld, never by SaveTest,
 	// and never serialized: it carries a wrapped run-supervision credential.
+	// The run's terminal status transaction retires it to the record a
+	// finished run still needs (RetireRunContinuityCheckpointJSON), without
+	// the credential.
 	ContinuityCheckpoint  string                    `json:"-"`
 	CapacityWindowStartAt *time.Time                `json:"capacity_window_start_at,omitempty"`
 	CapacityWindowEndAt   *time.Time                `json:"capacity_window_end_at,omitempty"`

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/recordbridge"
@@ -47,8 +49,8 @@ type CacheBackendInfo struct {
 }
 
 // cacheBackendIsRemote reports whether a backend is a remote, Redis-wire-compatible
-// store (Redis or Valkey) — the backends that support cross-controller fanout and
-// must fail readiness hard when unreachable.
+// store (Redis or Valkey) — the backends that support cross-controller fanout.
+// An unreachable one degrades readiness; it does not fail it (HA-08).
 func cacheBackendIsRemote(backend string) bool {
 	switch strings.ToLower(strings.TrimSpace(backend)) {
 	case cacheBackendRedis, cacheBackendValkey:
@@ -965,4 +967,113 @@ func joinCacheKey(prefix string, parts ...string) string {
 		}
 	}
 	return strings.Join(cleaned, ":")
+}
+
+// Readiness reasons for a Redis/Valkey that answers but refuses this
+// controller: retrying does not heal either, so readiness stays not_ready.
+const (
+	cacheRefusedAuthentication = "authentication_failed"
+	cacheRefusedTLS            = "tls_failed"
+)
+
+// cacheBackendRefusalReason classifies err as a refusal of this controller's
+// credentials (NOAUTH, WRONGPASS, NOPERM, an old server's invalid-password
+// reply) or of its TLS settings (an untrusted or mismatched certificate, a
+// handshake alert, or a server that does not speak TLS). Anything else, such
+// as a refused connection or a timeout, is an outage and returns "".
+func cacheBackendRefusalReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	// Only a server reply is judged by its text: the go-redis helpers fall
+	// back to err.Error(), which is not safe to call on every error (an x509
+	// error without its certificate panics) and could match a network error.
+	var reply redis.Error
+	if errors.As(err, &reply) {
+		if redis.IsAuthError(reply) || redis.IsPermissionError(reply) {
+			return cacheRefusedAuthentication
+		}
+		message := reply.Error()
+		for _, prefix := range []string{"NOAUTH ", "WRONGPASS ", "NOPERM ", "ERR invalid password", "ERR invalid username-password", "ERR AUTH", "ERR Client sent AUTH"} {
+			if strings.HasPrefix(message, prefix) {
+				return cacheRefusedAuthentication
+			}
+		}
+		return ""
+	}
+	var (
+		verification *tls.CertificateVerificationError
+		record       tls.RecordHeaderError
+		alert        tls.AlertError
+		unknownCA    x509.UnknownAuthorityError
+		hostname     x509.HostnameError
+		invalid      x509.CertificateInvalidError
+	)
+	if errors.As(err, &verification) || errors.As(err, &record) || errors.As(err, &alert) ||
+		errors.As(err, &unknownCA) || errors.As(err, &hostname) || errors.As(err, &invalid) {
+		return cacheRefusedTLS
+	}
+	// Over TCP, crypto/tls returns an alert the server sent (a client
+	// certificate it requires, a version it refuses) as a net.OpError whose
+	// Op is "remote error"; only crypto/tls uses that Op.
+	var remote *net.OpError
+	if errors.As(err, &remote) && remote.Op == "remote error" {
+		return cacheRefusedTLS
+	}
+	return ""
+}
+
+// localRateLimitWarnInterval spaces the warnings that a route is metered by
+// this controller alone while the shared cache is unreachable.
+const localRateLimitWarnInterval = time.Minute
+
+// allowSharedOrLocalRateLimit meters key in the shared cache and, while that
+// cache is unreachable, in this controller's own memory (HA-09). It is for the
+// limits that throttle churn rather than guard a secret, on routes an outage
+// must not close: a reverse generator's reconnect and the login routes. The
+// fallback budget is per controller, so across the fleet a caller gets at most
+// the limit once per controller until the shared cache returns. A request whose
+// own context has ended keeps the cache's error.
+func (s *Server) allowSharedOrLocalRateLimit(ctx context.Context, limiter, key string, limit int, window time.Duration) (bool, int, error) {
+	allowed, remaining, err := s.cache.AllowRateLimit(ctx, key, limit, window)
+	if err == nil || ctx.Err() != nil {
+		return allowed, remaining, err
+	}
+	return s.allowLocalRateLimit(ctx, limiter, key, limit, window, err)
+}
+
+// allowLocalRateLimit meters key in this controller's memory after the shared
+// cache failed with cause. Each limiter warns at most once per
+// localRateLimitWarnInterval, at DEBUG in between.
+func (s *Server) allowLocalRateLimit(ctx context.Context, limiter, key string, limit int, window time.Duration, cause error) (bool, int, error) {
+	s.localRateLimitsOnce.Do(func() {
+		s.localRateLimits = newMemoryCacheBackend(cacheRuntimeConfig{})
+	})
+	logCacheUnavailable("rate_limit:"+limiter, "shared cache rate limit unavailable; metering on this controller until it returns", "limiter", limiter, "err", cause)
+	return s.localRateLimits.AllowRateLimit(ctx, key, limit, window)
+}
+
+// cacheUnavailableWarnAt holds, per kind of shared-cache failure, when it was
+// last logged at WARN (a *atomic.Int64 of Unix nanoseconds).
+var cacheUnavailableWarnAt sync.Map
+
+// logCacheUnavailable logs a shared-cache failure of kind at WARN at most once
+// per localRateLimitWarnInterval, and at DEBUG in between, so an outage does
+// not write a WARN line per request.
+func logCacheUnavailable(kind, message string, args ...any) {
+	logCacheUnavailableAt(slog.Default(), time.Now(), kind, message, args...)
+}
+
+func logCacheUnavailableAt(logger *slog.Logger, at time.Time, kind, message string, args ...any) {
+	value, ok := cacheUnavailableWarnAt.Load(kind)
+	if !ok {
+		value, _ = cacheUnavailableWarnAt.LoadOrStore(kind, new(atomic.Int64))
+	}
+	warnAt := value.(*atomic.Int64)
+	now := at.UnixNano()
+	if last := warnAt.Load(); (last == 0 || now-last >= int64(localRateLimitWarnInterval)) && warnAt.CompareAndSwap(last, now) {
+		logger.Warn(message, args...)
+		return
+	}
+	logger.Debug(message, args...)
 }

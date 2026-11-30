@@ -76,6 +76,23 @@ func TestControllerFailoverReportSectionRendersAllFormats(t *testing.T) {
 		t.Errorf("comparison warning = %q", got)
 	}
 
+	// HA-02: a zero gap whose start was recorded (the lost leader's last
+	// sample was not before the adoption) is a measured 0.0 s; only a legacy
+	// record with neither field is "n/a".
+	observed := adopted
+	html, _, _ = render(&RunContinuityStatus{Policy: "continue", Failovers: []RunFailover{
+		{PriorGeneration: 1, Generation: 2, AdoptedAt: adopted, LastObservedAt: &observed, AdoptedGenerators: 1},
+	}})
+	if !strings.Contains(html, `<td class="num">0.0</td>`) || strings.Contains(html, "n/a") {
+		t.Errorf("a recorded zero gap is not rendered as 0.0:\n%s", html)
+	}
+	html, _, _ = render(&RunContinuityStatus{Policy: "continue", Failovers: []RunFailover{
+		{PriorGeneration: 1, Generation: 2, AdoptedAt: adopted, AdoptedGenerators: 1},
+	}})
+	if !strings.Contains(html, `<td class="num">n/a</td>`) {
+		t.Errorf("a legacy record without a gap is not rendered as n/a:\n%s", html)
+	}
+
 	html, pdf, csv = render(nil)
 	if !strings.Contains(html, "No controller failover occurred") || !strings.Contains(pdf, "No controller failover occurred") || csv["controller_failover//failovers"] != "0" {
 		t.Errorf("no-failover rendering: html=%q pdf=%q csv=%v", html, pdf, csv)

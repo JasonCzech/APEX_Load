@@ -503,7 +503,7 @@ func (s *Server) handleFinalizeLiveTable(w http.ResponseWriter, r *http.Request)
 	}
 	term, err := s.runner.captureExecutionLeaseTerm()
 	if err != nil {
-		writeError(w, 503, "execution leader is unavailable")
+		writeNotExecutionLeader(w, "", nil)
 		return
 	}
 	if term.valid() {

@@ -423,6 +423,28 @@ The eight S2 defects are fixed on `fix/ha-s2-defects`. The lab results below com
 
 Known limitation of the HA-20 fix: a renewal that hangs, for example on a path that drops packets, rather than failing at once, waits up to the leader's local deadline before it is retried, so the term usually lapses and rotates. The lab's F1T stops the database, so its renewals fail at once.
 
+#### Fix status of the S3 and S4 findings (branch `fix/ha-s3s4-defects`, 2026-11-30)
+
+The S2 fixes were merged in #476. The 13 S3 and S4 findings are fixed on `fix/ha-s3s4-defects`, except HA-12, which on review is not a defect. The lab results below come from images built from `97c6b7496`. Evidence is in `evidence/fix-s34/`. Two repetitions marked INVALID (lab stall) were rerun.
+
+| ID | Fix | Verification |
+|---|---|---|
+| HA-01 | On every lease-loss path, runs adoptable under the ended term are detached without a Stop | `execution_lease_loss_handoff_test.go`; E1 continue: PASS 3/3, no "failed to tear down stale runtimes" on any controller |
+| HA-02 | The gap starts at the newest stored history sample; on a failed read, at the previous failover or the lost term's own arm; never omitted | `TestHAAuditFailoverGapStartsAtTheLastRecordedSample` (ordinary suite); B3L continue: PASS 3/3, recorded gap 27.0 to 27.8 s (was 117 to 118 s) |
+| HA-06 | `SetThroughputCap` is fenced by the epoch session, and a fenced cap is retried under the current term | `TestHAAuditThroughputCapIsFencedAfterEpochLapse` (ordinary suite) |
+| HA-08 | A Redis outage degrades readiness (200) instead of failing it | F7 continue: PASS 3/3 (I11) |
+| HA-09 | Stop and abort routes skip the Idempotency-Key reservation; sign-in and reverse-generator reconnects fall back to local rate limits | `middleware_cache_outage_test.go` |
+| HA-10 | The fan-out subscription is retried with backoff | `server_cache_fanout_test.go` |
+| HA-11 | Follower refusals answer 503 `not_execution_leader` with `Retry-After: 1`, logged at INFO | A4: PASS 2/2, every follower refusal coded |
+| HA-12 | Not a defect: the acknowledgement is bound to the source identity and file digests, after a fenced archive commit | Code review |
+| HA-13 | `execution_lease` in execution-readiness (holder for authenticated callers) and lease metrics | `execution_leader_visibility_test.go`, `execution_lease_review_test.go` |
+| HA-14 | Already fixed with the S2 defects | `TestHAAuditRecoveryPanicReleasesLeaseOnlyAfterLossCleanup` |
+| HA-15 | The harness polls `/api/v1/system/health` | `scripts/ha_failover_harness_routes_test.go` |
+| HA-16 | Every terminal write retires the continuity checkpoint (sealed token, intents and stop proofs dropped) | `run_continuity_retire_test.go` (SQLite and PostgreSQL) |
+| HA-18 | `test_aborted` is a subscribable notification with `aborted_by` | J5d (a webhook that subscribes to it) fail policy: PASS 2/2, exactly one call. J5c keeps its subscription without `test_aborted` and so by design still receives nothing |
+
+Regression check on the same images: H1 continue PASS 2/2; F1T PASS 4/4 (2 per policy).
+
 ### HA-03 (S2): one unreachable generator uses up the whole adoption budget
 
 - **What.** The adoption claim worker retries `Unavailable` until the shared 15 s context expires, and the phase waits for every worker. The capacity confirmation for every other run then goes out on an expired context, so a healthy run on healthy generators is failed with the unhealthy one; the later stop for generators that did adopt takes a fresh 15 s budget and spends it the same way *(code: `pkg/api/run_adoption.go:46, 242, 869-879, 906, 629, 1202-1251`)*.
@@ -505,7 +527,7 @@ Known limitation of the HA-20 fix: a renewal that hangs, for example on a path t
 
 - **What.** The gap is "adoption time minus the successor's in-memory live-metrics timestamp". A follower keeps the copy of the run it first loaded and does not reload history while the row identity is unchanged, so that timestamp is near the run's start, not the last sample the dead leader recorded *(code: `pkg/api/run_adoption.go:1008-1011, 947-977`; `pkg/api/persistence.go:1111-1116, 1285`; `pkg/api/run_continuity.go:69-71`)*.
 - **Observed.** With the leader killed 30 s into the run the record said 57 to 58 s where the observer saw 15 to 29 s; killed 90 s in, it said 117 to 118 s against 28 to 29 s observed (`evidence/B3/continue/`, `evidence/B3L/continue/`). The error equals the run's age at the failover, so it grows with run length. After a SIGTERM the record said 37 s for an 8 s handover (`evidence/C1/continue/`). A leader killed after the load had finished, while archives were being collected, produced a report that states 146 s unobserved for a 120 s run (`evidence/B9/continue/rep-1/raw/report.csv`). In 7 repetitions the record had no gap and no last-observed time at all (one each in B2, B3, B4, D2, D3, J5, K5). I7 allows the record to be off by 10 s and fails in 71 of the 109 repetitions where it is applied. It passes where the successor had loaded the run recently: after a second failover (G1 9 of 10; G1b, G1c, G8, D4), a graceful recreate (C3), or a 45 s PostgreSQL outage (47 s reported, 46 s observed, `evidence/F2/continue/`). G3 passes inside the tolerance with the gap overstated by 9 to 10 s. I7 is not applied in B5, B6, B9, B10, H4, J5e and G6, so a PASS in those rows says nothing about the gap; the 146 s example above is from one of them.
-- **Repro.** `make ha-lab-scenario SCENARIO=B3L ARGS="--reps 1"`; `go test -tags ha_audit_regression -run TestHAAuditFailoverGapStartsAtTheLastRecordedSample -count=1 ./pkg/api/`.
+- **Repro.** `make ha-lab-scenario SCENARIO=B3L ARGS="--reps 1"`; `go test -run TestFailoverGap -count=1 ./pkg/api/` (fixed; the test moved to the ordinary suite).
 - **Proposed fix.** Take the start of the gap from durable data the dead leader wrote (the newest history sample for the run, or the prior term's last lease renewal), not from the successor's memory, and never omit the gap for an adopted run.
 
 ### HA-06 (S3): `SetThroughputCap` is not fenced by the epoch session

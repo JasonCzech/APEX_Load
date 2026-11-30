@@ -44,7 +44,7 @@ func (s *Server) resolveExecutionPlanApproval(w http.ResponseWriter, r *http.Req
 	approval, found, err := s.executionPlanDomainService().ResolveApproval(planID, approvalIDParam, approve, actorSubject, strings.TrimSpace(body.Reason))
 	if err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
-			writeError(w, http.StatusServiceUnavailable, err.Error())
+			writeNotExecutionLeader(w, "", err)
 			return
 		}
 		if found {

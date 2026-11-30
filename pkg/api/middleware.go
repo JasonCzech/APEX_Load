@@ -231,9 +231,20 @@ type authMiddlewareOptions struct {
 	recorder            authAuditRecorder
 	localAuthGeneration func() string
 	debugAuthSettings   func(context.Context) (AuthSettings, error)
+	rateLimitFallback   localRateLimitFunc
 }
 
 type authMiddlewareOption func(*authMiddlewareOptions)
+
+// localRateLimitFunc meters key on this controller after the shared cache
+// failed with cause (Server.allowLocalRateLimit).
+type localRateLimitFunc func(ctx context.Context, limiter, key string, limit int, window time.Duration, cause error) (bool, int, error)
+
+// withRateLimitFallback lets a run stop by a service account be metered on
+// this controller while the shared rate-limit store is unreachable (HA-09).
+func withRateLimitFallback(fallback localRateLimitFunc) authMiddlewareOption {
+	return func(o *authMiddlewareOptions) { o.rateLimitFallback = fallback }
+}
 
 func withAuthAuditRecorder(recorder authAuditRecorder) authMiddlewareOption {
 	return func(o *authMiddlewareOptions) { o.recorder = recorder }
@@ -375,7 +386,7 @@ func authMiddleware(settings func() AuthSettings, store storage.Store, coordinat
 			if websocketRequest && resolution.AuthSettings != nil {
 				r = r.WithContext(context.WithValue(r.Context(), websocketAuthSettingsContextKey{}, *resolution.AuthSettings))
 			}
-			if !enforceServiceAccountRateLimit(w, r, coordination, resolution.ServiceAccount) {
+			if !enforceServiceAccountRateLimit(w, r, coordination, resolution.ServiceAccount, options.rateLimitFallback) {
 				return
 			}
 			if resolution.User != nil {
@@ -457,7 +468,7 @@ func projectScopedAuthMiddleware(settings func() AuthSettings, store storage.Sto
 				writeError(w, http.StatusUnauthorized, err.Error())
 				return
 			}
-			if !enforceServiceAccountRateLimit(w, r, coordination, resolution.ServiceAccount) {
+			if !enforceServiceAccountRateLimit(w, r, coordination, resolution.ServiceAccount, options.rateLimitFallback) {
 				return
 			}
 			if resolution.User != nil {
@@ -480,7 +491,7 @@ func projectScopedAuthMiddleware(settings func() AuthSettings, store storage.Sto
 	}
 }
 
-func enforceServiceAccountRateLimit(w http.ResponseWriter, r *http.Request, store RateLimitStore, account *AuthenticatedServiceAccount) bool {
+func enforceServiceAccountRateLimit(w http.ResponseWriter, r *http.Request, store RateLimitStore, account *AuthenticatedServiceAccount, fallback localRateLimitFunc) bool {
 	if store == nil || account == nil {
 		return true
 	}
@@ -488,9 +499,15 @@ func enforceServiceAccountRateLimit(w http.ResponseWriter, r *http.Request, stor
 	if limit <= 0 {
 		return true
 	}
-	allowed, remaining, err := store.AllowRateLimit(r.Context(), "service-account:"+account.ID, limit, time.Minute)
+	key := "service-account:" + account.ID
+	allowed, remaining, err := store.AllowRateLimit(r.Context(), key, limit, time.Minute)
+	if err != nil && fallback != nil && r.Context().Err() == nil && isRunStopRequest(r) {
+		// A run must stay stoppable while Redis/Valkey is down (HA-09): its
+		// stop is metered by this controller alone until the store returns.
+		allowed, remaining, err = fallback(r.Context(), "service_account_run_stop", key, limit, time.Minute, err)
+	}
 	if err != nil {
-		slog.Warn("service account rate-limit check failed", "service_account_id", account.ID, "err", err)
+		logCacheUnavailable("service_account_rate_limit", "service account rate-limit check failed", "service_account_id", account.ID, "err", err)
 		writeError(w, http.StatusServiceUnavailable, "service account rate-limit store unavailable")
 		return false
 	}
@@ -524,6 +541,16 @@ func enforceIdempotencyKey(w http.ResponseWriter, r *http.Request, store Idempot
 			strings.HasSuffix(r.URL.Path, "/convert"))) {
 		return nil, true
 	}
+	// A run stop or abort is idempotent on its run: repeating one on a
+	// stopping or ended run changes nothing and answers 200 with the run's
+	// status (a plan run stop answers 409 once every test of the plan run has
+	// ended, as this layer would for a repeated key), which a retry needs more
+	// than this layer's 409. Skipping the reservation also keeps a run
+	// stoppable while Redis/Valkey is down (HA-09), without waiting out the
+	// cache timeout first.
+	if isRunStopRequest(r) {
+		return nil, true
+	}
 	rawKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if rawKey == "" {
 		return nil, true
@@ -536,7 +563,7 @@ func enforceIdempotencyKey(w http.ResponseWriter, r *http.Request, store Idempot
 	ownerToken := uuid.NewString()
 	reserved, err := store.ReserveIdempotencyKey(r.Context(), scope, ownerToken, configuredIdempotencyKeyTTL())
 	if err != nil {
-		slog.Warn("idempotency-key reservation failed", "actor", actor, "path", r.URL.Path, "err", err)
+		logCacheUnavailable("idempotency_reservation", "idempotency-key reservation failed", "actor", actor, "path", r.URL.Path, "err", err)
 		writeError(w, http.StatusServiceUnavailable, "idempotency store unavailable")
 		return nil, false
 	}
@@ -545,6 +572,37 @@ func enforceIdempotencyKey(w http.ResponseWriter, r *http.Request, store Idempot
 		return nil, false
 	}
 	return &idempotencyReservation{key: scope, ownerToken: ownerToken}, true
+}
+
+// runStopRoutePatterns are the routes that stop or abort a test run: the
+// test's own stop and abort, the CI abort, a linked remote run's stop and
+// abort, and an execution-plan run's stop. Each is idempotent on its run, so
+// none needs the shared cache. (A plan run stop only moves the plan run to
+// stopped, marking its pending entries skipped, and stops or aborts its tests
+// that have not ended; repeating it changes nothing new.)
+var runStopRoutePatterns = []string{
+	"/api/v1/tests/{id}/stop",
+	"/api/v1/tests/{id}/abort",
+	"/api/v1/ci/runs/{id}/abort",
+	"/api/v1/remotes/{id}/runs/{remote_test_id}/stop",
+	"/api/v1/remotes/{id}/runs/{remote_test_id}/abort",
+	"/api/v1/execution-plans/{id}/runs/{runId}/stop",
+}
+
+// isRunStopRequest reports whether r stops or aborts a run, the requests that
+// are served without the shared cache when Redis/Valkey is unreachable: they
+// reserve no Idempotency-Key, and a service account's rate limit for them is
+// metered by this controller alone while the shared store is down.
+func isRunStopRequest(r *http.Request) bool {
+	if r == nil || r.Method != http.MethodPost || r.URL == nil {
+		return false
+	}
+	for _, pattern := range runStopRoutePatterns {
+		if routePathTemplateMatches(pattern, r.URL.Path) {
+			return true
+		}
+	}
+	return false
 }
 
 func serveReservedMutation(w http.ResponseWriter, r *http.Request, store IdempotencyStore, reservation *idempotencyReservation, next http.Handler) {

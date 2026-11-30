@@ -605,7 +605,10 @@ func (tr *TestRunner) promoteCommittedRunEvacuationCheckpoint(ctx context.Contex
 	prior.CompletedTargets = append([]string(nil), prior.CompletedTargets...)
 	prior.ArchiveTargets = runEvacuationArchiveTargets(guard, prior.ArchiveTargets)
 	prior = withRunEvacuationRestartRecorded(prior, guard)
-	prior.ArmedAt = time.Now().UTC()
+	// armed_at stays the predecessor's arm: the promotion is not an
+	// observation of the run (failoverGapStart), and a successor that
+	// promotes and is lost before it adopts must not hide its predecessor's
+	// last observation from the next one.
 	encoded, err := json.Marshal(prior)
 	if err != nil {
 		return "", err

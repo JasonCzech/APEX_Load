@@ -542,7 +542,10 @@ func TestWrappingKeyReadinessReasonsArePrioritized(t *testing.T) {
 }
 
 // sealContinueRuns stores continue-policy runs (ID -> status) whose tokens
-// key sealed, through one controller that then goes away.
+// key sealed, through one controller that then goes away. An ended run is
+// stored as a row written before terminal runs retired their checkpoint
+// (HA-16): it keeps its sealed token, as such rows do after an upgrade, since
+// no migration rewrites them. (sealRetiredRun stores one ended since.)
 func sealContinueRuns(t *testing.T, store *storage.SQLiteStore, key keywrap.KeyWrapper, runs map[string]string) {
 	t.Helper()
 	sealer := NewTestRunner(10, NewHub(), store, WithRunContinuityKeyWrapper(key))
@@ -550,12 +553,13 @@ func sealContinueRuns(t *testing.T, store *storage.SQLiteStore, key keywrap.KeyW
 	leadership.tick()
 	sealer.leadership, sealer.durableExecutionFence = leadership, true
 	for id, status := range runs {
-		storedContinueRun(t, sealer, store, id, "continue")
+		test := storedContinueRun(t, sealer, store, id, "continue")
 		if status != "RUNNING" {
 			ended := time.Now().UTC()
 			if err := store.UpdateTestStatus(id, status, &ended, ""); err != nil {
 				t.Fatal(err)
 			}
+			writePreRetireContinuityCheckpoint(t, store, id, test.continuityCheckpoint)
 		}
 	}
 	owner, _ := leadership.executionLeaseTerm()

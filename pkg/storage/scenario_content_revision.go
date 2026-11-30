@@ -443,19 +443,45 @@ func lockScenarioMutationProjectTx(tx *storeTx, scenario *Scenario, scripts []Sc
 	}
 	return requested, nil
 }
-func lockScenarioExistingProjectTx(tx *storeTx, id string) error {
+
+// lockScenarioExistingProjectTx locks the project of an existing scenario
+// before the caller touches the scenario's rows: the project -> scenario
+// order DeleteProject takes (scenario_use_locks.go). exists false means the
+// scenario was absent once its project lock was settled, so nothing was
+// locked, and the caller must treat the scenario as missing without writing
+// its rows.
+//
+// That is what keeps the order on PostgreSQL. Under READ COMMITTED a
+// scenario absent at the read can be created (its writer holds the project
+// lock) and committed before the caller's next statement. A caller that went
+// on would lock that scenario row with no project lock, and its second write
+// of the row (a revision trigger of scenario_scripts or the data-pool
+// bindings) key-shares the project through the foreign-key check: a
+// DeleteProject holding the project FOR UPDATE and waiting for the scenario
+// row deadlocks with it (TestPostgresStressEntryPointsWithProjectDeleteNoDeadlock).
+//
+// The scenario is read again under the project lock: a scenario of that
+// project can neither appear nor go while the lock is held, so exists true
+// means the project of the row the caller will write is locked. A scenario
+// deleted and then recreated in another project before the lock is reported
+// absent too (the caller's call takes effect between the two), so a caller
+// never holds two project locks.
+func lockScenarioExistingProjectTx(tx *storeTx, id string) (bool, error) {
 	if err := lockScenarioSQLiteWriterTx(tx, id); err != nil {
-		return err
+		return false, err
 	}
 	project, exists, err := storedScenarioProjectIDTx(tx, id)
-	if err != nil {
-		return err
+	if err != nil || !exists {
+		return false, err
 	}
-	if !exists {
-		return nil
+	if _, err := lockProjectForOwnedMutation(tx, project); err != nil {
+		return false, err
 	}
-	_, err = lockProjectForOwnedMutation(tx, project)
-	return err
+	current, exists, err := storedScenarioProjectIDTx(tx, id)
+	if err != nil || !exists || current != project {
+		return false, err
+	}
+	return true, nil
 }
 func cloneScenarioAuthoringInput(scenario *Scenario, scripts []ScenarioScript, pools []ScenarioDataPoolBinding) (*Scenario, []ScenarioScript, []ScenarioDataPoolBinding, error) {
 	if scenario == nil {

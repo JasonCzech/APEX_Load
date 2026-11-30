@@ -132,6 +132,15 @@ The controller is scrape-only. Remote write is configured on the external Promet
 | `apexload_metrics_interval_seconds` | gauge | none | Configured live metrics publish interval. |
 | `apexload_notification_delivery_failures_total` | counter | none | Webhook deliveries that failed after retry. |
 
+With HA execution leadership (`APEXLOAD_CONTROLLER_HA=true`) every replica also exports the execution lease, read from the lease store (one bounded read a second, shared with `/api/v1/system/execution-readiness`):
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `apexload_execution_leader` | gauge | none | 1 when this replica is the admitted execution leader. |
+| `apexload_execution_lease_observed` | gauge | none | 1 when this replica could read the lease store; 0 when the read failed or timed out. The two metrics below are absent then, and also while no controller has ever held the lease (no lease row yet). |
+| `apexload_execution_lease_generation` | gauge | none | The lease's generation (term), as the lease store records it. |
+| `apexload_execution_lease_holder` | gauge | `holder`, `state`, `self` | Always 1. `holder` is the holding controller's identity (`APEXLOAD_CONTROLLER_ID`, or its host name and an instance ID), `state` is `held`, or `expired` while no controller holds it (the last holder is named), and `self` is `true` on the holder itself. |
+
 ### Scaling And Capacity
 
 | Metric | Type | Labels | Meaning |
@@ -694,12 +703,30 @@ systems can tell a load step from an incident:
   `test_resumed` and `test_stopping`/`test_complete`/`test_failed`. Webhooks
   set to *All events* receive `load_phase` too. Delivery fails open:
   bounded retries, never affecting the run.
+- **Aborted runs:** a run that ends `ABORTED` sends `test_aborted` once. Its
+  `aborted_by` condition (`conditions`, the Dynatrace `apexload.conditions`
+  property, the Grafana tag `aborted_by:<value>`) is `user` when a user or
+  API client stopped it, `controller_shutdown` when a controller stopped it
+  because it was shutting down (a rolling restart stops fail-policy runs),
+  `controller_failover` when a successor controller finished a stop that was
+  in flight at a failover, and `controller` for any other stop the
+  controller made itself. The origin lives in the memory of the controller
+  that ends the run, so a lost leader's shutdown stop that a successor
+  finishes reports `controller_failover`; a stop recorded with an operator
+  (`stopped_by`) is `user` on any controller. A plan's staged run that Stop
+  plan ends before it started sends it too, as `user` when a user stopped
+  the plan. A controller's abort has severity `warning` and is
+  a Dynatrace `CUSTOM_ALERT`; a user's is `CUSTOM_INFO`. The summary says
+  which, never the operator's identity (that stays on the run as
+  `stopped_by`). Subscribing to `test_aborted` is opt-in: webhooks that
+  select `test_complete` and `test_failed` are unchanged.
 - **Grafana:** a webhook with format `grafana` posts annotations to the URL
   given (for example `https://grafana.example.com/api/annotations`) with a
   service-account token sent as `Authorization: Bearer`. Every annotation is
   tagged `apexload`, `run:<test id>` and `event:<type>`, plus `phase:<kind>` for
-  load phases, `rca:<outcome>` for a completed root-cause analysis and
-  `validity:<verdict>` for run validity, so dashboards can overlay a run by tag. Like Dynatrace, the
+  load phases, `rca:<outcome>` for a completed root-cause analysis,
+  `validity:<verdict>` for run validity and `aborted_by:<origin>` for an
+  aborted run, so dashboards can overlay a run by tag. Like Dynatrace, the
   token is write-only.
 - **CloudEvents:** a webhook with format `cloudevents` posts each event as a
   CloudEvents 1.0 structured-mode event (`Content-Type:

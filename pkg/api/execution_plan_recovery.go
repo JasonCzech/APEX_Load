@@ -522,8 +522,10 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 	}
 	tr.seqMu.Lock()
 	stopped := false
+	stopDetail := ""
 	if state := tr.seqPlanRuns[action.runID]; state != nil && state.stopDetail != "" {
 		stopped = true
+		stopDetail = state.stopDetail
 	}
 	tr.seqMu.Unlock()
 	if stopped && (action.test == nil || (action.start && testexec.IsStartableTestStatus(action.test.Status))) {
@@ -538,7 +540,7 @@ func (tr *TestRunner) resumeRecoveredSequentialPlanRun(action sequentialPlanReco
 		}
 		var cleanupErr error
 		if action.test != nil {
-			cleanupErr = tr.endExecutionPlanStagedTestWithTerm(action.test.ID, "ABORTED", "execution plan stopped before this run started", action.leaseTerm, action.snapshot.MaterializationKey)
+			cleanupErr = tr.abortExecutionPlanStagedTestWithTerm(action.test.ID, stopDetail, action.leaseTerm, action.snapshot.MaterializationKey)
 		}
 		if err := tr.skipStoppedPlanEntryWithTerm(action.runID, action.idx, action.leaseTerm); err != nil {
 			return errors.Join(err, cleanupErr)

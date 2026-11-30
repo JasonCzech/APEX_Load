@@ -243,7 +243,8 @@ func TestStopErrorsThatAreRetryableAnswer503(t *testing.T) {
 		retryAfter bool
 	}{
 		{err: errRunAdoptionHoldStopRetry, status: http.StatusServiceUnavailable, retryAfter: true},
-		{err: errNotExecutionLeader, status: http.StatusServiceUnavailable},
+		// HA-11: the not-leader answer carries Retry-After too.
+		{err: errNotExecutionLeader, status: http.StatusServiceUnavailable, retryAfter: true},
 		{err: errors.New("test is COMPLETE and cannot be stopped"), status: http.StatusBadRequest},
 	} {
 		recorder := httptest.NewRecorder()

@@ -49,7 +49,7 @@ export default function TestExecutionInfrastructure({ manifest, manifestError, m
           {test.continuity.failovers.map(failover => <tr key={`${failover.prior_generation}-${failover.generation}`}>
             <td>{new Date(failover.adopted_at).toLocaleTimeString()}</td>
             <td>{failover.prior_generation} → {failover.generation}</td>
-            <td>{failover.gap_seconds !== undefined ? `${failover.gap_seconds.toFixed(1)} s` : 'Not recorded'}</td>
+            <td>{failover.gap_seconds !== undefined || failover.last_observed_at ? `${(failover.gap_seconds ?? 0).toFixed(1)} s` : 'Not recorded'}</td>
             <td>{failover.adopted_generators} adopted{failover.completed_generators ? ` · ${failover.completed_generators} finished during the gap` : ''}</td>
           </tr>)}
         </tbody></table></div>

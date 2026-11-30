@@ -41,6 +41,21 @@ it('shows controller-failover continuity and the failovers a run survived', asyn
   expect(container.textContent).toContain('1 → 2')
   expect(container.textContent).toContain('36.4 s')
   expect(container.textContent).toContain('1 finished during the gap')
+  expect(container.querySelector('[aria-label="Controller failovers"]')?.textContent).toContain('Not recorded')
+  act(() => root.unmount()); container.remove()
+})
+
+it('shows a zero failover gap whose start was recorded, not "Not recorded"', async () => {
+  // The JSON omits gap_seconds when it is zero (HA-02: the lost leader's last
+  // sample was not before the adoption); last_observed_at is still present.
+  const container = document.createElement('div'); document.body.appendChild(container); const root = createRoot(container)
+  const test = { id: 'run', name: 'Run', status: 'COMPLETE', total_vusers: 10, duration: '150s', created_at: '', continuity: { policy: 'continue', armed: false, execution_generation: 2, failovers: [
+    { prior_generation: 1, generation: 2, adopted_at: '2026-09-25T22:47:22Z', last_observed_at: '2026-09-25T22:47:22Z', adopted_generators: 2 },
+  ] } }
+  await act(async () => root.render(<TestExecutionInfrastructure manifest={null} manifestError="" manifestLoading={false} test={test as never} />))
+  const failovers = container.querySelector('[aria-label="Controller failovers"]')?.textContent
+  expect(failovers).toContain('0.0 s')
+  expect(failovers).not.toContain('Not recorded')
   act(() => root.unmount()); container.remove()
 })
 

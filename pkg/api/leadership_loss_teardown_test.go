@@ -154,7 +154,7 @@ func TestLeadershipLossTeardownStopsRuntimeWithoutLifecyclePersistence(t *testin
 	defer newLeadership.relinquish()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if err := runner.teardownActiveTestsAfterLeadershipLoss(ctx); err != nil {
+	if err := runner.teardownActiveTestsAfterLeadershipLoss(ctx, 0); err != nil {
 		t.Fatalf("teardownActiveTestsAfterLeadershipLoss: %v", err)
 	}
 	select {

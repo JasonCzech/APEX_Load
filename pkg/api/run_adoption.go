@@ -597,7 +597,7 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 							_ = reachable[missing].Close()
 						}
 						delete(reachable, missing)
-						tr.installAdoptedRun(b, candidate, adopted, completed, archives, generation, ownerID)
+						tr.installAdoptedRun(stepCtx, b, candidate, adopted, completed, archives, generation, ownerID)
 						intentKept = false
 						return
 					} else if len(problems) == 0 {
@@ -620,7 +620,7 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 						tr.bindRunAdoptionOutcome(b, candidate.test, reachable, adopted, completed, archives, generation, candidate.checkpoint.ExecutionGeneration, ownerID, candidate.newToken, candidate.targets, candidate.adoptedSources(), "FAILED", message)
 						return
 					}
-					tr.installAdoptedRun(b, candidate, adopted, completed, archives, generation, ownerID)
+					tr.installAdoptedRun(stepCtx, b, candidate, adopted, completed, archives, generation, ownerID)
 				})
 				// Secure the run at once, while later runs' steps go on: the claim
 				// gave its generators one supervision TTL to hear from this term.
@@ -1519,7 +1519,7 @@ func installAdoptedRunTotalsLocked(test *ManagedTest, legacy runTotalsAccumulato
 	}
 }
 
-func (tr *TestRunner) installAdoptedRun(b *distributedExecutionBackend, candidate *runAdoptionCandidate, adopted, completed, archives map[string]generatorClient, generation uint64, ownerID string) {
+func (tr *TestRunner) installAdoptedRun(ctx context.Context, b *distributedExecutionBackend, candidate *runAdoptionCandidate, adopted, completed, archives map[string]generatorClient, generation uint64, ownerID string) {
 	test := candidate.test
 	tr.restoreTelemetryCheckpoint(test, generation, candidate.checkpoint.ExecutionGeneration, candidate.adoptedSources())
 	tr.restoreTelemetryPolicySegments(test)
@@ -1537,12 +1537,12 @@ func (tr *TestRunner) installAdoptedRun(b *distributedExecutionBackend, candidat
 		PriorGeneration: candidate.checkpoint.ExecutionGeneration, Generation: generation, AdoptedAt: adoptedAt,
 		AdoptedGenerators: len(adopted), CompletedGenerators: len(completed),
 	}
+	// The gap starts at the latest durable observation of the run, never at
+	// this replica's possibly stale copy, and every adoption records one.
+	observed := tr.adoptedRunFailoverGapStart(ctx, candidate, adoptedAt)
+	failover.LastObservedAt = &observed
+	failover.GapSeconds = adoptedAt.Sub(observed).Seconds()
 	tr.mu.Lock()
-	if test.LiveMetrics != nil && !test.LiveMetrics.Timestamp.IsZero() && test.LiveMetrics.Timestamp.Before(adoptedAt) {
-		observed := test.LiveMetrics.Timestamp.UTC()
-		failover.LastObservedAt = &observed
-		failover.GapSeconds = adoptedAt.Sub(observed).Seconds()
-	}
 	err := tr.installRunAdoptionHandlesLocked(b, test, all, candidate.checkpoint.Shards, candidate.newToken)
 	if err == nil {
 		test.remoteArchiveClientsByTarget = archives
@@ -1669,6 +1669,9 @@ func (tr *TestRunner) bindRunAdoptionOutcome(b *distributedExecutionBackend, tes
 			ledger.assign(target, adoptedAt)
 			ledger.retireAtAdoption(target, adoptedAt)
 		}
+		// An ABORTED outcome's test_aborted origin is noted only when Phase B
+		// applies it (completeAdoptedRunAfterStopProof): proof can still fail
+		// and the run be held, then ended by another stop.
 		test.adoptedResume = &adoptedRunResume{generation: generation, ownerID: ownerID, completed: cloneClientMap(completed), adoptedAt: adoptedAt, finishStatus: status, finishMessage: message, finishTargets: append([]string(nil), targets...)}
 	}
 	tr.mu.Unlock()
@@ -2006,6 +2009,15 @@ func (tr *TestRunner) completeAdoptedRunAfterStopProof(b *distributedExecutionBa
 	tr.mu.RUnlock()
 	if !current || terminal {
 		return nil
+	}
+	if status == "ABORTED" {
+		// The stop reached the lost leader, not this one: its test_aborted
+		// notification is the failover's unless stopped_by names a user. It
+		// is noted here, where the outcome is applied (a terminal write that
+		// fails is retried with the same outcome), not when Phase A bound it.
+		tr.mu.Lock()
+		noteFailoverAbortOriginLocked(test)
+		tr.mu.Unlock()
 	}
 	b.completeDistributedTestRun(tr, test, status, message)
 	tr.mu.RLock()

@@ -2366,7 +2366,7 @@ func writeTestGroupSettingsError(w http.ResponseWriter, err error) {
 	case errors.As(err, &revisionConflict):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": scrubClientErrorMessage(err.Error()), "code": testGroupSettingsCodeRevisionConflict})
 	case errors.Is(err, errNotExecutionLeader):
-		writeError(w, http.StatusServiceUnavailable, err.Error())
+		writeNotExecutionLeader(w, "", err)
 	case errors.Is(err, errTestGroupSettingsPersist), errors.Is(err, errTestGroupSettingsInternal):
 		writeError(w, http.StatusInternalServerError, err.Error())
 	default:

@@ -774,8 +774,9 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 		if st.stopDetail != "" {
 			// Stop plan arrived while this entry's run was being created: cancel
 			// it before it starts, and end the plan run.
+			stopDetail := st.stopDetail
 			tr.seqMu.Unlock()
-			cleanupErr := tr.endExecutionPlanStagedTestWithTerm(test.ID, "ABORTED", "execution plan stopped before this run started", leaseTerm, test.MaterializationKey)
+			cleanupErr := tr.abortExecutionPlanStagedTestWithTerm(test.ID, stopDetail, leaseTerm, test.MaterializationKey)
 			if err := tr.skipStoppedPlanEntryWithTerm(runID, idx, leaseTerm); err != nil {
 				return errors.Join(err, cleanupErr)
 			}

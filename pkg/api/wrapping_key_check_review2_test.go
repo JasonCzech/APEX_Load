@@ -72,29 +72,9 @@ func TestFirstWrappingKeyCanaryIsNotRecordedOverSealedDataTheKeyCannotOpen(t *te
 		raw, _ := store.GetSetting(installationWrappingKeyCanariesSetting)
 		return raw != ""
 	}
-	// sealRuns stores continue-policy runs (ID -> status) the installed key
-	// armed, through one controller that then goes away.
-	sealRunsWith := func(t *testing.T, store *storage.SQLiteStore, key keywrap.KeyWrapper, runs map[string]string) {
-		t.Helper()
-		sealer := NewTestRunner(10, NewHub(), store, WithRunContinuityKeyWrapper(key))
-		leadership := newExecutionLeadership(store, "sealer")
-		leadership.tick()
-		sealer.leadership, sealer.durableExecutionFence = leadership, true
-		for id, status := range runs {
-			storedContinueRun(t, sealer, store, id, "continue")
-			if status != "RUNNING" {
-				ended := time.Now().UTC()
-				if err := store.UpdateTestStatus(id, status, &ended, ""); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
-		owner, _ := leadership.executionLeaseTerm()
-		sealer.beginShutdown()
-		if err := store.ReleaseSchedulerLease(executionLeaseName, owner); err != nil {
-			t.Fatal(err)
-		}
-	}
+	// sealRunsWith stores continue-policy runs (ID -> status) key armed; an
+	// ended one keeps its token, as a row written before HA-16 does.
+	sealRunsWith := sealContinueRuns
 
 	t.Run("no sealed data yet: the first key defines the installation", func(t *testing.T) {
 		store := testCanaryStore(t)

@@ -6312,6 +6312,15 @@ func (o *sqliteStoreOverlay) NativeIntervalEvidenceTrimmed(a0 context.Context, a
 	return o.base().NativeIntervalEvidenceTrimmed(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) NewestTestHistoryTimestamp(a0 context.Context, a1 string) (time.Time, bool, error) {
+	if fake, ok := o.fake.(interface {
+		NewestTestHistoryTimestamp(context.Context, string) (time.Time, bool, error)
+	}); ok {
+		return fake.NewestTestHistoryTimestamp(a0, a1)
+	}
+	return o.base().NewestTestHistoryTimestamp(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) NextEntraGraphSequence(a0 context.Context, a1 int64) (int64, error) {
 	if fake, ok := o.fake.(interface {
 		NextEntraGraphSequence(context.Context, int64) (int64, error)
@@ -8247,6 +8256,15 @@ func (o *sqliteStoreOverlay) SchedulerLeaseOwnerContext(a0 context.Context, a1 s
 		return fake.SchedulerLeaseOwnerContext(a0, a1)
 	}
 	return o.base().SchedulerLeaseOwnerContext(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) SchedulerLeaseStateContext(a0 context.Context, a1 string) (storage.SchedulerLeaseState, bool, error) {
+	if fake, ok := o.fake.(interface {
+		SchedulerLeaseStateContext(context.Context, string) (storage.SchedulerLeaseState, bool, error)
+	}); ok {
+		return fake.SchedulerLeaseStateContext(a0, a1)
+	}
+	return o.base().SchedulerLeaseStateContext(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) SchemaDriftCheckedAt() time.Time {
