@@ -19,6 +19,71 @@ func TestRetractRunArchiveCollectionSources(t *testing.T) {
 	checkRetractRunArchiveCollectionSources(t, newHAFencingStore(t))
 }
 
+func TestRetractRunArchiveCollectionSourcesRestoresReplaced(t *testing.T) {
+	checkRetractRestoresReplacedSources(t, newHAFencingStore(t))
+}
+
+// checkRetractRestoresReplacedSources: one retraction write takes a fresh
+// candidate out of the sources and puts a reused one back in the replaced
+// set, merging with the replaced set it finds under the row lock, never with
+// the one the caller read; a target both retracted and restored is refused,
+// and a restore of a source already replaced, or of no source, changes
+// nothing.
+func checkRetractRestoresReplacedSources(t *testing.T, s *SQLiteStore) {
+	t.Helper()
+	const lease, owner = "collection-retract-restore", "restore-owner"
+	if held, err := s.TryAcquireSchedulerLease(lease, owner, time.Now(), time.Minute); err != nil || !held {
+		t.Fatal(err)
+	}
+	started := time.Now().UTC()
+	row := &TestRecord{ID: "collection-retract-restore-run", ProjectID: DefaultProjectID, Name: "restore", Status: "RUNNING", StartTime: started, StartedAt: &started, Groups: []any{}}
+	if err := s.SaveTest(row); err != nil {
+		t.Fatal(err)
+	}
+	sources := map[string]string{"a": strings.Repeat("a", 64), "b": strings.Repeat("b", 64), "fresh": strings.Repeat("c", 64), "reused": strings.Repeat("d", 64)}
+	intent, ok, err := s.PrepareRunArchiveCollection(row.ID, row.ProjectID, row.StartTime, sources, lease, owner)
+	if err != nil || !ok {
+		t.Fatalf("prepare = %v, %v", ok, err)
+	}
+	// Recorded after the caller read the intent: the restore keeps it.
+	if saved, err := s.RecordRunArchiveCollectionReplacedSources(row.ID, intent.IntentToken, []string{"b"}, lease, owner); err != nil || !saved {
+		t.Fatalf("record replaced = %v, %v", saved, err)
+	}
+	if saved, err := s.RetractRunArchiveCollectionSources(row.ID, intent.IntentToken, []string{"fresh"}, []string{"fresh"}, lease, owner); err == nil || saved {
+		t.Fatalf("retract and restore of one target = %v, %v; want refused", saved, err)
+	}
+	if saved, err := s.RetractRunArchiveCollectionSources(row.ID, intent.IntentToken, []string{"fresh"}, []string{"reused", "b", "not-a-source"}, lease, owner); err != nil || !saved {
+		t.Fatalf("retract with restore = %v, %v", saved, err)
+	}
+	got, err := s.GetRunArchiveCollection(row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, kept := got.Sources["fresh"]; kept || len(got.Sources) != 3 || !slices.Equal(got.ReplacedSources, []string{"b", "reused"}) {
+		t.Fatalf("after retract with restore: sources %v, replaced %v", got.Sources, got.ReplacedSources)
+	}
+	// A restore alone is accepted, and repeating it changes nothing.
+	if saved, err := s.RetractRunArchiveCollectionSources(row.ID, intent.IntentToken, nil, []string{"reused"}, lease, owner); err != nil || !saved {
+		t.Fatalf("repeat restore = %v, %v", saved, err)
+	}
+	if got := mustRunArchiveCollection(t, s, row.ID); !slices.Equal(got.ReplacedSources, []string{"b", "reused"}) {
+		t.Fatalf("replaced after a repeat restore = %v", got.ReplacedSources)
+	}
+	// The lease still fences it.
+	if saved, err := s.RetractRunArchiveCollectionSources(row.ID, intent.IntentToken, nil, []string{"a"}, lease, "stale"); err != nil || saved {
+		t.Fatalf("restore without the lease = %v, %v", saved, err)
+	}
+}
+
+func mustRunArchiveCollection(t *testing.T, s *SQLiteStore, id string) *RunArchiveCollectionIntent {
+	t.Helper()
+	job, err := s.GetRunArchiveCollection(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return job
+}
+
 // checkRetractRunArchiveCollectionSources: a rolled-back evacuation candidate
 // leaves the intent's sources, fenced by the lease, the intent token and an
 // open collection; a target that is no source is skipped; a replaced or
@@ -52,7 +117,7 @@ func checkRetractRunArchiveCollectionSources(t *testing.T, s *SQLiteStore) {
 		return job
 	}
 	retract := func(token, who string, targets ...string) (bool, error) {
-		return s.RetractRunArchiveCollectionSources(row.ID, token, targets, lease, who)
+		return s.RetractRunArchiveCollectionSources(row.ID, token, targets, nil, lease, who)
 	}
 	if saved, err := retract(intent.IntentToken, "stale", "candidate"); err != nil || saved {
 		t.Fatalf("retract without the lease = %v, %v", saved, err)
@@ -63,7 +128,7 @@ func checkRetractRunArchiveCollectionSources(t *testing.T, s *SQLiteStore) {
 	if saved, err := retract(intent.IntentToken, owner, "b"); err == nil || saved {
 		t.Fatalf("retract of a replaced source = %v, %v; want refused", saved, err)
 	}
-	if _, err := s.RetractRunArchiveCollectionSources(row.ID, intent.IntentToken, nil, lease, owner); err == nil {
+	if _, err := s.RetractRunArchiveCollectionSources(row.ID, intent.IntentToken, nil, nil, lease, owner); err == nil {
 		t.Fatal("an empty retraction was accepted")
 	}
 	if got := get(); len(got.Sources) != 4 {

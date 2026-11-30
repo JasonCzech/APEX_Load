@@ -263,6 +263,7 @@ type TestRunner struct {
 	compatCreateMu           sync.Mutex
 	reservedLaunchCreateMu   sync.Mutex
 	podCapacityMutationMu    sync.Mutex
+	archiveSourceIntentMu    sync.Mutex // serializes a run's archive source read-modify-writes; see extendRunArchiveSources
 	contentRevision          uint64
 	contentReloadMu          sync.Mutex
 	scriptReloadInstalls     uint64 // full script snapshot installs, guarded by mu; see reloadStoredScriptsApplied
@@ -814,9 +815,20 @@ type ManagedTest struct {
 	// rolledBackArchiveSources are evacuation replacement candidates whose
 	// staging this process saw positively rolled back before any CommitWork,
 	// still waiting to leave the run's archive collection intent because the
-	// write failed (retractRolledBackArchiveSources). Guarded by the runner's
-	// mutex; never persisted.
-	rolledBackArchiveSources map[string]struct{}
+	// write failed (retractRolledBackArchiveSources). Each maps to the run's
+	// continuity record when the rollback ran (its evacuation journal): no
+	// CommitWork was sent under that journal, so its next topology does not
+	// make the candidate a participant while the record is unchanged. Guarded
+	// by the runner's mutex; never persisted.
+	rolledBackArchiveSources map[string]string
+	// keptEvacuationJournal is a prepared or staged evacuation journal this
+	// process rolled back cleanly but kept in the continuity column because a
+	// rolled-back candidate's retraction did not commit: a successor that
+	// finds it rolls the evacuation back again and retracts the candidate
+	// with it. The next evacuation of the run restores it away once the
+	// retraction commits (restoreKeptEvacuationJournal). Guarded by the
+	// runner's mutex.
+	keptEvacuationJournal string
 	// abortOrigin is who first stopped the run in this process, for its
 	// test_aborted notification (testAbortOrigin*, HA-18). It is not
 	// persisted: a stop by a user is also recorded durably as stopped_by.
