@@ -860,6 +860,7 @@ func validateExecutionResourceIssues(script *Script) []string {
 	issues = append(issues, validateMessageDetailResourceIssues(script.Config.Results.MessageDetail)...)
 	issues = append(issues, validateMessageDetailProtocolIssues(script.Protocol, script.Config.Results.MessageDetail)...)
 	issues = append(issues, validateProtocolMixExpectation(script.Config.Results.ProtocolMix)...)
+	issues = append(issues, ValidateTransactionSLAConfigIssues(script.Config.TransactionSLA)...)
 	for i, action := range script.Init {
 		issues = append(issues, validateControlResourceIssues(fmt.Sprintf("init[%d]", i), action)...)
 	}
@@ -2101,6 +2102,112 @@ func validateGoalConfigIssues(goal *GoalConfig) []string {
 	}
 
 	return issues
+}
+
+// ValidateTransactionSLAConfigIssues validates config.transaction_sla bounds,
+// key hygiene, case-insensitive uniqueness, and non-disabled completeness.
+func ValidateTransactionSLAConfigIssues(cfg *TransactionSLAConfig) []string {
+	return validateTransactionSLAConfigIssues(cfg, false)
+}
+
+// ValidateTransactionSLAOverrideIssues validates an override layer's
+// config.transaction_sla bounds, key hygiene, and case-insensitive uniqueness,
+// while permitting empty non-disabled entries that re-enable a transaction
+// disabled lower down before policy inheritance folds in the threshold.
+func ValidateTransactionSLAOverrideIssues(cfg *TransactionSLAConfig) []string {
+	return validateTransactionSLAConfigIssues(cfg, true)
+}
+
+func validateTransactionSLAConfigIssues(cfg *TransactionSLAConfig, allowEmptyNonDisabled bool) []string {
+	if cfg == nil {
+		return nil
+	}
+	var issues []string
+	if cfg.DefaultThresholdMs != nil {
+		v := *cfg.DefaultThresholdMs
+		if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v > MaxTransactionSLAThresholdMs {
+			issues = append(issues, fmt.Sprintf("config.transaction_sla.default_threshold_ms must be finite, greater than 0, and at most %.0f", MaxTransactionSLAThresholdMs))
+		}
+	}
+	if cfg.DefaultRequiredMetPct != nil {
+		v := *cfg.DefaultRequiredMetPct
+		if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v > 100 {
+			issues = append(issues, "config.transaction_sla.default_required_met_pct must be finite, greater than 0, and at most 100")
+		}
+	}
+	if len(cfg.Transactions) > MaxTransactionSLAEntries {
+		issues = append(issues, fmt.Sprintf("config.transaction_sla.transactions cannot contain more than %d entries", MaxTransactionSLAEntries))
+	}
+	seenLower := make(map[string]string, len(cfg.Transactions))
+	for _, key := range sortedMapKeys(cfg.Transactions) {
+		target := cfg.Transactions[key]
+		fieldPath := fmt.Sprintf("config.transaction_sla.transactions[%q]", key)
+		trimmed := strings.TrimSpace(key)
+		switch {
+		case key == "" || trimmed == "":
+			issues = append(issues, "config.transaction_sla.transactions keys must not be empty")
+		case key != trimmed:
+			issues = append(issues, fmt.Sprintf("%s key must not have leading or trailing whitespace", fieldPath))
+		case len(key) > MaxTransactionSLANameBytes:
+			issues = append(issues, fmt.Sprintf("%s key exceeds %d bytes", fieldPath, MaxTransactionSLANameBytes))
+		case containsControlRune(key):
+			issues = append(issues, fmt.Sprintf("%s key must not contain control characters", fieldPath))
+		default:
+			lower := strings.ToLower(key)
+			if prev, conflict := seenLower[lower]; conflict {
+				issues = append(issues, fmt.Sprintf("%s collides case-insensitively with %q", fieldPath, prev))
+			} else {
+				seenLower[lower] = key
+			}
+		}
+		if target.ThresholdMs != nil {
+			v := *target.ThresholdMs
+			if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v > MaxTransactionSLAThresholdMs {
+				issues = append(issues, fmt.Sprintf("%s.threshold_ms must be finite, greater than 0, and at most %.0f", fieldPath, MaxTransactionSLAThresholdMs))
+			}
+		}
+		if target.RequiredMetPct != nil {
+			v := *target.RequiredMetPct
+			if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v > 100 {
+				issues = append(issues, fmt.Sprintf("%s.required_met_pct must be finite, greater than 0, and at most 100", fieldPath))
+			}
+		}
+		if !allowEmptyNonDisabled && !target.Disabled && target.ThresholdMs == nil && target.RequiredMetPct == nil {
+			issues = append(issues, fmt.Sprintf("%s must set threshold_ms or required_met_pct unless disabled is true", fieldPath))
+		}
+	}
+	return issues
+}
+
+// TransactionSLAUnmatchedNameWarnings returns non-blocking warnings when any
+// config.transaction_sla.transactions key matches no emitting transaction name
+// currently discovered in script. Unknown names are valid (dynamic or
+// parameterised names) and never block saving or running a script.
+func TransactionSLAUnmatchedNameWarnings(script *Script) []string {
+	if script == nil || script.Config.TransactionSLA == nil || len(script.Config.TransactionSLA.Transactions) == 0 {
+		return nil
+	}
+	emitting := EmittingTransactionNameSet(script)
+	var warnings []string
+	for _, key := range sortedMapKeys(script.Config.TransactionSLA.Transactions) {
+		lower := strings.ToLower(strings.TrimSpace(key))
+		if lower == "" {
+			continue
+		}
+		if _, ok := emitting[lower]; !ok {
+			warnings = append(warnings, fmt.Sprintf("config.transaction_sla.transactions[%q] matches no emitting transaction in this script", key))
+		}
+	}
+	return warnings
+}
+
+func containsControlRune(value string) bool {
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
 }
 
 func actionParamIntValue(params map[string]any, key string) (int, bool) {

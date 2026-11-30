@@ -124,6 +124,9 @@ describe('canonicalRuntimeTaxonomy', () => {
         'error_handling.honor_retry_after',
         'error_handling.retry_after_max_ms',
         'error_handling.fail_transaction_on_error_message',
+        'transaction_sla.default_threshold_ms',
+        'transaction_sla.default_required_met_pct',
+        'transaction_sla.transactions',
         'log.max_response_bytes',
         'log.redact_run_evidence',
         'results.message_detail',
@@ -185,6 +188,7 @@ describe('canonicalRuntimeTaxonomy', () => {
     expect(getCanonicalGroupForSection('browser_emulation')).toBe('protocol_behavior_session')
     expect(getCanonicalGroupForSection('web_runtime')).toBe('protocol_behavior_session')
     expect(getCanonicalGroupForSection('errors')).toBe('errors_logging_diagnostics')
+    expect(getCanonicalGroupForSection('transaction_sla')).toBe('errors_logging_diagnostics')
     expect(getCanonicalGroupForSection('log')).toBe('errors_logging_diagnostics')
     expect(getCanonicalGroupForSection('database')).toBe('transport_connections')
 

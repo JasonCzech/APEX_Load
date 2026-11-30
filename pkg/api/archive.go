@@ -571,6 +571,8 @@ type IntervalSummaryRecord struct {
 	ErrorPct                 float64                               `json:"error_pct"`
 	TotalTx                  int64                                 `json:"total_transactions"`
 	TotalErrors              int64                                 `json:"total_errors"`
+	SLAEligible              *int64                                `json:"sla_eligible,omitempty"`
+	SLAMissed                *int64                                `json:"sla_missed,omitempty"`
 	P50Ms                    float64                               `json:"p50_ms"`
 	P90Ms                    float64                               `json:"p90_ms"`
 	P95Ms                    float64                               `json:"p95_ms"`
@@ -632,11 +634,13 @@ type IntervalSummaryRecord struct {
 // attempts, Errors is a subset of Count, and TPS is the successful transaction
 // rate for the interval, matching the live TxMetrics contract.
 type IntervalTransactionMetrics struct {
-	Name   string  `json:"name"`
-	TPS    float64 `json:"tps"`
-	Count  int64   `json:"count"`
-	Errors int64   `json:"errors"`
-	AvgMs  float64 `json:"avg_ms"`
+	Name        string  `json:"name"`
+	TPS         float64 `json:"tps"`
+	Count       int64   `json:"count"`
+	Errors      int64   `json:"errors"`
+	AvgMs       float64 `json:"avg_ms"`
+	SLAEligible *int64  `json:"sla_eligible,omitempty"`
+	SLAMissed   *int64  `json:"sla_missed,omitempty"`
 }
 
 type archivePage struct {
@@ -1009,18 +1013,27 @@ type BrowserResourceTiming struct {
 }
 
 type RunArchiveSummaryPoint struct {
-	BrowserDocuments       *protocol.BrowserDocumentSummary `json:"browser_documents,omitempty"`
-	Timestamp              time.Time                        `json:"timestamp"`
-	ActiveVUsers           int64                            `json:"active_vusers"`
-	TPS                    float64                          `json:"tps"`
-	TargetTPS              float64                          `json:"target_tps,omitempty"`
-	ThroughputGapPct       float64                          `json:"throughput_gap_pct,omitempty"`
-	ThroughputTargetMissed bool                             `json:"throughput_target_missed,omitempty"`
-	ErrorPct               float64                          `json:"error_pct"`
-	P95Ms                  float64                          `json:"p95_ms"`
-	PercentileQuality      string                           `json:"percentile_quality,omitempty"`
-	TotalTx                int64                            `json:"total_transactions"`
-	TotalErrors            int64                            `json:"total_errors"`
+	BrowserDocuments       *protocol.BrowserDocumentSummary             `json:"browser_documents,omitempty"`
+	Timestamp              time.Time                                    `json:"timestamp"`
+	ActiveVUsers           int64                                        `json:"active_vusers"`
+	TPS                    float64                                      `json:"tps"`
+	TargetTPS              float64                                      `json:"target_tps,omitempty"`
+	ThroughputGapPct       float64                                      `json:"throughput_gap_pct,omitempty"`
+	ThroughputTargetMissed bool                                         `json:"throughput_target_missed,omitempty"`
+	ErrorPct               float64                                      `json:"error_pct"`
+	P95Ms                  float64                                      `json:"p95_ms"`
+	PercentileQuality      string                                       `json:"percentile_quality,omitempty"`
+	TotalTx                int64                                        `json:"total_transactions"`
+	TotalErrors            int64                                        `json:"total_errors"`
+	SLAEligible            *int64                                       `json:"sla_eligible,omitempty"`
+	SLAMissed              *int64                                       `json:"sla_missed,omitempty"`
+	Transactions           map[string]RunArchiveSummaryTransactionPoint `json:"transactions,omitempty"`
+}
+
+type RunArchiveSummaryTransactionPoint struct {
+	Name        string `json:"name,omitempty"`
+	SLAEligible *int64 `json:"sla_eligible,omitempty"`
+	SLAMissed   *int64 `json:"sla_missed,omitempty"`
 }
 
 func (point RunArchiveSummaryPoint) HasP95() bool {
@@ -1362,6 +1375,7 @@ func cloneArchiveTestGroups(groups []TestGroup) []TestGroup {
 		cloned[i].Assignment = cloneGeneratorAssignmentSettings(groups[i].Assignment)
 		cloned[i].RunLogicGoals = cloneRunLogicGoalSnapshot(groups[i].RunLogicGoals)
 		cloned[i].TransactionResponseTimeSLAMs = cloneFloat64Ptr(groups[i].TransactionResponseTimeSLAMs)
+		cloned[i].ResolvedTransactionSLA = cloneViaJSON(groups[i].ResolvedTransactionSLA)
 		cloned[i].ParameterOverrides = dsl.CloneParameterPatches(groups[i].ParameterOverrides)
 		cloned[i].ParameterOverrideSources = cloneParameterOverrideSources(groups[i].ParameterOverrideSources)
 		cloned[i].ReplacedScriptSources = append([]string(nil), groups[i].ReplacedScriptSources...)
@@ -1407,6 +1421,8 @@ func cloneGeneratorSafetyExitEvidence(value *GeneratorSafetyExitEvidence) *Gener
 type archiveActionSummaryBucket struct {
 	transactions    int64
 	errors          int64
+	slaEligible     int64
+	slaMissed       int64
 	totalDurationMs float64
 	durations       []float64
 }

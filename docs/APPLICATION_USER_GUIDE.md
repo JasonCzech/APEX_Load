@@ -378,6 +378,18 @@ the transaction was open, and each of those requests is tagged with it. A note y
 add while recording is kept on the next recorded request, after any note you write
 on that request itself in its details (a HAR entry's comment does the same).
 
+Per-transaction response-time SLAs live under `config.transaction_sla` as a first-class
+script runtime setting (`default_threshold_ms`, `default_required_met_pct` defaulting to
+`95`, and a per-transaction `transactions` map with `threshold_ms`, `required_met_pct`,
+and `disabled` opt-out). Set or clear a transaction's SLA directly from the Script Editor's
+left-rail outline menu, or override defaults and individual transactions per group or at
+scenario scope in **Runtime settings** and the scenario **SLA** panel (group override wins
+over scenario override, which wins over script setting, which wins over defaults). Only
+transactions that emit samples (`transaction_start`/`transaction_end`, `source_transaction`,
+recorded `http_sequence` rows, and `per_action`/`per_iteration` auto transactions) carry
+SLAs; **Per step** tagged actions emit no standalone transaction sample. Errored
+transactions are excluded from eligible judging and reported separately.
+
 ### Control Flow
 
 The engine has real control flow, valid in every protocol:
@@ -1671,11 +1683,11 @@ detailed post-run analysis.
 
 A run report gives you:
 
-- **Charts and metric breakdowns** — throughput, response times, errors, and resource
+- **Charts and metric breakdowns** — throughput, response times, errors, per-transaction **SLA misses (%)** (derived from weighted `sum(missed) / sum(eligible)` across active windows, with breach-budget reference lines and single-transaction latency target lines), and resource
   usage over the run, per transaction and per group.
-- **Verdict / pass-fail** against the scenario's SLA gates. Authorized users can
+- **Verdict / pass-fail** against the scenario's SLA gates and per-transaction response-time SLA scoreboard (showing target, must-meet %, provenance source, eligible/missed counts, and `Not observed` rows). Authorized users can
   override a verdict; overrides are audit-logged with the reason.
-- **Load comparison** — compare this run against one or more other runs to see what
+- **Load comparison** — compare this run against one or more other runs across TPS, ART, percentiles, errors, or **SLA misses (%)** (whole-run or filtered to a single transaction) to see what
   changed.
 - **Release trend** — how this run's key transactions compare across releases of the
   same application, so regressions surface early.

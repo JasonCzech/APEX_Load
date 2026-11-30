@@ -12,6 +12,7 @@ import type {
   WebSocketConfig,
   ScriptResultsConfig,
   SOAPConfig,
+  TransactionSLAConfig,
 } from './scripts'
 import type { JsonRequestBody } from './generated/openapi'
 
@@ -111,6 +112,7 @@ export interface RuntimeSettingsOverride {
   log_level?: string
   auto_transactions?: string
   error_handling?: ErrorHandlingConfig | null
+  transaction_sla?: TransactionSLAConfig | null
   log?: LogConfig
   run_logic?: RunLogicConfig
   http?: HTTPConfig
@@ -205,6 +207,7 @@ export interface ScenarioRuntimeSettingsDraft extends RuntimeProtocolOverrideSec
   base_url?: string
   env?: Record<string, string>
   redaction_rules?: RedactionRule[]
+  transaction_sla?: TransactionSLAConfig
   soap?: SOAPConfig
   /**
    * Canonical paths this draft overrides. Undefined keeps the stored row's v1

@@ -930,3 +930,35 @@ test('tabbed right sidebar switches OPS View and Graph Wall panels and moves cur
     await page.unrouteAll({ behavior: 'wait' })
   }
 })
+
+test('command center shows SLA columns in Transactions table and SLA misses chart on Graph Wall', async ({ page, seedLiveRun }) => {
+  test.setTimeout(150_000)
+  const run = await seedLiveRun({
+    label: 'command-center-sla',
+    transactionSla: {
+      default_threshold_ms: 500,
+      default_required_met_pct: 95,
+      transactions: {
+        Health: { threshold_ms: 500, required_met_pct: 95 },
+      },
+    },
+  })
+
+  await page.goto(`/#/command-center/${run.testId}`)
+  const cockpit = page.locator('.command-center-page')
+  const tables = page.getByRole('region', { name: 'Command center run tables', exact: true })
+  await tables.getByRole('tab', { name: 'Transactions', exact: true }).click()
+  const txPanel = tables.getByRole('tabpanel', { name: 'Transactions', exact: true })
+  await expect(txPanel.getByRole('columnheader', { name: 'SLA target', exact: true })).toBeVisible({ timeout: 30_000 })
+  await expect(txPanel.getByRole('columnheader', { name: 'SLA missed', exact: true })).toBeVisible()
+  await expect(txPanel).toContainText('Health', { timeout: 30_000 })
+  await expect(txPanel).toContainText('500 ms')
+
+  await cockpit.getByRole('button', { name: 'Graph Wall', exact: true }).click()
+  await cockpit.locator('[data-testid="command-center-right-rail"]').getByRole('tab', { name: 'Options', exact: true }).click()
+  const layout = cockpit.locator('.command-grafana-side').getByRole('group', { name: 'Graph layout', exact: true })
+  await layout.getByRole('button', { name: '3x3', exact: true }).click()
+  const slaCard = cockpit.locator('.command-runtime-graphs [data-chart-id="sla_misses"]')
+  await expect(slaCard).toBeVisible({ timeout: 30_000 })
+  await expect(slaCard).toContainText('SLA misses (%)')
+})

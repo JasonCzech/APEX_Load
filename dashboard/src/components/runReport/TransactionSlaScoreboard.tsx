@@ -5,7 +5,9 @@ import type { RunArchiveActionStats, RunArchiveSLARow, TransactionEvent } from '
 import { formatMs, formatMsValue, formatNumber, formatPct } from './runReportModel'
 import { MISSING_VALUE, type MetricPopulation } from './reportPresentation'
 import { formatDateTime } from '../../utils/dateTime'
+import { formatFixed } from '../../utils/numberFormat'
 import PercentileQualityMark from '../PercentileQualityMark'
+import { formatTransactionSlaSourceLabel } from '../testExecutionChartModel'
 
 type SortKey = 'name' | 'volume' | 'avg' | 'p50' | 'p90' | 'p95' | 'p99' | 'errors' | 'error' | 'result'
 type SortDir = 'asc' | 'desc'
@@ -26,12 +28,13 @@ type ScoreboardItem = RunArchiveSLARow & {
   errors?: number
 }
 
-const RESULT_FILTERS = ['all', 'fail', 'warn', 'pass', 'na'] as const
+const RESULT_FILTERS = ['all', 'fail', 'warn', 'pass', 'not_observed', 'na'] as const
 
 function resultLabel(kind: string) {
   if (kind === 'fail') return 'Fail'
   if (kind === 'warn') return 'Warn'
   if (kind === 'pass') return 'Pass'
+  if (kind === 'not_observed') return 'Not observed'
   // No SLA, no result: the same mark the SLA column shows.
   return MISSING_VALUE
 }
@@ -78,21 +81,41 @@ function SortableTh({ label, sortKey, activeKey, direction, onSort }: {
   )
 }
 
-function ScoreboardRow({ row, selected, onSelect }: { row: ScoreboardItem; selected?: boolean; onSelect?: (action: string) => void }) {
+function ScoreboardRow({
+  row,
+  showResponseTimeColumns,
+  selected,
+  onSelect,
+}: {
+  row: ScoreboardItem
+  showResponseTimeColumns: boolean
+  selected?: boolean
+  onSelect?: (action: string) => void
+}) {
+  const targetMs = row.response_time_sla_ms ?? (row.has_sla ? row.sla_ms : undefined)
+  const requiredPct = row.response_time_sla_required_met_pct
+  const sourceLabel = formatTransactionSlaSourceLabel(row.response_time_sla_threshold_source)
+  const isNotObserved = row.result_kind === 'not_observed'
   return (
     <tr className={selected ? 'selected' : ''} onClick={() => onSelect?.(row.name)}>
       <td>{row.name}</td>
       <td>{formatNumber(row.volume, 0)}</td>
-      <td>{formatMsValue(row.avg_ms)}</td>
-      <td>{formatMsValue(row.min_ms)}</td>
-      <td><PercentileQualityMark quality={row.percentile_quality} value={row.p50_ms} />{formatMsValue(row.p50_ms)}</td>
-      <td><PercentileQualityMark quality={row.percentile_quality} value={row.p90_ms} />{formatMsValue(row.p90_ms)}</td>
-      <td><PercentileQualityMark quality={row.percentile_quality} value={row.p95_ms} />{formatMsValue(row.p95_ms)}</td>
-      <td><PercentileQualityMark quality={row.percentile_quality} value={row.p99_ms} />{formatMsValue(row.p99_ms)}</td>
-      <td>{formatMsValue(row.max_ms)}</td>
-      <td>{row.has_sla ? formatMsValue(row.sla_ms) : MISSING_VALUE}</td>
-      <td>{formatNumber(row.errors, 0)}</td>
-      <td>{formatPct(row.error_pct)}</td>
+      <td>{formatMsValue(isNotObserved ? undefined : row.avg_ms)}</td>
+      <td>{formatMsValue(isNotObserved ? undefined : row.min_ms)}</td>
+      <td><PercentileQualityMark quality={row.percentile_quality} value={isNotObserved ? undefined : row.p50_ms} />{formatMsValue(isNotObserved ? undefined : row.p50_ms)}</td>
+      <td><PercentileQualityMark quality={row.percentile_quality} value={isNotObserved ? undefined : row.p90_ms} />{formatMsValue(isNotObserved ? undefined : row.p90_ms)}</td>
+      <td><PercentileQualityMark quality={row.percentile_quality} value={isNotObserved ? undefined : row.p95_ms} />{formatMsValue(isNotObserved ? undefined : row.p95_ms)}</td>
+      <td><PercentileQualityMark quality={row.percentile_quality} value={isNotObserved ? undefined : row.p99_ms} />{formatMsValue(isNotObserved ? undefined : row.p99_ms)}</td>
+      <td>{formatMsValue(isNotObserved ? undefined : row.max_ms)}</td>
+      <td>{targetMs !== undefined ? formatMsValue(targetMs) : MISSING_VALUE}</td>
+      {showResponseTimeColumns && (
+        <>
+          <td>{requiredPct !== undefined ? `${requiredPct % 1 === 0 ? requiredPct : formatFixed(requiredPct, 2)}%` : MISSING_VALUE}</td>
+          <td>{sourceLabel ?? MISSING_VALUE}</td>
+        </>
+      )}
+      <td>{isNotObserved ? MISSING_VALUE : formatNumber(row.errors, 0)}</td>
+      <td>{isNotObserved ? MISSING_VALUE : formatPct(row.error_pct)}</td>
       {/* Only a judged result is a status pill; no SLA is plain text, as in the SLA column. */}
       <td>{row.result_kind === 'na' ? <span title="No SLA">{MISSING_VALUE}</span> : <span className={`run-report-sla-pill run-report-sla-${row.result_kind}`}>{resultLabel(row.result_kind)}</span>}</td>
     </tr>
@@ -163,6 +186,16 @@ export default function TransactionSlaScoreboard({
     estimateSize: () => 44,
     overscan: 10,
   })
+  const showResponseTimeColumns = useMemo(
+    () => rows.some(
+      row =>
+        row.response_time_sla_ms !== undefined
+        || row.response_time_sla_required_met_pct !== undefined
+        || Boolean(row.response_time_sla_threshold_source),
+    ),
+    [rows],
+  )
+  const colCount = !isActionPopulation && showResponseTimeColumns ? 15 : 13
   const virtualRows = rowVirtualizer.getVirtualItems()
   const virtualTotalSize = rowVirtualizer.getTotalSize()
   const virtualPaddingTop = virtualRows.length > 0 ? virtualRows[0].start : 0
@@ -222,17 +255,29 @@ export default function TransactionSlaScoreboard({
               <SortableTh label="P99 (ms)" sortKey="p99" activeKey={effectiveSortKey} direction={sortDir} onSort={sort} />
               <th scope="col">Max (ms)</th>
               <th scope="col">SLA (ms)</th>
+              {!isActionPopulation && showResponseTimeColumns && (
+                <>
+                  <th scope="col">Must meet</th>
+                  <th scope="col">Source</th>
+                </>
+              )}
               <SortableTh label="Errors" sortKey="errors" activeKey={effectiveSortKey} direction={sortDir} onSort={sort} />
               <SortableTh label="Error rate" sortKey="error" activeKey={effectiveSortKey} direction={sortDir} onSort={sort} />
               {isActionPopulation ? <th scope="col">Result</th> : <SortableTh label="Result" sortKey="result" activeKey={effectiveSortKey} direction={sortDir} onSort={sort} />}
             </tr>
           </thead>
           <tbody>
-            {virtualizeRows && virtualPaddingTop > 0 && <tr aria-hidden="true"><td aria-hidden="true" colSpan={13} style={{ height: virtualPaddingTop }} /></tr>}
+            {virtualizeRows && virtualPaddingTop > 0 && <tr aria-hidden="true"><td aria-hidden="true" colSpan={colCount} style={{ height: virtualPaddingTop }} /></tr>}
             {rowsToRender.map(({ row }) => (
-              <ScoreboardRow key={row.name} row={row} selected={selectedAction === row.name} onSelect={onSelectAction} />
+              <ScoreboardRow
+                key={row.name}
+                row={row}
+                showResponseTimeColumns={!isActionPopulation && showResponseTimeColumns}
+                selected={selectedAction === row.name}
+                onSelect={onSelectAction}
+              />
             ))}
-            {virtualizeRows && virtualPaddingBottom > 0 && <tr aria-hidden="true"><td aria-hidden="true" colSpan={13} style={{ height: virtualPaddingBottom }} /></tr>}
+            {virtualizeRows && virtualPaddingBottom > 0 && <tr aria-hidden="true"><td aria-hidden="true" colSpan={colCount} style={{ height: virtualPaddingBottom }} /></tr>}
           </tbody>
         </table>
       </div>

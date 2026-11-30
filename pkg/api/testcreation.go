@@ -306,6 +306,7 @@ func cloneManagedTestCapacitySnapshotLocked(test *ManagedTest) *ManagedTest {
 			Initialization:                  group.Initialization,
 			Assignment:                      cloneGeneratorAssignmentSettings(group.Assignment),
 			TransactionResponseTimeSLAMs:    cloneFloat64Ptr(group.TransactionResponseTimeSLAMs),
+			ResolvedTransactionSLA:          cloneViaJSON(group.ResolvedTransactionSLA),
 			rampUpDur:                       group.rampUpDur,
 			stageDriven:                     group.stageDriven,
 			initialVUsers:                   group.initialVUsers,
@@ -1688,9 +1689,16 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 
 	// A revision's links read the rows its source copied, in new groups too.
 	linkResolver.seedFromRevisionSource(revisionSource)
+	var scenarioSLABlanket *float64
+	if req.GoalConfig != nil {
+		scenarioSLABlanket = cloneFloat64Ptr(req.GoalConfig.TransactionResponseTimeSLAMs)
+	}
 	for index := range groups {
 		if !groups[index].deferDataPoolLinks {
 			groups[index].dataPoolLinks = linkResolver
+		}
+		if groups[index].scenarioTransactionResponseTimeSLAMs == nil && scenarioSLABlanket != nil {
+			groups[index].scenarioTransactionResponseTimeSLAMs = cloneFloat64Ptr(scenarioSLABlanket)
 		}
 	}
 	testGroups, engineGroups, totalVUsers, err := tr.compileManagedTestGroupsForModeWithRevisionLocked(groups, req.RuntimeSettings, sharedDataSources, scenarioMode, revisionSource, revisionDataPoolsChanged, projectQuota)
@@ -1866,15 +1874,114 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 
 func applyTransactionResponseTimeSLAThresholds(goals *GoalConfig, groups []TestGroup, specs []engine.GroupConfig) {
 	var defaultMs float64
+	var goalBlanket *float64
 	if goals != nil && goals.TransactionResponseTimeSLAMs != nil {
 		defaultMs = *goals.TransactionResponseTimeSLAMs
+		goalBlanket = cloneFloat64Ptr(goals.TransactionResponseTimeSLAMs)
 	}
 	for index := range specs {
+		if index < len(groups) {
+			if groups[index].ResolvedTransactionSLA == nil && (groups[index].TransactionResponseTimeSLAMs != nil || goalBlanket != nil) {
+				var scriptSLA *dsl.TransactionSLAConfig
+				var rootSLA *dsl.TransactionSLAConfig
+				var rootFields []string
+				var groupSLA *dsl.TransactionSLAConfig
+				var groupFields []string
+				if groups[index].script != nil {
+					scriptSLA = groups[index].script.Config.TransactionSLA
+				}
+				if groups[index].RuntimeSettings != nil {
+					groupSLA = groups[index].RuntimeSettings.TransactionSLA
+					groupFields = groups[index].RuntimeSettings.OverrideFields
+				}
+				policy := dsl.ResolveTransactionSLAPolicy(
+					scriptSLA,
+					dsl.TransactionSLALayer{Config: rootSLA, OverrideFields: rootFields},
+					dsl.TransactionSLALayer{Config: groupSLA, OverrideFields: groupFields},
+					goalBlanket,
+					groups[index].TransactionResponseTimeSLAMs,
+				)
+				if policy.ToScriptConfig() != nil {
+					groups[index].ResolvedTransactionSLA = &policy
+				}
+			}
+			if groups[index].ResolvedTransactionSLA != nil {
+				if groups[index].ResolvedTransactionSLA.DefaultThresholdMs != nil && *groups[index].ResolvedTransactionSLA.DefaultThresholdMs > 0 {
+					specs[index].TransactionResponseTimeSLAMs = *groups[index].ResolvedTransactionSLA.DefaultThresholdMs
+				} else {
+					specs[index].TransactionResponseTimeSLAMs = 0
+				}
+				continue
+			}
+		}
 		specs[index].TransactionResponseTimeSLAMs = defaultMs
 		if index < len(groups) && groups[index].TransactionResponseTimeSLAMs != nil {
 			specs[index].TransactionResponseTimeSLAMs = *groups[index].TransactionResponseTimeSLAMs
 		}
 	}
+}
+
+func resolveAndFoldGroupTransactionSLA(
+	authored *dsl.TransactionSLAConfig,
+	rootCfg *dsl.TransactionSLAConfig,
+	rootFields []string,
+	groupCfg *dsl.TransactionSLAConfig,
+	groupFields []string,
+	scenarioBlanketMs *float64,
+	groupBlanketMs *float64,
+	script *dsl.Script,
+	runtimeAlreadyApplied bool,
+) (*dsl.ResolvedTransactionSLAPolicy, error) {
+	resolved := dsl.ResolveTransactionSLAPolicy(
+		authored,
+		dsl.TransactionSLALayer{Config: rootCfg, OverrideFields: rootFields},
+		dsl.TransactionSLALayer{Config: groupCfg, OverrideFields: groupFields},
+		scenarioBlanketMs,
+		groupBlanketMs,
+	)
+	if script != nil && len(resolved.Transactions) > 0 {
+		emitting := dsl.EmittingTransactionNameSet(script)
+		if len(emitting) > 0 {
+			reconciled := make(map[string]dsl.ResolvedTransactionSLAEntry, len(resolved.Transactions))
+			for k, entry := range resolved.Transactions {
+				lower := strings.ToLower(strings.TrimSpace(k))
+				if canonical, ok := emitting[lower]; ok && canonical != "" {
+					if _, existsInAuthored := authoredMapKeyCaseInsensitive(authored, k); !existsInAuthored {
+						entry.Name = canonical
+						reconciled[canonical] = entry
+						continue
+					}
+				}
+				reconciled[k] = entry
+			}
+			resolved.Transactions = reconciled
+		}
+	}
+	folded := resolved.ToScriptConfig()
+	if folded != nil {
+		if issues := dsl.ValidateTransactionSLAConfigIssues(folded); len(issues) > 0 {
+			return nil, fmt.Errorf("%s", strings.Join(issues, "; "))
+		}
+	}
+	if script != nil && (!runtimeAlreadyApplied || !reflect.DeepEqual(script.Config.TransactionSLA, folded)) {
+		script.Config.TransactionSLA = folded
+	}
+	if folded == nil {
+		return nil, nil
+	}
+	return &resolved, nil
+}
+
+func authoredMapKeyCaseInsensitive(cfg *dsl.TransactionSLAConfig, key string) (string, bool) {
+	if cfg == nil {
+		return "", false
+	}
+	for k := range cfg.Transactions {
+		if strings.EqualFold(strings.TrimSpace(k), strings.TrimSpace(key)) {
+			return k, true
+		}
+	}
+	return "", false
 }
 
 const (
@@ -3515,6 +3622,27 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	for secretName, secretValue := range groupRuntimeSecretValues {
 		runtimeSecretValues[secretName] = secretValue
 	}
+	var rootTransactionSLA *dsl.TransactionSLAConfig
+	var rootTransactionSLAFields []string
+	if runtimeSettings != nil {
+		rootTransactionSLA = cloneViaJSON(runtimeSettings.TransactionSLA)
+		rootTransactionSLAFields = append([]string(nil), runtimeSettings.OverrideFields...)
+	}
+	var groupTransactionSLA *dsl.TransactionSLAConfig
+	var groupTransactionSLAFields []string
+	if group.RuntimeSettings != nil {
+		groupTransactionSLA = cloneViaJSON(group.RuntimeSettings.TransactionSLA)
+		groupTransactionSLAFields = append([]string(nil), group.RuntimeSettings.OverrideFields...)
+	}
+	var authoredTransactionSLA *dsl.TransactionSLAConfig
+	if runtimeAlreadyApplied && scriptRuntime != nil && scriptRuntime.Config != nil {
+		authoredTransactionSLA = cloneViaJSON(scriptRuntime.Config.TransactionSLA)
+	} else if runtimeAlreadyApplied && revisionGroup != nil && revisionGroup.baseScript != nil {
+		authoredTransactionSLA = cloneViaJSON(revisionGroup.baseScript.Config.TransactionSLA)
+	} else {
+		authoredTransactionSLA = cloneViaJSON(scriptCopy.Config.TransactionSLA)
+	}
+
 	if executionRuntimeSettings != nil && !runtimeAlreadyApplied {
 		if err := applyRuntimeOverrides(&scriptCopy, executionRuntimeSettings); err != nil {
 			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: apply runtime overrides: %w", index, err)
@@ -3531,6 +3659,32 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 				)
 			}
 		}
+		if issues := dsl.ValidateTransactionSLAOverrideIssues(scriptCopy.Config.TransactionSLA); len(issues) > 0 {
+			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; "))
+		}
+	}
+	if issues := dsl.ValidateTransactionSLAOverrideIssues(dsl.FilterTransactionSLAConfigByOverrideFields(rootTransactionSLA, rootTransactionSLAFields)); len(issues) > 0 {
+		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; "))
+	}
+	if issues := dsl.ValidateTransactionSLAOverrideIssues(dsl.FilterTransactionSLAConfigByOverrideFields(groupTransactionSLA, groupTransactionSLAFields)); len(issues) > 0 {
+		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; "))
+	}
+	if resolvedPolicy, err := resolveAndFoldGroupTransactionSLA(
+		authoredTransactionSLA,
+		rootTransactionSLA,
+		rootTransactionSLAFields,
+		groupTransactionSLA,
+		groupTransactionSLAFields,
+		group.scenarioTransactionResponseTimeSLAMs,
+		group.TransactionResponseTimeSLAMs,
+		&scriptCopy,
+		runtimeAlreadyApplied,
+	); err != nil {
+		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %w", index, err)
+	} else {
+		testGroup.ResolvedTransactionSLA = resolvedPolicy
+	}
+	if executionRuntimeSettings != nil && !runtimeAlreadyApplied {
 		if issues := validateStoredExecutionScript(&scriptCopy); len(issues) > 0 {
 			return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; "))
 		}

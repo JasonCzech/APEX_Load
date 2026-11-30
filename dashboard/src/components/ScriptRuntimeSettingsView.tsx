@@ -61,6 +61,7 @@ import {
 import { PacingRuntimeSection, RunLogicRuntimeSection } from './ScriptRuntimeSettingsRunLogicPacingSections'
 import { ScriptConfigRuntimeSection } from './ScriptRuntimeSettingsTargetSection'
 import { ThinkTimeRuntimeSection } from './ScriptRuntimeSettingsThinkTimeSection'
+import { TransactionSlaRuntimeSection } from './ScriptRuntimeSettingsTransactionSlaSection'
 
 /*
  * The Author (and debugger) runtime settings view. The shell's canonical
@@ -81,6 +82,7 @@ const RUNTIME_SUBSECTION_HEADINGS: Readonly<Record<RuntimeSettingsSectionId, str
   http: 'HTTP transport',
   browser_emulation: 'Browser emulation',
   errors: 'Error handling',
+  transaction_sla: 'Transaction SLAs',
   log: 'Logging',
   soap: 'SOAP',
   java_http: 'Java over HTTP',
@@ -434,6 +436,7 @@ export function ScriptRuntimeSettingsView({
         case 'pacing': return <PacingRuntimeSection {...sectionProps} />
         case 'runlogic': return <RunLogicRuntimeSection {...sectionProps} />
         case 'errors': return <ErrorHandlingRuntimeSection {...sectionProps} />
+        case 'transaction_sla': return <TransactionSlaRuntimeSection {...sectionProps} />
         case 'log': return <LoggingRuntimeSection {...sectionProps} />
         case 'jms': return isJmsScript ? <JmsRuntimeSection {...sectionProps} /> : null
         case 'kafka': return isKafkaScript ? <KafkaRuntimeSection {...sectionProps} /> : null

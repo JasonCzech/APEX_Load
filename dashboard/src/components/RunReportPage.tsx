@@ -61,6 +61,8 @@ import TransactionSlaScoreboard from './runReport/TransactionSlaScoreboard'
 import JourneyRiskPanel from './runReport/JourneyRiskPanel'
 import BrowserIntelligenceView from './runReport/BrowserIntelligenceView'
 import TransactionResponseTimeSLATable from './TransactionResponseTimeSLATable'
+import { deriveSlaMissPercentages } from './transactionChartSeries'
+import type { TransactionSlaPolicyMap } from './testExecutionChartModel'
 import TransactionTimeAnatomy from './runReport/TransactionTimeAnatomy'
 import IterationReplay from './runReport/IterationReplay'
 import TimeAnatomyHeadline from './runReport/TimeAnatomyHeadline'
@@ -347,8 +349,15 @@ export default function RunReportPage({
 
   const timelineHistory = useMemo(() => {
     const merged = mergeTimelineHistory(archiveSummaryHistory, archiveResourceHistory)
-    return (archiveModel.archiveReport?.metric_populations?.transaction?.transactions || 0) > 0 && (baselineReport?.metric_populations?.transaction?.transactions || 0) > 0 ? alignBaselineTimeline(merged, baselineSummaryHistory) : merged
+    const aligned = (archiveModel.archiveReport?.metric_populations?.transaction?.transactions || 0) > 0 && (baselineReport?.metric_populations?.transaction?.transactions || 0) > 0 ? alignBaselineTimeline(merged, baselineSummaryHistory) : merged
+    return deriveSlaMissPercentages(aligned)
   }, [archiveResourceHistory, archiveSummaryHistory, baselineSummaryHistory, archiveModel.archiveReport, baselineReport])
+  const slaPoliciesByGroup = useMemo<TransactionSlaPolicyMap>(() => {
+    const groups = archiveModel.archiveReport?.manifest?.provenance?.groups?.length
+      ? archiveModel.archiveReport.manifest.provenance.groups
+      : test?.groups
+    return Object.fromEntries((groups ?? []).map(group => [group.name, group.resolved_transaction_sla ?? null]))
+  }, [archiveModel.archiveReport?.manifest?.provenance?.groups, test?.groups])
 
   const baselineDiff = useMemo(
     () => buildBaselineOverviewDiff(reportPopulationOverview(archiveModel.archiveReport, population), reportPopulationOverview(baselineReport, population)),
@@ -826,7 +835,7 @@ export default function RunReportPage({
         {area === 'Performance' && hasArchive && <>
           {/* KPI values wait for the report: "—" would read as a measured gap. */}
           {report && <RunReportKpiScorecard kpis={kpis} />}
-          <SynchronizedTimeline startedAt={test.started_at} key={testId} runId={testId} baselineId={effectiveCompareId} data={timelineHistory} annotations={timelineAnnotations} overlays={timelineOverlays} onOverlaySelect={selectTimelineOverlay} goalConfig={goalConfig} loading={archiveSummariesLoading || archiveResourcesLoading || baselineSummaryLoading} error={archiveSummaryError || archiveResourceError} showBaseline={Boolean(effectiveCompareId && timelineHistory.some(point => point.baselineTps !== undefined))} />
+          <SynchronizedTimeline startedAt={test.started_at} key={testId} runId={testId} baselineId={effectiveCompareId} data={timelineHistory} annotations={timelineAnnotations} overlays={timelineOverlays} onOverlaySelect={selectTimelineOverlay} goalConfig={goalConfig} slaPoliciesByGroup={slaPoliciesByGroup} slaResults={archiveModel.archiveReport?.transaction_response_time_sla_results} loading={archiveSummariesLoading || archiveResourcesLoading || baselineSummaryLoading} error={archiveSummaryError || archiveResourceError} showBaseline={Boolean(effectiveCompareId && timelineHistory.some(point => point.baselineTps !== undefined))} />
           <div id="load-impact" data-report-focus="load-impact">{renderEvidence('load-impact')}</div>
           <ImportedDashboardPanels test={test} baselineTest={baselineReadyTest} />
           {(report?.transaction_response_time_sla_results?.length ?? 0) > 0 && population === 'transaction' ? (

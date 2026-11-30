@@ -8,16 +8,19 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/jasonczech/apexload/pkg/protocol"
+	"github.com/jasonczech/apexload/pkg/dsl"
 )
 
-const transactionResponseTimeSLARequiredMetPct = 95.0
+const transactionResponseTimeSLARequiredMetPct = dsl.DefaultTransactionSLARequiredMetPct
 
 type transactionResponseTimeSLAAccumulator struct {
-	total    int64
-	eligible int64
-	excluded int64
-	missed   int64
+	displayName    string
+	total          int64
+	eligible       int64
+	excluded       int64
+	missed         int64
+	thresholdMs    float64
+	requiredMetPct float64
 }
 
 func transactionResponseTimeSLAConfig(manifest *RunArchiveManifest) (*GoalConfig, []TestGroup) {
@@ -33,30 +36,106 @@ func transactionResponseTimeSLAConfig(manifest *RunArchiveManifest) (*GoalConfig
 	return nil, nil
 }
 
-func effectiveTransactionResponseTimeSLAThresholds(manifest *RunArchiveManifest) map[string]float64 {
+func effectiveTransactionResponseTimeSLAPolicies(manifest *RunArchiveManifest) map[string]dsl.ResolvedTransactionSLAPolicy {
 	goals, groups := transactionResponseTimeSLAConfig(manifest)
 	var defaultMs *float64
 	if goals != nil {
 		defaultMs = goals.TransactionResponseTimeSLAMs
 	}
-	thresholds := make(map[string]float64, len(groups))
+	policies := make(map[string]dsl.ResolvedTransactionSLAPolicy, len(groups))
 	for _, group := range groups {
+		groupName := strings.TrimSpace(group.Name)
+		if groupName == "" {
+			continue
+		}
+		if group.ResolvedTransactionSLA != nil {
+			if group.ResolvedTransactionSLA.HasJudgedTarget() {
+				policies[groupName] = *group.ResolvedTransactionSLA
+			}
+			continue
+		}
 		threshold := group.TransactionResponseTimeSLAMs
+		thrSource := dsl.TransactionSLASourceGroupDefault
 		if threshold == nil {
 			threshold = defaultMs
+			thrSource = dsl.TransactionSLASourceScenarioDefault
 		}
 		if threshold != nil && *threshold > 0 {
-			thresholds[strings.TrimSpace(group.Name)] = *threshold
+			thr := *threshold
+			policies[groupName] = dsl.ResolvedTransactionSLAPolicy{
+				DefaultThresholdMs:          &thr,
+				DefaultRequiredMetPct:       transactionResponseTimeSLARequiredMetPct,
+				DefaultThresholdSource:      thrSource,
+				DefaultRequiredMetPctSource: dsl.TransactionSLASourceBuiltin,
+			}
 		}
 	}
-	return thresholds
+	return policies
+}
+
+func transactionSLAJudgesFromManifest(manifest *RunArchiveManifest) map[string]*dsl.TransactionSLAJudge {
+	policies := effectiveTransactionResponseTimeSLAPolicies(manifest)
+	if len(policies) == 0 {
+		return nil
+	}
+	judges := make(map[string]*dsl.TransactionSLAJudge, len(policies))
+	for group, policy := range policies {
+		if judge := dsl.NewTransactionSLAJudgeFromResolved(policy, 0); judge != nil && judge.HasActiveTarget() {
+			judges[group] = judge
+		}
+	}
+	return judges
+}
+
+type archiveWindowSLACoverage uint8
+
+const (
+	archiveWindowSLANone archiveWindowSLACoverage = iota
+	archiveWindowSLACovered
+	archiveWindowSLAMissing
+)
+
+func scanArchiveFleetSLACoverage(decoder *json.Decoder) (bool, error) {
+	if decoder == nil {
+		return false, nil
+	}
+	var previousAttempts int64
+	hasFleetSLA := false
+	for {
+		var record IntervalSummaryRecord
+		if err := decoder.Decode(&record); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return false, err
+		}
+		cumulative := record.TotalTx + record.TotalErrors
+		windowAttempts := cumulative - previousAttempts
+		previousAttempts = cumulative
+		if record.SLAEligible != nil && record.SLAMissed != nil {
+			hasFleetSLA = true
+		} else if windowAttempts > 0 {
+			return false, nil
+		}
+	}
+	return hasFleetSLA, nil
+}
+
+func clearIntervalTransactionSLACounts(metrics map[string]*IntervalTransactionMetrics) {
+	for _, metric := range metrics {
+		if metric != nil {
+			metric.SLAEligible = nil
+			metric.SLAMissed = nil
+		}
+	}
 }
 
 func applyTransactionResponseTimeSLAs(root string, manifest *RunArchiveManifest) error {
-	thresholds := effectiveTransactionResponseTimeSLAThresholds(manifest)
-	if len(thresholds) == 0 {
+	judges := transactionSLAJudgesFromManifest(manifest)
+	if len(judges) == 0 {
 		return nil
 	}
+	policies := effectiveTransactionResponseTimeSLAPolicies(manifest)
 	file, _, err := openArchiveArtifactForRead(root, manifest.TransactionsFile)
 	if err != nil {
 		return fmt.Errorf("open transaction evidence for response-time SLA evaluation: %w", err)
@@ -64,7 +143,8 @@ func applyTransactionResponseTimeSLAs(root string, manifest *RunArchiveManifest)
 	defer file.Close()
 
 	accumulators := make(map[string]*transactionResponseTimeSLAAccumulator)
-	observedGroups := make(map[string]bool, len(thresholds))
+	observedGroups := make(map[string]bool, len(policies))
+	observedTx := make(map[string]bool)
 	decoder := json.NewDecoder(file)
 	for {
 		var event TransactionEvent
@@ -74,48 +154,74 @@ func applyTransactionResponseTimeSLAs(root string, manifest *RunArchiveManifest)
 			}
 			return fmt.Errorf("decode transaction evidence for response-time SLA evaluation: %w", err)
 		}
-		// A browser session's cold iteration is reported, not judged.
-		if !event.BusinessTransaction || event.PropertyDimensions[protocol.BrowserIterationDimension] == protocol.IterationCold {
-			continue
-		}
 		group := strings.TrimSpace(event.Group)
-		threshold, configured := thresholds[group]
-		if !configured {
+		judge := judges[group]
+		if judge == nil {
 			continue
 		}
-		transaction := strings.TrimSpace(event.ActionName)
-		if transaction == "" {
+		decision := judge.JudgeSample(event.BusinessTransaction, event.ActionName, event.Success, event.DurationMs, event.PropertyDimensions)
+		if decision.Judgement != dsl.TransactionSLAExcludedError &&
+			decision.Judgement != dsl.TransactionSLAMet &&
+			decision.Judgement != dsl.TransactionSLAMissed {
 			continue
 		}
 		observedGroups[group] = true
-		key := group + "\x00" + transaction
+		lowerTx := strings.ToLower(decision.Transaction)
+		observedTx[group+"\x00"+lowerTx] = true
+		key := group + "\x00" + lowerTx
 		acc := accumulators[key]
 		if acc == nil {
-			acc = &transactionResponseTimeSLAAccumulator{}
+			acc = &transactionResponseTimeSLAAccumulator{
+				displayName:    decision.Transaction,
+				thresholdMs:    decision.ThresholdMs,
+				requiredMetPct: decision.RequiredMetPct,
+			}
 			accumulators[key] = acc
 		}
 		acc.total++
-		if !event.Success {
+		switch decision.Judgement {
+		case dsl.TransactionSLAExcludedError:
 			acc.excluded++
-			continue
-		}
-		acc.eligible++
-		if event.DurationMs > threshold {
+		case dsl.TransactionSLAMet:
+			acc.eligible++
+		case dsl.TransactionSLAMissed:
+			acc.eligible++
 			acc.missed++
 		}
 	}
 
-	results := make([]TransactionResponseTimeSLAResult, 0, len(accumulators)+len(thresholds))
+	results := make([]TransactionResponseTimeSLAResult, 0, len(accumulators)+len(policies))
 	for key, acc := range accumulators {
 		parts := strings.SplitN(key, "\x00", 2)
-		result := buildTransactionResponseTimeSLAResult(parts[0], parts[1], thresholds[parts[0]], acc)
-		results = append(results, result)
-	}
-	for group, threshold := range thresholds {
-		if observedGroups[group] {
-			continue
+		displayTx := acc.displayName
+		if displayTx == "" {
+			displayTx = parts[1]
 		}
-		results = append(results, buildTransactionResponseTimeSLAResult(group, "", threshold, nil))
+		policy := policies[parts[0]]
+		thr, pct, thrSrc, pctSrc, active := policy.Lookup(displayTx)
+		if !active {
+			thr = acc.thresholdMs
+			pct = acc.requiredMetPct
+		}
+		results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(parts[0], displayTx, thr, pct, thrSrc, pctSrc, acc, false))
+	}
+	for group, policy := range policies {
+		for _, entry := range policy.ConfiguredTransactionTargets() {
+			normName := dsl.NormalizeTransactionSLAMetricName(entry.Name)
+			if normName == "" || observedTx[group+"\x00"+strings.ToLower(normName)] {
+				continue
+			}
+			pct := policy.DefaultRequiredMetPct
+			pctSrc := policy.DefaultRequiredMetPctSource
+			if entry.RequiredMetPct != nil && *entry.RequiredMetPct > 0 {
+				pct = *entry.RequiredMetPct
+				pctSrc = entry.RequiredMetPctSource
+			}
+			results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(group, normName, *entry.ThresholdMs, pct, entry.ThresholdSource, pctSrc, nil, true))
+		}
+		if !observedGroups[group] && policy.DefaultThresholdMs != nil && *policy.DefaultThresholdMs > 0 {
+			results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(group, "", *policy.DefaultThresholdMs, policy.DefaultRequiredMetPct, policy.DefaultThresholdSource, policy.DefaultRequiredMetPctSource, nil, false))
+		}
 	}
 	sort.Slice(results, func(i, j int) bool {
 		if results[i].Group == results[j].Group {
@@ -124,29 +230,58 @@ func applyTransactionResponseTimeSLAs(root string, manifest *RunArchiveManifest)
 		return results[i].Group < results[j].Group
 	})
 
-	allEvaluated := true
+	anyEvaluated := false
+	anyUnevaluated := false
 	for _, result := range results {
 		switch result.Status {
-		case "fail":
-			manifest.SLABreached = true
-			manifest.SLADetails = append(manifest.SLADetails, fmt.Sprintf("%s / %s met its %.0f ms response-time SLA for %.1f%% of successful samples (required %.0f%%)", result.Group, result.Transaction, result.ThresholdMs, result.MetPct, result.RequiredMetPct))
+		case "pass", "fail":
+			anyEvaluated = true
+			if result.Status == "fail" {
+				manifest.SLABreached = true
+				manifest.SLADetails = append(manifest.SLADetails, fmt.Sprintf("%s / %s met its %.0f ms response-time SLA for %.1f%% of successful samples (required %.6g%%)", result.Group, result.Transaction, result.ThresholdMs, result.MetPct, result.RequiredMetPct))
+			}
 		case "not_evaluated":
-			allEvaluated = false
+			anyUnevaluated = true
 		}
 	}
 	manifest.TransactionResponseTimeSLAResults = results
 	goals, _ := transactionResponseTimeSLAConfig(manifest)
 	hasOtherCriteria := goalConfigHasArchiveIndependentSLA(goals) || (goals != nil && len(goals.TransactionRules) > 0)
 	if hasOtherCriteria {
-		manifest.SLAEvaluated = manifest.SLAEvaluated && allEvaluated
+		manifest.SLAEvaluated = manifest.SLAEvaluated && !anyUnevaluated
 	} else {
-		manifest.SLAEvaluated = allEvaluated
+		manifest.SLAEvaluated = anyEvaluated && !anyUnevaluated
 	}
 	return nil
 }
 
 func buildTransactionResponseTimeSLAResult(group, transaction string, threshold float64, acc *transactionResponseTimeSLAAccumulator) TransactionResponseTimeSLAResult {
-	result := TransactionResponseTimeSLAResult{Group: group, Transaction: transaction, ThresholdMs: threshold, RequiredMetPct: transactionResponseTimeSLARequiredMetPct, Status: "not_evaluated"}
+	return buildTransactionResponseTimeSLAResultWithPolicy(group, transaction, threshold, transactionResponseTimeSLARequiredMetPct, "", "", acc, false)
+}
+
+func buildTransactionResponseTimeSLAResultWithPolicy(
+	group, transaction string,
+	threshold, requiredMetPct float64,
+	thresholdSource, requiredMetPctSource string,
+	acc *transactionResponseTimeSLAAccumulator,
+	configuredExplicit bool,
+) TransactionResponseTimeSLAResult {
+	if requiredMetPct <= 0 {
+		requiredMetPct = transactionResponseTimeSLARequiredMetPct
+	}
+	status := "not_evaluated"
+	if configuredExplicit && (acc == nil || acc.total == 0) {
+		status = "not_observed"
+	}
+	result := TransactionResponseTimeSLAResult{
+		Group:                group,
+		Transaction:          transaction,
+		ThresholdMs:          threshold,
+		ThresholdSource:      thresholdSource,
+		RequiredMetPct:       requiredMetPct,
+		RequiredMetPctSource: requiredMetPctSource,
+		Status:               status,
+	}
 	if acc == nil {
 		return result
 	}
@@ -154,13 +289,17 @@ func buildTransactionResponseTimeSLAResult(group, transaction string, threshold 
 	result.EligibleSuccessCount = acc.eligible
 	result.ExcludedErrorCount = acc.excluded
 	result.MissedCount = acc.missed
+	if acc.total == 0 {
+		return result
+	}
 	if acc.eligible == 0 {
+		result.Status = "not_evaluated"
 		return result
 	}
 	result.MissedPct = float64(acc.missed) * 100 / float64(acc.eligible)
 	result.MetPct = 100 - result.MissedPct
 	result.Status = "pass"
-	if result.MetPct < transactionResponseTimeSLARequiredMetPct {
+	if result.MetPct < requiredMetPct {
 		result.Status = "fail"
 	}
 	return result

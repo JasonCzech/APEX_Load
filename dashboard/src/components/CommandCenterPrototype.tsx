@@ -27,9 +27,10 @@ import { formatRunClock, isValidDurationInput, parseDurationToSeconds } from '..
 import { runActiveSeconds } from './runReport/executionPresentation'
 import { isCompletedTestStatus, isLiveTestStatus, isPendingTestStatus, resolveTestStatus } from '../utils/testStatusUtils'
 import { useRunActionConfirmation } from './useRunActionConfirmation'
-import type { BrowserReplaySnapshot, CapacityAdvisory, ImportedDashboardResult, IntervalSummaryRecord, LiveErrorEvidence, LiveMetrics, MetricsHistoryPoint, PrometheusGraph, ScriptShakeoutReport, TestGroup, TestGroupRuntimeSettingsUpdateResult, TestStatus, TestSummary, TransactionEvent, TxMetrics, VUserRampStatus } from '../types'
+import type { BrowserReplaySnapshot, CapacityAdvisory, ImportedDashboardResult, IntervalSummaryRecord, LiveErrorEvidence, LiveMetrics, MetricsHistoryPoint, PrometheusGraph, ScriptShakeoutReport, TestGroup, TestGroupRuntimeSettingsUpdateResult, TestStatus, TestSummary, TransactionEvent, TransactionResponseTimeSLAResult, TxMetrics, VUserRampStatus } from '../types'
 import { getErrorMessage } from '../utils/errorUtils'
 import TestExecutionCharts, { type GraphCursorState, type GraphGroupTabId, type UnderLoadDisplayMode } from './TestExecutionCharts'
+import type { TransactionSlaPolicyMap } from './testExecutionChartModel'
 import { executionChartMaxMinutesForSchedule, type ExecutionChartTimeRange, type ExecutionChartZoomAnchor } from './testExecutionChartZoomModel'
 import { buildQueuedScenarioPreview } from './testExecutionScenarioModel'
 import { JOURNEY_RATE_WINDOW, mapArchiveSummarySamples, mapExecutionMetricToHistoryPoint, RECENT_AVERAGE_LABEL, RECENT_AVERAGE_WINDOW, recentGroupJourneyRates, recentMetricAverages, type RecentMetricAverages } from './testExecutionMetricsModel'
@@ -1835,6 +1836,12 @@ export default function CommandCenterPrototype({
 
   const changeVariant = (nextVariant: VariantId) => {
     const nextRouteView: CommandCenterRouteView | undefined = nextVariant === 'grafana' ? 'wall' : undefined
+    if (nextVariant !== variant) {
+      const scroller = pageRef.current?.closest<HTMLElement>('.main-content')
+      if (scroller && scroller.scrollTop !== 0) {
+        scroller.scrollTop = 0
+      }
+    }
     setVariant(nextVariant)
     appliedRouteViewRef.current = nextRouteView
     onRouteViewChange?.(nextRouteView)
@@ -2129,6 +2136,7 @@ export default function CommandCenterPrototype({
           variant={variant}
           onVariantChange={changeVariant}
           groups={groups}
+          testGroups={displayTest.groups}
           chartGroups={graphWallGroups}
           scheduledRunSeconds={scheduledRunSeconds}
           groupVisibility={graphWallGroupVisibility}
@@ -2635,6 +2643,7 @@ interface OpsCockpitViewProps {
 }
 
 interface GrafanaWallViewProps extends CommonViewProps {
+  testGroups?: TestGroup[]
   chartGroups: CommandGroup[]
   /** The run's scheduled length; the graphs' display window runs up to it. */
   scheduledRunSeconds?: number
@@ -2794,6 +2803,7 @@ function GrafanaWallView({
   variant,
   onVariantChange,
   groups,
+  testGroups,
   chartGroups,
   scheduledRunSeconds,
   groupScopedChartData,
@@ -2870,6 +2880,8 @@ function GrafanaWallView({
             runId={runId}
             variant="grafana"
             groups={chartGroups}
+            hasGroupFilter={groups.length > 0}
+            testGroups={testGroups}
             multiGroupRun={groups.length > 1}
             displayWindowMaxMinutes={executionChartMaxMinutesForSchedule(scheduledRunSeconds)}
             metrics={metrics}
@@ -3102,12 +3114,18 @@ function CommandRunTables({
     infrastructure: { key: 'type', direction: 'asc' },
   })
   const [transactionSnapshot, setTransactionSnapshot] = useState<Record<string, TxMetrics>>({})
+  const [slaSnapshot, setSlaSnapshot] = useState<TransactionResponseTimeSLAResult[]>([])
   const errorRowOrderRef = useRef<{ viewKey: string; ids: string[] }>({ viewKey: '', ids: [] })
   useEffect(() => {
     const incoming = metrics?.transactions
     if (!incoming || Object.keys(incoming).length === 0) return
     setTransactionSnapshot(incoming)
   }, [metrics?.transactions])
+  useEffect(() => {
+    const incoming = metrics?.transaction_response_time_sla
+    if (!incoming || incoming.length === 0) return
+    setSlaSnapshot(incoming)
+  }, [metrics?.transaction_response_time_sla])
   const activeSort = sorts[activeTab]
   const basis = useContext(CommandMetricBasisContext)
   const transactionSource = metrics?.transactions && Object.keys(metrics.transactions).length > 0 ? metrics.transactions : transactionSnapshot
@@ -3128,8 +3146,8 @@ function CommandRunTables({
   )
   const groupRows = useMemo(() => buildGroupRunRows(groups, metrics), [groups, metrics])
   const transactionRows = useMemo(
-    () => buildTransactionRunRows(metrics, transactionSnapshot, recentTransactionAverages?.transactions, recentTransactionAverages?.groupTransactions, soleGroup),
-    [metrics, recentTransactionAverages, soleGroup, transactionSnapshot],
+    () => buildTransactionRunRows(metrics, transactionSnapshot, recentTransactionAverages?.transactions, recentTransactionAverages?.groupTransactions, soleGroup, slaSnapshot),
+    [metrics, recentTransactionAverages, slaSnapshot, soleGroup, transactionSnapshot],
   )
   const infrastructureRows = useMemo(() => buildInfrastructureRows(groups, metrics), [groups, metrics])
   const activeEvidence = selectedEvidence.find(item => item.id === selectedEvidenceId) || selectedEvidence[0]
@@ -3396,11 +3414,19 @@ function GroupRunTable({ rows, hasBrowserGroups, sort, onSort, emptyMessage }: {
   )
 }
 
+function transactionRowSlaStatusLabel(status: TransactionResponseTimeSLAResult['status']): string {
+  if (status === 'fail') return 'Fail'
+  if (status === 'pass') return 'Pass'
+  if (status === 'not_observed') return 'Not observed'
+  return 'Not evaluated'
+}
+
 // The Transactions table lists each group, then the transactions it ran:
 // rows are the filtered, sorted transaction rows; allRows (unfiltered) give
 // each group's heading its totals, so a filter never shrinks them.
 function TransactionRunTable({ rows, allRows, groupRows, filtered, sort, onSort, emptyMessage }: { rows: TransactionRunRow[]; allRows: TransactionRunRow[]; groupRows: GroupRunRow[]; filtered: boolean; sort: CommandSortState; onSort: (key: string, label?: string) => void; emptyMessage: string }) {
   const basis = useContext(CommandMetricBasisContext)
+  const hasSlaRows = allRows.some(row => row.slaStatus !== undefined || row.slaThresholdMs !== undefined)
   const columns: MetricColumn<TransactionRunRow>[] = [
     { label: 'Group / transaction', sortKey: 'name', render: row => <strong>{row.name}</strong> },
     { label: 'Protocol', sortKey: 'protocol', render: row => row.protocol },
@@ -3413,17 +3439,46 @@ function TransactionRunTable({ rows, allRows, groupRows, filtered, sort, onSort,
     { label: 'P90 (ms)', sortKey: 'p90', align: 'right', render: row => formatOptionalMs(row.p90) },
     { label: 'P95 (ms)', sortKey: 'p95', align: 'right', render: row => formatOptionalMs(row.p95) },
     { label: 'P99 (ms)', sortKey: 'p99', align: 'right', render: row => formatOptionalMs(row.p99) },
+    ...(hasSlaRows ? [
+      {
+        label: 'SLA target',
+        sortKey: 'slaThresholdMs',
+        align: 'right' as const,
+        render: (row: TransactionRunRow) => row.slaThresholdMs !== undefined ? formatOptionalMs(row.slaThresholdMs) : MISSING_VALUE,
+      },
+      {
+        label: 'SLA missed',
+        sortKey: 'slaMissedPct',
+        align: 'right' as const,
+        render: (row: TransactionRunRow) => {
+          if (!row.slaStatus) return MISSING_VALUE
+          const pct = (row.slaEligibleCount ?? 0) > 0 && row.slaMissedPct !== undefined
+            ? formatPercent(row.slaMissedPct)
+            : MISSING_VALUE
+          return (
+            <span>
+              {pct}{' '}
+              <span className={`transaction-sla-status transaction-sla-status-${row.slaStatus}`}>
+                <span className="sr-only">SLA status: </span>
+                {transactionRowSlaStatusLabel(row.slaStatus)}
+              </span>
+            </span>
+          )
+        },
+      },
+    ] : []),
   ]
   const sections = useMemo(() => transactionTableSections(rows, allRows, groupRows, sort), [rows, allRows, groupRows, sort])
   return (
     <MetricColumnsTable
+      key={hasSlaRows ? 'sla' : 'plain'}
       label="Transactions"
       caption={`Each group, then the transactions it ran. TPS is ${rateWindowPhrase(basis)}; attempts, failures, error rates and response times are the last sample's. A group's TPS, attempts and failures add up its transactions', its ART averages theirs by attempts, and its percentiles are the group's own.`}
       columns={columns}
-      essentialColumns={[0, 2, 3, 5, 9]}
+      essentialColumns={hasSlaRows ? [0, 2, 3, 5, 9, 11, 12] : [0, 2, 3, 5, 9]}
       // The Group column became each group's heading row: earlier remembered
       // choices name other columns.
-      memoryKey="transactionColumnsGrouped"
+      memoryKey={hasSlaRows ? 'transactionColumnsGroupedSla' : 'transactionColumnsGrouped'}
       rows={rows}
       sections={sections}
       sectionsOpen={filtered}
@@ -4248,6 +4303,8 @@ interface CommandRuntimeGraphsProps {
   runId?: string
   variant: VariantId
   groups: CommandGroup[]
+  hasGroupFilter?: boolean
+  testGroups?: TestGroup[]
   /** The run has more than one group, so even one selected group draws its own line. */
   multiGroupRun?: boolean
   displayWindowMaxMinutes?: number
@@ -4292,6 +4349,8 @@ function CommandRuntimeGraphs({
   runId,
   variant,
   groups,
+  hasGroupFilter = false,
+  testGroups,
   multiGroupRun,
   displayWindowMaxMinutes,
   metrics,
@@ -4332,9 +4391,39 @@ function CommandRuntimeGraphs({
   const groupNames = groups.map(group => group.name)
   const groupColors = groups.map(group => group.color)
   const groupColorByName = Object.fromEntries(groups.map(group => [group.name, group.color]))
+  const visibleGroupSet = useMemo(
+    () => new Set(groups.map(group => group.name.trim().toLowerCase())),
+    [groups],
+  )
+  const slaPoliciesByGroup = useMemo<TransactionSlaPolicyMap>(
+    () =>
+      Object.fromEntries(
+        (testGroups ?? [])
+          .filter(group => !hasGroupFilter || visibleGroupSet.has(group.name.trim().toLowerCase()))
+          .map(group => [group.name, group.resolved_transaction_sla ?? null]),
+      ),
+    [hasGroupFilter, testGroups, visibleGroupSet],
+  )
   const performanceChartData = groupScopedChartData ?? chartData
   const activeChartData = variant === 'grafana' && activeGraphGroupTab !== 'infrastructure' ? performanceChartData : chartData
-  const activeMetrics = variant === 'grafana' && activeGraphGroupTab !== 'infrastructure' ? groupScopedMetrics ?? metrics : metrics
+  const activeMetrics = useMemo(() => {
+    const raw = variant === 'grafana' && activeGraphGroupTab !== 'infrastructure' ? groupScopedMetrics ?? metrics : metrics
+    if (
+      !raw
+      || variant !== 'grafana'
+      || activeGraphGroupTab === 'infrastructure'
+      || !hasGroupFilter
+      || !raw.transaction_response_time_sla
+    ) {
+      return raw
+    }
+    return {
+      ...raw,
+      transaction_response_time_sla: raw.transaction_response_time_sla.filter(
+        row => visibleGroupSet.has(row.group.trim().toLowerCase()),
+      ),
+    }
+  }, [activeGraphGroupTab, groupScopedMetrics, hasGroupFilter, metrics, variant, visibleGroupSet])
   const loadImpactSourceData = useMemo(
     () => variant === 'grafana' ? performanceChartData : chartData,
     [chartData, performanceChartData, variant],
@@ -4380,6 +4469,7 @@ function CommandRuntimeGraphs({
         importedDashboardsError={importedDashboardsError}
         latestLatency={activeMetrics?.latency}
         latestMetrics={activeMetrics}
+        slaPoliciesByGroup={slaPoliciesByGroup}
         surface="command-center"
         storageScope={`apexload.commandCenter.${variant}`}
         initialPresetId={variant === 'ops' ? 'run_operator' : 'performance_engineer'}

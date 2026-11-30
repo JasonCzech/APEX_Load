@@ -133,4 +133,47 @@ describe('TransactionSlaScoreboard', () => {
     expect(checkoutCells).toContain('700')
     expect(checkoutCells).toContain('Fail')
   })
+
+  it('displays response-time target, must meet %, source, and not_observed rows when present', async () => {
+    const rtRows: RunArchiveSLARow[] = [
+      {
+        name: 'Checkout',
+        volume: 100,
+        p95_ms: 420,
+        sla_ms: 500,
+        has_sla: true,
+        error_pct: 0,
+        result: 'Pass',
+        result_kind: 'pass',
+        response_time_sla_ms: 500,
+        response_time_sla_required_met_pct: 98,
+        response_time_sla_threshold_source: 'script',
+        response_time_sla_status: 'pass',
+      },
+      {
+        name: 'NeverRan',
+        volume: 0,
+        p95_ms: 0,
+        sla_ms: 800,
+        has_sla: true,
+        error_pct: 0,
+        result: 'Not observed',
+        result_kind: 'not_observed',
+        response_time_sla_ms: 800,
+        response_time_sla_required_met_pct: 99,
+        response_time_sla_threshold_source: 'group_override',
+        response_time_sla_status: 'not_observed',
+      },
+    ]
+    await act(async () => {
+      root.render(<TransactionSlaScoreboard rows={rtRows} />)
+    })
+    const headers = Array.from(container.querySelectorAll('.run-report-table thead th')).map(th => th.textContent?.replace(/[↑↓]/g, '').trim())
+    expect(headers).toContain('Must meet')
+    expect(headers).toContain('Source')
+    expect(container.textContent).toContain('98%')
+    expect(container.textContent).toContain('Script SLA')
+    expect(container.textContent).toContain('Group override')
+    expect(container.textContent).toContain('Not observed')
+  })
 })

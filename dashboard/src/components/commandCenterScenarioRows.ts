@@ -1,4 +1,4 @@
-import type { LiveMetrics, TxMetrics, VUserRampStatus } from '../types'
+import type { LiveMetrics, TransactionResponseTimeSLAResult, TxMetrics, VUserRampStatus } from '../types'
 import { filterAndSortRows, type CommandTableSort } from './commandCenterTableSort'
 import { groupTransactionKey } from './testExecutionMetricsModel'
 
@@ -82,6 +82,12 @@ export interface TransactionRunRow {
   p90: number
   p95?: number
   p99: number
+  slaThresholdMs?: number
+  slaRequiredMetPct?: number
+  slaThresholdSource?: string
+  slaMissedPct?: number
+  slaEligibleCount?: number
+  slaStatus?: TransactionResponseTimeSLAResult['status']
 }
 
 /** A group whose VUsers drive a real browser: its iterations are user journeys. */
@@ -153,6 +159,52 @@ export function transactionRowGroups(tx: TxMetrics, soleGroup?: string): Array<s
   return [tx.groups?.length === 1 ? tx.groups[0] : tx.groups?.length ? undefined : soleGroup]
 }
 
+function matchingTransactionSlaResult(
+  slaResults: ReadonlyArray<TransactionResponseTimeSLAResult> | undefined,
+  txName: string,
+  group?: string,
+): TransactionResponseTimeSLAResult | undefined {
+  if (!slaResults?.length) return undefined
+  const normalizedTx = txName.trim().toLowerCase()
+  if (!normalizedTx) return undefined
+  const normalizedGroup = group?.trim().toLowerCase()
+  const candidates = slaResults.filter(
+    res => res.transaction.trim().toLowerCase() === normalizedTx
+      && (!normalizedGroup || res.group.trim().toLowerCase() === normalizedGroup),
+  )
+  if (candidates.length === 0) return undefined
+  if (candidates.length === 1) return candidates[0]
+  // When ungrouped rows aggregate across groups, aggregate eligible/missed counts.
+  const first = candidates[0]
+  const totalEligible = candidates.reduce((sum, item) => sum + item.eligible_success_count, 0)
+  const totalMissed = candidates.reduce((sum, item) => sum + item.missed_count, 0)
+  const totalExcluded = candidates.reduce((sum, item) => sum + item.excluded_error_count, 0)
+  const totalCount = candidates.reduce((sum, item) => sum + item.total_count, 0)
+  const agreesThreshold = candidates.every(item => Math.abs(item.threshold_ms - first.threshold_ms) < 1e-6)
+  const agreesReqPct = candidates.every(item => Math.abs(item.required_met_pct - first.required_met_pct) < 1e-6)
+  const status: TransactionResponseTimeSLAResult['status'] = candidates.some(item => item.status === 'fail')
+    ? 'fail'
+    : candidates.some(item => item.status === 'pass')
+      ? 'pass'
+      : candidates.some(item => item.status === 'not_evaluated')
+        ? 'not_evaluated'
+        : 'not_observed'
+  return {
+    group: '',
+    transaction: first.transaction,
+    threshold_ms: agreesThreshold ? first.threshold_ms : 0,
+    threshold_source: agreesThreshold ? first.threshold_source : undefined,
+    total_count: totalCount,
+    eligible_success_count: totalEligible,
+    excluded_error_count: totalExcluded,
+    missed_count: totalMissed,
+    missed_pct: totalEligible > 0 ? (totalMissed / totalEligible) * 100 : 0,
+    met_pct: totalEligible > 0 ? ((totalEligible - totalMissed) / totalEligible) * 100 : 0,
+    required_met_pct: agreesReqPct ? first.required_met_pct : 0,
+    status,
+  }
+}
+
 // Transaction rows, one for each group that ran the transaction: TPS over
 // the page's window where the history has it (recentTps by transaction,
 // recentGroupTps by groupTransactionKey), else the last sample's; attempts,
@@ -165,25 +217,40 @@ export function buildTransactionRunRows(
   recentTps?: Record<string, number>,
   recentGroupTps?: Record<string, number>,
   soleGroup?: string,
+  slaSnapshot?: ReadonlyArray<TransactionResponseTimeSLAResult>,
 ): TransactionRunRow[] {
   const transactions = (metrics?.transactions && Object.keys(metrics.transactions).length > 0)
     ? metrics.transactions
     : transactionSnapshot
-  const row = (key: string, name: string, group: string | undefined, protocol: string, tps: number, figures: Pick<TxMetrics, 'count' | 'errors' | 'avg_ms' | 'p50_ms' | 'p90_ms' | 'p95_ms' | 'p99_ms'>): TransactionRunRow => ({
-    id: `transaction-${encodeURIComponent(group ?? '')}:${encodeURIComponent(key)}`,
-    name: key,
-    group,
-    protocol,
-    tps: (group === undefined ? undefined : recentGroupTps?.[groupTransactionKey(group, name)]) ?? tps,
-    attempts: figures.count,
-    errors: figures.errors,
-    errorPct: errorPctFromAttempts(figures.errors, figures.count),
-    art: figures.avg_ms,
-    p50: figures.p50_ms,
-    p90: figures.p90_ms,
-    p95: figures.p95_ms,
-    p99: figures.p99_ms,
-  })
+  const slaResults = (metrics?.transaction_response_time_sla && metrics.transaction_response_time_sla.length > 0)
+    ? metrics.transaction_response_time_sla
+    : slaSnapshot
+  const row = (key: string, name: string, group: string | undefined, protocol: string, tps: number, figures: Pick<TxMetrics, 'count' | 'errors' | 'avg_ms' | 'p50_ms' | 'p90_ms' | 'p95_ms' | 'p99_ms'>): TransactionRunRow => {
+    const sla = matchingTransactionSlaResult(slaResults, name, group)
+    return {
+      id: `transaction-${encodeURIComponent(group ?? '')}:${encodeURIComponent(key)}`,
+      name: key,
+      group,
+      protocol,
+      tps: (group === undefined ? undefined : recentGroupTps?.[groupTransactionKey(group, name)]) ?? tps,
+      attempts: figures.count,
+      errors: figures.errors,
+      errorPct: errorPctFromAttempts(figures.errors, figures.count),
+      art: figures.avg_ms,
+      p50: figures.p50_ms,
+      p90: figures.p90_ms,
+      p95: figures.p95_ms,
+      p99: figures.p99_ms,
+      ...(sla ? {
+        ...(sla.threshold_ms > 0 ? { slaThresholdMs: sla.threshold_ms } : {}),
+        ...(sla.required_met_pct > 0 ? { slaRequiredMetPct: sla.required_met_pct } : {}),
+        ...(sla.threshold_source ? { slaThresholdSource: sla.threshold_source } : {}),
+        slaMissedPct: sla.missed_pct,
+        slaEligibleCount: sla.eligible_success_count,
+        slaStatus: sla.status,
+      } : {}),
+    }
+  }
   return Object.entries(transactions || {}).flatMap(([key, tx]) => {
     if (!tx) return []
     const name = tx.name?.trim() || key

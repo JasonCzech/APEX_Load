@@ -22,6 +22,9 @@ type intervalTransactionAccumulator struct {
 	// transaction) from accumulators that need the caller's fallback window.
 	sourceTPS     float64
 	sourceWindows int64
+	slaActive     bool
+	slaEligible   int64
+	slaMissed     int64
 }
 
 func intervalTransactionName(name string) string {
@@ -44,12 +47,19 @@ func intervalTransactionsFromLive(metrics map[string]*TxMetrics) map[string]*Int
 		if name == "" {
 			name = intervalTransactionName(fallbackName)
 		}
+		var slaEligible, slaMissed *int64
+		if name != intervalSummaryTransactionOverflow && metric.SLAEligible != nil && metric.SLAMissed != nil {
+			slaEligible = cloneInt64Ptr(metric.SLAEligible)
+			slaMissed = cloneInt64Ptr(metric.SLAMissed)
+		}
 		mergeIntervalTransactionMetric(result, name, &IntervalTransactionMetrics{
-			Name:   name,
-			TPS:    metric.TPS,
-			Count:  metric.Count,
-			Errors: metric.Errors,
-			AvgMs:  metric.AvgMs,
+			Name:        name,
+			TPS:         metric.TPS,
+			Count:       metric.Count,
+			Errors:      metric.Errors,
+			AvgMs:       metric.AvgMs,
+			SLAEligible: slaEligible,
+			SLAMissed:   slaMissed,
 		})
 	}
 	return compactIntervalTransactions(result)
@@ -69,10 +79,19 @@ func intervalTransactionsFromAccumulators(metrics map[string]*intervalTransactio
 		if successes < 0 {
 			successes = 0
 		}
+		txName := intervalTransactionName(name)
+		var slaEligible, slaMissed *int64
+		if metric.slaActive && txName != intervalSummaryTransactionOverflow {
+			eligible, missed := metric.slaEligible, metric.slaMissed
+			slaEligible = &eligible
+			slaMissed = &missed
+		}
 		item := &IntervalTransactionMetrics{
-			Name:   intervalTransactionName(name),
-			Count:  attempts,
-			Errors: metric.errors,
+			Name:        txName,
+			Count:       attempts,
+			Errors:      metric.errors,
+			SLAEligible: slaEligible,
+			SLAMissed:   slaMissed,
 		}
 		if attempts > 0 {
 			item.AvgMs = metric.totalDurationMs / float64(attempts)
@@ -91,6 +110,18 @@ func intervalTransactionsFromAccumulators(metrics map[string]*intervalTransactio
 // Callers combine a complete interval first and compact once so the retained
 // names do not depend on generator or map iteration order.
 func mergeIntervalTransactions(destination, source map[string]*IntervalTransactionMetrics) map[string]*IntervalTransactionMetrics {
+	return mergeIntervalTransactionsWithMode(destination, source, false)
+}
+
+// mergeRemoteWindowIntervalTransactions merges transaction rows across generator
+// bundles in one SLA-covered window: when two generators run different SLA sets
+// for the same transaction name, non-nil SLA counts sum cleanly rather than
+// wiping the covered generator's counts.
+func mergeRemoteWindowIntervalTransactions(destination, source map[string]*IntervalTransactionMetrics) map[string]*IntervalTransactionMetrics {
+	return mergeIntervalTransactionsWithMode(destination, source, true)
+}
+
+func mergeIntervalTransactionsWithMode(destination, source map[string]*IntervalTransactionMetrics, sumPartialSLA bool) map[string]*IntervalTransactionMetrics {
 	if len(source) == 0 {
 		return destination
 	}
@@ -105,12 +136,16 @@ func mergeIntervalTransactions(destination, source map[string]*IntervalTransacti
 		if name == "" {
 			name = intervalTransactionName(fallbackName)
 		}
-		mergeIntervalTransactionMetric(destination, name, metric)
+		mergeIntervalTransactionMetricWithMode(destination, name, metric, sumPartialSLA)
 	}
 	return destination
 }
 
 func mergeIntervalTransactionMetric(destination map[string]*IntervalTransactionMetrics, name string, incoming *IntervalTransactionMetrics) {
+	mergeIntervalTransactionMetricWithMode(destination, name, incoming, false)
+}
+
+func mergeIntervalTransactionMetricWithMode(destination map[string]*IntervalTransactionMetrics, name string, incoming *IntervalTransactionMetrics, sumPartialSLA bool) {
 	if destination == nil || incoming == nil {
 		return
 	}
@@ -119,6 +154,13 @@ func mergeIntervalTransactionMetric(destination map[string]*IntervalTransactionM
 	if current == nil {
 		copy := *incoming
 		copy.Name = name
+		if name == intervalSummaryTransactionOverflow || copy.SLAEligible == nil || copy.SLAMissed == nil {
+			copy.SLAEligible = nil
+			copy.SLAMissed = nil
+		} else {
+			copy.SLAEligible = cloneInt64Ptr(copy.SLAEligible)
+			copy.SLAMissed = cloneInt64Ptr(copy.SLAMissed)
+		}
 		destination[name] = &copy
 		return
 	}
@@ -130,6 +172,28 @@ func mergeIntervalTransactionMetric(destination map[string]*IntervalTransactionM
 	current.TPS += incoming.TPS
 	current.Count = combinedCount
 	current.Errors += incoming.Errors
+	if name == intervalSummaryTransactionOverflow {
+		current.SLAEligible = nil
+		current.SLAMissed = nil
+		return
+	}
+	curHasSLA := current.SLAEligible != nil && current.SLAMissed != nil
+	incHasSLA := incoming.SLAEligible != nil && incoming.SLAMissed != nil
+	switch {
+	case curHasSLA && incHasSLA:
+		eligible := *current.SLAEligible + *incoming.SLAEligible
+		missed := *current.SLAMissed + *incoming.SLAMissed
+		current.SLAEligible = &eligible
+		current.SLAMissed = &missed
+	case sumPartialSLA && incHasSLA:
+		current.SLAEligible = cloneInt64Ptr(incoming.SLAEligible)
+		current.SLAMissed = cloneInt64Ptr(incoming.SLAMissed)
+	case sumPartialSLA && curHasSLA:
+		// keep current non-nil SLA pair
+	default:
+		current.SLAEligible = nil
+		current.SLAMissed = nil
+	}
 }
 
 func compactIntervalTransactions(metrics map[string]*IntervalTransactionMetrics) map[string]*IntervalTransactionMetrics {

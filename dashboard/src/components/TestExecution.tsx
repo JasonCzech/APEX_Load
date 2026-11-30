@@ -31,6 +31,8 @@ import { useRunActionConfirmation } from './useRunActionConfirmation'
 import { useExecutionTestPolling } from './useExecutionTestPolling'
 import { useExecutionViewState } from './useExecutionViewState'
 import TestExecutionCharts from './TestExecutionCharts'
+import TransactionResponseTimeSLATable from './TransactionResponseTimeSLATable'
+import type { TransactionSlaPolicyMap } from './testExecutionChartModel'
 import TestExecutionManifestCard from './TestExecutionManifestCard'
 import type { ReportProfileId } from './reportTypeOptions'
 import TestNotesDialog from './TestNotesDialog'
@@ -484,6 +486,15 @@ export default function TestExecution({
     test,
   ])
 
+  const slaPoliciesByGroup = useMemo<TransactionSlaPolicyMap>(() => {
+    const groups = manifest?.current_configuration?.groups?.length
+      ? manifest.current_configuration.groups
+      : test?.groups
+    return Object.fromEntries(
+      (groups ?? []).map(group => [group.name, group.resolved_transaction_sla ?? null]),
+    )
+  }, [manifest?.current_configuration?.groups, test?.groups])
+
   useTopbarContribution(testTopbarContribution)
 
   if (error) {
@@ -551,6 +562,9 @@ export default function TestExecution({
   )
 
   const summaryTransactions = statusMetrics?.transactions ? Object.values(statusMetrics.transactions) : transactions
+  const transactionSlaRows = archiveReport?.transaction_response_time_sla_results
+    ?? statusMetrics?.transaction_response_time_sla
+    ?? []
 
   const executionWorkspaceContext = {
     tokens: buildWorkspaceContextTokens(
@@ -628,6 +642,7 @@ export default function TestExecution({
           enableGraphGroupTabs={prometheusAvailable || importedDashboardsAvailable || Boolean((latestMetrics ?? test?.live_metrics)?.llm?.summary?.requests) || filteredData.some(point => point.llmOutputTokensPerSec !== undefined || point.llmTtftP95Ms !== undefined)}
           latestLatency={latestMetrics?.latency ?? test?.live_metrics?.latency}
           latestMetrics={latestMetrics ?? test?.live_metrics}
+          slaPoliciesByGroup={slaPoliciesByGroup}
           terminalStatus={test?.status === 'FAILED' || test?.status === 'ABORTED' ? test.status : undefined}
           runFinished={runFinished}
           liveRetention={liveRetention}
@@ -665,6 +680,7 @@ export default function TestExecution({
           groupColors={GROUP_COLORS}
           canChangeTelemetryPolicy={canManageTests}
         />
+        <TransactionResponseTimeSLATable rows={transactionSlaRows} />
         {hasLiveTelemetrySegmentSummary && (
           <div className="goal-status-card" data-testid="live-telemetry-segment-view" aria-label="Telemetry segment conditions">
             <div className="goal-status-header">
@@ -895,6 +911,9 @@ export default function TestExecution({
       />
       {/* The selected tab's own content leads; tab-relevant evidence follows
           and run timeline annotations remain accessible across tabs. */}
+      {activeWorkspaceTab === 'overview' && (
+        <TransactionResponseTimeSLATable rows={transactionSlaRows} />
+      )}
       {activeWorkspaceTab === 'diagnostics' && (
         <NativeProjectPanels testId={testId} key={`project-panels-${testId}`} definitions={projectDashboardDefinitions} history={filteredData} />
       )}

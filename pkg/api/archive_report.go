@@ -581,6 +581,25 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 			protocol.MergeMessagingProgress(&report.MessagingProgress, summary.MessagingProgress)
 		}
 		mergeRunArchiveTelemetrySummary(&telemetrySummary, summary)
+		var txSLAPoints map[string]RunArchiveSummaryTransactionPoint
+		var summarySLAEligible, summarySLAMissed *int64
+		if summary.SLAEligible != nil && summary.SLAMissed != nil {
+			summarySLAEligible = cloneInt64Ptr(summary.SLAEligible)
+			summarySLAMissed = cloneInt64Ptr(summary.SLAMissed)
+			for key, tx := range summary.Transactions {
+				if tx.SLAEligible == nil || tx.SLAMissed == nil {
+					continue
+				}
+				if txSLAPoints == nil {
+					txSLAPoints = make(map[string]RunArchiveSummaryTransactionPoint, len(summary.Transactions))
+				}
+				txSLAPoints[key] = RunArchiveSummaryTransactionPoint{
+					Name:        tx.Name,
+					SLAEligible: cloneInt64Ptr(tx.SLAEligible),
+					SLAMissed:   cloneInt64Ptr(tx.SLAMissed),
+				}
+			}
+		}
 		report.SummaryTimeline = append(report.SummaryTimeline, RunArchiveSummaryPoint{
 			BrowserDocuments:       summary.BrowserDocuments.Clone(),
 			Timestamp:              summary.Timestamp,
@@ -594,6 +613,9 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 			PercentileQuality:      summary.PercentileQuality,
 			TotalTx:                summary.TotalTx,
 			TotalErrors:            summary.TotalErrors,
+			SLAEligible:            summarySLAEligible,
+			SLAMissed:              summarySLAMissed,
+			Transactions:           txSLAPoints,
 		})
 	}
 	if telemetrySummary.Samples > 0 {

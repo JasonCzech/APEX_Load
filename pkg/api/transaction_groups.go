@@ -48,6 +48,14 @@ func attributeTransactionsToGroups(transactions map[string]*TxMetrics, byGroup m
 	}
 }
 
+func cloneInt64Ptr(value *int64) *int64 {
+	if value == nil {
+		return nil
+	}
+	copied := *value
+	return &copied
+}
+
 // groupTransactionShareFromAction is one group's share of a transaction in a
 // local window.
 func groupTransactionShareFromAction(am *engine.ActionMetrics, window time.Duration) *TransactionGroupShare {
@@ -59,14 +67,16 @@ func groupTransactionShareFromAction(am *engine.ActionMetrics, window time.Durat
 		tps = float64(successfulMetricCount(am.Count, am.Errors)) / window.Seconds()
 	}
 	return &TransactionGroupShare{
-		TPS:    tps,
-		Count:  am.Count,
-		Errors: boundedMetricErrors(am.Count, am.Errors),
-		AvgMs:  float64(am.AvgDuration.Microseconds()) / 1000.0,
-		P50Ms:  float64(am.P50.Microseconds()) / 1000.0,
-		P90Ms:  float64(am.P90.Microseconds()) / 1000.0,
-		P95Ms:  float64(am.P95.Microseconds()) / 1000.0,
-		P99Ms:  float64(am.P99.Microseconds()) / 1000.0,
+		TPS:         tps,
+		Count:       am.Count,
+		Errors:      boundedMetricErrors(am.Count, am.Errors),
+		SLAEligible: cloneInt64Ptr(am.SLAEligible),
+		SLAMissed:   cloneInt64Ptr(am.SLAMissed),
+		AvgMs:       float64(am.AvgDuration.Microseconds()) / 1000.0,
+		P50Ms:       float64(am.P50.Microseconds()) / 1000.0,
+		P90Ms:       float64(am.P90.Microseconds()) / 1000.0,
+		P95Ms:       float64(am.P95.Microseconds()) / 1000.0,
+		P99Ms:       float64(am.P99.Microseconds()) / 1000.0,
 	}
 }
 
@@ -77,13 +87,15 @@ func groupTransactionShareFromAggregate(aggregate generatorrpc.MetricAggregate) 
 		return nil
 	}
 	return &TransactionGroupShare{
-		TPS:    aggregate.TPS,
-		Count:  aggregate.Count,
-		Errors: boundedMetricErrors(aggregate.Count, aggregate.Errors),
-		AvgMs:  aggregate.AvgMs,
-		P50Ms:  aggregate.P50Ms,
-		P90Ms:  aggregate.P90Ms,
-		P95Ms:  aggregate.P95Ms,
-		P99Ms:  aggregate.P99Ms,
+		TPS:         aggregate.TPS,
+		Count:       aggregate.Count,
+		Errors:      boundedMetricErrors(aggregate.Count, aggregate.Errors),
+		SLAEligible: cloneInt64Ptr(aggregate.SLAEligible),
+		SLAMissed:   cloneInt64Ptr(aggregate.SLAMissed),
+		AvgMs:       aggregate.AvgMs,
+		P50Ms:       aggregate.P50Ms,
+		P90Ms:       aggregate.P90Ms,
+		P95Ms:       aggregate.P95Ms,
+		P99Ms:       aggregate.P99Ms,
 	}
 }

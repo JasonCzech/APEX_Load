@@ -119,22 +119,23 @@ type CIMetrics struct {
 // CIRunResponse is returned by both create and status. Fields unavailable at
 // creation are omitted until the controller reaches a terminal state.
 type CIRunResponse struct {
-	MonitoringStatus   string                       `json:"monitoring_status,omitempty"`
-	MonitorRuleResults []analysis.MonitorRuleResult `json:"monitor_rule_results,omitempty"`
-	SchemaVersion      int                          `json:"schema_version"`
-	TestID             string                       `json:"test_id"`
-	Status             string                       `json:"status"`
-	Outcome            string                       `json:"outcome,omitempty"`
-	StatusURL          string                       `json:"status_url,omitempty"`
-	ReportURL          string                       `json:"report_url,omitempty"`
-	CheckURL           string                       `json:"check_url,omitempty"`
-	SLAEvaluated       bool                         `json:"sla_evaluated"`
-	SLABreached        bool                         `json:"sla_breached"`
-	SLADetails         []string                     `json:"sla_details,omitempty"`
-	Transactions       int64                        `json:"transactions"`
-	Errors             int64                        `json:"errors"`
-	TPS                float64                      `json:"tps"`
-	DurationMS         int64                        `json:"duration_ms"`
+	MonitoringStatus                  string                                         `json:"monitoring_status,omitempty"`
+	MonitorRuleResults                []analysis.MonitorRuleResult                   `json:"monitor_rule_results,omitempty"`
+	SchemaVersion                     int                                            `json:"schema_version"`
+	TestID                            string                                         `json:"test_id"`
+	Status                            string                                         `json:"status"`
+	Outcome                           string                                         `json:"outcome,omitempty"`
+	StatusURL                         string                                         `json:"status_url,omitempty"`
+	ReportURL                         string                                         `json:"report_url,omitempty"`
+	CheckURL                          string                                         `json:"check_url,omitempty"`
+	SLAEvaluated                      bool                                           `json:"sla_evaluated"`
+	SLABreached                       bool                                           `json:"sla_breached"`
+	SLADetails                        []string                                       `json:"sla_details,omitempty"`
+	TransactionResponseTimeSLAResults []runcontract.TransactionResponseTimeSLAResult `json:"transaction_response_time_sla_results,omitempty"`
+	Transactions                      int64                                          `json:"transactions"`
+	Errors                            int64                                          `json:"errors"`
+	TPS                               float64                                        `json:"tps"`
+	DurationMS                        int64                                          `json:"duration_ms"`
 	// Metrics accepts early v1 controller builds that nested the same fields.
 	Metrics CIMetrics `json:"metrics,omitempty"`
 	Error   string    `json:"error,omitempty"`

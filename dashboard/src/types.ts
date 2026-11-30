@@ -1329,6 +1329,7 @@ export interface TestGroupRuntimeSettingsView {
   test_runtime_settings?: RuntimeSettingsOverride
   script_settings?: RuntimeSettingsOverride
   effective_settings?: RuntimeSettingsOverride
+  emitting_transaction_names?: string[]
   imported_runtime_source?: {
     files?: Record<string, Record<string, Record<string, string>>>
     dispositions?: Record<string, Record<string, Record<string, {
@@ -1872,6 +1873,8 @@ export interface IntervalSummaryRecord {
   error_pct: number
   total_transactions: number
   total_errors: number
+  sla_eligible?: number
+  sla_missed?: number
   p50_ms: number
   p90_ms: number
   p95_ms: number
@@ -1902,6 +1905,8 @@ export interface IntervalTransactionMetrics {
   count: number
   errors: number
   avg_ms: number
+  sla_eligible?: number
+  sla_missed?: number
 }
 
 export interface GRPCDiagnostics {
@@ -2238,6 +2243,9 @@ export interface RunArchiveSummaryPoint {
   p95_ms: number
   total_transactions: number
   total_errors: number
+  sla_eligible?: number
+  sla_missed?: number
+  transactions?: Record<string, { name?: string; sla_eligible?: number; sla_missed?: number }>
 }
 
 export interface RunArchiveVerdict {
@@ -2260,9 +2268,14 @@ export interface RunArchiveSLARow {
   has_sla: boolean
   error_pct: number
   result: string
-  result_kind: 'pass' | 'warn' | 'fail' | 'na' | string
+  result_kind: 'pass' | 'warn' | 'fail' | 'not_observed' | 'na' | string
   /** 'approximate' when the percentiles came from the duration sketch. */
   percentile_quality?: string
+  response_time_sla_ms?: number
+  response_time_sla_required_met_pct?: number
+  response_time_sla_met_pct?: number
+  response_time_sla_status?: string
+  response_time_sla_threshold_source?: string
 }
 
 export interface RunArchiveSLARollup {
@@ -3070,6 +3083,8 @@ export interface LiveMetrics {
   phase_percentiles?: PhasePercentileSet
   error_breakdown?: Record<string, number>
   transactions?: Record<string, TxMetrics>
+  sla_eligible?: number
+  sla_missed?: number
 	transaction_response_time_sla?: TransactionResponseTimeSLAResult[]
   dependency_health?: Record<string, TxMetrics>
   dependency_map?: LiveDependencyMap
@@ -3456,6 +3471,8 @@ export interface TxMetrics {
   correlation_count?: number
   count: number
   errors: number
+  sla_eligible?: number
+  sla_missed?: number
   bytes_sent?: number
   bytes_received?: number
   byte_evidence?: string
@@ -3492,6 +3509,8 @@ export interface TransactionGroupShare {
   tps: number
   count: number
   errors: number
+  sla_eligible?: number
+  sla_missed?: number
   avg_ms: number
   p50_ms: number
   p90_ms: number
@@ -3712,6 +3731,9 @@ export interface MetricsHistoryPoint {
   targetTps?: number
   avgMs: number
   errorPct: number
+  slaEligible?: number
+  slaMissed?: number
+  slaMissPct?: number
   p50: number
   p90: number
   p95?: number

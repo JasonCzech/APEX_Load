@@ -113,7 +113,7 @@ test('[U16] a finished run produces a report and stays findable in results', asy
       const timeline = page.getByRole('region', { name: 'Synchronized run timeline' })
       await timeline.getByRole('button', { name: 'Graphs 4 / 6', exact: true }).click()
       const catalog = timeline.getByRole('region', { name: 'Graph catalog' })
-      await expect(catalog.getByRole('checkbox')).toHaveCount(23)
+      await expect(catalog.getByRole('checkbox')).toHaveCount(24)
       await catalog.getByRole('checkbox', { name: 'P50 Response Time', exact: true }).check()
       await catalog.getByRole('checkbox', { name: 'P99 Response Time', exact: true }).check()
       await expect(catalog.getByRole('checkbox', { name: 'P90 Response Time', exact: true })).toBeDisabled()
@@ -215,4 +215,51 @@ test('[U16] every report lens renders the same run', async ({ request, page, see
     }
   }
   expect(new Set(scorecards).size, 'all lenses must reconcile to the same headline values').toBe(1)
+})
+
+test('completed SLA runs surface SLA Misses lane, scoreboard details, and comparison metric', async ({ request, page, seedLiveRun }) => {
+  test.setTimeout(TEST_TIMEOUT_MS + 60_000)
+  await enableRunReport(page)
+
+  const slaConfig = {
+    default_threshold_ms: 500,
+    default_required_met_pct: 95,
+    transactions: {
+      Health: { threshold_ms: 500, required_met_pct: 95 },
+    },
+  }
+
+  const runA = await seedLiveRun({ label: 'tier0-sla-comp-a', transactionSla: slaConfig, readyTimeoutMs: READY_TIMEOUT_MS })
+  const runB = await seedLiveRun({ label: 'tier0-sla-comp-b', transactionSla: slaConfig, readyTimeoutMs: READY_TIMEOUT_MS })
+  for (const run of [runA, runB]) {
+    expect((await request.post(`/api/v1/tests/${run.testId}/stop`)).ok(), 'stop must be accepted').toBeTruthy()
+    await waitForTerminal(request, run.testId)
+    await waitForReport(request, run.testId)
+  }
+
+  await page.goto(`/#/report/${runA.testId}?tab=Performance`)
+  await expect(page.getByRole('region', { name: 'Run outcome' })).toBeVisible({ timeout: 30_000 })
+  await page.getByRole('tab', { name: 'Performance', exact: true }).click()
+  const timeline = page.getByRole('region', { name: 'Synchronized run timeline' })
+  await expect(timeline.locator('[data-lane="slaMisses"]')).toBeVisible({ timeout: 30_000 })
+  const scoreboard = page.getByRole('region', { name: 'Transaction SLA scoreboard', exact: true })
+  await expect(scoreboard).toBeVisible()
+  await expect(scoreboard).toContainText('500 ms')
+  await expect(scoreboard).toContainText('95%')
+  await expect(scoreboard).toContainText('Script SLA')
+
+  await page.goto('/#/results')
+  const filter = page.getByRole('searchbox', { name: 'Search results', exact: true })
+  await expect(filter).toBeVisible({ timeout: 30_000 })
+  await filter.fill('tier0-sla-comp')
+  await page.getByRole('checkbox', { name: 'Select tier0-sla-comp-a-run', exact: true }).check()
+  await page.getByRole('checkbox', { name: 'Select tier0-sla-comp-b-run', exact: true }).check()
+  await page.getByRole('button', { name: 'Run comparison', exact: true }).click()
+  const metricTabs = page.getByRole('tablist', { name: 'Comparison metric', exact: true })
+  await expect(metricTabs).toBeVisible({ timeout: 30_000 })
+  const slaTab = metricTabs.getByRole('tab', { name: 'SLA misses', exact: true })
+  await expect(slaTab).toBeVisible()
+  await slaTab.click()
+  await expect(slaTab).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('.results-compare-card')).toContainText('percentage of eligible transactions missing SLA')
 })

@@ -115,6 +115,9 @@ func statusCmd() {
 		if len(report.TransactionRuleResults) > 0 {
 			out["transaction_rule_results"] = report.TransactionRuleResults
 		}
+		if len(report.TransactionResponseTimeSLAResults) > 0 {
+			out["transaction_response_time_sla_results"] = report.TransactionResponseTimeSLAResults
+		}
 		b, _ := json.MarshalIndent(out, "", "  ")
 		fmt.Println(string(b))
 	} else {
@@ -133,6 +136,9 @@ func statusCmd() {
 		}
 		for _, result := range report.TransactionRuleResults {
 			fmt.Printf("  - %s / %s: %s\n", result.Rule.Transaction, ruleMetricLabel(result.Rule.Phase, result.Rule.Metric), result.Status)
+		}
+		for _, row := range report.TransactionResponseTimeSLAResults {
+			fmt.Printf("  - %s / %s: <= %.0f ms (>= %.1f%%) [%s]\n", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), row.ThresholdMs, row.RequiredMetPct, row.Status)
 		}
 	}
 
@@ -212,6 +218,9 @@ func waitCmd() {
 			if len(sla.TransactionRuleResults) > 0 {
 				out["transaction_rule_results"] = sla.TransactionRuleResults
 			}
+			if len(sla.TransactionResponseTimeSLAResults) > 0 {
+				out["transaction_response_time_sla_results"] = sla.TransactionResponseTimeSLAResults
+			}
 		}
 		if result != nil {
 			out["test_status"] = result.Status
@@ -234,8 +243,11 @@ func waitCmd() {
 		for _, line := range httpVersionSummaryLines(result.FinalSnapshot.HTTPVersions) {
 			fmt.Println(line)
 		}
-		if sla != nil && sla.Evaluated {
-			status := "passing"
+		if sla != nil && (sla.Evaluated || sla.Breached || len(sla.TransactionResponseTimeSLAResults) > 0) {
+			status := "not evaluated"
+			if sla.Evaluated {
+				status = "passing"
+			}
 			if sla.Breached {
 				status = "breached"
 			}
@@ -245,6 +257,9 @@ func waitCmd() {
 			}
 			for _, rule := range sla.TransactionRuleResults {
 				fmt.Printf("    - %s / %s: %s\n", rule.Rule.Transaction, ruleMetricLabel(rule.Rule.Phase, rule.Rule.Metric), rule.Status)
+			}
+			for _, row := range sla.TransactionResponseTimeSLAResults {
+				fmt.Printf("    - %s / %s: <= %.0f ms (>= %.1f%%) [%s]\n", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), row.ThresholdMs, row.RequiredMetPct, row.Status)
 			}
 		}
 		if runErr != nil {

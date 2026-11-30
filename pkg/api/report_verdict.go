@@ -89,7 +89,7 @@ func deriveReportVerdict(report *RunArchiveReport) ReportVerdict {
 	configured := latencyConfigured || errorConfigured || panelConfigured
 	evaluated := rollup.Evaluated > 0 || panelEvaluated
 	if report.Manifest != nil {
-		configured = configured || len(monitorRulesFromManifest(report.Manifest)) > 0 || hasReportAcceptanceCriteria(report.Manifest.Provenance.GoalConfig) || len(report.Manifest.TransactionRuleResults) > 0 || (report.Manifest.Provenance.GoalConfig == nil && report.Manifest.SLAEvaluated)
+		configured = configured || len(monitorRulesFromManifest(report.Manifest)) > 0 || hasReportAcceptanceCriteria(report.Manifest.Provenance.GoalConfig) || len(report.Manifest.TransactionRuleResults) > 0 || manifestHasTransactionResponseTimeSLACriteria(report.Manifest)
 		evaluated = evaluated || report.Manifest.SLAEvaluated
 	}
 	if !configured {
@@ -150,6 +150,23 @@ func deriveReportVerdict(report *RunArchiveReport) ReportVerdict {
 		Status:      reportVerdictPass,
 		Explanation: "All configured SLA targets were met and the run completed cleanly with healthy telemetry and complete data.",
 	}
+}
+
+func manifestHasTransactionResponseTimeSLACriteria(manifest *RunArchiveManifest) bool {
+	if manifest == nil {
+		return false
+	}
+	for _, row := range manifest.TransactionResponseTimeSLAResults {
+		if row.ThresholdMs > 0 {
+			return true
+		}
+	}
+	for _, policy := range effectiveTransactionResponseTimeSLAPolicies(manifest) {
+		if policy.HasJudgedTarget() {
+			return true
+		}
+	}
+	return false
 }
 
 // Load bounds and stop switches control execution; they are not acceptance targets.
@@ -357,6 +374,14 @@ type SLAComplianceRow struct {
 	// PercentileQuality is the transaction row's: "approximate" when its
 	// percentiles came from the duration sketch.
 	PercentileQuality string `json:"percentile_quality,omitempty"`
+	// ResponseTimeSLA fields enrich the scorecard row with per-transaction
+	// response-time SLA compliance when configured, while keeping global p95 and
+	// error-rate Result/ResultKind evaluation unchanged.
+	ResponseTimeSLAMs              *float64 `json:"response_time_sla_ms,omitempty"`
+	ResponseTimeSLARequiredMetPct  *float64 `json:"response_time_sla_required_met_pct,omitempty"`
+	ResponseTimeSLAMetPct          *float64 `json:"response_time_sla_met_pct,omitempty"`
+	ResponseTimeSLAStatus          string   `json:"response_time_sla_status,omitempty"`
+	ResponseTimeSLAThresholdSource string   `json:"response_time_sla_threshold_source,omitempty"`
 }
 
 // RunArchiveSLARollup summarizes the per-action SLA rows for dashboard
@@ -380,6 +405,24 @@ func buildSLAComplianceRows(report *RunArchiveReport) []SLAComplianceRow {
 	}
 	slaMs, hasSLA, maxErrPct, hasErrLimit := reportGoalThresholds(report)
 
+	var rtResults []TransactionResponseTimeSLAResult
+	if len(report.TransactionResponseTimeSLAResults) > 0 {
+		rtResults = report.TransactionResponseTimeSLAResults
+	} else if report.Manifest != nil {
+		rtResults = report.Manifest.TransactionResponseTimeSLAResults
+	}
+	rtByTx := make(map[string]TransactionResponseTimeSLAResult, len(rtResults))
+	for _, res := range rtResults {
+		key := strings.ToLower(strings.TrimSpace(res.Transaction))
+		if key == "" {
+			continue
+		}
+		existing, ok := rtByTx[key]
+		if !ok || (res.Status == "fail" && existing.Status != "fail") || (existing.Status == "not_observed" && res.Status != "not_observed") {
+			rtByTx[key] = res
+		}
+	}
+
 	statsByName := report.ByAction
 	if report.MetricPopulations != nil {
 		statsByName = report.ByTransaction
@@ -401,7 +444,44 @@ func buildSLAComplianceRows(report *RunArchiveReport) []SLAComplianceRow {
 		}
 		row.Result, row.ResultKind = evaluateSLARow(stats, hasSLA, slaMs, hasErrLimit, maxErrPct)
 		row.PercentileQuality = stats.PercentileQuality
+		if rt, ok := rtByTx[strings.ToLower(strings.TrimSpace(name))]; ok {
+			thr := rt.ThresholdMs
+			reqPct := rt.RequiredMetPct
+			row.ResponseTimeSLAMs = &thr
+			row.ResponseTimeSLARequiredMetPct = &reqPct
+			if rt.EligibleSuccessCount > 0 {
+				metPct := rt.MetPct
+				row.ResponseTimeSLAMetPct = &metPct
+			}
+			row.ResponseTimeSLAStatus = rt.Status
+			row.ResponseTimeSLAThresholdSource = rt.ThresholdSource
+		}
 		rows = append(rows, row)
+	}
+	seenTx := make(map[string]struct{}, len(statsByName))
+	for name := range statsByName {
+		if trimmed := strings.ToLower(strings.TrimSpace(name)); trimmed != "" {
+			seenTx[trimmed] = struct{}{}
+		}
+	}
+	for key, rt := range rtByTx {
+		if _, exists := seenTx[key]; exists || rt.Status != "not_observed" || strings.TrimSpace(rt.Transaction) == "" {
+			continue
+		}
+		thr := rt.ThresholdMs
+		reqPct := rt.RequiredMetPct
+		rows = append(rows, SLAComplianceRow{
+			Name:                           rt.Transaction,
+			Volume:                         0,
+			HasSLA:                         hasSLA,
+			SLAMs:                          slaMs,
+			Result:                         "Not observed",
+			ResultKind:                     "not_observed",
+			ResponseTimeSLAMs:              &thr,
+			ResponseTimeSLARequiredMetPct:  &reqPct,
+			ResponseTimeSLAStatus:          rt.Status,
+			ResponseTimeSLAThresholdSource: rt.ThresholdSource,
+		})
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].Volume == rows[j].Volume {

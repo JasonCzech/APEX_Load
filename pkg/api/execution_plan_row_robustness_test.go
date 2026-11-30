@@ -170,6 +170,19 @@ var executionPlanSchemaKeySnapshot = map[int]struct{ top, javaVuser []string }{
 			"startup_timeout_ms", "use_xbootclasspath", "vusers_per_jvm",
 		},
 	},
+	2: {
+		top: []string{
+			"appium", "auto_transactions", "base_url", "browser", "browser_config", "browser_emulation", "database", "env",
+			"error_handling", "eventhubs", "grpc", "http", "iterations", "java_http", "java_vuser", "jms", "kafka", "log",
+			"log_level", "network", "override_fields", "pacing", "redaction_rules", "results", "run_logic", "soap",
+			"think_time", "transaction_sla", "web_runtime", "websocket",
+		},
+		javaVuser: []string{
+			"action_timeout_ms", "additional_vm_parameters", "classpath", "dedicated_class_loader", "jdk_home",
+			"jdk_selection", "jvm_sharing", "param_left_brace", "param_right_brace", "skip_parameter_evaluation",
+			"startup_timeout_ms", "use_xbootclasspath", "vusers_per_jvm",
+		},
+	},
 }
 
 func runtimeOverrideJSONKeys(typ reflect.Type) []string {
@@ -301,5 +314,19 @@ func TestBuildPlanEntryCreateRequestLogsKeysDroppedFromSchemaZeroRows(t *testing
 		RuntimeOverridesSchema: executionPlanRuntimeOverridesSchema,
 	}); err != nil || logs.Len() != 0 {
 		t.Fatalf("current-schema entry: err=%v logs=%q", err, logs.String())
+	}
+
+	// Duplicate case-variant keys inside transaction_sla.transactions must be
+	// rejected on execution-plan validation just like HTTP/gRPC case-insensitive maps.
+	if status, msg := validateExecutionPlanRawRow(t, `{"transaction_sla":{"transactions":{"Login":{"threshold_ms":300},"login":{"threshold_ms":500}}}}`); status != http.StatusBadRequest {
+		t.Fatalf("duplicate case-variant keys in transaction_sla.transactions = (%d, %q), want 400", status, msg)
+	}
+	// Per-key partial overrides with invalid SLA bounds must be rejected on save,
+	// while re-enabling a lower-layer disabled transaction without repeating thresholds succeeds.
+	if status, msg := validateExecutionPlanRawRow(t, `{"override_fields":["transaction_sla.transactions.Checkout"],"transaction_sla":{"transactions":{"Checkout":{"threshold_ms":-1}}}}`); status != http.StatusBadRequest {
+		t.Fatalf("negative threshold_ms on per-key transaction_sla plan override = (%d, %q), want 400", status, msg)
+	}
+	if status, msg := validateExecutionPlanRawRow(t, `{"override_fields":["transaction_sla.transactions.Checkout"],"transaction_sla":{"transactions":{"Checkout":{"disabled":false}}}}`); status != 0 || msg != "" {
+		t.Fatalf("re-enabling disabled transaction on plan override = (%d, %q), want accepted (0, \"\")", status, msg)
 	}
 }

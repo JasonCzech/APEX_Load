@@ -150,8 +150,56 @@ func filterLiveMetricsForGroups(live *LiveMetrics, filter groupFilterQuery) *Liv
 		copyLivePhaseMetrics(&out, live)
 	}
 	out.Transactions = transactionsForGroups(live.Transactions, selectedNames)
+	out.SLAEligible, out.SLAMissed = filteredLiveSLACounts(live, selectedNames, len(selected), out.TransactionResponseTimeSLA)
 	out.MessagingProgress = messagingProgressForGroups(live.MessagingProgress, filter.Names)
 	return &out
+}
+
+func filteredLiveSLACounts(live *LiveMetrics, selected map[string]struct{}, selectedCount int, selectedSLA []TransactionResponseTimeSLAResult) (*int64, *int64) {
+	if live == nil || live.SLAEligible == nil || live.SLAMissed == nil {
+		return nil, nil
+	}
+	if selectedCount > 0 && selectedCount == len(live.GroupMetrics) {
+		return cloneInt64Ptr(live.SLAEligible), cloneInt64Ptr(live.SLAMissed)
+	}
+	var eligible, missed int64
+	sawCounts := false
+	for name, tx := range live.Transactions {
+		if tx == nil {
+			continue
+		}
+		if name == "__other__" || name == "[other]" {
+			// Overflow buckets drop SLA counts (nil/nil), so a strict subset cannot
+			// tell whether hidden or overflowing transactions belonged to selected groups.
+			return nil, nil
+		}
+		if len(tx.Groups) == 0 {
+			// Unattributed transactions (legacy generator) cannot be split across a strict subset.
+			return nil, nil
+		}
+		if len(tx.Groups) == 1 {
+			if _, ok := selected[tx.Groups[0]]; ok && tx.SLAEligible != nil && tx.SLAMissed != nil {
+				eligible += *tx.SLAEligible
+				missed += *tx.SLAMissed
+				sawCounts = true
+			}
+			continue
+		}
+		for _, group := range tx.Groups {
+			if _, ok := selected[group]; !ok {
+				continue
+			}
+			if share := tx.ByGroup[group]; share != nil && share.SLAEligible != nil && share.SLAMissed != nil {
+				eligible += *share.SLAEligible
+				missed += *share.SLAMissed
+				sawCounts = true
+			}
+		}
+	}
+	if sawCounts || len(selectedSLA) > 0 {
+		return &eligible, &missed
+	}
+	return nil, nil
 }
 
 // transactionsForGroups keeps the transactions the selected groups ran,
@@ -180,6 +228,7 @@ func transactionsForGroups(transactions map[string]*TxMetrics, selected map[stri
 			out[name] = &TxMetrics{
 				Name: tx.Name, DependencyType: tx.DependencyType, Groups: chosen,
 				TPS: share.TPS, Count: share.Count, Errors: share.Errors,
+				SLAEligible: cloneInt64Ptr(share.SLAEligible), SLAMissed: cloneInt64Ptr(share.SLAMissed),
 				AvgMs: share.AvgMs, P50Ms: share.P50Ms, P90Ms: share.P90Ms, P95Ms: share.P95Ms, P99Ms: share.P99Ms,
 			}
 		}
@@ -422,6 +471,8 @@ func clearLivePerformanceMetrics(live *LiveMetrics) {
 	live.Messaging = nil
 	live.NativeEvidence = nil
 	live.Transactions = nil
+	live.SLAEligible = nil
+	live.SLAMissed = nil
 	live.ActiveVUsers = 0
 	live.TPS = 0
 	live.TargetTPS = 0

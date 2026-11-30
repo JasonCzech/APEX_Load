@@ -586,6 +586,8 @@ func (w *runArchiveWriter) RecordIntervalSummary(live *LiveMetrics) error {
 		ErrorPct:                 live.ErrorPct,
 		TotalTx:                  live.TotalTx,
 		TotalErrors:              live.TotalErrors,
+		SLAEligible:              cloneInt64Ptr(live.SLAEligible),
+		SLAMissed:                cloneInt64Ptr(live.SLAMissed),
 		P50Ms:                    live.P50Ms,
 		P90Ms:                    live.P90Ms,
 		P95Ms:                    live.P95Ms,

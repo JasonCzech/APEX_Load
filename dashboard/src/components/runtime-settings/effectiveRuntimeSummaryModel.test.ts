@@ -487,4 +487,34 @@ describe('effective runtime summary cost', () => {
     expect(effectiveRuntimeSummaryFor({ name: 'A', row, iterations: 4 }, scenario)).not.toBe(first)
     expect(effectiveRuntimeSummaryFor({ name: 'A', row: { ...row }, iterations: 3 }, scenario)).not.toBe(first)
   })
+
+  it('merges partial transaction_sla overrides and inherits cleared paths in effective summary', () => {
+    const summary = buildEffectiveRuntimeSummary({
+      name: 'Buyers',
+      scriptConfig: {
+        base_url: 'https://shop.example.test',
+        transaction_sla: {
+          transactions: {
+            Login: { threshold_ms: 500, required_met_pct: 99 },
+            Checkout: { threshold_ms: 1200, required_met_pct: 95 },
+          },
+        },
+      },
+      row: {
+        override_fields: ['transaction_sla.transactions.login', 'transaction_sla.transactions.Checkout'],
+        transaction_sla: {
+          transactions: {
+            Login: { threshold_ms: 400 },
+            // Checkout omitted -> cleared override path inherits script Checkout
+          },
+        },
+      },
+    })
+    const entries = summary.categories.flatMap(c => c.entries)
+    const login = entries.find(e => e.path === 'transaction_sla.transactions.login') ?? entries.find(e => e.path === 'transaction_sla.transactions.Login')
+    expect(login?.provenance).toBe('group_override')
+    expect(login?.text).toBe('≤ 400 ms · must meet 99%')
+    const checkout = entries.find(e => e.path === 'transaction_sla.transactions.Checkout')
+    expect(checkout).toBeUndefined()
+  })
 })

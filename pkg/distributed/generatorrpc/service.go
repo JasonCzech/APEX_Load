@@ -305,6 +305,7 @@ func assignedTestDuration(assignment assignedTest) time.Duration {
 
 type transactionBuffer struct {
 	mu           sync.Mutex
+	slaJudge     *dsl.TransactionSLAJudge
 	transactions []TransactionMetric
 	window       *transactionWindowAggregate
 	lastDrainAt  time.Time
@@ -334,6 +335,8 @@ type metricsAggregateSet struct {
 	// once the groups' sets are merged.
 	Requests                    int64
 	RequestErrors               int64
+	SLAEligible                 *int64
+	SLAMissed                   *int64
 	GroupRequests               map[string]requestCounts
 	LiveBrowserDocumentsJSON    []string
 	LiveBrowserInteractionsJSON []string
@@ -354,6 +357,10 @@ const CurrentGroupTransactionsVersion = 1
 // CurrentLLMSummaryVersion marks batches whose action metrics carry
 // mergeable LLMSummary sketches (MetricsBatch.LlmSummaryVersion).
 const CurrentLLMSummaryVersion = 1
+
+// CurrentTransactionSLACountsVersion marks batches whose fleet and transaction
+// metrics carry per-window SLA counts (sla_eligible / sla_missed).
+const CurrentTransactionSLACountsVersion = 1
 
 // requestCounts are attempted requests, failed ones included, and the
 // failed ones.
@@ -401,6 +408,9 @@ type metricAccumulator struct {
 	phases        *engine.PhaseSketchRecorder
 	bytesSent     int64
 	bytesReceived int64
+	slaActive     bool
+	slaEligible   int64
+	slaMissed     int64
 	digest        *engine.TDigest
 	sketch        *engine.DurationSketch
 }
@@ -479,10 +489,17 @@ func newPhaseMetricAccumulator(name string) *metricAccumulator {
 }
 
 func (a *transactionWindowAggregate) add(tx TransactionMetric) {
+	a.addWithSLA(tx, false, false, 0, 0)
+}
+
+func (a *transactionWindowAggregate) addWithSLA(tx TransactionMetric, fleetSLAActive, txSLAActive bool, slaEligible, slaMissed int64) {
 	if a == nil {
 		return
 	}
 	a.fleet.add(tx)
+	if fleetSLAActive {
+		a.fleet.observeSLA(slaEligible, slaMissed)
+	}
 	// The name the transaction is counted under (bounded), which its group's
 	// share uses too.
 	transactionName := ""
@@ -492,6 +509,9 @@ func (a *transactionWindowAggregate) add(tx TransactionMetric) {
 			acc.phases = &engine.PhaseSketchRecorder{}
 		}
 		acc.add(tx)
+		if txSLAActive {
+			acc.observeSLA(slaEligible, slaMissed)
+		}
 		transactionName = acc.name
 	}
 	if target := strings.TrimSpace(tx.DependencyTarget); target != "" {
@@ -508,6 +528,9 @@ func (a *transactionWindowAggregate) add(tx TransactionMetric) {
 	if groupName := strings.TrimSpace(tx.Group); groupName != "" {
 		acc := boundedWindowAccumulator(a.groups, groupName)
 		acc.add(tx)
+		if fleetSLAActive {
+			acc.observeSLA(slaEligible, slaMissed)
+		}
 		if name := transactionName; name != "" {
 			transactions := a.groupTransactions[acc.name]
 			if transactions == nil {
@@ -524,6 +547,9 @@ func (a *transactionWindowAggregate) add(tx TransactionMetric) {
 				a.groupTransactionSeries++
 			}
 			share.add(tx)
+			if txSLAActive {
+				share.observeSLA(slaEligible, slaMissed)
+			}
 		}
 	}
 }
@@ -612,14 +638,22 @@ func (a *transactionWindowAggregate) finalize(windowMs int64) metricsAggregateSe
 		copyTruncation := a.liveTruncation
 		truncation = &copyTruncation
 	}
+	fleet := a.fleet.finalize(windowSec)
+	var fleetSLAEligible, fleetSLAMissed *int64
+	if fleet != nil {
+		fleetSLAEligible = cloneInt64Ptr(fleet.SLAEligible)
+		fleetSLAMissed = cloneInt64Ptr(fleet.SLAMissed)
+	}
 	return metricsAggregateSet{
-		Fleet:                       a.fleet.finalize(windowSec),
+		Fleet:                       fleet,
 		Transactions:                finalizeMetricAccumulatorMap(a.transactions, windowSec),
 		Dependencies:                finalizeMetricAccumulatorMap(a.dependencies, windowSec),
 		SOAP:                        finalizeMetricAccumulatorMap(a.soap, windowSec),
 		Groups:                      finalizeGroupAccumulatorMap(a.groups, a.groupTransactions, windowSec),
 		Requests:                    a.requests.requests,
 		RequestErrors:               a.requests.errors,
+		SLAEligible:                 fleetSLAEligible,
+		SLAMissed:                   fleetSLAMissed,
 		LiveBrowserDocumentsJSON:    append([]string(nil), a.liveBrowserDocumentsJSON...),
 		LiveBrowserInteractionsJSON: append([]string(nil), a.liveBrowserInteractionsJSON...),
 		LiveJourneyEvents:           append([]LiveJourneyEvent(nil), a.liveJourneyEvents...),
@@ -651,6 +685,15 @@ func (a *transactionWindowAggregate) addLiveJourneyEvent(result *protocol.Result
 		EndsIteration:       result.EndsIteration,
 		AuthoredStep:        result.AuthoredStep.Clone(),
 	})
+}
+
+func (a *metricAccumulator) observeSLA(eligible, missed int64) {
+	if a == nil || a.name == metricOverflowSeries {
+		return
+	}
+	a.slaActive = true
+	a.slaEligible += eligible
+	a.slaMissed += missed
 }
 
 func (a *metricAccumulator) add(tx TransactionMetric) {
@@ -687,6 +730,13 @@ func (a *metricAccumulator) finalize(windowSec float64) *MetricAggregate {
 	}
 	successes := a.count - a.errors
 	count := float64(a.count)
+	var slaEligible, slaMissed *int64
+	if a.slaActive && a.name != metricOverflowSeries {
+		eligible := a.slaEligible
+		missed := a.slaMissed
+		slaEligible = &eligible
+		slaMissed = &missed
+	}
 	return &MetricAggregate{
 		Name:             a.name,
 		DependencyType:   a.dependencyType,
@@ -709,6 +759,8 @@ func (a *metricAccumulator) finalize(windowSec float64) *MetricAggregate {
 		TPS:              float64(successes) / windowSec,
 		DurationDigest:   &digestSnapshot,
 		DurationSketch:   &sketchSnapshot,
+		SLAEligible:      slaEligible,
+		SLAMissed:        slaMissed,
 	}
 }
 
@@ -823,12 +875,26 @@ func (b *transactionBuffer) RecordTransaction(result *protocol.Result) error {
 		ServerTelemetry:  cloneServerTelemetry(result.ServerTelemetry),
 		Snapshot:         cloneErrorSnapshot(result.Snapshot),
 	}
+	fleetSLAActive := b.slaJudge != nil && b.slaJudge.HasActiveTarget()
+	txSLAActive := false
+	var slaEligible, slaMissed int64
+	if fleetSLAActive {
+		txSLAActive = b.slaJudge.HasTargetFor(result.ActionName)
+		decision := b.slaJudge.JudgeResult(result)
+		switch decision.Judgement {
+		case dsl.TransactionSLAMet:
+			slaEligible = 1
+		case dsl.TransactionSLAMissed:
+			slaEligible = 1
+			slaMissed = 1
+		}
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.window == nil {
 		b.window = newTransactionWindowAggregate()
 	}
-	b.window.add(tx)
+	b.window.addWithSLA(tx, fleetSLAActive, txSLAActive, slaEligible, slaMissed)
 	b.window.addLiveJourneyEvent(result)
 	b.transactions = append(b.transactions, tx)
 	if len(b.transactions) > 1024 {
@@ -1874,7 +1940,7 @@ func runtimeAdvertisementWithCapacities(ctx context.Context, requireHealthy bool
 	names := protocol.List()
 	sort.Strings(names)
 	available := make([]string, 0, len(names))
-	features := []string{dsl.FeatureParallelLoopControlV1, dsl.FeatureOpenArrivalV2, dsl.FeatureDataJSONLV1, dsl.FeatureLLMInferenceV1, dsl.FeaturePropertyAnalyticsV1, FeaturePreparationV1, FeaturePreparationReadinessV1, dsl.FeatureLRFidelityV1, FeatureEvacuationAssignmentStateV1, FeatureSecretBundleV1, FeatureSecretBundleRequiredOnlyV1, FeatureSecretBundleBoundValuesV1, FeatureRunSupervisionV1, FeatureMessageDetailCaptureV1, FeatureControlParallelV1, FeatureMessageDetailControlParallelV1}
+	features := []string{dsl.FeatureParallelLoopControlV1, dsl.FeatureOpenArrivalV2, dsl.FeatureDataJSONLV1, dsl.FeatureLLMInferenceV1, dsl.FeaturePropertyAnalyticsV1, dsl.FeatureTransactionSLAV1, FeaturePreparationV1, FeaturePreparationReadinessV1, dsl.FeatureLRFidelityV1, FeatureEvacuationAssignmentStateV1, FeatureSecretBundleV1, FeatureSecretBundleRequiredOnlyV1, FeatureSecretBundleBoundValuesV1, FeatureRunSupervisionV1, FeatureMessageDetailCaptureV1, FeatureControlParallelV1, FeatureMessageDetailControlParallelV1}
 	if http3ExecutionError() == nil {
 		// Only a generator whose operator enabled HTTP/3 and whose build
 		// carries the transport may receive exact-3 work.
@@ -2324,6 +2390,8 @@ func (s *Service) recordMetricsBatch(testID string, writer *archiveRecorder, bat
 		ErrorPct:            errorPct(totalErrors, totalSuccess+totalErrors),
 		TotalTx:             totalSuccess,
 		TotalErrors:         totalErrors,
+		SLAEligible:         archiveSLACountFromBatch(batch, true),
+		SLAMissed:           archiveSLACountFromBatch(batch, false),
 		P50Ms:               quantileFromMetricAggregate(batch.FleetMetrics, batch.Transactions, 0.50),
 		P90Ms:               quantileFromMetricAggregate(batch.FleetMetrics, batch.Transactions, 0.90),
 		P95Ms:               quantileFromMetricAggregate(batch.FleetMetrics, batch.Transactions, 0.95),
@@ -2331,7 +2399,7 @@ func (s *Service) recordMetricsBatch(testID string, writer *archiveRecorder, bat
 		DurationDigest:      tdigestSnapshotFromProto(batch.GetFleetMetrics().GetDurationDigest()),
 		DurationSketch:      durationSketchSnapshotFromProto(batch.GetFleetMetrics().GetDurationSketch()),
 		Groups:              archiveSummaryGroupsFromBatch(batch),
-		Transactions:        archiveSummaryTransactionsFromBatch(batch.GetTransactionMetrics()),
+		Transactions:        archiveSummaryTransactionsFromBatchWithVersion(batch.GetTransactionMetrics(), batch.GetTransactionSlaCountsVersion()),
 		ByRegion:            archiveSummaryTransactionsFromBatch(batch.GetRegionMetrics()),
 		Browser:             archiveSummaryBrowserFromBatch(batch),
 		BrowserByDevice:     archiveSummaryBrowserDevicesFromBatch(batch),
@@ -2616,7 +2684,8 @@ func (s *Service) metricsBatchForAssignment(testID string, assignment assignedTe
 		for _, row := range groupRows {
 			transactionResponseTimeSLA = append(transactionResponseTimeSLA, &pb.TransactionResponseTimeSLACompliance{
 				Group: row.Group, Transaction: row.Transaction, ThresholdMs: row.ThresholdMs,
-				TotalCount: row.TotalCount, EligibleSuccessCount: row.EligibleSuccessCount,
+				RequiredMetPct: row.RequiredMetPct,
+				TotalCount:     row.TotalCount, EligibleSuccessCount: row.EligibleSuccessCount,
 				ExcludedErrorCount: row.ExcludedErrorCount, MissedCount: row.MissedCount,
 			})
 		}
@@ -2870,6 +2939,9 @@ func (s *Service) metricsBatchForMetrics(testID string, executionGeneration uint
 		GroupTransactionsVersion:      CurrentGroupTransactionsVersion,
 		LlmSummaryVersion:             CurrentLLMSummaryVersion,
 		PhaseSketchVersion:            engine.PhaseSketchVersion,
+		TransactionSlaCountsVersion:   CurrentTransactionSLACountsVersion,
+		SlaEligible:                   cloneInt64Ptr(aggregates.SLAEligible),
+		SlaMissed:                     cloneInt64Ptr(aggregates.SLAMissed),
 		PropertyMetrics:               metricAggregatesToProto(aggregates.Properties),
 		RegionMetrics:                 metricAggregatesToProto(aggregates.Regions),
 		FleetMetrics:                  metricAggregateToProto(aggregates.Fleet),
@@ -3199,12 +3271,18 @@ func (s *Service) collectExecutionMetricsWithIdle(exec *groupExecution, includeI
 	if !changes.shouldPublish(includeIdle, previous != nil) {
 		return executionMetricsSnapshot{}, false
 	}
+	hasSLA := exec.results != nil && exec.results.slaJudge != nil && exec.results.slaJudge.HasActiveTarget()
 	if !changes.sourceSnapshot && !hasWindowEvidence {
 		idle := *previous
 		idle.collectionWindow = observed
 		idle.stats = stats
 		idle.transactions = nil
 		idle.aggregates = metricsAggregateSet{MessagingProgress: previous.aggregates.MessagingProgress.Clone()}
+		if hasSLA {
+			zeroEligible, zeroMissed := int64(0), int64(0)
+			idle.aggregates.SLAEligible = &zeroEligible
+			idle.aggregates.SLAMissed = &zeroMissed
+		}
 		idle.telemetry.WindowMs = s.publishInterval.Milliseconds()
 		now := time.Now()
 		idle.telemetry.PublishedAtUnixMs = generatorPublishedClock.at(now).UnixMilli()
@@ -3238,6 +3316,11 @@ func (s *Service) collectExecutionMetricsWithIdle(exec *groupExecution, includeI
 		telemetry.CollectedAtUnixMs = previous.telemetry.CollectedAtUnixMs
 	}
 	aggregates := aggregateWindow.finalize(windowMs)
+	if hasSLA && aggregates.SLAEligible == nil {
+		zeroEligible, zeroMissed := int64(0), int64(0)
+		aggregates.SLAEligible = &zeroEligible
+		aggregates.SLAMissed = &zeroMissed
+	}
 	if snapshotOK {
 		if changes.sourceSnapshot {
 			aggregates.BrowserDocuments = snapshot.BrowserDocuments.Clone()
@@ -3840,8 +3923,15 @@ func mergeMetricsAggregateSets(values map[string]metricsAggregateSet) metricsAgg
 	sort.Strings(groupNames)
 	var liveDocBytes, liveIntBytes int
 	var truncation LiveBrowserTruncation
+	var fleetSLAEligibleSum, fleetSLAMissedSum int64
+	fleetHasSLA := false
 	for _, groupName := range groupNames {
 		value := values[groupName]
+		if value.SLAEligible != nil && value.SLAMissed != nil {
+			fleetHasSLA = true
+			fleetSLAEligibleSum += *value.SLAEligible
+			fleetSLAMissedSum += *value.SLAMissed
+		}
 		if value.Requests > 0 {
 			if out.GroupRequests == nil {
 				out.GroupRequests = make(map[string]requestCounts, len(values))
@@ -3911,6 +4001,18 @@ func mergeMetricsAggregateSets(values map[string]metricsAggregateSet) metricsAgg
 		browserDevices = append(browserDevices, value.BrowserByDevice...)
 	}
 	out.Fleet = mergeMetricAggregates(fleet)
+	if fleetHasSLA {
+		eligible := fleetSLAEligibleSum
+		missed := fleetSLAMissedSum
+		out.SLAEligible = &eligible
+		out.SLAMissed = &missed
+		if out.Fleet != nil && (out.Fleet.SLAEligible == nil || out.Fleet.SLAMissed == nil) {
+			fleetEligible := eligible
+			fleetMissed := missed
+			out.Fleet.SLAEligible = &fleetEligible
+			out.Fleet.SLAMissed = &fleetMissed
+		}
+	}
 	out.Transactions = mergeMetricAggregateSeries(transactionMetrics)
 	out.Dependencies = mergeMetricAggregateSeries(dependencyMetrics)
 	out.SOAP = mergeMetricAggregateSeries(soapMetrics)
@@ -3981,6 +4083,10 @@ func mergeMetricAggregateSeries(values []MetricAggregate) []MetricAggregate {
 		}
 		if aggregate := mergeMetricAggregates(series); aggregate != nil {
 			aggregate.Name = name
+			if name == metricOverflowSeries {
+				aggregate.SLAEligible = nil
+				aggregate.SLAMissed = nil
+			}
 			out = append(out, *aggregate)
 		}
 	}
@@ -4033,9 +4139,16 @@ func mergeMetricAggregates(values []MetricAggregate) *MetricAggregate {
 	}
 	javaUncounted := false
 	llmUncounted := false
+	var slaEligibleSum, slaMissedSum int64
+	hasSLA := false
 	for _, value := range values {
 		if value.Count == 0 {
 			continue
+		}
+		if value.SLAEligible != nil && value.SLAMissed != nil {
+			hasSLA = true
+			slaEligibleSum += *value.SLAEligible
+			slaMissedSum += *value.SLAMissed
 		}
 		javaUncounted = javaUncounted || protocol.JavaHTTPPeerUncounted(value.JavaHTTP, value.Count, value.DependencyType)
 		llmUncounted = llmUncounted || LLMPeerUncounted(value.LLM)
@@ -4108,6 +4221,12 @@ func mergeMetricAggregates(values []MetricAggregate) *MetricAggregate {
 		out.P99Ms = durations.Quantile(0.99) / float64(time.Millisecond)
 	} else {
 		out.P50Ms, out.P90Ms, out.P95Ms, out.P99Ms = fallbackMergedPercentiles(values)
+	}
+	if hasSLA && out.Name != metricOverflowSeries {
+		eligible := slaEligibleSum
+		missed := slaMissedSum
+		out.SLAEligible = &eligible
+		out.SLAMissed = &missed
 	}
 	return &out
 }

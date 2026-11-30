@@ -23,6 +23,7 @@ import {
 } from 'recharts'
 
 import { ImportedDashboardResult, LatencyTarget, LiveMetrics, MetricsHistoryPoint, NetworkLatency, PrometheusGraph } from '../types'
+import { formatFixed } from '../utils/numberFormat'
 import { copyTextToClipboard } from '../utils/clipboardUtils'
 import { downloadTextFile } from '../utils/fileUtils'
 import { useModalDialog } from '../hooks/useModalDialog'
@@ -42,6 +43,7 @@ import {
   DEFAULT_LOAD_IMPACT_GRAPH_METRIC_IDS,
   ART_STD_DEV_BAND_KEY,
   LOAD_IMPACT_VISIBLE_CHARTS_STORAGE_KEY,
+  SLA_MISSES_CHART_ID,
   buildArtStdDevBandData,
   buildLoadImpactCharts,
   buildPrometheusCharts,
@@ -87,6 +89,7 @@ import {
   autoGranularitySeconds,
   granularityOptionLabel,
   GRANULARITY_OPTIONS,
+  hasSlaChartSeriesData,
   loadImpactPercentileChartData,
   MAX_CHART_LEGEND_ITEMS,
   MAX_CHART_TOOLTIP_ITEMS,
@@ -105,6 +108,9 @@ import {
   rawGraphMetricKey,
   resolveSharedCursorPoint,
   resolveSharedCursorTime,
+  resolveSharedSlaBreachBudgetPct,
+  resolveSingleTransactionLatencyTarget,
+  resolveTransactionSlaTooltipSummary,
   resolveVisibleChartMetricKeys,
   shouldRenderArtStdDevBands,
   smoothingRadiusForGraphDensity,
@@ -117,6 +123,7 @@ import {
   type ChartDomain,
   type ChartMetricRow,
   type ChartMetricSummary,
+  type TransactionSlaPolicyMap,
   type ChartTimeAxisMode,
   type MetricTableSort,
   type MetricTableSortKey,
@@ -132,7 +139,7 @@ import {
   routeLatencySeriesLabel,
   routeLatencyTargetLabelFromKey,
 } from './latencySeries'
-import { transactionChartSeriesName, transactionChartSeriesNames } from './transactionChartSeries'
+import { transactionChartSeriesKey, transactionChartSeriesName, transactionChartSeriesNames } from './transactionChartSeries'
 import {
   isExecutionChartClick,
   executionChartMaxMinuteRange,
@@ -213,6 +220,8 @@ interface Props {
   runFinished?: boolean
   /** Per-window exemplars and the first stable minute, kept by the metrics stream. */
   liveRetention?: LiveWindowRetention
+  /** Resolved per-group SLA policies for active/scoped groups in this view. */
+  slaPoliciesByGroup?: TransactionSlaPolicyMap
 }
 
 type ChartDropPosition = 'before' | 'after'
@@ -603,6 +612,7 @@ export default function TestExecutionCharts({
   terminalStatus,
   runFinished = false,
   liveRetention,
+  slaPoliciesByGroup,
 }: Props) {
   // Some callers provide already-built archive or scoped histories instead of
   // going through buildExecutionChartData. Normalize at the rendering boundary
@@ -836,6 +846,20 @@ export default function TestExecutionCharts({
   const allChartIdSignature = allChartIds.join('|')
   const visibleLoadImpactChartIdSignature = visibleLoadImpactChartIds.join('|')
 
+  const hasSlaDataOrPolicy = useMemo(
+    () => hasSlaChartSeriesData(filteredData, slaPoliciesByGroup, latestMetrics?.transaction_response_time_sla),
+    [filteredData, latestMetrics?.transaction_response_time_sla, slaPoliciesByGroup],
+  )
+  const [userToggledSlaMisses, setUserToggledSlaMisses] = useState<'show' | 'hide' | null>(null)
+  const visibleOptionalChartIds = useMemo(
+    () => (hasSlaDataOrPolicy || userToggledSlaMisses === 'show' ? [SLA_MISSES_CHART_ID] : []),
+    [hasSlaDataOrPolicy, userToggledSlaMisses],
+  )
+
+  useEffect(() => {
+    setUserToggledSlaMisses(null)
+  }, [runId])
+
   useEffect(() => {
     setChartOrder(prev => normalizedChartOrder(prev, allChartIds))
   }, [allChartIdSignature, allChartIds])
@@ -854,10 +878,25 @@ export default function TestExecutionCharts({
     const knownChartIds = new Set(allChartIds)
     setHiddenChartIds(prev => {
       const retained = prev.filter(id => knownChartIds.has(id))
-      const next = Array.from(new Set([...retained, ...defaultHiddenChartIds(allChartConfigs, visibleLoadImpactChartIds)]))
+      const withoutAutoShown = hasSlaDataOrPolicy && userToggledSlaMisses !== 'hide'
+        ? retained.filter(id => id !== SLA_MISSES_CHART_ID)
+        : retained
+      const next = Array.from(new Set([
+        ...withoutAutoShown,
+        ...defaultHiddenChartIds(allChartConfigs, visibleLoadImpactChartIds, visibleOptionalChartIds),
+      ]))
       return sameStringSet(next, prev) ? prev : next
     })
-  }, [allChartConfigs, allChartIdSignature, allChartIds, visibleLoadImpactChartIdSignature, visibleLoadImpactChartIds])
+  }, [
+    allChartConfigs,
+    allChartIdSignature,
+    allChartIds,
+    hasSlaDataOrPolicy,
+    userToggledSlaMisses,
+    visibleLoadImpactChartIdSignature,
+    visibleLoadImpactChartIds,
+    visibleOptionalChartIds,
+  ])
 
   useEffect(() => {
     if (!initialPresetId || initialPresetApplied || hasStoredChartState || allChartIds.length === 0) return
@@ -867,10 +906,24 @@ export default function TestExecutionCharts({
     // hide them. Without the Prometheus/imported exemption the Graph Wall's Prometheus
     // and Dashboards tabs render an empty "0" count.
     const exemptIds = enableGraphGroupTabs ? [...loadImpactDefaultVisibleChartIds, ...presetExemptChartIds(allChartConfigs)] : []
+    const hidden = exemptIds.length > 0 ? next.hiddenChartIds.filter(id => !exemptIds.includes(id)) : next.hiddenChartIds
+    const nextHidden = !hasSlaDataOrPolicy && userToggledSlaMisses !== 'show' && !hidden.includes(SLA_MISSES_CHART_ID)
+      ? [...hidden, SLA_MISSES_CHART_ID]
+      : hidden
     setChartOrder(next.chartOrder)
-    setHiddenChartIds(exemptIds.length > 0 ? next.hiddenChartIds.filter(id => !exemptIds.includes(id)) : next.hiddenChartIds)
+    setHiddenChartIds(nextHidden)
     setInitialPresetApplied(true)
-  }, [allChartConfigs, allChartIds, enableGraphGroupTabs, hasStoredChartState, initialPresetApplied, initialPresetId, loadImpactDefaultVisibleChartIds])
+  }, [
+    allChartConfigs,
+    allChartIds,
+    enableGraphGroupTabs,
+    hasSlaDataOrPolicy,
+    hasStoredChartState,
+    initialPresetApplied,
+    initialPresetId,
+    loadImpactDefaultVisibleChartIds,
+    userToggledSlaMisses,
+  ])
 
   useEffect(() => {
     writeStoredJSON(chartOrderStorageKey, chartOrder)
@@ -1056,8 +1109,16 @@ export default function TestExecutionCharts({
       return names
     }, {} as Record<ResponsePercentileKey, string[]>)
   ), [filteredData, seriesVisibility.transactions])
+  const slaTransactionNames = useMemo(
+    () => transactionChartSeriesNames(filteredData, 'slaEligible'),
+    [filteredData],
+  )
   const transactionNamesForChart = (chart: ChartConfig) => (
-    isResponsePercentileChart(chart) ? percentileTransactionNames[chart.percentileKey] : transactionNames
+    chart.id === SLA_MISSES_CHART_ID
+      ? slaTransactionNames
+      : isResponsePercentileChart(chart)
+        ? percentileTransactionNames[chart.percentileKey]
+        : transactionNames
   )
   const activeRouteLatencyKey = latencyKeys.includes(selectedRouteLatencyKey)
     ? selectedRouteLatencyKey
@@ -1484,6 +1545,23 @@ export default function TestExecutionCharts({
     const formatTooltipEntry = (entry: ChartTooltipEntry) => {
       const value = rawTooltipMetricValue(entry.value, entry)
       const dataKey = rawGraphMetricKey(String(entry.dataKey ?? ''))
+      if (chart.id === SLA_MISSES_CHART_ID && (dataKey === 'slaMissPct' || dataKey.endsWith(':slaMissPct'))) {
+        const point = (entry as { payload?: MetricsHistoryPoint }).payload
+        const txName = dataKey === 'slaMissPct' ? undefined : transactionChartSeriesName(dataKey)
+        const eligibleRaw = txName ? point?.[transactionChartSeriesKey(txName, 'slaEligible')] : point?.slaEligible
+        const missedRaw = txName ? point?.[transactionChartSeriesKey(txName, 'slaMissed')] : point?.slaMissed
+        const pctLabel = typeof value === 'number' && Number.isFinite(value) ? `${formatFixed(value, 2)}%` : 'n/a'
+        const countsLabel = typeof eligibleRaw === 'number' && Number.isFinite(eligibleRaw) && typeof missedRaw === 'number' && Number.isFinite(missedRaw)
+          ? ` (${missedRaw.toLocaleString()} / ${eligibleRaw.toLocaleString()} missed)`
+          : ''
+        const targetInfo = txName
+          ? resolveTransactionSlaTooltipSummary(txName, slaPoliciesByGroup, latestMetrics?.transaction_response_time_sla)
+          : undefined
+        const targetLabel = targetInfo
+          ? ` · ≤ ${formatChartTimeMetricValue(targetInfo.thresholdMs, 'ms', chartTimeUnit)}${targetInfo.sourceLabel ? ` (${targetInfo.sourceLabel})` : ''}`
+          : ''
+        return `${pctLabel}${countsLabel}${targetLabel}`
+      }
       return formatChartTimeMetricValue(value, rowUnits.get(dataKey), chartTimeUnit)
     }
     return (
@@ -1635,6 +1713,9 @@ export default function TestExecutionCharts({
         }
         return prev.filter(id => id !== chartId)
       })
+    }
+    if (chartId === SLA_MISSES_CHART_ID) {
+      setUserToggledSlaMisses(hiddenChartIds.includes(chartId) ? 'show' : 'hide')
     }
     setHiddenChartIds(prev =>
       prev.includes(chartId)
@@ -2072,16 +2153,18 @@ export default function TestExecutionCharts({
   }
 
   const resetCharts = () => {
+    setUserToggledSlaMisses(null)
     const loadImpactIds = enableGraphGroupTabs ? loadImpactDefaultVisibleChartIds : []
     setVisibleLoadImpactChartIds(loadImpactIds)
     const exemptIds = enableGraphGroupTabs ? [...loadImpactIds, ...presetExemptChartIds(allChartConfigs)] : []
     if (initialPresetId) {
       const next = chartStateForMonitorPreset(initialPresetId, allChartIds)
+      const hidden = exemptIds.length > 0 ? next.hiddenChartIds.filter(id => !exemptIds.includes(id)) : next.hiddenChartIds
       setChartOrder(next.chartOrder)
-      setHiddenChartIds(exemptIds.length > 0 ? next.hiddenChartIds.filter(id => !exemptIds.includes(id)) : next.hiddenChartIds)
+      setHiddenChartIds(!hasSlaDataOrPolicy && !hidden.includes(SLA_MISSES_CHART_ID) ? [...hidden, SLA_MISSES_CHART_ID] : hidden)
     } else {
       setChartOrder(allChartIds)
-      setHiddenChartIds(defaultHiddenChartIds(allChartConfigs, loadImpactIds))
+      setHiddenChartIds(defaultHiddenChartIds(allChartConfigs, loadImpactIds, hasSlaDataOrPolicy ? [SLA_MISSES_CHART_ID] : []))
     }
     setChartDensity(densityFallback)
     setGraphPage({ scope: graphPageScope, index: 0 })
@@ -3558,6 +3641,35 @@ export default function TestExecutionCharts({
               chartTitleWithOverlays(chart, visibleOverlayKeysForTitle),
               chartTimeUnit,
             ).label
+            const shownSlaTransactionNames = chart.id === SLA_MISSES_CHART_ID
+              ? visibleMetricKeys.flatMap(key => {
+                  const name = transactionChartSeriesName(key)
+                  return name ? [name] : []
+                })
+              : []
+            const slaBreachBudget = chart.id === SLA_MISSES_CHART_ID
+              ? resolveSharedSlaBreachBudgetPct(
+                  shownSlaTransactionNames,
+                  slaPoliciesByGroup,
+                  latestMetrics?.transaction_response_time_sla,
+                )
+              : undefined
+            const singleTxLatencyTarget = resolveSingleTransactionLatencyTarget(
+              chart,
+              visibleMetricKeys,
+              allTransactionNames,
+              slaPoliciesByGroup,
+              latestMetrics?.transaction_response_time_sla,
+              visibleOverlayKeysForTitle,
+            )
+            const singleTxLatencyTargetY = singleTxLatencyTarget
+              ? (chartTimeUnit === 'seconds' ? singleTxLatencyTarget.thresholdMs / 1000 : singleTxLatencyTarget.thresholdMs)
+              : undefined
+            const singleTxLatencyTargetLabel = singleTxLatencyTarget
+              ? (chartTimeUnit === 'seconds'
+                  ? `SLA ≤ ${Number((singleTxLatencyTarget.thresholdMs / 1000).toFixed(3)).toLocaleString()} s`
+                  : `SLA ≤ ${singleTxLatencyTarget.thresholdMs.toLocaleString()} ms`)
+              : undefined
             const baseChartMargin = chartMarginForOverlayKeys(visibleOverlayKeysForTitle, commandCenterSurface) ?? {}
             const chartMargin = chart.id === 'network_latency' && routeLatencyMode === 'stability' && visibleMetricKeys.includes(routeLatencySuccessRateKey)
               ? { ...baseChartMargin, right: Math.max(baseChartMargin.right ?? 0, commandCenterSurface ? 4 : 70) }
@@ -3875,6 +3987,36 @@ export default function TestExecutionCharts({
                 {showTargetTpsLine && (
                   <Line yAxisId={metricAxisIdForChart} type="monotone" dataKey="targetTps" name="Target" stroke="var(--text-secondary)" dot={false} strokeWidth={1.75} strokeDasharray="5 3" connectNulls isAnimationActive={false} />
                 )}
+                {slaBreachBudget && (
+                  <ReferenceLine
+                    yAxisId={metricAxisIdForChart}
+                    y={slaBreachBudget.maxMissPct}
+                    stroke="var(--warning)"
+                    strokeDasharray="4 3"
+                    ifOverflow="extendDomain"
+                    label={{
+                      value: `Budget (${formatFixed(slaBreachBudget.maxMissPct, slaBreachBudget.maxMissPct % 1 === 0 ? 0 : 2)}%)`,
+                      position: 'insideTopRight',
+                      fill: 'var(--text-secondary)',
+                      fontSize: 11,
+                    }}
+                  />
+                )}
+                {singleTxLatencyTargetY !== undefined && singleTxLatencyTargetLabel && (
+                  <ReferenceLine
+                    yAxisId={metricAxisIdForChart}
+                    y={singleTxLatencyTargetY}
+                    stroke="var(--warning)"
+                    strokeDasharray="4 3"
+                    ifOverflow="extendDomain"
+                    label={{
+                      value: singleTxLatencyTargetLabel,
+                      position: 'insideTopRight',
+                      fill: 'var(--text-secondary)',
+                      fontSize: 11,
+                    }}
+                  />
+                )}
                 {renderOverlayLines(chart, visibleMetricKeys, displayMetricKey)}
                 {renderSelectedSeriesEmphasis(chart, metricRows, visibleMetricKeys, displayMetricKey, metricAxisIdForChart)}
                 {showRefArea && (
@@ -3942,6 +4084,21 @@ export default function TestExecutionCharts({
                     )
                   })}
                 {renderOverlayLines(chart, visibleMetricKeys, displayMetricKey)}
+                {singleTxLatencyTargetY !== undefined && singleTxLatencyTargetLabel && (
+                  <ReferenceLine
+                    yAxisId={metricAxisIdForChart}
+                    y={singleTxLatencyTargetY}
+                    stroke="var(--warning)"
+                    strokeDasharray="4 3"
+                    ifOverflow="extendDomain"
+                    label={{
+                      value: singleTxLatencyTargetLabel,
+                      position: 'insideTopRight',
+                      fill: 'var(--text-secondary)',
+                      fontSize: 11,
+                    }}
+                  />
+                )}
                 {renderSelectedSeriesEmphasis(chart, metricRows, visibleMetricKeys, displayMetricKey, metricAxisIdForChart)}
                 {showRefArea && (
                   <ReferenceArea yAxisId={metricAxisIdForChart} x1={refAreaLeft} x2={refAreaEnd} strokeOpacity={0.25} fill="var(--accent)" fillOpacity={0.12} />

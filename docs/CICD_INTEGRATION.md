@@ -61,7 +61,11 @@ apexctl run --script order-flow.json \
 ```
 
 CLI flags take precedence over script-declared goals (see
-`cmd/apexctl/sla.go:mergeGoalConfigs`).
+`cmd/apexctl/sla.go:mergeGoalConfigs`). Scripts may also define per-transaction
+response-time SLAs in `config.transaction_sla` (`default_threshold_ms`,
+`default_required_met_pct`, `transactions.<name>`), which apply in both local
+`apexctl` runs and controller runs, can be overridden per run with
+`--runtime-overrides`, and appear in `transaction_response_time_sla_results`.
 
 ### Per-run runtime overrides
 

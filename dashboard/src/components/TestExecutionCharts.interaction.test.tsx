@@ -133,8 +133,8 @@ vi.mock('recharts', () => {
       />
     ),
     LineChart: MockChart,
-    ReferenceLine: ({ x, yAxisId }: { x?: string | number; yAxisId?: string | number }) => (
-      <path data-testid="mock-reference-line" data-x={String(x ?? '')} data-y-axis-id={String(yAxisId ?? '')} />
+    ReferenceLine: ({ x, y, yAxisId }: { x?: string | number; y?: string | number; yAxisId?: string | number }) => (
+      <path data-testid="mock-reference-line" data-x={String(x ?? '')} data-y={String(y ?? '')} data-y-axis-id={String(yAxisId ?? '')} />
     ),
     ReferenceArea: ({ x1, x2, yAxisId }: { x1?: string | number; x2?: string | number; yAxisId?: string | number }) => (
       <rect data-testid="mock-reference-area" data-x1={String(x1 ?? '')} data-x2={String(x2 ?? '')} data-y-axis-id={String(yAxisId ?? '')} />
@@ -4310,5 +4310,106 @@ describe('TestExecutionCharts right-rail details readout', () => {
     expect(onClearHeldCursor).toHaveBeenCalledTimes(1)
     expect(detailsHost.textContent).toContain('Live latest')
     expect(detailsHost.textContent).not.toContain('Held cursor')
+  })
+
+  it('auto-shows sla_misses with per-transaction lines even when global Transactions toggle is off and hides when no SLAs exist', async () => {
+    const noSlaData: MetricsHistoryPoint[] = [
+      { time: '10:00:00', timestampMs: 1000, vusers: 5, tps: 10, avgMs: 80, errorPct: 0, p50: 70, p90: 90, p99: 110 },
+      { time: '10:00:01', timestampMs: 2000, vusers: 5, tps: 10, avgMs: 85, errorPct: 0, p50: 75, p90: 95, p99: 115 },
+    ]
+    await act(async () => {
+      root.render(
+        <TestExecutionCharts
+          runId="run-no-sla"
+          filteredData={noSlaData}
+          expandedChart={null}
+          onExpandedChartChange={vi.fn()}
+          onChartMouseDown={vi.fn()}
+          onChartMouseMove={vi.fn()}
+          onZoom={vi.fn()}
+          onResetZoom={vi.fn()}
+          showRefArea={false}
+          refAreaLeft=""
+          refAreaEnd=""
+          timeRange="all"
+          onTimeRangeChange={vi.fn()}
+          isMultiGroup={false}
+          groupNames={[]}
+          groupColors={['var(--chart-1)']}
+          surface="command-center"
+          initialPresetId="run_operator"
+          storageScope="apexload.test.slaHidden"
+        />,
+      )
+    })
+    expect(container.querySelector('[data-chart-id="sla_misses"]')).toBeNull()
+
+    window.localStorage.setItem('apexload.test.slaShown.transactionSeries', 'false')
+    const slaData: MetricsHistoryPoint[] = [
+      {
+        time: '10:00:00',
+        timestampMs: 1000,
+        vusers: 5,
+        tps: 10,
+        avgMs: 80,
+        errorPct: 0,
+        p50: 70,
+        p90: 90,
+        p99: 110,
+        slaEligible: 10,
+        slaMissed: 2,
+        [transactionChartSeriesKey('Checkout', 'slaEligible')]: 10,
+        [transactionChartSeriesKey('Checkout', 'slaMissed')]: 2,
+      },
+      {
+        time: '10:00:01',
+        timestampMs: 2000,
+        vusers: 5,
+        tps: 10,
+        avgMs: 120,
+        errorPct: 0,
+        p50: 100,
+        p90: 140,
+        p99: 180,
+        slaEligible: 10,
+        slaMissed: 4,
+        [transactionChartSeriesKey('Checkout', 'slaEligible')]: 10,
+        [transactionChartSeriesKey('Checkout', 'slaMissed')]: 4,
+      },
+    ]
+    await act(async () => {
+      root.render(
+        <TestExecutionCharts
+          runId="run-with-sla"
+          filteredData={slaData}
+          expandedChart={null}
+          onExpandedChartChange={vi.fn()}
+          onChartMouseDown={vi.fn()}
+          onChartMouseMove={vi.fn()}
+          onZoom={vi.fn()}
+          onResetZoom={vi.fn()}
+          showRefArea={false}
+          refAreaLeft=""
+          refAreaEnd=""
+          timeRange="all"
+          onTimeRangeChange={vi.fn()}
+          isMultiGroup={false}
+          groupNames={[]}
+          groupColors={['var(--chart-1)']}
+          storageScope="apexload.test.slaShown"
+          slaPoliciesByGroup={{
+            buyers: {
+              default_required_met_pct: 95,
+              transactions: { Checkout: { name: 'Checkout', threshold_ms: 100, required_met_pct: 95, threshold_source: 'script' } },
+            },
+          }}
+        />,
+      )
+    })
+    const slaCard = container.querySelector('[data-chart-id="sla_misses"]')
+    expect(slaCard).not.toBeNull()
+    expect(slaCard?.textContent).toContain('All SLA transactions')
+    expect(slaCard?.textContent).toContain('Checkout')
+    expect(slaCard?.querySelector('[data-testid="mock-reference-line"][data-y="5"]')).not.toBeNull()
   })
 })

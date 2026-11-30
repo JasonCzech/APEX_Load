@@ -61,6 +61,7 @@ import {
   comparisonChartYAxisLabel,
   comparisonRunColor,
   comparisonSummaryDataKey,
+  comparisonTableSlaMissPct,
   formatComparisonChartValue,
   getComparisonChartMetricConfig,
   type ComparisonChartMetric,
@@ -346,10 +347,18 @@ function comparisonTableMetricLabel(metric: ComparisonChartMetric) {
   if (metric === 'art') return 'Avg ART'
   if (metric === 'tps') return 'Peak TPS'
   if (metric === 'errors') return 'Error Rate'
+  if (metric === 'sla_misses') return 'SLA Misses'
   return config.label
 }
 
-function comparisonTableMetricValue(stats: RunArchiveActionStats | undefined, summaries: IntervalSummaryRecord[], metric: ComparisonChartMetric, actionFiltered: boolean) {
+function comparisonTableMetricValue(
+  stats: RunArchiveActionStats | undefined,
+  summaries: IntervalSummaryRecord[],
+  metric: ComparisonChartMetric,
+  actionFiltered: boolean,
+  report?: RunArchiveReport,
+  actionName?: string,
+) {
   if (!stats || stats.transactions === 0) return undefined
   switch (metric) {
     case 'art':
@@ -364,6 +373,8 @@ function comparisonTableMetricValue(stats: RunArchiveActionStats | undefined, su
       return finiteComparisonValue(stats?.p99_ms)
     case 'errors':
       return finiteComparisonValue(stats?.error_pct)
+    case 'sla_misses':
+      return actionName ? comparisonTableSlaMissPct(report, summaries, actionName, actionFiltered) : undefined
     case 'tps':
       return finiteComparisonValue(stats?.peak_tps) ?? (actionFiltered ? peakComparisonSummaryMetric(summaries, metric) : undefined)
     default:
@@ -1285,6 +1296,8 @@ function ResultsPage({
           comparisonSummaries[baseline.test.id] || [],
           comparisonChartMetric,
           comparisonActionFiltered,
+          baseline.report,
+          name,
         )
         const runs = comparisonCards.map((card, index) => {
           const stats = comparisonActionsForReport(card.report, comparePopulation)[name] as RunArchiveActionStats | undefined
@@ -1293,6 +1306,8 @@ function ResultsPage({
             comparisonSummaries[card.test.id] || [],
             comparisonChartMetric,
             comparisonActionFiltered,
+            card.report,
+            name,
           )
           const metricDelta = metricValue !== undefined && baselineMetricValue !== undefined ? metricValue - baselineMetricValue : undefined
           return {
@@ -1322,6 +1337,7 @@ function ResultsPage({
     if (comparisonCards.length < 2 || !comparisonCards.every(item => item.report)) {
       return { rows: [] as Array<Record<string, number | undefined> & { sample: number }>, usesElapsed: false }
     }
+    const actionName = comparisonActionFiltered ? comparisonActionFilter : undefined
     const runSeries = comparisonCards.map((card, runIndex) => {
       const series = comparisonSummaries[card.test.id] || []
       const firstValidMs = series.map(point => Date.parse(point.timestamp)).find(ms => Number.isFinite(ms))
@@ -1335,7 +1351,11 @@ function ResultsPage({
         rows: Array.from({ length: maxLength }, (_, sampleIndex) => {
           const row: Record<string, number | undefined> & { sample: number } = { sample: sampleIndex + 1 }
           runSeries.forEach(({ card, runIndex, series }) => {
-            row[comparisonSummaryDataKey(card.test.id, comparisonChartMetric, runIndex)] = comparisonChartMetricValue(series[sampleIndex], comparisonChartMetric)
+            row[comparisonSummaryDataKey(card.test.id, comparisonChartMetric, runIndex)] = comparisonChartMetricValue(
+              series[sampleIndex],
+              comparisonChartMetric,
+              actionName,
+            )
           })
           return row
         }),
@@ -1349,7 +1369,11 @@ function ResultsPage({
         if (!Number.isFinite(ms)) return
         const elapsed = Math.max(0, Math.round((ms - firstValidMs) / 1000))
         const row = bucketed.get(elapsed) || { sample: elapsed }
-        row[comparisonSummaryDataKey(card.test.id, comparisonChartMetric, runIndex)] = comparisonChartMetricValue(point, comparisonChartMetric)
+        row[comparisonSummaryDataKey(card.test.id, comparisonChartMetric, runIndex)] = comparisonChartMetricValue(
+          point,
+          comparisonChartMetric,
+          actionName,
+        )
         bucketed.set(elapsed, row)
       })
     })
@@ -1357,7 +1381,7 @@ function ResultsPage({
       usesElapsed: true,
       rows: Array.from(bucketed.values()).sort((left, right) => left.sample - right.sample),
     }
-  }, [comparisonCards, comparisonChartMetric, comparisonSummaries])
+  }, [comparisonActionFilter, comparisonActionFiltered, comparisonCards, comparisonChartMetric, comparisonSummaries])
 
   const comparisonChartMetricConfig = useMemo(
     () => getComparisonChartMetricConfig(comparisonChartMetric),
@@ -2054,6 +2078,7 @@ function ResultsPage({
                             stroke="var(--text-muted)"
                             fontSize={11}
                             width={86}
+                            domain={comparisonChartMetric === 'sla_misses' ? [0, 100] : undefined}
                             label={{ value: comparisonChartYAxisLabel(comparisonChartMetricConfig), angle: -90, position: 'left', fill: 'var(--text-muted)', fontSize: 11 }}
                           />
                           <Tooltip

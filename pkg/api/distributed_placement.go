@@ -766,6 +766,13 @@ func groupRequiredRuntimeFeature(group TestGroup) string {
 		}
 		base += dsl.FeaturePropertyAnalyticsV1
 	}
+	if (group.ResolvedTransactionSLA != nil && group.ResolvedTransactionSLA.RequiresFeatureTransactionSLAV1()) ||
+		(group.script != nil && dsl.TransactionSLAConfigHasExtendedRules(group.script.Config.TransactionSLA)) {
+		if base != "" {
+			base += "+"
+		}
+		base += dsl.FeatureTransactionSLAV1
+	}
 	if dsl.RequiresJMeterMessaging(group.script) {
 		if base != "" {
 			base += "+"

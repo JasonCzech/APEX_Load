@@ -1,5 +1,5 @@
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft, type StoredScript } from '../types'
-import { type ScriptConfig } from '../types/scripts'
+import { type ScriptConfig, type TransactionSLAConfig, type TransactionSLATarget } from '../types/scripts'
 import { type PartialRuntimeSettingsOverride, type RuntimeProtocolSectionKey } from '../types/runtimeSettings'
 import {
   RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
@@ -416,6 +416,74 @@ function setNested(target: Record<string, unknown>, segments: string[], value: u
   else current[leaf] = structuredClone(value)
 }
 
+function applyTransactionSLAPartialPath(
+  next: PartialRuntimeSettingsOverride,
+  path: string,
+  value: unknown,
+): void {
+  if (path === 'transaction_sla') {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      next.transaction_sla = structuredClone(value as TransactionSLAConfig)
+    } else {
+      delete next.transaction_sla
+    }
+    return
+  }
+  if (path === 'transaction_sla.default_threshold_ms') {
+    if (typeof value === 'number') {
+      next.transaction_sla = { ...next.transaction_sla, default_threshold_ms: value }
+    } else if (next.transaction_sla) {
+      const updated = { ...next.transaction_sla }
+      delete updated.default_threshold_ms
+      next.transaction_sla = Object.keys(updated).length > 0 ? updated : undefined
+    }
+    return
+  }
+  if (path === 'transaction_sla.default_required_met_pct') {
+    if (typeof value === 'number') {
+      next.transaction_sla = { ...next.transaction_sla, default_required_met_pct: value }
+    } else if (next.transaction_sla) {
+      const updated = { ...next.transaction_sla }
+      delete updated.default_required_met_pct
+      next.transaction_sla = Object.keys(updated).length > 0 ? updated : undefined
+    }
+    return
+  }
+  if (path === 'transaction_sla.transactions') {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      next.transaction_sla = {
+        ...next.transaction_sla,
+        transactions: structuredClone(value as Record<string, TransactionSLATarget>),
+      }
+    } else if (next.transaction_sla) {
+      const updated = { ...next.transaction_sla }
+      delete updated.transactions
+      next.transaction_sla = Object.keys(updated).length > 0 ? updated : undefined
+    }
+    return
+  }
+  if (path.startsWith('transaction_sla.transactions.')) {
+    const rawName = path.slice('transaction_sla.transactions.'.length).trim()
+    if (!rawName || !value || typeof value !== 'object' || Array.isArray(value)) {
+      // Listed path with no value clears this row's override so lower layers win.
+      return
+    }
+    const srcEntry = value as TransactionSLATarget
+    const existingMap = { ...(next.transaction_sla?.transactions ?? {}) }
+    const existingKey = Object.keys(existingMap).find(k => k.trim().toLowerCase() === rawName.toLowerCase())
+    const targetKey = existingKey ?? rawName
+    const priorEntry = existingKey ? existingMap[existingKey] : undefined
+    const merged: TransactionSLATarget = {}
+    if (srcEntry.disabled) merged.disabled = true
+    const threshold = srcEntry.threshold_ms ?? priorEntry?.threshold_ms
+    const pct = srcEntry.required_met_pct ?? priorEntry?.required_met_pct
+    if (threshold !== undefined) merged.threshold_ms = threshold
+    if (pct !== undefined) merged.required_met_pct = pct
+    existingMap[targetKey] = merged
+    next.transaction_sla = { ...next.transaction_sla, transactions: existingMap }
+  }
+}
+
 /**
  * Lay a partial (override_fields) layer over the accumulated profile: only the
  * paths it lists replace what lower layers supplied, mirroring
@@ -484,6 +552,10 @@ function applyPartialRuntimeLayer(base: RuntimeSettingsOverride, layer: PartialR
       next.java_vuser = java as MaterializedJavaVuser
       continue
     }
+    if (path === 'transaction_sla' || path.startsWith('transaction_sla.')) {
+      applyTransactionSLAPartialPath(next, path, value)
+      continue
+    }
     const section = path.split('.')[0]
     foldAliases(section)
     if (section === 'base_url') {
@@ -531,6 +603,7 @@ function applyEffectiveRuntimeLayer(base: RuntimeSettingsOverride, layer: Runtim
   if (layer.pacing) next.pacing = structuredClone(layer.pacing)
   if (layer.think_time) next.think_time = structuredClone(layer.think_time)
   if (layer.error_handling) next.error_handling = structuredClone(layer.error_handling)
+  if (layer.transaction_sla) next.transaction_sla = structuredClone(layer.transaction_sla)
   if (layer.results) next.results = structuredClone(layer.results)
   if (layer.websocket) next.websocket = structuredClone(layer.websocket)
   if (layer.http) next.http = structuredClone(layer.http)

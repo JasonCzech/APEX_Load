@@ -9,6 +9,8 @@ import { useModalDialog } from '../hooks/useModalDialog'
 import DialogLayer from './ux/DialogLayer'
 import { dialogBackdropProps } from './dialogBackdropProps'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
+import { collectScriptTransactionNames } from './scriptEditorRuntimeSettingsModel'
+import { MAX_TRANSACTION_SLA_ENTRIES } from './scriptTransactionSlaModel'
 import { sameRuntimeOverrideRow } from './scenarioDraftUtils'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { discardGuardedClose } from './runtime-settings/discardGuardedClose'
@@ -47,6 +49,8 @@ interface Props {
   availableLabels?: Record<string, string[]>
   /** The test-wide runtime row: the scenario-default layer every group inherits. */
   testRuntimeSettings?: ScenarioRuntimeSettingsDraft
+  /** Legacy GoalConfig.transaction_response_time_sla_ms from CreateTestModal. */
+  legacyScenarioBlanketMs?: number
   /** Draft scope for the runtime editors' unsent-input recovery. */
   draftScope?: string
 }
@@ -108,11 +112,12 @@ function scriptActionsOf(script?: StoredScript): ScriptActionDefinition[] | unde
  * the library list carries only summaries) so every inherited value is the real one. Edits are
  * partial rows written through the runtime settings model; Apply hands them to the group.
  */
-function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSettings, draftScope, onApply, onClose }: {
+function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSettings, legacyScenarioBlanketMs, draftScope, onApply, onClose }: {
   groups: ScenarioDraftGroup[]
   scripts: StoredScript[]
   index: number
   testRuntimeSettings?: ScenarioRuntimeSettingsDraft
+  legacyScenarioBlanketMs?: number
   draftScope?: string
   onApply: (next: ScenarioRuntimeSettingsDraft | undefined) => void
   onClose: () => void
@@ -122,10 +127,11 @@ function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSetting
   const { getConfigDefaults } = useSystemApi()
   const group = groups[index]
   const listed = scripts.find(script => script.id === group?.scriptId)
-  const [fetchedConfig, setFetchedConfig] = useState<{ scriptId: string; config?: ScriptConfig; actions?: ScriptActionDefinition[]; failed?: boolean }>()
+  const [fetchedConfig, setFetchedConfig] = useState<{ scriptId: string; config?: ScriptConfig; actions?: ScriptActionDefinition[]; emittingNames?: string[]; failed?: boolean }>()
   const [engineDefaults, setEngineDefaults] = useState<ScriptConfig | undefined>()
   const [draft, setDraft] = useState<ScenarioRuntimeSettingsDraft | undefined>(group?.runtimeSettings)
   const [touched, setTouched] = useState(false)
+  const [runtimeValidationError, setRuntimeValidationError] = useState<string | null>(null)
   // Escape, the backdrop, Close and Cancel ask before dropping an edit the group does not have yet.
   const requestClose = discardGuardedClose(
     () => touched && !sameRuntimeOverrideRow(draft ? buildRuntimeSettingsPayload(draft) : undefined, group?.runtimeSettings ? buildRuntimeSettingsPayload(group.runtimeSettings) : undefined),
@@ -138,7 +144,15 @@ function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSetting
     let cancelled = false
     const scriptId = group.scriptId
     getScript(scriptId)
-      .then(full => { if (!cancelled) setFetchedConfig({ scriptId, config: scriptConfigOf(full), actions: scriptActionsOf(full) }) })
+      .then(full => {
+        if (cancelled) return
+        setFetchedConfig({
+          scriptId,
+          config: scriptConfigOf(full),
+          actions: scriptActionsOf(full),
+          emittingNames: full.script ? collectScriptTransactionNames(full.script).slice(0, MAX_TRANSACTION_SLA_ENTRIES) : undefined,
+        })
+      })
       .catch(() => { if (!cancelled) setFetchedConfig({ scriptId, failed: true }) })
     return () => { cancelled = true }
   }, [getScript, group?.scriptId, needsScriptFetch])
@@ -155,12 +169,14 @@ function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSetting
   const label = group.name || `Group ${index + 1}`
   const editorGroups = groups.map((candidate, candidateIndex) => {
     const script = scripts.find(entry => entry.id === candidate.scriptId)
+    const listedEmitting = script?.script ? collectScriptTransactionNames(script.script).slice(0, MAX_TRANSACTION_SLA_ENTRIES) : undefined
     return {
       name: candidate.name || `Group ${candidateIndex + 1}`,
       scriptId: candidate.scriptId,
       protocol: script?.protocol,
       scriptConfig: candidateIndex === index ? scriptConfig : scriptConfigOf(script),
       scriptActions: candidateIndex === index ? scriptActions : scriptActionsOf(script),
+      emittingTransactionNames: candidateIndex === index ? (listedEmitting ?? fetchedConfig?.emittingNames) : listedEmitting,
     }
   })
   const overrides = groups.map((candidate, candidateIndex) => (candidateIndex === index ? draft : candidate.runtimeSettings))
@@ -185,16 +201,20 @@ function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSetting
             onFocusChange={() => {}}
             scenarioDefault={runtimeOverrideRowFromDraft(testRuntimeSettings) as RuntimeSettingsOverride | undefined}
             scenarioDefaultLabel="Test override"
+            legacyScenarioBlanketMs={legacyScenarioBlanketMs}
+            legacyGroupBlanketMs={group.transactionResponseTimeSlaMs}
             engineDefaults={engineDefaults}
             overrides={overrides}
             onChange={(_, next) => { setTouched(true); setDraft(next) }}
             onApplyToGroups={() => {}}
+            onValidationChange={setRuntimeValidationError}
           />
         </div>
+        {runtimeValidationError && <p className="form-error" role="alert">{runtimeValidationError}</p>}
         <p className="groups-note" data-testid="runtime-dialog-staging-note">Apply keeps these overrides on the group. Nothing is saved until you submit the test.</p>
         <div className="modal-actions">
           <button type="button" className="btn btn-secondary" onClick={requestClose}>Cancel</button>
-          <button type="button" className="btn btn-primary" onClick={() => (touched ? onApply(draft) : onClose())}>Apply to group</button>
+          <button type="button" className="btn btn-primary" disabled={Boolean(runtimeValidationError)} onClick={() => (touched ? onApply(draft) : onClose())}>Apply to group</button>
         </div>
       </div>
     </div></DialogLayer>
@@ -212,6 +232,7 @@ export default function CreateTestGroupsEditor({
   generatorInventory,
   availableLabels,
   testRuntimeSettings,
+  legacyScenarioBlanketMs,
   draftScope,
 }: Props) {
   const [runtimeGroupIndex, setRuntimeGroupIndex] = useState<number | null>(null)
@@ -488,6 +509,7 @@ export default function CreateTestGroupsEditor({
           scripts={scripts}
           index={runtimeGroupIndex}
           testRuntimeSettings={testRuntimeSettings}
+          legacyScenarioBlanketMs={legacyScenarioBlanketMs}
           draftScope={draftScope}
           onClose={() => setRuntimeGroupIndex(null)}
           onApply={next => {

@@ -957,6 +957,35 @@ export type ScriptGoalConfig = Pick<GoalConfig,
   | 'transaction_rules'
 >
 
+export interface TransactionSLATarget {
+  threshold_ms?: number
+  required_met_pct?: number
+  disabled?: boolean
+}
+
+export interface TransactionSLAConfig {
+  default_threshold_ms?: number
+  default_required_met_pct?: number
+  transactions?: Record<string, TransactionSLATarget>
+}
+
+export interface ResolvedTransactionSLAEntry {
+  name: string
+  threshold_ms?: number | null
+  threshold_source?: string
+  required_met_pct?: number
+  required_met_pct_source?: string
+  disabled?: boolean
+}
+
+export interface ResolvedTransactionSLAPolicy {
+  default_threshold_ms?: number | null
+  default_threshold_source?: string
+  default_required_met_pct: number
+  default_required_met_pct_source?: string
+  transactions?: Record<string, ResolvedTransactionSLAEntry>
+}
+
 export interface ScriptConfig {
   native_services?: { live_tables?: { alias: string; operations: string[] }[] }
   jmeter?: {
@@ -975,6 +1004,7 @@ export interface ScriptConfig {
   pacing?: PacingConfig
   run_logic?: RunLogicConfig
   error_handling?: ErrorHandlingConfig
+  transaction_sla?: TransactionSLAConfig
   log?: LogConfig
   http?: HTTPConfig
   web_runtime?: WebRuntimeConfig

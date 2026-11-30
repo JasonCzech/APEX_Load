@@ -15,6 +15,8 @@ import { isValidDurationInput } from '../utils/timeUtils'
 import CreateTestCapacityPreview from './CreateTestCapacityPreview'
 import CreateTestGoalSettings from './CreateTestGoalSettings'
 import CreateTestGroupsEditor from './CreateTestGroupsEditor'
+import { collectScriptTransactionNames } from './scriptEditorRuntimeSettingsModel'
+import { MAX_TRANSACTION_SLA_ENTRIES } from './scriptTransactionSlaModel'
 import TransactionResponseTimeSLASettings from './TransactionResponseTimeSLASettings'
 import { allocateTransactionSlaGroupKey, allocateTransactionSlaGroupKeys, resizeTransactionSlaGroupKeys } from './transactionSlaDraft'
 import CreateTestRuntimeOverrides from './CreateTestRuntimeOverrides'
@@ -130,6 +132,7 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
   useEffect(() => () => policyCheckAbortRef.current?.abort(), [])
   const [telemetryPolicyRefresh, setTelemetryPolicyRefresh] = useState(0)
   const [telemetryBudgetPolicyRefresh, setTelemetryBudgetPolicyRefresh] = useState(0)
+  const [runtimeOverrideError, setRuntimeOverrideError] = useState('')
   useEffect(() => {
     mountedRef.current = true
     return () => { mountedRef.current = false }
@@ -319,6 +322,7 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
     setCreateNeedsNewIntent('')
     if (monitorEditorError) { setError(monitorEditorError); return false }
     if (slaEditorError) { setError(slaEditorError); return false }
+    if (runtimeOverrideError) { setError(runtimeOverrideError); return false }
     if (elasticMonitorConflict) { setError('Turn legacy Elastic log capture off or remove the conflicting run-bound source before launching.'); return false }
     if (captureNeedsReview) { setError('Review the unavailable capture connection, retry, or explicitly turn capture off before launching.'); return false }
     // A chosen (or kept) telemetry acceptance or budget policy the project no
@@ -684,17 +688,28 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
             generatorInventory={generatorInventory}
             availableLabels={availableLabels}
             testRuntimeSettings={runtimeSettings}
+            legacyScenarioBlanketMs={goalConfig.transaction_response_time_sla_ms}
             draftScope={`${revisionContext?.projectId ?? projectId ?? ''}:${revisionContext?.scenarioId ?? 'new'}`}
           />
 
 			<TransactionResponseTimeSLASettings
 				defaultMs={goalConfig.transaction_response_time_sla_ms}
-				groups={groups.map((group, index) => ({
-					id: slaGroupKeys[index],
-					name: group.name || `Group ${index + 1}`,
-					scriptName: scripts.find(script => script.id === group.scriptId)?.name,
-					overrideMs: group.transactionResponseTimeSlaMs,
-				}))}
+				draftScope={`${revisionContext?.projectId ?? projectId ?? ''}:${revisionContext?.scenarioId ?? 'new'}`}
+				scenarioRuntimeSettings={runtimeSettings}
+				onScenarioRuntimeSettingsChange={next => replaceRuntimeSettings(next ?? { log_level: '', auto_transactions: '' })}
+				onGroupRuntimeSettingsChange={(index, next) => updateGroup(index, { runtimeSettings: next })}
+				groups={groups.map((group, index) => {
+					const script = scripts.find(candidate => candidate.id === group.scriptId)
+					return {
+						id: slaGroupKeys[index],
+						name: group.name || `Group ${index + 1}`,
+						scriptName: script?.name,
+						overrideMs: group.transactionResponseTimeSlaMs,
+						scriptConfig: script?.script?.config,
+						emittingTransactionNames: script?.script ? collectScriptTransactionNames(script.script).slice(0, MAX_TRANSACTION_SLA_ENTRIES) : undefined,
+						runtimeSettings: group.runtimeSettings,
+					}
+				})}
 				onDefaultChange={value => updateGoalConfig('transaction_response_time_sla_ms', value)}
 				onGroupOverrideChange={(index, value) => updateGroup(index, { transactionResponseTimeSlaMs: value })}
 				onValidationChange={message => setSlaEditorError(message || '')}
@@ -729,6 +744,15 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
             draftScope={`${revisionContext?.projectId ?? projectId ?? ''}:${revisionContext?.scenarioId ?? 'new'}`}
             runtimeSettings={runtimeSettings}
             groupProtocols={groups.map(group => scripts.find(script => script.id === group.scriptId)?.protocol)}
+            memberGroups={groups.map(group => {
+              const script = scripts.find(candidate => candidate.id === group.scriptId)
+              return {
+                scriptConfig: script?.script?.config,
+                emittingTransactionNames: script?.script ? collectScriptTransactionNames(script.script).slice(0, MAX_TRANSACTION_SLA_ENTRIES) : undefined,
+              }
+            })}
+            legacyScenarioBlanketMs={goalConfig.transaction_response_time_sla_ms}
+            onValidationChange={err => setRuntimeOverrideError(err || '')}
             onReplaceRuntimeSettings={replaceRuntimeSettings}
           />
 
@@ -746,14 +770,14 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
                 releaseOwnGuardRef.current = null
                 onCreated(replayedRun)
               }}>Open run</button>
-              <button type="button" className="btn btn-sm btn-secondary" disabled={loading} onClick={saveAsNew}>Save as new</button>
+              <button type="button" className="btn btn-sm btn-secondary" disabled={loading || Boolean(monitorEditorError) || Boolean(slaEditorError) || Boolean(runtimeOverrideError)} onClick={saveAsNew}>Save as new</button>
             </p>
           )}
           {error && <p className="form-error" role="alert">
             {error}
             {/* The replay notice above carries its own Save as new. */}
             {createNeedsNewIntent && error === createNeedsNewIntent && !replayedRun && (
-              <button type="button" className="btn btn-sm btn-secondary" disabled={loading} onClick={saveAsNew}>Save as new</button>
+              <button type="button" className="btn btn-sm btn-secondary" disabled={loading || Boolean(monitorEditorError) || Boolean(slaEditorError) || Boolean(runtimeOverrideError)} onClick={saveAsNew}>Save as new</button>
             )}
           </p>}
 
@@ -764,7 +788,7 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={loading || captureNeedsReview || elasticMonitorConflict || Boolean(monitorEditorError) || Boolean(slaEditorError) || groups.every((g) => !g.scriptId)}
+              disabled={loading || captureNeedsReview || elasticMonitorConflict || Boolean(monitorEditorError) || Boolean(slaEditorError) || Boolean(runtimeOverrideError) || groups.every((g) => !g.scriptId)}
             >
               {loading ? loadingLabel : `${submitLabel} (${groups.length} group${groups.length > 1 ? 's' : ''})`}
             </button>

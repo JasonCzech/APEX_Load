@@ -165,10 +165,11 @@ type TestGroupRuntimeSettingsView struct {
 	// ScriptSettings is the base script's own configuration before any overrides.
 	ScriptSettings *RuntimeSettingsOverride `json:"script_settings,omitempty"`
 	// EffectiveSettings is the compiled configuration this run will execute.
-	EffectiveSettings     *RuntimeSettingsOverride        `json:"effective_settings,omitempty"`
-	ImportedRuntimeSource *TestGroupImportedRuntimeSource `json:"imported_runtime_source,omitempty"`
-	ProjectID             string                          `json:"-"`
-	TestName              string                          `json:"-"`
+	EffectiveSettings        *RuntimeSettingsOverride        `json:"effective_settings,omitempty"`
+	EmittingTransactionNames []string                        `json:"emitting_transaction_names,omitempty"`
+	ImportedRuntimeSource    *TestGroupImportedRuntimeSource `json:"imported_runtime_source,omitempty"`
+	ProjectID                string                          `json:"-"`
+	TestName                 string                          `json:"-"`
 }
 
 type TestGroupImportedRuntimeDisposition struct {
@@ -576,6 +577,12 @@ func (tr *TestRunner) GetTestGroupRuntimeSettingsView(id string, groupName strin
 	if provenanceScript == nil {
 		provenanceScript = compiledScript
 	}
+	if emitting := dsl.EmittingTransactionNames(provenanceScript); len(emitting) > 0 {
+		if len(emitting) > dsl.MaxTransactionSLAEntries {
+			emitting = emitting[:dsl.MaxTransactionSLAEntries]
+		}
+		view.EmittingTransactionNames = emitting
+	}
 	view.ImportedRuntimeSource = projectTestGroupImportedRuntimeSource(provenanceScript)
 	return view, nil
 }
@@ -721,23 +728,28 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 			iterations = nil
 		}
 	}
+	var scenarioSLABlanket *float64
+	if test.GoalConfig != nil {
+		scenarioSLABlanket = cloneFloat64Ptr(test.GoalConfig.TransactionResponseTimeSLAMs)
+	}
 	entry := CreateGroupEntry{
-		Name:                         oldGroup.Name,
-		ScriptID:                     oldGroup.ScriptID,
-		Role:                         oldGroup.Role,
-		VUsers:                       oldGroup.VUsers,
-		RampUp:                       oldGroup.RampUp,
-		RampDown:                     oldGroup.RampDown,
-		StartOffset:                  oldGroup.StartOffset,
-		Stages:                       cloneLoadStages(oldGroup.Stages),
-		Iterations:                   iterations,
-		RuntimeSettings:              merged,
-		Assignment:                   cloneGeneratorAssignmentSettings(oldGroup.Assignment),
-		InitStrategy:                 oldGroup.Initialization,
-		TransactionResponseTimeSLAMs: cloneFloat64Ptr(oldGroup.TransactionResponseTimeSLAMs),
-		dataBindings:                 cloneScenarioDataPoolBindings(test.DataPools),
-		runtimeSecretScope:           test.ID,
-		iterationCompletion:          test.TerminationMode == dsl.TerminationIterations,
+		Name:                                 oldGroup.Name,
+		ScriptID:                             oldGroup.ScriptID,
+		Role:                                 oldGroup.Role,
+		VUsers:                               oldGroup.VUsers,
+		RampUp:                               oldGroup.RampUp,
+		RampDown:                             oldGroup.RampDown,
+		StartOffset:                          oldGroup.StartOffset,
+		Stages:                               cloneLoadStages(oldGroup.Stages),
+		Iterations:                           iterations,
+		RuntimeSettings:                      merged,
+		Assignment:                           cloneGeneratorAssignmentSettings(oldGroup.Assignment),
+		InitStrategy:                         oldGroup.Initialization,
+		TransactionResponseTimeSLAMs:         cloneFloat64Ptr(oldGroup.TransactionResponseTimeSLAMs),
+		scenarioTransactionResponseTimeSLAMs: scenarioSLABlanket,
+		dataBindings:                         cloneScenarioDataPoolBindings(test.DataPools),
+		runtimeSecretScope:                   test.ID,
+		iterationCompletion:                  test.TerminationMode == dsl.TerminationIterations,
 		// A plan entry run keeps its root row's plain usernames literal, as
 		// creation and restore compile it.
 		literalRuntimeIdentities: managedTestLiteralRuntimeIdentities(test),
@@ -2184,6 +2196,8 @@ func runtimeSettingsFieldValue(settings *RuntimeSettingsOverride, field string) 
 		return settings.BaseURL
 	case "results":
 		return nilIfNilPointer(settings.Results)
+	case "transaction_sla":
+		return nilIfNilPointer(settings.TransactionSLA)
 	case "log":
 		return nilIfNilPointer(settings.Log)
 	case "run_logic":

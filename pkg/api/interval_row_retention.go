@@ -502,6 +502,8 @@ type archiveHistoryRow struct {
 	ErrorPct            float64                                `json:"error_pct"`
 	TotalTx             int64                                  `json:"total_transactions"`
 	TotalErrors         int64                                  `json:"total_errors"`
+	SLAEligible         *int64                                 `json:"sla_eligible,omitempty"`
+	SLAMissed           *int64                                 `json:"sla_missed,omitempty"`
 	P50Ms               float64                                `json:"p50_ms"`
 	P90Ms               float64                                `json:"p90_ms"`
 	P95Ms               float64                                `json:"p95_ms"`
@@ -614,6 +616,8 @@ func archiveHistoryRowToLiveMetrics(row *archiveHistoryRow) *LiveMetrics {
 		ErrorPct:            row.ErrorPct,
 		TotalTx:             row.TotalTx,
 		TotalErrors:         row.TotalErrors,
+		SLAEligible:         cloneInt64Ptr(row.SLAEligible),
+		SLAMissed:           cloneInt64Ptr(row.SLAMissed),
 		P50Ms:               row.P50Ms,
 		P90Ms:               row.P90Ms,
 		P95Ms:               row.P95Ms,
@@ -663,7 +667,15 @@ func archiveIntervalTransactionsToLive(records map[string]*IntervalTransactionMe
 		if record == nil {
 			continue
 		}
-		transactions[name] = &TxMetrics{Name: record.Name, TPS: record.TPS, Count: record.Count, Errors: record.Errors, AvgMs: record.AvgMs}
+		transactions[name] = &TxMetrics{
+			Name:        record.Name,
+			TPS:         record.TPS,
+			Count:       record.Count,
+			Errors:      record.Errors,
+			SLAEligible: cloneInt64Ptr(record.SLAEligible),
+			SLAMissed:   cloneInt64Ptr(record.SLAMissed),
+			AvgMs:       record.AvgMs,
+		}
 	}
 	if len(transactions) == 0 {
 		return nil

@@ -13,8 +13,14 @@ import {
   YAxis,
 } from 'recharts'
 
-import type { GoalConfig, MetricsHistoryPoint } from '../../types'
+import type { GoalConfig, MetricsHistoryPoint, TransactionResponseTimeSLAResult } from '../../types'
 import { chartTooltipContentStyle, chartTooltipLabelStyle } from '../chartTooltipTheme'
+import {
+  resolveSharedSlaBreachBudgetPct,
+  resolveTransactionSlaTooltipSummary,
+  type TransactionSlaPolicyMap,
+} from '../testExecutionChartModel'
+import { formatFixed } from '../../utils/numberFormat'
 import {
   transactionChartSeriesKey,
   transactionChartSeriesNames,
@@ -70,6 +76,8 @@ interface Props {
   runId?: string
   baselineId?: string
   startedAt?: string
+  slaPoliciesByGroup?: TransactionSlaPolicyMap
+  slaResults?: ReadonlyArray<TransactionResponseTimeSLAResult>
 }
 
 const seriesColor = (index: number) => `var(--chart-${(index % 6) + 1})`
@@ -90,6 +98,9 @@ const LaneChart = memo(function LaneChart({
   baselineId,
   annotations,
   overlayBands = [],
+  slaTransactionNames = [],
+  slaPoliciesByGroup,
+  slaResults,
 }: {
   lane: TimelineGraph
   annotations?: TimelineAnnotation[]
@@ -104,6 +115,9 @@ const LaneChart = memo(function LaneChart({
   onRemove: (id: string) => void
   runId?: string
   baselineId?: string
+  slaTransactionNames?: string[]
+  slaPoliciesByGroup?: TransactionSlaPolicyMap
+  slaResults?: ReadonlyArray<TransactionResponseTimeSLAResult>
 }) {
   const transactionScoped = transactions !== undefined && graphSupportsTransactions(lane)
   const series = lane.series.flatMap((item, index) => {
@@ -128,11 +142,24 @@ const LaneChart = memo(function LaneChart({
           {
             key: item.key,
             name: item.name,
-            color: seriesColor(index),
+            color: lane.id === 'slaMisses' ? 'var(--text-muted)' : seriesColor(index),
             dash: item.key === 'targetTps' ? '4 4' : undefined,
           },
         ]
       : []
+    if (lane.id === 'slaMisses' && item.transactionMetric === 'slaMissPct') {
+      for (const name of slaTransactionNames) {
+        const key = transactionChartSeriesKey(name, 'slaMissPct')
+        if (!metricKeys.has(key)) continue
+        const presentation = transactionChartSeriesPresentation(name)
+        result.push({
+          key,
+          name,
+          color: presentation.color,
+          dash: presentation.strokeDasharray,
+        })
+      }
+    }
     if (showBaseline && item.baselineKey && metricKeys.has(item.baselineKey))
       result.push({ key: item.baselineKey, name: `Baseline · ${item.name}`, color: seriesColor(index), dash: '5 4' })
     return result
@@ -158,7 +185,19 @@ const LaneChart = memo(function LaneChart({
     })
   }, [data, keySignature, width])
   const singlePoints = new Set(series.filter(item => chartRows.filter(point => Number.isFinite(point[item.key])).length === 1).map(item => item.key))
-  // Whole-run thresholds and bands are not transaction-specific evidence.
+  // Whole-run thresholds and bands are not transaction-specific evidence; a
+  // single selected transaction shows its own SLA target when active groups agree.
+  const isLatencyLane = lane.id === 'latency' || lane.id === 'p50' || lane.id === 'p90' || lane.id === 'p95' || lane.id === 'p99'
+  const singleTxTarget = transactionScoped && isLatencyLane && transactions?.length === 1
+    ? resolveTransactionSlaTooltipSummary(transactions[0], slaPoliciesByGroup, slaResults)
+    : undefined
+  const slaBreachBudget = lane.id === 'slaMisses'
+    ? resolveSharedSlaBreachBudgetPct(
+        transactionScoped ? (transactions ?? []) : slaTransactionNames,
+        slaPoliciesByGroup,
+        slaResults,
+      )
+    : undefined
   const sla = transactionScoped
     ? undefined
     : lane.id === 'latency' || lane.id === 'p95'
@@ -195,7 +234,7 @@ const LaneChart = memo(function LaneChart({
               <ComposedChart data={chartRows} syncId="metrics" syncMethod={nearestTimelineTick} margin={{ top: 14, right: 24, bottom: 8, left: 4 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
                 <XAxis dataKey={timed ? 'timestampMs' : 'time'} type={timed ? 'number' : 'category'} domain={timed ? [data[0].timestampMs!, data[data.length - 1].timestampMs!] : undefined} tickFormatter={timed ? value => new Date(Number(value)).toLocaleTimeString() : undefined} stroke="var(--text-muted)" fontSize={11} minTickGap={28} />
-                <YAxis stroke="var(--text-muted)" fontSize={11} width={48} domain={[0, 'auto']} />
+                <YAxis stroke="var(--text-muted)" fontSize={11} width={48} domain={lane.id === 'slaMisses' ? [0, 100] : [0, 'auto']} />
                 <Tooltip
                   labelFormatter={value => timed ? new Date(Number(value)).toLocaleTimeString() : String(value)}
                   formatter={(value, name) => [
@@ -249,6 +288,32 @@ const LaneChart = memo(function LaneChart({
                     label={{
                       value: lane.id === 'errors' ? 'Error SLA' : 'P95 SLA',
                       fill: 'var(--danger)',
+                      fontSize: 11,
+                    }}
+                  />
+                )}
+                {slaBreachBudget && (
+                  <ReferenceLine
+                    y={slaBreachBudget.maxMissPct}
+                    stroke="var(--warning)"
+                    strokeDasharray="4 3"
+                    ifOverflow="extendDomain"
+                    label={{
+                      value: `Budget (${formatFixed(slaBreachBudget.maxMissPct, slaBreachBudget.maxMissPct % 1 === 0 ? 0 : 2)}%)`,
+                      fill: 'var(--text-secondary)',
+                      fontSize: 11,
+                    }}
+                  />
+                )}
+                {singleTxTarget && (
+                  <ReferenceLine
+                    y={singleTxTarget.thresholdMs}
+                    stroke="var(--warning)"
+                    strokeDasharray="4 3"
+                    ifOverflow="extendDomain"
+                    label={{
+                      value: `SLA ≤ ${singleTxTarget.thresholdMs.toLocaleString()} ms`,
+                      fill: 'var(--text-secondary)',
                       fontSize: 11,
                     }}
                   />
@@ -347,10 +412,25 @@ function TimelineWindowSlider({ data, startIndex, endIndex, onChange }: {
   )
 }
 
-export default function SynchronizedTimeline({ data, annotations, overlays, onOverlaySelect, goalConfig, loading, error, showBaseline, runId, baselineId, startedAt }: Props) {
+export default function SynchronizedTimeline({
+  data,
+  annotations,
+  overlays,
+  onOverlaySelect,
+  goalConfig,
+  loading,
+  error,
+  showBaseline,
+  runId,
+  baselineId,
+  startedAt,
+  slaPoliciesByGroup,
+  slaResults,
+}: Props) {
   const controlsId = useId()
   const [zoomState, dispatchZoom] = useReducer(timelineZoomReducer, initialTimelineZoomState)
   const [visibleLanes, setVisibleLanes] = useState(() => new Set(DEFAULT_TIMELINE_GRAPHS))
+  const [userRemovedSlaLane, setUserRemovedSlaLane] = useState(false)
   const [visibleTransactions, setVisibleTransactions] = useState<Set<string>>(() => new Set())
   const [selectedOnly, setSelectedOnly] = useState(false)
   const [panel, setPanel] = useState<'graphs' | 'transactions' | null>(null)
@@ -369,6 +449,23 @@ export default function SynchronizedTimeline({ data, annotations, overlays, onOv
   )
   const overlayBands = useMemo(() => timelineOverlayBands(overlays, visibleData, point => timed ? point.timestampMs! : point.time), [overlays, visibleData, timed])
   const transactionNames = useMemo(() => transactionChartSeriesNames(data), [data])
+  const slaTransactionNames = useMemo(() => transactionChartSeriesNames(data, 'slaEligible'), [data])
+  const hasSlaMissData = useMemo(() => {
+    const slaGraph = TIMELINE_GRAPHS.find(graph => graph.id === 'slaMisses')
+    return Boolean(slaGraph && graphHasData(slaGraph, metricKeys))
+  }, [metricKeys])
+  useEffect(() => {
+    setUserRemovedSlaLane(false)
+  }, [runId])
+  useEffect(() => {
+    if (!hasSlaMissData || userRemovedSlaLane) return
+    setVisibleLanes(current => {
+      if (current.has('slaMisses') || current.size >= MAX_TIMELINE_GRAPHS) return current
+      const next = new Set(current)
+      next.add('slaMisses')
+      return next
+    })
+  }, [hasSlaMissData, userRemovedSlaLane])
   const selectedTransactions = useMemo(
     () => transactionNames.filter((name) => visibleTransactions.has(name)),
     [transactionNames, visibleTransactions],
@@ -384,8 +481,13 @@ export default function SynchronizedTimeline({ data, annotations, overlays, onOv
   const toggleGraph = useCallback((id: string) =>
     setVisibleLanes((current) => {
       const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else if (next.size < MAX_TIMELINE_GRAPHS) next.add(id)
+      if (next.has(id)) {
+        next.delete(id)
+        if (id === 'slaMisses') setUserRemovedSlaLane(true)
+      } else if (next.size < MAX_TIMELINE_GRAPHS) {
+        next.add(id)
+        if (id === 'slaMisses') setUserRemovedSlaLane(false)
+      }
       return next
     }), [])
   const toggleTransaction = (name: string) =>
@@ -477,7 +579,10 @@ export default function SynchronizedTimeline({ data, annotations, overlays, onOv
             <button
               type="button"
               className="btn btn-sm btn-ghost"
-              onClick={() => setVisibleLanes(new Set(DEFAULT_TIMELINE_GRAPHS))}
+              onClick={() => {
+                setUserRemovedSlaLane(false)
+                setVisibleLanes(new Set(hasSlaMissData ? [...DEFAULT_TIMELINE_GRAPHS, 'slaMisses'] : DEFAULT_TIMELINE_GRAPHS))
+              }}
             >
               Restore defaults
             </button>
@@ -651,6 +756,9 @@ export default function SynchronizedTimeline({ data, annotations, overlays, onOv
             baselineId={baselineId}
             annotations={annotations}
             overlayBands={overlayBands}
+            slaTransactionNames={slaTransactionNames}
+            slaPoliciesByGroup={slaPoliciesByGroup}
+            slaResults={slaResults}
           />
         ))}
         {visibleLanes.size === 0 && (

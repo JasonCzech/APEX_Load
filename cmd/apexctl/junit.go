@@ -111,6 +111,15 @@ func buildJUnitReport(in junitInput) junitTestsuites {
 				Name: fmt.Sprintf("transaction_sla_rule.%d", index), Value: string(encoded),
 			})
 		}
+		for index, result := range in.sla.TransactionResponseTimeSLAResults {
+			encoded, err := json.Marshal(result)
+			if err != nil {
+				continue
+			}
+			suite.Properties = append(suite.Properties, junitProperty{
+				Name: fmt.Sprintf("transaction_response_time_sla.%d", index), Value: string(encoded),
+			})
+		}
 	}
 
 	// Execution testcase: a transport/runtime error is an "error" (the test

@@ -96,7 +96,9 @@ func buildRuntimeSettingsReviewForScript(scope string, scriptID string, group st
 		}
 	}
 
-	for _, warning := range validationWarnings(script) {
+	warnings := validationWarnings(script)
+	warnings = append(warnings, dsl.TransactionSLAUnmatchedNameWarnings(script)...)
+	for _, warning := range warnings {
 		finding := runtimeSettingWarningFinding(scope, scriptID, group, script, warning)
 		review.Findings = append(review.Findings, finding)
 		review.Warnings = append(review.Warnings, warning)

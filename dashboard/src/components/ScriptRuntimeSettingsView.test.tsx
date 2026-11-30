@@ -1814,7 +1814,7 @@ describe('ScriptRuntimeSettingsView transaction and phase SLA rules', () => {
     const onUpdateField = renderErrorsSection(script)
     const group = container.querySelector<HTMLElement>('[data-testid="script-transaction-sla-rules"]')
     expect(group).not.toBeNull()
-    expect(group?.textContent).toContain('Transaction & phase SLA rules')
+    expect(group?.textContent).toContain('End-of-run aggregate SLA rules')
 
     const options = Array.from(group!.querySelectorAll<HTMLOptionElement>('datalist option')).map(option => option.value)
     expect(options).toEqual(['Login', 'Browse_Catalog', 'Place_Order', 'Logout'])

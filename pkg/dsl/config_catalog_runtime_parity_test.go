@@ -111,6 +111,7 @@ func TestConfigCatalogDefaultsMatchRuntimeBehavior(t *testing.T) {
 		{"config.results.protocol_mix.max_fallback_ratio", DefaultProtocolMixMaxRatio},
 		{"config.results.protocol_mix.max_quic_failure_ratio", DefaultProtocolMixMaxRatio},
 		{"config.results.protocol_mix.min_samples", DefaultProtocolMixMinSamples},
+		{"config.transaction_sla.default_required_met_pct", DefaultTransactionSLARequiredMetPct},
 		{"config.grpc.max_recv_msg_size", MaxGRPCStreamBytes},
 	} {
 		if got := catalogEntry(t, tc.path).Default; got != tc.want {
@@ -873,6 +874,7 @@ var reviewedCatalogDefaults = map[string]string{
 	"config.think_time.min_percent":                           "0",
 	"config.think_time.multiplier":                            "1",
 	"config.think_time.std_ms":                                "0",
+	"config.transaction_sla.default_required_met_pct":         "95",
 	"config.web_runtime.data_formatting.auto_detect":          "false",
 	"config.web_runtime.network_simulation.bandwidth_kbps":    "0",
 	"config.web_runtime.network_simulation.jitter_ms":         "0",

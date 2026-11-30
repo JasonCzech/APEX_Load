@@ -99,6 +99,35 @@ describe('run table rows', () => {
     const snapshot = { Login: { name: 'Login', tps: 3, count: 3, errors: 0, avg_ms: 10, p50_ms: 1, p90_ms: 1, p99_ms: 1 } } as never
     expect(buildTransactionRunRows({ transactions: {} } as never, snapshot).map(row => row.name)).toEqual(['Login'])
   })
+
+  it('attaches cumulative transaction SLA targets and miss percentages per group', () => {
+    const metrics = {
+      transactions: {
+        Checkout: { name: 'Checkout', tps: 5, count: 10, errors: 0, avg_ms: 120, p50_ms: 90, p90_ms: 150, p99_ms: 210, groups: ['buyers'] },
+      },
+      transaction_response_time_sla: [
+        {
+          group: 'buyers',
+          transaction: 'Checkout',
+          threshold_ms: 500,
+          threshold_source: 'script',
+          total_count: 10,
+          eligible_success_count: 10,
+          excluded_error_count: 0,
+          missed_count: 2,
+          missed_pct: 20,
+          met_pct: 80,
+          required_met_pct: 95,
+          status: 'fail',
+        },
+      ],
+    } as never
+    const [row] = buildTransactionRunRows(metrics)
+    expect(row.slaThresholdMs).toBe(500)
+    expect(row.slaMissedPct).toBe(20)
+    expect(row.slaEligibleCount).toBe(10)
+    expect(row.slaStatus).toBe('fail')
+  })
 })
 
 describe('transactionTableSections', () => {

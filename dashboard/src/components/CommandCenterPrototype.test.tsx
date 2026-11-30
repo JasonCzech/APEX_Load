@@ -4167,4 +4167,163 @@ describe('CommandCenterPrototype', () => {
     await click(generatorHeaderBtn)
     expect(container.querySelector('.command-table-surface [role="status"]')?.textContent).toContain('Sorted infrastructure by Generator, ascending.')
   })
+
+  it('scopes Graph Wall SLA policies, fleet counts, and SLA rows when hiding groups', async () => {
+    const slaData: MetricsHistoryPoint[] = [
+      {
+        time: '10:00:00',
+        timestampMs: 1_000,
+        vusers: 10,
+        tps: 8,
+        avgMs: 90,
+        p50: 80,
+        p90: 110,
+        p99: 150,
+        errorPct: 0,
+        slaEligible: 10,
+        slaMissed: 2,
+        slaMissPct: 20,
+        Checkout_vusers: 5,
+        Checkout_tps: 4,
+        Checkout_avgMs: 80,
+        Checkout_transactions: 5,
+        Checkout_errors: 0,
+        [transactionChartSeriesKey('Buy', 'tps')]: 4,
+        [transactionChartSeriesKey('Buy', 'slaEligible')]: 5,
+        [transactionChartSeriesKey('Buy', 'slaMissed')]: 1,
+        [transactionChartSeriesKey('Buy', 'slaMissPct')]: 20,
+      },
+    ]
+
+    const [scopedPoint] = selectedGroupLoadImpactData(slaData, [
+      {
+        key: '0:NoSlaGroup',
+        name: 'NoSlaGroup',
+        protocol: 'http',
+        role: 'load',
+        current: 5,
+        target: 5,
+        targetVusers: 5,
+        targetMode: 'vusers',
+        tps: 4,
+        rate: 4,
+        art: 80,
+        p95: 80,
+        errorPct: 0,
+        p99: 90,
+        attempts: 5,
+        errors: 0,
+        color: '#888888',
+      },
+    ])
+    expect(scopedPoint.slaEligible).toBeUndefined()
+    expect(scopedPoint.slaMissed).toBeUndefined()
+    expect(scopedPoint.slaMissPct).toBeUndefined()
+    expect((scopedPoint as Record<string, unknown>)[transactionChartSeriesKey('Buy', 'slaMissPct')]).toBeUndefined()
+
+    const scopedTest: TestSummary = {
+      id: 'cc-sla-group-scope',
+      name: 'CC SLA Group Scope',
+      status: 'RUNNING',
+      duration: '5m',
+      total_vusers: 10,
+      groups: [
+        {
+          name: 'SlaGroup',
+          protocol: 'http',
+          script_id: 's1',
+          script_name: 'S1',
+          vusers: 5,
+          resolved_transaction_sla: {
+            default_required_met_pct: 95,
+            transactions: { Buy: { name: 'Buy', threshold_ms: 100, required_met_pct: 95, threshold_source: 'script' } },
+          },
+        },
+        {
+          name: 'PlainGroup',
+          protocol: 'http',
+          script_id: 's2',
+          script_name: 'S2',
+          vusers: 5,
+          resolved_transaction_sla: null,
+        },
+      ],
+      live_metrics: {
+        timestamp: '2026-06-08T13:10:00Z',
+        active_vusers: 10,
+        tps: 8,
+        avg_response_ms: 90,
+        error_pct: 0,
+        total_transactions: 10,
+        total_errors: 0,
+        p50_ms: 80,
+        p90_ms: 110,
+        p95_ms: 120,
+        p99_ms: 150,
+        sla_eligible: 10,
+        sla_missed: 2,
+        transaction_response_time_sla: [
+          {
+            group: 'SlaGroup',
+            transaction: 'Buy',
+            threshold_ms: 100,
+            threshold_source: 'script',
+            total_count: 10,
+            eligible_success_count: 10,
+            excluded_error_count: 0,
+            missed_count: 2,
+            missed_pct: 20,
+            met_pct: 80,
+            required_met_pct: 95,
+            status: 'fail',
+          },
+        ],
+        groups: {
+          SlaGroup: { name: 'SlaGroup', vusers: 5, tps: 4, transactions: 5, errors: 0, avg_response_ms: 90, p50_ms: 80, p90_ms: 110, p95_ms: 120, p99_ms: 150 },
+          PlainGroup: { name: 'PlainGroup', vusers: 5, tps: 4, transactions: 5, errors: 0, avg_response_ms: 40, p50_ms: 35, p90_ms: 45, p95_ms: 50, p99_ms: 60 },
+        },
+        transactions: {
+          Buy: { name: 'Buy', count: 5, errors: 0, avg_ms: 90, p50_ms: 80, p90_ms: 110, p99_ms: 150, tps: 4, sla_eligible: 5, sla_missed: 1 },
+        },
+      },
+      created_at: '2026-06-08T13:09:00Z',
+    }
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }))
+
+    await act(async () => {
+      root.render(
+        <CommandCenterPrototype
+          testId={scopedTest.id}
+          initialTest={scopedTest}
+        />,
+      )
+    })
+    await act(async () => {})
+
+    const clickEl = async (el: Element) => {
+      await act(async () => {
+        el.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+    }
+    const wallBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Graph Wall')!
+    await clickEl(wallBtn)
+    const optionsTab = Array.from(container.querySelectorAll('[role="tab"]')).find(tab => tab.textContent?.includes('Options'))!
+    await clickEl(optionsTab)
+    const threeByThree = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '3x3')!
+    await clickEl(threeByThree)
+    expect(container.querySelector('[data-chart-id="sla_misses"]')).not.toBeNull()
+
+    const groupsTab = Array.from(container.querySelectorAll('[role="tab"]')).find(tab => tab.textContent?.startsWith('Groups'))!
+    await clickEl(groupsTab)
+
+    // Hide SlaGroup so only PlainGroup remains -> sla_misses chart must disappear.
+    const hideSlaGroup = container.querySelector<HTMLButtonElement>('button[aria-label="SlaGroup graph visibility"]')!
+    await clickEl(hideSlaGroup)
+    expect(container.querySelector('[data-chart-id="sla_misses"]')).toBeNull()
+
+    // Also hide PlainGroup -> zero visible groups must still hide sla_misses (not fall back to all groups).
+    const hidePlainGroup = container.querySelector<HTMLButtonElement>('button[aria-label="PlainGroup graph visibility"]')!
+    await clickEl(hidePlainGroup)
+    expect(container.querySelector('[data-chart-id="sla_misses"]')).toBeNull()
+  })
 })

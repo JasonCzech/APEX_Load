@@ -18,6 +18,7 @@ import type { BarShapeProps } from 'recharts'
 import { RunArchiveReport } from '../types'
 import ExportableChart from './ExportableChart'
 import { type ChartExportColumn } from './exportableChartUtils'
+import { computeSlaMissPct, transactionChartSeriesPresentation } from './transactionChartSeries'
 
 const ACCENT = 'var(--accent, #0f766e)'
 const ACCENT_2 = 'var(--warning-text, #b45309)'
@@ -141,6 +142,55 @@ export default function ReportCharts({ report, population = 'action' }: Props) {
 
   const hasTarget = useMemo(() => timeline.some((point) => point.target > 0), [timeline])
 
+  const slaTimelineModel = useMemo(() => {
+    const rawTimeline = report.summary_timeline || []
+    let hasSlaData = false
+    const txNameSet = new Set<string>()
+    for (const point of rawTimeline) {
+      if (typeof point.sla_eligible === 'number' && Number.isFinite(point.sla_eligible)
+        && typeof point.sla_missed === 'number' && Number.isFinite(point.sla_missed)) {
+        hasSlaData = true
+      }
+      for (const [fallbackName, tx] of Object.entries(point.transactions || {})) {
+        const name = tx?.name?.trim() || fallbackName
+        if (!name) continue
+        if (typeof tx?.sla_eligible === 'number' && Number.isFinite(tx.sla_eligible)
+          && typeof tx?.sla_missed === 'number' && Number.isFinite(tx.sla_missed)) {
+          hasSlaData = true
+          txNameSet.add(name)
+        }
+      }
+    }
+    if (!hasSlaData) return { rows: [], txNames: [] as string[], columns: [] as ChartExportColumn<Record<string, string | number | undefined>>[] }
+    const txNames = Array.from(txNameSet).sort((a, b) => a.localeCompare(b)).slice(0, 12)
+    const txDataKey = (name: string) => `tx_${encodeURIComponent(name)}`
+    const rows = rawTimeline.map((point) => {
+      const fleetPct = computeSlaMissPct(point.sla_eligible, point.sla_missed)
+      const row: Record<string, string | number | undefined> = {
+        label: clock(point.timestamp),
+        slaMissPct: fleetPct !== undefined ? round(fleetPct) : undefined,
+      }
+      for (const txName of txNames) {
+        const entry = point.transactions?.[txName] ?? Object.entries(point.transactions || {}).find(([, v]) => v?.name?.trim() === txName)?.[1]
+        const txPct = entry ? computeSlaMissPct(entry.sla_eligible, entry.sla_missed) : undefined
+        if (txPct !== undefined) {
+          row[txDataKey(txName)] = round(txPct)
+        }
+      }
+      return row
+    })
+    const columns: ChartExportColumn<Record<string, string | number | undefined>>[] = [
+      { key: 'time', label: 'Time', value: row => row.label ?? '' },
+      { key: 'sla_miss_pct', label: 'All SLA transactions (%)', value: row => row.slaMissPct ?? '' },
+      ...txNames.map(txName => ({
+        key: `tx_${txName}`,
+        label: `${txName} SLA misses (%)`,
+        value: (row: Record<string, string | number | undefined>) => row[txDataKey(txName)] ?? '',
+      })),
+    ]
+    return { rows, txNames, columns, txDataKey }
+  }, [report.summary_timeline])
+
   const actionBars = useMemo(() => buildActionBars(report, population), [report, population])
   const actionTotal = useMemo(() => actionEntries(report, population).length, [report, population])
   const runAverageMs = round((report.metric_populations ? report.metric_populations[population]?.avg_response_ms : report.overview?.avg_response_ms) ?? 0)
@@ -195,6 +245,36 @@ export default function ReportCharts({ report, population = 'action' }: Props) {
               </LineChart>
             </ResponsiveContainer>
           </ExportableChart>
+
+          {slaTimelineModel.rows.length >= 2 && (
+            <ExportableChart definitionId="report-sla-misses" title="SLA misses (%)" description="Share of eligible successful transactions exceeding their response-time SLA target over time." rows={slaTimelineModel.rows} columns={slaTimelineModel.columns}>
+              <ResponsiveContainer width="100%" height={220}>
+                <LineChart data={slaTimelineModel.rows} margin={{ top: 8, right: 16, bottom: 4, left: 0 }}>
+                  <CartesianGrid stroke={GRID} strokeDasharray="4 4" />
+                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: INK }} stroke={GRID} minTickGap={32} />
+                  <YAxis tick={{ fontSize: 11, fill: INK }} stroke={GRID} width={48} domain={[0, 100]} />
+                  <Tooltip contentStyle={tooltipStyle} />
+                  <Line type="monotone" dataKey="slaMissPct" name="All SLA transactions" stroke={INK} strokeWidth={2} dot={false} isAnimationActive={false} />
+                  {slaTimelineModel.txNames.map((txName) => {
+                    const presentation = transactionChartSeriesPresentation(txName)
+                    return (
+                      <Line
+                        key={txName}
+                        type="monotone"
+                        dataKey={slaTimelineModel.txDataKey!(txName)}
+                        name={txName}
+                        stroke={presentation.color}
+                        strokeDasharray={presentation.strokeDasharray}
+                        strokeWidth={2}
+                        dot={false}
+                        isAnimationActive={false}
+                      />
+                    )
+                  })}
+                </LineChart>
+              </ResponsiveContainer>
+            </ExportableChart>
+          )}
 
           <ExportableChart definitionId="report-active-vusers" title="Active VUsers" description="Active virtual users over the archived run timeline." rows={timeline} columns={timelineColumns}>
             <ResponsiveContainer width="100%" height={220}>

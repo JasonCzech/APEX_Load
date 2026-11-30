@@ -33,6 +33,7 @@ export interface TransactionResponseTimeSLAResult {
 	group: string
 	transaction: string
 	threshold_ms: number
+	threshold_source?: string
 	total_count: number
 	eligible_success_count: number
 	excluded_error_count: number
@@ -40,7 +41,8 @@ export interface TransactionResponseTimeSLAResult {
 	missed_pct: number
 	met_pct: number
 	required_met_pct: number
-	status: 'pass' | 'fail' | 'not_evaluated'
+	required_met_pct_source?: string
+	status: 'pass' | 'fail' | 'not_evaluated' | 'not_observed'
 }
 
 /** Goal-oriented load targets and their live controller status. */

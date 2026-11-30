@@ -339,4 +339,45 @@ describe('tagged runs inside marker transactions', () => {
     expect(outer.children.map(child => child.kind === 'step' ? `step:${child.row.action.name}` : `${child.kind}:${(child as OutlineGroup).name}`)).toEqual(['step:a', 'transaction:Inner'])
     expect((outer.children[1] as OutlineGroup).stepCount).toBe(2)
   })
+
+  it('attaches explicit, inherited, and excluded SLA badges to emitting groups and folded measures only', () => {
+    const tagged = { ...request('ping'), metadata: { source_transaction: 'GroupedOnly' } }
+    const model = buildOutlineModel(
+      buildScriptPhaseActionRows({
+        version: '1.0',
+        name: 'Shop',
+        protocol: 'http',
+        config: { base_url: '' },
+        actions: [
+          marker('start', 'Login'),
+          marker('start', 'Login||Submit', true),
+          request('submit'),
+          marker('end', 'Login||Submit', true),
+          request('home'),
+          marker('end', 'Login'),
+          marker('start', 'OptOut'),
+          request('out'),
+          marker('end', 'OptOut'),
+          tagged,
+        ] as unknown as ScriptDefinition['actions'],
+      }),
+      {
+        transactionSla: {
+          default_threshold_ms: 2000,
+          transactions: {
+            Login: { threshold_ms: 500 },
+            'Login||Submit': { threshold_ms: 1500 },
+            OptOut: { disabled: true },
+            GroupedOnly: { threshold_ms: 400 },
+          },
+        },
+      },
+    )
+    const rows = visibleOutlineRows(model, { isExpanded: () => true, expandedContainers: new Set(), query: '' })
+    const rowByTitle = (title: string) => rows.find(row => row.title === title)
+    expect(rowByTitle('Login')).toMatchObject({ slaBadge: '≤ 500 ms', slaStatus: 'explicit' })
+    expect(rowByTitle('Submit — submit')).toMatchObject({ slaBadge: '≤ 1.5 s', slaStatus: 'explicit' })
+    expect(rowByTitle('OptOut')).toMatchObject({ slaBadge: 'No SLA', slaStatus: 'excluded' })
+    expect(rowByTitle('GroupedOnly')?.slaBadge).toBeUndefined()
+  })
 })

@@ -385,6 +385,9 @@ config.think_time.min_percent	*
 config.think_time.multiplier	*
 config.think_time.std_ms	*
 config.think_time.type	*
+config.transaction_sla.default_required_met_pct	*
+config.transaction_sla.default_threshold_ms	*
+config.transaction_sla.transactions	*
 config.web_runtime.additional_attributes	http,java_http,soap
 config.web_runtime.content_checks	http,java_http,soap
 config.web_runtime.data_formatting.auto_detect	http,java_http,soap

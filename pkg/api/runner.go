@@ -1102,6 +1102,10 @@ type TestGroup struct {
 	// TransactionResponseTimeSLAMs overrides the scenario default for every
 	// named business transaction emitted by this group. Nil inherits the root.
 	TransactionResponseTimeSLAMs *float64 `json:"transaction_response_time_sla_ms,omitempty"`
+	// ResolvedTransactionSLA freezes the merged per-group SLA policy (default,
+	// explicit transaction targets, opt-outs, and provenance sources) at run
+	// compile time for verdicts, archives, and dashboards.
+	ResolvedTransactionSLA *dsl.ResolvedTransactionSLAPolicy `json:"resolved_transaction_sla,omitempty"`
 	// ParameterOverrides is the merged sparse override set applied to this
 	// group's script when the run was created (scenario, then plan entry, then
 	// request), kept internally for run persistence and ParameterOverrideSources
@@ -1305,6 +1309,8 @@ type LiveMetrics struct {
 	PhasePercentiles           *engine.PhasePercentileSet            `json:"phase_percentiles,omitempty"`
 	ErrorBreakdown             map[string]int64                      `json:"error_breakdown,omitempty"`
 	Transactions               map[string]*TxMetrics                 `json:"transactions,omitempty"`
+	SLAEligible                *int64                                `json:"sla_eligible,omitempty"`
+	SLAMissed                  *int64                                `json:"sla_missed,omitempty"`
 	TransactionResponseTimeSLA []TransactionResponseTimeSLAResult    `json:"transaction_response_time_sla,omitempty"`
 	HTTPVersions               *RunArchiveHTTPVersionMix             `json:"http_versions,omitempty"` // run-to-date version mix, ratios and Protocol Mix finding
 	DependencyHealth           map[string]*TxMetrics                 `json:"dependency_health,omitempty"`
@@ -1752,6 +1758,8 @@ type TxMetrics struct {
 	CorrelationCount   int64                   `json:"correlation_count,omitempty"`
 	Count              int64                   `json:"count"`
 	Errors             int64                   `json:"errors"`
+	SLAEligible        *int64                  `json:"sla_eligible,omitempty"`
+	SLAMissed          *int64                  `json:"sla_missed,omitempty"`
 	BytesSent          int64                   `json:"bytes_sent,omitempty"`
 	BytesReceived      int64                   `json:"bytes_received,omitempty"`
 	ByteEvidence       string                  `json:"byte_evidence,omitempty"`
@@ -1789,14 +1797,16 @@ type TxMetrics struct {
 // TransactionGroupShare is one group's part of a transaction more than one
 // group ran in the window: its attempts, failures, rate and response times.
 type TransactionGroupShare struct {
-	TPS    float64 `json:"tps"`
-	Count  int64   `json:"count"`
-	Errors int64   `json:"errors"`
-	AvgMs  float64 `json:"avg_ms"`
-	P50Ms  float64 `json:"p50_ms"`
-	P90Ms  float64 `json:"p90_ms"`
-	P95Ms  float64 `json:"p95_ms,omitempty"`
-	P99Ms  float64 `json:"p99_ms"`
+	TPS         float64 `json:"tps"`
+	Count       int64   `json:"count"`
+	Errors      int64   `json:"errors"`
+	SLAEligible *int64  `json:"sla_eligible,omitempty"`
+	SLAMissed   *int64  `json:"sla_missed,omitempty"`
+	AvgMs       float64 `json:"avg_ms"`
+	P50Ms       float64 `json:"p50_ms"`
+	P90Ms       float64 `json:"p90_ms"`
+	P95Ms       float64 `json:"p95_ms,omitempty"`
+	P99Ms       float64 `json:"p99_ms"`
 }
 
 type LiveErrorPattern struct {
@@ -1995,23 +2005,26 @@ type StoredScenario struct {
 }
 
 type ScenarioScriptRef struct {
-	Order                        int                           `json:"order"`
-	Name                         string                        `json:"name,omitempty"`
-	ScriptID                     string                        `json:"script_id"`
-	ScriptName                   string                        `json:"script_name,omitempty"`
-	Protocol                     string                        `json:"protocol,omitempty"`
-	Role                         string                        `json:"role,omitempty"`
-	VUsers                       int                           `json:"vusers"`
-	RampUp                       string                        `json:"ramp_up,omitempty"`
-	RampDown                     string                        `json:"ramp_down,omitempty"`
-	StartOffset                  string                        `json:"start_offset,omitempty"`
-	Stages                       []storage.LoadStage           `json:"stages,omitempty"`
-	Iterations                   *int                          `json:"iterations,omitempty"`
-	Initialization               string                        `json:"initialization,omitempty"`
-	RuntimeSettings              *RuntimeSettingsOverride      `json:"runtime_settings,omitempty"`
-	Assignment                   *GeneratorAssignmentSettings  `json:"assignment,omitempty"`
-	TransactionResponseTimeSLAMs *float64                      `json:"transaction_response_time_sla_ms,omitempty"`
-	ParameterOverrides           map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
+	Order                        int                          `json:"order"`
+	Name                         string                       `json:"name,omitempty"`
+	ScriptID                     string                       `json:"script_id"`
+	ScriptName                   string                       `json:"script_name,omitempty"`
+	Protocol                     string                       `json:"protocol,omitempty"`
+	Role                         string                       `json:"role,omitempty"`
+	VUsers                       int                          `json:"vusers"`
+	RampUp                       string                       `json:"ramp_up,omitempty"`
+	RampDown                     string                       `json:"ramp_down,omitempty"`
+	StartOffset                  string                       `json:"start_offset,omitempty"`
+	Stages                       []storage.LoadStage          `json:"stages,omitempty"`
+	Iterations                   *int                         `json:"iterations,omitempty"`
+	Initialization               string                       `json:"initialization,omitempty"`
+	RuntimeSettings              *RuntimeSettingsOverride     `json:"runtime_settings,omitempty"`
+	Assignment                   *GeneratorAssignmentSettings `json:"assignment,omitempty"`
+	TransactionResponseTimeSLAMs *float64                     `json:"transaction_response_time_sla_ms,omitempty"`
+	// scenarioTransactionResponseTimeSLAMs carries the enclosing test or scenario
+	// goal_config.transaction_response_time_sla_ms into group compilation.
+	scenarioTransactionResponseTimeSLAMs *float64
+	ParameterOverrides                   map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
 	// unreadableRuntimeSettings is the group row as stored when this build
 	// cannot use it (see StoredScenario.unreadableRuntimeSettings).
 	unreadableRuntimeSettings json.RawMessage
@@ -2831,18 +2844,19 @@ type RuntimeJavaVuserOverride struct {
 // has two shapes, chosen by OverrideFields; docs/RUNTIME_SETTINGS_PARITY.md
 // (Runtime Override Rows) is the reference.
 type RuntimeSettingsOverride struct {
-	Results       *dsl.ResultsConfig        `json:"results,omitempty"`
-	WebSocket     *dsl.WebSocketConfig      `json:"websocket,omitempty"`
-	Iterations    *int                      `json:"iterations,omitempty"`
-	Pacing        *dsl.PacingConfig         `json:"pacing,omitempty"`
-	ThinkTime     *dsl.ThinkTimeConfig      `json:"think_time,omitempty"`
-	ErrorHandling *dsl.ErrorHandlingConfig  `json:"error_handling,omitempty"`
-	Log           *dsl.LogConfig            `json:"log,omitempty"`
-	RunLogic      *dsl.RunLogicConfig       `json:"run_logic,omitempty"`
-	HTTP          *dsl.HTTPConfig           `json:"http,omitempty"`
-	WebRuntime    *dsl.WebRuntimeConfig     `json:"web_runtime,omitempty"`
-	SOAP          *dsl.SOAPConfig           `json:"soap,omitempty"`
-	JavaVuser     *RuntimeJavaVuserOverride `json:"java_vuser,omitempty"`
+	Results        *dsl.ResultsConfig        `json:"results,omitempty"`
+	WebSocket      *dsl.WebSocketConfig      `json:"websocket,omitempty"`
+	Iterations     *int                      `json:"iterations,omitempty"`
+	Pacing         *dsl.PacingConfig         `json:"pacing,omitempty"`
+	ThinkTime      *dsl.ThinkTimeConfig      `json:"think_time,omitempty"`
+	ErrorHandling  *dsl.ErrorHandlingConfig  `json:"error_handling,omitempty"`
+	TransactionSLA *dsl.TransactionSLAConfig `json:"transaction_sla,omitempty"`
+	Log            *dsl.LogConfig            `json:"log,omitempty"`
+	RunLogic       *dsl.RunLogicConfig       `json:"run_logic,omitempty"`
+	HTTP           *dsl.HTTPConfig           `json:"http,omitempty"`
+	WebRuntime     *dsl.WebRuntimeConfig     `json:"web_runtime,omitempty"`
+	SOAP           *dsl.SOAPConfig           `json:"soap,omitempty"`
+	JavaVuser      *RuntimeJavaVuserOverride `json:"java_vuser,omitempty"`
 	// BrowserConfig is the full browser section (whole-section replace); it wins over
 	// the legacy 4-field Browser partial-merge below when both are present.
 	BrowserConfig *dsl.BrowserConfig      `json:"browser_config,omitempty"`
@@ -2888,17 +2902,20 @@ type CreateGroupEntry struct {
 	RevisionSourceGroupIndex *int `json:"revision_source_group_index,omitempty"`
 	// RevisionNewGroup disambiguates an intentionally added/replaced group from
 	// a source group whose immutable index was accidentally omitted.
-	RevisionNewGroup             bool                          `json:"revision_new_group,omitempty"`
-	VUsers                       int                           `json:"vusers"`
-	RampUp                       string                        `json:"ramp_up,omitempty"`
-	RampDown                     string                        `json:"ramp_down,omitempty"`
-	StartOffset                  string                        `json:"start_offset,omitempty"`
-	Stages                       []storage.LoadStage           `json:"stages,omitempty"`
-	Iterations                   *int                          `json:"iterations,omitempty"`
-	RuntimeSettings              *RuntimeSettingsOverride      `json:"runtime_settings,omitempty"`
-	Assignment                   *GeneratorAssignmentSettings  `json:"assignment,omitempty"`
-	TransactionResponseTimeSLAMs *float64                      `json:"transaction_response_time_sla_ms,omitempty"`
-	ParameterOverrides           map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
+	RevisionNewGroup             bool                         `json:"revision_new_group,omitempty"`
+	VUsers                       int                          `json:"vusers"`
+	RampUp                       string                       `json:"ramp_up,omitempty"`
+	RampDown                     string                       `json:"ramp_down,omitempty"`
+	StartOffset                  string                       `json:"start_offset,omitempty"`
+	Stages                       []storage.LoadStage          `json:"stages,omitempty"`
+	Iterations                   *int                         `json:"iterations,omitempty"`
+	RuntimeSettings              *RuntimeSettingsOverride     `json:"runtime_settings,omitempty"`
+	Assignment                   *GeneratorAssignmentSettings `json:"assignment,omitempty"`
+	TransactionResponseTimeSLAMs *float64                     `json:"transaction_response_time_sla_ms,omitempty"`
+	// scenarioTransactionResponseTimeSLAMs carries the enclosing test or scenario
+	// goal_config.transaction_response_time_sla_ms into group compilation.
+	scenarioTransactionResponseTimeSLAMs *float64
+	ParameterOverrides                   map[string]dsl.ParameterPatch `json:"parameter_overrides,omitempty"`
 	// scenarioParameterOverrides is the saved scenario group's layer; it is
 	// set by createTestRequestFromScenarioRevision, never by JSON.
 	scenarioParameterOverrides map[string]dsl.ParameterPatch

@@ -38,6 +38,7 @@ import { formatScriptProtocolLabel } from './scriptEditorRuntimeSettingsModel'
 import { PROTOCOL_OVERRIDE_TAB_LABELS } from './runtime-settings/protocolOverrideFieldSpecs'
 import { describeEffectiveRuntimeSection, editorRuntimeFieldLabel } from './runtime-settings/effectiveRuntimeSummaryModel'
 import { scriptConfigFromSettings } from './runtime-settings/scriptConfigFromSettings'
+import { MAX_TRANSACTION_SLA_ENTRIES } from './scriptTransactionSlaModel'
 import { protocolCredentialFieldPaths } from './runtime-settings/protocolCredentialLeaves'
 import { REDACTED_SECRET } from './runtime-settings/scenarioOverrideValues'
 import {
@@ -79,6 +80,7 @@ const FIELD_SUMMARY_LABELS: Record<(typeof COMMAND_CENTER_PATCH_FIELD_KEYS)[numb
   browser_config: 'Browser config',
   browser_emulation: 'Browser emulation',
   java_vuser: 'Java VUser',
+  transaction_sla: 'Transaction SLAs',
   soap: 'SOAP',
   kafka: PROTOCOL_OVERRIDE_TAB_LABELS.kafka,
   jms: PROTOCOL_OVERRIDE_TAB_LABELS.jms,
@@ -397,6 +399,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
   const [conflict, setConflict] = useState(false)
+  const [runtimeValidationError, setRuntimeValidationError] = useState<string | null>(null)
 
   // An edit not saved to the run yet, against the row the dialog loaded.
   const isDirty = () => Boolean(view?.editable && draft && !sameRuntimeOverrideRow(
@@ -495,6 +498,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
         scriptId: view.script_id || '',
         protocol: view.protocol,
         scriptConfig: scriptConfigFromSettings(view.script_settings),
+        emittingTransactionNames: view.emitting_transaction_names?.slice(0, MAX_TRANSACTION_SLA_ENTRIES),
       }]
     : [], [view])
 
@@ -634,6 +638,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
               overrides={[draft]}
               onChange={(_, next) => setDraft(next ?? buildRuntimeSettingsDraft(undefined))}
               onApplyToGroups={() => {}}
+              onValidationChange={setRuntimeValidationError}
               title="Run overrides"
               description="Overrides for this run's group; unset fields inherit the run defaults, then the script default. Saved changes apply to this run only."
               overrideLabel={RUNTIME_FIELD_SOURCE_LABEL.group}
@@ -681,7 +686,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
 
         <footer className="settings-status-header group-run-settings-footer">
           <span className="setting-desc group-run-settings-footnote">
-            {editable
+            {runtimeValidationError ? <span className="form-error" role="alert">{runtimeValidationError}</span> : editable
               ? 'Saved changes apply to this run only and are recorded in the post-run change history.'
               : compiledSettingsKnown ? 'Settings shown as configured for this run.' : ''}
           </span>
@@ -695,7 +700,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
               {editable ? 'Cancel' : 'Close'}
             </button>
             {editable && (
-              <button type="button" className="btn btn-primary" onClick={handleSave} disabled={saving || loading || conflict}>
+              <button type="button" className="btn btn-primary" onClick={handleSave} disabled={saving || loading || conflict || Boolean(runtimeValidationError)}>
                 {saving ? 'Saving…' : 'Save to run'}
               </button>
             )}

@@ -1265,3 +1265,118 @@ func TestMetricsCollectorSetMaxSnapshotsBoundsHistoryAndBackingCap(t *testing.T)
 		t.Fatalf("MultiGroupEngine metrics.maxSnapshots = %d, want 3", configuredMax)
 	}
 }
+
+func TestMetricsCollectorWindowSLACountsMatchCumulativeVerdictsAndBounds(t *testing.T) {
+	threshold500 := 500.0
+	threshold1500 := 1500.0
+	judgeA := dsl.NewTransactionSLAJudgeFromScriptConfig(&dsl.TransactionSLAConfig{
+		Transactions: map[string]dsl.TransactionSLATarget{
+			"Login": {ThresholdMs: &threshold500},
+			"Opted": {Disabled: true},
+		},
+	}, 0)
+	judgeB := dsl.NewTransactionSLAJudgeFromScriptConfig(&dsl.TransactionSLAConfig{
+		Transactions: map[string]dsl.TransactionSLATarget{
+			"Login": {ThresholdMs: &threshold1500},
+		},
+	}, 0)
+
+	mcNoSLA := NewMetricsCollector(10)
+	noSLASnap := mcNoSLA.computeSnapshot([]*protocol.Result{
+		{Group: "A", ActionName: "Login", BusinessTransaction: true, Success: true, Duration: 200 * time.Millisecond},
+	}, time.Second)
+	if noSLASnap.SLAEligible != nil || noSLASnap.SLAMissed != nil {
+		t.Fatalf("expected nil fleet SLA counts when no SLA is configured, got %v/%v", noSLASnap.SLAEligible, noSLASnap.SLAMissed)
+	}
+	if tx := noSLASnap.ByTransaction["Login"]; tx == nil || tx.SLAEligible != nil || tx.SLAMissed != nil {
+		t.Fatalf("expected nil tx SLA counts without SLA, got %#v", tx)
+	}
+
+	mc := NewMetricsCollector(10)
+	mc.SetTransactionResponseTimeSLAJudges(map[string]*dsl.TransactionSLAJudge{"A": judgeA, "B": judgeB})
+
+	// Idle window with SLA configured: fleet gets explicit 0/0.
+	idle := mc.computeSnapshot(nil, time.Second)
+	if idle.SLAEligible == nil || *idle.SLAEligible != 0 || idle.SLAMissed == nil || *idle.SLAMissed != 0 {
+		t.Fatalf("expected explicit 0/0 fleet counts in idle SLA window, got %v/%v", idle.SLAEligible, idle.SLAMissed)
+	}
+
+	w1 := mc.computeSnapshot([]*protocol.Result{
+		// Group A Login: 1 met (500ms == threshold), 1 missed (600ms), 1 error (excluded), 1 cold (ignored)
+		{Group: "A", ActionName: "Login", BusinessTransaction: true, Success: true, Duration: 500 * time.Millisecond},
+		{Group: "A", ActionName: "Login", BusinessTransaction: true, Success: true, Duration: 600 * time.Millisecond},
+		{Group: "A", ActionName: "Login", BusinessTransaction: true, Success: false, Duration: 900 * time.Millisecond},
+		{Group: "A", ActionName: "Login", BusinessTransaction: true, Success: true, Duration: 900 * time.Millisecond, PropertyDimensions: map[string]string{protocol.BrowserIterationDimension: protocol.IterationCold}},
+		// Group B Login: 1 met (1000ms <= 1500ms)
+		{Group: "B", ActionName: "Login", BusinessTransaction: true, Success: true, Duration: 1000 * time.Millisecond},
+		// Group A Disabled tx & Group B Unconfigured tx: both remain nil
+		{Group: "A", ActionName: "Opted", BusinessTransaction: true, Success: true, Duration: 999 * time.Millisecond},
+		{Group: "B", ActionName: "Browse", BusinessTransaction: true, Success: true, Duration: 999 * time.Millisecond},
+	}, time.Second)
+
+	if w1.SLAEligible == nil || *w1.SLAEligible != 3 || w1.SLAMissed == nil || *w1.SLAMissed != 1 {
+		t.Fatalf("w1 fleet SLA = %v/%v, want 3/1", w1.SLAEligible, w1.SLAMissed)
+	}
+	loginTx := w1.ByTransaction["Login"]
+	if loginTx == nil || loginTx.SLAEligible == nil || *loginTx.SLAEligible != 3 || loginTx.SLAMissed == nil || *loginTx.SLAMissed != 1 {
+		t.Fatalf("w1 Login tx SLA = %#v, want 3/1", loginTx)
+	}
+	if opted := w1.ByTransaction["Opted"]; opted == nil || opted.SLAEligible != nil || opted.SLAMissed != nil {
+		t.Fatalf("disabled tx Opted must keep nil SLA counts, got %#v", opted)
+	}
+	if browse := w1.ByTransaction["Browse"]; browse == nil || browse.SLAEligible != nil || browse.SLAMissed != nil {
+		t.Fatalf("unconfigured tx Browse must keep nil SLA counts, got %#v", browse)
+	}
+	shareA := w1.ByGroupTransaction["A"]["Login"]
+	shareB := w1.ByGroupTransaction["B"]["Login"]
+	if shareA == nil || shareA.SLAEligible == nil || *shareA.SLAEligible != 2 || shareA.SLAMissed == nil || *shareA.SLAMissed != 1 {
+		t.Fatalf("group A Login share SLA = %#v, want 2/1", shareA)
+	}
+	if shareB == nil || shareB.SLAEligible == nil || *shareB.SLAEligible != 1 || shareB.SLAMissed == nil || *shareB.SLAMissed != 0 {
+		t.Fatalf("group B Login share SLA = %#v, want 1/0", shareB)
+	}
+
+	// Window 2: errors only on Login -> explicit 0/0 on Login & fleet.
+	w2 := mc.computeSnapshot([]*protocol.Result{
+		{Group: "A", ActionName: "Login", BusinessTransaction: true, Success: false, Duration: 1200 * time.Millisecond},
+	}, time.Second)
+	if w2.SLAEligible == nil || *w2.SLAEligible != 0 || w2.SLAMissed == nil || *w2.SLAMissed != 0 {
+		t.Fatalf("w2 fleet errors-only SLA = %v/%v, want 0/0", w2.SLAEligible, w2.SLAMissed)
+	}
+	if w2.ByTransaction["Login"] == nil || w2.ByTransaction["Login"].SLAEligible == nil || *w2.ByTransaction["Login"].SLAEligible != 0 || *w2.ByTransaction["Login"].SLAMissed != 0 {
+		t.Fatalf("w2 Login errors-only SLA = %#v, want 0/0", w2.ByTransaction["Login"])
+	}
+
+	// Cumulative verdict sum invariant: sum across windows == cumulative counters.
+	var cumEligible, cumMissed int64
+	for _, row := range w2.TransactionResponseTimeSLA {
+		if row.Transaction == "Login" {
+			cumEligible += row.EligibleSuccessCount
+			cumMissed += row.MissedCount
+		}
+	}
+	sumEligible := *w1.ByTransaction["Login"].SLAEligible + *w2.ByTransaction["Login"].SLAEligible
+	sumMissed := *w1.ByTransaction["Login"].SLAMissed + *w2.ByTransaction["Login"].SLAMissed
+	if sumEligible != cumEligible || sumMissed != cumMissed {
+		t.Fatalf("window sum (%d/%d) != cumulative (%d/%d)", sumEligible, sumMissed, cumEligible, cumMissed)
+	}
+
+	// Overflow row __other__ must never carry SLA counts even under a default blanket SLA.
+	mcOverflow := NewMetricsCollector(10)
+	mcOverflow.SetTransactionResponseTimeSLAThresholds(map[string]float64{"A": 100})
+	overflowResults := make([]*protocol.Result, 0, maxMetricDimensionEntries+5)
+	for i := 0; i < maxMetricDimensionEntries+5; i++ {
+		overflowResults = append(overflowResults, &protocol.Result{
+			Group:               "A",
+			ActionName:          fmt.Sprintf("tx-%04d", i),
+			BusinessTransaction: true,
+			Success:             true,
+			Duration:            250 * time.Millisecond,
+		})
+	}
+	ovSnap := mcOverflow.computeSnapshot(overflowResults, time.Second)
+	ovTx := ovSnap.ByTransaction[metricOverflowLabel]
+	if ovTx == nil || ovTx.SLAEligible != nil || ovTx.SLAMissed != nil {
+		t.Fatalf("overflow row must never carry SLA counts, got %#v", ovTx)
+	}
+}

@@ -5,6 +5,15 @@ import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { isMacLike } from '../hooks/KeyboardShortcutProvider'
 import { debugSequenceKey, type DebugRailRenderRow, type ScriptPhaseActionRow } from './scriptEditorWorkbench'
 import { carryGroupKeys, outlineContainerKeys, outlineNodeRows, outlineRowSelectable, outlineStartsCollapsed, splitMeasureName, visibleOutlineRows, type OutlineMeasure, type OutlineModel, type OutlineRow } from './scriptOutlineModel'
+import {
+  formatTransactionSlaPctInput,
+  formatTransactionSlaSecondsInput,
+  parseTransactionSlaRequiredMetPct,
+  parseTransactionSlaThresholdSeconds,
+  type EffectiveScriptTransactionSla,
+  type TransactionSlaDialogDraft,
+} from './scriptTransactionSlaModel'
+import { TransactionSlaTargetFields } from './TransactionSlaTargetFields'
 import TooltipButton from './ux/TooltipButton'
 import './ux/TooltipButton.css'
 
@@ -513,6 +522,7 @@ export default function ScriptOutlineTree({ model, resetKey, query, expandedCont
   const rowChrome = (row: OutlineRow, flags: { breakpoint: boolean; issue: boolean }, status: OutlineRunStatus | null = null) => (row.level - 1) * INDENT + 16 + 6 + 6 + 8
     + (debug ? 16 + 6 : 0) + (status ? 8 + 6 : 0)
     + (row.occurrence ? measure('small', `#${row.occurrence}`) + 6 : 0)
+    + (row.slaBadge ? measure('small', row.slaBadge) + 14 + 6 : 0)
     + (row.badge ? measure('small', row.badge) + 6 : 0)
     + (flags.breakpoint ? 13 : 0) + (flags.issue ? 13 : 0)
   const fontOf = (row: OutlineRow): FontKind => row.kind === 'phase' ? 'phase' : row.kind === 'transaction' || row.kind === 'subtransaction' ? 'group' : 'step'
@@ -543,7 +553,10 @@ export default function ScriptOutlineTree({ model, resetKey, query, expandedCont
     // Keep full label prefix when it already contains the visible short text (e.g. Aura names),
     // otherwise lead with the visible label to satisfy WCAG 2.5.3.
     const labelIncludesShown = row.label.toLowerCase().includes(shown.toLowerCase())
-    const spoken = [labelIncludesShown ? row.label : shown, !labelIncludesShown ? row.label : '', occurrence, row.badge, breakpoint ? 'Breakpoint' : '', gutter ? BREAKPOINT_TEXT[gutter.state] : '', status ? STATUS_TEXT[status] : '', issue ? 'Needs attention' : ''].filter(Boolean).join(' ')
+    const spokenSla = row.slaBadge
+      ? (row.slaStatus === 'excluded' ? 'Excluded from default SLA' : `Transaction SLA ${row.slaBadge}`)
+      : ''
+    const spoken = [labelIncludesShown ? row.label : shown, !labelIncludesShown ? row.label : '', occurrence, spokenSla, row.badge, breakpoint ? 'Breakpoint' : '', gutter ? BREAKPOINT_TEXT[gutter.state] : '', status ? STATUS_TEXT[status] : '', issue ? 'Needs attention' : ''].filter(Boolean).join(' ')
     const toggleBreakpoint = () => { if (gutter && !debug?.breakpointsDisabledReason) debug?.onToggleBreakpoint(row) }
     return (
       <div
@@ -627,6 +640,7 @@ export default function ScriptOutlineTree({ model, resetKey, query, expandedCont
         <span className="script-outline-toggle" aria-hidden="true">{row.expandable ? (row.expanded ? '▾' : '▸') : ''}</span>
         <span className="script-outline-name">{shown}</span>
         {occurrence && <>{' '}<span className="script-outline-occurrence">{occurrence}</span></>}
+        {row.slaBadge && <>{' '}<small className={`script-outline-sla-badge ${row.slaStatus || ''}`}>{row.slaBadge}</small></>}
         {row.badge && <>{' '}<small>{row.badge}</small></>}
         {status && <span className={`script-outline-status ${status}`} aria-hidden="true" />}
         {breakpoint && <span className="script-outline-flag breakpoint" aria-hidden="true" />}
@@ -699,10 +713,124 @@ export default function ScriptOutlineTree({ model, resetKey, query, expandedCont
  * with Rename and Remove. Its markers stay in the script; the outline shows
  * them on the step.
  */
-export function OutlineMeasureCard({ measure, label, onRename, onRemove }: {
+export interface InlineTransactionSlaProps {
+  defaultThresholdMs?: number
+  defaultRequiredMetPct?: number
+  effective: EffectiveScriptTransactionSla
+}
+
+function TransactionSlaInlineFields({
+  nameKey,
+  sla,
+  onSaveSla,
+  onClearSla,
+  ariaLabel,
+  className,
+}: {
+  nameKey: string
+  sla: InlineTransactionSlaProps
+  onSaveSla: (draft: TransactionSlaDialogDraft) => void
+  onClearSla?: () => void
+  ariaLabel: string
+  className?: string
+}) {
+  const slaSyncKey = `${nameKey}|${sla.effective.target?.threshold_ms ?? ''}|${sla.effective.target?.required_met_pct ?? ''}|${Boolean(sla.effective.target?.disabled)}|${sla.defaultThresholdMs ?? ''}`
+  const [slaState, setSlaState] = useState(() => ({
+    key: slaSyncKey,
+    threshold: formatTransactionSlaSecondsInput(sla.effective.target?.threshold_ms),
+    pct: formatTransactionSlaPctInput(sla.effective.target?.required_met_pct),
+    excluded: Boolean(sla.effective.target?.disabled),
+  }))
+  if (slaState.key !== slaSyncKey) {
+    setSlaState({
+      key: slaSyncKey,
+      threshold: formatTransactionSlaSecondsInput(sla.effective.target?.threshold_ms),
+      pct: formatTransactionSlaPctInput(sla.effective.target?.required_met_pct),
+      excluded: Boolean(sla.effective.target?.disabled),
+    })
+  }
+  const hasDefault = Boolean(
+    typeof sla.defaultThresholdMs === 'number' && Number.isFinite(sla.defaultThresholdMs) && sla.defaultThresholdMs > 0,
+  )
+  const parsedThreshold = parseTransactionSlaThresholdSeconds(slaState.threshold)
+  const parsedPct = parseTransactionSlaRequiredMetPct(slaState.pct)
+  const slaDisabled = hasDefault && slaState.excluded
+  const slaError = !slaDisabled
+    ? (!parsedThreshold.valid ? parsedThreshold.error : !parsedPct.valid ? parsedPct.error : '')
+    : ''
+  const hasExplicitSla = Boolean(sla.effective.target)
+
+  return (
+    <form
+      className={className}
+      aria-label={ariaLabel}
+      onSubmit={event => {
+        event.preventDefault()
+        if (slaError) return
+        if (slaDisabled) {
+          onSaveSla({ disabled: true })
+        } else if (parsedThreshold.valid && parsedPct.valid) {
+          onSaveSla({ thresholdMs: parsedThreshold.ms, requiredMetPct: parsedPct.pct })
+        }
+      }}
+    >
+      <TransactionSlaTargetFields
+        thresholdInput={slaState.threshold}
+        requiredPctInput={slaState.pct}
+        excluded={slaState.excluded}
+        hasDefault={hasDefault}
+        defaultThresholdMs={sla.defaultThresholdMs}
+        defaultRequiredMetPct={sla.defaultRequiredMetPct}
+        onThresholdChange={threshold => setSlaState(prev => ({ ...prev, threshold }))}
+        onRequiredPctChange={pct => setSlaState(prev => ({ ...prev, pct }))}
+        onExcludedChange={excluded => setSlaState(prev => ({ ...prev, excluded }))}
+      />
+      <div className="outline-measure-actions">
+        <button type="submit" className="btn btn-secondary btn-sm" disabled={Boolean(slaError)}>Apply SLA</button>
+        {hasExplicitSla && onClearSla && (
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onClearSla}>Clear SLA</button>
+        )}
+      </div>
+    </form>
+  )
+}
+
+/**
+ * Compact inspector card for editing a selected transaction marker's SLA.
+ */
+export function TransactionMarkerSlaCard({ transactionName, sla, onSaveSla, onClearSla }: {
+  transactionName: string
+  sla: InlineTransactionSlaProps
+  onSaveSla: (draft: TransactionSlaDialogDraft) => void
+  onClearSla: () => void
+}) {
+  return (
+    <div className="utility-card outline-measure-card transaction-marker-sla-card">
+      <h3>Transaction SLA</h3>
+      <p>Target for transaction <code>{transactionName}</code>.</p>
+      <TransactionSlaInlineFields
+        nameKey={transactionName}
+        sla={sla}
+        onSaveSla={onSaveSla}
+        onClearSla={onClearSla}
+        ariaLabel="Transaction SLA"
+      />
+    </div>
+  )
+}
+
+/**
+ * A folded step's sub-transaction, in the inspector: what measures the step,
+ * with Rename, Remove, and response-time SLA controls. Its markers stay in the
+ * script; the outline shows them on the step.
+ */
+export function OutlineMeasureCard({ measure, label, sla, onSaveSla, onClearSla, onRename, onRemove }: {
   measure: OutlineMeasure
   /** The step's name as the outline shows it. */
   label: string
+  sla?: InlineTransactionSlaProps
+  onSaveSla?: (draft: TransactionSlaDialogDraft) => void
+  onClearSla?: () => void
   onRename: (fullName: string) => void
   onRemove: () => void
 }) {
@@ -712,6 +840,7 @@ export function OutlineMeasureCard({ measure, label, onRename, onRemove }: {
   if (draft.name !== measure.name) setDraft({ name: measure.name, value: child })
   const clean = draft.value.trim()
   const problem = !clean ? 'Enter a name.' : clean.includes('||') ? 'A name cannot contain “||”.' : ''
+
   return (
     <div className="utility-card outline-measure-card">
       <h3>Measured as a sub-transaction</h3>
@@ -727,6 +856,16 @@ export function OutlineMeasureCard({ measure, label, onRename, onRemove }: {
           <button type="button" className="btn btn-ghost btn-sm" onClick={onRemove}>Remove sub-transaction</button>
         </div>
       </form>
+      {sla && onSaveSla && (
+        <TransactionSlaInlineFields
+          nameKey={measure.name}
+          sla={sla}
+          onSaveSla={onSaveSla}
+          onClearSla={onClearSla}
+          ariaLabel="Sub-transaction SLA"
+          className="outline-measure-sla-form"
+        />
+      )}
     </div>
   )
 }

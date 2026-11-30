@@ -902,4 +902,64 @@ describe('recentGroupJourneyRates', () => {
     expect(recentGroupJourneyRates([point(0, { Shop_iterations: 1 }), point(4_000, { Shop_iterations: 3 })], ['Shop'])).toEqual({})
     expect(recentGroupJourneyRates([], ['Shop'])).toEqual({})
   })
+
+  it('emits fleet and per-transaction SLA count pairs only when both finite values exist', () => {
+    const livePoint = mapExecutionMetricToHistoryPoint({
+      timestamp: '2026-10-13T10:00:00Z',
+      active_vusers: 2,
+      tps: 5,
+      avg_response_ms: 120,
+      error_pct: 0,
+      total_transactions: 10,
+      total_errors: 0,
+      p50_ms: 90,
+      p90_ms: 150,
+      p95_ms: 180,
+      p99_ms: 210,
+      sla_eligible: 10,
+      sla_missed: 2,
+      transactions: {
+        Checkout: { name: 'Checkout', tps: 5, count: 10, errors: 0, avg_ms: 120, p50_ms: 90, p90_ms: 150, p99_ms: 210, sla_eligible: 10, sla_missed: 2 },
+        NoSla: { name: 'NoSla', tps: 1, count: 2, errors: 0, avg_ms: 20, p50_ms: 20, p90_ms: 20, p99_ms: 20 },
+        HalfPair: { name: 'HalfPair', tps: 1, count: 2, errors: 0, avg_ms: 20, p50_ms: 20, p90_ms: 20, p99_ms: 20, sla_eligible: 2 },
+      },
+    } as LiveMetrics)
+
+    expect(livePoint.slaEligible).toBe(10)
+    expect(livePoint.slaMissed).toBe(2)
+    expect(livePoint[transactionChartSeriesKey('Checkout', 'slaEligible')]).toBe(10)
+    expect(livePoint[transactionChartSeriesKey('Checkout', 'slaMissed')]).toBe(2)
+    expect(livePoint[transactionChartSeriesKey('NoSla', 'slaEligible')]).toBeUndefined()
+    expect(livePoint[transactionChartSeriesKey('HalfPair', 'slaEligible')]).toBeUndefined()
+    expect(transactionChartSeriesNames([livePoint], 'slaEligible')).toEqual(['Checkout'])
+    expect(transactionChartSeriesNames([livePoint], 'slaMissPct')).not.toContain('HalfPair')
+    expect(transactionChartSeriesNames([livePoint], 'slaMissPct')).not.toContain('NoSla')
+
+    const archived = mapArchiveSummarySamples([
+      {
+        timestamp: '2026-10-13T10:00:00Z',
+        test_id: 't1',
+        test_name: 'SLA',
+        active_vusers: 2,
+        tps: 4,
+        avg_response_ms: 100,
+        error_pct: 0,
+        total_transactions: 4,
+        total_errors: 0,
+        p50_ms: 80,
+        p90_ms: 110,
+        p95_ms: 120,
+        p99_ms: 140,
+        sla_eligible: 0,
+        sla_missed: 0,
+        transactions: {
+          Checkout: { name: 'Checkout', tps: 0, count: 0, errors: 0, avg_ms: 0, sla_eligible: 0, sla_missed: 0 },
+        },
+      },
+    ])
+    expect(archived[0].slaEligible).toBe(0)
+    expect(archived[0].slaMissed).toBe(0)
+    expect(archived[0][transactionChartSeriesKey('Checkout', 'slaEligible')]).toBe(0)
+    expect(archived[0][transactionChartSeriesKey('Checkout', 'slaMissed')]).toBe(0)
+  })
 })

@@ -18,6 +18,11 @@
     {"raw": "SOAP.Namespaces.NS1", "want": "soap.namespaces.NS1"},
     {"raw": "appium.Capabilities.appium:unlockKey", "want": "appium.capabilities.appium:unlockKey"},
     {"raw": "JMS.Properties.Solace_JMS_Password", "want": "jms.properties.Solace_JMS_Password"},
-    {"raw": "Kafka.Properties.SSL.Key.Password", "want": "kafka.properties.SSL.Key.Password"}
+    {"raw": "Kafka.Properties.SSL.Key.Password", "want": "kafka.properties.SSL.Key.Password"},
+    {"raw": "Transaction_SLA.Default_Threshold_Ms", "want": "transaction_sla.default_threshold_ms"},
+    {"raw": "config.TRANSACTION_SLA.Default_Required_Met_Pct", "want": "transaction_sla.default_required_met_pct"},
+    {"raw": "Transaction_SLA.Transactions.Checkout.Flow", "want": "transaction_sla.transactions.Checkout.Flow"},
+    {"raw": "transaction_sla.transactions.Order Submit", "want": "transaction_sla.transactions.Order Submit"},
+    {"raw": "transaction_sla.transactions.Checkout||Pay", "want": "transaction_sla.transactions.Checkout||Pay"}
   ]
 }
