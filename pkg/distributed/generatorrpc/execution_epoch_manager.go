@@ -363,7 +363,17 @@ func (manager *executionEpochManager) finalizeClaimLocked(service *Service, gene
 		currentGeneration: manager.executionGeneration,
 		expiresAt:         manager.executionExpiresAt,
 	}
-	if !accepted {
+	switch {
+	case accepted:
+	case manager.executionGeneration == generation && !now.Before(manager.executionExpiresAt):
+		// The claim's own lease lapsed before it could be acknowledged (it
+		// was granted already short, or the fence drain outlasted it). A
+		// retry of the same claim is refused as expired (planClaimLocked), so
+		// the answer says so now instead of asking for that retry. A
+		// controller that predates the distinction treats any refusal as
+		// final, as before.
+		decision.errorMessage = ExecutionGenerationExpiredMessage
+	default:
 		decision.errorMessage = ExecutionGenerationFencingIncompleteMessage
 	}
 	return decision
