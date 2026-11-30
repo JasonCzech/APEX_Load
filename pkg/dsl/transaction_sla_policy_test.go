@@ -1,8 +1,12 @@
 package dsl
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -470,4 +474,39 @@ func TestResolveTransactionSLAPolicyWholeSectionWholeMapAndClearedLeaves(t *test
 			t.Fatalf("cleared default_required_met_pct should revert to builtin 95, got %v (%s)", got.DefaultRequiredMetPct, got.DefaultRequiredMetPctSource)
 		}
 	})
+}
+
+func TestResolveTransactionSLAPolicySharedParityVectors(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "transaction_sla_policy_vectors.json"))
+	if err != nil {
+		t.Fatalf("read shared vectors: %v", err)
+	}
+	type layerJSON struct {
+		Config         *TransactionSLAConfig `json:"config"`
+		OverrideFields []string              `json:"override_fields"`
+	}
+	var vectors []struct {
+		Name                  string                       `json:"name"`
+		Script                *TransactionSLAConfig        `json:"script"`
+		Root                  layerJSON                    `json:"root"`
+		Group                 layerJSON                    `json:"group"`
+		LegacyScenarioBlanket *float64                     `json:"legacy_scenario_blanket_ms"`
+		LegacyGroupBlanket    *float64                     `json:"legacy_group_blanket_ms"`
+		Expected              ResolvedTransactionSLAPolicy `json:"expected"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil {
+		t.Fatalf("unmarshal shared vectors: %v", err)
+	}
+	for _, vec := range vectors {
+		t.Run(vec.Name, func(t *testing.T) {
+			root := TransactionSLALayer{Config: vec.Root.Config, OverrideFields: vec.Root.OverrideFields}
+			group := TransactionSLALayer{Config: vec.Group.Config, OverrideFields: vec.Group.OverrideFields}
+			got := ResolveTransactionSLAPolicy(vec.Script, root, group, vec.LegacyScenarioBlanket, vec.LegacyGroupBlanket)
+			if !reflect.DeepEqual(got, vec.Expected) {
+				gotJSON, _ := json.MarshalIndent(got, "", "  ")
+				wantJSON, _ := json.MarshalIndent(vec.Expected, "", "  ")
+				t.Fatalf("policy mismatch:\ngot:\n%s\nwant:\n%s", gotJSON, wantJSON)
+			}
+		})
+	}
 }

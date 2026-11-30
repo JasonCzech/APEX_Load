@@ -380,10 +380,6 @@ const PATHS_WITHOUT_PANEL: Partial<Record<RuntimeSettingsEditorMode, readonly st
     // The script protocol (jms-solace, jms-ibmmq, ...) names the JMS provider.
     'jms.provider',
   ],
-  scenario: [
-    // Scenario override tab arrives in PR3.
-    'transaction_sla',
-  ],
 }
 
 /** Normalizes a script protocol to the protocol names the catalog rows list (HTTP aliases are http). */

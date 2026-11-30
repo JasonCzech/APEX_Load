@@ -3,6 +3,7 @@ import { useSystemApi } from '../hooks/api/useSystemApi'
 import { ScenarioDraft } from '../types'
 import { type ScriptConfig } from '../types/scripts'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
+import type { TransactionSlaMemberGroupInfo } from './runtimeTabs/TransactionSlaOverrideTab'
 import { ALL_RUNTIME_SECTION_PROTOCOLS } from './runtimeSettingsModel'
 
 type RuntimeSettingsState = ScenarioDraft['runtimeSettings']
@@ -18,6 +19,9 @@ interface Props {
    *  SOAP and the native protocol sections included, so the operator can stage
    *  overrides before adding a group. */
   groupProtocols?: Array<string | undefined>
+  memberGroups?: readonly TransactionSlaMemberGroupInfo[]
+  legacyScenarioBlanketMs?: number
+  onValidationChange?: (error: string | null) => void
   onReplaceRuntimeSettings: (next: RuntimeSettingsState) => void
 }
 
@@ -27,7 +31,7 @@ interface Props {
  * one component, three surfaces — mounted against the single test-wide
  * settings object.
  */
-export default function CreateTestRuntimeOverrides({ draftScope, runtimeSettings, engineDefaults, groupProtocols, onReplaceRuntimeSettings }: Props) {
+export default function CreateTestRuntimeOverrides({ draftScope, runtimeSettings, engineDefaults, groupProtocols, memberGroups, legacyScenarioBlanketMs, onValidationChange, onReplaceRuntimeSettings }: Props) {
   const { getConfigDefaults } = useSystemApi()
   const [fetchedEngineDefaults, setFetchedEngineDefaults] = useState<ScriptConfig | undefined>(undefined)
 
@@ -57,8 +61,11 @@ export default function CreateTestRuntimeOverrides({ draftScope, runtimeSettings
       onFocusChange={() => {}}
       overrides={[runtimeSettings]}
       engineDefaults={engineDefaults ?? fetchedEngineDefaults}
+      memberGroups={memberGroups}
+      legacyScenarioBlanketMs={legacyScenarioBlanketMs}
       onChange={(_, next) => onReplaceRuntimeSettings(next ?? { log_level: '', auto_transactions: '' })}
       onApplyToGroups={() => {}}
+      onValidationChange={onValidationChange}
       applicableProtocols={protocols.length > 0 ? protocols : ALL_RUNTIME_SECTION_PROTOCOLS}
     />
   )

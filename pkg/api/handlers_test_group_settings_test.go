@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -2009,5 +2010,79 @@ func TestStampRunParameterSourcesIgnoresNonOverridableFields(t *testing.T) {
 	}}
 	if got := stampRunParameterSources(nil, before, after); got != nil {
 		t.Fatalf("stampRunParameterSources for Type change = %+v, want nil", got)
+	}
+}
+
+func TestGetTestGroupRuntimeSettingsViewProjectsEmittingTransactionNames(t *testing.T) {
+	runner := NewTestRunner(10, NewHub(), nil)
+
+	// Build a script with explicit transactions, sub-transaction, non-emitting tagged step,
+	// plus verify capping at dsl.MaxTransactionSLAEntries.
+	script := httpScript("tx-names-script", "TxNamesScript")
+	script.Actions = []dsl.Action{
+		dsl.TransactionMarker("Login", true),
+		{Name: "POST /login", Type: "POST", Target: "/login"},
+		dsl.TransactionMarker("Login", false),
+		{
+			Name:   "Start Sub",
+			Type:   "source_transaction",
+			Params: map[string]any{"function": "lr_start_sub_transaction", "args": []any{"Login||Submit", "Login"}},
+		},
+		{
+			Name:   "End Sub",
+			Type:   "source_transaction",
+			Params: map[string]any{"function": "lr_end_sub_transaction", "args": []any{"Login||Submit", "LR_AUTO"}},
+		},
+		{
+			Name:     "TaggedPlain",
+			Type:     "GET",
+			Target:   "/ping",
+			Metadata: map[string]any{"source_transaction": "GroupedOnly"},
+		},
+	}
+	runner.StoreScript(script)
+	test, err := runner.CreateTest(CreateTestRequest{
+		Name:     "Group settings tx projection",
+		Duration: "1m",
+		Groups:   []CreateGroupEntry{{Name: "Buyers", ScriptID: script.ID, VUsers: 1}},
+	})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+
+	view, err := runner.GetTestGroupRuntimeSettingsView(test.ID, "Buyers")
+	if err != nil {
+		t.Fatalf("GetTestGroupRuntimeSettingsView: %v", err)
+	}
+	want := []string{"Login", "Login||Submit"}
+	if !reflect.DeepEqual(view.EmittingTransactionNames, want) {
+		t.Fatalf("EmittingTransactionNames = %v, want %v (GroupedOnly must be excluded)", view.EmittingTransactionNames, want)
+	}
+
+	// Verify bounded projection when a script emits more than dsl.MaxTransactionSLAEntries names.
+	largeScript := httpScript("tx-names-large", "LargeTxScript")
+	largeScript.Actions = make([]dsl.Action, 0, (dsl.MaxTransactionSLAEntries+12)*2)
+	for i := 0; i < dsl.MaxTransactionSLAEntries+12; i++ {
+		txName := fmt.Sprintf("Tx_%03d", i)
+		largeScript.Actions = append(largeScript.Actions,
+			dsl.TransactionMarker(txName, true),
+			dsl.TransactionMarker(txName, false),
+		)
+	}
+	runner.StoreScript(largeScript)
+	largeTest, err := runner.CreateTest(CreateTestRequest{
+		Name:     "Group settings tx cap",
+		Duration: "1m",
+		Groups:   []CreateGroupEntry{{Name: "Load", ScriptID: largeScript.ID, VUsers: 1}},
+	})
+	if err != nil {
+		t.Fatalf("CreateTest large: %v", err)
+	}
+	largeView, err := runner.GetTestGroupRuntimeSettingsView(largeTest.ID, "Load")
+	if err != nil {
+		t.Fatalf("GetTestGroupRuntimeSettingsView large: %v", err)
+	}
+	if len(largeView.EmittingTransactionNames) != dsl.MaxTransactionSLAEntries {
+		t.Fatalf("len(EmittingTransactionNames) = %d, want cap %d", len(largeView.EmittingTransactionNames), dsl.MaxTransactionSLAEntries)
 	}
 }

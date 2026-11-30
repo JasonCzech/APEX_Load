@@ -48,7 +48,7 @@ describe('runtime settings editor structure', () => {
   })
 
   it('renders each canonical group panel of the scenario editor from its own tab component', () => {
-    for (const component of ['TargetIdentityOverrideTab', 'ThinkTimeOverrideTab', 'PacingOverrideTab', 'RunLogicOverrideTab', 'ErrorsLoggingOverrideTab', 'HttpTransportOverrideTab', 'BrowserEmulationOverrideTab', 'SoapOverrideTab']) {
+    for (const component of ['TargetIdentityOverrideTab', 'ThinkTimeOverrideTab', 'PacingOverrideTab', 'RunLogicOverrideTab', 'ErrorsLoggingOverrideTab', 'TransactionSlaOverrideTab', 'HttpTransportOverrideTab', 'BrowserEmulationOverrideTab', 'SoapOverrideTab']) {
       expect(groupEditorSource).toContain(`<${component}`)
     }
   })

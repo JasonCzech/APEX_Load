@@ -772,3 +772,85 @@ func TestTransactionSLAReEnableOverrideEvacuationAndGitHubCheck(t *testing.T) {
 		t.Fatalf("partialIgnored Checkout = %+v", got)
 	}
 }
+
+func TestApplyScenarioRuntimeToGroupsTransactionSLA(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+
+	sourceScript := httpScript("apply-sla-src", "SourceSLA")
+	sourceScript.Config.TransactionSLA = &dsl.TransactionSLAConfig{
+		DefaultThresholdMs:    float64Pointer(2000),
+		DefaultRequiredMetPct: float64Pointer(98),
+		Transactions: map[string]dsl.TransactionSLATarget{
+			"Login": {ThresholdMs: float64Pointer(500), RequiredMetPct: float64Pointer(99)},
+		},
+	}
+	targetScript := httpScript("apply-sla-dst", "TargetSLA")
+	targetScript.Config.TransactionSLA = &dsl.TransactionSLAConfig{
+		Transactions: map[string]dsl.TransactionSLATarget{
+			"OldTarget": {ThresholdMs: float64Pointer(9000)},
+		},
+	}
+	server.runner.StoreScript(sourceScript)
+	server.runner.StoreScript(targetScript)
+
+	scenario, err := server.runner.StoreScenario(CreateScenarioRequest{
+		Name:     "Apply SLA Scenario",
+		Duration: "1m",
+		Groups: []CreateGroupEntry{
+			{
+				Name:     "Source",
+				ScriptID: sourceScript.ID,
+				VUsers:   1,
+				RuntimeSettings: &RuntimeSettingsOverride{
+					OverrideFields: []string{"transaction_sla.transactions.Login"},
+					TransactionSLA: &dsl.TransactionSLAConfig{
+						Transactions: map[string]dsl.TransactionSLATarget{
+							"Login": {ThresholdMs: float64Pointer(400)},
+						},
+					},
+				},
+			},
+			{
+				Name:     "Target",
+				ScriptID: targetScript.ID,
+				VUsers:   1,
+				RuntimeSettings: &RuntimeSettingsOverride{
+					OverrideFields: []string{"transaction_sla.transactions.StaleTx"},
+					TransactionSLA: &dsl.TransactionSLAConfig{
+						Transactions: map[string]dsl.TransactionSLATarget{
+							"StaleTx": {ThresholdMs: float64Pointer(700)},
+						},
+					},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("StoreScenario: %v", err)
+	}
+
+	resp, ok, err := server.runner.ApplyScenarioRuntimeToGroups(scenario.ID, ApplyRuntimeToGroupsRequest{
+		SourceGroup:  0,
+		TargetGroups: []int{1},
+		Fields:       []string{"transaction_sla"},
+	})
+	if err != nil || !ok {
+		t.Fatalf("ApplyScenarioRuntimeToGroups err=%v ok=%v", err, ok)
+	}
+	if resp.Applied != 1 {
+		t.Fatalf("Applied = %d, want 1", resp.Applied)
+	}
+	targetRuntime := server.runner.scenarios[scenario.ID].Scripts[1].RuntimeSettings
+	if targetRuntime == nil || targetRuntime.TransactionSLA == nil {
+		t.Fatalf("target RuntimeSettings.TransactionSLA = %+v, want populated copy", targetRuntime)
+	}
+	if targetRuntime.TransactionSLA.DefaultThresholdMs == nil || *targetRuntime.TransactionSLA.DefaultThresholdMs != 2000 {
+		t.Fatalf("target DefaultThresholdMs = %v, want 2000", targetRuntime.TransactionSLA.DefaultThresholdMs)
+	}
+	if login := targetRuntime.TransactionSLA.Transactions["Login"]; login.ThresholdMs == nil || *login.ThresholdMs != 400 || login.RequiredMetPct == nil || *login.RequiredMetPct != 99 {
+		t.Fatalf("target copied Login = %+v, want 400ms / 99%%", login)
+	}
+	if _, staleKept := targetRuntime.TransactionSLA.Transactions["StaleTx"]; staleKept {
+		t.Fatalf("stale target SLA entry was not replaced: %+v", targetRuntime.TransactionSLA.Transactions)
+	}
+}

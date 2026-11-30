@@ -8072,19 +8072,38 @@ col.results-actions-col {
 	max-width: 22rem;
 }
 
+.transaction-sla-default:has(.scenario-core-grid) {
+	max-width: 38rem;
+}
+
 .transaction-sla-group-list {
 	display: grid;
 	gap: 0.55rem;
 }
 
-.transaction-sla-group-row {
+.transaction-sla-group-block {
 	display: grid;
-	grid-template-columns: minmax(12rem, 1fr) auto minmax(10rem, auto);
-	align-items: center;
-	gap: 1rem;
-	padding: 0.75rem 0.9rem;
+	gap: 0.5rem;
 	border: 1px solid var(--border);
 	border-radius: 8px;
+	padding: 0.75rem 0.9rem;
+}
+
+.transaction-sla-group-row {
+	display: grid;
+	grid-template-columns: minmax(12rem, 1fr) auto minmax(10rem, auto) auto;
+	align-items: center;
+	gap: 1rem;
+}
+
+.transaction-sla-per-tx-summary {
+	color: var(--text-secondary);
+	font-size: 12px;
+}
+
+.transaction-sla-group-per-tx {
+	border-top: 1px solid var(--border);
+	padding-top: 0.65rem;
 }
 
 .transaction-sla-group-row > div {

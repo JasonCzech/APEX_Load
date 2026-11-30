@@ -46,16 +46,19 @@ export function TransactionSlaDecimalInput({
   const editingRef = useRef(false)
   const dirtyRef = useRef(false)
   const prevScopeRef = useRef(draftScope)
+  const prevDisabledRef = useRef(rest.disabled)
 
   useEffect(() => {
     const scopeChanged = prevScopeRef.current !== draftScope
+    const disabledChanged = prevDisabledRef.current !== rest.disabled
     prevScopeRef.current = draftScope
-    if (!editingRef.current || scopeChanged) {
+    prevDisabledRef.current = rest.disabled
+    if (!editingRef.current || scopeChanged || disabledChanged) {
       setDraft(value)
       dirtyRef.current = false
       onDraftValidityChange?.('')
     }
-  }, [draftScope, onDraftValidityChange, value])
+  }, [draftScope, onDraftValidityChange, rest.disabled, value])
 
   const validation = validateRaw(draft)
   const error = validation.valid ? '' : validation.error
@@ -94,11 +97,9 @@ export function TransactionSlaDecimalInput({
       }}
       onKeyDown={event => {
         if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-          if (tryCommit(draft)) {
-            onKeyDown?.(event)
-            return
-          }
           event.preventDefault()
+          tryCommit(draft)
+          onKeyDown?.(event)
           return
         }
         onKeyDown?.(event)

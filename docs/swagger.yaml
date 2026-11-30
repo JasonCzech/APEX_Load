@@ -631590,6 +631590,10 @@ paths:
                             format: int64
                         nullable: true
                     nullable: true
+                  emitting_transaction_names:
+                    type: array
+                    items:
+                      type: string
                   group:
                     type: string
                   group_index:

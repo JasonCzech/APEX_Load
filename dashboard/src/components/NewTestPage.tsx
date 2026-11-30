@@ -143,6 +143,8 @@ import { buildRuntimeSettingsDraft, sameRuntimeOverrideRow } from './scenarioDra
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import type { ScenarioRuntimeSettingsDraft } from '../types/runtimeSettings'
 import type { ScriptActionDefinition, ScriptConfig } from '../types/scripts'
+import { collectScriptTransactionNames } from './scriptEditorRuntimeSettingsModel'
+import { MAX_TRANSACTION_SLA_ENTRIES } from './scriptTransactionSlaModel'
 import {
   canonicalThinkTimeType,
   thinkTimeConfigForType,
@@ -311,7 +313,7 @@ function groupTextInheritLabel(field: GroupInheritableTextField, inherited: stri
  * layer and the group's script config. Every edit is a partial path written through the runtime
  * settings model; Apply hands back the group's complete row, or nothing when it is unchanged.
  */
-function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, scriptConfig, scriptConfigState = 'loaded', onRetryScriptConfig, scriptActions, engineDefaults, draftScope, onApply, onPendingChange, onClose }: {
+function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, scriptConfig, scriptConfigState = 'loaded', onRetryScriptConfig, scriptActions, emittingTransactionNames, legacyScenarioBlanketMs, legacyGroupBlanketMs, engineDefaults, draftScope, onApply, onPendingChange, onClose }: {
   label: string
   protocol?: string
   groupRow?: RuntimeSettingsOverride
@@ -322,6 +324,9 @@ function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, s
   onRetryScriptConfig?: () => void
   /** Undefined while unknown: the editor then offers the LLM quota fields. */
   scriptActions?: ScriptActionDefinition[]
+  emittingTransactionNames?: string[]
+  legacyScenarioBlanketMs?: number
+  legacyGroupBlanketMs?: number
   engineDefaults?: ScriptConfig
   draftScope: string
   onApply: (row: RuntimeSettingsOverride) => void
@@ -332,6 +337,7 @@ function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, s
   const dialogRef = useRef<HTMLDivElement>(null)
   const [draft, setDraft] = useState<ScenarioRuntimeSettingsDraft | undefined>(() => (groupRow ? buildRuntimeSettingsDraft(groupRow) : undefined))
   const [touched, setTouched] = useState(false)
+  const [runtimeValidationError, setRuntimeValidationError] = useState<string | null>(null)
   /** The row Apply hands back, or undefined when nothing changed. */
   const pendingRow = (): RuntimeSettingsOverride | undefined => {
     if (!touched) return undefined
@@ -384,19 +390,23 @@ function RunGroupRuntimeEditorDialog({ label, protocol, groupRow, runLevelRow, s
             scriptLayerUnknown={scriptConfigState !== 'loaded'}
             hideApplyPanel
             hideGroupSelector
-            groups={[{ name: label, scriptId: 'run-group', protocol, scriptConfig, scriptActions }]}
+            groups={[{ name: label, scriptId: 'run-group', protocol, scriptConfig, scriptActions, emittingTransactionNames }]}
             focusedIndex={0}
             onFocusChange={() => {}}
             scenarioDefault={runLevelRow}
+            legacyScenarioBlanketMs={legacyScenarioBlanketMs}
+            legacyGroupBlanketMs={legacyGroupBlanketMs}
             engineDefaults={engineDefaults}
             overrides={[draft]}
             onChange={(_, next) => { setTouched(true); setDraft(next) }}
             onApplyToGroups={() => {}}
+            onValidationChange={setRuntimeValidationError}
           />
+          {runtimeValidationError && <p className="form-error" role="alert">{runtimeValidationError}</p>}
           <p className="new-test-inline-note" data-testid="runtime-dialog-staging-note">Apply keeps these overrides for this run. Nothing is saved until you queue or start the run.</p>
           <div className="modal-actions">
             <button type="button" className="btn btn-secondary" onClick={requestClose}>Cancel</button>
-            <button type="button" className="btn btn-primary" onClick={apply}>Apply for this run</button>
+            <button type="button" className="btn btn-primary" disabled={Boolean(runtimeValidationError)} onClick={apply}>Apply for this run</button>
           </div>
         </div>
       </div>
@@ -1025,6 +1035,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const [fullRuntimePendingRow, setFullRuntimePendingRow] = useState<RuntimeSettingsOverride | undefined>()
   // The same scripts' init, actions and teardown (absent: unknown), which gate the LLM quota editor.
   const [groupScriptActions, setGroupScriptActions] = useState<Record<string, ScriptActionDefinition[]>>({})
+  const [groupScriptEmittingNames, setGroupScriptEmittingNames] = useState<Record<string, string[]>>({})
   const [runtimeEngineDefaults, setRuntimeEngineDefaults] = useState<ScriptConfig | undefined>()
   const [showNewRelease, setShowNewRelease] = useState(false)
   const [draftEstimate, setDraftEstimate] = useState<DraftCapacityEstimate | null>(null)
@@ -1539,6 +1550,10 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
         if (definition) {
           const actions = [...(definition.init || []), ...(definition.actions || []), ...(definition.teardown || [])]
           setGroupScriptActions(current => ({ ...current, [scriptId]: actions }))
+          setGroupScriptEmittingNames(current => ({
+            ...current,
+            [scriptId]: collectScriptTransactionNames(definition).slice(0, MAX_TRANSACTION_SLA_ENTRIES),
+          }))
         }
         setGroupScriptConfigs(current => ({ ...current, [scriptId]: definition?.config ?? null }))
       })
@@ -4923,6 +4938,9 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
             return next
           })}
           scriptActions={groupScriptActions[editingGroup.script_id]}
+          emittingTransactionNames={groupScriptEmittingNames[editingGroup.script_id]}
+          legacyScenarioBlanketMs={scenario.goal_config?.transaction_response_time_sla_ms}
+          legacyGroupBlanketMs={editingGroup.transaction_response_time_sla_ms}
           engineDefaults={runtimeEngineDefaults}
           draftScope={`${activeProjectID}:${scenarioId}:${editingGroupKey}:full-runtime`}
           onApply={applyFullGroupRuntime}

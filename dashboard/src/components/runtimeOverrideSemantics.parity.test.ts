@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import type { ScriptConfig } from '../types/scripts'
+import type { ScriptConfig, TransactionSLAConfig } from '../types/scripts'
 import type { PartialRuntimeSettingsOverride } from '../types/runtimeSettings'
+import { resolveTransactionSlaPolicy, type ResolvedTransactionSLAPolicy, type TransactionSLALayer } from './runtime-settings/transactionSlaPolicyResolver'
 import {
   RUNTIME_OVERRIDE_ROW_KEYS,
   effectiveRuntimeValue,
@@ -177,4 +178,35 @@ describe('every stored row key survives the wire-to-draft converters', () => {
       }
     })
   }
+})
+
+describe('resolveTransactionSlaPolicy matches Go ResolveTransactionSLAPolicy vectors', () => {
+  it('matches every Go vector byte-for-byte', async () => {
+    // @ts-expect-error Parity tests read Go fixture JSON via Node fs.
+    const { readFileSync } = await import('node:fs')
+    const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
+    const raw = readFileSync(`${cwd}/../pkg/dsl/testdata/transaction_sla_policy_vectors.json`, 'utf8') as string
+    const vectors = JSON.parse(raw) as Array<{
+      name: string
+      script?: TransactionSLAConfig
+      root: { config?: TransactionSLAConfig; override_fields?: string[] }
+      group: { config?: TransactionSLAConfig; override_fields?: string[] }
+      legacy_scenario_blanket_ms?: number
+      legacy_group_blanket_ms?: number
+      expected: ResolvedTransactionSLAPolicy
+    }>
+    expect(vectors.length).toBeGreaterThanOrEqual(4)
+    for (const vec of vectors) {
+      const rootLayer: TransactionSLALayer = { config: vec.root?.config, overrideFields: vec.root?.override_fields }
+      const groupLayer: TransactionSLALayer = { config: vec.group?.config, overrideFields: vec.group?.override_fields }
+      const got = resolveTransactionSlaPolicy(
+        vec.script,
+        rootLayer,
+        groupLayer,
+        vec.legacy_scenario_blanket_ms,
+        vec.legacy_group_blanket_ms,
+      )
+      expect(got, vec.name).toEqual(vec.expected)
+    }
+  })
 })

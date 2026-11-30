@@ -1,0 +1,188 @@
+[
+  {
+    "name": "precedence_field_merge_disabled_and_blankets",
+    "script": {
+      "default_threshold_ms": 2500,
+      "default_required_met_pct": 90,
+      "transactions": {
+        "Login": { "threshold_ms": 500 },
+        "Checkout": { "threshold_ms": 1200, "required_met_pct": 99 },
+        "Profile": { "disabled": true },
+        "PassOnly": { "required_met_pct": 97 }
+      }
+    },
+    "root": {
+      "config": {
+        "default_threshold_ms": 1800,
+        "transactions": {
+          "Checkout": { "threshold_ms": 1000 },
+          "Profile": { "threshold_ms": 800 },
+          "Ignored": { "threshold_ms": 400 }
+        }
+      },
+      "override_fields": [
+        "transaction_sla.default_threshold_ms",
+        "transaction_sla.transactions.Checkout",
+        "transaction_sla.transactions.Profile",
+        "transaction_sla.transactions.Login"
+      ]
+    },
+    "group": {
+      "config": {
+        "default_required_met_pct": 98,
+        "transactions": {
+          "login": { "required_met_pct": 99.5 },
+          "OptOut": { "disabled": true },
+          "PassPct": { "threshold_ms": 300 }
+        }
+      },
+      "override_fields": [
+        "transaction_sla.default_required_met_pct",
+        "transaction_sla.transactions.login",
+        "transaction_sla.transactions.OptOut",
+        "transaction_sla.transactions.PassPct"
+      ]
+    },
+    "legacy_scenario_blanket_ms": 2200,
+    "legacy_group_blanket_ms": 1500,
+    "expected": {
+      "default_threshold_ms": 1500,
+      "default_required_met_pct": 98,
+      "default_threshold_source": "group_default",
+      "default_required_met_pct_source": "group_default",
+      "transactions": {
+        "Login": {
+          "name": "Login",
+          "threshold_ms": 500,
+          "required_met_pct": 99.5,
+          "threshold_source": "script",
+          "required_met_pct_source": "group_override"
+        },
+        "Checkout": {
+          "name": "Checkout",
+          "threshold_ms": 1000,
+          "required_met_pct": 99,
+          "threshold_source": "scenario_override",
+          "required_met_pct_source": "script"
+        },
+        "Profile": {
+          "name": "Profile",
+          "threshold_ms": 800,
+          "required_met_pct": 98,
+          "threshold_source": "scenario_override",
+          "required_met_pct_source": "group_default"
+        },
+        "OptOut": {
+          "name": "OptOut",
+          "disabled": true,
+          "disabled_source": "group_override"
+        },
+        "PassOnly": {
+          "name": "PassOnly",
+          "threshold_ms": 1500,
+          "required_met_pct": 97,
+          "threshold_source": "group_default",
+          "required_met_pct_source": "script"
+        },
+        "PassPct": {
+          "name": "PassPct",
+          "threshold_ms": 300,
+          "required_met_pct": 98,
+          "threshold_source": "group_override",
+          "required_met_pct_source": "group_default"
+        }
+      }
+    }
+  },
+  {
+    "name": "v1_whole_section_replaces_script",
+    "script": {
+      "default_threshold_ms": 2000,
+      "default_required_met_pct": 98,
+      "transactions": {
+        "Login": { "threshold_ms": 400 },
+        "Checkout": { "threshold_ms": 900 }
+      }
+    },
+    "root": {
+      "config": {
+        "transactions": {
+          "Search": { "threshold_ms": 300 }
+        }
+      }
+    },
+    "group": {},
+    "expected": {
+      "default_required_met_pct": 95,
+      "default_required_met_pct_source": "builtin",
+      "transactions": {
+        "Search": {
+          "name": "Search",
+          "threshold_ms": 300,
+          "required_met_pct": 95,
+          "threshold_source": "scenario_override",
+          "required_met_pct_source": "builtin"
+        }
+      }
+    }
+  },
+  {
+    "name": "dotted_and_subtransaction_map_keys",
+    "script": {
+      "transactions": {
+        "Checkout.Flow": { "threshold_ms": 600, "required_met_pct": 99 },
+        "Checkout||Pay": { "threshold_ms": 300 }
+      }
+    },
+    "root": {},
+    "group": {
+      "config": {
+        "transactions": {
+          "Checkout.Flow": { "threshold_ms": 450 }
+        }
+      },
+      "override_fields": [
+        "transaction_sla.transactions.Checkout.Flow",
+        "transaction_sla.transactions.Checkout||Pay"
+      ]
+    },
+    "expected": {
+      "default_required_met_pct": 95,
+      "default_required_met_pct_source": "builtin",
+      "transactions": {
+        "Checkout.Flow": {
+          "name": "Checkout.Flow",
+          "threshold_ms": 450,
+          "required_met_pct": 99,
+          "threshold_source": "group_override",
+          "required_met_pct_source": "script"
+        },
+        "Checkout||Pay": {
+          "name": "Checkout||Pay",
+          "threshold_ms": 300,
+          "required_met_pct": 95,
+          "threshold_source": "script",
+          "required_met_pct_source": "builtin"
+        }
+      }
+    }
+  },
+  {
+    "name": "cleared_default_leaves_drop_script_default",
+    "script": {
+      "default_threshold_ms": 2000,
+      "default_required_met_pct": 98
+    },
+    "root": {},
+    "group": {
+      "override_fields": [
+        "transaction_sla.default_threshold_ms",
+        "transaction_sla.default_required_met_pct"
+      ]
+    },
+    "expected": {
+      "default_required_met_pct": 95,
+      "default_required_met_pct_source": "builtin"
+    }
+  }
+]

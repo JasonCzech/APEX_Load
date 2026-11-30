@@ -1,8 +1,14 @@
+import type { ScenarioRuntimeSettingsDraft } from '../types/runtimeSettings'
+import type { ScriptConfig } from '../types/scripts'
+
 export interface SLAGroupOption {
 	id?: string
 	name: string
 	scriptName?: string
 	overrideMs?: number
+	scriptConfig?: ScriptConfig
+	emittingTransactionNames?: string[]
+	runtimeSettings?: ScenarioRuntimeSettingsDraft
 }
 
 let nextTransactionSlaGroupKeySeq = 0

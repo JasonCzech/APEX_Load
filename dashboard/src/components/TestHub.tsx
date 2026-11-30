@@ -100,6 +100,8 @@ import { BaselineGroupOption, baselineGroupOptions, littlesLawVUsers } from './g
 import DurationField from './DurationField'
 import CreateTestGoalSettings from './CreateTestGoalSettings'
 import TransactionResponseTimeSLASettings from './TransactionResponseTimeSLASettings'
+import { collectScriptTransactionNames } from './scriptEditorRuntimeSettingsModel'
+import { MAX_TRANSACTION_SLA_ENTRIES } from './scriptTransactionSlaModel'
 import {
   allocateTransactionSlaGroupKey,
   allocateTransactionSlaGroupKeys,
@@ -1489,12 +1491,18 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setSlaGroupKeys(prev => resizeTransactionSlaGroupKeys(prev, formGroups.length))
   }, [formGroups.length, slaGroupKeys.length])
   const slaGroupOptions = useMemo<SLAGroupOption[]>(
-    () => formGroups.map((group, index) => ({
-      id: slaGroupKeys[index],
-      name: group.name || `Group ${index + 1}`,
-      scriptName: findScriptById(scriptsById, group.script_id)?.name,
-      overrideMs: group.transactionResponseTimeSlaMs,
-    })),
+    () => formGroups.map((group, index) => {
+      const script = findScriptById(scriptsById, group.script_id)
+      return {
+        id: slaGroupKeys[index],
+        name: group.name || `Group ${index + 1}`,
+        scriptName: script?.name,
+        overrideMs: group.transactionResponseTimeSlaMs,
+        scriptConfig: script?.script?.config,
+        emittingTransactionNames: script?.script ? collectScriptTransactionNames(script.script).slice(0, MAX_TRANSACTION_SLA_ENTRIES) : undefined,
+        runtimeSettings: group.runtimeSettings,
+      }
+    }),
     [formGroups, scriptsById, slaGroupKeys],
   )
   const prevSlaGroupMetaRef = useRef({
@@ -1510,10 +1518,23 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     }
     setSlaDraftState(previous => reconcileTransactionSLADraftState(previous, slaDefaultMs, slaGroupOptions, unkeyedCountShrank))
   }, [slaDefaultMs, slaGroupOptions])
+  const [slaPanelValidationError, setSlaPanelValidationError] = useState<string | null>(null)
+  const [runtimeTabValidationError, setRuntimeTabValidationError] = useState<string | null>(null)
+  useEffect(() => {
+    setSlaPanelValidationError(null)
+    setRuntimeTabValidationError(null)
+  }, [activeProjectId, editingId])
   const slaEditorError = useMemo(
-    () => validateTransactionSLASettings(slaDefaultMs, slaGroupOptions, slaDraftState) || '',
-    [slaDefaultMs, slaDraftState, slaGroupOptions],
+    () => validateTransactionSLASettings(slaDefaultMs, slaGroupOptions, slaDraftState) || slaPanelValidationError || runtimeTabValidationError || '',
+    [runtimeTabValidationError, slaDefaultMs, slaDraftState, slaGroupOptions, slaPanelValidationError],
   )
+  const openSlaErrorTarget = () => {
+    if (!validateTransactionSLASettings(slaDefaultMs, slaGroupOptions, slaDraftState) && !slaPanelValidationError && runtimeTabValidationError) {
+      openRunSettingsTarget('runtime')
+      return
+    }
+    openRunSettingsTarget('scenario', 'advanced')
+  }
   // A group a traffic profile drives shows the profile's peak, not its seed VUsers.
   const compositionTimelineGroups = useMemo(() => scenarioTimelineGroups(formGroups.map(scenarioDraftGroupFromForm)).map((group, index) => {
     const mapping = trafficProfileMappingForGroup(form.traffic_profile, formGroups[index]?.name || `Group ${index + 1}`)
@@ -3524,6 +3545,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             ...(script.script.teardown || []),
           ]
         : undefined,
+      emittingTransactionNames: script?.script ? collectScriptTransactionNames(script.script).slice(0, MAX_TRANSACTION_SLA_ENTRIES) : undefined,
       importedJavaVMParameters: readImportedJavaVMParameters(script?.script?.metadata?.import),
     }
   }), [formGroups, scriptsById])
@@ -3939,7 +3961,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     }
     if (slaEditorError) {
       setLoadModelValidationError(slaEditorError)
-      openRunSettingsTarget('scenario', 'advanced')
+      openSlaErrorTarget()
       return
     }
     setLoadModelValidationLoading(true)
@@ -4074,7 +4096,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     const transactionSLAError = monitorEditorError || slaEditorError || validateGoalConfig(goalConfigFromForm(form)) || validateTransactionResponseTimeSLAOverrides(form.groups)
     if (transactionSLAError) {
       setError(transactionSLAError)
-      if (!monitorEditorError && slaEditorError) openRunSettingsTarget('scenario', 'advanced')
+      if (!monitorEditorError && slaEditorError) openSlaErrorTarget()
       return null
     }
     if (jointEvidenceBlockingMessage) {
@@ -4500,7 +4522,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     }
     if (slaEditorError || jointEvidenceBlockingMessage) {
       setError(slaEditorError || jointEvidenceBlockingMessage)
-      if (options?.syncRoute !== false) openRunSettingsTarget('scenario', 'advanced')
+      if (options?.syncRoute !== false) {
+        if (slaEditorError) openSlaErrorTarget()
+        else openRunSettingsTarget('scenario', 'advanced')
+      }
       return false
     }
     if (editingId && scenarioIncompleteReason) {
@@ -6783,10 +6808,15 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             key={`${activeProjectId || ''}:${scenarioDraftGenerationRef.current}:${editingId || 'new'}`}
             defaultMs={slaDefaultMs}
             groups={slaGroupOptions}
+            draftScope={`${activeProjectId}:${editingId || 'new-scenario'}`}
+            scenarioRuntimeSettings={runtimeSettingsFromForm(form)}
+            onScenarioRuntimeSettingsChange={applyScenarioDefaultRuntime}
+            onGroupRuntimeSettingsChange={updateGroupRuntime}
             draftState={slaDraftState}
             onDraftStateChange={setSlaDraftState}
             onDefaultChange={value => setForm(previous => scenarioFormWithGoalField(previous, 'transaction_response_time_sla_ms', value))}
             onGroupOverrideChange={(index, value) => updateScenarioGroup(index, { transactionResponseTimeSlaMs: value })}
+            onValidationChange={setSlaPanelValidationError}
           />
         </>}
       </>
@@ -7221,10 +7251,15 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 key={`${activeProjectId || ''}:${scenarioDraftGenerationRef.current}:${editingId || 'new'}`}
                 defaultMs={slaDefaultMs}
                 groups={slaGroupOptions}
+                draftScope={`${activeProjectId}:${editingId || 'new-scenario'}`}
+                scenarioRuntimeSettings={runtimeSettingsFromForm(form)}
+                onScenarioRuntimeSettingsChange={applyScenarioDefaultRuntime}
+                onGroupRuntimeSettingsChange={updateGroupRuntime}
                 draftState={slaDraftState}
                 onDraftStateChange={setSlaDraftState}
                 onDefaultChange={value => setForm(previous => scenarioFormWithGoalField(previous, 'transaction_response_time_sla_ms', value))}
                 onGroupOverrideChange={(index, value) => updateScenarioGroup(index, { transactionResponseTimeSlaMs: value })}
+                onValidationChange={setSlaPanelValidationError}
               />
             </>}
           </div>
@@ -7267,10 +7302,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     focusedIndex={runtimeGroupIndex}
                     onFocusChange={setRuntimeGroupIndex}
                     scenarioDefault={runtimeOverrideRowFromDraft(runtimeSettingsFromForm(form)) as RuntimeSettingsOverride | undefined}
+                    legacyScenarioBlanketMs={slaDefaultMs}
+                    legacyGroupBlanketMs={formGroups[runtimeGroupIndex]?.transactionResponseTimeSlaMs}
                     engineDefaults={engineDefaults}
                     overrides={formGroups.map(group => group.runtimeSettings)}
                     onChange={updateGroupRuntime}
                     onApplyToGroups={applyRuntimeToGroups}
+                    onValidationChange={setRuntimeTabValidationError}
                   /> : <RuntimeSettingsGroupEditor
                     key="scenario-defaults"
                     compactChrome
@@ -7282,6 +7320,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     description="These defaults apply to every script group unless that group overrides them. Choose a group in Runtime scope to inspect effective values and reset overrides. Unset fields inherit the script and engine defaults."
                     hideApplyPanel
                     groups={[{ name: 'Scenario defaults', scriptId: editingId || 'scenario-defaults' }]}
+                    memberGroups={runtimeEditorGroups}
+                    legacyScenarioBlanketMs={slaDefaultMs}
                     focusedIndex={0}
                     onFocusChange={() => {}}
                     engineDefaults={engineDefaults}
@@ -7290,6 +7330,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     overrides={[runtimeSettingsFromForm(form)]}
                     onChange={(_, next) => applyScenarioDefaultRuntime(next)}
                     onApplyToGroups={() => {}}
+                    onValidationChange={setRuntimeTabValidationError}
                   />}
                   </RuntimeCompanionRailContext.Provider>
                 </Suspense>
@@ -8058,7 +8099,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             { message: steppedRampBlockingMessage, onResolve: () => openRunSettingsTarget('scenario', steppedRampErrorSection(steppedRampBlockingMessage)) },
             { message: closedVUserBlockingMessage, onResolve: () => openRunSettingsTarget('scenario', closedVUserErrorSection(closedVUserBlockingMessage)) },
             { message: goalDrivenBlockingMessage, onResolve: () => openRunSettingsTarget('scenario', goalDrivenBlockingMessage.includes('Minimum') || goalDrivenBlockingMessage.includes('Maximum') ? 'advanced' : 'composition') },
-            { message: slaEditorError, onResolve: () => openRunSettingsTarget('scenario', 'advanced') },
+            { message: slaEditorError, onResolve: openSlaErrorTarget },
             { message: jointEvidenceBlockingMessage, onResolve: () => openRunSettingsTarget('scenario', 'advanced') },
             { message: monitorEditorError, onResolve: () => setWizardStepAndRoute('data') },
             { message: bindingErrors[0] || '', onResolve: () => setWizardStepAndRoute('data') },
@@ -8146,7 +8187,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   }
                   if (slaEditorError || jointEvidenceBlockingMessage) {
                     setError(slaEditorError || jointEvidenceBlockingMessage)
-                    openRunSettingsTarget('scenario', 'advanced')
+                    if (slaEditorError) openSlaErrorTarget()
+                    else openRunSettingsTarget('scenario', 'advanced')
                     return
                   }
                   void saveProjectDraft(scenarioIncompleteReason || 'complete the draft or save it to the scenario library.')

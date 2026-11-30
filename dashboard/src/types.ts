@@ -1329,6 +1329,7 @@ export interface TestGroupRuntimeSettingsView {
   test_runtime_settings?: RuntimeSettingsOverride
   script_settings?: RuntimeSettingsOverride
   effective_settings?: RuntimeSettingsOverride
+  emitting_transaction_names?: string[]
   imported_runtime_source?: {
     files?: Record<string, Record<string, Record<string, string>>>
     dispositions?: Record<string, Record<string, Record<string, {

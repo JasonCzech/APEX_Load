@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { type RuntimeSettingsOverride, type ScenarioRuntimeSettingsDraft } from '../types'
-import { type ScriptActionDefinition, type ScriptConfig } from '../types/scripts'
+import { type ScriptActionDefinition, type ScriptConfig, type TransactionSLATarget } from '../types/scripts'
 import {
   EMPTY_RUNTIME_DRAFT,
   applyRuntimeOverrideDiff,
@@ -46,6 +46,7 @@ import { JavaEnvSettingsFields, type JavaEnvSettingsValue } from './JavaEnvSetti
 import { type RuntimeJavaVuserSettings } from '../types'
 import SoapOverrideTab from './runtimeTabs/SoapOverrideTab'
 import ErrorsLoggingOverrideTab from './runtimeTabs/ErrorsLoggingOverrideTab'
+import TransactionSlaOverrideTab, { type TransactionSlaMemberGroupInfo } from './runtimeTabs/TransactionSlaOverrideTab'
 import BrowserEmulationOverrideTab from './runtimeTabs/BrowserEmulationOverrideTab'
 import HttpTransportOverrideTab, { type HttpSubTabId } from './runtimeTabs/HttpTransportOverrideTab'
 import { SCENARIO_BROWSER_CONTROL_GROUPS, SCENARIO_BROWSER_CONTROL_PATHS } from './runtimeTabs/scenarioBrowserControls'
@@ -60,7 +61,8 @@ import RedactionRulesOverrideEditor from './runtimeTabs/RedactionRulesOverrideEd
 import { RUNTIME_CONFIG_FIELDS, runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { type RedactionRule, type RuntimeProtocolSectionKey } from '../types/runtimeSettings'
 import { canonicalWorkloadModel } from './runtimeWorkspaceModel'
-import { baseUrlFieldLabel, formatScriptProtocolLabel, scriptHasLLMActions, type HTTPTransportTabId } from './scriptEditorRuntimeSettingsModel'
+import { baseUrlFieldLabel, collectScriptTransactionNames, formatScriptProtocolLabel, scriptHasLLMActions, type HTTPTransportTabId } from './scriptEditorRuntimeSettingsModel'
+import { MAX_TRANSACTION_SLA_ENTRIES } from './scriptTransactionSlaModel'
 import { CanonicalRuntimeGroupRail } from './runtime-settings/CanonicalRuntimeGroupRail'
 import { focusRuntimeSettingControl } from './runtime-settings/focusRuntimeSettingControl'
 import {
@@ -111,6 +113,8 @@ export interface RuntimeEditorGroup {
   /** Script requests (init, actions and teardown) used by the effective-header precedence
    *  inspector and to gate the LLM quota editor. Unset means unknown: the quota editor is offered. */
   scriptActions?: ScriptActionDefinition[]
+  /** Trimmed emitting transaction names resolved from the script (bounded to 256). */
+  emittingTransactionNames?: string[]
   /** VM-parameter tokens captured from an imported LoadRunner Java script, offered as a picker. */
   importedJavaVMParameters?: string[]
 }
@@ -188,6 +192,14 @@ export interface RuntimeSettingsGroupEditorProps {
   compactChrome?: boolean
   scopeSelectorControl?: ReactNode
   onActiveViewChange?: (view: RuntimeEditorView) => void
+  /** Scenario- or test-wide mounts: member groups used to compute "Used by N of M groups". */
+  memberGroups?: readonly TransactionSlaMemberGroupInfo[]
+  /** Legacy GoalConfig.transaction_response_time_sla_ms (when present alongside runtime settings). */
+  legacyScenarioBlanketMs?: number
+  /** Legacy TestGroup.transaction_response_time_sla_ms (when present alongside runtime settings). */
+  legacyGroupBlanketMs?: number
+  /** Reports active draft validation errors from nested override editors (e.g. invalid SLA numbers). */
+  onValidationChange?: (error: string | null) => void
 }
 
 /** What the editor shows: the Summary of effective values, or one canonical group's settings. */
@@ -268,6 +280,7 @@ export type RuntimeTabId =
   | 'pacing'
   | 'run_logic'
   | 'error_handling'
+  | 'transaction_sla'
   | 'http_transport'
   | 'browser_emulation'
   | 'web_http'
@@ -330,6 +343,7 @@ const TAB_PATH_ROOTS: Partial<Record<RuntimeTabId, readonly string[]>> = {
   pacing: ['pacing'],
   run_logic: ['run_logic'],
   error_handling: ['error_handling', 'log', 'results'],
+  transaction_sla: ['transaction_sla'],
   http_transport: ['http', 'browser'],
   browser_emulation: ['browser_emulation'],
   web_http: ['web_runtime'],
@@ -457,6 +471,10 @@ export default function RuntimeSettingsGroupEditor({
   compactChrome = false,
   scopeSelectorControl,
   onActiveViewChange,
+  memberGroups,
+  legacyScenarioBlanketMs,
+  legacyGroupBlanketMs,
+  onValidationChange,
 }: RuntimeSettingsGroupEditorProps) {
   const companionRail = useRuntimeCompanionRail()
   const Heading = headingLevel
@@ -972,6 +990,7 @@ export default function RuntimeSettingsGroupEditor({
   // engine) section, in the read-only summary's words, so credentials never show.
   const sectionSummaryRows: Array<{ root: string; label: string }> = [
     { root: 'base_url', label: catalogLabel('base_url') },
+    { root: 'transaction_sla', label: 'Transaction SLAs' },
     ...(soapApplicable ? [{ root: 'soap', label: 'SOAP' }] : []),
     ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS
       .filter(section => protocolSectionApplicable(section))
@@ -987,7 +1006,7 @@ export default function RuntimeSettingsGroupEditor({
     const source: RuntimeFieldSource = layered
       ? (layered.whole ? (layered.layer === 0 ? 'group' : 'scenario') : 'mixed')
       : lower.provenance === 'script' && text !== null ? 'script' : 'engine'
-    return { value: text ?? RUNTIME_FIELD_SOURCE_LABEL.engine, source }
+    return { value: text ?? (root === 'transaction_sla' ? 'None' : RUNTIME_FIELD_SOURCE_LABEL.engine), source }
   }
 
   // The environment variables the layers set, by name only (a value may be a
@@ -1610,6 +1629,64 @@ export default function RuntimeSettingsGroupEditor({
             {panelOverrides('error_handling')}
           </ErrorsLoggingOverrideTab>
         ),
+      },
+      {
+        key: 'transaction_sla',
+        heading: 'Transaction SLAs',
+        render: () => {
+          inlinePaths.addPrefix('transaction_sla.transactions')
+          const focusEmittingNames = focusGroup.emittingTransactionNames
+            ?? (focusGroup.scriptActions !== undefined
+              ? collectScriptTransactionNames({
+                  init: [],
+                  actions: focusGroup.scriptActions,
+                  teardown: [],
+                  config: focusGroup.scriptConfig,
+                }).slice(0, MAX_TRANSACTION_SLA_ENTRIES)
+              : undefined)
+          return (
+            <TransactionSlaOverrideTab
+              ctx={tabContext}
+              draftScope={`${draftScope ?? ''}:${index}:${focusGroup.scriptId}`}
+              scriptConfig={focusGroup.scriptConfig}
+              emittingTransactionNames={focusEmittingNames}
+              scenarioRow={scenarioDefault}
+              groupRow={overrides[index]}
+              editingScenarioRow={groupProvenance === 'scenario_default'}
+              multiGroupWithoutScript={multiGroupWithoutScript}
+              scriptValueUnknown={scriptValueUnknown}
+              memberGroups={memberGroups}
+              legacyScenarioBlanketMs={legacyScenarioBlanketMs}
+              legacyGroupBlanketMs={legacyGroupBlanketMs}
+              groupBadgeLabel={groupBadgeLabel}
+              scenarioBadgeLabel={scenarioBadgeLabel}
+              fieldErrors={fieldErrors}
+              onSaveTransaction={(txName: string, target: TransactionSLATarget, existingFocusKey?: string) => {
+                const key = existingFocusKey ?? txName
+                const path = `transaction_sla.transactions.${key}`
+                if (!target.disabled && target.threshold_ms === undefined && target.required_met_pct === undefined) {
+                  resetPaths(path)
+                  return
+                }
+                commit(setOverrideField(overrides[index], path, target))
+              }}
+              onResetTransaction={(txName: string, existingFocusKey?: string) => {
+                resetPaths(`transaction_sla.transactions.${existingFocusKey ?? txName}`)
+              }}
+              onSetDefaultThresholdMs={thresholdMs => {
+                if (thresholdMs === undefined) resetPaths('transaction_sla.default_threshold_ms')
+                else commit(setOverrideField(overrides[index], 'transaction_sla.default_threshold_ms', thresholdMs))
+              }}
+              onSetDefaultRequiredMetPct={pct => {
+                if (pct === undefined) resetPaths('transaction_sla.default_required_met_pct')
+                else commit(setOverrideField(overrides[index], 'transaction_sla.default_required_met_pct', pct))
+              }}
+              onValidationChange={onValidationChange}
+            >
+              {panelOverrides('transaction_sla')}
+            </TransactionSlaOverrideTab>
+          )
+        },
       },
       ...(editsEnvAndRedaction ? [{
         key: 'redaction_rules',

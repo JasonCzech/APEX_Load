@@ -162,6 +162,7 @@ function PlanEntryRuntimeDialog({ entryLabel, value, scenarioDefault, schema, se
   const [listRefused, setListRefused] = useState(() => error !== '')
   // A refused Apply opens the group of the first refused field.
   const [focusRequest, setFocusRequest] = useState<{ paths: readonly string[] } | undefined>()
+  const [runtimeValidationError, setRuntimeValidationError] = useState<string | null>(null)
   const currentRow = draft ? buildRuntimeSettingsPayload(draft) as PartialRuntimeSettingsOverride | undefined : undefined
   const refusedPaths = listRefused ? planEntryRefusedPaths(currentRow, fieldErrors ? serverRefusedPaths : []) : []
   const removeRefused = (path: string) => {
@@ -228,11 +229,12 @@ function PlanEntryRuntimeDialog({ entryLabel, value, scenarioDefault, schema, se
             onChange={(_, next) => { setTouched(true); setError(''); setFieldErrors(undefined); setDraft(next) }}
             fieldErrors={fieldErrors}
             onApplyToGroups={() => {}}
+            onValidationChange={setRuntimeValidationError}
             applicableProtocols={ALL_RUNTIME_SECTION_PROTOCOLS}
           />
           <p className="pp-muted" data-testid="runtime-dialog-staging-note">Apply keeps these overrides on the entry. Nothing is saved until you save or create the plan.</p>
         </div>
-        {error && <div className="pp-error" role="alert">{error}</div>}
+        {(error || runtimeValidationError) && <div className="pp-error" role="alert">{error || runtimeValidationError}</div>}
         {refusedPaths.length > 0 && (
           <ul className="pp-plan-entry-refused" aria-label="Refused fields" data-testid="plan-entry-runtime-refused-fields">
             {refusedPaths.map(path => {
@@ -257,7 +259,7 @@ function PlanEntryRuntimeDialog({ entryLabel, value, scenarioDefault, schema, se
         )}
         <div className="pp-modal-actions">
           <button type="button" className="btn btn-secondary" onClick={requestClose}>Cancel</button>
-          <button type="button" className="btn btn-primary" onClick={apply}>Apply to entry</button>
+          <button type="button" className="btn btn-primary" disabled={Boolean(runtimeValidationError)} onClick={apply}>Apply to entry</button>
         </div>
       </div>
     </div></DialogLayer>

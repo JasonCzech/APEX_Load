@@ -165,8 +165,9 @@ type TestGroupRuntimeSettingsView struct {
 	// ScriptSettings is the base script's own configuration before any overrides.
 	ScriptSettings *RuntimeSettingsOverride `json:"script_settings,omitempty"`
 	// EffectiveSettings is the compiled configuration this run will execute.
-	EffectiveSettings     *RuntimeSettingsOverride        `json:"effective_settings,omitempty"`
-	ImportedRuntimeSource *TestGroupImportedRuntimeSource `json:"imported_runtime_source,omitempty"`
+	EffectiveSettings        *RuntimeSettingsOverride        `json:"effective_settings,omitempty"`
+	EmittingTransactionNames []string                        `json:"emitting_transaction_names,omitempty"`
+	ImportedRuntimeSource    *TestGroupImportedRuntimeSource `json:"imported_runtime_source,omitempty"`
 	ProjectID             string                          `json:"-"`
 	TestName              string                          `json:"-"`
 }
@@ -575,6 +576,12 @@ func (tr *TestRunner) GetTestGroupRuntimeSettingsView(id string, groupName strin
 	provenanceScript := baseScript
 	if provenanceScript == nil {
 		provenanceScript = compiledScript
+	}
+	if emitting := dsl.EmittingTransactionNames(provenanceScript); len(emitting) > 0 {
+		if len(emitting) > dsl.MaxTransactionSLAEntries {
+			emitting = emitting[:dsl.MaxTransactionSLAEntries]
+		}
+		view.EmittingTransactionNames = emitting
 	}
 	view.ImportedRuntimeSource = projectTestGroupImportedRuntimeSource(provenanceScript)
 	return view, nil

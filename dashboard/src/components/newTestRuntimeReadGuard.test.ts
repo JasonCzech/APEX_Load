@@ -60,7 +60,7 @@ const ROW = String.raw`(?:\b(?:runtime_settings|runtimeSettings|runtime_override
 // Every override section and compact alias; the native protocol sections come from the model, so a
 // new one is guarded the day it is added.
 const SECTION_NAMES = [
-  'pacing', 'think_time', 'error_handling', 'log', 'log_level', 'run_logic', 'iterations', 'auto_transactions',
+  'pacing', 'think_time', 'error_handling', 'transaction_sla', 'log', 'log_level', 'run_logic', 'iterations', 'auto_transactions',
   'http', 'soap', 'browser_config', 'browser', 'browser_emulation', 'results', 'web_runtime', 'websocket',
   'java_vuser', 'base_url', 'env', 'redaction_rules', ...RUNTIME_PROTOCOL_OVERRIDE_SECTIONS,
 ]

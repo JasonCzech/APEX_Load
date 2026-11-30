@@ -236,4 +236,184 @@ describe('TransactionResponseTimeSLASettings', () => {
     expect(container.querySelector<HTMLInputElement>('.transaction-sla-override-input input')?.value).toBe('1.5')
     expect(onValidationChange).toHaveBeenLastCalledWith(null)
   })
+
+  it('edits scenario pass share and per-transaction overrides via expandable group panel', async () => {
+    let scenarioRuntime: Record<string, unknown> | undefined
+    let groupRuntime: Record<string, unknown> | undefined = undefined
+
+    const renderInline = async () => {
+      await act(async () => root.render(
+        <TransactionResponseTimeSLASettings
+          defaultMs={3000}
+          draftScope="test:inline"
+          scenarioRuntimeSettings={scenarioRuntime as never}
+          onScenarioRuntimeSettingsChange={next => {
+            scenarioRuntime = next as unknown as Record<string, unknown>
+            void renderInline()
+          }}
+          onGroupRuntimeSettingsChange={(_, next) => {
+            groupRuntime = next as unknown as Record<string, unknown>
+            void renderInline()
+          }}
+          groups={[{
+            id: 'g1',
+            name: 'Buyers',
+            scriptName: 'Checkout',
+            emittingTransactionNames: ['Login', 'Checkout'],
+            scriptConfig: {
+              base_url: '',
+              transaction_sla: {
+                transactions: { Login: { threshold_ms: 500, required_met_pct: 99 } },
+              },
+            },
+            runtimeSettings: groupRuntime as never,
+          }]}
+          onDefaultChange={vi.fn()}
+          onGroupOverrideChange={vi.fn()}
+        />,
+      ))
+    }
+
+    await renderInline()
+    expect(container.querySelector('[data-testid="sla-group-coverage-0"]')?.textContent).toBe('1 script SLA · 0 overrides')
+
+    // Update scenario-level Must meet (%)
+    const scenarioPct = container.querySelector<HTMLInputElement>('input[aria-label="Default transaction SLA must meet (%)"]')!
+    await act(async () => {
+      scenarioPct.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(scenarioPct, '98')
+      scenarioPct.dispatchEvent(new Event('input', { bubbles: true }))
+      scenarioPct.blur()
+    })
+    expect((scenarioRuntime as { override_fields?: string[] } | undefined)?.override_fields).toContain('transaction_sla.default_required_met_pct')
+    expect((scenarioRuntime as { transaction_sla?: { default_required_met_pct?: number } } | undefined)?.transaction_sla?.default_required_met_pct).toBe(98)
+
+    // Expand group per-transaction overrides and override Login target only (keeps 99% from script)
+    const toggle = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Per-transaction SLAs')!
+    await act(async () => toggle.click())
+    const loginTarget = container.querySelector<HTMLInputElement>('input[aria-label="Override target (s) for Login"]')!
+    await act(async () => {
+      loginTarget.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(loginTarget, '0.4')
+      loginTarget.dispatchEvent(new Event('input', { bubbles: true }))
+      loginTarget.blur()
+    })
+    expect((groupRuntime as { override_fields?: string[] } | undefined)?.override_fields).toContain('transaction_sla.transactions.Login')
+    expect((groupRuntime as { transaction_sla?: { transactions?: Record<string, { threshold_ms?: number }> } } | undefined)?.transaction_sla?.transactions?.Login).toEqual({ threshold_ms: 400 })
+    expect(container.querySelector('[data-testid="sla-group-coverage-0"]')?.textContent).toBe('1 script SLA · 1 override')
+    const loginRow = container.querySelector('tr[data-sla-override-row="Login"]')!
+    expect(loginRow.textContent).toContain('≤ 400 ms · 99%')
+
+    // Invalid scenario Must meet (%) renders visible alert message and reports error to onValidationChange
+    const onValidation = vi.fn()
+    await act(async () => root.render(
+      <TransactionResponseTimeSLASettings
+        defaultMs={3000}
+        draftScope="test:inline-invalid"
+        scenarioRuntimeSettings={scenarioRuntime as never}
+        onScenarioRuntimeSettingsChange={vi.fn()}
+        onGroupRuntimeSettingsChange={vi.fn()}
+        onValidationChange={onValidation}
+        groups={[{ id: 'g1', name: 'Buyers', scriptName: 'Checkout' }]}
+        onDefaultChange={vi.fn()}
+        onGroupOverrideChange={vi.fn()}
+      />,
+    ))
+    const pctInput = container.querySelector<HTMLInputElement>('input[aria-label="Default transaction SLA must meet (%)"]')!
+    await act(async () => {
+      pctInput.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(pctInput, '101')
+      pctInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const errEl = container.querySelector('[data-testid="sla-default-pct-error"]')
+    expect(errEl?.textContent).toContain('100')
+    expect(onValidation).toHaveBeenLastCalledWith(errEl?.textContent)
+  })
+
+  it('prevents form submission on Enter and propagates per-transaction table validation errors', async () => {
+    const onFormSubmit = vi.fn((e: Event) => e.preventDefault())
+    const onScenarioChange = vi.fn()
+    const onValidation = vi.fn()
+    await act(async () => root.render(
+      <form onSubmit={e => { e.preventDefault(); onFormSubmit(e.nativeEvent) }}>
+        <TransactionResponseTimeSLASettings
+          defaultMs={3000}
+          draftScope="form:sla"
+          onScenarioRuntimeSettingsChange={onScenarioChange}
+          onGroupRuntimeSettingsChange={vi.fn()}
+          onValidationChange={onValidation}
+          groups={[{
+            id: 'g1',
+            name: 'Buyers',
+            scriptName: 'Checkout',
+            emittingTransactionNames: ['Login'],
+            scriptConfig: { base_url: '', transaction_sla: { transactions: { Login: { threshold_ms: 500 } } } },
+          }]}
+          onDefaultChange={vi.fn()}
+          onGroupOverrideChange={vi.fn()}
+        />
+      </form>,
+    ))
+
+    const pctInput = container.querySelector<HTMLInputElement>('input[aria-label="Default transaction SLA must meet (%)"]')!
+    await act(async () => {
+      pctInput.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(pctInput, '98')
+      pctInput.dispatchEvent(new Event('input', { bubbles: true }))
+      pctInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+    expect(onFormSubmit).not.toHaveBeenCalled()
+    expect(onScenarioChange).toHaveBeenCalledTimes(1)
+
+    const toggle = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Per-transaction SLAs')!
+    await act(async () => toggle.click())
+    const loginTarget = container.querySelector<HTMLInputElement>('input[aria-label="Override target (s) for Login"]')!
+    await act(async () => {
+      loginTarget.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(loginTarget, '0')
+      loginTarget.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(onValidation).toHaveBeenLastCalledWith(expect.stringMatching(/greater than 0|positive|minimum/i))
+
+    // Collapsing the expanded table clears the table validation error
+    const hideBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Hide per-transaction SLAs')!
+    await act(async () => hideBtn.click())
+    expect(onValidation).toHaveBeenLastCalledWith(null)
+  })
+
+  it('tracks script default threshold coverage and respects cleared scenario default overrides', async () => {
+    await act(async () => root.render(
+      <TransactionResponseTimeSLASettings
+        defaultMs={undefined}
+        groups={[{
+          id: 'g1',
+          name: 'Buyers',
+          scriptName: 'Checkout',
+          scriptConfig: { base_url: '', transaction_sla: { default_threshold_ms: 2000 } },
+        }]}
+        onDefaultChange={vi.fn()}
+        onGroupOverrideChange={vi.fn()}
+      />,
+    ))
+    expect(container.querySelector('.transaction-sla-coverage')?.textContent).toBe('1 of 1 groups covered · 0 overrides')
+    expect(container.querySelector('.transaction-sla-effective')?.textContent).toBe('Script default 2s')
+
+    await act(async () => root.render(
+      <TransactionResponseTimeSLASettings
+        defaultMs={undefined}
+        scenarioRuntimeSettings={{ override_fields: ['transaction_sla.default_threshold_ms'] } as never}
+        onScenarioRuntimeSettingsChange={vi.fn()}
+        groups={[{
+          id: 'g1',
+          name: 'Buyers',
+          scriptName: 'Checkout',
+          scriptConfig: { base_url: '', transaction_sla: { default_threshold_ms: 2000 } },
+        }]}
+        onDefaultChange={vi.fn()}
+        onGroupOverrideChange={vi.fn()}
+      />,
+    ))
+    expect(container.querySelector('.transaction-sla-coverage')?.textContent).toBe('0 of 1 groups covered · 0 overrides')
+    expect(container.querySelector('.transaction-sla-effective')?.textContent).toBe('No SLA')
+  })
 })

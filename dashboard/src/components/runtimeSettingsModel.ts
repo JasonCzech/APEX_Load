@@ -814,6 +814,7 @@ export function runtimeOverrideFromScriptConfig(config?: ScriptConfig): PartialR
     log_level: config.log?.level,
     auto_transactions: config.run_logic?.auto_transactions,
     error_handling: config.error_handling,
+    transaction_sla: config.transaction_sla ? structuredClone(config.transaction_sla) : undefined,
     log: config.log,
     run_logic: config.run_logic,
     http: config.http,
@@ -1374,8 +1375,37 @@ export function isMapKeyOverridePath(field: string): boolean {
 
 /** True when `path` is `field` itself or lies under it, by whole segments: a map
  * key never covers a longer key that starts with it (runtimeOverridePathCovers). */
+function findCaseInsensitiveObjectKey(record: Record<string, unknown>, target: string): string | undefined {
+  if (Object.prototype.hasOwnProperty.call(record, target)) return target
+  const normalized = target.trim().toLowerCase()
+  return Object.keys(record).find(k => k.trim().toLowerCase() === normalized)
+}
+
+function mergeTransactionSlaTargetValue(below: unknown, overrideVal: unknown): unknown {
+  if (!isPlainObject(overrideVal)) return undefined
+  const base = isPlainObject(below) ? cloneRuntimeValue(below) as Record<string, unknown> : {}
+  const out: Record<string, unknown> = { ...base }
+  if (overrideVal.disabled === true) {
+    out.disabled = true
+  } else {
+    delete out.disabled
+  }
+  if (typeof overrideVal.threshold_ms === 'number' && Number.isFinite(overrideVal.threshold_ms)) {
+    out.threshold_ms = overrideVal.threshold_ms
+  }
+  if (typeof overrideVal.required_met_pct === 'number' && Number.isFinite(overrideVal.required_met_pct)) {
+    out.required_met_pct = overrideVal.required_met_pct
+  }
+  return out
+}
+
 function pathCoveredBy(path: string, field: string): boolean {
-  return path === field || (path.startsWith(`${field}.`) && !isMapKeyOverridePath(field))
+  if (path === field) return true
+  if (path.startsWith('transaction_sla.transactions.') && field.startsWith('transaction_sla.transactions.')) {
+    return path.slice('transaction_sla.transactions.'.length).trim().toLowerCase()
+      === field.slice('transaction_sla.transactions.'.length).trim().toLowerCase()
+  }
+  return path.startsWith(`${field}.`) && !isMapKeyOverridePath(field)
 }
 
 function fieldsCoverPath(fields: readonly string[], path: string): boolean {
@@ -1435,9 +1465,16 @@ function wireSegments(shape: OverridePathShape): string[] | undefined {
 
 function readSegments(source: unknown, segments: readonly string[]): unknown {
   let current: unknown = source
-  for (const segment of segments) {
+  const caseInsensitiveTxKey = segments.length === 3 && segments[0] === 'transaction_sla' && segments[1] === 'transactions'
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i]
     if (!isPlainObject(current)) return undefined
-    current = current[segment]
+    if (caseInsensitiveTxKey && i === 2) {
+      const matchedKey = findCaseInsensitiveObjectKey(current, segment)
+      current = matchedKey !== undefined ? current[matchedKey] : undefined
+    } else {
+      current = current[segment]
+    }
   }
   return current === null ? undefined : current
 }
@@ -1487,7 +1524,25 @@ function readOverridePath(wire: PartialRuntimeSettingsOverride | undefined, path
 function writeOverridePath(wire: PartialRuntimeSettingsOverride, path: string, value: unknown) {
   const shape = overridePathShape(path)
   const segments = shape ? wireSegments(shape) : undefined
-  if (segments) writeConfigSegments(wire as Record<string, unknown>, segments, value)
+  if (!segments) return
+  if (segments.length === 3 && segments[0] === 'transaction_sla' && segments[1] === 'transactions') {
+    const root = wire as Record<string, unknown>
+    const section = root.transaction_sla
+    const txMap = isPlainObject(section) && isPlainObject(section.transactions) ? section.transactions : undefined
+    if (value === undefined) {
+      if (txMap) {
+        const normalized = segments[2].trim().toLowerCase()
+        for (const k of Object.keys(txMap)) {
+          if (k.trim().toLowerCase() === normalized) delete txMap[k]
+        }
+      }
+      return
+    }
+    const existingKey = txMap ? findCaseInsensitiveObjectKey(txMap, segments[2]) : undefined
+    writeConfigSegments(root, [segments[0], segments[1], existingKey ?? segments[2]], value)
+    return
+  }
+  writeConfigSegments(wire as Record<string, unknown>, segments, value)
 }
 
 /**
@@ -1593,6 +1648,18 @@ function layerPathValue(
     // runs empty: the backend sets it to "" rather than removing it.
     const keyFields = state.fields.filter(field => field.startsWith(`${path}.`))
     const envMap = path === 'env'
+    if (keyFields.length > 0 && path === 'transaction_sla.transactions') {
+      const below = lower()
+      const out: Record<string, unknown> = isPlainObject(below) ? cloneRuntimeValue(below) : {}
+      for (const field of keyFields) {
+        const key = field.slice(path.length + 1).trim()
+        const value = readOverridePath(state.wire, field)
+        if (!isPlainObject(value)) continue
+        const existingKey = findCaseInsensitiveObjectKey(out, key)
+        out[existingKey ?? key] = mergeTransactionSlaTargetValue(existingKey ? out[existingKey] : undefined, value)
+      }
+      return { supplies: true, value: Object.keys(out).length === 0 && !isPlainObject(below) ? undefined : out }
+    }
     if (keyFields.length > 0 && (envMap || overridePathShape(path)?.kind === 'map')) {
       const below = lower()
       const out: Record<string, unknown> = isPlainObject(below) ? cloneRuntimeValue(below) : {}
@@ -1625,6 +1692,15 @@ function layerPathValue(
   }
   const overlay = (field: string) => field === 'java_vuser' || (field === 'env' && nonEmptyRecord(state.wire.env))
   if (covering.some(field => !overlay(field))) {
+    if (
+      path.startsWith('transaction_sla.transactions.')
+      && !covering.includes('transaction_sla')
+      && !covering.includes('transaction_sla.transactions')
+    ) {
+      const overrideVal = readOverridePath(state.wire, path)
+      if (!isPlainObject(overrideVal)) return { supplies: false }
+      return { supplies: true, value: mergeTransactionSlaTargetValue(lower(), overrideVal) }
+    }
     return { supplies: true, value: cloneRuntimeValue(stateListedValue(state, path, blockBelow)) }
   }
   if (path === 'java_vuser') return { supplies: true, value: overlayJavaVuserSection(lower(), state.wire.java_vuser) }
@@ -2092,7 +2168,16 @@ function projectRuntimeOverride(wire: PartialRuntimeSettingsOverride, fields: re
   for (const path of fields) {
     if (path === 'env' || path.startsWith('env.') || path === 'redaction_rules') continue
     const value = readOverridePath(wire, path)
-    if (value !== undefined) writeOverridePath(out, path, value)
+    if (value !== undefined) {
+      if (path.startsWith('transaction_sla.transactions.')) {
+        const txMap = wire.transaction_sla?.transactions as Record<string, unknown> | undefined
+        const rawKey = path.slice('transaction_sla.transactions.'.length).trim()
+        const matchedKey = txMap ? findCaseInsensitiveObjectKey(txMap, rawKey) : undefined
+        writeOverridePath(out, `transaction_sla.transactions.${matchedKey ?? rawKey}`, value)
+      } else {
+        writeOverridePath(out, path, value)
+      }
+    }
   }
   const envKeys = fields.filter(field => field.startsWith('env.')).map(field => field.slice('env.'.length))
   if (wire.env && Object.keys(wire.env).length > 0) {
@@ -2486,6 +2571,16 @@ export function overlayRuntimeOverrideSection<T>(
     const fieldSegments = shape ? wireSegments(shape) : undefined
     const rootSegments = rootShape ? wireSegments(rootShape) : undefined
     if (!fieldSegments || !rootSegments) continue
+    if (root === 'transaction_sla' && field.startsWith('transaction_sla.transactions.')) {
+      const overrideVal = readOverridePath(wire, field)
+      if (!isPlainObject(overrideVal)) continue
+      const txKey = field.slice('transaction_sla.transactions.'.length).trim()
+      const currentMap = isPlainObject(result.transactions) ? result.transactions : {}
+      const existingKey = findCaseInsensitiveObjectKey(currentMap, txKey)
+      const mergedTarget = mergeTransactionSlaTargetValue(existingKey ? currentMap[existingKey] : undefined, overrideVal)
+      writeConfigSegments(result, ['transactions', existingKey ?? txKey], mergedTarget)
+      continue
+    }
     // A prepared layer's wire is shared across reads: never hand out its objects.
     writeConfigSegments(result, fieldSegments.slice(rootSegments.length), cloneRuntimeValue(readOverridePath(wire, field)))
   }
@@ -2628,7 +2723,15 @@ export function resolveRuntimeRowsValue(
     for (let index = start; index < states.length; index++) {
       const state = states[index]
       if (!state) continue
-      const supplied = layerPathValue(state, canonical, () => resolveFrom(index + 1).value, blockFrom(index + 1))
+      const supplied = layerPathValue(
+        state,
+        canonical,
+        () => {
+          const below = resolveFrom(index + 1)
+          return below.index >= 0 ? below.value : readScriptConfigPath(base, canonical)
+        },
+        blockFrom(index + 1),
+      )
       if (supplied.supplies) return { index, value: supplied.value }
     }
     return { index: -1, value: undefined }

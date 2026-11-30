@@ -124254,6 +124254,7 @@ export interface operations {
                 "write_timeout_ms"?: number;
               }) | null;
             }) | null;
+            "emitting_transaction_names"?: Array<string>;
             "group": string;
             "group_index": number;
             "imported_runtime_source"?: ({
