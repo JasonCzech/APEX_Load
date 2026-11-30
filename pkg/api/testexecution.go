@@ -3079,6 +3079,7 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 			return fmt.Errorf("persist aborted test state: %w", err)
 		}
 		tr.noteTestAbortOriginLocked(test, actor)
+		test.abortNotified = true
 		tr.cancelAllVUserScaleRampsLocked(test)
 		if test.cancel != nil {
 			test.cancel()
@@ -6424,6 +6425,9 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 		}
 	}
 	terminalSnapshot := buildRunLiveStateSnapshotLocked(test, endTime)
+	if finalStatus == "ABORTED" {
+		test.abortNotified = true
+	}
 	eventSnapshot := cloneManagedTestFieldsLocked(test)
 	compactTerminalManagedTestLocked(test)
 	tr.mu.Unlock()

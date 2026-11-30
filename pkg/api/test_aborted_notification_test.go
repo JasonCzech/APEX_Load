@@ -486,25 +486,49 @@ func TestStagedPlanRunAbortNotificationComesFromTheWrite(t *testing.T) {
 		expectAborted(t, "staged-reads-fail")
 	})
 
-	// Review round 3: a user's StopTest that runs between this call's
-	// committed write and its tr.mu section ends the cached run (and sends its
-	// own test_aborted); this call must not send a second one.
+	// Review rounds 3 and 4: a user's StopTest that runs between this call's
+	// committed write and its tr.mu section ends the cached run and sends its
+	// own test_aborted; this call must not send a second one. A cached run
+	// that is merely terminal (a full reload copied this call's committed
+	// ABORTED, or a repeated abort that changed nothing refreshed the cache)
+	// must not suppress this call's notification.
 	t.Run("a user stop between the commit and the lock", func(t *testing.T) {
 		const id = "staged-user-stop-race"
 		stagedPlanRun(t, runner, store, id, true)
 		userStop := func() {
+			// What StopTest's pre-start branch does under tr.mu, then its
+			// send after unlocking.
 			runner.mu.Lock()
-			runner.tests[id].Status = "ABORTED"
+			test := runner.tests[id]
+			test.Status = "ABORTED"
+			test.abortOrigin = testAbortOriginUser
+			test.abortNotified = true
+			snapshot := cloneManagedTestFieldsLocked(test)
 			runner.mu.Unlock()
+			runner.broadcastEvent(notificationEventTestAborted, snapshot)
 		}
 		runner.testStore = &stagedAbortReadFaults{SQLiteStore: store, before: map[int]func(){2: userStop}}
 		if err := abort(id); err != nil {
 			t.Fatalf("abort racing a user stop: %v", err)
 		}
+		expectAborted(t, id)
 		expectNoNotification(t, received)
-		if record, err := store.GetTest(id); err != nil || record.Status != "ABORTED" {
-			t.Fatalf("staged run row = %+v, %v; want ABORTED", record, err)
+	})
+
+	t.Run("a reload copies the committed ABORTED before the lock", func(t *testing.T) {
+		const id = "staged-reload-race"
+		stagedPlanRun(t, runner, store, id, true)
+		reload := func() {
+			runner.mu.Lock()
+			runner.tests[id].Status = "ABORTED"
+			runner.mu.Unlock()
 		}
+		runner.testStore = &stagedAbortReadFaults{SQLiteStore: store, before: map[int]func(){2: reload}}
+		if err := abort(id); err != nil {
+			t.Fatalf("abort racing a reload: %v", err)
+		}
+		expectAborted(t, id)
+		expectNoNotification(t, received)
 	})
 	runner.testStore = store
 

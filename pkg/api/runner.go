@@ -802,7 +802,14 @@ type ManagedTest struct {
 	// abortOrigin is who first stopped the run in this process, for its
 	// test_aborted notification (testAbortOrigin*, HA-18). It is not
 	// persisted: a stop by a user is also recorded durably as stopped_by.
-	abortOrigin                     string
+	abortOrigin string
+	// abortNotified records that a path which sends test_aborted for this
+	// run (StopTest's pre-start abort, completeTestRun, a staged plan abort)
+	// has ended it here. A staged abort whose committed write raced such a
+	// path sends nothing more; a cached run that is merely terminal (a reload
+	// copied the stored status, or a repeated abort refreshed the cache) does
+	// not suppress it. Not persisted, and not copied from stored records.
+	abortNotified                   bool
 	evacuationQuarantineRetries     int
 	evacuationQuarantineNextRetryAt *time.Time
 	adoptedResume                   *adoptedRunResume

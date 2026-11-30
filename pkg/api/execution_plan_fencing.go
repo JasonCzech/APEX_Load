@@ -548,14 +548,18 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 			if test.cancel != nil {
 				test.cancel()
 			}
-			if terminalStatus == "ABORTED" && isTerminalTestStatus(test.Status) {
-				// The owned run already ended here: whoever ended it did so
-				// holding tr.mu and sent its own notification. Without a store
-				// that is an earlier call of this one; with a store it is also
-				// a user's StopTest that ran between this call's committed
-				// write and this lock (its full-row save is fenced only by the
-				// lease, so it succeeds on the row this call just ended).
-				// Either way this call sends nothing.
+			if terminalStatus == "ABORTED" && test.abortNotified {
+				// A path that sends test_aborted already ended the owned run
+				// here, holding tr.mu: an earlier call of this one, or a
+				// user's StopTest that ran between this call's committed write
+				// and this lock (its full-row save is fenced only by the lease,
+				// so it succeeds on the row this call just ended). This call
+				// sends nothing more. A cached run that is merely terminal (a
+				// reload copied this call's committed ABORTED, or a repeated
+				// abort that changed nothing refreshed the cache) does not
+				// count: this call's write ended the run, so it still sends.
+				// A reload that replaced the cached object drops the mark, so
+				// that rare interleaving can still send twice.
 				transitioned = false
 				owed = nil
 			}
@@ -570,6 +574,7 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, termin
 					test.abortOrigin = abortOrigin
 				}
 				// The owned run names the notification.
+				test.abortNotified = true
 				owed = cloneManagedTestFieldsLocked(test)
 			}
 			compactTerminalManagedTestLocked(test)
