@@ -22,10 +22,13 @@ type localDeadlineLeaseStore struct {
 	generation   uint64
 	refuse       bool
 	block        bool
+	notConnected bool // a blocked call fails as a dial that opened no connection
 	callTimeouts []time.Duration
-	releases     []string
-	providers    []storage.SchedulerLeaseLocalDeadline
-	unregistered int
+	// withinDeadline: whether each call asked its dials to fit its deadline.
+	withinDeadline []bool
+	releases       []string
+	providers      []storage.SchedulerLeaseLocalDeadline
+	unregistered   int
 }
 
 func (s *localDeadlineLeaseStore) TryAcquireSchedulerLease(string, string, time.Time, time.Duration) (bool, error) {
@@ -43,10 +46,14 @@ func (s *localDeadlineLeaseStore) TryAcquireSchedulerLeaseTermContext(ctx contex
 	} else {
 		s.callTimeouts = append(s.callTimeouts, 0)
 	}
-	refuse, block, generation := s.refuse, s.block, s.generation
+	s.withinDeadline = append(s.withinDeadline, storage.SchedulerLeaseConnectWithinDeadline(ctx))
+	refuse, block, notConnected, generation := s.refuse, s.block, s.notConnected, s.generation
 	s.mu.Unlock()
 	if block {
 		<-ctx.Done()
+		if notConnected {
+			return false, nil, fmt.Errorf("failed to connect: %w: %w", storage.ErrSchedulerLeaseNotConnected, ctx.Err())
+		}
 		return false, nil, ctx.Err()
 	}
 	if refuse {
@@ -300,6 +307,55 @@ func TestExecutionLeadershipReleasesTheTokenOfATimedOutLeaseCall(t *testing.T) {
 	store.mu.Unlock()
 	if len(released) != 1 || released[0] != owner {
 		t.Fatalf("releases after a timed-out renewal = %v, want [%s]", released, owner)
+	}
+}
+
+// An acquisition whose call ran out while it was still opening a connection
+// wrote nothing under its token (minted for that attempt), so the follower
+// does not release it, and its dials were asked to fit the call. A leader's
+// renewal is not asked to fit, and its token, the term's, is still released
+// when the call ran out before connecting (an earlier attempt given up may
+// still write under it).
+func TestExecutionLeadershipSkipsTheReleaseOfAnAcquisitionThatNeverConnected(t *testing.T) {
+	store := &localDeadlineLeaseStore{generation: 1, block: true, notConnected: true}
+	leadership := newExecutionLeadership(store, "controller-never-connected")
+	leadership.ttl = 100 * time.Millisecond
+	leadership.tick()
+	if leadership.IsLeader() {
+		t.Fatal("a timed-out acquisition admitted leadership")
+	}
+	store.mu.Lock()
+	released := append([]string(nil), store.releases...)
+	store.mu.Unlock()
+	if len(released) != 0 {
+		t.Fatalf("releases after an acquisition that never connected = %v, want none", released)
+	}
+
+	store.set(func(s *localDeadlineLeaseStore) { s.block = false })
+	leadership.tick()
+	owner, _ := leadership.executionLeaseTerm()
+	if owner == "" {
+		t.Fatal("leadership was not acquired")
+	}
+	store.set(func(s *localDeadlineLeaseStore) { s.block = true })
+	leadership.tick()
+	if leadership.IsLeader() {
+		t.Fatal("still leader after the renewal outlived the local deadline")
+	}
+	waitForCondition(t, 5*time.Second, func() bool {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		return len(store.releases) >= 1
+	}, "the timed-out renewal's token to be released")
+	store.mu.Lock()
+	released = append([]string(nil), store.releases...)
+	within := append([]bool(nil), store.withinDeadline...)
+	store.mu.Unlock()
+	if len(released) != 1 || released[0] != owner {
+		t.Fatalf("releases after a renewal that never connected = %v, want [%s]", released, owner)
+	}
+	if want := []bool{true, true, false}; fmt.Sprint(within) != fmt.Sprint(want) {
+		t.Fatalf("calls asking their dials to fit = %v, want %v (two acquisitions, then a renewal)", within, want)
 	}
 }
 

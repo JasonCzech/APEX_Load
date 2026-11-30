@@ -691,6 +691,9 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 	var acquired bool
 	var err error
 	callTimedOut := false
+	// mayHaveLanded: an answer lost that may still have written the row
+	// under this token (released below).
+	mayHaveLanded := false
 	if contextStore, ok := l.store.(executionLeaseTermContextStore); ok {
 		// An acquisition that cannot land within one TTL of being sent, or a
 		// renewal that cannot land before this replica's current deadline, is
@@ -699,10 +702,22 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 		// its connection discarded, and the retry Run arms tries again. A
 		// connection the store has to open for the call is bounded by the
 		// connect timeout (leaseConnectTimeoutLocked) even when the call has
-		// the rest of the term.
-		callCtx, cancel := context.WithDeadline(storage.WithSchedulerLeaseConnectTimeout(context.Background(), connectTimeout), callDeadline)
+		// the rest of the term. An acquisition's dial also fits every address
+		// it tries within the call (an address black-holed after a failover
+		// takes its whole bound), so it fails with an error of its own rather
+		// than running out the call.
+		connectCtx := storage.WithSchedulerLeaseConnectTimeout(context.Background(), connectTimeout)
+		if !wasLeader {
+			connectCtx = storage.WithSchedulerLeaseConnectWithinDeadline(connectCtx)
+		}
+		callCtx, cancel := context.WithDeadline(connectCtx, callDeadline)
 		acquired, leaseTerm, err = contextStore.TryAcquireSchedulerLeaseTermContext(callCtx, executionLeaseName, leaseOwnerID, requestStartedAt, l.ttl)
 		callTimedOut = err != nil && callCtx.Err() != nil
+		// An acquisition's token is minted for this attempt, so one whose
+		// call failed opening a connection never wrote under it
+		// (storage.ErrSchedulerLeaseNotConnected). A leader's token is the
+		// term's, which an earlier attempt given up may still write.
+		mayHaveLanded = callTimedOut && (wasLeader || !errors.Is(err, storage.ErrSchedulerLeaseNotConnected))
 		cancel()
 	} else if termStore, ok := l.store.(executionLeaseTermStore); ok {
 		acquired, leaseTerm, err = termStore.TryAcquireSchedulerLeaseTerm(executionLeaseName, leaseOwnerID, requestStartedAt, l.ttl)
@@ -783,7 +798,7 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 	}
 	staleResponse := l.generation != transitionGeneration || l.leaseOwnerID != leaseOwnerID || (wasLeader && !l.leader.Load())
 	releaseNow := false
-	if staleResponse && (acquired || callTimedOut) {
+	if staleResponse && (acquired || mayHaveLanded) {
 		// After the loss cleanup the step-down queued: no other replica may
 		// take the lease before the old term's runtimes are torn down.
 		releaseNow = !l.releaseAfterPendingLossLocked(leaseOwnerID)
@@ -807,7 +822,7 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 		steppedDown := stale && l.transitionToFollowerLocked()
 		heldByThisEpoch := l.leader.Load() && l.leaseOwnerID == leaseOwnerID
 		releaseNow := false
-		if callTimedOut && !heldByThisEpoch {
+		if mayHaveLanded && !heldByThisEpoch {
 			// A call that timed out may still have been applied by the database.
 			// This epoch no longer leads, so expire the exact token rather than
 			// leave the row owned by a token nobody will renew for a full TTL,
@@ -823,7 +838,7 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 		if steppedDown {
 			slog.Warn("execution leadership lost after lease renewal errors", "owner", leaseOwnerID)
 		}
-		slog.Warn("execution lease renewal failed", "owner", leaseOwnerID, "err", err, "timed_out", callTimedOut, "call_timeout", callTimeout)
+		slog.Warn("execution lease renewal failed", "owner", leaseOwnerID, "err", err, "timed_out", callTimedOut, "connected", !errors.Is(err, storage.ErrSchedulerLeaseNotConnected), "call_timeout", callTimeout)
 		// Still leading under this term: retry soon rather than on the next
 		// renewal tick (Run). That includes an attempt given up at its bound
 		// (leaseCallTimeoutLocked) while time remained: the retry runs on a
@@ -1373,15 +1388,19 @@ func (l *executionLeadership) ownLeaseAttemptLocked(ownerID string) (uint64, boo
 // is therefore bounded by the connect timeout (leaseConnectTimeoutLocked: the
 // base attempt bound, 5 s with the defaults); a dial that runs past it fails
 // with an error, not a cut, while the term goes on, and the next retry dials
-// again (resolving the host name afresh). With the defaults: given up at
-// 15 s, retried at 17 s, that dial fails at 22 s, the renewal tick due at
-// 20 s (pending meanwhile) dials again at once with 8 s left, and if that
-// dial hangs too the retry at 29 s dials in the last second. The bound is
-// per address: a DSN that lists several hosts, or a host name with several
-// addresses, gives the dial the bound once for each address it tries, so an
-// address that black-holes the dial does not keep the next one (the new
-// primary) from being tried, and such a dial fails correspondingly later
-// when every address hangs. The connect
+// again (resolving the host name afresh). With the defaults and a host name
+// with one address: given up at 15 s, retried at 17 s, that dial fails at
+// 22 s, the renewal tick due at 20 s (pending meanwhile) dials again at once
+// with 8 s left, and if that dial hangs too the retry at 29 s dials in the
+// last second. The bound is per address (and per host name lookup): a DSN
+// that lists several hosts, or a host name with several addresses, gives the
+// dial the bound once for each address it tries, so an address that
+// black-holes the dial does not keep the next one (the new primary) from
+// being tried, and such a dial fails correspondingly later when every
+// address hangs. Each dial tries the addresses in order, so while the first
+// black-holes the next is reached only a bound into each dial: with two
+// addresses, at about 22 s, again at about 27 s only if that try failed at
+// once, and not by the retry at 29 s. The connect
 // timeout is not raised by an attempt given up (which may have hung rather
 // than been slow), only by completed renewals' latency, so on a link that
 // suddenly became so slow that opening a connection takes longer than the
@@ -1465,7 +1484,9 @@ func (l *executionLeadership) completedRenewalBoundLocked(ttl, floor time.Durati
 // (leaseCallTimeoutLocked): its retries have to dial again within the term.
 // The samples are those of the current or last leadership (a new one starts
 // without any). An acquisition (leading false) has no term to keep and gets
-// the store's default, which leaves room for a DNS lookup's second try. The
+// the store's default, which leaves room for a DNS lookup's second try; its
+// call (tick) asks the store to lower that per address so every address fits
+// within the call (storage.WithSchedulerLeaseConnectWithinDeadline). The
 // store keeps the last bound named for the dials that name none (a release,
 // a holder read, database/sql's background opener). l.mu must be held.
 func (l *executionLeadership) leaseConnectTimeoutLocked(leading bool) time.Duration {
