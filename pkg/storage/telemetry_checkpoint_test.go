@@ -162,13 +162,20 @@ func TestTelemetryCheckpointMatchesTheStoredStartInstant(t *testing.T) {
 	}
 }
 
-// saveTerminalKeepingCheckpoint makes the row terminal through a whole-row save,
-// which (like an older controller's terminal write) leaves the payload, so the
-// clear under test is the only one that can remove it.
+// saveTerminalKeepingCheckpoint makes the row terminal and leaves its payload
+// as an older controller's terminal write did, so the clear under test is the
+// only one that can remove it. A whole-row terminal save drops the payload
+// itself (HA-16), so the fixture writes it back with the revision unchanged.
 func saveTerminalKeepingCheckpoint(t *testing.T, s *SQLiteStore, row *TestRecord, end *time.Time, start time.Time) {
 	t.Helper()
 	row.Status, row.EndTime = "FAILED", end
 	if err := s.SaveTest(row); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _, err := s.LoadTelemetryCheckpoint(row.ID, "", row.ProjectID, start); err != nil || raw != "" {
+		t.Fatalf("a whole-row terminal save kept the payload %q %v", raw, err)
+	}
+	if _, err := s.db.Exec(`UPDATE tests SET telemetry_checkpoint_json = ? WHERE id = ?`, `{"version":1}`, row.ID); err != nil {
 		t.Fatal(err)
 	}
 	if raw, _, err := s.LoadTelemetryCheckpoint(row.ID, "", row.ProjectID, start); err != nil || raw == "" {

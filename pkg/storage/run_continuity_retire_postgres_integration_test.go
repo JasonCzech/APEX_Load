@@ -42,4 +42,5 @@ func TestPostgresTerminalTransitionRetiresContinuityCheckpoint(t *testing.T) {
 	}
 	defer store.Close()
 	checkTerminalTransitionRetiresContinuityCheckpoint(t, store.SQLiteStore)
+	checkTerminalSaveRetiresRecoveryState(t, store.SQLiteStore)
 }

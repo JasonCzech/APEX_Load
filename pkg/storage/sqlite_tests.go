@@ -173,6 +173,12 @@ func (s *SQLiteStore) writePreparedTestWithExecutor(executor testSaveExecutor, t
 	if affected != 1 {
 		return fmt.Errorf("test %q project ownership changed concurrently", test.ID)
 	}
+	// A full-row save of a terminal status (a pre-start abort, a terminal
+	// save with run monitors) drops the run's recovery state in the same
+	// transaction, as the UpdateTestStatus* transitions do (HA-16).
+	if err := retireTerminalRunRecoveryState(executor, test.ID, test.Status); err != nil {
+		return fmt.Errorf("retire terminal run recovery state: %w", err)
+	}
 	if strings.EqualFold(strings.TrimSpace(test.Status), "ABORTED") {
 		tx, ok := executor.(*storeTx)
 		if !ok {

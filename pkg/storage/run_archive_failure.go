@@ -149,13 +149,10 @@ func recordUnconfirmedTerminalArchive(tx *storeTx, id, status string) error {
 	if status != "COMPLETE" && status != "FAILED" && status != "ABORTED" {
 		return nil
 	}
-	if _, err := tx.Exec(`UPDATE tests SET telemetry_checkpoint_json = NULL WHERE id = ? AND status = ? AND telemetry_checkpoint_json IS NOT NULL`, id, status); err != nil {
-		return err
-	}
 	// It also retires the run's HA continuity checkpoint (HA-16): the
 	// adoption credentials go, the failover record and the participant
 	// targets an archive retry needs stay.
-	if err := retireTerminalContinuityCheckpoint(tx, id, status); err != nil {
+	if err := retireTerminalRunRecoveryState(tx, id, status); err != nil {
 		return err
 	}
 	_, err := tx.Exec(`INSERT INTO run_archive_failures (test_id, project_id, test_start_time, test_end_time, test_status, reason, recorded_at)
