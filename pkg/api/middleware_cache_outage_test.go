@@ -76,9 +76,11 @@ func TestIsRunStopRequestNamesOnlyRunStopRoutes(t *testing.T) {
 		{http.MethodPost, "/api/v1/ci/runs", false},
 		// An escaped slash splits differently and keeps the reservation.
 		{http.MethodPost, "/api/v1/tests/run%2F1/stop", false},
-		// A plan run stop keeps the idempotency layer (its handler answers
-		// 409 for a finished plan run).
-		{http.MethodPost, "/api/v1/execution-plans/plan-1/runs/run-1/stop", false},
+		// A plan run stop is idempotent on its plan run too.
+		{http.MethodPost, "/api/v1/execution-plans/plan-1/runs/run-1/stop", true},
+		{http.MethodPost, "/api/v1/execution-plans/plan-1/runs/run-1", false},
+		{http.MethodPost, "/api/v1/execution-plans/plan-1/runs", false},
+		{http.MethodPost, "/api/v1/tests/run-1/pause", false},
 	}
 	for _, test := range tests {
 		req := httptest.NewRequest(test.method, test.path, nil)
@@ -86,18 +88,8 @@ func TestIsRunStopRequestNamesOnlyRunStopRoutes(t *testing.T) {
 			t.Errorf("isRunStopRequest(%s %s) = %v, want %v", test.method, test.path, got, test.want)
 		}
 	}
-	if isRunStopRequest(nil) || isServiceAccountRunStopRequest(nil) {
+	if isRunStopRequest(nil) {
 		t.Fatal("a nil request was taken for a run stop")
-	}
-	for path, want := range map[string]bool{
-		"/api/v1/execution-plans/plan-1/runs/run-1/stop": true,
-		"/api/v1/tests/run-1/abort":                      true,
-		"/api/v1/execution-plans/plan-1/runs/run-1":      false,
-		"/api/v1/tests/run-1/pause":                      false,
-	} {
-		if got := isServiceAccountRunStopRequest(httptest.NewRequest(http.MethodPost, path, nil)); got != want {
-			t.Errorf("isServiceAccountRunStopRequest(POST %s) = %v, want %v", path, got, want)
-		}
 	}
 }
 
@@ -250,6 +242,15 @@ func TestRunStopAndAbortServedWhileIdempotencyStoreIsDown(t *testing.T) {
 	if resp := asAdmin(http.MethodPost, "/api/v1/tests/"+stopped+"/stop", "stop-key"); resp.Code != http.StatusOK {
 		t.Fatalf("stop retried during the outage = %d %s, want 200", resp.Code, resp.Body.String())
 	}
+	// A keyed execution-plan run stop reaches its handler too (which answers
+	// 404 for a plan that does not exist), by a user or a service account,
+	// instead of a 503 from the idempotency store.
+	for name, send := range map[string]func(method, path, key string) *httptest.ResponseRecorder{"user": asAdmin, "service account": asServiceAccount} {
+		resp := send(http.MethodPost, "/api/v1/execution-plans/plan-missing/runs/run-missing/stop", "plan-stop-key")
+		if resp.Code != http.StatusNotFound {
+			t.Fatalf("keyed plan run stop by a %s during the outage = %d %s, want the handler's 404", name, resp.Code, resp.Body.String())
+		}
+	}
 
 	if err := redisServer.Restart(); err != nil {
 		t.Fatalf("restart miniredis: %v", err)
@@ -351,6 +352,11 @@ func TestEnforceIdempotencyKeySkipsRunStops(t *testing.T) {
 	req.Header.Set("Idempotency-Key", "abort-while-down")
 	if reservation, ok := enforceIdempotencyKey(httptest.NewRecorder(), req, down, resolution); !ok || reservation != nil {
 		t.Fatalf("CI abort with the cache down: reservation=%#v ok=%v, want pass", reservation, ok)
+	}
+	planStop := httptest.NewRequest(http.MethodPost, "/api/v1/execution-plans/plan-1/runs/run-1/stop", nil)
+	planStop.Header.Set("Idempotency-Key", "plan-stop-while-down")
+	if reservation, ok := enforceIdempotencyKey(httptest.NewRecorder(), planStop, down, resolution); !ok || reservation != nil {
+		t.Fatalf("plan run stop with the cache down: reservation=%#v ok=%v, want pass", reservation, ok)
 	}
 	other := httptest.NewRequest(http.MethodPost, "/api/v1/tests/run-1/pause", nil)
 	other.Header.Set("Idempotency-Key", "pause-while-down")
