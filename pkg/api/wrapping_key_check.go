@@ -32,12 +32,16 @@ import (
 //   - With no canary yet, the controller first tries its keys on data the
 //     installation already sealed (installationSealedDataProbe). It records
 //     nothing and refuses to lead when every configured key refuses an active
-//     run's token, or when a run's token refuses them and nothing it tried
-//     opens (errInstallationWrappingKeyUnverified: either the key is wrong, or
-//     the installation's key was replaced on purpose and the old data is
-//     unreadable, which only a REBIND accepts). When some of it opens, an
-//     ended run's token that refuses the key only warns: it may predate a
-//     deliberate key change. The authoring receipt key alone never refuses a
+//     run's token, or when something a run sealed refuses them and nothing it
+//     tried opens (errInstallationWrappingKeyUnverified: either the key is
+//     wrong, or the installation's key was replaced on purpose and the old
+//     data is unreadable, which only a REBIND accepts). What a run sealed is
+//     its token, its sealed pinned-secret key, and what an evacuation journal
+//     nests; a terminal run keeps only the pinned-secret keys (HA-16), so an
+//     ended run's token is found only in rows written before that. When some
+//     of it opens, an ended run's token or any other item that refuses the key
+//     only warns: it may predate a deliberate key change. The authoring
+//     receipt key alone never refuses a
 //     key, it only warns: it is sealed once and never again, so it predates
 //     any key change made since. With no sealed data at all any key is as
 //     good as another, and the first recorded defines the installation.
@@ -156,13 +160,20 @@ type installationKeyCanaries struct {
 type sealedDataProbe func(ctx context.Context, wrapper keywrap.KeyWrapper) (sealedDataProbeResult, error)
 
 // sealedDataProbeResult is what a sealed-data probe found: how many items
-// opened, how many active runs' tokens and how many ended runs' tokens every
-// configured key refused, and whether the authoring receipt key refused them.
+// opened, how many active runs' tokens, ended runs' tokens and other sealed
+// items of stored runs every configured key refused, and whether the authoring
+// receipt key refused them.
 type sealedDataProbeResult struct {
-	opened         int
-	activeRefused  int
-	staleRefused   int
-	receiptRefused bool
+	opened        int
+	activeRefused int
+	staleRefused  int
+	// retainedRefused counts the other sealed items of stored runs every
+	// configured key refused: a run's sealed pinned-secret key (which a
+	// terminal run keeps once its token is retired, HA-16) and the tokens and
+	// pinned-secret keys an evacuation journal nests. Like an ended run's
+	// token, they are evidence only when nothing opens.
+	retainedRefused int
+	receiptRefused  bool
 	// activeUnusable counts active runs' tokens no configured key can open
 	// for a reason of the envelope (keywrap.ErrEnvelopeUnusable, as when the
 	// key that sealed them is refused): evidence against the keys when
@@ -247,13 +258,13 @@ func verifyInstallationWrappingKeyStatus(ctx context.Context, store installation
 				if found.activeRefused > 0 {
 					return status, fmt.Errorf("%w: no configured key opens the sealed token of %d active run(s)", errInstallationWrappingKeyMismatch, found.activeRefused)
 				}
-				if found.opened == 0 && (found.staleRefused > 0 || found.activeUnusable > 0) {
-					// A run's token is evidence; the receipt key alone is not.
-					return status, fmt.Errorf("%w: %w (%d run token(s) tried)", errInstallationWrappingKeyMismatch, errInstallationWrappingKeyUnverified, found.staleRefused+found.activeUnusable)
+				if runEvidence := found.staleRefused + found.retainedRefused + found.activeUnusable; found.opened == 0 && runEvidence > 0 {
+					// What a run sealed is evidence; the receipt key alone is not.
+					return status, fmt.Errorf("%w: %w (%d sealed item(s) of stored runs tried)", errInstallationWrappingKeyMismatch, errInstallationWrappingKeyUnverified, runEvidence)
 				}
-				if found.staleRefused > 0 || found.receiptRefused {
-					slog.Warn("the configured wrapping key cannot open some older sealed data of this installation (ended runs or the authoring receipt key); recording its canary",
-						"ended_run_tokens", found.staleRefused, "authoring_receipt_key", found.receiptRefused, "opened", found.opened)
+				if found.staleRefused > 0 || found.retainedRefused > 0 || found.receiptRefused {
+					slog.Warn("the configured wrapping key cannot open some older sealed data of this installation (ended runs, runs' sealed secrets or evacuation journals, or the authoring receipt key); recording its canary",
+						"ended_run_tokens", found.staleRefused, "run_sealed_items", found.retainedRefused, "authoring_receipt_key", found.receiptRefused, "opened", found.opened)
 				}
 			}
 			// Whether this swap or a concurrent writer's won, the next pass
@@ -392,9 +403,12 @@ func keyOpensACanary(ctx context.Context, key keywrap.KeyWrapper, canaries []key
 }
 
 // installationSealedDataProbe tries wrapper (every configured key) on what
-// this installation already sealed: the run supervision tokens of stored
-// continue-policy runs, active runs first and newest first, then ended ones,
-// at most maxSealedDataProbes items, and the authoring receipt credential key.
+// this installation already sealed: what stored continue-policy runs sealed
+// (storedRunSealedItems), active runs' tokens first, then every other item
+// newest run first, at most maxSealedDataProbes items, and the authoring
+// receipt credential key. A terminal run's token is retired with the run
+// (HA-16), so an ended run is evidence through its token only in rows written
+// before that, and otherwise through the sealed pinned secrets it keeps.
 func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywrap.KeyWrapper) (found sealedDataProbeResult, err error) {
 	// try reports whether every configured key refused the item, or whether
 	// it cannot be opened for a reason of its own (unusable: the key that
@@ -415,30 +429,16 @@ func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywra
 		}
 	}
 	if s.runner != nil {
-		type sealedToken struct {
-			testID     string
-			active     bool
-			at         time.Time
-			generation uint64
-			token      keywrap.WrappedKey
-		}
-		var tokens []sealedToken
 		s.runner.mu.RLock()
+		var items []runSealedItem
 		for _, test := range s.runner.tests {
-			checkpoint, present, err := decodeRunContinuityCheckpoint(test.continuityCheckpoint)
-			if err != nil || !present || strings.TrimSpace(checkpoint.RunSupervisionToken.Ciphertext) == "" {
-				continue
-			}
-			at := test.CreatedAt
-			if test.StartedAt != nil {
-				at = *test.StartedAt
-			}
-			tokens = append(tokens, sealedToken{testID: test.ID, active: !isTerminalTestStatus(test.Status), at: at, generation: checkpoint.ExecutionGeneration, token: checkpoint.RunSupervisionToken})
+			items = append(items, storedRunSealedItems(test)...)
 		}
 		s.runner.mu.RUnlock()
-		slices.SortFunc(tokens, func(a, b sealedToken) int {
-			if a.active != b.active {
-				if a.active {
+		slices.SortFunc(items, func(a, b runSealedItem) int {
+			// Active runs' tokens first: only they refuse a key on their own.
+			if aActive, bActive := a.kind == runSealedActiveToken, b.kind == runSealedActiveToken; aActive != bActive {
+				if aActive {
 					return -1
 				}
 				return 1
@@ -446,22 +446,27 @@ func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywra
 			if c := b.at.Compare(a.at); c != 0 {
 				return c
 			}
-			return cmp.Compare(a.testID, b.testID)
+			if c := cmp.Compare(a.testID, b.testID); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.rank, b.rank)
 		})
-		for i, sealed := range tokens {
+		for i, sealed := range items {
 			if i >= maxSealedDataProbes {
 				break
 			}
-			refused, unusable, err := try(sealed.token, runSupervisionTokenAAD(sealed.testID, sealed.generation))
+			refused, unusable, err := try(sealed.wrapped, sealed.aad)
 			if err != nil {
 				return found, err
 			}
 			switch {
-			case refused && sealed.active:
+			case refused && sealed.kind == runSealedActiveToken:
 				found.activeRefused++
-			case refused:
+			case refused && sealed.kind == runSealedEndedToken:
 				found.staleRefused++
-			case unusable && sealed.active:
+			case refused:
+				found.retainedRefused++
+			case unusable && sealed.kind == runSealedActiveToken:
 				found.activeUnusable++
 			}
 		}
@@ -481,6 +486,101 @@ func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywra
 		}
 	}
 	return found, nil
+}
+
+// runSealedItemKind is how the probe counts an item of a stored run.
+type runSealedItemKind int
+
+const (
+	// runSealedActiveToken is the run supervision token of an active run's
+	// checkpoint: a successor must open it, and every arm seals it again
+	// under the active key, so its refusal refuses a key. Nothing else is:
+	// pinned secrets are carried unchanged from an earlier arm when no group
+	// holds them, and an evacuation journal's nested tokens copy an earlier
+	// arm's, so either may predate a deliberate key change.
+	runSealedActiveToken runSealedItemKind = iota
+	// runSealedEndedToken is the token of an ended run's checkpoint, written
+	// before terminal runs retired it (HA-16; no migration rewrites those
+	// rows).
+	runSealedEndedToken
+	// runSealedRetained is any other item: a sealed pinned-secret key (a
+	// retired checkpoint keeps it) or a token or pinned-secret key an
+	// evacuation journal nests.
+	runSealedRetained
+)
+
+// runSealedItem is one value a stored run sealed under the installation's key.
+type runSealedItem struct {
+	testID  string
+	kind    runSealedItemKind
+	at      time.Time
+	rank    int
+	wrapped keywrap.WrappedKey
+	aad     []byte
+}
+
+// storedRunSealedItems lists what test's stored continuity record holds
+// sealed under the installation's wrapping key, in the order the probe tries
+// them: a checkpoint's token, then its pinned-secret key; for an evacuation
+// journal, the tokens of its nested checkpoints (prior, roll-forward,
+// restart), then their pinned-secret keys. An item two nested checkpoints
+// share is listed once. A terminal run's retired record (HA-16) holds only
+// its pinned-secret keys, and none when the run pinned no secrets. The caller
+// holds the runner's lock.
+func storedRunSealedItems(test *ManagedTest) []runSealedItem {
+	if test == nil || strings.TrimSpace(test.continuityCheckpoint) == "" {
+		return nil
+	}
+	raw := test.continuityCheckpoint
+	at := test.CreatedAt
+	if test.StartedAt != nil {
+		at = *test.StartedAt
+	}
+	var items []runSealedItem
+	seen := map[string]bool{}
+	add := func(kind runSealedItemKind, wrapped keywrap.WrappedKey, aad []byte) {
+		if strings.TrimSpace(wrapped.Ciphertext) == "" {
+			return
+		}
+		key := wrapped.Ciphertext + "\x00" + string(aad)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		items = append(items, runSealedItem{testID: test.ID, kind: kind, at: at, rank: len(items), wrapped: wrapped, aad: aad})
+	}
+	addPinned := func(checkpoint *runContinuityCheckpoint) {
+		if checkpoint != nil && checkpoint.PinnedSecretKey != nil {
+			add(runSealedRetained, *checkpoint.PinnedSecretKey, runSecretSnapshotAAD(test.ID))
+		}
+	}
+	if interruptedRunEvacuation(raw) {
+		var journal runEvacuationCheckpoint
+		if json.Unmarshal([]byte(raw), &journal) != nil {
+			return nil
+		}
+		nested := []*runContinuityCheckpoint{&journal.Prior, journal.RollForwardCheckpoint, journal.RestartCheckpoint}
+		for _, checkpoint := range nested {
+			if checkpoint != nil {
+				add(runSealedRetained, checkpoint.RunSupervisionToken, runSupervisionTokenAAD(test.ID, checkpoint.ExecutionGeneration))
+			}
+		}
+		for _, checkpoint := range nested {
+			addPinned(checkpoint)
+		}
+		return items
+	}
+	checkpoint, present, err := decodeRunContinuityCheckpoint(raw)
+	if err != nil || !present {
+		return nil
+	}
+	kind := runSealedEndedToken
+	if !isTerminalTestStatus(test.Status) {
+		kind = runSealedActiveToken
+	}
+	add(kind, checkpoint.RunSupervisionToken, runSupervisionTokenAAD(test.ID, checkpoint.ExecutionGeneration))
+	addPinned(&checkpoint)
+	return items
 }
 
 // wrappingKeyCheck is this controller's verification state, read by

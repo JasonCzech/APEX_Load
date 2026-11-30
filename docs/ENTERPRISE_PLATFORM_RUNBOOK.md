@@ -536,17 +536,31 @@ Fix the key's state or the controller identity's permission to encrypt and
 decrypt with it.
 
 The first controller to start records the first canary, after trying its keys
-on what the installation already sealed (stored runs' adoption tokens, active
-runs first, and the authoring receipt key). It records nothing and refuses to
-lead when every configured key refuses an active run's token, or when none of
-the sealed data opens and a run's token (active or ended) refuses the keys, or an
-active run's token cannot be opened by any of them for a reason of its own (the
-previous key that sealed it is refused by its key service, or it lacks its KMS
-encryption context) (`reason: wrapping_key_unverified_sealed_data`); an ended
-run's token of that kind is skipped. Either this controller has the
+on what the installation already sealed (what stored runs sealed, active runs'
+adoption tokens first, at most 16 items, and the authoring receipt key). What a
+run sealed is its adoption token, its sealed pinned secrets' key, and the tokens
+and pinned-secret keys an evacuation journal in its record nests. It records
+nothing and refuses to lead when every configured key refuses an active run's
+token, or when none of the sealed data opens and something a run sealed (active
+or ended) refuses the keys, or an active run's token cannot be opened by any of
+them for a reason of its own (the previous key that sealed it is refused by its
+key service, or it lacks its KMS encryption context)
+(`reason: wrapping_key_unverified_sealed_data`); any other item of that kind is
+skipped. Either this controller has the
 wrong key, or the installation's key was replaced on purpose and the old data is
 unreadable, which only a rebind (below) accepts. When some of the data opens, an
-ended run's token that refuses the key only logs a warning. The authoring receipt
+ended run's token or any other item that refuses the key only logs a warning.
+Only an active run's own adoption token refuses a key on its own: it is sealed
+again by every arm. Pinned secrets carried from an earlier arm and what an
+evacuation journal nests (copies of an earlier arm's) are not, so they may predate a deliberate
+key change and count like an ended run's token. A run that ends keeps no adoption
+token (its continuity record is retired), only its sealed pinned secrets, so an
+ended run is evidence through its token only in records written by a release
+that did not retire them; such records are not rewritten on upgrade, so a first
+check made right after upgrading to a release that retires them still finds
+those tokens. A run that ended on such a release (for example while a controller
+contended unverified, before a first check completed) counts through its sealed
+pinned secrets, and one that pinned no secrets counts for nothing. The authoring receipt
 key alone never refuses a key, it only logs a warning: it is sealed once and
 never again, so it predates any key change made since. With no sealed data at
 all, the first controller's key defines the installation.

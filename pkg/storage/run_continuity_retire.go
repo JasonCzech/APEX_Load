@@ -39,7 +39,8 @@ var retiredEvacuationJournalCheckpointKeys = []string{"prior", "roll_forward_che
 //   - completed and archive targets (target names only);
 //   - the sealed pinned secrets: a support bundle for the run redacts their
 //     values, and opens them from here when the run's groups no longer
-//     hold them in memory.
+//     hold them in memory; the first wrapping-key canary check also tries
+//     their key as the installation's sealed data.
 //
 // An evacuation journal (it has "source" and "prior"), which a failed-closed
 // evacuation leaves in the column, keeps its whole topology (before, next and
