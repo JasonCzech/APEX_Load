@@ -204,15 +204,17 @@ renewal has completed, later renewals are given at least four times as long
 Two hung attempts in a row lose the lease, since the retry is the last
 attempt; a second dead pooled connection does not cause that, because it is
 discarded with the first. Opening a connection for a renewal is bounded on its
-own, by 5 seconds (or four times the slowest recent renewal on a slow link),
-including the host name lookup, which is made afresh for every connection. So
+own: the host name lookup, which is made afresh for every connection, by 5
+seconds (or four times the slowest recent renewal on a slow link), and the
+connection to each address it finds by the same again. So
 a retry whose new connection hangs after a failover, because a DNS answer
 still names the old address (cluster DNS such as CoreDNS can cache it for up
 to 30 seconds) or a virtual IP or Service endpoint has not moved yet, fails
 after 5 seconds instead of holding the rest of the lease, and the renewal is
 tried again on another new connection while the lease lasts (with the
-defaults, after a renewal 10 seconds into a 30-second lease hangs, new
-connections are tried at about 17, 22 and 29 seconds). A database that answers new connections at the new address
+defaults and a database host name with one address, after a renewal 10
+seconds into a 30-second lease hangs, new connections are tried at about 17,
+22 and 29 seconds). A database that answers new connections at the new address
 within that time keeps the lease; keep the DNS TTL of the database host name
 short. The bound applies to each address a new connection tries: with a
 database URL that lists several hosts (`host=a,b` with
@@ -221,15 +223,24 @@ addresses, an address that drops the connection attempt is given up after
 the bound and the next one is tried in the same connection attempt, so a
 standby promoted to primary is reached even while the old primary's address
 black-holes traffic (each address tried adds up to 5 seconds when every one
-hangs). A `connect_timeout` in the database URL longer than the bound is
+hangs). Every new connection tries the addresses in order, though, so while
+the first one black-holes, each reaches the next only 5 seconds in, and the
+times above no longer hold: with the defaults and two addresses of which the
+first hangs, the second is first tried about 22 seconds into the lease, again
+at about 27 seconds only if that try failed at once, and not by the retry at
+29 seconds, whose last second goes to the first address: about one try at
+the new primary per lease. A `connect_timeout` in the database URL longer than the bound is
 lowered to it for the lease connections; a shorter one is kept. A link that
 suddenly becomes so slow that opening a connection takes more than 5 seconds
 loses the lease after a renewal is given up, and so does a renewal whose new
 connection's host name lookup needs the DNS client's second try (5 seconds
 each), for example after a dropped DNS packet with Kubernetes' `ndots:5`
 search list; the next renewal tries again. A controller that does not lead
-gives each address of a lease connection 15 seconds instead, which leaves
-room for that second try, and the controller's startup check of the lease
+gives the lookup and each address of a lease connection 15 seconds instead,
+which leaves room for that second try, lowered for the addresses when they
+would not otherwise all fit, with one to spare, within its 30-second
+acquisition call (10 seconds each for two addresses), and the controller's
+startup check of the lease
 connections 30 seconds. Lease connections opened outside a renewal or
 acquisition (a release, the holder check, a connection the pool opens in the
 background) use the bound of the controller's last renewal or acquisition. The attempt that cannot be followed by another before the last 3
