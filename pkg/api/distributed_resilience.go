@@ -1381,6 +1381,9 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 	openedStreams := make(map[string]*generatorrpc.MetricsStream)
 	newlyAssigned := make(map[string]map[string]struct{})
 	touchedTargets := make(map[string]struct{})
+	// archiveExtended names the candidates this staging added (or may have
+	// added) to the run's archive collection intent.
+	archiveExtended := make(map[string]struct{})
 	rollback := func() error {
 		// A concurrent StopTest cancels the run context before this rollback can
 		// observe that its topology commit lost. Cleanup must still remove an
@@ -1388,10 +1391,12 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 		// keep every exact-generation cleanup RPC bounded by b.timeout.
 		var rollbackErrs []error
 		stoppedTargets := make(map[string]struct{})
+		unproven := make(map[string]struct{})
 		for index := len(changes) - 1; index >= 0; index-- {
 			change := changes[index]
 			client := clients[change.target]
 			if client == nil {
+				unproven[change.target] = struct{}{}
 				continue
 			}
 			if change.newlyAssigned {
@@ -1410,7 +1415,26 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 				rollbackErrs = append(rollbackErrs, fmt.Errorf("rollback %s on %s: %w", change.group, change.target, err))
 			}
 		}
-		return errors.Join(rollbackErrs...)
+		if err := errors.Join(rollbackErrs...); err != nil {
+			return err
+		}
+		// Every rollback runs before CommitWork, the only call that releases a
+		// staged assignment's VUsers, and every candidate it staged work on
+		// acknowledged its exact-generation stop: none ran any of the run's
+		// load, so none stays a required archive source. A failed write only
+		// leaves the retraction for the archive stage; the rollback stands.
+		var rolledBack []string
+		for target := range archiveExtended {
+			if _, skipped := unproven[target]; !skipped {
+				rolledBack = append(rolledBack, target)
+			}
+		}
+		if len(rolledBack) > 0 {
+			if err := tr.retractRolledBackArchiveSources(managedTest, rolledBack, ""); err != nil {
+				slog.Warn("rolled-back evacuation candidates stay archive sources for now", "test_id", testID, "targets", rolledBack, "error", err)
+			}
+		}
+		return nil
 	}
 	fail := func(err error) (map[string]*generatorrpc.MetricsStream, map[string]map[string]struct{}, map[string]struct{}, func() error, error) {
 		if rollbackErr := rollback(); rollbackErr != nil {
@@ -1543,6 +1567,9 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 				if err != nil {
 					return fail(fmt.Errorf("distribute evacuation script %q to %s: %w", group.ScriptName, shard.Target, err))
 				}
+				// Recorded before the write: a failure part way through it may
+				// still have added the candidate to the collection intent.
+				archiveExtended[shard.Target] = struct{}{}
 				if err := tr.extendRunArchiveSources(managedTest, []string{shard.Target}, executionGeneration, runSupervisionToken); err != nil {
 					return fail(err)
 				}

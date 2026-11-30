@@ -7270,6 +7270,15 @@ func (o *sqliteStoreOverlay) RetireProjectLiveTableAttachment(a0 context.Context
 	return o.base().RetireProjectLiveTableAttachment(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) RetractRunArchiveCollectionSources(a0 string, a1 string, a2 []string, a3 string, a4 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		RetractRunArchiveCollectionSources(string, string, []string, string, string) (bool, error)
+	}); ok {
+		return fake.RetractRunArchiveCollectionSources(a0, a1, a2, a3, a4)
+	}
+	return o.base().RetractRunArchiveCollectionSources(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) RevokeEntraSession(a0 context.Context, a1 string) error {
 	if fake, ok := o.fake.(interface {
 		RevokeEntraSession(context.Context, string) error

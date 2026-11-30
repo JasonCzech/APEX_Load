@@ -145,6 +145,12 @@ func (b *distributedExecutionBackend) stageRemoteArchiveUnderSourceFence(sourceC
 	}
 
 	if !recovered {
+		// An evacuation candidate whose rollback this process saw but could
+		// not yet take out of the collection intent is retracted first, so
+		// it is not required below. A failure leaves it required.
+		if err := tr.retractRolledBackArchiveSources(test, nil, ""); err != nil {
+			slog.Warn("rolled-back evacuation candidates stay archive sources", "test_id", test.ID, "error", err)
+		}
 		// This stage decides which generators were replaced; a later
 		// collection retry reads the same decision from the intent. A write
 		// failure only costs the retry that knowledge.

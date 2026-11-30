@@ -799,6 +799,12 @@ type ManagedTest struct {
 	// follows admission (run_adoption.go).
 	continuityCheckpoint      string
 	continuityArmedGeneration uint64
+	// rolledBackArchiveSources are evacuation replacement candidates whose
+	// staging this process saw positively rolled back before any CommitWork,
+	// still waiting to leave the run's archive collection intent because the
+	// write failed (retractRolledBackArchiveSources). Guarded by the runner's
+	// mutex; never persisted.
+	rolledBackArchiveSources map[string]struct{}
 	// abortOrigin is who first stopped the run in this process, for its
 	// test_aborted notification (testAbortOrigin*, HA-18). It is not
 	// persisted: a stop by a user is also recorded durably as stopped_by.
