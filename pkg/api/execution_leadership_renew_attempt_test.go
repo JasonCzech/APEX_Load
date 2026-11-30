@@ -653,6 +653,11 @@ func TestExecutionLeadershipRenewalRetryWhoseDialHangsDialsAgainWithinTheTerm(t 
 			if len(calls) < 1+len(tc.attempts) {
 				t.Fatalf("calls = %+v, want %d renewal attempts", calls, len(tc.attempts))
 			}
+			// The acquisition, made with no term to keep, gets the store's
+			// longer default.
+			if calls[0].connectTimeout != storage.DefaultSchedulerLeaseConnectTimeout {
+				t.Fatalf("acquisition connect timeout = %v, want %v", calls[0].connectTimeout, storage.DefaultSchedulerLeaseConnectTimeout)
+			}
 			for i, want := range tc.attempts {
 				got := calls[i+1]
 				if got.sentAt != sim.at(want.sentAt) || got.timeout != want.timeout || got.granted != want.granted || got.dialTimedOut != want.dialTimedOut {
@@ -708,8 +713,9 @@ func TestExecutionLeadershipRenewalDialTimeoutIsNotACut(t *testing.T) {
 	}
 }
 
-// The connect timeout a lease call carries: the base attempt bound, raised
-// by completed renewals' latency but not by attempts given up.
+// The connect timeout a renewal carries: the base attempt bound, raised by
+// completed renewals' latency but not by attempts given up. An acquisition's
+// is the store's default.
 func TestExecutionLeadershipLeaseConnectTimeout(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -737,8 +743,13 @@ func TestExecutionLeadershipLeaseConnectTimeout(t *testing.T) {
 			if tc.cut > 0 {
 				leadership.recordRenewalAttemptLocked(tc.cut, false, true, 0)
 			}
-			if got := leadership.leaseConnectTimeoutLocked(); got != tc.want {
+			if got := leadership.leaseConnectTimeoutLocked(true); got != tc.want {
 				t.Fatalf("leaseConnectTimeoutLocked = %v, want %v", got, tc.want)
+			}
+			// An acquisition has no term to keep: the store's default, which
+			// leaves room for a DNS lookup's second try, whatever the samples.
+			if got := leadership.leaseConnectTimeoutLocked(false); got != storage.DefaultSchedulerLeaseConnectTimeout {
+				t.Fatalf("acquisition connect timeout = %v, want the store's default %v", got, storage.DefaultSchedulerLeaseConnectTimeout)
 			}
 		})
 	}

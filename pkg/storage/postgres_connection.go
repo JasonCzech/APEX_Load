@@ -74,20 +74,31 @@ func openPostgresDBWith(databaseURL string, options StoreConnectionOptions, adju
 
 // postgresConnector is the connector openPostgresDBWith opens its pool on.
 func postgresConnector(databaseURL string, options StoreConnectionOptions, adjust func(*pgx.ConnConfig)) (driver.Connector, error) {
+	var adjustContext func(context.Context, *pgx.ConnConfig)
+	if adjust != nil {
+		adjustContext = func(_ context.Context, config *pgx.ConnConfig) { adjust(config) }
+	}
+	return postgresConnectorContext(databaseURL, options, adjustContext)
+}
+
+// postgresConnectorContext is postgresConnector with an adjustment that sees
+// the context of the dial it adjusts the config for (context.Background()
+// for the connector's up-front config).
+func postgresConnectorContext(databaseURL string, options StoreConnectionOptions, adjust func(context.Context, *pgx.ConnConfig)) (driver.Connector, error) {
 	config, err := postgresConnConfig(databaseURL, options)
 	if err != nil {
 		return nil, err
 	}
 	if adjust != nil {
-		adjust(config)
+		adjust(context.Background(), config)
 	}
-	return stdlib.GetConnector(*config, stdlib.OptionBeforeConnect(func(_ context.Context, connConfig *pgx.ConnConfig) error {
+	return stdlib.GetConnector(*config, stdlib.OptionBeforeConnect(func(ctx context.Context, connConfig *pgx.ConnConfig) error {
 		fresh, err := postgresConnConfig(databaseURL, options)
 		if err != nil {
 			return err
 		}
 		if adjust != nil {
-			adjust(fresh)
+			adjust(ctx, fresh)
 		}
 		*connConfig = *fresh
 		return nil
