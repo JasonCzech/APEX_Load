@@ -999,7 +999,9 @@ func (tr *TestRunner) recoverExecutionPlanScheduleOccurrence(schedule *storage.E
 		if loadErr != nil || recovered == nil {
 			return fmt.Errorf("reload recovered parallel execution-plan run %s: %w", run.ID, firstNonNilError(loadErr, sql.ErrNoRows))
 		}
-		if recoveredParallelExecutionPlanRunMaterialized(recovered) {
+		if recoveredParallelExecutionPlanRunMaterialized(recovered) || executionPlanRunStopped(recovered.Entries) {
+			// A run Stop plan closed was materialized and then stopped, as a
+			// stopped sequential run is.
 			occurrence.ConflictSummary = ""
 			return tr.finalizeExecutionPlanScheduleOccurrence(schedule, occurrence, now, "materialized", "recovered", recovered.ID, "", leaseTerm)
 		}
@@ -1007,8 +1009,13 @@ func (tr *TestRunner) recoverExecutionPlanScheduleOccurrence(schedule *storage.E
 		occurrence.ConflictSummary = lastErr
 		return tr.finalizeExecutionPlanScheduleOccurrence(schedule, occurrence, now, "failed", "materialization_interrupted", recovered.ID, lastErr, leaseTerm)
 	}
-	if strings.EqualFold(run.RunMode, "parallel") && strings.EqualFold(run.Status, "failed") &&
-		run.TransitionToken == interruptedParallelExecutionPlanTransitionToken {
+	// A failed parallel run that handed nothing to the queue was rolled back,
+	// whichever token its last write carried (an older controller's
+	// materializer wrote its own rollback with a random token); a run of
+	// either mode with the interrupted token was rolled back or abandoned
+	// before it was launched.
+	if strings.EqualFold(run.Status, "failed") && !executionPlanRunStopped(run.Entries) &&
+		(run.TransitionToken == interruptedParallelExecutionPlanTransitionToken || (strings.EqualFold(run.RunMode, "parallel") && executionPlanRunWillNotExecute(run))) {
 		lastErr := "parallel execution-plan materialization was interrupted; replay was suppressed to avoid duplicate tests"
 		occurrence.ConflictSummary = lastErr
 		return tr.finalizeExecutionPlanScheduleOccurrence(schedule, occurrence, now, "failed", "materialization_interrupted", run.ID, lastErr, leaseTerm)

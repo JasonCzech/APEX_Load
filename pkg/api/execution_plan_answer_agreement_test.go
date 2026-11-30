@@ -13,9 +13,13 @@ import (
 // executes; a run that executes is answered with the run.
 
 // M1: a parallel materialization that cannot read the lease at its final
-// transition (the term may still be current) answers with an error, so the
-// run must be rolled back, not continued. Before the fix the recovery pass
-// its deferred cleanup asked for completed the run and started its tests.
+// transition (the term may still be current) gives up. Once a reread confirms
+// its term (here the lease is readable again after 300 ms, inside the
+// backoff) it marks the run abandoned and answers with an error, so the run
+// must be rolled back, not continued. Before the fix the recovery pass its
+// deferred cleanup asked for completed the run and started its tests. (A lease
+// that stays unreadable is answered with the run instead:
+// TestParallelMaterializationWhoseLeaseStaysUnreadableAnswersWithTheRun.)
 func TestParallelMaterializationThatCannotReadItsLeaseIsRolledBack(t *testing.T) {
 	f := newPlanGateFixture(t)
 	// Generators are usable: a run handed to the queue would start.
@@ -27,6 +31,7 @@ func TestParallelMaterializationThatCannotReadItsLeaseIsRolledBack(t *testing.T)
 	f.runner.parallelPlanBeforeFinalTransitionHook = func(id string) {
 		runID = id
 		leases.failing.Store(true)
+		time.AfterFunc(300*time.Millisecond, func() { leases.failing.Store(false) })
 	}
 	result, err := f.runner.materializeAndRunExecutionPlan(plan, "", "", "")
 	leases.failing.Store(false)

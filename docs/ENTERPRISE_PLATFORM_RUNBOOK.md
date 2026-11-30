@@ -446,32 +446,69 @@ means none of the run's tests runs. A run that will execute is answered with
 the run (`200`, status `running` while it is still being finished), never
 with an error, so retrying cannot start the plan twice.
 
+The controller answers with an error only after it has made that answer hold
+durably. Before it answers, it re-reads the execution lease (with a backoff of
+up to about 1.5 s when a read fails) and, with its term confirmed, writes one
+of these:
+
+- a mark on the run record that makes every controller roll the run back;
+- for a sequential run that has not launched an entry, the run closed;
+- if the record's create failed and never landed, a closed record in its place.
+
+If the lease stays unreadable, the term has ended, or that write fails,
+recovery will continue the run. The caller then gets the run, still `running`,
+not an error.
+
 - **Sequential plan.** Once its record exists, the run is answered with:
   recovery (the same leader's, once the lease can be read again, or the next
-  leader's) launches it. An error answer means the controller failed the run.
-  Only if the term ends before that failure is written can the next leader
-  still resume the run.
-- **Parallel plan, lease cannot be read.** The term may still be current, so
-  the controller rolls the run back: every test it created ends `FAILED`, no
-  further test is created, nothing is started, every entry fails with
+  leader's) launches it. An error answer means the controller failed or
+  closed the run. Only if the term ends before that failure is written can
+  the next leader still resume the run. This includes a record whose create
+  committed although its reply, and the reads that reconcile it, were lost.
+- **Parallel plan, materialization cannot go on** (its last write refused or
+  lost to another write, a staged test that cannot be ended, the lease
+  unreadable for a moment). With the abandonment mark written, the controller
+  rolls the run back. Every test it created ends `FAILED`, no further test
+  is created and nothing is started. Every entry fails with
   `materialization rolled back: the request that started this run failed`,
-  and the approval is not consumed. The caller gets an error (usually `503`), and a
-  scheduled occurrence is recorded failed. The rollback first marks the run
-  record, so any controller that recovers the run later finishes the
-  rollback. One case is not covered: a term that ends before that mark is
-  written (for example while the lease stays unreadable). The next leader
-  then continues the run as an interrupted one and starts its tests,
-  although the caller got an error.
-- **Parallel plan, term ended, or the reply to its last write lost.** The
-  controller can no longer roll the run back, and the next leader's recovery
-  (or the controller's own retry of the lost write) finishes it and starts
-  its tests. The caller gets the run, not an error.
+  and the approval is not consumed. The caller gets an error (usually `503`),
+  and a scheduled occurrence is recorded failed. Any controller that recovers
+  the run later finishes the rollback.
+- **Parallel plan, term ended, lease unreadable for the whole backoff, or the
+  reply to its last write lost.** The controller cannot make an error answer
+  hold. The next leader's recovery (or this controller's, once the lease can
+  be read, or its own retry of the lost write) finishes the run and starts its
+  tests. The caller gets the run, not an error.
+
+The run a start answers with is the run as it stood when the answer was made.
+A run still being finished reads `running`, with its entries `pending` and
+none counted in `created`. Read the run again
+(`GET /api/v1/execution-plans/{id}/runs/{runId}`) for its entries' outcomes.
+An entry the answer did not report as created may still be created and run.
+
+When the start that a plan approval funded is rolled back, the approval stays
+`approved`, claimed by the rolled-back run, and is not consumed. It cannot fund
+another run, so starting the plan again needs a new approval (the start
+answers `blocked` with a new pending approval).
 
 When recovery finishes an interrupted parallel run, a test a user stopped
 before it started fails its entry with that stop, and the run's other entries
 start; the run ends `failed`, and a scheduled occurrence for it is recorded
-materialized. A staged test that was deleted, not stopped, cannot be told
-from one that was never created, and recovery creates it again.
+materialized. **Stop plan** on an interrupted parallel run (its record still
+`running`) first records the stop on the run, then closes it: every staged
+test ends `ABORTED`, no test is created or started, every open entry is
+skipped with the stop, and the run ends `halted` (shown as stopped). If the
+close does not complete, any controller that recovers the run later
+finishes it as stopped. A staged test that was deleted, not stopped, cannot
+be told from one that was never created, and recovery creates it again.
+
+**Rolling upgrades.** Controllers older than this release do not know the
+abandonment mark (`parallel-materialization-abandoned`) or the stop recorded on
+a running parallel run. If one of them becomes leader during a rolling
+upgrade, it continues such a run as an interrupted one and starts its tests,
+although the caller got an error or the plan was stopped. Upgrade every
+controller replica before relying on these answers, or stop plan runs while
+replicas of mixed versions run.
 
 The execution owner gates scenario and execution-plan materialization, queued-run
 promotion/reconciliation, provisioning recovery, usage-accounting cadence,

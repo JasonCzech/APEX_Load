@@ -289,7 +289,10 @@ type executionPlanRunResult struct {
 }
 
 // ExecutionPlanMaterializeResult is the outcome of materializing+running a plan,
-// shared by the HTTP handler and the schedule sweep.
+// shared by the HTTP handler and the schedule sweep. It is the run as it stood
+// when the answer was made: a run accepted while recovery or a retry still
+// finishes it reads status running with its entries pending (not counted in
+// Created), and its entries' outcomes are known only by reading the run again.
 type ExecutionPlanMaterializeResult struct {
 	RunID    string
 	Status   string
@@ -358,6 +361,9 @@ func (tr *TestRunner) materializeAndRunExecutionPlanWithRunIDAndTerm(plan *stora
 		case err == nil && existing != nil:
 			if existing.PlanID != plan.ID || normalizeProjectID(existing.ProjectID) != normalizeProjectID(plan.ProjectID) || existing.RunMode != plan.RunMode {
 				return nil, fmt.Errorf("execution-plan run id %q is already used by another materialization", runIDOverride)
+			}
+			if err := tr.executionPlanRunRollingBackError(existing); err != nil {
+				return nil, err
 			}
 			tr.handoffParallelExecutionPlanTestsWithTerm(existing, leaseTerm)
 			return executionPlanMaterializeResultFromRun(existing), nil
@@ -513,49 +519,45 @@ func (tr *TestRunner) materializeAndRunExecutionPlanWithRunIDAndTerm(plan *stora
 	// giveUp ends a materialization that cannot go on, so that its answer
 	// and what becomes of the run agree (an error answer means nothing of the
 	// run executes; a caller that is told the run failed may retry it under a
-	// new run id, and both would run):
-	//   - Its lease term is known to have ended: this process can neither
-	//     finish nor roll back the run (its writes are fenced). The next
-	//     term's recovery finishes the materialization from the running
-	//     anchor and the run executes, so the caller gets the run as accepted
-	//     (still running), not an error.
-	//   - Otherwise, in particular when the lease could not be read and the
-	//     term may still be current: the run is abandoned, and this term
-	//     rolls it back (in the deferred close, or in the recovery pass that
-	//     close asks for), so no entry runs and the approval is not consumed. The
-	//     caller gets cause. A term that ends before the rollback has written
-	//     anything leaves the run to the next term's recovery
-	//     (markParallelMaterializationAbandoned says when that still
-	//     continues it).
+	// new run id, and both would run). The answer is an error only once that
+	// holds durably (abandonExecutionPlanRunDurably): with the term confirmed
+	// current, the running anchor carries the abandonment marker (or, when
+	// the anchor's create did not land, a closed record stands in its place).
+	// The run is then abandoned: this term rolls it back (in the deferred
+	// close, or in the recovery pass that close asks for), and so does any
+	// controller that recovers it later, so no entry runs and the approval
+	// is not consumed. The caller gets cause.
+	//
+	// Otherwise (the term ended, the lease stayed unreadable, or the marker
+	// could not be written) recovery continues the unmarked anchor: the next
+	// term's, or this term's in the pass the deferred cleanup asks for. The
+	// run executes, so the caller gets it as accepted (still running), not an
+	// error it could not honour.
 	giveUp := func(cause error) (*ExecutionPlanMaterializeResult, error) {
-		if tr.executionLeaseTermEnded(leaseTerm) {
-			return tr.acceptedExecutionPlanRunResult(runID, anchor), nil
+		if tr.abandonExecutionPlanRunDurably(anchor, leaseTerm) {
+			abandoned = true
+			tr.markParallelMaterializationAbandoned(runID)
+			return nil, cause
 		}
-		abandoned = true
-		tr.markParallelMaterializationAbandoned(runID)
-		return nil, cause
+		return tr.acceptedExecutionPlanRunResult(runID, anchor), nil
 	}
 	createdAnchor, err := tr.createExecutionPlanRunDurableWithTerm(anchor, leaseTerm)
 	if err != nil {
-		persistErr := executionPlanPersistenceError("persist parallel execution-plan run before materialization", err)
 		// The anchor may exist although its create failed (the reply was
-		// lost and so was the read that reconciles it).
-		if tr.executionLeaseTermEnded(leaseTerm) {
-			if existing, loadErr := tr.execPlanRunStore.GetExecutionPlanRun(runID); loadErr == nil && existing != nil && existing.PlanID == plan.ID {
-				return executionPlanMaterializeResultFromRun(existing), nil
-			}
-			return nil, persistErr
-		}
-		// The deferred close rolls back an anchor that does exist (and finds
-		// nothing to do otherwise).
+		// lost, and so was the read that reconciles it): giveUp decides from
+		// what is stored, and the deferred close rolls back an anchor that
+		// does exist.
 		anchorLeftRunning = true
-		return giveUp(persistErr)
+		return giveUp(executionPlanPersistenceError("persist parallel execution-plan run before materialization", err))
 	}
 	anchorLeftRunning = createdAnchor
 	if !createdAnchor {
 		releaseHold()
 		existing, err := tr.loadExistingExecutionPlanRun(runID, plan.ID, plan.ProjectID, "parallel")
 		if err != nil {
+			return nil, err
+		}
+		if err := tr.executionPlanRunRollingBackError(existing); err != nil {
 			return nil, err
 		}
 		if existing.Status == "running" {
@@ -681,52 +683,18 @@ func (tr *TestRunner) materializeAndRunExecutionPlanWithRunIDAndTerm(plan *stora
 				tr.handoffParallelExecutionPlanTestsWithTerm(finalRun, leaseTerm)
 				tr.broadcastExecutionPlanEvent("execution_plan_run_finished", finalRun, nil)
 			}, leaseTerm, tr.holdExecutionPlanRunMaterialization(runID, leaseTerm))
-			return executionPlanMaterializeResultFromRun(finalRun), nil
+			// The answer is the run as stored now (the anchor, still running,
+			// until the retry commits): an entry this snapshot records failed
+			// may still be created and run by recovery.
+			return tr.acceptedExecutionPlanRunResult(runID, anchor), nil
 		}
-		// Rolling back (also when the write was refused because the lease
-		// could not be read: the term may still be current, and giveUp's
-		// rule applies): from here the run must end failed whoever closes it.
-		abandoned = true
-		tr.markParallelMaterializationAbandoned(runID)
-		cleanupFailed := false
-		for _, test := range createdTests {
-			if cleanupErr := tr.failExecutionPlanStagedTestWithTerm(test.ID, "parallel execution-plan final transition was not persisted", leaseTerm, test.MaterializationKey); cleanupErr != nil {
-				cleanupFailed = true
-				persistErr = errors.Join(persistErr, fmt.Errorf("terminalize uncommitted plan test %s: %w", test.ID, cleanupErr))
-			}
-		}
-		if cleanupFailed {
-			// A staged test is still QUEUED: never record the run failed
-			// before it has ended. The deferred close (or the recovery pass
-			// it asks for) rolls the run back, ending every staged test
-			// first.
-			return nil, persistErr
-		}
-		failedAt := atMicrosecond(time.Now().UTC())
-		failedEntries := append([]storage.ExecutionPlanRunEntry(nil), runEntries...)
-		for i := range failedEntries {
-			if failedEntries[i].Status == "created" {
-				failedEntries[i].Status = "failed"
-				failedEntries[i].Detail = "materialization rolled back because the final execution-plan transition could not be persisted"
-			}
-		}
-		failedRun := &storage.ExecutionPlanRun{
-			ID: runID, PlanID: plan.ID, ProjectID: normalizeProjectID(plan.ProjectID), RunMode: "parallel", Status: "failed",
-			Entries: failedEntries, Revision: runRevision, CreatedAt: now, UpdatedAt: failedAt, CompletedAt: &failedAt,
-		}
-		if terminalErr := tr.persistExecutionPlanRunDurableWithTerm(failedRun, leaseTerm); terminalErr != nil {
-			// The retry owns the rollback write now; if it gives up, the
-			// recovery pass it asks for rolls the run back (the mark above).
-			anchorLeftRunning = false
-			tr.enqueueExecutionPlanRunRecordRetryHoldingWithTerm(failedRun, func() {
-				tr.forgetParallelMaterializationAbandoned(runID)
-			}, leaseTerm, tr.holdExecutionPlanRunMaterialization(runID, leaseTerm))
-			persistErr = errors.Join(persistErr, executionPlanPersistenceError("terminalize rolled-back parallel execution-plan run", terminalErr))
-		} else {
-			anchorLeftRunning = false
-			tr.forgetParallelMaterializationAbandoned(runID)
-		}
-		return nil, persistErr
+		// The final transition was refused or lost to another write (also
+		// when the lease could not be read: the term may still be current).
+		// The run is abandoned if giveUp can make that durable, and then the
+		// deferred close rolls it back (every staged test ends FAILED and the
+		// run fails with the interrupted token), or the recovery pass it asks
+		// for does. Otherwise recovery finishes it from the anchor.
+		return giveUp(persistErr)
 	}
 	anchorLeftRunning = false
 	for _, test := range createdTests {
@@ -1128,6 +1096,21 @@ func (tr *TestRunner) acceptedExecutionPlanRunResult(runID string, fallback *sto
 	return executionPlanMaterializeResultFromRun(fallback)
 }
 
+// executionPlanRunRollingBackError is the error a materialization answers
+// with when the run of its id already exists and is being rolled back (a
+// running parallel anchor whose materialization was abandoned, marked durably
+// or in this process): nothing of that run executes, so it is not answered as
+// accepted.
+func (tr *TestRunner) executionPlanRunRollingBackError(run *storage.ExecutionPlanRun) error {
+	if run == nil || run.RunMode != "parallel" || run.Status != "running" {
+		return nil
+	}
+	if run.TransitionToken != abandonedParallelMaterializationTransitionToken && !tr.parallelMaterializationAbandoned(run.ID) {
+		return nil
+	}
+	return fmt.Errorf("execution-plan run %s is being rolled back: the request that started it failed", run.ID)
+}
+
 // executionPlanRunHasCreatedEntry reports whether any entry of run has a test
 // its materialization handed to the queue.
 func executionPlanRunHasCreatedEntry(run *storage.ExecutionPlanRun) bool {
@@ -1213,7 +1196,9 @@ func executionPlanMaterializeResultFromRun(run *storage.ExecutionPlanRun) *Execu
 			Order: entry.Order, ScenarioID: entry.ScenarioID, TestID: entry.TestID,
 			Status: entry.Status, Detail: entry.Detail,
 		})
-		if entry.TestID != "" {
+		// A pending entry of a run still being finished carries its
+		// deterministic test id before that test is created (or handed off).
+		if entry.TestID != "" && entry.Status != "pending" {
 			result.Created++
 		}
 		if entry.Status == "failed" {

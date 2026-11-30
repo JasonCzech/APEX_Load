@@ -401,9 +401,11 @@ func TestParallelPlanRetainsTestsWhileAmbiguousFinalCASRetries(t *testing.T) {
 	}
 
 	// The retry commits the final snapshot and hands the tests off, so the
-	// materialization answers with the run, not an error (review round 4, M1).
-	if result, err := runner.MaterializeAndRunExecutionPlan(plan, "", ""); err != nil || result == nil || result.Status != "completed" || result.RunID == "" {
-		t.Fatalf("MaterializeAndRunExecutionPlan = (%+v, %v), want the run's final snapshot", result, err)
+	// materialization answers with the run, not an error (review round 4, M1):
+	// the run as stored when it answers, still running until the retry
+	// commits (final review, L9).
+	if result, err := runner.MaterializeAndRunExecutionPlan(plan, "", ""); err != nil || result == nil || (result.Status != "running" && result.Status != "completed") || result.RunID == "" {
+		t.Fatalf("MaterializeAndRunExecutionPlan = (%+v, %v), want the run as stored", result, err)
 	}
 	tests := runner.ListTests()
 	if len(tests) != 1 {

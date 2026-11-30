@@ -303,15 +303,14 @@ const executionPlanStagedRunAbortedBeforeMaterializationDetail = "the run was st
 // would double the load. Mark before the hold is released or handed off.
 //
 // The mark is in memory, so on its own it binds only recovery in this
-// process (under this term or a later one). The rollback makes it durable
-// first (abandonedParallelMaterializationTransitionToken), and from then on
-// every controller's recovery rolls the run back. What it cannot cover: a
-// run whose term ends (or whose process stops) before any rollback write
-// commits, for example while the lease stays unreadable. Its writes are
-// fenced from then on, so no marker can be written, and another
-// controller's recovery finds an unmarked interrupted anchor and continues
-// the materialization, as after a crash. The mark is dropped once the row is
-// no longer running, whoever closed it (pruneParallelMaterializationAbandoned).
+// process (under this term or a later one). A materialization sets it only
+// after abandonExecutionPlanRunDurably made the abandonment durable (the
+// abandonedParallelMaterializationTransitionToken marker on the running
+// anchor, or a closed record in place of an anchor that never landed), so
+// every controller's recovery rolls the run back too; one that cannot write
+// that answers with the run instead of an error. The mark is dropped once
+// the row is no longer running, whoever closed it
+// (pruneParallelMaterializationAbandoned).
 func (tr *TestRunner) markParallelMaterializationAbandoned(runID string) {
 	runID = strings.TrimSpace(runID)
 	if tr == nil || runID == "" {
@@ -403,7 +402,10 @@ func (tr *TestRunner) closeAbandonedParallelExecutionPlanRun(runID string, lease
 	}
 	run, err := tr.execPlanRunStore.GetExecutionPlanRun(runID)
 	if errors.Is(err, sql.ErrNoRows) {
-		tr.forgetParallelMaterializationAbandoned(runID)
+		// Nothing to roll back yet. The mark is kept: an anchor create whose
+		// reply was lost may still land, and a later recovery pass then
+		// rolls it back (pruneParallelMaterializationAbandoned drops the mark
+		// of a run that still has no row once the hold is gone).
 		return nil
 	}
 	if err != nil {
@@ -481,6 +483,52 @@ func (tr *TestRunner) rollBackAbandonedParallelExecutionPlanRun(run *storage.Exe
 	return nil
 }
 
+// closeStoppedParallelExecutionPlanRun closes a running parallel anchor that
+// Stop plan marked (its open entries carry Stopped): every staged test it has
+// ends ABORTED with the stop, no test is created or handed to the queue, each
+// open entry is skipped with the stop, and the run ends halted, as a stopped
+// sequential run does. Its approval is not consumed.
+func (tr *TestRunner) closeStoppedParallelExecutionPlanRun(run *storage.ExecutionPlanRun, leaseTerm executionLeaseTerm) error {
+	if run == nil {
+		return nil
+	}
+	if !tr.executionLeaseTermCurrent(leaseTerm) {
+		return errNotExecutionLeader
+	}
+	detail := firstNonEmpty(executionPlanRunStopDetailOf(run.Entries), executionPlanRunStopDetail)
+	stopped := cloneExecutionPlanRunRecord(run)
+	stopped.Entries = cloneExecutionPlanRunEntries(run.Entries)
+	for i := range stopped.Entries {
+		entry := &stopped.Entries[i]
+		if entry.Status == "skipped" || entry.Status == "failed" || entry.Status == "complete" {
+			continue
+		}
+		if testID, key := strings.TrimSpace(entry.TestID), strings.TrimSpace(entry.MaterializationKey); testID != "" && key != "" {
+			if err := tr.abortExecutionPlanStagedTestWithTerm(testID, detail, leaseTerm, key); err != nil && !errors.Is(err, errExecutionPlanTestOwnership) {
+				return executionPlanPersistenceError("stop staged test "+testID+" of a stopped parallel run", err)
+			}
+		}
+		entry.Status = "skipped"
+		entry.Stopped = true
+		if !strings.HasPrefix(strings.TrimSpace(entry.Detail), executionPlanRunStopDetail) {
+			entry.Detail = detail
+		}
+	}
+	now := atMicrosecond(time.Now().UTC())
+	stopped.Status = "halted"
+	stopped.UpdatedAt = now
+	stopped.CompletedAt = &now
+	stopped.TransitionToken = ""
+	if err := tr.persistExecutionPlanRunDurableWithTerm(stopped, leaseTerm); err != nil {
+		if tr.executionPlanRunClosedByAnotherWriter(run.ID, err) {
+			return nil
+		}
+		return executionPlanPersistenceError("close stopped parallel execution-plan run "+run.ID, err)
+	}
+	tr.broadcastExecutionPlanEvent("execution_plan_run_finished", stopped, nil)
+	return nil
+}
+
 func (tr *TestRunner) failInterruptedParallelExecutionPlanRun(run *storage.ExecutionPlanRun, leaseTerm executionLeaseTerm) error {
 	if run == nil {
 		return nil
@@ -490,6 +538,12 @@ func (tr *TestRunner) failInterruptedParallelExecutionPlanRun(run *storage.Execu
 	}
 	if run.TransitionToken == abandonedParallelMaterializationTransitionToken || tr.parallelMaterializationAbandoned(run.ID) {
 		return tr.rollBackAbandonedParallelExecutionPlanRun(run, leaseTerm)
+	}
+	if executionPlanRunStopped(run.Entries) {
+		// Stop plan was asked for while the run was interrupted
+		// (stopInterruptedParallelPlanRun): it is closed as stopped, and
+		// nothing of it is created or started.
+		return tr.closeStoppedParallelExecutionPlanRun(run, leaseTerm)
 	}
 	recovered := *run
 	recovered.Entries = cloneExecutionPlanRunEntries(run.Entries)
@@ -574,14 +628,16 @@ func (tr *TestRunner) failInterruptedParallelExecutionPlanRun(run *storage.Execu
 			// created and handed off as usual.
 			//
 			// FAILED: its materialization ended it (a rollback, a governance
-			// failure). ABORTED: a user stopped or aborted it (or Stop plan
-			// did) before it started; a materialization never aborts a
-			// parallel staged test. The entry then records that stop, as the
-			// admission pass records a staged run a user aborted after the
-			// materialization (handoffParallelExecutionPlanTestsOnceWithTerm):
-			// the entry fails with the stop and the run ends failed, while
-			// its other entries run. A scheduled occurrence of such a run is
-			// recorded materialized (recoverExecutionPlanScheduleOccurrence).
+			// failure). ABORTED: a user stopped or aborted that one run before
+			// it started; a materialization never aborts a parallel staged
+			// test, and Stop plan on the whole run marks the run itself, which
+			// is closed as stopped above instead. The entry then records that
+			// stop, as the admission pass records a staged run a user aborted
+			// after the materialization
+			// (handoffParallelExecutionPlanTestsOnceWithTerm): the entry fails
+			// with the stop and the run ends failed, while its other entries
+			// run. A scheduled occurrence of such a run is recorded
+			// materialized (recoverExecutionPlanScheduleOccurrence).
 			entry.Status = "failed"
 			if testStatus == "ABORTED" {
 				entry.Detail = firstNonEmpty(testError, executionPlanStagedRunAbortedBeforeMaterializationDetail)

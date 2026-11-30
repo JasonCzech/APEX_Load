@@ -422,7 +422,19 @@ func (tr *TestRunner) startExecutionPlanRunWithIDAndTermActor(plan *storage.Exec
 	initialRun := st.toStorageRun()
 	created, err := tr.createExecutionPlanRunDurableWithTerm(initialRun, leaseTerm)
 	if err != nil {
-		return nil, executionPlanPersistenceError("persist execution-plan run before launch", err)
+		persistErr := executionPlanPersistenceError("persist execution-plan run before launch", err)
+		// The anchor may exist although its create failed (the reply was lost,
+		// and so was the read that reconciles it), and recovery launches every
+		// running sequential anchor. The error answer holds only once no run of
+		// this id can execute: the run is closed (or a closed record stands in
+		// for an anchor that never landed). Otherwise recovery launches the
+		// run, so the start answers with it.
+		if tr.abandonExecutionPlanRunDurably(initialRun, leaseTerm) {
+			return nil, persistErr
+		}
+		releaseHold()
+		tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+		return tr.acceptedSequentialExecutionPlanRun(runID, initialRun), nil
 	}
 	if !created {
 		releaseHold()
@@ -510,12 +522,200 @@ func (tr *TestRunner) startExecutionPlanRunWithIDAndTermActor(plan *storage.Exec
 // sequentialStartRegisterMaxDelay, for at most sequentialStartRegisterBudget
 // in all: long enough for a SQLite busy lock or a brief PostgreSQL blip to
 // pass, short enough for the start's request. A start that still cannot
-// confirm it hands the run to recovery (and answers with it).
+// confirm it hands the run to recovery (and answers with it). A start or
+// materialization about to answer with an error confirms its term the same
+// way before it writes what makes that answer hold
+// (abandonExecutionPlanRunDurably).
 const (
 	sequentialStartRegisterInitialDelay = 10 * time.Millisecond
 	sequentialStartRegisterMaxDelay     = 250 * time.Millisecond
 	sequentialStartRegisterBudget       = 1500 * time.Millisecond
 )
+
+// awaitExecutionLeaseTermState reads whether leaseTerm is current. A read that
+// fails (or hangs) is not proof that the term ended, so it reads again with the
+// registration backoff, for at most sequentialStartRegisterBudget in all, and
+// reports known false if the lease stayed unreadable. Callers hold no lock
+// across it (the per-plan start lock aside), and each read is bounded by what
+// is left of the budget.
+func (tr *TestRunner) awaitExecutionLeaseTermState(leaseTerm executionLeaseTerm) (current, known bool) {
+	deadline := time.Now().Add(sequentialStartRegisterBudget)
+	delay := sequentialStartRegisterInitialDelay
+	for {
+		current, known = tr.executionLeaseTermStateWithin(leaseTerm, max(time.Until(deadline), sequentialStartRegisterInitialDelay))
+		if known {
+			return current, true
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return false, false
+		}
+		time.Sleep(min(delay, remaining))
+		delay = min(delay*2, sequentialStartRegisterMaxDelay)
+	}
+}
+
+// executionLeaseTermStateWithin is executionLeaseTermState bounded by timeout:
+// a lease read still pending then counts as a read that failed. The read's
+// goroutine finishes on its own (the store bounds it) and its answer is
+// dropped.
+func (tr *TestRunner) executionLeaseTermStateWithin(term executionLeaseTerm, timeout time.Duration) (current, known bool) {
+	if tr == nil || !tr.durableExecutionFence {
+		return tr.executionLeaseTermState(term)
+	}
+	type leaseTermState struct{ current, known bool }
+	answer := make(chan leaseTermState, 1)
+	go func() {
+		current, known := tr.executionLeaseTermState(term)
+		answer <- leaseTermState{current: current, known: known}
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case state := <-answer:
+		return state.current, state.known
+	case <-timer.C:
+		return false, !tr.executionLeaseTermLocallyCurrent(term)
+	}
+}
+
+// abandonExecutionPlanRunDurably is what a start or materialization that is
+// about to answer with an error does first, so that the answer holds: no run
+// of anchor's id may execute after it. It reports whether that is now so;
+// when it is not, the caller answers with the run instead, because recovery
+// (this term's, or the next term's) continues a running anchor that carries
+// no mark.
+//
+// With the term confirmed current (awaitExecutionLeaseTermState) it writes:
+//   - no row (the anchor's create failed and did not land): a closed record of
+//     the run (abandonedExecutionPlanRunRecord) in its place, so an anchor
+//     create still in flight can no longer land;
+//   - a running parallel anchor: the abandonment marker
+//     (abandonedParallelMaterializationTransitionToken), after which every
+//     controller's recovery rolls the run back;
+//   - the running sequential anchor this start wrote (nothing of it launched
+//     yet): the run closed as abandonedExecutionPlanRunRecord.
+//
+// When the term cannot be confirmed (it ended, or the lease stayed
+// unreadable) nothing can be written, and the answer holds only if what is
+// stored already says so: no row, a running parallel anchor already marked,
+// or a closed run that executed nothing. A create whose reply was lost and
+// that is still in flight when the row is read is the one case this cannot
+// see.
+func (tr *TestRunner) abandonExecutionPlanRunDurably(anchor *storage.ExecutionPlanRun, leaseTerm executionLeaseTerm) bool {
+	if tr == nil || tr.execPlanRunStore == nil || anchor == nil {
+		return true
+	}
+	if current, _ := tr.awaitExecutionLeaseTermState(leaseTerm); !current {
+		run, err := tr.execPlanRunStore.GetExecutionPlanRun(anchor.ID)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && run == nil) {
+			return true
+		}
+		return err == nil && executionPlanRunWillNotExecute(run)
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		run, err := tr.execPlanRunStore.GetExecutionPlanRun(anchor.ID)
+		var marked *storage.ExecutionPlanRun
+		switch {
+		case errors.Is(err, sql.ErrNoRows) || (err == nil && run == nil):
+			record := abandonedExecutionPlanRunRecord(anchor, atMicrosecond(time.Now().UTC()))
+			record.Revision = 0
+			created, createErr := tr.createExecutionPlanRunDurableWithTerm(record, leaseTerm)
+			if createErr != nil {
+				return false
+			}
+			if created {
+				return true
+			}
+			// The anchor's own create landed after all: decide from it.
+			continue
+		case err != nil:
+			return false
+		case run.Status != "running" || executionPlanRunWillNotExecute(run):
+			return executionPlanRunWillNotExecute(run)
+		case run.RunMode == "parallel":
+			marked = cloneExecutionPlanRunRecord(run)
+			marked.TransitionToken = abandonedParallelMaterializationTransitionToken
+			marked.UpdatedAt = atMicrosecond(time.Now().UTC())
+		default:
+			// Only the sequential anchor this start wrote, and only before
+			// any entry of it was launched, is closed here.
+			if run.TransitionToken != anchor.TransitionToken || executionPlanRunHasLaunchedEntry(run) {
+				return false
+			}
+			marked = abandonedExecutionPlanRunRecord(run, atMicrosecond(time.Now().UTC()))
+		}
+		err = tr.persistExecutionPlanRunDurableWithTerm(marked, leaseTerm)
+		if err == nil {
+			return true
+		}
+		if !errors.Is(err, errExecutionPlanRunConflict) && !errors.Is(err, errExecutionPlanRunCommitUnknown) {
+			return false
+		}
+		// Lost to another writer, or the outcome is unknown: read again.
+	}
+	return false
+}
+
+// abandonedExecutionPlanRunDetail is the Detail of every entry of a run that a
+// start or materialization abandoned before it could launch the run.
+const abandonedExecutionPlanRunDetail = abandonedParallelMaterializationDetail
+
+// abandonedExecutionPlanRunRecord is run closed as abandoned before anything
+// of it executed: it ends failed, each open entry fails (parallel) or is
+// skipped (sequential) with abandonedExecutionPlanRunDetail, and it carries
+// the interrupted-materialization token, so a schedule occurrence for it is
+// recorded failed and never replayed.
+func abandonedExecutionPlanRunRecord(run *storage.ExecutionPlanRun, now time.Time) *storage.ExecutionPlanRun {
+	closed := cloneExecutionPlanRunRecord(run)
+	closed.Entries = cloneExecutionPlanRunEntries(run.Entries)
+	for i := range closed.Entries {
+		entry := &closed.Entries[i]
+		if entry.Status == "skipped" {
+			continue
+		}
+		if closed.RunMode == "parallel" {
+			entry.Status = "failed"
+		} else {
+			entry.Status = "skipped"
+		}
+		entry.Detail = abandonedExecutionPlanRunDetail
+	}
+	closed.Status = "failed"
+	closed.UpdatedAt = now
+	closed.CompletedAt = &now
+	closed.TransitionToken = interruptedParallelExecutionPlanTransitionToken
+	return closed
+}
+
+// executionPlanRunWillNotExecute reports whether nothing more of run will
+// execute: a running parallel anchor that carries the abandonment marker (any
+// controller's recovery rolls it back), or a closed run none of whose
+// entries' tests was launched or handed to the queue.
+func executionPlanRunWillNotExecute(run *storage.ExecutionPlanRun) bool {
+	if run == nil {
+		return true
+	}
+	if run.Status == "running" {
+		return run.RunMode == "parallel" && run.TransitionToken == abandonedParallelMaterializationTransitionToken
+	}
+	if run.RunMode == "parallel" {
+		return !executionPlanRunHasCreatedEntry(run)
+	}
+	return !executionPlanRunHasLaunchedEntry(run)
+}
+
+// executionPlanRunHasLaunchedEntry reports whether a sequential run launched
+// any entry: an entry carries its test once it was launched, and keeps it
+// unless the entry was skipped.
+func executionPlanRunHasLaunchedEntry(run *storage.ExecutionPlanRun) bool {
+	for _, entry := range run.Entries {
+		if strings.TrimSpace(entry.TestID) != "" && entry.Status != "skipped" && entry.Status != "pending" {
+			return true
+		}
+	}
+	return false
+}
 
 // acceptedSequentialExecutionPlanRun is the run a sequential start answers
 // with when recovery or a retry drives the run from here: as stored, or
@@ -533,37 +733,37 @@ func (tr *TestRunner) acceptedSequentialExecutionPlanRun(runID string, fallback 
 // sequential start has just anchored under leaseTerm, or reports false when
 // the start must not own the run: its term has ended, another term's state is
 // already registered, or the lease stayed unreadable. A failed lease read is
-// not proof the term ended, so it is read again with a bounded backoff first.
+// not proof the term ended, so it is read again with a bounded backoff first
+// (awaitExecutionLeaseTermState). The lease is read without seqMu held, so a
+// slow read never blocks the other plan runs' transitions; under the lock
+// only the non-blocking local half of the term check is repeated.
 func (tr *TestRunner) registerStartedSequentialPlanRun(st *seqPlanRunState, leaseTerm executionLeaseTerm) bool {
-	deadline := time.Now().Add(sequentialStartRegisterBudget)
-	delay := sequentialStartRegisterInitialDelay
-	for {
-		tr.seqMu.Lock()
-		if tr.seqPlanRuns == nil {
-			tr.seqPlanRuns = make(map[string]*seqPlanRunState)
-		}
-		if tr.seqPlanByTest == nil {
-			tr.seqPlanByTest = make(map[string]string)
-		}
+	otherTerm := func() bool {
 		existing := tr.seqPlanRuns[st.runID]
-		otherTerm := existing != nil && existing.leaseTerm != leaseTerm
-		current, known := tr.executionLeaseTermState(leaseTerm)
-		if !otherTerm && current {
-			tr.seqPlanRuns[st.runID] = st
-			tr.seqMu.Unlock()
-			return true
-		}
-		tr.seqMu.Unlock()
-		if otherTerm || known {
-			return false
-		}
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			return false
-		}
-		time.Sleep(min(delay, remaining))
-		delay = min(delay*2, sequentialStartRegisterMaxDelay)
+		return existing != nil && existing.leaseTerm != leaseTerm
 	}
+	tr.seqMu.Lock()
+	refused := otherTerm()
+	tr.seqMu.Unlock()
+	if refused {
+		return false
+	}
+	if current, _ := tr.awaitExecutionLeaseTermState(leaseTerm); !current {
+		return false
+	}
+	tr.seqMu.Lock()
+	defer tr.seqMu.Unlock()
+	if otherTerm() || !tr.executionLeaseTermLocallyCurrent(leaseTerm) {
+		return false
+	}
+	if tr.seqPlanRuns == nil {
+		tr.seqPlanRuns = make(map[string]*seqPlanRunState)
+	}
+	if tr.seqPlanByTest == nil {
+		tr.seqPlanByTest = make(map[string]string)
+	}
+	tr.seqPlanRuns[st.runID] = st
+	return true
 }
 
 func (tr *TestRunner) failExecutionPlanRunDurably(runID, detail string) error {
