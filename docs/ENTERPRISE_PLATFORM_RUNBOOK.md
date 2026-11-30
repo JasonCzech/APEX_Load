@@ -661,8 +661,12 @@ walking windows further on, so when items sealed under its key exist anywhere in
 a sampled store (a secret or connection credential written since the rotation,
 a project, live table or session created since), a recheck reaches them and the
 key is accepted; in a large store this can take a while (256 rows per store per
-recheck, 4 for run live tables). A key that opens nothing is refused at every
-recheck, so a wrong key never records the first canary. When everything sealed
+recheck, 4 for run live tables). Once a check of a controller has found sealed
+data, that controller records the first canary only with a key that opens some
+of it: a later recheck whose windows happen to hold no sealed item does not let
+a key that opened nothing through, so a wrong key never records the first
+canary. (A restart forgets this, and its first check judges its own sample
+again.) When everything sealed
 predates the rotation, no recheck opens anything: that data is already
 unreadable with the configured keys; the check only reports it. If the old key
 still exists, configure it as the previous key

@@ -235,6 +235,12 @@ type sealedDataProbeResult struct {
 	// every configured key refused; evidence only when nothing opens.
 	storedRefused  int
 	receiptRefused bool
+	// evidenceSeen reports that an earlier probe of this process found
+	// sealed evidence (refused items) for the installation. The probe samples
+	// further rows of each store on every recheck, so a later check may
+	// happen to find no sealed item at all; once evidence was seen, only a
+	// key that opens something may record the first canary.
+	evidenceSeen bool
 	// activeUnusable counts active runs' tokens no configured key can open
 	// for a reason of the envelope (keywrap.ErrEnvelopeUnusable, as when the
 	// key that sealed them is refused): evidence against the keys when
@@ -319,9 +325,12 @@ func verifyInstallationWrappingKeyStatus(ctx context.Context, store installation
 				if found.activeRefused > 0 {
 					return status, fmt.Errorf("%w: no configured key opens the sealed token of %d active run(s)", errInstallationWrappingKeyMismatch, found.activeRefused)
 				}
-				if evidence := found.staleRefused + found.retainedRefused + found.activeUnusable + found.storedRefused; found.opened == 0 && evidence > 0 {
+				if evidence := found.sealedEvidence(); found.opened == 0 && (evidence > 0 || found.evidenceSeen) {
 					// What a run or a store sealed is evidence; the receipt key
 					// alone is not.
+					if evidence == 0 {
+						return status, fmt.Errorf("%w: %w (this check sampled no sealed item, but an earlier check of this controller found sealed data none of which opened)", errInstallationWrappingKeyMismatch, errInstallationWrappingKeyUnverified)
+					}
 					return status, fmt.Errorf("%w: %w (%d sealed item(s) of stored runs and stores refused the configured keys, none opened)", errInstallationWrappingKeyMismatch, errInstallationWrappingKeyUnverified, evidence)
 				}
 				if found.staleRefused > 0 || found.retainedRefused > 0 || found.storedRefused > 0 || found.receiptRefused {
@@ -492,6 +501,21 @@ func keyOpensACanary(ctx context.Context, key keywrap.KeyWrapper, canaries []key
 func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywrap.KeyWrapper) (found sealedDataProbeResult, err error) {
 	ctx, cancel := context.WithTimeout(ctx, sealedDataProbeTimeout)
 	defer cancel()
+	// Evidence found by any probe of this process stays evidence: a later
+	// window that happens to hold no sealed item must not let a key that
+	// opened nothing record the first canary (the walking sample changes on
+	// every recheck).
+	defer func() {
+		if err != nil {
+			return
+		}
+		s.wrappingKey.mu.Lock()
+		if found.sealedEvidence() > 0 {
+			s.wrappingKey.sealedEvidenceSeen = true
+		}
+		found.evidenceSeen = s.wrappingKey.sealedEvidenceSeen
+		s.wrappingKey.mu.Unlock()
+	}()
 	// try reports whether every configured key refused the item, or whether
 	// it cannot be opened for a reason of its own (unusable: the key that
 	// sealed it is refused, or it lacks a binding).
@@ -813,6 +837,16 @@ type wrappingKeyCheck struct {
 	// sampleCursors is where the next store sample of the sealed-data probe
 	// resumes walking each store (storage.SampleSealedKeys).
 	sampleCursors storage.SealedKeySampleCursors
+	// sealedEvidenceSeen is set once a probe of this process found sealed
+	// evidence (sealedDataProbeResult.evidenceSeen).
+	sealedEvidenceSeen bool
+}
+
+// sealedEvidence counts the probe's refused sealed items that are evidence
+// against the configured keys when nothing opens (the receipt key alone is
+// not).
+func (r sealedDataProbeResult) sealedEvidence() int {
+	return r.staleRefused + r.retainedRefused + r.activeUnusable + r.storedRefused
 }
 
 // leadingRefusal is the refusal the background recheck saw while leading,

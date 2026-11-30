@@ -644,3 +644,31 @@ func checkRotatedInstallationAcceptsItsCurrentKey(t *testing.T, newStore func(t 
 func TestRotatedInstallationAcceptsItsCurrentKey(t *testing.T) {
 	checkRotatedInstallationAcceptsItsCurrentKey(t, testCanaryStore)
 }
+
+// Review round 3: the walking sample changes on every recheck, so a later
+// check may find no sealed item at all. Evidence a controller found once stays
+// evidence: a key that opened nothing must not record the first canary on a
+// recheck that happened to sample none.
+func TestEvidenceFoundOnceKeepsAWrongKeyRefusedOnAnEmptyRecheck(t *testing.T) {
+	ctx := context.Background()
+	keyA, keyC := testWrappingKey(t, 1, "key-a"), testWrappingKey(t, 3, "key-c")
+	store := testCanaryStore(t)
+	saveFailPolicyRun(t, store, "fail-policy-run")
+	sealProjectSecrets(t, store, keyA, storage.DefaultProjectID, numberedNames("a", 3)...)
+	wrong := probingServer(t, store, keyC)
+	if err := verifyInstallationWrappingKeyWithProbe(ctx, store, keyC, false, wrong.installationSealedDataProbe); !errors.Is(err, errInstallationWrappingKeyUnverified) || canaryRecorded(store) {
+		t.Fatalf("first check = %v, recorded %v; want an unverified-sealed-data mismatch", err, canaryRecorded(store))
+	}
+	// The next check's sample holds no sealed item (modelled by sampling an
+	// empty store); the canaries are still the installation's.
+	wrong.store = testCanaryStore(t)
+	err := verifyInstallationWrappingKeyWithProbe(ctx, store, keyC, false, wrong.installationSealedDataProbe)
+	if !errors.Is(err, errInstallationWrappingKeyUnverified) || canaryRecorded(store) {
+		t.Fatalf("recheck with an empty sample = %v, recorded %v; want the wrong key still refused", err, canaryRecorded(store))
+	}
+	// A controller that never saw evidence judges its own sample.
+	fresh := probingServer(t, testCanaryStore(t), keyC)
+	if found, err := fresh.installationSealedDataProbe(ctx, keyC); err != nil || found.evidenceSeen || found.sealedEvidence() != 0 {
+		t.Fatalf("fresh probe = %+v, %v; want no evidence", found, err)
+	}
+}
