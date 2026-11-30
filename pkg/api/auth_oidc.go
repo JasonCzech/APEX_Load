@@ -724,7 +724,10 @@ func (s *Server) allowOIDCLoginAttempt(w http.ResponseWriter, r *http.Request) b
 	if ip := requestSourceIP(r); ip != nil {
 		peer = ip.String()
 	}
-	allowed, remaining, err := s.cache.AllowRateLimit(r.Context(), "oidc-login:"+peer, limit, time.Minute)
+	// An operator must be able to sign in, and so stop a run, while
+	// Redis/Valkey is down (HA-09); the identity provider checks the
+	// credentials, and this controller meters the attempts alone meanwhile.
+	allowed, remaining, err := s.allowSharedOrLocalRateLimit(r.Context(), "oidc_login", "oidc-login:"+peer, limit, time.Minute)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "oidc login rate limit is unavailable")
 		return false

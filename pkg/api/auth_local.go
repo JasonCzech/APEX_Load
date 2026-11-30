@@ -241,7 +241,9 @@ func (s *Server) allowLocalLoginAttempt(w http.ResponseWriter, r *http.Request, 
 	}
 	keySum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(username))))
 	key := "local-login:" + peer + ":" + hex.EncodeToString(keySum[:8])
-	allowed, remaining, err := s.cache.AllowRateLimit(r.Context(), key, localLoginRateLimitPerMinute, time.Minute)
+	// Local login (never in production) stays open while Redis/Valkey is
+	// down (HA-09), metered by this controller alone meanwhile.
+	allowed, remaining, err := s.allowSharedOrLocalRateLimit(r.Context(), "local_login", key, localLoginRateLimitPerMinute, time.Minute)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "local login rate limit is unavailable")
 		return false

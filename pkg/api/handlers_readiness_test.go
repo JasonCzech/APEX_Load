@@ -2,20 +2,26 @@ package api
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/jasonczech/apexload/pkg/storage"
+	"github.com/redis/go-redis/v9"
 )
 
 // readinessTestStaticFS returns an in-memory dashboard asset filesystem so the
@@ -1615,38 +1621,242 @@ func TestPlatformIntegrationsReadinessReportsAzureAndPrometheusSettings(t *testi
 	}
 }
 
-func TestHandleSystemReadinessReturnsNotReadyWhenRedisConfiguredButUnavailable(t *testing.T) {
+// failingReadinessSettingsStore makes the metadata store's readiness probe
+// fail on demand, as a PostgreSQL outage would.
+type failingReadinessSettingsStore struct {
+	*storage.SQLiteStore
+	fail atomic.Bool
+}
+
+func (s *failingReadinessSettingsStore) GetSettingContext(ctx context.Context, key string) (string, error) {
+	if s.fail.Load() {
+		return "", errors.New("metadata store is unreachable")
+	}
+	return s.SQLiteStore.GetSettingContext(ctx, key)
+}
+
+// HA-08: the HA manifests use this route as the Kubernetes readiness probe.
+// A Redis outage alone degrades it (HTTP 200), so the Service keeps every
+// controller; the metadata store, which holds the execution lease, still
+// takes a controller out of service, with or without Redis.
+func TestHandleSystemReadinessDegradesWhenRedisIsUnavailable(t *testing.T) {
 	t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
 	t.Setenv("APEXLOAD_CACHE_BACKEND", "redis")
 	t.Setenv("APEXLOAD_REDIS_URL", "redis://127.0.0.1:1/0")
 	t.Setenv("APEXLOAD_REDIS_TIMEOUT", "10ms")
-	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
+	base, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
 	if err != nil {
 		t.Fatalf("NewSQLiteStore returned error: %v", err)
 	}
-	defer store.Close()
+	defer base.Close()
+	store := &failingReadinessSettingsStore{SQLiteStore: base}
 
-	server := NewServer(ServerConfig{MaxConcurrent: 2, Addr: ":8080", Store: store})
+	server := NewServer(ServerConfig{MaxConcurrent: 2, Addr: ":8080", Store: sqliteOverlay(store)})
+	server.staticFS = readinessTestStaticFS()
 	settings := server.runner.GetSystemSettings()
 	settings.Auth.Mode = authModeTrustedHeaders
 	if _, err := server.runner.UpdateSystemSettings(settings); err != nil {
 		t.Fatalf("UpdateSystemSettings returned error: %v", err)
 	}
+	refreshRuntimeReadinessForTest(t, server)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/system/readiness", nil)
-	resp := httptest.NewRecorder()
-	server.mux.ServeHTTP(resp, req)
+	probe := func(t *testing.T, wantCode int) SystemReadinessResponse {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/system/readiness", nil)
+		resp := httptest.NewRecorder()
+		server.mux.ServeHTTP(resp, req)
+		if resp.Code != wantCode {
+			t.Fatalf("status = %d, want %d body=%s", resp.Code, wantCode, resp.Body.String())
+		}
+		var payload SystemReadinessResponse
+		if err := json.Unmarshal(resp.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("unmarshal payload: %v", err)
+		}
+		return payload
+	}
 
-	if resp.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want %d body=%s", resp.Code, http.StatusServiceUnavailable, resp.Body.String())
+	t.Run("redis down, store healthy", func(t *testing.T) {
+		store.fail.Store(false)
+		payload := probe(t, http.StatusOK)
+		if payload.Status != readinessStatusDegraded {
+			t.Fatalf("aggregate = %q, want degraded payload=%#v", payload.Status, payload)
+		}
+		assertReadinessCheck(t, payload, "metadata_store", readinessStatusReady)
+		cache := assertReadinessCheck(t, payload, "cache_backend", readinessStatusDegraded)
+		if cache.Details["cache_backend"] != cacheBackendRedis || cache.Details["reason"] != "probe_failed" || cache.Message != cacheBackendUnreachableMessage {
+			t.Fatalf("cache check = %#v, want redis degraded with a reason and the impact message", cache)
+		}
+		for _, check := range payload.Checks {
+			if check.Name != "cache_backend" && check.Status != readinessStatusReady {
+				t.Fatalf("check %s = %#v; only the cache may degrade this probe", check.Name, check)
+			}
+		}
+	})
+	t.Run("redis and store down", func(t *testing.T) {
+		store.fail.Store(true)
+		payload := probe(t, http.StatusServiceUnavailable)
+		if payload.Status != readinessStatusNotReady {
+			t.Fatalf("aggregate = %q, want not_ready payload=%#v", payload.Status, payload)
+		}
+		assertReadinessCheck(t, payload, "metadata_store", readinessStatusNotReady)
+		assertReadinessCheck(t, payload, "cache_backend", readinessStatusDegraded)
+	})
+}
+
+// A Redis/Valkey that answers but refuses this controller's credentials is a
+// broken install, not an outage: readiness stays not_ready so a rollout with
+// a wrong password stops at its first replica.
+func TestCacheReadinessIsNotReadyWhenRedisRefusesCredentials(t *testing.T) {
+	redisServer := miniredis.RunT(t)
+	redisServer.RequireAuth("right-password")
+	for _, test := range []struct{ name, url string }{
+		{name: "no password", url: "redis://" + redisServer.Addr() + "/0"},
+		{name: "wrong password", url: "redis://:wrong-password@" + redisServer.Addr() + "/0"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cache, err := newCacheBackend(cacheRuntimeConfig{Backend: cacheBackendRedis, RedisURL: test.url, Timeout: time.Second})
+			if err != nil {
+				t.Fatalf("new redis cache: %v", err)
+			}
+			defer cache.Close()
+			check := (&Server{cache: cache}).cacheBackendReadiness(context.Background())
+			if check.Status != readinessStatusNotReady || check.Details["reason"] != cacheRefusedAuthentication {
+				t.Fatalf("readiness = %#v, want not_ready with %s", check, cacheRefusedAuthentication)
+			}
+			if payload, _ := json.Marshal(check); strings.Contains(string(payload), "wrong-password") {
+				t.Fatalf("readiness exposed the password: %s", payload)
+			}
+		})
 	}
-	var payload SystemReadinessResponse
-	if err := json.Unmarshal(resp.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("unmarshal payload: %v", err)
+	cache, err := newCacheBackend(cacheRuntimeConfig{Backend: cacheBackendRedis, RedisURL: "redis://:right-password@" + redisServer.Addr() + "/0", Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("new redis cache: %v", err)
 	}
-	cache := assertReadinessCheck(t, payload, "cache_backend", readinessStatusNotReady)
-	if cache.Details["cache_backend"] != cacheBackendRedis {
-		t.Fatalf("cache backend = %#v, want redis", cache.Details["cache_backend"])
+	defer cache.Close()
+	reached := &Server{cache: cache}
+	if check := reached.cacheBackendReadiness(context.Background()); check.Status != readinessStatusReady {
+		t.Fatalf("readiness with the right password = %#v, want ready", check)
+	}
+
+	// The key is regenerated on the Redis side: every running replica sees
+	// the refusal at once, so a controller that had reached the cache
+	// degrades instead of leaving the Service; a new one stays not ready.
+	redisServer.Close()
+	redisServer.RequireAuth("regenerated-password")
+	if err := redisServer.Restart(); err != nil {
+		t.Fatalf("restart miniredis: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var check SystemReadinessCheck
+	for {
+		check = reached.cacheBackendReadiness(context.Background())
+		if check.Details["reason"] == cacheRefusedAuthentication || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if check.Status != readinessStatusDegraded || check.Details["reason"] != cacheRefusedAuthentication {
+		t.Fatalf("readiness after the key changed = %#v, want degraded with %s", check, cacheRefusedAuthentication)
+	}
+	fresh := &Server{cache: cache}
+	if check := fresh.cacheBackendReadiness(context.Background()); check.Status != readinessStatusNotReady || check.Details["reason"] != cacheRefusedAuthentication {
+		t.Fatalf("readiness of a controller that never reached the cache = %#v, want not_ready", check)
+	}
+}
+
+// A real TLS handshake refused by the server (it requires a client
+// certificate this controller does not send) is a TLS refusal, not an outage.
+func TestCacheBackendRefusalReasonClassifiesARealTLSAlert(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	server.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert, MinVersion: tls.VersionTLS12}
+	server.StartTLS()
+	defer server.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	conn, err := tls.Dial("tcp", server.Listener.Addr().String(), &tls.Config{RootCAs: roots, ServerName: "example.com", MaxVersion: tls.VersionTLS12})
+	if err == nil {
+		_ = conn.Close()
+		t.Fatal("handshake without a client certificate succeeded")
+	}
+	if got := cacheBackendRefusalReason(err); got != cacheRefusedTLS {
+		t.Fatalf("reason for %v = %q, want %q", err, got, cacheRefusedTLS)
+	}
+	// An untrusted server certificate, from a real handshake.
+	conn, err = tls.Dial("tcp", server.Listener.Addr().String(), &tls.Config{ServerName: "example.com", MinVersion: tls.VersionTLS12})
+	if err == nil {
+		_ = conn.Close()
+		t.Fatal("handshake with an untrusted certificate succeeded")
+	}
+	if got := cacheBackendRefusalReason(err); got != cacheRefusedTLS {
+		t.Fatalf("reason for %v = %q, want %q", err, got, cacheRefusedTLS)
+	}
+}
+
+// fakeRedisReply is a server error reply, as go-redis returns one.
+type fakeRedisReply string
+
+func (e fakeRedisReply) Error() string { return string(e) }
+func (fakeRedisReply) RedisError()     {}
+
+var _ redis.Error = fakeRedisReply("")
+
+func TestCacheBackendRefusalReasonClassifiesOnlyPermanentRefusals(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "nil", err: nil, want: ""},
+		{name: "connection refused", err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connect: connection refused")}, want: ""},
+		{name: "timeout", err: context.DeadlineExceeded, want: ""},
+		{name: "wrapped noauth", err: fmt.Errorf("ping: %w", fakeRedisReply("NOAUTH Authentication required.")), want: cacheRefusedAuthentication},
+		{name: "wrongpass", err: fakeRedisReply("WRONGPASS invalid username-password pair or user is disabled."), want: cacheRefusedAuthentication},
+		{name: "noperm", err: fakeRedisReply("NOPERM this user has no permissions to run the 'ping' command"), want: cacheRefusedAuthentication},
+		{name: "old invalid password", err: fmt.Errorf("auth: %w", fakeRedisReply("ERR invalid password")), want: cacheRefusedAuthentication},
+		{name: "other server error", err: fakeRedisReply("LOADING Redis is loading the dataset in memory"), want: ""},
+		// Without their certificate these panic in Error(); the classifier
+		// must not call it on them.
+		{name: "unknown CA", err: fmt.Errorf("dial: %w", x509.UnknownAuthorityError{}), want: cacheRefusedTLS},
+		{name: "hostname", err: x509.HostnameError{Host: "cache.example.net"}, want: cacheRefusedTLS},
+		{name: "hostname with certificate", err: x509.HostnameError{Certificate: &x509.Certificate{}, Host: "cache.example.net"}, want: cacheRefusedTLS},
+		{name: "not TLS", err: tls.RecordHeaderError{Msg: "first record does not look like a TLS handshake"}, want: cacheRefusedTLS},
+		{name: "verification", err: &tls.CertificateVerificationError{Err: errors.New("expired")}, want: cacheRefusedTLS},
+	}
+	for _, test := range tests {
+		if got := cacheBackendRefusalReason(test.err); got != test.want {
+			t.Errorf("%s: reason = %q, want %q", test.name, got, test.want)
+		}
+	}
+}
+
+// A cache probe cut off by the response deadline gets the same verdict as a
+// failed one: degraded for an unreachable Redis/Valkey, not_ready for a cache
+// that is misconfigured.
+func TestIncompleteCacheReadinessDegradesForRemoteBackendOnly(t *testing.T) {
+	tests := []struct {
+		name string
+		info CacheBackendInfo
+		want string
+	}{
+		{name: "redis", info: CacheBackendInfo{Backend: cacheBackendRedis, RedisURLSet: true}, want: readinessStatusDegraded},
+		{name: "valkey", info: CacheBackendInfo{Backend: cacheBackendValkey, RedisURLSet: true}, want: readinessStatusDegraded},
+		{name: "memory", info: CacheBackendInfo{Backend: cacheBackendMemory}, want: readinessStatusDegraded},
+		{name: "redis configuration error", info: CacheBackendInfo{Backend: cacheBackendRedis, ConfigError: "remote cache URL is not configured"}, want: readinessStatusNotReady},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			server := &Server{cache: &unavailableCacheBackend{info: test.info, err: errors.New("unavailable")}}
+			check := server.incompleteReadinessCheck("cache_backend", "probe_timeout")
+			if check.Status != test.want || check.Details["reason"] != "probe_timeout" {
+				t.Fatalf("incomplete cache check = %#v, want %s with probe_timeout", check, test.want)
+			}
+			if failed := server.cacheBackendReadiness(context.Background()); failed.Status != test.want {
+				t.Fatalf("failed cache probe = %#v, want %s", failed, test.want)
+			}
+		})
+	}
+	if check := (&Server{}).incompleteReadinessCheck("cache_backend", "probe_timeout"); check.Status != readinessStatusNotReady {
+		t.Fatalf("incomplete check without a cache = %#v, want not_ready", check)
 	}
 }
 
