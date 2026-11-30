@@ -72,25 +72,48 @@ func TestLeaseConnectorEndsAHungDialAtItsConnectTimeout(t *testing.T) {
 	if parent.Err() != nil {
 		t.Fatal("test precondition: the lease call's own context ended")
 	}
+	if !errors.Is(err, ErrSchedulerLeaseNotConnected) {
+		t.Fatalf("connect timeout error %v does not report that no connection was opened", err)
+	}
 }
 
-// An address's own timeout (pgx's connect_timeout) that ended the dial
-// before the dial's bound is a connect timeout too, not the caller's
-// deadline, and the error still matches what the driver's matches, except
-// the context errors.
-func TestLeaseConnectorClassifiesAnAddressTimeoutAsAConnectTimeout(t *testing.T) {
+// An address's own timeout (pgx's connect_timeout) or a lookup's that ended
+// the dial before the dial's bound is a connect timeout too, not the caller's
+// deadline; one followed by another address's failure did not end the dial,
+// which is then reported as that failure. Either way the error matches what
+// the driver's matches, except the context errors, and reports that no
+// connection was opened.
+func TestLeaseConnectorClassifiesTheDialsLastFailure(t *testing.T) {
 	refused := errors.New("connection refused")
-	driverErr := fmt.Errorf("failed to connect: %w", errors.Join(
-		fmt.Errorf("10.0.0.1:5432: timeout: %w", context.DeadlineExceeded),
-		fmt.Errorf("10.0.0.2:5432: %w", refused),
-	))
-	connector := &leaseConnector{Connector: &fakeLeaseDialer{err: driverErr}}
-	_, err := connector.Connect(WithSchedulerLeaseConnectTimeout(context.Background(), time.Minute))
-	if !errors.Is(err, ErrSchedulerLeaseConnectTimeout) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		t.Fatalf("dial ended by an address's timeout = %v, want ErrSchedulerLeaseConnectTimeout without a context error", err)
-	}
-	if !errors.Is(err, refused) {
-		t.Fatalf("connect timeout error %v lost the driver's cause", err)
+	badPassword := errors.New("FATAL: password authentication failed (SQLSTATE 28P01)")
+	addressTimeout := fmt.Errorf("10.0.0.1:5432: timeout: %w", context.DeadlineExceeded)
+	lookupTimeout := &leaseLookupTimeoutError{err: errors.New("lookup old-primary: i/o timeout")}
+	for _, tc := range []struct {
+		name     string
+		failures []error
+		cause    error
+		timedOut bool
+	}{
+		{name: "address timeout last", failures: []error{fmt.Errorf("10.0.0.2:5432: %w", refused), addressTimeout}, cause: refused, timedOut: true},
+		{name: "address timeout, then refused", failures: []error{addressTimeout, fmt.Errorf("10.0.0.2:5432: %w", refused)}, cause: refused},
+		{name: "lookup timeout, then refused", failures: []error{lookupTimeout, fmt.Errorf("10.0.0.2:5432: %w", refused)}, cause: refused},
+		{name: "lookup timeout, then bad password", failures: []error{lookupTimeout, fmt.Errorf("10.0.0.2:5432: %w", badPassword)}, cause: badPassword},
+		{name: "lookup timeout only", failures: []error{lookupTimeout}, cause: lookupTimeout, timedOut: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			driverErr := fmt.Errorf("failed to connect: %w", errors.Join(tc.failures...))
+			connector := &leaseConnector{Connector: &fakeLeaseDialer{err: driverErr}}
+			_, err := connector.Connect(WithSchedulerLeaseConnectTimeout(context.Background(), time.Minute))
+			if got := errors.Is(err, ErrSchedulerLeaseConnectTimeout); got != tc.timedOut {
+				t.Fatalf("dial = %v: connect timeout %v, want %v", err, got, tc.timedOut)
+			}
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				t.Fatalf("dial = %v, want no context error (the connect timeout's, not the caller's)", err)
+			}
+			if !errors.Is(err, tc.cause) || !errors.Is(err, ErrSchedulerLeaseNotConnected) {
+				t.Fatalf("dial = %v, want it to match the driver's cause and ErrSchedulerLeaseNotConnected", err)
+			}
+		})
 	}
 }
 
@@ -103,6 +126,9 @@ func TestLeaseConnectorLeavesTheCallersDeadlineToTheCaller(t *testing.T) {
 	_, err := connector.Connect(WithSchedulerLeaseConnectTimeout(parent, time.Minute))
 	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrSchedulerLeaseConnectTimeout) {
 		t.Fatalf("dial ended by the caller's deadline = %v, want the context error", err)
+	}
+	if !errors.Is(err, ErrSchedulerLeaseNotConnected) {
+		t.Fatalf("dial ended by the caller's deadline = %v, want ErrSchedulerLeaseNotConnected too", err)
 	}
 
 	canceled, cancelNow := context.WithCancel(context.Background())
@@ -160,14 +186,22 @@ func TestLeaseConnectorDefaultsAndPassThrough(t *testing.T) {
 	}
 	refused := errors.New("connection refused")
 	dialer.err = refused
-	if _, err := connector.Connect(WithSchedulerLeaseConnectTimeout(context.Background(), time.Second)); !errors.Is(err, refused) || errors.Is(err, ErrSchedulerLeaseConnectTimeout) {
-		t.Fatalf("refused dial = %v, want the driver's error unchanged", err)
+	_, err = connector.Connect(WithSchedulerLeaseConnectTimeout(context.Background(), time.Second))
+	if !errors.Is(err, refused) || errors.Is(err, ErrSchedulerLeaseConnectTimeout) || !errors.Is(err, ErrSchedulerLeaseNotConnected) {
+		t.Fatalf("refused dial = %v, want the driver's error, not a connect timeout", err)
+	}
+	if err.Error() != refused.Error() {
+		t.Fatalf("refused dial's message = %q, want the driver's %q", err.Error(), refused.Error())
+	}
+	if SchedulerLeaseConnectWithinDeadline(context.Background()) || !SchedulerLeaseConnectWithinDeadline(WithSchedulerLeaseConnectWithinDeadline(context.Background())) {
+		t.Fatal("WithSchedulerLeaseConnectWithinDeadline is not reported")
 	}
 }
 
-// A dial gets the bound once for each address pgx tries in turn with its own
-// timeout: a run of one address (a host's TLS and plain attempts) once, an
-// unresolved host once (its lookup).
+// A dial gets the bound once for each host name it looks up and once for
+// each address pgx tries in turn with its own timeout: a run of one address
+// (a host's TLS and plain attempts) once, an unresolved host once, a host
+// whose lookup failed not at all.
 func TestLeaseConnectUnits(t *testing.T) {
 	resolved := map[string]leaseConnectLookup{
 		"one":      {addrs: []string{"10.0.0.1"}},
@@ -177,46 +211,51 @@ func TestLeaseConnectUnits(t *testing.T) {
 		"failed":   {err: errors.New("no such host")},
 	}
 	for _, tc := range []struct {
-		name    string
-		entries []leaseConnectEntry
-		want    int
+		name                     string
+		entries                  []leaseConnectEntry
+		wantLookups, wantAddress int
 	}{
-		{name: "one host", entries: []leaseConnectEntry{{"one", 5432}}, want: 1},
-		{name: "TLS and plain attempts of one host", entries: []leaseConnectEntry{{"one", 5432}, {"one", 5432}}, want: 1},
-		{name: "two hosts", entries: []leaseConnectEntry{{"one", 5432}, {"two", 5432}}, want: 2},
-		{name: "two hosts, TLS and plain", entries: []leaseConnectEntry{{"one", 5432}, {"one", 5432}, {"two", 5432}, {"two", 5432}}, want: 2},
-		{name: "one host, ports differ", entries: []leaseConnectEntry{{"one", 5432}, {"one", 5433}}, want: 2},
-		{name: "three addresses", entries: []leaseConnectEntry{{"many", 5432}}, want: 3},
-		{name: "three addresses, TLS and plain", entries: []leaseConnectEntry{{"many", 5432}, {"many", 5432}}, want: 6},
-		{name: "lookup answers ports", entries: []leaseConnectEntry{{"withport", 5432}}, want: 2},
-		{name: "not yet resolved", entries: []leaseConnectEntry{{"pending-a", 5432}, {"pending-a", 5432}, {"pending-b", 5432}}, want: 2},
-		{name: "lookup failed", entries: []leaseConnectEntry{{"failed", 5432}, {"one", 5432}}, want: 2},
-		{name: "socket", entries: []leaseConnectEntry{{"/var/run/postgresql", 5432}, {"one", 5432}}, want: 2},
-		{name: "none", want: 1},
+		{name: "one host", entries: []leaseConnectEntry{{"one", 5432}}, wantLookups: 1, wantAddress: 1},
+		{name: "TLS and plain attempts of one host", entries: []leaseConnectEntry{{"one", 5432}, {"one", 5432}}, wantLookups: 1, wantAddress: 1},
+		{name: "two hosts", entries: []leaseConnectEntry{{"one", 5432}, {"two", 5432}}, wantLookups: 2, wantAddress: 2},
+		{name: "two hosts, TLS and plain", entries: []leaseConnectEntry{{"one", 5432}, {"one", 5432}, {"two", 5432}, {"two", 5432}}, wantLookups: 2, wantAddress: 2},
+		{name: "one host, ports differ", entries: []leaseConnectEntry{{"one", 5432}, {"one", 5433}}, wantLookups: 1, wantAddress: 2},
+		{name: "three addresses", entries: []leaseConnectEntry{{"many", 5432}}, wantLookups: 1, wantAddress: 3},
+		{name: "three addresses, TLS and plain", entries: []leaseConnectEntry{{"many", 5432}, {"many", 5432}}, wantLookups: 1, wantAddress: 6},
+		{name: "lookup answers ports", entries: []leaseConnectEntry{{"withport", 5432}}, wantLookups: 1, wantAddress: 2},
+		{name: "not yet resolved", entries: []leaseConnectEntry{{"pending-a", 5432}, {"pending-a", 5432}, {"pending-b", 5432}}, wantLookups: 2, wantAddress: 2},
+		{name: "lookup failed", entries: []leaseConnectEntry{{"failed", 5432}, {"one", 5432}}, wantLookups: 2, wantAddress: 1},
+		{name: "socket", entries: []leaseConnectEntry{{"/var/run/postgresql", 5432}, {"one", 5432}}, wantLookups: 1, wantAddress: 2},
+		{name: "none", wantAddress: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := leaseConnectUnits(tc.entries, resolved); got != tc.want {
-				t.Fatalf("units = %d, want %d", got, tc.want)
+			lookups, addresses := leaseConnectUnits(tc.entries, resolved)
+			if lookups != tc.wantLookups || addresses != tc.wantAddress {
+				t.Fatalf("units = %d lookups, %d addresses; want %d, %d", lookups, addresses, tc.wantLookups, tc.wantAddress)
 			}
 		})
 	}
 	if got := scaleDuration(time.Duration(1<<62), 4); got <= 0 {
 		t.Fatalf("scaled bound overflowed to %v", got)
 	}
+	if got := scaleDuration(time.Second, 0); got != 0 {
+		t.Fatalf("no units scaled to %v, want 0", got)
+	}
 }
 
 // The budget lowers the per-address connect_timeout to the bound (never
-// raising one the DSN set lower), answers a host's repeated lookups from the
-// first, extends the dial's deadline by the addresses a lookup found, and
-// bounds each lookup.
+// raising one the DSN set lower), looks every host up once while planning and
+// answers pgx's repeated lookups from that, gives the dial's deadline one
+// bound per lookup and per address found, and bounds each lookup, whose
+// timeout matches context.DeadlineExceeded.
 func TestLeaseConnectBudgetPlansTheDial(t *testing.T) {
 	for _, tc := range []struct {
 		dsn  time.Duration
 		want time.Duration
 	}{{0, time.Second}, {30 * time.Second, time.Second}, {200 * time.Millisecond, 200 * time.Millisecond}} {
 		config := &pgconn.Config{Host: "db", Port: 5432, ConnectTimeout: tc.dsn, LookupFunc: func(context.Context, string) ([]string, error) { return nil, nil }}
-		budget := newLeaseConnectBudget(context.Background(), time.Second)
-		budget.plan(config)
+		budget := newLeaseConnectBudget(context.Background(), time.Second, false)
+		budget.plan(context.Background(), config)
 		budget.stop()
 		if config.ConnectTimeout != tc.want {
 			t.Fatalf("connect_timeout %v planned as %v, want %v", tc.dsn, config.ConnectTimeout, tc.want)
@@ -235,11 +274,11 @@ func TestLeaseConnectBudgetPlansTheDial(t *testing.T) {
 			return []string{"10.0.1.1"}, nil
 		},
 	}
-	budget := newLeaseConnectBudget(context.Background(), time.Second)
+	budget := newLeaseConnectBudget(context.Background(), time.Second, false)
 	defer budget.stop()
-	budget.plan(config)
-	if got := budget.total(); got != 2*time.Second {
-		t.Fatalf("planned bound before any lookup = %v, want 2s (two hosts)", got)
+	budget.plan(context.Background(), config)
+	if got := lookups.Load(); got != 2 {
+		t.Fatalf("lookups made while planning = %d, want one per host", got)
 	}
 	for range 2 {
 		if addrs, err := config.LookupFunc(context.Background(), "db"); err != nil || len(addrs) != 3 {
@@ -252,10 +291,13 @@ func TestLeaseConnectBudgetPlansTheDial(t *testing.T) {
 	if got := lookups.Load(); got != 2 {
 		t.Fatalf("lookups made = %d, want one per host", got)
 	}
-	// db's three addresses for its TLS attempts, again for its plain ones,
-	// then standby's one: seven addresses tried in turn.
-	if got := budget.total(); got != 7*time.Second {
-		t.Fatalf("planned bound after the lookups = %v, want 7s", got)
+	// Two lookups, then db's three addresses for its TLS attempts, again for
+	// its plain ones, then standby's one: seven addresses tried in turn.
+	if got := budget.total(); got != 9*time.Second {
+		t.Fatalf("planned bound after the lookups = %v, want 9s", got)
+	}
+	if got := budget.addressBound(); got != time.Second || config.ConnectTimeout != time.Second {
+		t.Fatalf("per-address bound = %v (connect_timeout %v), want the 1s bound", got, config.ConnectTimeout)
 	}
 
 	hung := &pgconn.Config{Host: "db", Port: 5432, LookupFunc: func(ctx context.Context, _ string) ([]string, error) {
@@ -264,15 +306,74 @@ func TestLeaseConnectBudgetPlansTheDial(t *testing.T) {
 	}}
 	parent, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	slow := newLeaseConnectBudget(parent, 50*time.Millisecond)
+	slow := newLeaseConnectBudget(parent, 50*time.Millisecond, false)
 	defer slow.stop()
-	slow.plan(hung)
 	started := time.Now()
-	if _, err := hung.LookupFunc(parent, "db"); err == nil || time.Since(started) > 5*time.Second {
-		t.Fatalf("hung lookup = %v after %v, want it ended at the 50ms bound", err, time.Since(started))
+	slow.plan(parent, hung)
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("planning with a hung lookup took %v, want it ended at the 50ms bound", elapsed)
 	}
-	if !slow.lookupTimedOut.Load() {
-		t.Fatal("a lookup ended at its bound was not recorded")
+	if _, err := hung.LookupFunc(parent, "db"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("hung lookup = %v, want an error matching context.DeadlineExceeded", err)
+	}
+}
+
+// A call that asks for it (WithSchedulerLeaseConnectWithinDeadline) has each
+// address's bound lowered so every address it found, and one bound to spare,
+// fit before its deadline; without a deadline, or without asking, it keeps
+// the bound.
+func TestLeaseConnectBudgetFitsTheAddressesWithinTheDeadline(t *testing.T) {
+	twoHosts := func() *pgconn.Config {
+		return &pgconn.Config{
+			Host: "old", Port: 5432,
+			Fallbacks:  []*pgconn.FallbackConfig{{Host: "new", Port: 5432}},
+			LookupFunc: func(_ context.Context, host string) ([]string, error) { return []string{host + "-ip"}, nil },
+		}
+	}
+	parent, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, tc := range []struct {
+		name   string
+		ctx    context.Context
+		within bool
+		low    time.Duration
+		high   time.Duration
+	}{
+		{name: "asked, 30s deadline, two addresses", ctx: parent, within: true, low: 9 * time.Second, high: 10 * time.Second},
+		{name: "not asked", ctx: parent, low: 15 * time.Second, high: 15 * time.Second},
+		{name: "asked, no deadline", ctx: context.Background(), within: true, low: 15 * time.Second, high: 15 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := twoHosts()
+			budget := newLeaseConnectBudget(tc.ctx, 15*time.Second, tc.within)
+			defer budget.stop()
+			budget.plan(budget.ctx, config)
+			got := budget.addressBound()
+			if got < tc.low || got > tc.high || config.ConnectTimeout != got {
+				t.Fatalf("per-address bound = %v (connect_timeout %v), want within [%v, %v]", got, config.ConnectTimeout, tc.low, tc.high)
+			}
+			if want := 2*15*time.Second + 2*got; budget.total() != want {
+				t.Fatalf("dial's bound = %v, want %v (two lookups, two addresses)", budget.total(), want)
+			}
+		})
+	}
+}
+
+// The dial's deadline counts as having ended it only when it had passed by
+// the time pgx returned.
+func TestLeaseConnectBudgetExpiredBy(t *testing.T) {
+	budget := newLeaseConnectBudget(context.Background(), 20*time.Millisecond, false)
+	defer budget.stop()
+	before := time.Now()
+	if budget.expiredBy(time.Now()) {
+		t.Fatal("budget expired before its deadline")
+	}
+	<-budget.ctx.Done()
+	if !budget.expiredBy(time.Now()) {
+		t.Fatal("budget not expired after its deadline")
+	}
+	if budget.expiredBy(before) {
+		t.Fatal("an error returned before the deadline was taken for its timeout")
 	}
 }
 
@@ -311,8 +412,10 @@ func TestLeaseConnectorTriesTheNextHostAfterABlackHoledOne(t *testing.T) {
 			if elapsed < bound || elapsed > 2*bound+time.Second {
 				t.Fatalf("dial failed after %v, want about the %v bound of the black-holed host", elapsed, bound)
 			}
-			if !errors.Is(err, ErrSchedulerLeaseConnectTimeout) || errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("dial = %v, want ErrSchedulerLeaseConnectTimeout without a context error", err)
+			// The second host's failure ended the dial, not the first's
+			// timeout.
+			if errors.Is(err, ErrSchedulerLeaseConnectTimeout) || errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, ErrSchedulerLeaseNotConnected) {
+				t.Fatalf("dial = %v, want the second host's failure, not a connect timeout, without a context error", err)
 			}
 			var connectErr *pgconn.ConnectError
 			if !errors.As(err, &connectErr) {
@@ -335,6 +438,32 @@ func TestLeaseConnectorTriesTheNextHostAfterABlackHoledOne(t *testing.T) {
 		// sslmode=prefer's TLS and plain attempts share the address's bound.
 		if elapsed < bound || elapsed > bound+time.Second {
 			t.Fatalf("dial failed after %v, want about the %v bound", elapsed, bound)
+		}
+	})
+
+	// A call that asks to fit its deadline tries both black-holed hosts and
+	// fails with a connect timeout of its own before that deadline.
+	t.Run("two black-holed hosts within the deadline", func(t *testing.T) {
+		other := startLeaseTestListener(t, false)
+		before := other.accepted.Load()
+		connector, err := postgresLeaseConnector(fmt.Sprintf("host=127.0.0.1,127.0.0.1 port=%d,%d user=apexload dbname=apexload sslmode=disable", blackhole.port, other.port), StoreConnectionOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		const deadline = 1500 * time.Millisecond
+		parent, cancel := context.WithTimeout(context.Background(), deadline)
+		defer cancel()
+		started := time.Now()
+		_, err = connector.Connect(WithSchedulerLeaseConnectWithinDeadline(WithSchedulerLeaseConnectTimeout(parent, time.Minute)))
+		elapsed := time.Since(started)
+		if parent.Err() != nil {
+			t.Fatalf("the call's deadline ended the dial after %v: %v", elapsed, err)
+		}
+		if other.accepted.Load() == before {
+			t.Fatalf("the second host was never tried; dial failed after %v: %v", elapsed, err)
+		}
+		if !errors.Is(err, ErrSchedulerLeaseConnectTimeout) || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("dial = %v, want ErrSchedulerLeaseConnectTimeout without a context error", err)
 		}
 	})
 }
