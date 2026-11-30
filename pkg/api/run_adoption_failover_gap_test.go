@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -382,5 +383,111 @@ func TestFailoverGapIsZeroNotOmittedWhenTheLastSampleIsAfterTheAdoption(t *testi
 	failover := failovers[0]
 	if failover.LastObservedAt == nil || !failover.LastObservedAt.Equal(failover.AdoptedAt) || failover.GapSeconds != 0 {
 		t.Fatalf("failover = %+v, want last_observed_at at the adoption and a zero gap", failover)
+	}
+}
+
+// failoverGapHistoryFake is a history store whose newest-sample read fails,
+// blocks until its context ends, or answers.
+type failoverGapHistoryFake struct {
+	newest      time.Time
+	err         error
+	block       bool
+	sawDeadline time.Duration
+}
+
+func (f *failoverGapHistoryFake) SaveHistory(string, time.Time, any) error { return nil }
+func (f *failoverGapHistoryFake) GetHistory(string) ([]any, error)         { return nil, f.err }
+func (f *failoverGapHistoryFake) NewestTestHistoryTimestamp(ctx context.Context, _ string) (time.Time, bool, error) {
+	if deadline, ok := ctx.Deadline(); ok {
+		f.sawDeadline = time.Until(deadline)
+	}
+	if f.block {
+		<-ctx.Done()
+		return time.Time{}, false, ctx.Err()
+	}
+	if f.err != nil {
+		return time.Time{}, false, f.err
+	}
+	return f.newest, !f.newest.IsZero(), nil
+}
+
+// HA-02 (review): the gap's history read ran with context.Background()
+// inside the 15 s adoption pass, and a failed read fell back to the run's
+// start, the HA-02 overstatement. It now runs under the pass's context with
+// a bounded slice of its budget, and a failed read falls back to the latest
+// durable observation the checkpoint holds.
+func TestFailoverGapHistoryReadFailureFallsBackToTheCheckpointNotTheRunStart(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	runStart := now.Add(-10 * time.Minute)
+	armedAt := now.Add(-20 * time.Second)
+	for _, tc := range []struct {
+		name       string
+		history    *failoverGapHistoryFake
+		checkpoint runContinuityCheckpoint
+		want       time.Time
+	}{
+		{"read error: armed_at", &failoverGapHistoryFake{err: errors.New("connection reset")}, runContinuityCheckpoint{ArmedAt: armedAt}, armedAt},
+		{"read error: a later previous adoption", &failoverGapHistoryFake{err: errors.New("connection reset")},
+			runContinuityCheckpoint{ArmedAt: armedAt, Failovers: []RunFailover{{AdoptedAt: now.Add(-5 * time.Second)}}}, now.Add(-5 * time.Second)},
+		{"read timeout: armed_at", &failoverGapHistoryFake{block: true}, runContinuityCheckpoint{ArmedAt: armedAt}, armedAt},
+		// A readable history wins over a later armed_at (an evacuation can
+		// re-stamp it), as before.
+		{"read ok: the newest sample", &failoverGapHistoryFake{newest: now.Add(-30 * time.Second)}, runContinuityCheckpoint{ArmedAt: now.Add(-time.Second)}, now.Add(-30 * time.Second)},
+		// With nothing durable the run's start is still the last resort.
+		{"read error, no checkpoint time: the run start", &failoverGapHistoryFake{err: errors.New("connection reset")}, runContinuityCheckpoint{}, runStart},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := NewTestRunner(1, NewHub(), nil)
+			runner.historyStore = tc.history
+			test := &ManagedTest{ID: "gap-fallback", StartedAt: &runStart}
+			ctx, cancel := context.WithTimeout(context.Background(), runAdoptionClaimBudget)
+			defer cancel()
+			began := time.Now()
+			got := runner.failoverGapStart(ctx, test, tc.checkpoint, now)
+			if !got.Equal(tc.want) {
+				t.Fatalf("gap start = %v, want %v", got, tc.want)
+			}
+			if elapsed := time.Since(began); elapsed > failoverGapHistoryReadBudget+time.Second {
+				t.Fatalf("the history read took %v, beyond its %v budget", elapsed, failoverGapHistoryReadBudget)
+			}
+			if tc.history.sawDeadline <= 0 || tc.history.sawDeadline > failoverGapHistoryReadBudget {
+				t.Fatalf("the history read's deadline was %v away, want within %v", tc.history.sawDeadline, failoverGapHistoryReadBudget)
+			}
+		})
+	}
+}
+
+// The read gets at most a quarter of what is left of the adoption pass, and
+// none once the pass is out of time.
+func TestFailoverGapHistoryReadIsBoundedByTheAdoptionPass(t *testing.T) {
+	now := time.Now().UTC()
+	runStart := now.Add(-time.Hour)
+	armedAt := now.Add(-time.Minute)
+	history := &failoverGapHistoryFake{block: true}
+	runner := NewTestRunner(1, NewHub(), nil)
+	runner.historyStore = history
+	test := &ManagedTest{ID: "gap-bounded", StartedAt: &runStart}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	if got := runner.failoverGapStart(ctx, test, runContinuityCheckpoint{ArmedAt: armedAt}, now); !got.Equal(armedAt) {
+		t.Fatalf("gap start = %v, want armed_at %v", got, armedAt)
+	}
+	if elapsed := time.Since(began); elapsed > 500*time.Millisecond {
+		t.Fatalf("the read took %v of an 800 ms pass, want at most about a quarter", elapsed)
+	}
+	if history.sawDeadline > 250*time.Millisecond {
+		t.Fatalf("the read's deadline was %v away, want at most a quarter of the pass", history.sawDeadline)
+	}
+
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	history.sawDeadline = 0
+	if got := runner.failoverGapStart(expired, test, runContinuityCheckpoint{ArmedAt: armedAt}, now); !got.Equal(armedAt) {
+		t.Fatalf("an expired pass's gap start = %v, want armed_at %v", got, armedAt)
+	}
+	if history.sawDeadline != 0 {
+		t.Fatal("an expired pass still read the history")
 	}
 }

@@ -2504,6 +2504,29 @@ func (s *SQLiteStore) GetHistoryLimit(testID string, limit int) ([]any, error) {
 	return history, rows.Err()
 }
 
+// NewestTestHistoryTimestamp is the time of a run's newest persisted history
+// sample, with found false when it has none: the typed interval summaries
+// first and, for a run that has none, the legacy history rows, as
+// GetHistoryLimit(testID, 1) reads them. It reads one timestamp per table
+// under ctx, so a caller with a deadline (an HA adoption pass sizing a
+// failover gap) is never held by a slow store.
+func (s *SQLiteStore) NewestTestHistoryTimestamp(ctx context.Context, testID string) (time.Time, bool, error) {
+	for _, table := range []string{"test_interval_summaries", "test_history"} {
+		var at sql.NullTime
+		err := s.db.QueryRowContext(ctx, `SELECT timestamp FROM `+table+` WHERE test_id = ? AND timestamp IS NOT NULL ORDER BY timestamp DESC LIMIT 1`, testID).Scan(&at)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return time.Time{}, false, err
+		}
+		if at.Valid {
+			return at.Time, true, nil
+		}
+	}
+	return time.Time{}, false, nil
+}
+
 func (s *SQLiteStore) getTypedHistory(testID string) ([]any, error) {
 	return s.getTypedHistoryLimit(testID, 0)
 }

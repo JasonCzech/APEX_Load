@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"log/slog"
 	"time"
 )
@@ -25,7 +26,17 @@ import (
 //     an evacuation the successor promotes or rolls forward re-stamps it.)
 //  3. The live metrics this replica holds in memory, which can only matter
 //     when the history could not be read.
-//  4. The run's start: a run lost before its first sample was persisted.
+//  4. When the history could not be read: the checkpoint's armed_at, the last
+//     moment the term that armed it observed the run. It can be later than
+//     the last sample (a re-stamp by an evacuation), so it is a candidate
+//     only then; an unreadable history otherwise brings the HA-02
+//     overstatement back.
+//  5. The run's start: a run lost before its first sample was persisted.
+//
+// The history is read under ctx, the adoption pass's context, bounded to
+// failoverGapHistoryReadBudget (or a quarter of what is left of the pass): a
+// slow store cannot hold the pass. A read that fails or runs out of time is
+// logged with the start it fell back to, which is then an estimate.
 //
 // The prior term's last lease renewal is not a candidate. The successor's
 // acquisition has replaced the lease row by the time it adopts (the store
@@ -37,19 +48,20 @@ import (
 // capped at adoptedAt, a zero gap. Only a run with none of these candidates
 // at all starts its gap at adoptedAt. So an adopted run always records a
 // start, and its gap.
-func (tr *TestRunner) failoverGapStart(test *ManagedTest, checkpoint runContinuityCheckpoint, adoptedAt time.Time) time.Time {
+func (tr *TestRunner) failoverGapStart(ctx context.Context, test *ManagedTest, checkpoint runContinuityCheckpoint, adoptedAt time.Time) time.Time {
 	var start time.Time
 	consider := func(at time.Time) {
 		if !at.IsZero() && at.After(start) {
 			start = at
 		}
 	}
+	historyErr := error(nil)
 	if tr.historyStore != nil {
-		newest := &ManagedTest{ID: test.ID}
-		if err := tr.loadStoredTestHistoryLimit(newest, 1); err != nil {
-			slog.Warn("failed to read an adopted run's newest history sample; its failover gap starts at an earlier known observation", "test_id", test.ID, "error", err)
-		} else if newest.LiveMetrics != nil {
-			consider(newest.LiveMetrics.Timestamp)
+		var newest time.Time
+		newest, historyErr = tr.newestDurableRunSample(ctx, test.ID)
+		consider(newest)
+		if historyErr != nil {
+			consider(checkpoint.ArmedAt)
 		}
 	}
 	for _, failover := range checkpoint.Failovers {
@@ -67,7 +79,57 @@ func (tr *TestRunner) failoverGapStart(test *ManagedTest, checkpoint runContinui
 	}
 	tr.mu.RUnlock()
 	if start.IsZero() || start.After(adoptedAt) {
-		return adoptedAt
+		start = adoptedAt
+	}
+	if historyErr != nil {
+		slog.Warn("failed to read an adopted run's newest history sample; its failover gap is an estimate from an earlier known observation",
+			"test_id", test.ID, "gap_start", start.UTC(), "gap_seconds", adoptedAt.Sub(start).Seconds(), "error", historyErr)
 	}
 	return start.UTC()
+}
+
+// failoverGapHistoryReadBudget bounds failoverGapStart's history read inside
+// the adoption pass.
+const failoverGapHistoryReadBudget = 2 * time.Second
+
+// newestHistoryTimestampStore reads a run's newest history sample time
+// under a context (storage.SQLiteStore).
+type newestHistoryTimestampStore interface {
+	NewestTestHistoryTimestamp(ctx context.Context, testID string) (time.Time, bool, error)
+}
+
+// newestDurableRunSample is the time of the run's newest persisted history
+// sample (zero when it has none), read under ctx bounded to
+// failoverGapHistoryReadBudget or a quarter of ctx's remaining time.
+func (tr *TestRunner) newestDurableRunSample(ctx context.Context, testID string) (time.Time, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	budget := failoverGapHistoryReadBudget
+	if deadline, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(deadline)/4)
+	}
+	if budget <= 0 {
+		return time.Time{}, context.DeadlineExceeded
+	}
+	readCtx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	if reader, ok := tr.historyStore.(newestHistoryTimestampStore); ok {
+		at, found, err := reader.NewestTestHistoryTimestamp(readCtx, testID)
+		if err != nil || !found {
+			return time.Time{}, err
+		}
+		return at, nil
+	}
+	newest := &ManagedTest{ID: testID}
+	if err := tr.loadStoredTestHistoryLimitContext(readCtx, newest, 1); err != nil {
+		return time.Time{}, err
+	}
+	if err := readCtx.Err(); err != nil {
+		return time.Time{}, err
+	}
+	if newest.LiveMetrics == nil {
+		return time.Time{}, nil
+	}
+	return newest.LiveMetrics.Timestamp, nil
 }

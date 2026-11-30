@@ -770,7 +770,10 @@ store, to have observed the run: normally the newest live-metrics sample the
 lost leader persisted, so the gap is at most one metrics tick longer than the
 outage. When the store has no newer observation it starts at the previous
 failover's adoption (a leader lost before its first sample), then at the run's
-start. A leader lost after the load finished (while it collected archives) has
+start. The successor reads the history within the adoption pass, for at most
+2 s; when the read fails or times out, the gap starts at the latest of the
+previous failover's adoption and the checkpoint's arming time instead, an
+estimate the controller logs ("its failover gap is an estimate"). A leader lost after the load finished (while it collected archives) has
 its last sample at the end of the load, so the gap includes the archive
 collection time. Both ends are read from different controllers' clocks: a
 lost leader whose clock ran ahead records a gap of `0.0 s`, never a negative

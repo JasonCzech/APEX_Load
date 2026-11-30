@@ -597,7 +597,7 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 							_ = reachable[missing].Close()
 						}
 						delete(reachable, missing)
-						tr.installAdoptedRun(b, candidate, adopted, completed, archives, generation, ownerID)
+						tr.installAdoptedRun(stepCtx, b, candidate, adopted, completed, archives, generation, ownerID)
 						intentKept = false
 						return
 					} else if len(problems) == 0 {
@@ -620,7 +620,7 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 						tr.bindRunAdoptionOutcome(b, candidate.test, reachable, adopted, completed, archives, generation, candidate.checkpoint.ExecutionGeneration, ownerID, candidate.newToken, candidate.targets, candidate.adoptedSources(), "FAILED", message)
 						return
 					}
-					tr.installAdoptedRun(b, candidate, adopted, completed, archives, generation, ownerID)
+					tr.installAdoptedRun(stepCtx, b, candidate, adopted, completed, archives, generation, ownerID)
 				})
 				// Secure the run at once, while later runs' steps go on: the claim
 				// gave its generators one supervision TTL to hear from this term.
@@ -1519,7 +1519,7 @@ func installAdoptedRunTotalsLocked(test *ManagedTest, legacy runTotalsAccumulato
 	}
 }
 
-func (tr *TestRunner) installAdoptedRun(b *distributedExecutionBackend, candidate *runAdoptionCandidate, adopted, completed, archives map[string]generatorClient, generation uint64, ownerID string) {
+func (tr *TestRunner) installAdoptedRun(ctx context.Context, b *distributedExecutionBackend, candidate *runAdoptionCandidate, adopted, completed, archives map[string]generatorClient, generation uint64, ownerID string) {
 	test := candidate.test
 	tr.restoreTelemetryCheckpoint(test, generation, candidate.checkpoint.ExecutionGeneration, candidate.adoptedSources())
 	tr.restoreTelemetryPolicySegments(test)
@@ -1539,7 +1539,7 @@ func (tr *TestRunner) installAdoptedRun(b *distributedExecutionBackend, candidat
 	}
 	// The gap starts at the latest durable observation of the run, never at
 	// this replica's possibly stale copy, and every adoption records one.
-	observed := tr.failoverGapStart(test, candidate.checkpoint, adoptedAt)
+	observed := tr.failoverGapStart(ctx, test, candidate.checkpoint, adoptedAt)
 	failover.LastObservedAt = &observed
 	failover.GapSeconds = adoptedAt.Sub(observed).Seconds()
 	tr.mu.Lock()
