@@ -16,6 +16,8 @@ import (
 	"github.com/jasonczech/apexload/pkg/internal/boundedtext"
 	"github.com/jasonczech/apexload/pkg/keywrap"
 	"github.com/jasonczech/apexload/pkg/scrub"
+	"github.com/jasonczech/apexload/pkg/secretstore"
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 // HA-05, at start-up: every controller of an installation must use a wrapping
@@ -30,13 +32,18 @@ import (
 // replaced, except by an explicit REBIND.
 //
 //   - With no canary yet, the controller first tries its keys on data the
-//     installation already sealed (installationSealedDataProbe). It records
-//     nothing and refuses to lead when every configured key refuses an active
-//     run's token, or when something a run sealed refuses them and nothing it
-//     tried opens (errInstallationWrappingKeyUnverified: either the key is
-//     wrong, or the installation's key was replaced on purpose and the old
-//     data is unreadable, which only a REBIND accepts). What a run sealed is
-//     its token, its sealed pinned-secret key, and what an evacuation journal
+//     installation already sealed (installationSealedDataProbe): what stored
+//     runs sealed, a bounded sample of the newest wrapped data keys of the
+//     other stores the same wrapper seals (project and application secrets,
+//     protected-source sessions, business keys, live tables, cluster and
+//     cloud connection credentials), and the authoring receipt key. It
+//     records nothing and refuses to lead when every configured key refuses
+//     an active run's token, or when something a run or a store sealed
+//     refuses them and nothing it tried opens
+//     (errInstallationWrappingKeyUnverified: either the key is wrong, or the
+//     installation's key was replaced on purpose and the old data is
+//     unreadable, which only a REBIND accepts). What a run sealed is its
+//     token, its sealed pinned-secret key, and what an evacuation journal
 //     nests; a terminal run keeps only the pinned-secret keys (HA-16), so an
 //     ended run's token is found only in rows written before that. When some
 //     of it opens, an ended run's token or any other item that refuses the key
@@ -45,6 +52,11 @@ import (
 //     key, it only warns: it is sealed once and never again, so it predates
 //     any key change made since. With no sealed data at all any key is as
 //     good as another, and the first recorded defines the installation.
+//   - A controller with no wrapping key opens nothing sealed: it does not
+//     contend while the installation has a canary or, with none, sealed data
+//     (errInstallationWrappingKeyMissing), unless a REBIND made without a key
+//     marked the installation keyless. Once it contends, a background check
+//     keeps it from contending again when a canary appears.
 //   - A configured PREVIOUS key (keywrap.NewConfiguredKeyWrapper builds a ring)
 //     that opens no canary gets one sealed under it. This is how a rotation
 //     registers the next key: phase 1 rolls out with the new key as previous,
@@ -85,8 +97,14 @@ const (
 	wrappingKeyCheckTransientGrace       = 30 * time.Second
 	wrappingKeyCheckMismatchRetry        = 30 * time.Second
 	wrappingKeyCanaryBytes               = 32
-	// maxSealedDataProbes bounds the key-service calls of the probe.
-	maxSealedDataProbes = 16
+	// maxSealedDataProbes bounds the key-service calls of the probe for what
+	// stored runs sealed, and maxStoredSealedProbes for the other stores,
+	// sampled at most storedSealedSamplesPerSource per store; the whole probe
+	// ends after sealedDataProbeTimeout (a failure, retried like an outage).
+	maxSealedDataProbes          = 16
+	maxStoredSealedProbes        = 16
+	storedSealedSamplesPerSource = 2
+	sealedDataProbeTimeout       = time.Minute
 	// maxInstallationKeyCanaries bounds the set: each start may add one for
 	// a previous key, and a mistyped one adds a useless canary.
 	maxInstallationKeyCanaries = 32
@@ -140,6 +158,14 @@ var errInstallationWrappingKeyUnverified = errors.New("none of the installation'
 // wrappingKeyUnverifiedGuidance is logged beside errInstallationWrappingKeyUnverified.
 const wrappingKeyUnverifiedGuidance = "either this controller has the wrong wrapping key (configure the installation's key), or the installation's key was replaced on purpose and what the old key sealed can no longer be opened: to accept that, stop the other controllers and start one once with " + wrappingKeyRebindEnvVar + "=1"
 
+// errInstallationWrappingKeyMissing is the mismatch of a controller with no
+// wrapping key in an installation that uses one: it has key canaries, or,
+// with none, sealed data.
+var errInstallationWrappingKeyMissing = errors.New("this controller has no wrapping key, but this installation uses one")
+
+// wrappingKeyMissingGuidance is logged beside errInstallationWrappingKeyMissing.
+const wrappingKeyMissingGuidance = "configure the installation's wrapping key in APEXLOAD_WRAPPING_MASTER_KEY, APEXLOAD_WRAPPING_KEY_VAULT_KEY_ID or APEXLOAD_WRAPPING_KMS_KEY_ID; or, to run the installation without a wrapping key and lose what its key sealed, stop the other controllers and start one without a key once with " + wrappingKeyRebindEnvVar + "=1"
+
 // wrappingKeyMismatchGuidance is logged beside a mismatch, outside any
 // scrubbed field, so the variable names stay readable.
 const wrappingKeyMismatchGuidance = "configure an active key the installation knows in APEXLOAD_WRAPPING_MASTER_KEY, APEXLOAD_WRAPPING_KEY_VAULT_KEY_ID or APEXLOAD_WRAPPING_KMS_KEY_ID; to rotate, first roll out the new key as APEXLOAD_WRAPPING_PREVIOUS_MASTER_KEY, APEXLOAD_WRAPPING_PREVIOUS_KEY_VAULT_KEY_ID or APEXLOAD_WRAPPING_PREVIOUS_KMS_KEY_ID, then make it active with the old key as previous; or, to adopt this key and lose what the old one sealed, stop the other controllers and start one once with " + wrappingKeyRebindEnvVar + "=1"
@@ -150,9 +176,12 @@ type installationKeyCanaryStore interface {
 	CompareAndSwapSetting(key, expected, value string) (bool, error)
 }
 
-// installationKeyCanaries is the stored set.
+// installationKeyCanaries is the stored set. Keyless, with no canary, is a
+// REBIND made by a controller with no wrapping key: controllers without one
+// may then contend over sealed data, and the first keyed check replaces it.
 type installationKeyCanaries struct {
 	Canaries []keywrap.WrappedKey `json:"canaries"`
+	Keyless  bool                 `json:"keyless,omitempty"`
 }
 
 // sealedDataProbe tries wrapper on data the installation already sealed; err
@@ -173,7 +202,11 @@ type sealedDataProbeResult struct {
 	// pinned-secret keys an evacuation journal nests. Like an ended run's
 	// token, they are evidence only when nothing opens.
 	retainedRefused int
-	receiptRefused  bool
+	// storedRefused counts the sampled wrapped data keys of the other stores
+	// (secrets, sessions, business keys, live tables, connection credentials)
+	// every configured key refused; evidence only when nothing opens.
+	storedRefused  int
+	receiptRefused bool
 	// activeUnusable counts active runs' tokens no configured key can open
 	// for a reason of the envelope (keywrap.ErrEnvelopeUnusable, as when the
 	// key that sealed them is refused): evidence against the keys when
@@ -258,13 +291,14 @@ func verifyInstallationWrappingKeyStatus(ctx context.Context, store installation
 				if found.activeRefused > 0 {
 					return status, fmt.Errorf("%w: no configured key opens the sealed token of %d active run(s)", errInstallationWrappingKeyMismatch, found.activeRefused)
 				}
-				if runEvidence := found.staleRefused + found.retainedRefused + found.activeUnusable; found.opened == 0 && runEvidence > 0 {
-					// What a run sealed is evidence; the receipt key alone is not.
-					return status, fmt.Errorf("%w: %w (%d sealed item(s) of stored runs tried)", errInstallationWrappingKeyMismatch, errInstallationWrappingKeyUnverified, runEvidence)
+				if evidence := found.staleRefused + found.retainedRefused + found.activeUnusable + found.storedRefused; found.opened == 0 && evidence > 0 {
+					// What a run or a store sealed is evidence; the receipt key
+					// alone is not.
+					return status, fmt.Errorf("%w: %w (%d sealed item(s) of stored runs and stores tried)", errInstallationWrappingKeyMismatch, errInstallationWrappingKeyUnverified, evidence)
 				}
-				if found.staleRefused > 0 || found.retainedRefused > 0 || found.receiptRefused {
-					slog.Warn("the configured wrapping key cannot open some older sealed data of this installation (ended runs, runs' sealed secrets or evacuation journals, or the authoring receipt key); recording its canary",
-						"ended_run_tokens", found.staleRefused, "run_sealed_items", found.retainedRefused, "authoring_receipt_key", found.receiptRefused, "opened", found.opened)
+				if found.staleRefused > 0 || found.retainedRefused > 0 || found.storedRefused > 0 || found.receiptRefused {
+					slog.Warn("the configured wrapping key cannot open some older sealed data of this installation (ended runs, runs' sealed secrets or evacuation journals, stored secrets, sessions, business keys, live tables or connection credentials, or the authoring receipt key); recording its canary",
+						"ended_run_tokens", found.staleRefused, "run_sealed_items", found.retainedRefused, "stored_sealed_items", found.storedRefused, "authoring_receipt_key", found.receiptRefused, "opened", found.opened)
 				}
 			}
 			// Whether this swap or a concurrent writer's won, the next pass
@@ -405,11 +439,16 @@ func keyOpensACanary(ctx context.Context, key keywrap.KeyWrapper, canaries []key
 // installationSealedDataProbe tries wrapper (every configured key) on what
 // this installation already sealed: what stored continue-policy runs sealed
 // (storedRunSealedItems), active runs' tokens first, then every other item
-// newest run first, at most maxSealedDataProbes items, and the authoring
-// receipt credential key. A terminal run's token is retired with the run
-// (HA-16), so an ended run is evidence through its token only in rows written
-// before that, and otherwise through the sealed pinned secrets it keeps.
+// newest run first, at most maxSealedDataProbes items; the newest wrapped data
+// keys of the other stores (storedSealedKeyEnvelopes), at most
+// maxStoredSealedProbes; and the authoring receipt credential key. A terminal
+// run's token is retired with the run (HA-16), so an ended run is evidence
+// through its token only in rows written before that, and otherwise through
+// the sealed pinned secrets it keeps. Only data keys are opened, never the
+// values they seal, and what opens is cleared at once.
 func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywrap.KeyWrapper) (found sealedDataProbeResult, err error) {
+	ctx, cancel := context.WithTimeout(ctx, sealedDataProbeTimeout)
+	defer cancel()
 	// try reports whether every configured key refused the item, or whether
 	// it cannot be opened for a reason of its own (unusable: the key that
 	// sealed it is refused, or it lacks a binding).
@@ -469,6 +508,24 @@ func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywra
 			case unusable && sealed.kind == runSealedActiveToken:
 				found.activeUnusable++
 			}
+		}
+	}
+	stored, err := s.storedSealedKeyEnvelopes(ctx, storedSealedSamplesPerSource)
+	if err != nil {
+		return found, err
+	}
+	for i, sealed := range stored {
+		if i >= maxStoredSealedProbes {
+			break
+		}
+		// An envelope unusable for a reason of its own is skipped, like a
+		// run's item other than an active token.
+		refused, _, err := try(sealed.wrapped, sealed.aad)
+		if err != nil {
+			return found, err
+		}
+		if refused {
+			found.storedRefused++
 		}
 	}
 	if s.store != nil {
@@ -583,6 +640,94 @@ func storedRunSealedItems(test *ManagedTest) []runSealedItem {
 	return items
 }
 
+// installationSealedKeySampler is the read the probe makes of the stores
+// that keep data keys wrapped by the installation's key.
+type installationSealedKeySampler interface {
+	SampleSealedKeys(ctx context.Context, perSource int) ([]storage.SealedKeySample, error)
+}
+
+// storedSealedEnvelope is one wrapped data key of a store and its binding.
+type storedSealedEnvelope struct {
+	source  storage.SealedKeySource
+	wrapped keywrap.WrappedKey
+	aad     []byte
+}
+
+// storedSealedKeyEnvelopes reads at most perSource of the newest wrapped data
+// keys of each store the installation's key wrapper seals besides runs (see
+// storage.SampleSealedKeys), each with the binding its store seals it with.
+// A sample that cannot be decoded, or whose store this build does not know,
+// is left out. Nothing is opened here.
+func (s *Server) storedSealedKeyEnvelopes(ctx context.Context, perSource int) ([]storedSealedEnvelope, error) {
+	sampler, ok := s.store.(installationSealedKeySampler)
+	if !ok || sampler == nil {
+		return nil, nil
+	}
+	samples, err := sampler.SampleSealedKeys(ctx, perSource)
+	if err != nil {
+		return nil, fmt.Errorf("read the installation's sealed stores: %w", err)
+	}
+	envelopes := make([]storedSealedEnvelope, 0, len(samples))
+	for _, sample := range samples {
+		if envelope, ok := storedSealedKeyEnvelope(sample); ok {
+			envelopes = append(envelopes, envelope)
+		}
+	}
+	return envelopes, nil
+}
+
+// storedSealedKeyEnvelope is sample's wrapped key and the binding its store
+// seals it with: the same as each store's own open uses.
+func storedSealedKeyEnvelope(sample storage.SealedKeySample) (storedSealedEnvelope, bool) {
+	envelope := storedSealedEnvelope{source: sample.Source}
+	wrappedJSON := sample.Wrapped
+	switch sample.Source {
+	case storage.SealedKeyProjectSecret:
+		envelope.aad = secretstore.SecretKeyAAD(sample.ID, sample.Name)
+	case storage.SealedKeyApplicationSecret:
+		envelope.aad = secretstore.SecretKeyAAD(storage.ApplicationSecretScopeID(sample.ID), sample.Name)
+	case storage.SealedKeyProtectedSourceSession:
+		envelope.aad = secretstore.ProtectedSourceSessionKeyAAD(sample.ID, sample.ProjectID, sample.Actor, sample.ExpiresAt)
+	case storage.SealedKeyBusinessKey:
+		envelope.aad = businessKeyAAD(sample.ID)
+	case storage.SealedKeyRunLiveTable, storage.SealedKeyProjectLiveTable:
+		var metadata liveTablePrivateMetadata
+		if json.Unmarshal([]byte(sample.Wrapped), &metadata) != nil || metadata.Key == nil {
+			return envelope, false
+		}
+		envelope.wrapped = *metadata.Key
+		envelope.aad = liveTableKeyAAD(sample.ID)
+		return envelope, strings.TrimSpace(envelope.wrapped.Ciphertext) != ""
+	case storage.SealedKeyClusterConnection:
+		kind, ok := map[string]clusterCredentialKind{
+			storage.SealedKeyClientSecret:  clusterCredentialAADClientSecret,
+			storage.SealedKeyStaticToken:   clusterCredentialStaticToken,
+			storage.SealedKeyAWSSecretKey:  clusterCredentialAWSSecretKey,
+			storage.SealedKeyAWSExternalID: clusterCredentialAWSExternalID,
+		}[sample.Name]
+		if !ok {
+			return envelope, false
+		}
+		envelope.aad = clusterCredentialAAD(sample.ID, kind)
+	case storage.SealedKeyCloudConnection:
+		kind, ok := map[string]cloudCredentialKind{
+			storage.SealedKeyClientSecret:  cloudCredentialAzureClientSecret,
+			storage.SealedKeyAWSSecretKey:  cloudCredentialAWSSecretKey,
+			storage.SealedKeyAWSExternalID: cloudCredentialAWSExternalID,
+		}[sample.Name]
+		if !ok {
+			return envelope, false
+		}
+		envelope.aad = cloudCredentialAAD(sample.ID, kind)
+	default:
+		return envelope, false
+	}
+	if json.Unmarshal([]byte(wrappedJSON), &envelope.wrapped) != nil || strings.TrimSpace(envelope.wrapped.Ciphertext) == "" {
+		return envelope, false
+	}
+	return envelope, true
+}
+
 // wrappingKeyCheck is this controller's verification state, read by
 // readiness.
 type wrappingKeyCheck struct {
@@ -614,6 +759,8 @@ type wrappingKeyCheck struct {
 	// recheck saw while this controller led: like the periodic check, it
 	// degrades readiness and leaves leadership alone.
 	refusedWhileLeading error
+	// keylessWatching is set while watchKeylessInstallation runs.
+	keylessWatching bool
 }
 
 // leadingRefusal is the refusal the background recheck saw while leading,
@@ -681,6 +828,8 @@ func (c *wrappingKeyCheck) accept() {
 // kind once.
 func wrappingKeyCondition(err error) string {
 	switch {
+	case errors.Is(err, errInstallationWrappingKeyMissing):
+		return "missing"
 	case errors.Is(err, errInstallationWrappingKeyRefused):
 		return "refused"
 	case errors.Is(err, errInstallationWrappingKeyUnverified):
@@ -773,6 +922,8 @@ func (c *wrappingKeyCheck) transientGrace() time.Duration {
 // wrappingKeyCheckTransientGrace of such failures in a row, with no mismatch
 // seen, the controller goes on unverified. A rebind requested with
 // APEXLOAD_WRAPPING_KEY_REBIND applies until a check of the process completes.
+// A controller with no wrapping key is judged by
+// awaitInstallationWithoutWrappingKey.
 func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 	if s == nil {
 		return true
@@ -784,9 +935,10 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 		<-ctx.Done()
 		return false
 	}
-	if s.runner == nil || s.runner.continuityKeyWrapper == nil {
+	if s.runner == nil {
 		return true
 	}
+	keyless := s.runner.continuityKeyWrapper == nil
 	// Once the installation refuses this controller's key (a background
 	// recheck), the controller does not contend again until a check passes.
 	// The gate has no side effect: the leader consults it too (recovery,
@@ -811,6 +963,9 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 	s.wrappingKey.rebindSet = requested
 	rebind := requested && !s.wrappingKey.rebindUsed
 	s.wrappingKey.mu.Unlock()
+	if keyless {
+		return s.awaitInstallationWithoutWrappingKey(ctx, store, rebind)
+	}
 	if requested {
 		slog.Warn("the installation's wrapping key canaries will be replaced by one for this controller's key; stop the other controllers first, and unset the variable once this controller has started", "env", wrappingKeyRebindEnvVar)
 	}
@@ -901,6 +1056,203 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 			return false
 		case <-timer.C:
 		}
+	}
+}
+
+// keylessInstallationCanaries is the set a rebind made without a wrapping key
+// stores: no canary, and controllers without a key may contend.
+const keylessInstallationCanaries = `{"canaries":[],"keyless":true}`
+
+// installationRequiresWrappingKey reports why a controller with no wrapping
+// key must not contend ("" when it may): the installation has key canaries,
+// or, with none and not marked keyless, holds sealed data (what stored runs
+// sealed, or a wrapped data key of another store). With canariesOnly it
+// reads only the canaries.
+func (s *Server) installationRequiresWrappingKey(ctx context.Context, store installationKeyCanaryStore, canariesOnly bool) (string, error) {
+	_, set, err := loadInstallationKeyCanaries(store)
+	if err != nil {
+		return "", err
+	}
+	if len(set.Canaries) > 0 {
+		return fmt.Sprintf("the installation has %d wrapping key canaries", len(set.Canaries)), nil
+	}
+	if set.Keyless || canariesOnly {
+		return "", nil
+	}
+	runItems := 0
+	if s.runner != nil {
+		s.runner.mu.RLock()
+		for _, test := range s.runner.tests {
+			runItems += len(storedRunSealedItems(test))
+		}
+		s.runner.mu.RUnlock()
+	}
+	if runItems > 0 {
+		return fmt.Sprintf("stored runs hold %d sealed item(s)", runItems), nil
+	}
+	stored, err := s.storedSealedKeyEnvelopes(ctx, 1)
+	if err != nil {
+		return "", err
+	}
+	if len(stored) > 0 {
+		return fmt.Sprintf("the %s store holds sealed data", strings.ReplaceAll(string(stored[0].source), "_", " ")), nil
+	}
+	return "", nil
+}
+
+// markInstallationKeyless applies a rebind requested by a controller with no
+// wrapping key: the canaries are replaced by keylessInstallationCanaries. It
+// reports whether the set is keyless now.
+func markInstallationKeyless(store installationKeyCanaryStore) (bool, error) {
+	raw, set, err := loadInstallationKeyCanaries(store)
+	if err != nil {
+		return false, err
+	}
+	if set.Keyless && len(set.Canaries) == 0 {
+		return true, nil
+	}
+	swapped, err := store.CompareAndSwapSetting(installationWrappingKeyCanariesSetting, raw, keylessInstallationCanaries)
+	if err != nil {
+		return false, fmt.Errorf("record the installation as keyless: %w", err)
+	}
+	return swapped, nil
+}
+
+// awaitInstallationWithoutWrappingKey is awaitInstallationWrappingKey for a
+// controller with no wrapping key: it waits, reporting the mismatch
+// (errInstallationWrappingKeyMissing), while the installation requires a key
+// (installationRequiresWrappingKey), and returns true once it does not, or
+// after wrappingKeyCheckTransientGrace of failed reads with no requirement
+// seen. rebind (a rebind requested for this start) marks the installation
+// keyless first. Once contending, watchKeylessInstallation keeps checking.
+func (s *Server) awaitInstallationWithoutWrappingKey(ctx context.Context, store installationKeyCanaryStore, rebind bool) bool {
+	if rebind {
+		slog.Warn("this controller has no wrapping key: the installation's wrapping key canaries will be removed and controllers without a key allowed to contend; what the installation's key sealed cannot be opened by them. Stop the other controllers first, and unset the variable once this controller has started", "env", wrappingKeyRebindEnvVar)
+	}
+	var transientSince time.Time
+	requirementSeen := false
+	delay := time.Second
+	for {
+		wait := delay
+		var err error
+		if rebind {
+			var marked bool
+			if marked, err = markInstallationKeyless(store); err == nil && marked {
+				rebind = false
+				s.wrappingKey.mu.Lock()
+				s.wrappingKey.rebindUsed = true
+				s.wrappingKey.mu.Unlock()
+				slog.Warn("marked the installation keyless: controllers without a wrapping key may contend", "env", wrappingKeyRebindEnvVar)
+			}
+		}
+		reason := ""
+		if err == nil && !rebind {
+			reason, err = s.installationRequiresWrappingKey(ctx, store, false)
+		}
+		switch {
+		case err != nil || rebind:
+			if transientSince.IsZero() {
+				transientSince = time.Now()
+			}
+			if !requirementSeen && !rebind && time.Since(transientSince) >= s.wrappingKey.transientGrace() {
+				slog.Warn("could not check whether this installation uses a wrapping key; contending for execution leadership, and rechecking in the background", "error", err)
+				s.watchKeylessInstallation(ctx, store)
+				return true
+			}
+			if err != nil {
+				slog.Warn("could not check whether this installation uses a wrapping key yet", "error", err)
+			}
+			delay = min(2*delay, 10*time.Second)
+		case reason == "":
+			if requirementSeen {
+				slog.Info("this installation no longer requires a wrapping key; contending for execution leadership")
+			}
+			s.wrappingKey.accept()
+			s.watchKeylessInstallation(ctx, store)
+			return true
+		default:
+			transientSince = time.Time{}
+			mismatch := fmt.Errorf("%w: %w (%s)", errInstallationWrappingKeyMismatch, errInstallationWrappingKeyMissing, reason)
+			s.wrappingKey.recordMismatch(mismatch)
+			if !requirementSeen {
+				slog.Error("refusing execution leadership: this controller has no wrapping key",
+					"error", boundedtext.TruncateUTF8(scrub.Value(mismatch.Error(), scrub.Policy{}), 2048),
+					"remediation", wrappingKeyMissingGuidance)
+			}
+			requirementSeen = true
+			wait = s.wrappingKey.mismatchRetry()
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return false
+		case <-timer.C:
+		}
+	}
+}
+
+// watchKeylessInstallation checks, in the background while ctx lasts, every
+// recheck interval, whether a controller with no wrapping key that contends
+// may still: once the installation records a canary (a keyed controller's
+// first check), the mismatch is recorded, so the controller does not contend
+// again, and a leading controller steps down. A rebind without a key that
+// marks the installation keyless again lets it contend. Read failures are
+// retried at the next interval.
+func (s *Server) watchKeylessInstallation(ctx context.Context, store installationKeyCanaryStore) {
+	s.wrappingKey.mu.Lock()
+	if s.wrappingKey.keylessWatching {
+		s.wrappingKey.mu.Unlock()
+		return
+	}
+	s.wrappingKey.keylessWatching = true
+	s.wrappingKey.mu.Unlock()
+	done := func() {
+		s.wrappingKey.mu.Lock()
+		s.wrappingKey.keylessWatching = false
+		s.wrappingKey.mu.Unlock()
+	}
+	started := s.launchBackground(func() {
+		defer done()
+		interval := s.wrappingKey.mismatchRetry()
+		for {
+			timer := time.NewTimer(interval)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			reason, err := s.installationRequiresWrappingKey(ctx, store, true)
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				slog.Warn("could not recheck whether this installation uses a wrapping key; it is retried", "error", err)
+				continue
+			}
+			blocked := errors.Is(s.wrappingKey.mismatchError(), errInstallationWrappingKeyMissing)
+			if reason == "" {
+				if blocked {
+					slog.Info("this installation no longer requires a wrapping key; contending for execution leadership again")
+					s.wrappingKey.accept()
+				}
+				continue
+			}
+			if !blocked {
+				mismatch := fmt.Errorf("%w: %w (%s)", errInstallationWrappingKeyMismatch, errInstallationWrappingKeyMissing, reason)
+				s.wrappingKey.recordMismatch(mismatch)
+				slog.Error("the installation now uses a wrapping key, and this controller has none; it does not contend for execution leadership",
+					"error", boundedtext.TruncateUTF8(scrub.Value(mismatch.Error(), scrub.Policy{}), 2048),
+					"remediation", wrappingKeyMissingGuidance)
+			}
+			// On every check, not only the first: a term acquired while the
+			// mismatch was being recorded is given up at the next one.
+			s.stepDownForWrappingKeyMismatch()
+		}
+	})
+	if !started {
+		done()
 	}
 }
 

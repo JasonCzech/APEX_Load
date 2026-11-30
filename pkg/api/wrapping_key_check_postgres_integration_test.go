@@ -64,3 +64,11 @@ func TestFirstCanaryJudgesTheKeyByWhatRetiredRunsKeepPostgres(t *testing.T) {
 		}
 	})
 }
+
+// HA-05 on PostgreSQL: the first-canary probe samples the other stores the key
+// wrapper seals (storage.SampleSealedKeys) and binds each envelope as its
+// store does.
+func TestStoredSealedDataJudgesTheFirstCanaryPostgres(t *testing.T) {
+	store, _, _ := openContentRefreshPostgres(t)
+	checkStoredSealedDataJudgesTheFirstCanary(t, store)
+}

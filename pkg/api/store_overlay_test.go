@@ -7313,6 +7313,15 @@ func (o *sqliteStoreOverlay) RotateServiceAccountKeyIfUnchanged(a0 string, a1 st
 	return o.base().RotateServiceAccountKeyIfUnchanged(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) SampleSealedKeys(a0 context.Context, a1 int) ([]storage.SealedKeySample, error) {
+	if fake, ok := o.fake.(interface {
+		SampleSealedKeys(context.Context, int) ([]storage.SealedKeySample, error)
+	}); ok {
+		return fake.SampleSealedKeys(a0, a1)
+	}
+	return o.base().SampleSealedKeys(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) SaveAnalysisDefinition(a0 storage.AnalysisDefinition, a1 int64) (*storage.AnalysisDefinition, error) {
 	if fake, ok := o.fake.(interface {
 		SaveAnalysisDefinition(storage.AnalysisDefinition, int64) (*storage.AnalysisDefinition, error)

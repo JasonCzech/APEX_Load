@@ -3235,8 +3235,13 @@ func (s *Server) RunExecutionLeadership(ctx context.Context) {
 	}
 	s.leadershipRelease, s.leadershipDone = release, done
 	s.lifecycleMu.Unlock()
-	// A controller whose wrapping key is not the installation's never leads:
-	// it could adopt no continue-policy run and open no sealed secret (HA-05).
+	// HA-05: a controller does not contend while its active wrapping key opens
+	// none of the installation's key canaries (before the first canary is
+	// recorded: none of the sealed data it samples, see
+	// installationSealedDataProbe), or while it has no wrapping key and the
+	// installation uses one. The check proves the key is one the installation
+	// accepted, not that it opens every sealed item: data sealed under an
+	// older key that is no longer configured stays unreadable.
 	if !s.awaitInstallationWrappingKey(ctx) {
 		return
 	}
