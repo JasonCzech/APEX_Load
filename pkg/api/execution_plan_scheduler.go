@@ -999,7 +999,7 @@ func (tr *TestRunner) recoverExecutionPlanScheduleOccurrence(schedule *storage.E
 		if loadErr != nil || recovered == nil {
 			return fmt.Errorf("reload recovered parallel execution-plan run %s: %w", run.ID, firstNonNilError(loadErr, sql.ErrNoRows))
 		}
-		if strings.EqualFold(recovered.Status, "completed") && recovered.TransitionToken != interruptedParallelExecutionPlanTransitionToken {
+		if recoveredParallelExecutionPlanRunMaterialized(recovered) {
 			occurrence.ConflictSummary = ""
 			return tr.finalizeExecutionPlanScheduleOccurrence(schedule, occurrence, now, "materialized", "recovered", recovered.ID, "", leaseTerm)
 		}
@@ -1014,6 +1014,28 @@ func (tr *TestRunner) recoverExecutionPlanScheduleOccurrence(schedule *storage.E
 		return tr.finalizeExecutionPlanScheduleOccurrence(schedule, occurrence, now, "failed", "materialization_interrupted", run.ID, lastErr, leaseTerm)
 	}
 	return tr.finalizeExecutionPlanScheduleOccurrence(schedule, occurrence, now, "materialized", "recovered", run.ID, "", leaseTerm)
+}
+
+// recoveredParallelExecutionPlanRunMaterialized reports whether recovery
+// finished the materialization of an interrupted parallel run, so that its
+// schedule occurrence is recorded materialized. It did unless it rolled the
+// run back or could not reconstruct it (both leave the interrupted token): a
+// completed run, and also a failed one whose other entries were handed to the
+// queue and run (an entry a user stopped before it started, one that failed
+// its governance check), as a live materialization with failed entries is
+// recorded materialized. A failed run with no entry handed off runs nothing.
+func recoveredParallelExecutionPlanRunMaterialized(run *storage.ExecutionPlanRun) bool {
+	if run == nil || run.TransitionToken == interruptedParallelExecutionPlanTransitionToken {
+		return false
+	}
+	switch {
+	case strings.EqualFold(run.Status, "completed"):
+		return true
+	case strings.EqualFold(run.Status, "failed"):
+		return executionPlanRunHasCreatedEntry(run)
+	default:
+		return false
+	}
 }
 
 func (tr *TestRunner) materializeClaimedExecutionPlanScheduleOccurrence(schedule *storage.ExecutionPlanSchedule, occurrence *storage.ExecutionPlanScheduleOccurrence, now time.Time, leaseTerm executionLeaseTerm) error {

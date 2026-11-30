@@ -25,6 +25,16 @@ var errUnrecoverableSequentialPlanRun = errors.New("sequential execution-plan re
 
 const interruptedParallelExecutionPlanTransitionToken = "parallel-materialization-interrupted"
 
+// abandonedParallelMaterializationTransitionToken is the durable half of the
+// abandonment mark (markParallelMaterializationAbandoned): the token a still
+// running parallel anchor carries once a rollback of its abandoned
+// materialization has begun (rollBackAbandonedParallelExecutionPlanRun writes
+// it before ending any staged test). Recovery by any controller and any term
+// then rolls the run back instead of completing it, also when the process
+// that abandoned it has lost its term or stopped. A running anchor otherwise
+// carries a random token (createExecutionPlanRunDurableWithTerm).
+const abandonedParallelMaterializationTransitionToken = "parallel-materialization-abandoned"
+
 func unrecoverableSequentialPlanRunError(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", errUnrecoverableSequentialPlanRun, fmt.Sprintf(format, args...))
 }
@@ -69,6 +79,7 @@ func (tr *TestRunner) recoverSequentialExecutionPlanRunsWithTerm(leaseTerm execu
 		return executionPlanPersistenceError("load running execution-plan runs for recovery", err)
 	}
 	tr.prunePendingPlanStops(runs)
+	tr.pruneParallelMaterializationAbandoned(runs)
 	var recoveryErr error
 	for _, run := range runs {
 		if run == nil || run.RunMode != "parallel" || run.Status != "running" {
@@ -279,12 +290,28 @@ func (tr *TestRunner) interruptedParallelExecutionPlanRun(run *storage.Execution
 // parallel run whose materialization this process abandoned.
 const abandonedParallelMaterializationDetail = "materialization rolled back: the request that started this run failed"
 
+// executionPlanStagedRunAbortedBeforeMaterializationDetail is the Detail of a
+// parallel entry whose staged run was stopped or aborted before it started,
+// while its materialization was interrupted, when the run names no error.
+const executionPlanStagedRunAbortedBeforeMaterializationDetail = "the run was stopped before it started"
+
 // markParallelMaterializationAbandoned records that this process gave up on
 // materializing runID and reported the failure to its caller. Until the run's
 // row is closed, recovery rolls it back (rollBackAbandonedParallelExecutionPlanRun)
 // instead of continuing the materialization: the caller was told the run
 // failed and may retry it under a new run id, so starting this one as well
 // would double the load. Mark before the hold is released or handed off.
+//
+// The mark is in memory, so on its own it binds only recovery in this
+// process (under this term or a later one). The rollback makes it durable
+// first (abandonedParallelMaterializationTransitionToken), and from then on
+// every controller's recovery rolls the run back. What it cannot cover: a
+// run whose term ends (or whose process stops) before any rollback write
+// commits, for example while the lease stays unreadable. Its writes are
+// fenced from then on, so no marker can be written, and another
+// controller's recovery finds an unmarked interrupted anchor and continues
+// the materialization, as after a crash. The mark is dropped once the row is
+// no longer running, whoever closed it (pruneParallelMaterializationAbandoned).
 func (tr *TestRunner) markParallelMaterializationAbandoned(runID string) {
 	runID = strings.TrimSpace(runID)
 	if tr == nil || runID == "" {
@@ -321,6 +348,53 @@ func (tr *TestRunner) forgetParallelMaterializationAbandoned(runID string) {
 	delete(tr.planAbandoned, runID)
 }
 
+// pruneParallelMaterializationAbandoned drops the abandonment marks of runs
+// that are no longer running: closed by another path (another controller's
+// recovery after a takeover, a rollback write whose reply was lost) that
+// never came back through forgetParallelMaterializationAbandoned. running is
+// the list of running runs the recovery pass just read. A marked run missing
+// from it is read again before its mark is dropped, because the mark may have
+// been set after the list was read.
+func (tr *TestRunner) pruneParallelMaterializationAbandoned(running []*storage.ExecutionPlanRun) {
+	if tr == nil || tr.execPlanRunStore == nil {
+		return
+	}
+	tr.planMaterializeMu.Lock()
+	marked := make([]string, 0, len(tr.planAbandoned))
+	for runID := range tr.planAbandoned {
+		marked = append(marked, runID)
+	}
+	tr.planMaterializeMu.Unlock()
+	if len(marked) == 0 {
+		return
+	}
+	live := make(map[string]struct{}, len(running))
+	for _, run := range running {
+		if run != nil && run.Status == "running" {
+			live[run.ID] = struct{}{}
+		}
+	}
+	for _, runID := range marked {
+		if _, ok := live[runID]; ok {
+			continue
+		}
+		run, err := tr.execPlanRunStore.GetExecutionPlanRun(runID)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && (run == nil || run.Status != "running")) {
+			tr.forgetParallelMaterializationAbandoned(runID)
+		}
+	}
+}
+
+// executionPlanRunClosedByAnotherWriter reports whether a write of runID that
+// failed lost to another writer that has already closed the run.
+func (tr *TestRunner) executionPlanRunClosedByAnotherWriter(runID string, err error) bool {
+	if !errors.Is(err, errExecutionPlanRunConflict) || tr.execPlanRunStore == nil {
+		return false
+	}
+	current, loadErr := tr.execPlanRunStore.GetExecutionPlanRun(runID)
+	return loadErr == nil && current != nil && current.Status != "running"
+}
+
 // closeAbandonedParallelExecutionPlanRun closes runID, whose materialization
 // this process has just abandoned, as rolled back if its row is still running.
 func (tr *TestRunner) closeAbandonedParallelExecutionPlanRun(runID string, leaseTerm executionLeaseTerm) error {
@@ -349,12 +423,31 @@ func (tr *TestRunner) closeAbandonedParallelExecutionPlanRun(runID string, lease
 // queue, as when the materializer's own rollback commits. The row carries the
 // interrupted-materialization token, so a schedule occurrence for it is
 // recorded failed and never replayed.
+//
+// Before it ends any staged test it marks the running row abandoned
+// (abandonedParallelMaterializationTransitionToken), so a rollback that stops
+// part-way (a staged test that cannot be ended yet, a lost term, a stopped
+// process) is finished as a rollback by whichever controller recovers the
+// run next, never completed.
 func (tr *TestRunner) rollBackAbandonedParallelExecutionPlanRun(run *storage.ExecutionPlanRun, leaseTerm executionLeaseTerm) error {
 	if run == nil {
 		return nil
 	}
 	if !tr.executionLeaseTermCurrent(leaseTerm) {
 		return errNotExecutionLeader
+	}
+	if run.Status == "running" && run.TransitionToken != abandonedParallelMaterializationTransitionToken {
+		marked := cloneExecutionPlanRunRecord(run)
+		marked.TransitionToken = abandonedParallelMaterializationTransitionToken
+		marked.UpdatedAt = atMicrosecond(time.Now().UTC())
+		if err := tr.persistExecutionPlanRunDurableWithTerm(marked, leaseTerm); err != nil {
+			if tr.executionPlanRunClosedByAnotherWriter(run.ID, err) {
+				tr.forgetParallelMaterializationAbandoned(run.ID)
+				return nil
+			}
+			return executionPlanPersistenceError("mark abandoned parallel execution-plan run "+run.ID, err)
+		}
+		run = marked
 	}
 	rolledBack := *run
 	rolledBack.Entries = cloneExecutionPlanRunEntries(run.Entries)
@@ -377,12 +470,9 @@ func (tr *TestRunner) rollBackAbandonedParallelExecutionPlanRun(run *storage.Exe
 	rolledBack.CompletedAt = &now
 	rolledBack.TransitionToken = interruptedParallelExecutionPlanTransitionToken
 	if err := tr.persistExecutionPlanRunDurableWithTerm(&rolledBack, leaseTerm); err != nil {
-		if errors.Is(err, errExecutionPlanRunConflict) && tr.execPlanRunStore != nil {
-			current, loadErr := tr.execPlanRunStore.GetExecutionPlanRun(run.ID)
-			if loadErr == nil && current != nil && current.Status != "running" {
-				tr.forgetParallelMaterializationAbandoned(run.ID)
-				return nil
-			}
+		if tr.executionPlanRunClosedByAnotherWriter(run.ID, err) {
+			tr.forgetParallelMaterializationAbandoned(run.ID)
+			return nil
 		}
 		return executionPlanPersistenceError("roll back abandoned parallel execution-plan run "+run.ID, err)
 	}
@@ -398,7 +488,7 @@ func (tr *TestRunner) failInterruptedParallelExecutionPlanRun(run *storage.Execu
 	if !tr.executionLeaseTermCurrent(leaseTerm) {
 		return errNotExecutionLeader
 	}
-	if tr.parallelMaterializationAbandoned(run.ID) {
+	if run.TransitionToken == abandonedParallelMaterializationTransitionToken || tr.parallelMaterializationAbandoned(run.ID) {
 		return tr.rollBackAbandonedParallelExecutionPlanRun(run, leaseTerm)
 	}
 	recovered := *run
@@ -479,11 +569,25 @@ func (tr *TestRunner) failInterruptedParallelExecutionPlanRun(run *storage.Execu
 		if isTerminalTestStatus(testStatus) {
 			// A staged test is handed to the queue only after its run's final
 			// transition, so one that has already ended while the row is
-			// still running was ended by its materialization (a rollback, a
-			// governance failure): its entry failed and it is never counted,
-			// or handed off, as created.
+			// still running never ran: its entry fails and it is never
+			// counted, or handed off, as created. The other entries are
+			// created and handed off as usual.
+			//
+			// FAILED: its materialization ended it (a rollback, a governance
+			// failure). ABORTED: a user stopped or aborted it (or Stop plan
+			// did) before it started; a materialization never aborts a
+			// parallel staged test. The entry then records that stop, as the
+			// admission pass records a staged run a user aborted after the
+			// materialization (handoffParallelExecutionPlanTestsOnceWithTerm):
+			// the entry fails with the stop and the run ends failed, while
+			// its other entries run. A scheduled occurrence of such a run is
+			// recorded materialized (recoverExecutionPlanScheduleOccurrence).
 			entry.Status = "failed"
-			entry.Detail = firstNonEmpty(testError, "staged run ended "+testStatus+" before its materialization was recorded")
+			if testStatus == "ABORTED" {
+				entry.Detail = firstNonEmpty(testError, executionPlanStagedRunAbortedBeforeMaterializationDetail)
+			} else {
+				entry.Detail = firstNonEmpty(testError, "staged run ended "+testStatus+" before its materialization was recorded")
+			}
 			failedCount++
 			continue
 		}

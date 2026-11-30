@@ -432,30 +432,58 @@ func (tr *TestRunner) startExecutionPlanRunWithIDAndTermActor(plan *storage.Exec
 	if hook := tr.sequentialPlanBeforeRegisterHook; hook != nil {
 		hook(st.runID)
 	}
+	// From here the start answers with the run whenever the run will still
+	// execute, and with an error only when it will not (the run was failed
+	// durably, or is being failed by this term): the anchor is durable, and
+	// recovery (of this term, or of whichever term holds the lease next)
+	// resumes every running sequential anchor. A caller told the start failed
+	// may start the plan again under a new run id, and both runs would run.
 	if !tr.registerStartedSequentialPlanRun(st, leaseTerm) {
 		// The term ended after the anchor was written (its writes are fenced,
 		// so it must not own the run in memory; the next term's recovery lists
 		// the durable anchor and takes the run over, or already has), or the
-		// lease could not be read to confirm it. In the latter case the term
-		// may still be current and nothing else comes back for the run: a
-		// recovery pass of this term did, or will, skip it while it was held.
-		// Ask for one once the hold is gone; it is a no-op if the term ended.
+		// lease stayed unreadable. In the latter case the term may still be
+		// current and nothing else comes back for the run: a recovery pass of
+		// this term did, or will, skip it while it was held. Ask for one once
+		// the hold is gone; it is a no-op if the term ended. Either way a
+		// recovery pass launches the run, so the start returns it.
 		releaseHold()
 		tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
-		return nil, errNotExecutionLeader
+		return tr.acceptedSequentialExecutionPlanRun(runID, initialRun), nil
 	}
 	releaseHold()
 
 	tr.broadcastExecutionPlanEvent("execution_plan_run_started", st.toStorageRun(), nil)
-	if err := tr.launchNextPlanEntry(st.runID); err != nil {
+	if err := tr.launchNextPlanEntryWithTerm(st.runID, leaseTerm); err != nil {
 		if errors.Is(err, errExecutionPlanRunCommitUnknown) {
 			// The queued entry is deliberately retained while its CAS outcome is
 			// reconciled in the background. Terminalizing or deleting it here could
-			// destroy a transition that the database actually committed.
+			// destroy a transition that the database actually committed. The
+			// advancement retry launches the entry, so the run executes.
 			tr.enqueueExecutionPlanRunAdvanceRetryWithTerm(st.runID, leaseTerm)
-			return nil, err
+			return tr.acceptedSequentialExecutionPlanRun(runID, initialRun), nil
+		}
+		if errors.Is(err, errNotExecutionLeader) {
+			// The term ended, or the lease could not be read, part-way through
+			// the launch. This term's state is dropped so that recovery, not
+			// this start, owns the run: the next term's recovery resumes it
+			// from the durable row, or (the term still current) the recovery
+			// pass asked for here does, once the lease can be read. The run
+			// executes, so the start returns it.
+			tr.discardRehydratedSequentialPlanRun(st.runID, leaseTerm)
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+			return tr.acceptedSequentialExecutionPlanRun(runID, initialRun), nil
 		}
 		if reconcileErr := tr.failExecutionPlanRunDurablyWithTerm(st.runID, err.Error(), leaseTerm); reconcileErr != nil {
+			if tr.executionLeaseTermEnded(leaseTerm) {
+				// The run could not be failed before the term ended: the next
+				// term's recovery resumes it, so it executes.
+				return tr.acceptedSequentialExecutionPlanRun(runID, initialRun), nil
+			}
+			// The retry fails the run while this term may still be current
+			// (a lease read that fails does not stop it). Only a term that
+			// ends before it succeeds leaves the run to the next term's
+			// recovery, which resumes it although this start failed.
 			tr.enqueueFailedExecutionPlanRunRetryWithTerm(st.runID, err.Error(), leaseTerm)
 			slog.Error("failed to durably terminalize execution-plan run after launch transition failure", "run_id", st.runID, "error", reconcileErr)
 		}
@@ -476,17 +504,40 @@ func (tr *TestRunner) startExecutionPlanRunWithIDAndTermActor(plan *storage.Exec
 	return st.toStorageRun(), nil
 }
 
-// sequentialStartRegisterAttempts bounds how often a sequential start reads
-// the lease again when it cannot confirm its term at registration.
-const sequentialStartRegisterAttempts = durableTransitionAttempts
+// A sequential start that cannot read the lease to confirm its term at
+// registration reads it again with a backoff from
+// sequentialStartRegisterInitialDelay, doubling up to
+// sequentialStartRegisterMaxDelay, for at most sequentialStartRegisterBudget
+// in all: long enough for a SQLite busy lock or a brief PostgreSQL blip to
+// pass, short enough for the start's request. A start that still cannot
+// confirm it hands the run to recovery (and answers with it).
+const (
+	sequentialStartRegisterInitialDelay = 10 * time.Millisecond
+	sequentialStartRegisterMaxDelay     = 250 * time.Millisecond
+	sequentialStartRegisterBudget       = 1500 * time.Millisecond
+)
+
+// acceptedSequentialExecutionPlanRun is the run a sequential start answers
+// with when recovery or a retry drives the run from here: as stored, or
+// fallback when it cannot be read.
+func (tr *TestRunner) acceptedSequentialExecutionPlanRun(runID string, fallback *storage.ExecutionPlanRun) *storage.ExecutionPlanRun {
+	if tr.execPlanRunStore != nil {
+		if run, err := tr.execPlanRunStore.GetExecutionPlanRun(runID); err == nil && run != nil {
+			return run
+		}
+	}
+	return cloneExecutionPlanRunRecord(fallback)
+}
 
 // registerStartedSequentialPlanRun registers the in-memory state of a run a
 // sequential start has just anchored under leaseTerm, or reports false when
 // the start must not own the run: its term has ended, another term's state is
 // already registered, or the lease stayed unreadable. A failed lease read is
-// not proof the term ended, so it is read again a few times first.
+// not proof the term ended, so it is read again with a bounded backoff first.
 func (tr *TestRunner) registerStartedSequentialPlanRun(st *seqPlanRunState, leaseTerm executionLeaseTerm) bool {
-	for attempt := 1; ; attempt++ {
+	deadline := time.Now().Add(sequentialStartRegisterBudget)
+	delay := sequentialStartRegisterInitialDelay
+	for {
 		tr.seqMu.Lock()
 		if tr.seqPlanRuns == nil {
 			tr.seqPlanRuns = make(map[string]*seqPlanRunState)
@@ -503,10 +554,15 @@ func (tr *TestRunner) registerStartedSequentialPlanRun(st *seqPlanRunState, leas
 			return true
 		}
 		tr.seqMu.Unlock()
-		if otherTerm || known || attempt >= sequentialStartRegisterAttempts {
+		if otherTerm || known {
 			return false
 		}
-		time.Sleep(durableTransitionRetryDelay)
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return false
+		}
+		time.Sleep(min(delay, remaining))
+		delay = min(delay*2, sequentialStartRegisterMaxDelay)
 	}
 }
 
@@ -575,8 +631,13 @@ func (tr *TestRunner) enqueueFailedExecutionPlanRunRetry(runID, detail string) {
 	tr.enqueueFailedExecutionPlanRunRetryWithTerm(runID, detail, leaseTerm)
 }
 
+// enqueueFailedExecutionPlanRunRetryWithTerm keeps failing runID durably after
+// a start answered its caller that the run failed. Like the recovery retry it
+// keeps going while the term may still be current (a lease read that fails
+// does not stop it): until it succeeds, the run's row is still running and
+// nothing else would fail it under this term.
 func (tr *TestRunner) enqueueFailedExecutionPlanRunRetryWithTerm(runID, detail string, leaseTerm executionLeaseTerm) {
-	if !tr.executionLeaseTermCurrent(leaseTerm) {
+	if tr.executionLeaseTermEnded(leaseTerm) {
 		return
 	}
 	key := "failed-run:" + runID
@@ -586,8 +647,8 @@ func (tr *TestRunner) enqueueFailedExecutionPlanRunRetryWithTerm(runID, detail s
 	go func() {
 		defer tr.endExecutionPlanRetry(key)
 		delay := executionPlanRetryInitialDelay
-		for tr.executionPlanRetryAllowed(leaseTerm) {
-			if !tr.waitExecutionPlanRetry(delay, leaseTerm) {
+		for tr.executionPlanRecoveryRetryAllowed(leaseTerm) {
+			if !tr.waitExecutionPlanRecoveryRetry(delay, leaseTerm) {
 				return
 			}
 			if err := tr.failExecutionPlanRunDurablyWithTerm(runID, detail, leaseTerm); err == nil {
@@ -635,14 +696,23 @@ func (tr *TestRunner) enqueueExecutionPlanRunRecordRetryHoldingWithTerm(run *sto
 	if !holding {
 		release = func() {}
 	}
-	if run == nil || !tr.executionLeaseTermCurrent(leaseTerm) {
+	// A holding writer's run is left to a recovery pass when no worker
+	// starts (the lease cannot be read right now, or another worker already
+	// writes the run), as when the worker exits without committing.
+	notStarted := func() {
 		release()
+		if holding {
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
+		}
+	}
+	if run == nil || !tr.executionLeaseTermCurrent(leaseTerm) {
+		notStarted()
 		return
 	}
 	snapshot := cloneExecutionPlanRunRecord(run)
 	key := "run-record:" + snapshot.ID
 	if !tr.beginExecutionPlanRetry(key) {
-		release()
+		notStarted()
 		return
 	}
 	go func() {
@@ -892,13 +962,11 @@ func (tr *TestRunner) launchNextPlanEntryWithTerm(runID string, leaseTerm execut
 			// StartTest errors only before spawning the run goroutine, so no
 			// terminal hook can have consumed the mapping yet. Keep the durable
 			// TestID correlation, terminalize the queued row, and apply policy.
-			// The mapping is this term's to drop or restore only while the
-			// run's state is this term's.
-			tr.seqMu.Lock()
-			if current := tr.seqPlanRuns[runID]; current != nil && current.leaseTerm == leaseTerm && tr.seqPlanByTest[test.ID] == runID {
-				delete(tr.seqPlanByTest, test.ID)
-			}
-			tr.seqMu.Unlock()
+			// The mapping is this term's to drop while the run's state is
+			// this term's or gone (as every other drop of an entry's mapping:
+			// dropSequentialPlanTestMappingWithTerm), and to restore only
+			// while the state is this term's.
+			tr.dropSequentialPlanTestMappingWithTerm(runID, test.ID, leaseTerm)
 			if failErr := tr.failExecutionPlanStagedTestWithTerm(test.ID, err.Error(), leaseTerm, test.MaterializationKey); failErr != nil {
 				return errors.Join(err, failErr)
 			}

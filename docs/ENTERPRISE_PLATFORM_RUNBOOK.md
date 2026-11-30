@@ -419,6 +419,43 @@ at `INFO` (`http request` with `status=503` and `code=not_execution_leader`),
 never at `ERROR` or as an internal server error; every other `5xx` is still
 logged at `ERROR`. Reads are served by every replica.
 
+#### Execution-plan runs that lose their lease part-way
+
+Running an execution plan (`POST /api/v1/execution-plans/{id}/runs`, or a plan
+schedule) writes the plan run's record before it creates any test. If the
+leader's term ends, or the controller cannot read the execution lease, after
+that record exists, the answer still says what happens to the run. An error
+means none of the run's tests runs. A run that will execute is answered with
+the run (`200`, status `running` while it is still being finished), never
+with an error, so retrying cannot start the plan twice.
+
+- **Sequential plan.** Once its record exists, the run is answered with:
+  recovery (the same leader's, once the lease can be read again, or the next
+  leader's) launches it. An error answer means the controller failed the run.
+  Only if the term ends before that failure is written can the next leader
+  still resume the run.
+- **Parallel plan, lease cannot be read.** The term may still be current, so
+  the controller rolls the run back: every test it created ends `FAILED`, no
+  further test is created, nothing is started, every entry fails with
+  `materialization rolled back: the request that started this run failed`,
+  and the approval is not consumed. The caller gets an error (usually `503`), and a
+  scheduled occurrence is recorded failed. The rollback first marks the run
+  record, so any controller that recovers the run later finishes the
+  rollback. One case is not covered: a term that ends before that mark is
+  written (for example while the lease stays unreadable). The next leader
+  then continues the run as an interrupted one and starts its tests,
+  although the caller got an error.
+- **Parallel plan, term ended, or the reply to its last write lost.** The
+  controller can no longer roll the run back, and the next leader's recovery
+  (or the controller's own retry of the lost write) finishes it and starts
+  its tests. The caller gets the run, not an error.
+
+When recovery finishes an interrupted parallel run, a test a user stopped
+before it started fails its entry with that stop, and the run's other entries
+start; the run ends `failed`, and a scheduled occurrence for it is recorded
+materialized. A staged test that was deleted, not stopped, cannot be told
+from one that was never created, and recovery creates it again.
+
 The execution owner gates scenario and execution-plan materialization, queued-run
 promotion/reconciliation, provisioning recovery, usage-accounting cadence,
 archive finalization recovery, and retention mutations. Scenario occurrence and

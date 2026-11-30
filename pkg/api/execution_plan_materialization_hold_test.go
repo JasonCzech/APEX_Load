@@ -115,7 +115,8 @@ func TestParallelMaterializationIsNotRecoveredByARecoveryPassOfItsOwnTerm(t *tes
 // A materialization this process began under an earlier term is not shielded
 // from the next term's recovery: its writes are fenced, so only that recovery
 // can close the run. The old materializer must then step aside without
-// rolling the recovered run back.
+// rolling the recovered run back, and answer with the run, which executes
+// (review round 4, M1: before, it answered errNotExecutionLeader).
 func TestParallelMaterializationOfAnEndedTermIsRecoveredByTheNextTerm(t *testing.T) {
 	f := newPlanGateFixture(t)
 	plan := f.saveParallelPlan(t, "parallel-rotated", 1)
@@ -144,12 +145,15 @@ func TestParallelMaterializationOfAnEndedTermIsRecoveredByTheNextTerm(t *testing
 		}
 		passErr = f.runner.recoverSequentialExecutionPlanRunsWithTerm(next)
 	}
-	_, err := f.runner.materializeAndRunExecutionPlan(plan, "", "", "")
-	if !errors.Is(err, errNotExecutionLeader) {
-		t.Fatalf("materialize across a term rotation = %v, want errNotExecutionLeader", err)
+	result, err := f.runner.materializeAndRunExecutionPlan(plan, "", "", "")
+	if err != nil {
+		t.Fatalf("materialize across a term rotation = %v, want the run the next term finished", err)
 	}
 	if next == (executionLeaseTerm{}) {
 		t.FailNow()
+	}
+	if result == nil || result.RunID == "" || result.Status != "completed" {
+		t.Fatalf("materialize across a term rotation answered %+v, want the run as the next term completed it", result)
 	}
 	if passErr != nil && !errors.Is(passErr, errNoUsableGenerator) {
 		t.Fatalf("recovery under the rotated term: %v", passErr)
@@ -371,14 +375,21 @@ func (f *planGateFixture) sequentialState(runID string) *seqPlanRunState {
 // a restart. (The other order, the next term recovering the run before the
 // start registers, was refused by the start before that fix too, so it is not
 // tested here.)
+//
+// The next term resumes the run, so the start answers with it: an error would
+// tell the caller the run failed while it executes (review round 4, M1).
 func TestSequentialStartAcrossATermRotationIsResumedByTheNextTerm(t *testing.T) {
 	f := newPlanGateFixture(t)
 	plan := f.saveSequentialPlan(t, "sequential-rotated-registered-first", 1)
 	runID := "exec-plan-run-sequential-rotated-registered-first"
 	var next executionLeaseTerm
 	f.runner.sequentialPlanBeforeRegisterHook = func(string) { next = f.rotateTerm(t) }
-	if _, err := f.runner.startExecutionPlanRunWithIDAndTerm(plan, "", "", "", runID, f.term); !errors.Is(err, errNotExecutionLeader) {
-		t.Fatalf("start across a rotation = %v, want errNotExecutionLeader", err)
+	run, err := f.runner.startExecutionPlanRunWithIDAndTerm(plan, "", "", "", runID, f.term)
+	if err != nil {
+		t.Fatalf("start across a rotation = %v, want the run (the next term resumes it)", err)
+	}
+	if run == nil || run.ID != runID || run.Status != "running" {
+		t.Fatalf("start across a rotation answered %+v, want the running run", run)
 	}
 	if st := f.sequentialState(runID); st != nil && st.leaseTerm == f.term {
 		t.Fatal("the start registered its run under the ended term")
@@ -838,15 +849,23 @@ func TestSequentialStartThatCannotConfirmItsTermAtRegistration(t *testing.T) {
 		}
 		f.expectStarted(t, executionPlanEntryTestID(runID, 0, 0))
 	})
-	t.Run("a refused start hands the run to recovery", func(t *testing.T) {
+	// Review round 4, M1: the run a start cannot register is still launched,
+	// by the recovery pass the start asks for, so the start answers with the
+	// run. Before the fix it answered errNotExecutionLeader (a 503 the caller
+	// retries under a new run id) while that pass launched the run anyway.
+	t.Run("an unregistered start hands the run to recovery and answers with it", func(t *testing.T) {
 		f := newPlanGateFixture(t)
 		f.closed.Store(false)
 		store := f.flakyLeaseReads()
 		plan := f.saveSequentialPlan(t, "sequential-lease-unreadable", 1)
 		runID := "exec-plan-run-lease-unreadable"
 		f.runner.sequentialPlanBeforeRegisterHook = func(string) { store.failing.Store(true) }
-		if _, err := f.runner.startExecutionPlanRunWithIDAndTerm(plan, "", "", "", runID, f.term); !errors.Is(err, errNotExecutionLeader) {
-			t.Fatalf("start while the lease cannot be read = %v, want errNotExecutionLeader", err)
+		run, err := f.runner.startExecutionPlanRunWithIDAndTerm(plan, "", "", "", runID, f.term)
+		if err != nil {
+			t.Fatalf("start while the lease cannot be read = %v, want the run", err)
+		}
+		if run == nil || run.ID != runID || run.Status != "running" || run.Entries[0].Status != "pending" {
+			t.Fatalf("start while the lease cannot be read answered %+v, want the running anchor", run)
 		}
 		if f.runner.executionPlanRunMaterializationHeld(runID, f.term) {
 			t.Fatal("the refused start kept its hold")
@@ -856,6 +875,29 @@ func TestSequentialStartThatCannotConfirmItsTermAtRegistration(t *testing.T) {
 		if st := f.sequentialState(runID); st == nil || st.leaseTerm != f.term {
 			t.Fatalf("run state after recovery = %+v, want this term's", st)
 		}
+	})
+	// Review round 4, L3: the registration rereads the lease with a backoff
+	// of up to about 1.5 s, not three reads 10 ms apart, so a read that fails
+	// for a few hundred milliseconds (a SQLite busy lock, a PostgreSQL blip)
+	// does not hand the start to recovery: the start launches its own run.
+	t.Run("a lease read that fails for a few hundred milliseconds does not refuse the start", func(t *testing.T) {
+		f := newPlanGateFixture(t)
+		f.closed.Store(false)
+		store := f.flakyLeaseReads()
+		plan := f.saveSequentialPlan(t, "sequential-lease-read-blip", 1)
+		runID := "exec-plan-run-lease-read-blip"
+		f.runner.sequentialPlanBeforeRegisterHook = func(string) { store.failNext.Store(5) }
+		run, err := f.runner.startExecutionPlanRunWithIDAndTerm(plan, "", "", "", runID, f.term)
+		if err != nil {
+			t.Fatalf("start with five failed lease reads: %v", err)
+		}
+		if run == nil || run.Entries[0].Status != "running" || run.Entries[0].TestID == "" {
+			t.Fatalf("start with five failed lease reads answered %+v, want its first entry launched by the start", run)
+		}
+		if st := f.sequentialState(runID); st == nil || st.rehydrated {
+			t.Fatalf("run state = %+v, want the start's own registration", st)
+		}
+		f.expectStarted(t, executionPlanEntryTestID(runID, 0, 0))
 	})
 }
 

@@ -369,8 +369,10 @@ func TestSequentialPlanRetriesAmbiguousEntryClaimBeforeMaterialization(t *testin
 		Entries: []storage.ExecutionPlanEntry{{Order: 0, ScenarioID: scenarioIDs[0]}},
 	}
 
-	if _, err := runner.StartExecutionPlanRun(plan, "", ""); !errors.Is(err, errExecutionPlanRunCommitUnknown) {
-		t.Fatalf("StartExecutionPlanRun error = %v, want commit-unknown", err)
+	// The advancement retry launches the entry, so the start answers with the
+	// run, not an error (review round 4, M1).
+	if run, err := runner.StartExecutionPlanRun(plan, "", ""); err != nil || run == nil || run.Status != "running" {
+		t.Fatalf("StartExecutionPlanRun = (%+v, %v), want the running run", run, err)
 	}
 	startedID, started := waitForStart(t, backend, 3*time.Second)
 	if !started {
@@ -398,8 +400,10 @@ func TestParallelPlanRetainsTestsWhileAmbiguousFinalCASRetries(t *testing.T) {
 		Entries: []storage.ExecutionPlanEntry{{Order: 0, ScenarioID: scenarioIDs[0]}},
 	}
 
-	if _, err := runner.MaterializeAndRunExecutionPlan(plan, "", ""); !errors.Is(err, errExecutionPlanRunCommitUnknown) {
-		t.Fatalf("MaterializeAndRunExecutionPlan error = %v, want commit-unknown", err)
+	// The retry commits the final snapshot and hands the tests off, so the
+	// materialization answers with the run, not an error (review round 4, M1).
+	if result, err := runner.MaterializeAndRunExecutionPlan(plan, "", ""); err != nil || result == nil || result.Status != "completed" || result.RunID == "" {
+		t.Fatalf("MaterializeAndRunExecutionPlan = (%+v, %v), want the run's final snapshot", result, err)
 	}
 	tests := runner.ListTests()
 	if len(tests) != 1 {
