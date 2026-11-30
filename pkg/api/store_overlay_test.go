@@ -8249,6 +8249,15 @@ func (o *sqliteStoreOverlay) SchedulerLeaseOwnerContext(a0 context.Context, a1 s
 	return o.base().SchedulerLeaseOwnerContext(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) SchedulerLeaseStateContext(a0 context.Context, a1 string) (storage.SchedulerLeaseState, bool, error) {
+	if fake, ok := o.fake.(interface {
+		SchedulerLeaseStateContext(context.Context, string) (storage.SchedulerLeaseState, bool, error)
+	}); ok {
+		return fake.SchedulerLeaseStateContext(a0, a1)
+	}
+	return o.base().SchedulerLeaseStateContext(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) SchemaDriftCheckedAt() time.Time {
 	if fake, ok := o.fake.(interface{ SchemaDriftCheckedAt() time.Time }); ok {
 		return fake.SchemaDriftCheckedAt()
