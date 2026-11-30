@@ -195,7 +195,18 @@ instead, for example on a network path that drops packets, waits up to the
 leader's local lease deadline before it is retried, so the term usually
 lapses.) The leader rebinds the term itself, usually within a few seconds.
 
-While it does, a start answers `503` with code `load_generators_unavailable`
+A run held as interrupted (`STOPPING` while it waits for its generators to
+confirm the stop, or for the attestation at
+`POST /api/v1/tests/{id}/interrupted-stop/resolve`), and a run whose hold is
+still being written, do not keep the leader from rebinding the term: the
+leader has no load of theirs to command. They stay held under the new term.
+The new term's settle loop proves the stop under the new generation, and a
+continue-policy run held this way is taken over again as a stopping run and
+ends with the outcome already recorded for it. The attestation works under the
+new term as before. Only a run with load the leader still commands on a
+generator that did not lapse makes the leader wait, as it always has.
+
+Until the term is rebound, a start answers `503` with code `load_generators_unavailable`
 and `Retry-After: 5`. The test is unchanged and can be started again; it is not
 recorded as failed.
 
@@ -453,6 +464,25 @@ adoption follows fail-closed cleanup. Preserve generator epoch high-water state,
 controller checkpoints, wrapping keys and retained archive sources across
 restarts; never erase a fence to make adoption succeed. A replacement pod cannot
 restore the old goroutines or protocol sessions from a volume.
+
+A generator that is still draining a fenced run of an older term (for example a
+`fail` policy run it had to stop) applies an adoption claim but answers that the
+term is not accepted yet, with `execution generation changed or fencing did not
+complete`. The new leader sends the same claim again, within its 15-second claim
+budget, until the generator accepts it. The repeated claim confirms the adoption
+the generator already made, so the run is not failed for this answer. If the
+generator still has not accepted when the budget ends, the run stays
+`STOPPING` with a `FAILED` outcome until that generator confirms it stopped the
+run.
+
+While the new leader adopts a run, reads of the run and reloads of stored runs
+never replace the leader's in-memory copy of it. Afterwards, a stored row read
+before the new term was recorded never replaces that copy either. If an adopted run still cannot be bound to the new term, the leader
+logs `adopted run changed before its handles were installed` and holds the run
+as interrupted with a `FAILED` outcome. The settle loop then replays that
+adoption, stops whatever the generators still run, and fails the run. An
+administrator's attestation also ends it. Such a run is never left `RUNNING`
+with no owner.
 
 Every controller of an HA installation must use a wrapping key the installation
 knows. The installation keeps a set of key canaries in the metadata store, one

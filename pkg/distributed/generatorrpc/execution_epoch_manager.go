@@ -364,7 +364,7 @@ func (manager *executionEpochManager) finalizeClaimLocked(service *Service, gene
 		expiresAt:         manager.executionExpiresAt,
 	}
 	if !accepted {
-		decision.errorMessage = "execution generation changed or fencing did not complete"
+		decision.errorMessage = ExecutionGenerationFencingIncompleteMessage
 	}
 	return decision
 }

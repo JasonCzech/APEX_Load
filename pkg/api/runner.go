@@ -813,6 +813,14 @@ type ManagedTest struct {
 	evacuationQuarantineRetries     int
 	evacuationQuarantineNextRetryAt *time.Time
 	adoptedResume                   *adoptedRunResume
+	// runAdoptionPass marks a run the Phase A pass in flight has taken as a
+	// candidate (adoptOrphanedRuns sets and clears it under tr.mu). Until the
+	// pass ends, no reload or durable read replaces or refreshes the object:
+	// the pass writes the run's new execution term and intent to the store
+	// before it records them here, so a row read meanwhile looks like another
+	// identity, and a replacement would leave the pass binding an object no
+	// longer in tr.tests while its generators run the adopted load.
+	runAdoptionPass *runAdoptionPassMark
 	// stageScheduleResume makes stage schedules started after adoption
 	// fast-forward to the run clock instead of replaying from stage 0.
 	stageScheduleResume bool

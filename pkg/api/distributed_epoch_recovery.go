@@ -57,7 +57,10 @@ const metricsStreamExecutionGenerationFencedMessage = "metrics stream execution 
 //
 // Both local start staging and the durable transaction must agree before the
 // old term ends. Runs still live on generators that did not lapse block both
-// ways unless the new term adopts them.
+// ways unless the new term adopts them. A run held awaiting stop proof (no
+// runtime or generator handle here) blocks the idle release, which the store
+// refuses for any active run, but never the rotation, which permits it
+// (heldRunAwaitingProofLocked).
 func (tr *TestRunner) recoverExpiredGeneratorEpoch(ctx context.Context, generation uint64, owner string, renewalErr error) bool {
 	if tr == nil || tr.leadership == nil || !tr.durableExecutionFence || ctx.Err() != nil {
 		return false
@@ -149,7 +152,8 @@ func (tr *TestRunner) fleetIdleForExecutionTermReleaseLocked() bool {
 //
 // It returns the runs to mark for continuity handoff (adopted at the new
 // generation, as a successor would), the ids of every active run the durable
-// transaction may see (those plus the runs whose load is already stopped), and
+// transaction may see (those plus the runs whose load is already stopped and
+// the runs held awaiting stop proof, heldRunAwaitingProofLocked), and
 // false when any run must keep the current term:
 //
 //   - a start in flight (STARTING, INITIALIZING, SHAKEOUT, unknown status);
@@ -165,7 +169,7 @@ func (tr *TestRunner) fleetIdleForExecutionTermReleaseLocked() bool {
 // touched reports whether any active run has a live participant on a lapsed
 // generator, that is, whether the lapse affects running work at all.
 func (tr *TestRunner) termRotationRunsLocked(generation uint64, expired map[string]struct{}) (handoff []*ManagedTest, permitted []string, touched bool, ok bool) {
-	handoff, permitted, _, touched, ok = tr.termRotationRunsWithPreparedLocked(generation, expired)
+	handoff, permitted, _, _, touched, ok = tr.termRotationRunsWithPreparedLocked(generation, expired)
 	if ok && len(tr.preparedRunsWaitingLocked()) > 0 {
 		return nil, nil, false, false
 	}
@@ -190,9 +194,18 @@ func (tr *TestRunner) preparedRunsWaitingLocked() []*ManagedTest {
 // placement; it cannot be handed over, and the rotation must not wait out its
 // preparation's TTL, so the caller fails it before rotating (review round 4,
 // M2).
-func (tr *TestRunner) termRotationRunsWithPreparedLocked(generation uint64, expired map[string]struct{}) (handoff []*ManagedTest, permitted []string, prepared []*ManagedTest, touched bool, ok bool) {
+//
+// A run held awaiting stop proof (heldRunAwaitingProofLocked) is permitted
+// too, and listed in held: it has no runtime and no generator handle here, so
+// the term commands none of its load, and its outcome waits on proof that
+// holds just as well under the next generation (the settle loop, the
+// attestation, or the next term's adoption of it). Without this, one held run
+// refused every rotation, so a later lapse left the fleet unusable until an
+// administrator attested it (re-review MEDIUM).
+func (tr *TestRunner) termRotationRunsWithPreparedLocked(generation uint64, expired map[string]struct{}) (handoff []*ManagedTest, permitted []string, held []string, prepared []*ManagedTest, touched bool, ok bool) {
 	handoff = make([]*ManagedTest, 0)
 	permitted = make([]string, 0)
+	held = make([]string, 0)
 	prepared = make([]*ManagedTest, 0)
 	for _, test := range tr.tests {
 		if test == nil {
@@ -202,17 +215,22 @@ func (tr *TestRunner) termRotationRunsWithPreparedLocked(generation uint64, expi
 			prepared = append(prepared, test)
 			continue
 		}
+		if tr.heldRunAwaitingProofLocked(test, generation) {
+			held = append(held, test.ID)
+			permitted = append(permitted, test.ID)
+			continue
+		}
 		switch test.Status {
 		// SCHEDULED and RESERVED hold no runtime yet; the new term picks them
 		// up like any successor. (The idle release keeps refusing them.)
 		case "DRAFT", "PENDING", "QUEUED", "SHAKEOUT_REVIEW", "COMPLETE", "FAILED", "ABORTED", "SCHEDULED", "RESERVED":
 			if test.remoteClient != nil || len(test.remoteClientsByTarget) != 0 ||
 				len(test.remoteArchiveClientsByTarget) != 0 || test.remoteLifecycleCancel != nil {
-				return nil, nil, nil, false, false
+				return nil, nil, nil, nil, false, false
 			}
 		case "RUNNING", "PAUSED", "STOPPING":
 			if test.remoteFinalizing {
-				return nil, nil, nil, false, false
+				return nil, nil, nil, nil, false, false
 			}
 			if liveParticipantOnLapsedGeneratorLocked(test, expired) {
 				touched = true
@@ -223,14 +241,14 @@ func (tr *TestRunner) termRotationRunsWithPreparedLocked(generation uint64, expi
 				continue
 			}
 			if !participantsAllOnLapsedGeneratorsLocked(test, expired) {
-				return nil, nil, nil, false, false
+				return nil, nil, nil, nil, false, false
 			}
 			permitted = append(permitted, test.ID)
 		default:
-			return nil, nil, nil, false, false
+			return nil, nil, nil, nil, false, false
 		}
 	}
-	return handoff, permitted, prepared, touched, true
+	return handoff, permitted, held, prepared, touched, true
 }
 
 // liveParticipantOnLapsedGeneratorLocked reports whether any live generator
@@ -269,6 +287,55 @@ func participantsAllOnLapsedGeneratorsLocked(test *ManagedTest, expired map[stri
 	return live > 0
 }
 
+// heldRunAwaitingProofLocked reports an active run that waits only for proof
+// that its generators stopped it (or an administrator's attestation), with
+// nothing of it running under this term here: no runtime, no generator handle,
+// no adoption pending or in flight, not finalizing. That is a run held as
+// interrupted (a fail-policy run acquisition reconcile could not adopt, or a
+// continue-policy run this term failed to adopt, HA-07), an interrupted
+// evacuation awaiting its fence proof, or a Phase A hold of this generation
+// whose write is still being retried (the run still RUNNING). The caller holds
+// tr.mu.
+//
+// Such a run never blocks a term rotation: any load it still has runs under
+// an older generation (or under this one, adopted then unbound), which the new
+// generation's first claims fence; its proof and attestation work under the
+// new term as under this one (the new term's settle loop proves it by epoch
+// claims, or its Phase A adopts a continue-policy run again and stops it), and
+// a hold retry of this generation ends with the term, leaving the run to the
+// new term, as for a successor controller.
+func (tr *TestRunner) heldRunAwaitingProofLocked(test *ManagedTest, generation uint64) bool {
+	if test == nil || !runAdoptionStatus(test.Status) || test.cancel != nil || test.executionCtx != nil || test.multiEngine != nil ||
+		test.adoptedResume != nil || test.runAdoptionPass != nil || test.remoteFinalizing ||
+		test.remoteClient != nil || len(test.remoteClientsByTarget) != 0 || len(test.remoteArchiveClientsByTarget) != 0 ||
+		test.remoteLifecycleCancel != nil {
+		return false
+	}
+	if interruptedDistributedRunLocked(test) || interruptedEvacuationAwaitingProofLocked(test) {
+		return true
+	}
+	return tr.holdRetryRegisteredForGenerationLocked(test, generation)
+}
+
+// holdRetryRegisteredForGenerationLocked reports a Phase A hold, or an
+// evacuation hold, of generation registered for this exact run object, whose
+// write may still be retrying. The caller holds tr.mu (taken before either
+// registry's lock everywhere).
+func (tr *TestRunner) holdRetryRegisteredForGenerationLocked(test *ManagedTest, generation uint64) bool {
+	tr.runAdoptionHoldMu.Lock()
+	entry := tr.runAdoptionHolds[test.ID]
+	adoptionHold := entry != nil && entry.test == test && entry.term.generation == generation
+	tr.runAdoptionHoldMu.Unlock()
+	if adoptionHold {
+		return true
+	}
+	tr.evacuationHoldsMu.Lock()
+	h := tr.evacuationHolds[test.ID]
+	evacuationHold := h != nil && h.test == test && h.term.generation == generation
+	tr.evacuationHoldsMu.Unlock()
+	return evacuationHold
+}
+
 // rotateLapsedExecutionTermLocked marks the runs the new term adopts, then
 // rotates the term. The caller holds the withLapsedEpochRecoveryLocks locks.
 //
@@ -276,7 +343,9 @@ func participantsAllOnLapsedGeneratorsLocked(test *ManagedTest, expired map[stri
 // this term's generation lapsed earlier in the term (keeper passes and fenced
 // metrics streams). With requireImpact, a rotation that would only re-adopt
 // healthy runs is refused: the lapsed generator stays unusable until the lapse
-// touches a run, the fleet has no usable generator, or nothing is active.
+// touches a run, the fleet has no usable generator, or nothing is active. A
+// run held awaiting stop proof is not active work for this purpose: it has no
+// load this term commands.
 func (tr *TestRunner) rotateLapsedExecutionTermLocked(ctx context.Context, generation uint64, owner string, expired map[string]struct{}, requireImpact bool) bool {
 	backend, distributed := tr.execution.(*distributedExecutionBackend)
 	if !distributed {
@@ -286,8 +355,8 @@ func (tr *TestRunner) rotateLapsedExecutionTermLocked(ctx context.Context, gener
 	for target := range expired {
 		evidence[target] = struct{}{}
 	}
-	handoff, permitted, prepared, touched, ok := tr.termRotationRunsWithPreparedLocked(generation, evidence)
-	if !ok || (requireImpact && len(permitted) > 0 && !touched) {
+	handoff, permitted, held, prepared, touched, ok := tr.termRotationRunsWithPreparedLocked(generation, evidence)
+	if !ok || (requireImpact && len(permitted) > len(held) && !touched) {
 		return false
 	}
 	if len(prepared) > 0 {

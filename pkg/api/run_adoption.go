@@ -51,6 +51,13 @@ const (
 	// see claimRunAdoptions. Reverse (tunnel) generators keep the whole pass,
 	// since they may still be reconnecting.
 	runAdoptionTargetClaimBudget = 4 * time.Second
+	// A generator that applied a claim but is still fencing older work
+	// (generatorEpochFencingIncomplete) is asked again after
+	// runAdoptionFencingRetryDelay, the delay doubling up to
+	// runAdoptionFencingRetryMaxDelay, for as long as the pass lasts: a
+	// fenced run's drain takes a few seconds.
+	runAdoptionFencingRetryDelay    = 250 * time.Millisecond
+	runAdoptionFencingRetryMaxDelay = time.Second
 	// runAdoptionStepFloor is the least time the steps after a claim pass
 	// (capacity confirmations, evacuation commits, stops) get, however long
 	// the pass took. They are bounded by the lease deadline as well.
@@ -264,14 +271,22 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 	if !ok {
 		return nil
 	}
-	tr.mu.RLock()
+	// The candidates are chosen and marked as this pass's in one critical
+	// section: from then on no reload or durable read replaces them
+	// (runAdoptionPass), so the objects the pass prepares, claims and binds
+	// stay the ones in tr.tests. The marks are cleared when the pass returns.
+	pass := &runAdoptionPassMark{}
+	tr.mu.Lock()
 	tests := make([]*ManagedTest, 0)
 	for _, test := range tr.tests {
-		if test.executionCtx == nil && test.cancel == nil && test.adoptedResume == nil && tr.isRunAdoptionCandidate(test) {
+		if test.executionCtx == nil && test.cancel == nil && test.adoptedResume == nil && test.runAdoptionPass == nil && tr.isRunAdoptionCandidate(test) {
+			test.runAdoptionPass = pass
 			tests = append(tests, test)
 		}
 	}
-	tr.mu.RUnlock()
+	tr.mu.Unlock()
+	// A clone: the filter below reorders tests in place.
+	defer tr.endRunAdoptionPass(slices.Clone(tests), pass)
 	// A run an earlier pass of this term deferred, whose hold is still being
 	// written, is that hold's: the earlier pass offered it to no generator,
 	// so it is not adopted now (runAdoptionHoldRetry, or the evacuation hold
@@ -1346,6 +1361,11 @@ func (b *distributedExecutionBackend) claimRunAdoptions(ctx context.Context, byT
 			var client generatorClient
 			var claim generatorrpc.ExecutionEpochResult
 			var err error
+			// A generator that answered at all (accepted, refused, or not
+			// fenced yet) is not the one that is gone.
+			var answeredOnce sync.Once
+			markAnswered := func() { answeredOnce.Do(func() { answered.Add(1) }) }
+			fencingRetryDelay := runAdoptionFencingRetryDelay
 			if !acquire() {
 				// The pass ended before a slot was free: no claim was sent,
 				// so the generator did not answer and is not dialled again.
@@ -1368,19 +1388,33 @@ func (b *distributedExecutionBackend) claimRunAdoptions(ctx context.Context, byT
 					claim, err = claimGeneratorExecutionEpochWithAdoptions(ctx, client, generation, ownerID, leaseDeadline, b.generatorEpochKeeperTransit(), adoptions)
 					release()
 					firstEnded()
-					if err == nil || ctx.Err() != nil || !runAdoptionClaimUnanswered(err) {
+					unanswered := err != nil && runAdoptionClaimUnanswered(err)
+					if !unanswered {
+						markAnswered()
+					}
+					fencing := err != nil && generatorEpochFencingIncomplete(err, generation)
+					if err == nil || ctx.Err() != nil || (!unanswered && !fencing) {
 						break
 					}
-					if !reverse && time.Since(started) >= runAdoptionTargetClaimBudget && total > 1 && answered.Load() == int32(total-1) {
+					if unanswered && !reverse && time.Since(started) >= runAdoptionTargetClaimBudget && total > 1 && answered.Load() == int32(total-1) {
 						// Every other generator has answered and this one has
 						// had its claim budget: it is the one that is gone, and
 						// waiting longer would only hold admission for it.
 						break
 					}
-					// The reconnect or acknowledgement may lag the first attempt.
-					// Retrying the same token rotation confirms an applied
-					// adoption. A retry waits for every first claim to be sent.
-					if !waitForGeneratorEpochKeeper(ctx, 100*time.Millisecond) {
+					// The reconnect or acknowledgement may lag the first attempt,
+					// or the generator applied the claim but is still draining an
+					// older generation's work (a fenced fail-policy run): it then
+					// answers not accepted until the drain ends. Retrying the
+					// same token rotation confirms an applied adoption, within
+					// the pass's budget. A retry waits for every first claim to
+					// be sent.
+					delay := 100 * time.Millisecond
+					if fencing {
+						delay = fencingRetryDelay
+						fencingRetryDelay = min(2*fencingRetryDelay, runAdoptionFencingRetryMaxDelay)
+					}
+					if !waitForGeneratorEpochKeeper(ctx, delay) {
 						break
 					}
 					for firstPending.Load() > 0 && waitForGeneratorEpochKeeper(ctx, 20*time.Millisecond) {
@@ -1398,7 +1432,7 @@ func (b *distributedExecutionBackend) claimRunAdoptions(ctx context.Context, byT
 			}
 			firstEnded()
 			if err == nil || !runAdoptionClaimUnanswered(err) {
-				answered.Add(1)
+				markAnswered()
 			}
 			if client != nil {
 				if err == nil && !claim.AdoptionSupported {
@@ -1428,6 +1462,19 @@ func (b *distributedExecutionBackend) claimRunAdoptions(ctx context.Context, byT
 	}
 	workers.Wait()
 	return results
+}
+
+// generatorEpochFencingIncomplete reports a generator's answer that it applied
+// a claim of generation but cannot acknowledge it yet, because older work is
+// still being fenced (generatorrpc.ExecutionGenerationFencingIncompleteMessage).
+// The generator expects the same claim again; any adoption it carried is
+// already applied there, and the retry confirms it.
+func generatorEpochFencingIncomplete(err error, generation uint64) bool {
+	return anyErrorInTree(err, func(candidate error) bool {
+		rejection, ok := candidate.(*generatorExecutionEpochRejection)
+		return ok && rejection.generation == generation && rejection.currentGeneration == generation &&
+			rejection.message == generatorrpc.ExecutionGenerationFencingIncompleteMessage
+	})
 }
 
 // runAdoptionClaimUnanswered reports a claim that ended without an answer
@@ -1595,6 +1642,12 @@ func (tr *TestRunner) installAdoptedRun(ctx context.Context, b *distributedExecu
 			_ = client.Close()
 		}
 		slog.Warn("adopted run changed before its handles were installed", "test_id", test.ID, "error", err)
+		// Its generators adopted it under this term's token: never leave it
+		// active with no owner. Hold it as interrupted, so the settle loop
+		// replays this term's adoption and stops what it finds (or an
+		// administrator attests it), and it ends FAILED.
+		tr.holdUnboundRunAdoption(test, executionLeaseTerm{ownerID: ownerID, generation: generation}, "",
+			fmt.Errorf("its generators adopted it, but its handles could not be installed: %w", err))
 		return
 	}
 	// Re-arm under the new term so a second failover can adopt the run again.
@@ -1687,11 +1740,9 @@ func (tr *TestRunner) bindRunAdoptionOutcome(b *distributedExecutionBackend, tes
 		// settle loop and the attestation for the rest of the term. Hold it
 		// as interrupted with the decided outcome; when this term's lease is
 		// already gone the write fails and the next term adopts it again.
-		reason := adoptedRunStopUncertaintyMessage(&adoptedRunResume{finishStatus: status, finishMessage: message},
-			fmt.Errorf("the run could not be bound to this controller term: %w", err))
-		if holdErr := tr.holdInterruptedDistributedRun(test, reason); holdErr != nil {
-			slog.Warn("run that could not be bound was not held as interrupted either; the next term adopts it", "test_id", test.ID, "error", holdErr)
-		}
+		cause := fmt.Errorf("the run could not be bound to this controller term: %w", err)
+		reason := adoptedRunStopUncertaintyMessage(&adoptedRunResume{finishStatus: status, finishMessage: message}, cause)
+		tr.holdUnboundRunAdoption(test, executionLeaseTerm{ownerID: ownerID, generation: generation}, reason, cause)
 	}
 }
 
