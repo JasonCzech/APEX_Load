@@ -336,23 +336,26 @@ value and mapping explanation. Optional `reason` metadata distinguishes
 of inactivity. Unverified `DisableAED` and `AedUtf8Values` remain review-required.
 
 For native HTTP-family scripts, `EnableSnapshotsInReplay=1` imports as
-`config.results.message_detail` with `mode: sampled`, `sample_rate: 1`,
-`max_items: 128`, `max_item_bytes: 1048576`, and `max_total_bytes: 16777216`.
-Explicit zero selects `errors` and does not change the independent
-`config.error_handling.snapshot_on_error` policy. `SaveSnapshotResources`
-imports as optional `include_resources`; explicit false is preserved. Missing
-or conflicting capture selectors do not enable capture.
+`config.results.message_detail` with `mode: errors`, `max_items: 128`,
+`max_item_bytes: 1048576`, and `max_total_bytes: 16777216` (not `sampled`, so
+imported scripts can be saved into scenarios and launched without enabling the
+project `successful_message_detail` feature flag). Explicit zero selects `off`
+and does not change the independent `config.error_handling.snapshot_on_error`
+policy. `SaveSnapshotResources` imports as optional `include_resources`;
+explicit false is preserved. Missing or conflicting capture selectors do not
+enable capture.
 
 This policy applies to debugger replay and load-test archives. Debugger reports
 enforce the configured snapshot item and byte limits; exhausted capture budgets
 omit snapshots with `not_retained` evidence state while execution continues.
-Switching the debugger to failures-only capture preserves resource preferences
-and retention limits. Load-test launches
-still require the existing project `successful_message_detail` feature flag
-for sampled/adaptive capture. It captures only
-resources the replay already fetches, including cached and failed exchanges.
-It does not turn on resource discovery, fetch additional URLs, or affect outcome
-policies. Captured resources appear beneath the parent action snapshot.
+Interactive Script Debugger runs use Diagnostic capture by default (enabling
+full exchange capture for the debug session while preserving
+`include_resources`), while opting into `sampled` or `adaptive` mode in Runtime
+Settings for load-test launches still requires the existing project
+`successful_message_detail` feature flag. Capture records only resources the
+replay already fetches, including cached and failed exchanges. It does not turn
+on resource discovery, fetch additional URLs, or affect outcome policies.
+Captured resources appear beneath the parent action snapshot.
 
 Resources share the parent evidence envelope and operator-owned limits. Resource
 capture additionally caps a parent at 80 entries and the smaller of one quarter

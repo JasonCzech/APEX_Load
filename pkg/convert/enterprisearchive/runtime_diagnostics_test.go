@@ -34,7 +34,7 @@ func TestAccRuntimeDiagnosticsProfile(t *testing.T) {
 	}
 	cfg := result.Script.Config
 	detail := cfg.Results.MessageDetail
-	if detail == nil || detail.Mode != "sampled" || detail.SampleRate != 1 || detail.IncludeResources == nil || !*detail.IncludeResources || detail.MaxItems != 128 || detail.MaxItemBytes != 1<<20 || detail.MaxTotalBytes != 16<<20 {
+	if detail == nil || detail.Mode != "errors" || detail.SampleRate != 0 || detail.IncludeResources == nil || !*detail.IncludeResources || detail.MaxItems != 128 || detail.MaxItemBytes != 1<<20 || detail.MaxTotalBytes != 16<<20 {
 		t.Fatalf("capture policy: %+v", detail)
 	}
 	if cfg.ErrorHandling.SnapshotOnError {
@@ -90,8 +90,8 @@ func TestSnapshotPolicyPreservesFalseAndConflicts(t *testing.T) {
 		want      bool
 		mode      string
 	}{
-		{"explicit off", "EnableSnapshotsInReplay=0\nSaveSnapshotResources=0", true, "errors"},
-		{"on", "EnableSnapshotsInReplay=1\nSaveSnapshotResources=0", true, "sampled"},
+		{"explicit off", "EnableSnapshotsInReplay=0\nSaveSnapshotResources=0", true, "off"},
+		{"on", "EnableSnapshotsInReplay=1\nSaveSnapshotResources=0", true, "errors"},
 		{"missing parent", "SaveSnapshotResources=1", false, ""},
 		{"invalid", "EnableSnapshotsInReplay=invalid\nSaveSnapshotResources=1", false, ""},
 		{"conflict", "EnableSnapshotsInReplay=1\nenablesnapshotsinreplay=0\nSaveSnapshotResources=1", false, ""},
@@ -108,7 +108,7 @@ func TestSnapshotPolicyPreservesFalseAndConflicts(t *testing.T) {
 			if detail == nil {
 				return
 			}
-			if detail.Mode != tc.mode || detail.IncludeResources == nil || *detail.IncludeResources {
+			if detail.Mode != tc.mode || detail.SampleRate != 0 || detail.IncludeResources == nil || *detail.IncludeResources {
 				t.Fatal(detail)
 			}
 			raw, _ := json.Marshal(dst)
@@ -169,7 +169,7 @@ func TestSnapshotConflictsRemainIndependentAndReviewable(t *testing.T) {
 			if (policy != nil) != tc.wantCapture {
 				t.Fatalf("capture policy lost: %+v", policy)
 			}
-			if policy != nil && (policy.Mode != "sampled" || policy.SampleRate != 1 || policy.IncludeResources != nil) {
+			if policy != nil && (policy.Mode != "errors" || policy.SampleRate != 0 || policy.IncludeResources != nil) {
 				t.Fatalf("conflict guessed a policy: %+v", policy)
 			}
 			files := map[string]string{"default.cfg": content}
