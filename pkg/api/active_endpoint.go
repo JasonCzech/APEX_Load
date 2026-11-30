@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -48,7 +49,7 @@ type ExecutionReadinessResponse struct {
 // readiness endpoint. Followers remain ready for dashboard and read-only API
 // traffic, while the active EndpointSlice and operators can verify that only an
 // admitted leader is eligible for CI/execution mutations.
-func (s *Server) handleExecutionReadiness(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleExecutionReadiness(w http.ResponseWriter, r *http.Request) {
 	leader := s.isExecutionLeader()
 	configured, published := s.activeExecutionEndpointState()
 	ready := leader && (!configured || published)
@@ -79,9 +80,60 @@ func (s *Server) handleExecutionReadiness(w http.ResponseWriter, _ *http.Request
 	}
 	if s != nil {
 		response.CapacityReconciliationPending = s.capacitySweep.pendingCount()
-		response.ExecutionLease = s.observeExecutionLease()
+		if lease := s.observeExecutionLease(); lease != nil {
+			view := *lease
+			if !s.executionReadinessCallerAuthenticated(r) {
+				// The route is public (probes, the EndpointSlice): an anonymous
+				// caller sees the lease's state and generation only, never which
+				// controller holds it or when its term began and ends.
+				view = view.withoutHolder()
+			}
+			response.ExecutionLease = &view
+		}
 	}
 	writeJSON(w, status, response)
+}
+
+// executionReadinessCallerAuthenticated reports whether r carries a principal
+// the API's auth middleware would authenticate: a valid API key, session or
+// trusted-proxy identity, a dev-preview user, or any caller while
+// authentication is off (a bypass mode, where every authenticated route,
+// controller identities included, is open to every caller as well). The
+// execution-readiness route stays public, so this never refuses, writes or
+// audits anything: a missing or failed credential is simply anonymous. A
+// request with no credential material at all is anonymous without a store
+// read, so probes cost nothing extra.
+func (s *Server) executionReadinessCallerAuthenticated(r *http.Request) bool {
+	if s == nil || r == nil {
+		return false
+	}
+	options := authMiddlewareOptions{localAuthGeneration: s.activeLocalAuthGeneration}
+	settings, err := options.requestSettings(r, s.authSettingsForRequest, s.store)
+	if err != nil {
+		return false
+	}
+	if resolution, _, ok := devPreviewResolutionForRequest(settings, r); ok {
+		return resolution.User != nil
+	}
+	if isAuthBypassMode(settings.Mode) {
+		return true
+	}
+	if !requestCarriesCredentialMaterial(r, settings) {
+		return false
+	}
+	resolution, err := options.resolveRequestAuth(r, settings, s.store)
+	return err == nil && (resolution.User != nil || resolution.ServiceAccount != nil)
+}
+
+// requestCarriesCredentialMaterial reports whether r has anything
+// resolveRequestAuth could authenticate: an API key or bearer token, a cookie
+// (OIDC, Entra and local sessions) or the trusted-proxy identity header.
+func requestCarriesCredentialMaterial(r *http.Request, settings AuthSettings) bool {
+	if extractAPIKey(r) != "" || strings.TrimSpace(r.Header.Get("Authorization")) != "" || len(r.Cookies()) > 0 {
+		return true
+	}
+	header := strings.TrimSpace(settings.UserHeader)
+	return header != "" && strings.TrimSpace(r.Header.Get(header)) != ""
 }
 
 func (s *Server) activeExecutionEndpointState() (configured bool, published bool) {

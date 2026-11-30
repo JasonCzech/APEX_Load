@@ -350,9 +350,12 @@ bindings and allocations, reverse generator connections, and the other
 execution mutations) that reaches a replica that is not the admitted leader
 (a follower, or a new leader still recovering) answers `503` with
 `Retry-After: 1` and the body
-`{"error": "...", "code": "not_execution_leader"}` (a start also names its
-`test_id`). Retry it, against the active controller if another one leads; the
-request changed nothing. The replica's access log records each such refusal
+`{"error": "...", "code": "not_execution_leader"}` (a start, a CI run start,
+a run's telemetry policy change and an interrupted-run resolution also name
+the `test_id`). A request that passed the leader check but finds the replica
+no longer leading part-way (a CI run abort, a dataset import, a telemetry
+policy change) gives the same answer. Retry it, against the active controller
+if another one leads; the request changed nothing. The replica's access log records each such refusal
 at `INFO` (`http request` with `status=503` and `code=not_execution_leader`),
 never at `ERROR` or as an internal server error; every other `5xx` is still
 logged at `ERROR`. Reads are served by every replica.
@@ -739,21 +742,37 @@ run's continuity history for adopted generations and observation gaps. Every
 replica's answer also names the lease as the lease store records it, under
 `execution_lease`: `state` (`held`; `expired` once the last holder's term
 ended or lapsed and no controller holds it yet; `absent` when no controller
-ever held it; `unavailable` when the lease store could not be read), `holder`
-(the controller identity: `APEXLOAD_CONTROLLER_ID`, or the host name and an
-instance ID; never the owner token that fences its writes), `holder_is_self`,
-`generation` (the term), `acquired_at`, `expires_at` and `observed_at`. Give
-every replica its own `APEXLOAD_CONTROLLER_ID`, or leave it unset, so the
-holder names one controller. The route is unauthenticated, so it names the
-leader's controller identity (its host name, or `APEXLOAD_CONTROLLER_ID`) to
-any caller that can reach it, as the ingress and load-balancer health checks
-must. The lease row is read at most once a second,
+ever held it; `unavailable` when the lease store could not be read),
+`generation` (the term) and `observed_at` for every caller; and, for an
+authenticated caller only, `holder` (the controller identity:
+`APEXLOAD_CONTROLLER_ID`, or the host name and an instance ID; never the owner
+token that fences its writes), `holder_is_self`, `acquired_at` and
+`expires_at`. Give every replica its own `APEXLOAD_CONTROLLER_ID`, or leave it
+unset, so the holder names one controller. The route itself stays
+unauthenticated, as the ingress, load-balancer and EndpointSlice checks need:
+an anonymous caller, or one whose credential (API key, session or
+trusted-proxy identity) does not authenticate, gets the same status and the
+lease's `state` and `generation` but no controller identity or term times;
+send the credentials you use for the API (for example
+`Authorization: Bearer <api key>`) to see the holder. With authentication off
+(`dev` or `disabled` mode) every caller counts as authenticated, as on every
+other route. `execution_leader` is computed live for each answer, while
+`execution_lease` comes from the shared read below and can be up to a second
+old: for about a second after a takeover or a step-down the two can disagree
+(a new leader can answer `execution_leader: true` with `state` `expired` and
+the previous holder's identity and generation, and a replica that just stepped
+down can answer `false` while `execution_lease` still shows itself holding).
+Read the pair again after a second before acting on a mismatch. The lease row is read at most once a second,
 with a 500 ms bound, and the read never changes the readiness status: a
 follower answering while the leader recovers, or while the lease store is
 unreachable, answers exactly as before with `state` `unavailable` in the
 second case. The same values are exported as `apexload_execution_leader`,
 `apexload_execution_lease_observed`, `apexload_execution_lease_generation` and
-`apexload_execution_lease_holder` (see [Observability integrations](OBSERVABILITY_INTEGRATIONS.md)). Missing
+`apexload_execution_lease_holder` (see [Observability integrations](OBSERVABILITY_INTEGRATIONS.md)),
+whose `holder` label names the controller identity to any scraper:
+`GET /metrics` is not behind the API's authentication, so protect it with
+`APEXLOAD_METRICS_TOKEN` and/or a dedicated `APEXLOAD_METRICS_ADDR` listener
+restricted by NetworkPolicy. Missing
 observations remain gaps, not zero load. Autonomous generator-driven phases
 (`ramp_up`, `target_duration`, `ramp_down`, pre/post resource baselines, and
 duration completion) continue through the orphan gap, whereas controller-driven

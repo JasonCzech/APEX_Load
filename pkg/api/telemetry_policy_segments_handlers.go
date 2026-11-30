@@ -63,7 +63,9 @@ func (s *Server) handleAppendTelemetryPolicySegment(w http.ResponseWriter, r *ht
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			writeError(w, http.StatusNotFound, "test not found")
-		case errors.Is(err, errNotExecutionLeader), errors.Is(err, errRunPolicyStoreUnavailable):
+		case errors.Is(err, errNotExecutionLeader):
+			writeNotExecutionLeader(w, testID, err)
+		case errors.Is(err, errRunPolicyStoreUnavailable):
 			writeError(w, http.StatusServiceUnavailable, err.Error())
 		case errors.Is(err, errTelemetrySegmentState), errors.Is(err, errTelemetrySegmentRequestReused), errors.Is(err, errRunPolicyConfiguration):
 			writeError(w, http.StatusConflict, err.Error())
