@@ -599,13 +599,19 @@ decrypt with it.
 
 The first controller to start records the first canary, after trying its keys
 on what the installation already sealed: what stored runs sealed (active runs'
-adoption tokens first, at most 16 items), the two newest wrapped data keys of
-each other store the same key seals (at most 16 in all: encrypted project and
+adoption tokens first, at most 16 items), up to two wrapped data keys of each
+other store the same key seals (at most 16 in all: encrypted project and
 application secrets, unexpired protected-source sessions, business keys, run
 and project live tables, and cluster and cloud connection credentials), and the
-authoring receipt key. Only the wrapped data keys are opened, never the values
-they seal, and the whole probe is bounded to a minute (a probe that runs out of
-time is retried like a key service that cannot be reached). Import artifacts
+authoring receipt key. Each store is sampled from a fixed window of its rows
+read through an index (64 rows in primary-key order, 8 for run live tables, of
+which only the first 4 KiB of the seed metadata is read; the 64 sessions
+expiring last), never from a scan of the whole table, so the cost does not grow
+with the installation; a store whose window holds no wrapped key contributes
+nothing. Each store's read is bounded to 5 seconds. Only the wrapped data keys
+are opened, never the values they seal, and the whole probe is bounded to a
+minute (a probe that runs out of time is retried like a key service that cannot
+be reached). Import artifacts
 (files under the protected import root) and the AI agent and administrator
 support credentials are not sampled. What a
 run sealed is its adoption token, its sealed pinned secrets' key, and the tokens
@@ -621,8 +627,21 @@ skipped. An installation that upgrades with only fail-policy run history (no
 sealed adoption tokens) is therefore still judged by its stored secrets and
 credentials: a replica with the wrong key that checks first is refused instead
 of defining the installation's key. Either this controller has the
-wrong key, or the installation's key was replaced on purpose and the old data is
-unreadable, which only a rebind (below) accepts. When some of the data opens, an
+wrong key, or the data tried was sealed under a key the installation no longer
+configures. The second happens without anything being wrong when an
+installation with no canary yet rotated its key earlier and then dropped the old
+key: items sealed once and never sealed again (a project's business key, a
+cluster or cloud connection credential not edited since, a secret not changed
+since) still need the old key, and if the sample holds only such items nothing
+opens. That data is already unreadable with the configured keys; the check only
+reports it. If the old key still exists, configure it as the previous key
+(`APEXLOAD_WRAPPING_PREVIOUS_MASTER_KEY`,
+`APEXLOAD_WRAPPING_PREVIOUS_KEY_VAULT_KEY_ID` or
+`APEXLOAD_WRAPPING_PREVIOUS_KMS_KEY_ID`): the data opens again and the check
+passes. If it is gone, a rebind (below) records the configured key as the
+installation's key; it opens, re-seals and deletes nothing, so the old items stay
+unreadable until they are re-entered (secrets, connection credentials) or
+recreated. When some of the data opens, an
 ended run's token, a stored item or any other item that refuses the key only
 logs a warning.
 Only an active run's own adoption token refuses a key on its own: it is sealed
@@ -655,8 +674,9 @@ as is a single-active controller (no `APEXLOAD_CONTROLLER_HA`), which makes no
 wrapping key check at all. A controller without a key that contends keeps
 checking every 30 seconds: once a keyed controller records a canary, it stops
 contending (a leading one steps down). To run an HA installation without a key
-on purpose, accepting that what its key sealed can no longer be opened, stop
-the other controllers and start one without a key once with
+on purpose (no controller without the key can open what the key sealed; the
+rebind changes no sealed data), stop the other controllers and start one
+without a key once with
 `APEXLOAD_WRAPPING_KEY_REBIND=1`: the canaries are replaced by a keyless marker
 that lets controllers without a key contend, until a keyed controller's first
 check records a canary over it.
@@ -694,8 +714,11 @@ old key configured as the previous key for as long as data it sealed exists.
 
 A rebind replaces the canaries with one for the active key (and one for the
 previous key, if configured): use it to clear a full set, or when the
-installation's key was replaced on purpose, accepting that what the old key
-sealed can no longer be opened. Stop the other controllers and start one with
+installation's key was replaced on purpose and the old key is gone. A rebind
+records keys only: it opens, re-seals and deletes no sealed data. What only a
+key that is no longer configured opens was unreadable before the rebind and
+stays so after it; keep the old key as the previous key instead if you still
+have it. Stop the other controllers and start one with
 `APEXLOAD_WRAPPING_KEY_REBIND=1`: the first check of that process that completes
 applies it (a check that cannot reach the key service does not use it up).
 Unset the variable afterwards; while it is set the controller warns and the
