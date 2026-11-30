@@ -91,6 +91,13 @@ const (
 	// up to 2*sealedKeySampleSeedWindow of them (about 8 MiB). Project live
 	// table instances hold no seed, only the key.
 	liveTableKeyPrefixChars = 4096
+	// sealedKeySampleMaxWalkWindow bounds a request's WalkWindow, and the
+	// seed walk windows bound it for run live tables: on PostgreSQL a row read
+	// costs its 4 KiB prefix, on SQLite its whole seed metadata (about 1 MiB at
+	// most, one row at a time).
+	sealedKeySampleMaxWalkWindow          = 4096
+	sealedKeySampleSeedWalkWindowPostgres = 256
+	sealedKeySampleSeedWalkWindowSQLite   = 16
 )
 
 // SealedKeySampleStores is how many stores SampleSealedKeys reads, one query
@@ -116,6 +123,13 @@ type SealedKeySampleRequest struct {
 	// First stops at the first store whose windows hold a key: enough to learn
 	// that the installation holds sealed data.
 	First bool
+	// WalkWindow, when larger than a store's walking window, replaces it (at
+	// most sealedKeySampleMaxWalkWindow rows), so a caller that walks every
+	// store to its end takes fewer calls. Run live tables read at most
+	// sealedKeySampleSeedWalkWindowPostgres rows on PostgreSQL and
+	// sealedKeySampleSeedWalkWindowSQLite on SQLite. The tail windows are
+	// unchanged.
+	WalkWindow int
 }
 
 // SealedKeySampleSet is what SampleSealedKeys found, and where each walking
@@ -376,6 +390,7 @@ func (s *SQLiteStore) SampleSealedKeys(ctx context.Context, request SealedKeySam
 		if err := ctx.Err(); err != nil {
 			return SealedKeySampleSet{}, err
 		}
+		query.walkWindow = sealedKeySampleWalkWindowFor(query, request.WalkWindow, s.db.dialect)
 		found, next, err := s.sampleSealedKeys(ctx, query, now, request.PerSource, request.Cursors[query.source])
 		if err != nil {
 			return SealedKeySampleSet{}, fmt.Errorf("sample the %s store: %w", strings.ReplaceAll(string(query.source), "_", " "), err)
@@ -391,6 +406,22 @@ func (s *SQLiteStore) SampleSealedKeys(ctx context.Context, request SealedKeySam
 		}
 	}
 	return set, nil
+}
+
+// sealedKeySampleWalkWindowFor is query's walking window for a request whose
+// WalkWindow is requested (see SealedKeySampleRequest.WalkWindow).
+func sealedKeySampleWalkWindowFor(query sealedKeySampleQuery, requested int, dialect storeDialect) int {
+	if query.walkWindow == 0 {
+		return 0
+	}
+	limit := sealedKeySampleMaxWalkWindow
+	if query.source == SealedKeyRunLiveTable {
+		limit = sealedKeySampleSeedWalkWindowSQLite
+		if dialect == storeDialectPostgres {
+			limit = sealedKeySampleSeedWalkWindowPostgres
+		}
+	}
+	return max(query.walkWindow, min(requested, limit))
 }
 
 // sampleSealedKeys runs one store's query and keeps at most perSource of the

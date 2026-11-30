@@ -92,3 +92,12 @@ func TestKeylessRequirementCheckWalksEveryStorePostgres(t *testing.T) {
 		return store
 	})
 }
+
+// HA-05 on PostgreSQL (review round 5): a key that opens nothing records the
+// first canary only once its walk has read every store to its end.
+func TestWrongKeyWalksEveryStoreBeforeTheFirstCanaryPostgres(t *testing.T) {
+	checkWrongKeyWalksEveryStoreBeforeTheFirstCanary(t, func(t *testing.T) *storage.SQLiteStore {
+		store, _, _ := openContentRefreshPostgres(t)
+		return store
+	})
+}

@@ -613,6 +613,8 @@ func checkRotatedInstallationAcceptsItsCurrentKey(t *testing.T, newStore func(t 
 		sealProjectSecrets(t, store, keyA, "project-z", numberedNames("z", 70)...)
 		sealProjectSecrets(t, store, keyB, "project-m", numberedNames("m", 3)...)
 		wrong := probingServer(t, store, keyC)
+		// Windows of 256 rows: the first holds only pre-rotation rows.
+		wrong.wrappingKey.walkWindow = 256
 		for check := range 4 {
 			if err := verifyInstallationWrappingKeyWithProbe(ctx, store, keyC, false, wrong.installationSealedDataProbe); !errors.Is(err, errInstallationWrappingKeyUnverified) || canaryRecorded(store) {
 				t.Fatalf("wrong key at check %d = %v, recorded %v; want an unverified-sealed-data mismatch", check, err, canaryRecorded(store))
@@ -621,6 +623,7 @@ func checkRotatedInstallationAcceptsItsCurrentKey(t *testing.T, newStore func(t 
 		// The first check sees only pre-rotation rows; a recheck walks on to
 		// the newer ones.
 		right := probingServer(t, store, keyB)
+		right.wrappingKey.walkWindow = 256
 		right.wrappingKey.recheck = 20 * time.Millisecond
 		right.leadership = newExecutionLeadership(store, "keyed")
 		if err := verifyInstallationWrappingKeyWithProbe(ctx, store, keyB, false, right.installationSealedDataProbe); !errors.Is(err, errInstallationWrappingKeyUnverified) {
@@ -650,23 +653,45 @@ func TestRotatedInstallationAcceptsItsCurrentKey(t *testing.T) {
 // Review round 3: the walking sample changes on every recheck, so a later
 // check may find no sealed item at all. Evidence a controller found once stays
 // evidence: a key that opened nothing must not record the first canary on a
-// recheck that happened to sample none.
+// recheck that happened to sample none. Review round 5: only a walk of every
+// store that finds no evidence forgets it, as when the unreadable items were
+// removed.
 func TestEvidenceFoundOnceKeepsAWrongKeyRefusedOnAnEmptyRecheck(t *testing.T) {
 	ctx := context.Background()
 	keyA, keyC := testWrappingKey(t, 1, "key-a"), testWrappingKey(t, 3, "key-c")
 	store := testCanaryStore(t)
 	saveFailPolicyRun(t, store, "fail-policy-run")
-	sealProjectSecrets(t, store, keyA, storage.DefaultProjectID, numberedNames("a", 3)...)
+	// 600 cluster connections, one sealed under A in the first window of 256;
+	// the second window holds no sealed item, the third ends the walk.
+	storeClusterConnections(t, store, 600, keyA, 10)
 	wrong := probingServer(t, store, keyC)
-	if err := verifyInstallationWrappingKeyWithProbe(ctx, store, keyC, false, wrong.installationSealedDataProbe); !errors.Is(err, errInstallationWrappingKeyUnverified) || canaryRecorded(store) {
-		t.Fatalf("first check = %v, recorded %v; want an unverified-sealed-data mismatch", err, canaryRecorded(store))
+	wrong.wrappingKey.walkWindow = 256
+	for check := range 5 {
+		if err := verifyInstallationWrappingKeyWithProbe(ctx, store, keyC, false, wrong.installationSealedDataProbe); !errors.Is(err, errInstallationWrappingKeyUnverified) || canaryRecorded(store) {
+			t.Fatalf("check %d = %v, recorded %v; want the wrong key refused at every check, sealed item sampled or not", check, err, canaryRecorded(store))
+		}
 	}
-	// The next check's sample holds no sealed item (modelled by sampling an
-	// empty store); the canaries are still the installation's.
-	wrong.store = testCanaryStore(t)
-	err := verifyInstallationWrappingKeyWithProbe(ctx, store, keyC, false, wrong.installationSealedDataProbe)
-	if !errors.Is(err, errInstallationWrappingKeyUnverified) || canaryRecorded(store) {
-		t.Fatalf("recheck with an empty sample = %v, recorded %v; want the wrong key still refused", err, canaryRecorded(store))
+	// The operator removes the unreadable item: the evidence is forgotten
+	// only once a whole walk finds none, and the key then defines the
+	// installation like any key of an installation with nothing sealed.
+	if deleted, err := store.DeleteClusterConnectionIfUnreferenced("c-010"); err != nil || !deleted {
+		t.Fatalf("delete the sealed connection = %v, %v", deleted, err)
+	}
+	recordedAt := -1
+	for check := range 8 {
+		err := verifyInstallationWrappingKeyWithProbe(ctx, store, keyC, false, wrong.installationSealedDataProbe)
+		if err == nil {
+			recordedAt = check
+			break
+		}
+		if !errors.Is(err, errInstallationWrappingKeyUnverified) {
+			t.Fatalf("check %d after the removal = %v, want still refused until a walk finds no evidence", check, err)
+		}
+	}
+	// The walk in progress at the removal (it had found the item) ends at the
+	// first check, then a whole walk of three windows finds nothing.
+	if recordedAt != 3 || !canaryRecorded(store) {
+		t.Fatalf("recorded at check %d (%v); want once a whole walk found no evidence", recordedAt, canaryRecorded(store))
 	}
 	// A controller that never saw evidence judges its own sample.
 	fresh := probingServer(t, testCanaryStore(t), keyC)
@@ -713,6 +738,7 @@ func checkKeylessRequirementCheckWalksEveryStore(t *testing.T, newStore func(t *
 		saveFailPolicyRun(t, store, "fail-policy-run")
 		storeClusterConnections(t, store, 400, key, 300)
 		probe, _ := keylessServer(t, store, "keyless-probe")
+		probe.wrappingKey.walkWindow = 256
 		reason, walking, err := probe.installationRequiresWrappingKey(ctx, store, false)
 		if err != nil || reason != "" || !walking {
 			t.Fatalf("first step = %q, walking %v, %v; want the walk to go on", reason, walking, err)
@@ -727,6 +753,7 @@ func checkKeylessRequirementCheckWalksEveryStore(t *testing.T, newStore func(t *
 		}
 
 		server, leadership := keylessServer(t, store, "keyless")
+		server.wrappingKey.walkWindow = 256
 		result, stop := awaitInBackground(t, server)
 		defer stop()
 		waitFor(t, "the missing key to be recorded", func() bool {
@@ -747,6 +774,7 @@ func checkKeylessRequirementCheckWalksEveryStore(t *testing.T, newStore func(t *
 		saveFailPolicyRun(t, store, "fail-policy-run")
 		storeClusterConnections(t, store, 400, key)
 		probe, _ := keylessServer(t, store, "keyless-probe")
+		probe.wrappingKey.walkWindow = 256
 		if reason, walking, err := probe.installationRequiresWrappingKey(ctx, store, false); err != nil || reason != "" || !walking {
 			t.Fatalf("first step = %q, walking %v, %v; want the walk to go on", reason, walking, err)
 		}
@@ -754,6 +782,7 @@ func checkKeylessRequirementCheckWalksEveryStore(t *testing.T, newStore func(t *
 			t.Fatalf("second step = %q, walking %v, %v; want no requirement once every store was walked", reason, walking, err)
 		}
 		server, _ := keylessServer(t, store, "keyless")
+		server.wrappingKey.walkWindow = 256
 		result, stop := awaitInBackground(t, server)
 		defer stop()
 		select {
@@ -785,6 +814,7 @@ func TestSealedDataProbeKeepsItsWindowsWhenItFails(t *testing.T) {
 	sealStoredProjectSecret(t, store, key)
 	storeClusterConnections(t, store, 300, key)
 	server := &Server{store: store}
+	server.wrappingKey.walkWindow = 256
 	cursors := func() storage.SealedKeySampleCursors {
 		server.wrappingKey.mu.Lock()
 		defer server.wrappingKey.mu.Unlock()
