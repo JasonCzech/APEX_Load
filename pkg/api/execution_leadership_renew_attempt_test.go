@@ -29,6 +29,7 @@ func TestExecutionLeadershipRenewAttemptTimeouts(t *testing.T) {
 		leader    bool
 		remaining time.Duration
 		latencies []time.Duration
+		cut       time.Duration
 		want      time.Duration
 	}{
 		// Defaults: an attempt bound of 5 s while more than 5 s + the 2 s
@@ -45,6 +46,10 @@ func TestExecutionLeadershipRenewAttemptTimeouts(t *testing.T) {
 		{name: "slow link", ttl: 30 * time.Second, renew: 10 * time.Second, leader: true, remaining: 20 * time.Second, latencies: []time.Duration{50 * time.Millisecond, 2 * time.Second}, want: 8 * time.Second},
 		{name: "slow link, last attempt", ttl: 30 * time.Second, renew: 10 * time.Second, leader: true, remaining: 13 * time.Second, latencies: []time.Duration{2 * time.Second}, want: 13 * time.Second},
 		{name: "very slow link keeps the whole term", ttl: 30 * time.Second, renew: 10 * time.Second, leader: true, remaining: 20 * time.Second, latencies: []time.Duration{6 * time.Second}, want: 20 * time.Second},
+		// An attempt given up raises the next bound to four times how long
+		// it ran: after a 5 s cut the retry is the term's last attempt.
+		{name: "retry after a cut gets the rest", ttl: 30 * time.Second, renew: 10 * time.Second, leader: true, remaining: 13 * time.Second, cut: 5 * time.Second, want: 13 * time.Second},
+		{name: "short cut leaves room", ttl: 30 * time.Second, renew: 10 * time.Second, leader: true, remaining: 25 * time.Second, cut: 2 * time.Second, want: 8 * time.Second},
 		// A short TTL keeps its whole remaining term (the floor is the TTL).
 		{name: "short ttl", ttl: 100 * time.Millisecond, renew: 30 * time.Millisecond, leader: true, remaining: 60 * time.Millisecond, want: 100 * time.Millisecond},
 	} {
@@ -58,7 +63,10 @@ func TestExecutionLeadershipRenewAttemptTimeouts(t *testing.T) {
 				leadership.localLeaseDeadline = start.Add(tc.remaining)
 			}
 			for _, latency := range tc.latencies {
-				leadership.recordLeaseCallLatencyLocked(latency)
+				leadership.recordRenewalAttemptLocked(latency, true, false, 0)
+			}
+			if tc.cut > 0 {
+				leadership.recordRenewalAttemptLocked(tc.cut, false, true, 0)
 			}
 			if got := leadership.leaseCallTimeoutLocked(tc.leader, start); got != tc.want {
 				t.Fatalf("leaseCallTimeoutLocked = %v, want %v", got, tc.want)
@@ -67,59 +75,142 @@ func TestExecutionLeadershipRenewAttemptTimeouts(t *testing.T) {
 	}
 }
 
-// Only the most recent completed calls raise the bound: a slow call ages
+// Only the most recent completed renewals raise the bound: a slow one ages
 // out after executionLeaseCallLatencySamples faster ones.
 func TestExecutionLeadershipRenewAttemptLatencyAgesOut(t *testing.T) {
 	leadership := newExecutionLeadership(&localDeadlineLeaseStore{}, "controller-latency")
 	leadership.mu.Lock()
 	defer leadership.mu.Unlock()
-	leadership.recordLeaseCallLatencyLocked(3 * time.Second)
+	leadership.recordRenewalAttemptLocked(3*time.Second, true, false, 0)
 	if got := leadership.renewAttemptTimeoutLocked(30*time.Second, time.Second); got != 12*time.Second {
-		t.Fatalf("bound after a 3 s call = %v, want 12s", got)
+		t.Fatalf("bound after a 3 s renewal = %v, want 12s", got)
 	}
 	for range executionLeaseCallLatencySamples {
-		leadership.recordLeaseCallLatencyLocked(10 * time.Millisecond)
+		leadership.recordRenewalAttemptLocked(10*time.Millisecond, true, false, 0)
 	}
 	if got := leadership.renewAttemptTimeoutLocked(30*time.Second, time.Second); got != 5*time.Second {
-		t.Fatalf("bound after the slow call aged out = %v, want 5s", got)
+		t.Fatalf("bound after the slow renewal aged out = %v, want 5s", got)
 	}
 }
 
-// tick records how long a completed lease call took, and not a failed one.
-func TestExecutionLeadershipRecordsCompletedLeaseCallLatency(t *testing.T) {
+// What one renewal attempt leaves for the next bound: a completed renewal is
+// a sample less its reported lock wait and clears the lower bound of the
+// attempts given up before it; an attempt given up raises that lower bound;
+// any other failure records nothing.
+func TestExecutionLeadershipRecordRenewalAttempt(t *testing.T) {
+	leadership := newExecutionLeadership(&localDeadlineLeaseStore{}, "controller-record")
+	leadership.mu.Lock()
+	defer leadership.mu.Unlock()
+	bound := func() time.Duration { return leadership.renewAttemptTimeoutLocked(30*time.Second, time.Second) }
+
+	// A 6 s renewal that spent 5.5 s waiting for the row lock is a 0.5 s link.
+	leadership.recordRenewalAttemptLocked(6*time.Second, true, false, 5500*time.Millisecond)
+	if got := bound(); got != 5*time.Second {
+		t.Fatalf("bound after a renewal that mostly waited for the lock = %v, want 5s", got)
+	}
+	// A lock wait the clock skew makes longer than the call counts as none.
+	leadership.recordRenewalAttemptLocked(time.Second, true, false, 2*time.Second)
+	if got := bound(); got != 5*time.Second {
+		t.Fatalf("bound after a renewal with an overlong lock wait = %v, want 5s", got)
+	}
+	// Failed with an error (not cut): nothing.
+	leadership.recordRenewalAttemptLocked(4*time.Second, false, false, 0)
+	if got := bound(); got != 5*time.Second {
+		t.Fatalf("bound after a failed renewal = %v, want 5s", got)
+	}
+	// Cut at 5 s, then at 3 s: the longest stands.
+	leadership.recordRenewalAttemptLocked(5*time.Second, false, true, 0)
+	leadership.recordRenewalAttemptLocked(3*time.Second, false, true, 0)
+	if got := bound(); got != 20*time.Second {
+		t.Fatalf("bound after attempts given up at 5s and 3s = %v, want 20s", got)
+	}
+	// A fast answer: the cut attempt had hung; the bound is back.
+	leadership.recordRenewalAttemptLocked(20*time.Millisecond, true, false, 0)
+	if got := bound(); got != 5*time.Second {
+		t.Fatalf("bound after a fast renewal following a cut = %v, want 5s", got)
+	}
+	// A slow answer after a cut is its own sample.
+	leadership.recordRenewalAttemptLocked(5*time.Second, false, true, 0)
+	leadership.recordRenewalAttemptLocked(7*time.Second, true, false, 0)
+	if got := bound(); got != 28*time.Second {
+		t.Fatalf("bound after a 7 s renewal following a cut = %v, want 28s", got)
+	}
+}
+
+// tick records renewals only: not an acquisition, and not a failed renewal;
+// a renewal given up at its bound is recorded as a lower bound. A new
+// leadership starts with nothing recorded.
+func TestExecutionLeadershipRecordsRenewalsOnly(t *testing.T) {
 	store := &delayedLeaseStore{delay: 30 * time.Millisecond}
 	leadership := newExecutionLeadership(store, "controller-records")
+	snapshot := func() ([executionLeaseCallLatencySamples]time.Duration, int, time.Duration) {
+		leadership.mu.Lock()
+		defer leadership.mu.Unlock()
+		return leadership.renewalLatencies, leadership.renewalLatencyNext, leadership.renewalCutElapsed
+	}
 	leadership.tick()
 	if !leadership.IsLeader() {
 		t.Fatal("leadership was not acquired")
 	}
-	leadership.mu.Lock()
-	recorded := leadership.leaseCallLatencies
-	leadership.mu.Unlock()
-	if recorded[0] < 30*time.Millisecond {
-		t.Fatalf("recorded latencies %v, want the first at least 30ms", recorded)
+	if recorded, next, cut := snapshot(); recorded != ([executionLeaseCallLatencySamples]time.Duration{}) || next != 0 || cut != 0 {
+		t.Fatalf("after the acquisition: %v (next %d, cut %v), want nothing recorded", recorded, next, cut)
+	}
+	leadership.tick()
+	recorded, next, _ := snapshot()
+	if next != 1 || recorded[0] < 30*time.Millisecond {
+		t.Fatalf("after a renewal: %v (next %d), want one sample of at least 30ms", recorded, next)
 	}
 	store.fail.Store(true)
 	leadership.tick()
+	if recorded2, next2, cut := snapshot(); recorded2 != recorded || next2 != 1 || cut != 0 {
+		t.Fatalf("a failed renewal was recorded: %v (next %d, cut %v), want %v (next 1)", recorded2, next2, cut, recorded)
+	}
+	// A renewal given up at its bound: the minimum 1 s for a 2 s TTL and a
+	// 200ms renewal interval (a 40ms retry delay and 200ms headroom).
+	store.fail.Store(false)
+	store.block.Store(true)
 	leadership.mu.Lock()
-	recorded2 := leadership.leaseCallLatencies
-	next := leadership.leaseCallLatencyNext
+	leadership.ttl = 2 * time.Second
+	leadership.renew = 200 * time.Millisecond
+	leadership.localLeaseDeadline = leadership.now().Add(time.Hour)
 	leadership.mu.Unlock()
-	if recorded2 != recorded || next != 1 {
-		t.Fatalf("a failed call was recorded: %v (next %d), want %v (next 1)", recorded2, next, recorded)
+	if !leadership.tick() {
+		t.Fatal("a renewal given up at its bound did not ask for a retry")
+	}
+	if _, _, cut := snapshot(); cut < 900*time.Millisecond || cut > 1900*time.Millisecond {
+		t.Fatalf("cut lower bound = %v, want about the 1s attempt bound", cut)
+	}
+	// A new leadership measures afresh.
+	store.block.Store(false)
+	leadership.mu.Lock()
+	leadership.transitionToFollowerLocked()
+	leadership.mu.Unlock()
+	waitForLossCallbacks(t, leadership)
+	leadership.tick()
+	if !leadership.IsLeader() {
+		t.Fatal("leadership was not acquired again")
+	}
+	if recorded, next, cut := snapshot(); recorded != ([executionLeaseCallLatencySamples]time.Duration{}) || next != 0 || cut != 0 {
+		t.Fatalf("after a new acquisition: %v (next %d, cut %v), want nothing recorded", recorded, next, cut)
 	}
 }
 
 type delayedLeaseStore struct {
 	delay time.Duration
 	fail  atomic.Bool
+	// block makes a call wait until its context ends.
+	block atomic.Bool
 }
 
 func (s *delayedLeaseStore) TryAcquireSchedulerLease(string, string, time.Time, time.Duration) (bool, error) {
 	panic("the context-bound term method should be used")
 }
 
-func (s *delayedLeaseStore) TryAcquireSchedulerLeaseTermContext(_ context.Context, name, owner string, now time.Time, ttl time.Duration) (bool, *storage.SchedulerLease, error) {
+func (s *delayedLeaseStore) TryAcquireSchedulerLeaseTermContext(ctx context.Context, name, owner string, now time.Time, ttl time.Duration) (bool, *storage.SchedulerLease, error) {
+	if s.block.Load() {
+		<-ctx.Done()
+		return false, nil, ctx.Err()
+	}
 	time.Sleep(s.delay)
 	if s.fail.Load() {
 		return false, nil, errors.New("store unavailable")
@@ -172,6 +263,9 @@ type simulatedLeaseStore struct {
 	// leaderDeadline reads the leader's local deadline (zero when not
 	// leading).
 	leaderDeadline func() time.Time
+	// lockWait, when set, is the row-lock wait the store reports for a
+	// granted call (storage.SchedulerLease.LockWait).
+	lockWait func(call int, sentAt, answer time.Time) time.Duration
 
 	mu    sync.Mutex
 	owner string
@@ -202,11 +296,15 @@ func (s *simulatedLeaseStore) TryAcquireSchedulerLeaseTermContext(ctx context.Co
 		return false, nil, context.DeadlineExceeded
 	}
 	record.endedAt, record.granted = answer, true
+	var lockWait time.Duration
+	if s.lockWait != nil {
+		lockWait = s.lockWait(len(s.calls), sentAt, answer)
+	}
 	s.advance(answer)
 	s.calls = append(s.calls, record)
 	previous := s.owner
 	s.owner = owner
-	return true, &storage.SchedulerLease{Name: name, OwnerID: owner, Generation: 1, AcquiredAt: answer, UpdatedAt: answer, ExpiresAt: answer.Add(ttl), PreviousOwnerID: previous, PreviousOwnerKnown: true}, nil
+	return true, &storage.SchedulerLease{Name: name, OwnerID: owner, Generation: 1, AcquiredAt: answer, UpdatedAt: answer, ExpiresAt: answer.Add(ttl), PreviousOwnerID: previous, PreviousOwnerKnown: true, LockWait: lockWait}, nil
 }
 
 func (s *simulatedLeaseStore) advance(to time.Time) {
@@ -234,13 +332,25 @@ type simulatedLeadership struct {
 
 func newSimulatedLeadership(t *testing.T, answerAt func(call int, sentAt time.Time) (time.Time, bool)) *simulatedLeadership {
 	t.Helper()
+	sim := newSimulatedLeadershipWithTimings(t, 0, answerAt)
+	l := sim.l
+	if l.ttl != 30*time.Second || l.renew != 10*time.Second || l.renewRetryInterval() != 2*time.Second || l.fenceHeadroomLocked() != 3*time.Second {
+		t.Fatalf("simulation assumes the production lease timings, got ttl %v, renew %v", l.ttl, l.renew)
+	}
+	return sim
+}
+
+// newSimulatedLeadershipWithTimings is newSimulatedLeadership with the
+// renewal interval renew instead of the production one (when not zero).
+func newSimulatedLeadershipWithTimings(t *testing.T, renew time.Duration, answerAt func(call int, sentAt time.Time) (time.Time, bool)) *simulatedLeadership {
+	t.Helper()
 	start := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	clock := &simulatedLeaseClock{now: start}
 	store := &simulatedLeaseStore{clock: clock, answerAt: answerAt}
 	l := newExecutionLeadership(store, "controller-simulated")
 	l.now = clock.Now
-	if l.ttl != 30*time.Second || l.renew != 10*time.Second || l.renewRetryInterval() != 2*time.Second || l.fenceHeadroomLocked() != 3*time.Second {
-		t.Fatalf("simulation assumes the production lease timings, got ttl %v, renew %v", l.ttl, l.renew)
+	if renew > 0 {
+		l.renew = renew
 	}
 	sim := &simulatedLeadership{l: l, clock: clock, store: store, start: start}
 	l.setOnLoss(func() { sim.losses.Add(1) })
@@ -340,34 +450,105 @@ func TestExecutionLeadershipRenewalThatHangsIsRetriedWithinTheTerm(t *testing.T)
 	if hung.sentAt != sim.at(10*time.Second) || hung.timeout != 5*time.Second || hung.granted {
 		t.Fatalf("hung renewal = %+v, want sent at 10s, given up after 5s", hung)
 	}
-	if retry.sentAt != sim.at(17*time.Second) || !retry.granted {
-		t.Fatalf("retry = %+v, want granted, sent 2s after the hung attempt gave up", retry)
+	if retry.sentAt != sim.at(17*time.Second) || !retry.granted || retry.timeout != 13*time.Second {
+		t.Fatalf("retry = %+v, want granted, sent 2s after the hung attempt gave up, with the rest of the term (13s)", retry)
+	}
+	// The retry's prompt answer showed a hung connection, not a slow link:
+	// the next renewal is bounded again, so a later dead connection is cut
+	// too.
+	if next := calls[3]; next.timeout != 5*time.Second || !next.granted {
+		t.Fatalf("renewal after the retry = %+v, want granted under the 5s bound", next)
 	}
 }
 
-// Both pooled connections are dead: two attempts hang, and the third (on a
-// new connection) is answered. The ticker fire pending since 20 s runs the
-// third attempt as soon as the second gives up, with the rest of the term.
-func TestExecutionLeadershipRenewalSurvivesTwoHungAttempts(t *testing.T) {
-	sim := newSimulatedLeadership(t, func(call int, sentAt time.Time) (time.Time, bool) {
+// A link that suddenly becomes slow (every renewal from 10 s on takes the
+// same time) keeps the term: the first attempt is given up at 5 s, which
+// raises the next bound to 20 s, so the retry 2 s later is the term's last
+// attempt and gets the remaining 13 s. Before the given-up attempt was
+// recorded, the retry was cut at 5 s again and the term was lost for any
+// latency above about 5 s. A latency the first attempt fits is never cut.
+func TestExecutionLeadershipRenewalOnASuddenlySlowLinkKeepsTheTerm(t *testing.T) {
+	for _, latency := range []time.Duration{3 * time.Second, 7 * time.Second, 12 * time.Second} {
+		t.Run(latency.String(), func(t *testing.T) {
+			sim := newSimulatedLeadership(t, func(call int, sentAt time.Time) (time.Time, bool) {
+				if call == 0 {
+					return sentAt, true
+				}
+				return sentAt.Add(latency), true
+			})
+			sim.run(sim.at(125 * time.Second))
+			sim.assertKeptLeadership(t)
+			sim.assertGrantsBeforeDeadline(t)
+			calls := sim.store.snapshot()
+			if len(calls) < 6 {
+				t.Fatalf("calls = %+v, want renewals to go on", calls)
+			}
+			first := calls[1]
+			if latency <= 5*time.Second {
+				if !first.granted || first.timeout != 5*time.Second {
+					t.Fatalf("first renewal = %+v, want granted under the 5s bound", first)
+				}
+				return
+			}
+			retry := calls[2]
+			if first.granted || first.timeout != 5*time.Second || !retry.granted || retry.sentAt != sim.at(17*time.Second) || retry.timeout != 13*time.Second {
+				t.Fatalf("first renewal %+v, retry %+v; want the first given up at 5s and the retry at 17s granted with the 13s left", first, retry)
+			}
+			// Later renewals know the link is slow: every one gets the rest
+			// of its term and none is given up.
+			for i, call := range calls[3:] {
+				if !call.granted {
+					t.Fatalf("renewal %d after the retry = %+v, want granted", i+3, call)
+				}
+			}
+		})
+	}
+}
+
+// Two hung attempts in a row, then a prompt answer. With the production
+// timings the retry after the first is the term's last attempt (the price of
+// keeping a slow link's term), so the term is kept only when it has room for
+// a third attempt: here a 1 s renewal interval (200ms retry delay) gives the
+// second attempt a 20 s bound and the third the last 4 s. (The store
+// discards the lease pool's idle connections after a given-up call, so two
+// dead pooled connections cost one attempt, not two.)
+func TestExecutionLeadershipRenewalSurvivesTwoHungAttemptsWhenTheTermHasRoom(t *testing.T) {
+	sim := newSimulatedLeadershipWithTimings(t, time.Second, func(call int, sentAt time.Time) (time.Time, bool) {
 		return sentAt, call != 1 && call != 2
 	})
 	sim.run(sim.at(65 * time.Second))
 	sim.assertKeptLeadership(t)
 	sim.assertGrantsBeforeDeadline(t)
 	calls := sim.store.snapshot()
-	if len(calls) < 4 {
-		t.Fatalf("calls = %+v, want two hung renewals and a third attempt", calls)
+	if len(calls) < 5 {
+		t.Fatalf("calls = %+v, want two hung renewals, a third attempt and more", calls)
 	}
 	for i, want := range []struct {
 		sentAt  time.Duration
 		timeout time.Duration
 		granted bool
-	}{{10 * time.Second, 5 * time.Second, false}, {17 * time.Second, 5 * time.Second, false}, {22 * time.Second, 8 * time.Second, true}} {
+	}{{time.Second, 5 * time.Second, false}, {6 * time.Second, 20 * time.Second, false}, {26 * time.Second, 4 * time.Second, true}, {27 * time.Second, 5 * time.Second, true}} {
 		call := calls[i+1]
 		if call.sentAt != sim.at(want.sentAt) || call.timeout != want.timeout || call.granted != want.granted {
 			t.Fatalf("renewal attempt %d = sent %v, timeout %v, granted %v; want %v, %v, %v", i+1, call.sentAt.Sub(sim.start), call.timeout, call.granted, want.sentAt, want.timeout, want.granted)
 		}
+	}
+}
+
+// With the production timings two hung attempts in a row end the term: the
+// retry after the first is its last attempt, with the remaining 13 s.
+func TestExecutionLeadershipRenewalTwoHungAttemptsWithProductionTimings(t *testing.T) {
+	sim := newSimulatedLeadership(t, func(call int, sentAt time.Time) (time.Time, bool) {
+		return sentAt, call != 1 && call != 2
+	})
+	sim.run(sim.at(29 * time.Second))
+	waitForLossCallbacks(t, sim.l)
+	if n := sim.losses.Load(); n != 1 {
+		t.Fatalf("losses = %d, want 1", n)
+	}
+	calls := sim.store.snapshot()
+	if len(calls) != 3 || calls[2].sentAt != sim.at(17*time.Second) || calls[2].timeout != 13*time.Second || !calls[2].endedAt.Equal(sim.at(30*time.Second)) {
+		t.Fatalf("calls = %+v, want the retry at 17s given the rest of the term", calls)
 	}
 }
 
@@ -388,15 +569,28 @@ func TestExecutionLeadershipRenewalQueuedBehindTheRowLockStillLands(t *testing.T
 			// Held from the first renewal at 10 s, released at most at the
 			// first term's deadline (30 s) less the headroom.
 			lockReleased = sim.at(10*time.Second + held)
+			sim.store.lockWait = func(_ int, sentAt, answer time.Time) time.Duration {
+				if sentAt.Before(lockReleased) {
+					return answer.Sub(sentAt)
+				}
+				return 0
+			}
 			sim.run(sim.at(65 * time.Second))
 			sim.assertKeptLeadership(t)
 			sim.assertGrantsBeforeDeadline(t)
 			var renewedAt time.Time
-			for _, call := range sim.store.snapshot()[1:] {
+			calls := sim.store.snapshot()
+			landed := 0
+			for i, call := range calls[1:] {
 				if call.granted {
-					renewedAt = call.endedAt
+					renewedAt, landed = call.endedAt, i+1
 					break
 				}
+			}
+			// The wait for the lock is not link latency: the renewal after the
+			// one that waited is bounded again.
+			if landed+1 >= len(calls) || calls[landed+1].timeout != 5*time.Second {
+				t.Fatalf("calls = %+v, want the renewal after the one that waited for the lock under the 5s bound", calls)
 			}
 			if !renewedAt.Equal(lockReleased) && !(renewedAt.After(lockReleased) && renewedAt.Sub(lockReleased) <= 2*time.Second) {
 				t.Fatalf("first renewal landed at %v, want when the lock was released (%v) or within one retry of it", renewedAt.Sub(sim.start), lockReleased.Sub(sim.start))

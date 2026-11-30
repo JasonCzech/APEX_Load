@@ -193,13 +193,30 @@ refuses connections, spans two renewals and ends a few seconds before the
 lease would expire usually leaves the term in place. A renewal attempt that
 hangs instead, for example on a pooled connection left dead by a PostgreSQL
 failover whose old address now drops packets, is given up after 5 seconds
-(longer on a database link whose recent lease calls were slow), its
-connection is discarded, and the retry 2 seconds later opens a new one, so a
-database that answers new connections keeps the lease. The attempt that
-cannot be followed by another before the last 3 seconds of the lease waits
-for the rest of it, so a renewal queued behind the lease row's lock still
-lands. If the database answers no renewal before the leader's local lease
-deadline, the leader loses the lease rather than rotating its term: it stops
+(longer on a database link whose recent renewals were slow), its connection
+and the lease pool's other idle connections are discarded, and the retry 2
+seconds later opens a new one with the rest of the lease (13 seconds), so a
+database that answers new connections keeps the lease. Because the retry has
+the rest of the lease, a database link that suddenly becomes slow also keeps
+it, as long as one renewal takes less than about 13 seconds; once a slow
+renewal has completed, later renewals are given at least four times as long
+(all the time their lease has left, on a link slower than about 4 seconds).
+Two hung attempts in a row lose the lease, since the retry is the last
+attempt; a second dead pooled connection does not cause that, because it is
+discarded with the first. The attempt that cannot be followed by another before the last 3
+seconds of the lease waits for the rest of it, so a renewal queued behind the
+lease row's lock still lands; the time a renewal waited for that lock is not
+counted as link latency. A renewal given up can still reach the database
+later, after the link heals: the driver sends a cancel request when it gives
+up, but that cannot stop statement bytes already on their way. If the leader
+had already lost the lease, such a late renewal keeps the lease row under
+the old leader's ended term for up to one TTL (30 seconds by default), even
+after the old leader released it, and other controllers wait that long to
+take over. The old leader does not lead under it and refuses that term's
+token itself, so no fenced write of the ended term goes through, and the late
+renewal never takes a lease row that names another controller. If the
+database answers no renewal before the leader's local lease deadline, the
+leader loses the lease rather than rotating its term: it stops
 its fail-policy and local runs, leaves armed continue-policy runs to their
 generators, and the next acquisition, by any controller, is one generation
 higher. See [HA Controller Behavior](#ha-controller-behavior).) A leader that kept
