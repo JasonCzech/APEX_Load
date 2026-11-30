@@ -96,7 +96,7 @@ export default function TransactionNameDialog({ title, point, initialName, submi
 
   const problem = transactionNameProblem(name) || nameConflict?.(name) || ''
   const shownProblem = touched || name !== initialName ? problem : ''
-  const clash = !problem && name.trim() !== initialName.trim() && nameInUse(name.trim())
+  const clash = !problem && nameInUse(name.trim())
   const effective: TransactionTiming = timing?.perStep ? mode : 'span'
   const effectiveNonEmitting = Boolean(sla?.nonEmitting || (timing?.perStep && effective === 'per-step'))
   const hasDefault = Boolean(

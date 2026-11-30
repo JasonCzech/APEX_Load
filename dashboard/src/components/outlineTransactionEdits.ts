@@ -388,12 +388,16 @@ interface OpenMember { name: string; promoted: boolean }
 interface TransactionRewrite {
   /** Its own start or end; null removes it. */
   own: (action: ScriptActionDefinition) => ScriptActionDefinition | null
-  /** A tied sub-transaction start: the rewritten start, and whether it became a transaction of its own. */
-  start: (action: ScriptActionDefinition) => { action: ScriptActionDefinition; promoted: boolean }
-  /** The end that closes a rewritten start. */
-  end: (action: ScriptActionDefinition, opened: OpenMember) => ScriptActionDefinition
+  /** A tied sub-transaction start: the rewritten start (null removes it), and whether it became a transaction of its own. */
+  start: (action: ScriptActionDefinition) => { action: ScriptActionDefinition | null; promoted: boolean }
+  /** The end that closes a rewritten start; null removes it. */
+  end: (action: ScriptActionDefinition, opened: OpenMember) => ScriptActionDefinition | null
   /** A step's tags (an http_sequence's requests carry them too). */
   retag: (action: ScriptActionDefinition) => ScriptActionDefinition
+  /** Additional lower-cased transaction names (e.g. contained nested transactions) whose own markers/pauses should also be removed. */
+  dropNested?: Set<string>
+  /** Lower-cased transaction names whose stop/resume pause calls should be removed/rewritten (defaults to own.name). */
+  pauseNames?: Set<string>
 }
 
 interface TransactionWalk {
@@ -454,13 +458,14 @@ function renamePause(action: ScriptActionDefinition, from: string, to: string): 
   return { ...action, name: label, params } as ScriptActionDefinition
 }
 
-/** lr_stop_transaction / lr_resume_transaction for transaction `name`: a pause, not a marker. */
-function pausesTransaction(action: ScriptActionDefinition, name: string): boolean {
+/** lr_stop_transaction / lr_resume_transaction for any transaction in `names`: a pause, not a marker. */
+function pausesTransaction(action: ScriptActionDefinition, names: Set<string>): boolean {
   if ((action.type || '').toLowerCase() !== 'source_transaction') return false
   const params = action.params as Record<string, unknown> | undefined
   const fn = String(params?.function || '').toLowerCase()
   const args = Array.isArray(params?.args) ? params.args : []
-  return (fn.includes('stop') || fn.includes('resume')) && sameName(args[0], name)
+  const target = typeof args[0] === 'string' ? lowerName(args[0]) : ''
+  return (fn.includes('stop') || fn.includes('resume')) && Boolean(target) && names.has(target)
 }
 
 const hasThinkTime = (action: ScriptActionDefinition) => Boolean(action.think_time_after)
@@ -507,10 +512,11 @@ function walkTransaction(
     removed.add(at)
     if (hasThinkTime(item)) keepThinkTime(item.think_time)
   }
+  const pauseNames = rewrite.pauseNames ?? new Set([lowerName(own.name)])
   items.forEach((item, at) => {
     const marker = actionTransactionMarker(item)
     if (!marker) {
-      if (pausesTransaction(item, own.name)) {
+      if (pausesTransaction(item, pauseNames)) {
         const next = rewrite.own(item)
         if (next) out.push(next)
         else drop(at, item)
@@ -556,24 +562,31 @@ function walkTransaction(
       out.push(rewrite.retag(block))
       return
     }
-    if (Boolean(marker.sub) === own.sub && marker.name === own.name) {
+    if (Boolean(marker.sub) === own.sub && sameName(marker.name, own.name)) {
       const next = rewrite.own(item)
       if (next) out.push(next)
       else drop(at, item)
       return
     }
     const name = marker.name.toLowerCase()
+    if (!marker.sub && rewrite.dropNested?.has(name)) {
+      drop(at, item)
+      return
+    }
     if (marker.sub && marker.role === 'start' && startTiedTo(item, family)) {
       const started = rewrite.start(item)
       open.push({ name, promoted: started.promoted })
-      out.push(started.action)
+      if (started.action) out.push(started.action)
+      else drop(at, item)
       return
     }
     const closing = marker.sub && marker.role === 'end' ? open.map(entry => entry.name).lastIndexOf(name) : -1
     if (closing >= 0) {
       const [opened] = open.splice(closing, 1)
       if (inherited.includes(opened)) closed.add(opened)
-      out.push(rewrite.end(item, opened))
+      const ended = rewrite.end(item, opened)
+      if (ended) out.push(ended)
+      else drop(at, item)
       return
     }
     out.push(item)
@@ -622,9 +635,12 @@ function moveUnder(value: string, from: string, to: string): string {
   return to ? `${to}||${rest}` : rest
 }
 
-/** A step's tag (and its sequence requests' tags) renamed from `from` to `to` ('' clears it). */
-function retagFrom(from: string, to: string) {
-  const retag = (action: ScriptActionDefinition) => sameName(actionTransactionName(action), from) ? setActionTransactionName(action, to) : action
+/** A step's tag (and its sequence requests' tags) rewritten when `match` holds. */
+function retagWhen(match: (tag: string) => boolean, to: string) {
+  const retag = (action: ScriptActionDefinition) => {
+    const tag = actionTransactionName(action)
+    return tag && match(tag) ? setActionTransactionName(action, to) : action
+  }
   return (action: ScriptActionDefinition) => {
     const next = retag(action)
     const requests = (next.params as Record<string, unknown> | undefined)?.requests
@@ -632,6 +648,11 @@ function retagFrom(from: string, to: string) {
     const retagged = requests.map(request => request && typeof request === 'object' ? retag(request as ScriptActionDefinition) : request)
     return retagged.some((request, index) => request !== requests[index]) ? { ...next, params: { ...(next.params || {}), requests: retagged } } as ScriptActionDefinition : next
   }
+}
+
+/** A step's tag (and its sequence requests' tags) renamed from `from` to `to` ('' clears it). */
+function retagFrom(from: string, to: string) {
+  return retagWhen(tag => sameName(tag, from), to)
 }
 
 /** A remap for a walk's removals: a location in a removed step goes; later ones in its list move up. */
@@ -872,10 +893,28 @@ export function renameTransaction(script: ScriptDefinition, group: OutlineGroup,
   return renameTransactionWithNotice(script, group, to).script
 }
 
+export type RemoveSubTransactionsMode = 'keep' | 'remove'
+
+export interface TransactionRemovalOptions {
+  /** Whether to keep (default) or also remove child sub-transactions and nested transactions. */
+  subTransactions?: RemoveSubTransactionsMode
+}
+
+export interface TransactionChildSummary {
+  /** Formal tied sub-transactions inside this transaction (including folded single-step ones). */
+  subTransactions: number
+  /** Contained nested regular transactions (marker pairs or nested tagged runs). */
+  nestedTransactions: number
+  /** Total child transactions inside this transaction. */
+  total: number
+}
+
 export interface TransactionRemoval extends TransactionEdit {
   /** Sub-transactions that moved up a level, and how many of them are now transactions of their own. */
   movedUp: number
   promoted: number
+  /** Child sub-transactions and nested transactions removed alongside this transaction (when mode is 'remove'). */
+  removedSubTransactions: number
   /** Why nothing was removed, or ''. */
   problem: string
   /** Request groups it owned, which now time their own requests (under their own names). */
@@ -884,19 +923,232 @@ export interface TransactionRemoval extends TransactionEdit {
   notice?: string
 }
 
+/** Enclosing ancestor transaction names (lower-cased) open around `group` at `lo` in `list`. */
+function enclosingTransactionNames(list: ScriptActionDefinition[], lo: number, group: OutlineGroup): Set<string> {
+  const counts = new Map<string, number>()
+  const visit = (action: ScriptActionDefinition, insideBlock = false) => {
+    const marker = actionTransactionMarker(action)
+    if (marker) {
+      const key = lowerName(marker.name)
+      counts.set(key, (counts.get(key) || 0) + (marker.role === 'start' ? 1 : -1))
+      return
+    }
+    if (!insideBlock) {
+      const lists = blockLists(action)
+      const kind = debugContainerKind(action)
+      if (kind === 'control_if' && Array.isArray(action.control?.steps) && Array.isArray(action.control?.else)) {
+        const endedInBranch = (branch: ScriptActionDefinition[]) => {
+          const names = new Set<string>()
+          for (const item of branch) {
+            const m = actionTransactionMarker(item)
+            if (m?.role === 'end') names.add(lowerName(m.name))
+          }
+          return names
+        }
+        const thenEnds = endedInBranch(action.control.steps)
+        const elseEnds = endedInBranch(action.control.else)
+        for (const key of thenEnds) {
+          if (elseEnds.has(key) && (counts.get(key) || 0) > 0) counts.set(key, counts.get(key)! - 1)
+        }
+        return
+      }
+      for (const block of lists) for (const child of block.items) visit(child, true)
+    }
+  }
+  for (const action of list.slice(0, lo)) visit(action)
+  const out = new Set<string>()
+  for (const [name, count] of counts) if (count > 0) out.add(name)
+  if (group.kind === 'subtransaction') {
+    let cur = group.start ? subParentOf(group.start.action) : ''
+    if (!cur && group.name.includes('||')) cur = splitMeasureName(group.name).parent
+    while (cur) {
+      const lower = lowerName(cur)
+      if (out.has(lower)) break
+      out.add(lower)
+      cur = cur.includes('||') ? splitMeasureName(cur).parent : ''
+    }
+  }
+  return out
+}
+
+/** Whether `tail` has an unmatched end marker for regular transaction `lower` before any start of it. */
+function hasUnmatchedEndAfter(tail: ScriptActionDefinition[], lower: string): boolean {
+  const scan = (actions: ScriptActionDefinition[]): 'none' | 'matched-end' | 'started' => {
+    for (const action of actions) {
+      const marker = actionTransactionMarker(action)
+      if (marker) {
+        if (!marker.sub && lowerName(marker.name) === lower) {
+          return marker.role === 'end' ? 'matched-end' : 'started'
+        }
+        continue
+      }
+      for (const block of blockLists(action)) {
+        const nested = scan(block.items)
+        if (nested !== 'none') return nested
+      }
+    }
+    return 'none'
+  }
+  return scan(tail) === 'matched-end'
+}
+
+interface ChildAnalysis {
+  summary: TransactionChildSummary
+  /** Lower-cased names of contained nested regular transactions (non-sub). */
+  containedNested: Set<string>
+  /** Lower-cased names of regular transactions that cross out of the span (left untouched). */
+  crossingNested: Set<string>
+  /** Combined lower-cased family of tied sub-transactions (for group and contained nested transactions). */
+  removedFamily: Set<string>
+  /** Enclosing ancestor transaction names (lower-cased) whose step tags must remain intact. */
+  enclosingAncestors: Set<string>
+}
+
+function analyzeTransactionChildren(script: ScriptDefinition, group: OutlineGroup): ChildAnalysis {
+  const empty: ChildAnalysis = {
+    summary: { subTransactions: 0, nestedTransactions: 0, total: 0 },
+    containedNested: new Set(),
+    crossingNested: new Set(),
+    removedFamily: new Set(),
+    enclosingAncestors: new Set(),
+  }
+  if (!groupHasMarkers(group)) return empty
+  const { phase, lo, hi } = groupList(group)
+  const list = scriptActionsForPhase(script, phase)
+  const last = markerSpan(list, group, lo, hi)
+  const span = list.slice(lo, last + 1)
+  const ownName = group.name
+  const ownSub = group.kind === 'subtransaction'
+  const enclosingAncestors = enclosingTransactionNames(list, lo, group)
+
+  // 1. Find contained nested regular transactions in `span`.
+  const startedNested = new Map<string, string>()
+  const openNested = new Map<string, number>()
+  const scanMarkers = (actions: ScriptActionDefinition[]) => {
+    for (const action of actions) {
+      const marker = actionTransactionMarker(action)
+      if (marker) {
+        if (Boolean(marker.sub) === ownSub && sameName(marker.name, ownName)) continue
+        if (!marker.sub) {
+          const key = lowerName(marker.name)
+          if (marker.role === 'start') {
+            if (!startedNested.has(key)) startedNested.set(key, marker.name)
+            openNested.set(key, (openNested.get(key) || 0) + 1)
+          } else if ((openNested.get(key) || 0) > 0) {
+            openNested.set(key, openNested.get(key)! - 1)
+          }
+        }
+        continue
+      }
+      for (const block of blockLists(action)) scanMarkers(block.items)
+    }
+  }
+  scanMarkers(span)
+
+  const tail = list.slice(last + 1)
+  const containedNested = new Set<string>()
+  const crossingNested = new Set<string>()
+  for (const [key] of startedNested) {
+    if ((openNested.get(key) || 0) > 0 && hasUnmatchedEndAfter(tail, key)) crossingNested.add(key)
+    else containedNested.add(key)
+  }
+
+  // 2. Collect tied sub-transaction families for `ownName` and all contained nested transactions.
+  const removedFamily = transactionFamily(span, ownName)
+  for (const key of containedNested) {
+    const orig = startedNested.get(key)!
+    for (const member of transactionFamily(span, orig)) removedFamily.add(member)
+  }
+
+  // 3. Count formal sub-transactions and nested regular transactions inside `span`.
+  let subTransactions = 0
+  let nestedRegular = 0
+  const countIn = (actions: ScriptActionDefinition[]) => {
+    for (const action of actions) {
+      const marker = actionTransactionMarker(action)
+      if (marker) {
+        if (Boolean(marker.sub) === ownSub && sameName(marker.name, ownName)) continue
+        const key = lowerName(marker.name)
+        if (!marker.sub && marker.role === 'start' && containedNested.has(key)) nestedRegular += 1
+        else if (marker.sub && marker.role === 'start' && startTiedTo(action, removedFamily)) subTransactions += 1
+        continue
+      }
+      for (const block of blockLists(action)) countIn(block.items)
+    }
+  }
+  countIn(span)
+
+  // 4. Count nested tagged runs in `span` (matching scriptOutlineModel's buildPhase rules).
+  let nestedTagged = 0
+  const markerStack: Array<{ sub: boolean; lower: string }> = []
+  let activeTagged = ''
+  for (const action of span) {
+    const marker = actionTransactionMarker(action)
+    if (marker) {
+      activeTagged = ''
+      const lower = lowerName(marker.name)
+      const sub = Boolean(marker.sub)
+      if (marker.role === 'start') {
+        markerStack.push({ sub, lower })
+      } else {
+        for (let i = markerStack.length - 1; i >= 0; i -= 1) {
+          if (markerStack[i].sub === sub && markerStack[i].lower === lower) {
+            markerStack.length = i
+            break
+          }
+        }
+      }
+      continue
+    }
+    const tag = actionTransactionName(action)
+    if (!tag) {
+      activeTagged = ''
+      continue
+    }
+    const lowerTag = lowerName(tag)
+    const enclosedByMarker = sameName(tag, ownName)
+      || enclosingAncestors.has(lowerTag)
+      || markerStack.some(open => open.lower === lowerTag)
+    if (enclosedByMarker) {
+      activeTagged = ''
+      continue
+    }
+    if (activeTagged && lowerName(activeTagged) === lowerTag) continue
+    activeTagged = tag
+    nestedTagged += 1
+  }
+
+  const nestedTransactions = nestedRegular + nestedTagged
+  return {
+    summary: { subTransactions, nestedTransactions, total: subTransactions + nestedTransactions },
+    containedNested,
+    crossingNested,
+    removedFamily,
+    enclosingAncestors,
+  }
+}
+
+/** How many child sub-transactions and nested transactions sit inside `group`. */
+export function transactionChildSummary(script: ScriptDefinition, group: OutlineGroup): TransactionChildSummary {
+  return analyzeTransactionChildren(script, group).summary
+}
+
 /**
  * Remove a transaction and keep everything inside it: its start and end
  * markers go (an if or loop left with nothing but them goes too) and its steps
- * lose its tag. The sub-transactions under it move up a level and keep
- * measuring their steps: under a transaction's removal each becomes a
- * transaction of its own ("Login||submit" becomes "submit"); under a
- * sub-transaction's, a sub-transaction of its parent. A tagged run's steps
- * lose the tag.
+ * lose its tag. When `subTransactions` is `'keep'` (default), sub-transactions
+ * under it move up a level and keep measuring their steps (under a
+ * transaction's removal each becomes a transaction of its own; under a
+ * sub-transaction's, a sub-transaction of its parent), and nested regular
+ * transactions stay intact. When `'remove'`, child sub-transactions and nested
+ * transactions inside it are also removed while all contained actions stay.
+ * A tagged run's steps lose the tag.
  */
-export function removeTransaction(script: ScriptDefinition, group: OutlineGroup): TransactionRemoval {
+export function removeTransaction(script: ScriptDefinition, group: OutlineGroup, options: TransactionRemovalOptions = {}): TransactionRemoval {
+  const mode: RemoveSubTransactionsMode = options.subTransactions ?? 'keep'
   const { phase, rows, lo, hi } = groupList(group)
   const list = scriptActionsForPhase(script, phase)
-  const unchanged = { script, remap: (location: StepLocation) => location, focus: null, movedUp: 0, promoted: 0, problem: '', sequences: [] as string[] }
+  const unchanged: TransactionRemoval = { script, remap: (location: StepLocation) => location, focus: null, movedUp: 0, promoted: 0, removedSubTransactions: 0, problem: '', sequences: [] }
   if (!groupHasMarkers(group)) {
     const indices = new Set(rows.filter(row => actionTransactionName(row.action) === group.name).map(row => row.actionIndex))
     const retag = retagFrom(group.name, '')
@@ -915,6 +1167,14 @@ export function removeTransaction(script: ScriptDefinition, group: OutlineGroup)
   const parent = sub && group.start ? subParentOf(group.start.action) || removed.slice(0, Math.max(0, removed.lastIndexOf('||'))) : ''
   const last = markerSpan(list, group, lo, hi)
   const span = list.slice(lo, last + 1)
+  const analysis = mode === 'remove' ? analyzeTransactionChildren(script, group) : null
+  const shouldClearTag = mode === 'remove' && analysis
+    ? (tag: string) => {
+        const lower = lowerName(tag)
+        return !analysis.enclosingAncestors.has(lower) && !analysis.crossingNested.has(lower)
+      }
+    : (tag: string) => sameName(tag, removed)
+
   let movedUp = 0
   let promoted = 0
   // A request group (http_sequence) the transaction owned times its requests again once it is gone.
@@ -922,23 +1182,44 @@ export function removeTransaction(script: ScriptDefinition, group: OutlineGroup)
   const noteSequences = (action: ScriptActionDefinition) => {
     // A transparent concurrent group records no transaction of its own.
     const transparent = action.metadata?.transparent_request_group === true && (action.params as Record<string, unknown> | undefined)?.execution_mode === 'concurrent'
-    if (debugContainerKind(action) === 'http_sequence' && !transparent && sameName(actionTransactionName(action), removed)) sequences.push(action.name || 'Request group')
-    blockLists(action).forEach(list => list.items.forEach(noteSequences))
+    const tag = actionTransactionName(action)
+    if (debugContainerKind(action) === 'http_sequence' && !transparent && tag && shouldClearTag(tag)) sequences.push(action.name || 'Request group')
+    blockLists(action).forEach(block => block.items.forEach(noteSequences))
   }
   span.forEach(noteSequences)
   const walk: TransactionWalk = { removed: new Map(), problem: '' }
-  const kept = walkTransaction(span, { rootIndex: null, parentPath: [], segmentAt: null, offset: lo }, { name: removed, sub }, transactionFamily(span, removed), {
-    own: () => null,
-    start: action => {
-      const was = subParentOf(action)
-      const next = sameName(was, removed) ? parent : moveUnder(was, removed, parent)
-      movedUp += 1
-      if (!next) promoted += 1
-      return { action: withMarkerCall(action, moveUnder(actionTransactionMarker(action)!.name, removed, parent), next || null), promoted: !next }
-    },
-    end: (action, opened) => withMarkerCall(action, moveUnder(actionTransactionMarker(action)!.name, removed, parent), opened.promoted ? null : undefined),
-    retag: retagFrom(removed, ''),
-  }, [], walk)
+  const pauseNames = mode === 'remove' && analysis
+    ? new Set([lowerName(removed), ...analysis.removedFamily, ...analysis.containedNested])
+    : new Set([lowerName(removed)])
+  const kept = walkTransaction(
+    span,
+    { rootIndex: null, parentPath: [], segmentAt: null, offset: lo },
+    { name: removed, sub },
+    mode === 'remove' && analysis ? analysis.removedFamily : transactionFamily(span, removed),
+    mode === 'remove' && analysis
+      ? {
+          own: () => null,
+          start: () => ({ action: null, promoted: false }),
+          end: () => null,
+          retag: retagWhen(shouldClearTag, ''),
+          dropNested: analysis.containedNested,
+          pauseNames,
+        }
+      : {
+          own: () => null,
+          start: action => {
+            const was = subParentOf(action)
+            const next = sameName(was, removed) ? parent : moveUnder(was, removed, parent)
+            movedUp += 1
+            if (!next) promoted += 1
+            return { action: withMarkerCall(action, moveUnder(actionTransactionMarker(action)!.name, removed, parent), next || null), promoted: !next }
+          },
+          end: (action, opened) => withMarkerCall(action, moveUnder(actionTransactionMarker(action)!.name, removed, parent), opened.promoted ? null : undefined),
+          retag: retagFrom(removed, ''),
+        },
+    [],
+    walk,
+  )
   if (walk.problem) return { ...unchanged, problem: walk.problem }
   // Think time its start marker carried goes to the step that runs before the transaction.
   const before = list.slice(0, lo)
@@ -951,8 +1232,10 @@ export function removeTransaction(script: ScriptDefinition, group: OutlineGroup)
   const top = walk.removed.get('phase') || new Set<number>()
   const firstKept = (() => { for (let index = lo; index <= last; index += 1) if (!top.has(index)) return remap({ phase, actionIndex: index })?.actionIndex ?? null; return null })()
   const afterActions = withPhaseList(script, phase, [...before, ...kept.items, ...list.slice(last + 1)])
-  const childMappings = collectPrefixMappings(script, removed, parent)
-    .filter(mapping => lowerName(mapping.from) !== lowerName(removed) && Boolean(mapping.to))
+  const childMappings = mode === 'remove'
+    ? []
+    : collectPrefixMappings(script, removed, parent)
+        .filter(mapping => lowerName(mapping.from) !== lowerName(removed) && Boolean(mapping.to))
   const propagated = propagateTransactionSlaOnEdit(script, afterActions, childMappings, { pruneRemoved: true })
   return {
     script: propagated.script,
@@ -960,6 +1243,7 @@ export function removeTransaction(script: ScriptDefinition, group: OutlineGroup)
     focus: firstKept === null ? null : { phase, actionIndex: firstKept },
     movedUp,
     promoted,
+    removedSubTransactions: mode === 'remove' && analysis ? analysis.summary.total : 0,
     problem: '',
     sequences,
     notice: propagated.notice || undefined,
@@ -1084,6 +1368,57 @@ export function defaultTransactionName(script: ScriptDefinition): string {
   let n = 1
   while (used.has(`transaction ${n}`)) n += 1
   return `Transaction ${n}`
+}
+
+const utf8Encoder = new TextEncoder()
+
+/** Truncate `value` without splitting a multi-byte character so its UTF-8 encoding fits in `maxBytes`. */
+function truncateUtf8(value: string, maxBytes: number): string {
+  if (maxBytes <= 0 || !value) return ''
+  if (utf8Encoder.encode(value).length <= maxBytes) return value
+  let out = ''
+  let used = 0
+  for (const ch of value) {
+    const bytes = utf8Encoder.encode(ch).length
+    if (used + bytes > maxBytes) break
+    out += ch
+    used += bytes
+  }
+  return out
+}
+
+/**
+ * Default name for wrapping `target`: the name of the selected action (or the
+ * first non-marker action in script order when multiple steps or a group are
+ * selected), sanitized and disambiguated if it would conflict with an
+ * enclosing or inner transaction. Falls back to `defaultTransactionName`.
+ */
+export function defaultWrapTransactionName(script: ScriptDefinition, target: WrapTarget): string {
+  const list = listOf(script, target)
+  const end = Math.min(target.hi, list.length - 1)
+  let base = ''
+  for (let index = target.lo; index <= end; index += 1) {
+    const action = list[index]
+    if (!action) continue
+    if (actionTransactionMarker(action) || (action.type || '').toLowerCase() === 'source_transaction') continue
+    const raw = (action.name || '').trim()
+    if (!raw) continue
+    const cleaned = truncateUtf8(raw.replace(/\|\|/g, ' ').replace(/\s+/g, ' ').trim(), 256).trim()
+    if (cleaned) {
+      base = cleaned
+      break
+    }
+  }
+  if (!base) return defaultTransactionName(script)
+  if (!nestedNameConflict(script, target, base)) return base
+  const used = scriptTransactionNames(script)
+  for (let n = 2; n < 10000; n += 1) {
+    const suffix = ` ${n}`
+    const prefix = truncateUtf8(base, 256 - utf8Encoder.encode(suffix).length).trim()
+    const candidate = `${prefix}${suffix}`
+    if (!nestedNameConflict(script, target, candidate) && !used.has(candidate.toLowerCase())) return candidate
+  }
+  return defaultTransactionName(script)
 }
 
 /** Why a transaction name cannot be used, or ''. */
