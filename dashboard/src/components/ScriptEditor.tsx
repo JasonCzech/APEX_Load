@@ -48,7 +48,8 @@ import ScriptOutlineTree, { OutlineMeasureCard, TransactionMarkerSlaCard, type O
 import { buildOutlineModel, outlineGroupKeyAfterEdit, outlineNodeRows, renameTransactionMarker, splitMeasureName, type OutlineMeasure } from './scriptOutlineModel'
 import ContextMenu, { type ContextMenuItem } from './ux/ContextMenu'
 import TransactionNameDialog from './TransactionNameDialog'
-import { defaultTransactionName, groupHasMarkers, groupSpan, nestedNameConflict, propagateTransactionSlaOnEdit, remapLocationKey, removeTopLevelRows, removeTransaction, renameTransactionWithNotice, resolveWrapTarget, scriptTransactionNames, wrapInTransaction, type LocationRemap, type StepLocation, type TransactionTiming, type WrapTarget } from './outlineTransactionEdits'
+import TransactionRemoveDialog from './TransactionRemoveDialog'
+import { defaultWrapTransactionName, groupHasMarkers, groupSpan, nestedNameConflict, propagateTransactionSlaOnEdit, remapLocationKey, removeTopLevelRows, removeTransaction, renameTransactionWithNotice, resolveWrapTarget, scriptTransactionNames, transactionChildSummary, wrapInTransaction, type LocationRemap, type RemoveSubTransactionsMode, type StepLocation, type TransactionTiming, type WrapTarget } from './outlineTransactionEdits'
 import {
   clearScriptTransactionSlaEntry,
   getScriptTransactionSlaEntry,
@@ -1737,6 +1738,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     | { kind: 'rename'; groupKey: string; point: { x: number; y: number }; returnKey?: string }
     | null
   >(null)
+  const [txnRemoving, setTxnRemoving] = useState<{ groupKey: string; point: { x: number; y: number }; returnKey?: string } | null>(null)
   const [showSaveBlockModal, setShowSaveBlockModal] = useState(false)
   const [saveBlockName, setSaveBlockName] = useState('')
   const [saveBlockKind, setSaveBlockKind] = useState('request_group')
@@ -9862,6 +9864,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const liveScript = latestCommittedScriptRef.current
     const liveOutline = buildOutlineModel(buildScriptPhaseActionRows(liveScript), { showMarkers: outlineShowMarkers })
     if (!resolveWrapTarget(liveScript, liveOutline, keys).ok) return
+    setTxnRemoving(null)
     setTxnNaming({ kind: 'wrap', keys, point, returnKey, opener: returnKey ? null : document.activeElement as HTMLElement | null })
   }
 
@@ -9945,25 +9948,33 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     return outlineGroupKeyAfterEdit(buildOutlineModel(buildScriptPhaseActionRows(finalScript), { showMarkers: outlineShowMarkers }), group)
   }
 
-  const applyRemoveTransaction = (groupKey: string) => {
+  const applyRemoveTransaction = (groupKey: string, subTransactions: RemoveSubTransactionsMode = 'keep') => {
     if (structuralEditBlocked()) return
     const liveScript = latestCommittedScriptRef.current
     const liveOutline = buildOutlineModel(buildScriptPhaseActionRows(liveScript), { showMarkers: outlineShowMarkers })
     const group = liveOutline.groupsByKey.get(groupKey)
     if (!group) return
-    const edit = removeTransaction(liveScript, group)
+    const edit = removeTransaction(liveScript, group, { subTransactions })
     if (edit.problem) { setError(edit.problem); return }
     setScript(edit.script)
     followLocationRemap(edit.remap)
     selectLocation(edit.focus)
     const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
-    const deeper = edit.movedUp - edit.promoted
-    const subs = !edit.movedUp ? ''
-      : group.kind === 'subtransaction' ? ` Its ${count(edit.movedUp, 'sub-transaction moves', 'sub-transactions move')} up a level.`
-        : ` Its ${count(edit.promoted, 'sub-transaction is now a transaction of its own', 'sub-transactions are now transactions of their own')}${deeper ? `; ${count(deeper, 'sub-transaction', 'sub-transactions')} under ${edit.promoted === 1 ? 'it' : 'them'} move${deeper === 1 ? 's' : ''} up a level` : ''}.`
+    const groupWord = group.kind === 'subtransaction' ? 'sub-transaction' : 'transaction'
     const groups = edit.sequences.length ? ` ${edit.sequences.length === 1 ? `Its request group ${edit.sequences[0]} now times its` : `Its ${edit.sequences.length} request groups now time their`} own requests.` : ''
     const notice = edit.notice ? ` ${edit.notice}` : ''
-    setSuccess(`Removed the ${group.kind === 'subtransaction' ? 'sub-transaction' : 'transaction'} ${group.label}; its steps stay.${subs}${groups}${notice} Undo restores it.`)
+    if (subTransactions === 'remove') {
+      const removedChildren = edit.removedSubTransactions
+        ? ` and ${edit.removedSubTransactions === 1 ? 'its sub-transaction' : `its ${edit.removedSubTransactions} sub-transactions`}`
+        : ''
+      setSuccess(`Removed the ${groupWord} ${group.label}${removedChildren}; its steps stay.${groups}${notice} Undo restores it.`)
+    } else {
+      const deeper = edit.movedUp - edit.promoted
+      const subs = !edit.movedUp ? ''
+        : group.kind === 'subtransaction' ? ` Its ${count(edit.movedUp, 'sub-transaction moves', 'sub-transactions move')} up a level.`
+          : ` Its ${count(edit.promoted, 'sub-transaction is now a transaction of its own', 'sub-transactions are now transactions of their own')}${deeper ? `; ${count(deeper, 'sub-transaction', 'sub-transactions')} under ${edit.promoted === 1 ? 'it' : 'them'} move${deeper === 1 ? 's' : ''} up a level` : ''}.`
+      setSuccess(`Removed the ${groupWord} ${group.label}; its steps stay.${subs}${groups}${notice} Undo restores it.`)
+    }
     setError('')
   }
 
@@ -10039,13 +10050,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       { id: 'wrap', label: keys.length > 1 ? `Wrap ${keys.length} rows in transaction…` : 'Wrap in transaction…', disabled: !wrap.ok, reason: wrap.ok ? undefined : wrap.reason },
     ]
     if (group) {
+      const hasChildren = transactionChildSummary(liveScript, group).total > 0
       items.push({ id: 'rename', label: `Edit ${groupWord} & SLA…` })
       if (!groupHasMarkers(group)) {
         items.push({ id: 'clear-sla', label: 'Clear transaction SLA', disabled: true, reason: GROUPED_TRANSACTION_TAG_DISABLED_REASON })
       } else if (getScriptTransactionSlaEntry(liveScript, group.name)) {
         items.push({ id: 'clear-sla', label: 'Clear transaction SLA' })
       }
-      items.push({ id: 'remove-transaction', label: `Remove ${groupWord}` })
+      items.push({ id: 'remove-transaction', label: hasChildren ? `Remove ${groupWord}…` : `Remove ${groupWord}` })
     }
     const one = single ? undefined : 'Select one row to insert next to it.'
     items.push({ id: 'insert-before', label: 'Insert step before…', disabled: Boolean(one), reason: one, separatorBefore: true })
@@ -10074,7 +10086,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     // outline's selected row (which an edit may have moved).
     switch (id) {
       case 'wrap': beginWrapSelectionInTransaction(point, keys, rowKey); return
-      case 'rename': if (single) setTxnNaming({ kind: 'rename', groupKey: single, point, returnKey: rowKey }); return
+      case 'rename': if (single) { setTxnRemoving(null); setTxnNaming({ kind: 'rename', groupKey: single, point, returnKey: rowKey }) } return
       case 'clear-sla': {
         const group = single ? outlineModel.groupsByKey.get(single) : undefined
         if (group && groupHasMarkers(group)) clearTransactionSlaByName(group.name)
@@ -10083,7 +10095,19 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       case 'insert-before': if (single) insertNextToOutlineRow(single, 'before'); return
       case 'insert-after': if (single) insertNextToOutlineRow(single, 'after'); return
       case 'save-block': saveOutlineRowsAsBlock(keys); return
-      case 'remove-transaction': if (single) applyRemoveTransaction(single); break
+      case 'remove-transaction': {
+        if (!single) break
+        const liveScript = latestCommittedScriptRef.current
+        const liveOutline = buildOutlineModel(buildScriptPhaseActionRows(liveScript), { showMarkers: outlineShowMarkers })
+        const group = liveOutline.groupsByKey.get(single)
+        if (group && transactionChildSummary(liveScript, group).total > 0) {
+          setTxnNaming(null)
+          setTxnRemoving({ groupKey: single, point, returnKey: rowKey })
+          return
+        }
+        applyRemoveTransaction(single, 'keep')
+        break
+      }
       case 'duplicate': {
         const focus = single ? authorFocusFromKey(single) : null
         if (focus && !focus.stepPath?.length && !structuralEditBlocked()) duplicatePhaseAction(focus.phase, focus.actionIndex)
@@ -10097,7 +10121,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const outlineMultiSelect: OutlineMultiSelect = {
     keys: blockSelection,
     onChange: keys => setBlockSelection(new Set(keys)),
-    onContextMenu: (row, point, keys) => { setTxnNaming(null); setOutlineMenu({ point, keys, rowKey: row.key }) },
+    onContextMenu: (row, point, keys) => { setTxnNaming(null); setTxnRemoving(null); setOutlineMenu({ point, keys, rowKey: row.key }) },
     onWrap: point => beginWrapSelectionInTransaction(point),
     wrapUnavailable: blockSelection.size && !blockWrapTarget.ok ? blockWrapTarget.reason : '',
   }
@@ -14074,7 +14098,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           <TransactionNameDialog
             title="Wrap in transaction"
             point={txnNaming.point}
-            initialName={defaultTransactionName(script)}
+            initialName={defaultWrapTransactionName(script, resolved.target)}
             submitLabel="Wrap"
             timing={{ perStep: resolved.target.perStep, summary: timing => wrapSummary(resolved.target, timing) }}
             sla={{
@@ -14110,9 +14134,29 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               nonEmitting: !groupHasMarkers(group),
               nonEmittingReason: !groupHasMarkers(group) ? GROUPED_TRANSACTION_TAG_DISABLED_REASON : undefined,
             }}
-            nameInUse={name => transactionNameInUse(fullName(name))}
+            nameInUse={name => name.trim().toLowerCase() !== current.trim().toLowerCase() && transactionNameInUse(fullName(name))}
             nameConflict={name => nestedNameConflict(script, groupSpan(script, group), fullName(name), group.name)}
             onSubmit={(name, _timing, slaDraft) => close(true, applyRenameTransaction(txnNaming.groupKey, name, slaDraft))}
+            onCancel={close}
+          />
+        )
+      })()}
+      {txnRemoving && (() => {
+        const group = outlineModel.groupsByKey.get(txnRemoving.groupKey)
+        if (!group) return null
+        const summary = transactionChildSummary(script, group)
+        const close = (returnFocus: boolean) => {
+          if (returnFocus && txnRemoving.returnKey) focusOutlineRow(txnRemoving.returnKey)
+          setTxnRemoving(null)
+        }
+        return (
+          <TransactionRemoveDialog
+            kind={group.kind}
+            label={group.label}
+            point={txnRemoving.point}
+            subTransactions={summary.subTransactions}
+            nestedTransactions={summary.nestedTransactions}
+            onConfirm={mode => { applyRemoveTransaction(txnRemoving.groupKey, mode); close(false); focusOutlineRow(SELECTED_OUTLINE_ROW) }}
             onCancel={close}
           />
         )

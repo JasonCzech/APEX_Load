@@ -2336,7 +2336,7 @@ describe('ScriptEditor', () => {
 
       const dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
       const name = dialog.querySelector<HTMLInputElement>('input[aria-label="Transaction name"]')!
-      expect(name.value).toBe('Transaction 1')
+      expect(name.value).toBe('Home')
       expect(dialog.textContent).toContain('Times the 2 selected rows')
       await act(async () => { changeInputValue(name, 'Checkout') })
       await act(async () => { findButtonByText(dialog, 'Wrap')!.click() })
@@ -2347,6 +2347,17 @@ describe('ScriptEditor', () => {
 
       await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Undo document change"]')!.click() })
       expect(items()).toEqual(['1:Actions', '2:Home', '2:Cart', '2:Pay'])
+
+      // Wrapping a single action also defaults to its own name and can be accepted directly.
+      await act(async () => { row('Pay').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 60 })) })
+      await act(async () => {
+        Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]'))
+          .find(item => item.textContent === 'Wrap in transaction…')!.click()
+      })
+      const singleDialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
+      expect(singleDialog.querySelector<HTMLInputElement>('input[aria-label="Transaction name"]')!.value).toBe('Pay')
+      await act(async () => { findButtonByText(singleDialog, 'Wrap')!.click() })
+      expect(items()).toEqual(['1:Actions', '2:Home', '2:Cart', '2:Pay', '3:Pay'])
     } finally {
       if (platform) Object.defineProperty(navigator, 'platform', platform)
       else delete (navigator as unknown as Record<string, unknown>).platform
@@ -2382,6 +2393,67 @@ describe('ScriptEditor', () => {
     await act(async () => { choose('Remove transaction').click() })
     expect(items()).toEqual(['1:Actions', '2:Cart', '2:Pay'])
     expect(container.textContent).toContain('Removed the transaction Basket; its steps stay.')
+  })
+
+  it('offers to keep or remove sub-transactions when removing a transaction, always keeping contained actions', async () => {
+    const subMarker = (fn: string, name: string, parent = 'Checkout') => ({
+      name: `${fn} ${name}`,
+      type: 'source_transaction',
+      params: { function: fn, args: fn.includes('end') ? [name, 'LR_AUTO'] : [name, parent] },
+    }) as unknown as ScriptDefinition['actions'][number]
+    const txnMarker = (fn: string, name: string) => ({
+      name: `${fn} ${name}`,
+      type: 'source_transaction',
+      params: { function: fn, args: fn.includes('end') ? [name, 'LR_AUTO'] : [name] },
+    }) as unknown as ScriptDefinition['actions'][number]
+    const nestedScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [
+        txnMarker('lr_start_transaction', 'Checkout'),
+        subMarker('lr_start_sub_transaction', 'Checkout||Submit'),
+        { ...initialScript.actions[0], name: 'Submit Cart', target: '/submit', metadata: { source_transaction: 'Checkout' } },
+        subMarker('lr_end_sub_transaction', 'Checkout||Submit'),
+        txnMarker('lr_start_transaction', 'Payment'),
+        { ...initialScript.actions[0], name: 'Pay', method: 'POST', target: '/pay' },
+        txnMarker('lr_end_transaction', 'Payment'),
+        txnMarker('lr_end_transaction', 'Checkout'),
+      ],
+    }
+
+    await act(async () => { root.render(<ScriptEditor initialScript={nestedScript} />) })
+    const tree = container.querySelector('nav[aria-label="Script outline"] [role="tree"]')!
+    const items = () => Array.from(tree.querySelectorAll('[role="treeitem"]')).map(item => `${item.getAttribute('aria-level')}:${item.getAttribute('data-tooltip')}`)
+    const openMenu = async (name: string) => {
+      const target = tree.querySelector<HTMLElement>(`[role="treeitem"][data-tooltip="${name}"]`)!
+      await act(async () => { target.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })) })
+      return (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')).find(item => item.textContent === label)
+    }
+
+    // 1. Choose "Remove transaction only" (default) — outer wrapper goes, sub-transaction becomes standalone, all actions stay.
+    let choose = await openMenu('Checkout')
+    expect(choose('Remove transaction…')).toBeDefined()
+    await act(async () => { choose('Remove transaction…')!.click() })
+    let dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
+    expect(dialog.textContent).toContain('Actions inside are kept.')
+    expect(dialog.textContent).toContain('Remove transaction only')
+    expect(dialog.textContent).toContain('Remove transaction and all sub-transactions')
+    await act(async () => { findButtonByText(dialog, 'Remove')!.click() })
+    expect(document.querySelector('form[role="dialog"]')).toBeNull()
+    expect(items()).toEqual(['1:Actions', '2:Submit', '3:Submit Cart', '2:Payment', '3:Pay'])
+
+    // Undo restores Checkout with its children.
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Undo document change"]')!.click() })
+    expect(items()).toEqual(['1:Actions', '2:Checkout', '3:Submit — Submit Cart', '3:Payment', '4:Pay'])
+
+    // 2. Choose "Remove transaction and all sub-transactions" — both outer and inner wrappers go, all actions stay as plain steps.
+    choose = await openMenu('Checkout')
+    await act(async () => { choose('Remove transaction…')!.click() })
+    dialog = document.querySelector<HTMLFormElement>('form[role="dialog"]')!
+    const radios = Array.from(dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]'))
+    await act(async () => { radios[1].click() })
+    await act(async () => { findButtonByText(dialog, 'Remove')!.click() })
+    expect(items()).toEqual(['1:Actions', '2:Submit Cart', '2:Pay'])
+    expect(container.textContent).toContain('Removed the transaction Checkout and its 2 sub-transactions; its steps stay.')
   })
 
   it('wraps rows with an SLA in one undo step, edits and clears SLAs, and shows selected marker SLA controls', async () => {

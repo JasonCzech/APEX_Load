@@ -174,8 +174,10 @@ To time several steps as one transaction, select them in the outline and right-c
 (or press Shift+F10) to open the row menu, then choose **Wrap in transaction…**.
 Cmd-click (Ctrl-click on Windows and Linux) adds or removes a row, Shift-click or
 Shift+arrow keys select a range, and Escape clears the selection; with two or more rows
-selected, a bar above the outline also offers **Wrap in transaction…**. Name the
-transaction and choose how it is timed: **Timed span** brackets the rows with a start
+selected, a bar above the outline also offers **Wrap in transaction…**. The transaction name
+defaults to the selected action's name (or the first action's name when multiple rows
+or a group are selected) and can be edited before confirming. Choose how it is timed:
+**Timed span** brackets the rows with a start
 and end marker and times everything between them, think time included; **Grouped**
 (top-level steps only) measures each selected step under the name. A span can wrap
 transactions inside a new one, and steps inside an if, loop, switch or parallel block,
@@ -184,9 +186,12 @@ transaction it touches; a sequence's requests are timed by the sequence. A long
 script opens with its transactions collapsed; a transaction you wrap opens to show what
 it contains. The same menu renames a transaction (its sub-transactions and tagged
 steps follow), inserts a step before or after the row, duplicates a step, saves the
-rows as a block, and deletes them. **Remove transaction** removes only the wrapper: its
-start and end markers go, its steps stay, and its sub-transactions keep measuring their
-steps, as transactions of their own (or, inside a sub-transaction, under its parent).
+rows as a block, and deletes them. **Remove transaction** always keeps the actions
+inside: its start and end markers go and its steps stay. When the transaction contains
+sub-transactions or nested transactions, you can choose to remove only the transaction
+(keeping its sub-transactions, promoted to transactions of their own or moved up under
+its parent) or remove the transaction and its sub-transactions together while keeping
+every action inside as a plain step.
 Undo reverses each of these.
 
 Use **Undo** and **Redo** for document changes, including action properties,
