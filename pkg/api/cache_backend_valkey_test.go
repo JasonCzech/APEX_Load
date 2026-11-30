@@ -143,10 +143,24 @@ func TestCacheBackendReadinessReportsLatencyAndEndpoint(t *testing.T) {
 		t.Fatalf("endpoint = %#v, want %q", check.Details["endpoint"], "redis://"+server.Addr())
 	}
 
-	// A configured-but-unreachable remote backend must fail readiness hard.
+	// A configured-but-unreachable remote backend degrades readiness (HA-08):
+	// the lease lives in the metadata store, so the controller stays in
+	// service, and the check says why it is degraded.
 	server.Close()
 	down := srv.cacheBackendReadiness(context.Background())
-	if down.Status != readinessStatusNotReady {
-		t.Fatalf("status after outage = %q, want not_ready", down.Status)
+	if down.Status != readinessStatusDegraded || down.Details["reason"] != "probe_failed" || down.Message != cacheBackendUnreachableMessage {
+		t.Fatalf("readiness after outage = %#v, want degraded with probe_failed and the impact message", down)
+	}
+	// Flapping: each probe judges the backend as it is now.
+	if err := server.Restart(); err != nil {
+		t.Fatalf("restart miniredis: %v", err)
+	}
+	awaitCacheReachable(t, cache)
+	if back := srv.cacheBackendReadiness(context.Background()); back.Status != readinessStatusReady {
+		t.Fatalf("readiness after the backend returned = %#v, want ready", back)
+	}
+	server.Close()
+	if again := srv.cacheBackendReadiness(context.Background()); again.Status != readinessStatusDegraded {
+		t.Fatalf("readiness after a second outage = %#v, want degraded", again)
 	}
 }

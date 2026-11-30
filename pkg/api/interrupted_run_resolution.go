@@ -509,6 +509,11 @@ func (tr *TestRunner) finalizeInterruptedDistributedRun(ctx context.Context, tes
 	}
 	fenceErr := tr.claimTestExecutionFence(test)
 	status, prior := interruptedRunOutcome(withoutInterruptedDistributedStopReason(withoutEvacuationIntervention(test.Error)))
+	if status == "ABORTED" && fenceErr == nil {
+		// The run was held after its controller was lost (see
+		// noteFailoverAbortOriginLocked).
+		noteFailoverAbortOriginLocked(test)
+	}
 	tr.mu.Unlock()
 	if fenceErr != nil {
 		return fenceErr
@@ -689,7 +694,11 @@ func (s *Server) handleResolveInterruptedRun(w http.ResponseWriter, r *http.Requ
 			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
-		// Lost leadership, or a terminal write that failed transiently and is
+		if errors.Is(err, errNotExecutionLeader) {
+			writeNotExecutionLeader(w, id, err)
+			return
+		}
+		// A terminal write that failed transiently and is
 		// queued for retry: the caller may retry the resolution.
 		writeError(w, http.StatusServiceUnavailable, "could not record the resolution yet; retry: "+err.Error())
 		return

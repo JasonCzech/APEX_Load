@@ -66486,14 +66486,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         "503":
-          description: 'Retryable: this replica is not the execution leader, or the run''s interrupted hold, or who stopped an already-held run (its stopped-by actor), could not be recorded yet (then with Retry-After, code run_stop_record_retry, and a ref under which the cause is logged). Retry the request; it is safe to repeat.'
+          description: 'Retryable: this replica is not the execution leader (code not_execution_leader; retry, against the active controller if another one leads), or the run''s interrupted hold, or who stopped an already-held run (its stopped-by actor), could not be recorded yet (code run_stop_record_retry, with a ref under which the cause is logged). Both carry Retry-After. Retry the request; it is safe to repeat.'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
           headers:
             Retry-After:
-              description: Seconds to wait before retrying a request whose run's interrupted hold, or a held run's stopped-by actor, could not be recorded yet; absent when the replica is not the execution leader.
+              description: 'Seconds to wait before retrying: 1 when the replica is not the execution leader (not_execution_leader), 5 when the run''s interrupted hold or a held run''s stopped-by actor could not be recorded yet (run_stop_record_retry).'
               schema:
                 type: string
         default:
@@ -75197,6 +75197,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run'
@@ -75240,6 +75246,12 @@ paths:
                 error: Insufficient permissions for this operation.
         "404":
           description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -75421,6 +75433,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "428":
           description: Supply either expected_revision in the JSON body or the If-Match header.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -524200,14 +524218,14 @@ paths:
               example:
                 error: Insufficient permissions for this operation.
         "503":
-          description: 'Retryable: this replica is not the execution leader, or the run''s interrupted hold, or who stopped an already-held run (its stopped-by actor), could not be recorded yet (then with Retry-After, code run_stop_record_retry, and a ref under which the cause is logged). Retry the request; it is safe to repeat.'
+          description: 'Retryable: this replica is not the execution leader (code not_execution_leader; retry, against the active controller if another one leads), or the run''s interrupted hold, or who stopped an already-held run (its stopped-by actor), could not be recorded yet (code run_stop_record_retry, with a ref under which the cause is logged). Both carry Retry-After. Retry the request; it is safe to repeat.'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
           headers:
             Retry-After:
-              description: Seconds to wait before retrying a request whose run's interrupted hold, or a held run's stopped-by actor, could not be recorded yet; absent when the replica is not the execution leader.
+              description: 'Seconds to wait before retrying: 1 when the replica is not the execution leader (not_execution_leader), 5 when the run''s interrupted hold or a held run''s stopped-by actor could not be recorded yet (run_stop_record_retry).'
               schema:
                 type: string
         default:
@@ -694618,14 +694636,14 @@ paths:
               example:
                 error: Insufficient permissions for this operation.
         "503":
-          description: 'Retryable: this replica is not the execution leader, or the run''s interrupted hold, or who stopped an already-held run (its stopped-by actor), could not be recorded yet (then with Retry-After, code run_stop_record_retry, and a ref under which the cause is logged). Retry the request; it is safe to repeat.'
+          description: 'Retryable: this replica is not the execution leader (code not_execution_leader; retry, against the active controller if another one leads), or the run''s interrupted hold, or who stopped an already-held run (its stopped-by actor), could not be recorded yet (code run_stop_record_retry, with a ref under which the cause is logged). Both carry Retry-After. Retry the request; it is safe to repeat.'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
           headers:
             Retry-After:
-              description: Seconds to wait before retrying a request whose run's interrupted hold, or a held run's stopped-by actor, could not be recorded yet; absent when the replica is not the execution leader.
+              description: 'Seconds to wait before retrying: 1 when the replica is not the execution leader (not_execution_leader), 5 when the run''s interrupted hold or a held run''s stopped-by actor could not be recorded yet (run_stop_record_retry).'
               schema:
                 type: string
         default:

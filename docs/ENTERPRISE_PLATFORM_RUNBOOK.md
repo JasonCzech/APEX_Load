@@ -23,7 +23,7 @@ Use `GET /api/v1/system/readiness` before adding a controller pod to service. Th
 | `kubernetes_api` | `ready` when Kubernetes restart/pod-watch integration is disabled, or when enabled with valid namespace and pod-list RBAC (`degraded` on advisory RBAC or API timeout) |
 | `metadata_store` | `ready`, `store_type=postgres`, migration version present, `lease_capability=true` |
 | `archive_writer` | `ready`, object backend configured, local staging directory writable |
-| `cache_backend` | `ready`, `cache_backend=redis`, Redis/Valkey URL configured, fanout channel visible |
+| `cache_backend` | `ready`, `cache_backend=redis`, Redis/Valkey URL configured, fanout channel visible (`degraded` while Redis/Valkey is unreachable; `not_ready` when the cache configuration is invalid or Redis/Valkey refuses the credentials or TLS settings of a controller that has not reached it since it started, including TLS against a server that does not speak TLS) |
 | `generator_rpc` | `ready`, or `degraded` only when a subset of configured load generators is temporarily unreachable |
 | `telemetry_fanout` | `ready`, WebSocket hub initialized and positive `metrics_interval_seconds` |
 | `auth_mode` | `ready` (`trusted_headers` or `oidc` in production; `dev` bypass or `local` test login reports `degraded`) |
@@ -31,7 +31,7 @@ Use `GET /api/v1/system/readiness` before adding a controller pod to service. Th
 | `github_enterprise` | `ready` when disabled or when enabled with configured authentication and token encryption (`not_ready` if enabled without auth or token encryption; `degraded` if Checks lack a GitHub App or a configured webhook secret env var is empty) |
 | `scheduler_state` | `ready`, or `degraded` when enabled schedules carry previous execution errors |
 
-`cache_backend=redis` returning `not_ready` means the controller should stay out of service. Redis is not durable state, but losing it in HA mode breaks shared live state, fanout, API-key throttling, and idempotency protection.
+A Redis/Valkey that cannot be reached or answers too slowly (`reason` `probe_failed`, `probe_timeout`, or `probe_canceled`) makes `cache_backend` `degraded`, and readiness still answers 200. The HA manifests use this route as the Kubernetes readiness probe, and the execution lease and every durable record are in PostgreSQL, so a Redis outage alone must not take every controller out of the Service at once. A PostgreSQL failure still makes `metadata_store` `not_ready` and readiness 503, with or without Redis. A broken cache setup is `not_ready`, so a bad rollout stops at its first replica: an invalid configuration (`reason` `configuration_invalid`), and, on a controller that has not reached Redis/Valkey since it started (no successful readiness probe or fan-out subscription yet), a refusal of its credentials (`authentication_failed`: a wrong password, `NOAUTH`, `NOPERM`) or of its TLS settings (`tls_failed`: an untrusted or mismatched certificate, a client certificate the server requires, or TLS enabled on the controller against a server that does not speak TLS). A refusal that starts after the controller had reached the cache (a key regenerated or a certificate expired on the Redis side, which every replica sees at once) reads as `degraded` with the same reason, so it does not take every controller out of the Service; fix the setting and restart the controllers. A wrong host or port, and a Redis/Valkey that requires TLS while the controller sends plain text, usually cannot be told from an outage and read as `degraded` (`probe_failed` or `probe_timeout`), so after a rollout check that `cache_backend` is `ready`, not only that readiness answers 200. A rollout done while Redis/Valkey is unreachable is not gated by the cache at all: its controllers go ready while the cache reads `degraded`, and if Redis/Valkey then refuses their settings when it returns, they all go `not_ready` together. Do not roll out while `cache_backend` is `degraded`, and confirm it is `ready` before finishing a rollout. What a controller loses while Redis is down is listed in [Redis Or Valkey Loss](#redis-or-valkey-loss).
 
 ### PostgreSQL Backup And Restore
 
@@ -62,6 +62,23 @@ Redis/Valkey stores ephemeral state only. A cache restart may lose:
 - idempotency reservations,
 - service-account rate-limit counters,
 - websocket fanout messages in flight.
+
+While Redis/Valkey is unreachable, every controller stays in service (`cache_backend` is `degraded`, readiness answers 200), the execution lease holds, and runs go on. What still depends on Redis/Valkey:
+
+| Path | During the outage |
+| --- | --- |
+| Test stop and abort (`POST /api/v1/tests/{id}/stop`, `/abort`), CI abort (`POST /api/v1/ci/runs/{id}/abort`), linked remote run stop and abort, execution-plan run stop (`POST /api/v1/execution-plans/{id}/runs/{runId}/stop`) | Served, with or without an `Idempotency-Key`. They never reserve the key: a stop or abort is idempotent on its run, so a repeated one, during the outage or after it with the same key, answers 200 with the run's status instead of `409`. A repeated execution-plan run stop answers 200 while any of the plan run's tests is still ending, and `409` (`this plan run has already finished`) once all have ended. A service-account API key's rate limit is metered by each controller on its own for them while the store is down: each controller allows the full `APEXLOAD_API_KEY_RATE_LIMIT_PER_MINUTE`, so across a fleet of N controllers one key can send up to N times the limit until Redis/Valkey returns, when the shared count takes over again. |
+| Other mutations sent with an `Idempotency-Key` | `503`. Send the request without the key, or retry after Redis/Valkey returns. Requests without a key, and the creates with their own stored idempotency (tests, CI runs, scripts, scenarios), are not affected. The dashboard's **Prepare** always sends a key (`POST /api/v1/tests/{id}/preparation`), so it is refused until Redis/Valkey returns. |
+| Requests with a service-account API key while `APEXLOAD_API_KEY_RATE_LIMIT_PER_MINUTE` is set | `503` (`service account rate-limit store unavailable`), except the run stops above. |
+| Reverse generator connections (`/api/v1/generator-gateway/connect`), OIDC sign-in, local sign-in | Served. Their rate limits are metered by each controller on its own until Redis/Valkey returns, so across the fleet a caller gets the limit once per controller. |
+| GitHub Actions OIDC token exchange (`POST /api/v1/auth/ci/github/exchange`) | `503`. Its rate limit and its token-replay protection need the shared store, so no CI token is issued; CI tokens already issued keep working (their requests do not use Redis/Valkey), and a job retried after the outage succeeds. |
+| Live updates in the dashboard | A WebSocket client sees only the events of the controller it is connected to: events from other controllers are not relayed, and those published during the outage are lost. A controller started while Redis/Valkey is down keeps retrying its fan-out subscription (capped exponential backoff with jitter, up to 30 s apart; the first failure is logged at WARN, later ones at most every 5 minutes) and relays again once it subscribes. A live subscription reconnects and resubscribes on its own. |
+| Entra directory search, client error reports, support-request throttling | `503` while their rate limit store is down. |
+
+Two readiness trade-offs follow from judging a cache refusal by whether this controller process has reached Redis/Valkey since it started (see [Readiness Gate](#readiness-gate)):
+
+- A controller that starts while Redis/Valkey refuses its credentials or TLS settings reads `not_ready`, even when the refusal began on the Redis side after the fleet had been running (a regenerated password, a rotated or expired server certificate). The controllers already running read `degraded` and stay in the Service, but every one that restarts during the change (a crash, a node drain, a reschedule, a rollout) stays out of the Service until Redis/Valkey accepts its settings again, so the Service shrinks with each restart. Fix the Redis side, or update `APEXLOAD_REDIS_URL` / `APEXLOAD_REDIS_TLS` to match it, before restarting controllers; do not restart them to "clear" the refusal.
+- A wrong Redis/Valkey host or port, or a server that requires TLS from a controller sending plain text, usually cannot be told from an outage, so it reads `degraded`, readiness answers 200, and a rollout carrying such a typo is not halted at its first replica. Every replica of that rollout then runs without the shared cache. After every rollout, confirm `cache_backend` is `ready`.
 
 Expected recovery:
 
@@ -311,6 +328,42 @@ Local runs and default `fail` policy distributed runs stop; armed `continue`
 policy distributed runs can be handed off to a successor within the bounded
 adoption grace.
 
+The hand-off is the same on every way a term ends: a graceful shutdown, a
+step-down because the lease could not be renewed before the controller's
+local deadline (the watchdog, or renewals failing with an error), a renewal
+refused because another controller holds the lease, a failed acquire-time
+recovery (a panic included), a wrapping-key refusal, and an in-place term
+rotation. The old leader detaches every run whose adoption checkpoint is
+armed for the term that ended, without sending its generators a stop, and the
+generators keep the load running under their orphan grace for the next
+leader's adoption claim (this controller's own next term, if no other takes
+the lease first). It logs `execution leadership ended; continue-policy runs
+left to their generators for the next leader's adoption, without a stop` with
+the number of runs. Every other run is stopped as before: fail-policy and
+local runs, and a continue-policy run that is stopping, finalizing, under an
+evacuation journal, or whose checkpoint is not armed for that term yet (an
+adoption still in progress), because a successor could not prove the token its
+generators hold. A stop that the generators refuse because their execution
+term already lapsed is still logged as an error for those runs.
+
+#### Requests that reach a follower
+
+A request only the execution leader serves (starting, stopping, aborting,
+creating or deleting runs, execution-plan and schedule changes, capacity
+bindings and allocations, reverse generator connections, and the other
+execution mutations) that reaches a replica that is not the admitted leader
+(a follower, or a new leader still recovering) answers `503` with
+`Retry-After: 1` and the body
+`{"error": "...", "code": "not_execution_leader"}` (a start, a CI run start,
+a run's telemetry policy change and an interrupted-run resolution also name
+the `test_id`). A request that passed the leader check but finds the replica
+no longer leading part-way (a CI run abort, a dataset import, a telemetry
+policy change) gives the same answer. Retry it, against the active controller
+if another one leads; the request changed nothing. The replica's access log records each such refusal
+at `INFO` (`http request` with `status=503` and `code=not_execution_leader`),
+never at `ERROR` or as an internal server error; every other `5xx` is still
+logged at `ERROR`. Reads are served by every replica.
+
 The execution owner gates scenario and execution-plan materialization, queued-run
 promotion/reconciliation, provisioning recovery, usage-accounting cadence,
 archive finalization recovery, and retention mutations. Scenario occurrence and
@@ -483,17 +536,32 @@ Fix the key's state or the controller identity's permission to encrypt and
 decrypt with it.
 
 The first controller to start records the first canary, after trying its keys
-on what the installation already sealed (stored runs' adoption tokens, active
-runs first, and the authoring receipt key). It records nothing and refuses to
-lead when every configured key refuses an active run's token, or when none of
-the sealed data opens and a run's token (active or ended) refuses the keys, or an
-active run's token cannot be opened by any of them for a reason of its own (the
-previous key that sealed it is refused by its key service, or it lacks its KMS
-encryption context) (`reason: wrapping_key_unverified_sealed_data`); an ended
-run's token of that kind is skipped. Either this controller has the
+on what the installation already sealed (what stored runs sealed, active runs'
+adoption tokens first, at most 16 items, and the authoring receipt key). What a
+run sealed is its adoption token, its sealed pinned secrets' key, and the tokens
+and pinned-secret keys an evacuation journal in its record nests. It records
+nothing and refuses to lead when every configured key refuses an active run's
+token, or when none of the sealed data opens and something a run sealed (active
+or ended) refuses the keys, or an active run's token cannot be opened by any of
+them for a reason of its own (the previous key that sealed it is refused by its
+key service, or it lacks its KMS encryption context)
+(`reason: wrapping_key_unverified_sealed_data`); any other item of that kind is
+skipped. Either this controller has the
 wrong key, or the installation's key was replaced on purpose and the old data is
 unreadable, which only a rebind (below) accepts. When some of the data opens, an
-ended run's token that refuses the key only logs a warning. The authoring receipt
+ended run's token or any other item that refuses the key only logs a warning.
+Only an active run's own adoption token refuses a key on its own: it is sealed
+again by every arm. Pinned secrets carried from an earlier arm and what an
+evacuation journal nests (copies of an earlier arm's) are not, so they may predate a deliberate
+key change and count like an ended run's token. A run that ends keeps no adoption
+token (its continuity record is retired), only its sealed pinned secrets, so an
+ended run is evidence through its token only in records written by a release
+that did not retire them; such records are not rewritten on upgrade, nor by a
+later edit of the finished run (a rename, a tag, a baseline pin: only a write of
+a run's status retires its record), so a first check made after upgrading to a
+release that retires them still finds those tokens. A run that ended on such a release (for example while a controller
+contended unverified, before a first check completed) counts through its sealed
+pinned secrets, and one that pinned no secrets counts for nothing. The authoring receipt
 key alone never refuses a key, it only logs a warning: it is sealed once and
 never again, so it predates any key change made since. With no sealed data at
 all, the first controller's key defines the installation.
@@ -664,7 +732,8 @@ run:
   changed. These `503` answers carry the code `run_stop_record_retry` and a
   `ref`; the store's error is in the controller log under that ref, not in the
   answer. A stop or abort that reaches a replica that is not the execution
-  leader answers `503`; retry it against the leader. A CI abort that fails for
+  leader answers `503` with code `not_execution_leader` and `Retry-After: 1`;
+  retry it against the leader. A CI abort that fails for
   any other reason answers `409`.
 
 The runs that were prepared are claimed, and recovery completes: a key-service
@@ -688,7 +757,41 @@ periodic check above) and a previous key only at start-up and while its canary
 is being recorded; the key-service latency is not checked.
 
 Inspect `/api/v1/system/execution-readiness` for recovery/admission state and the
-run's continuity history for adopted generations and observation gaps. Missing
+run's continuity history for adopted generations and observation gaps. Every
+replica's answer also names the lease as the lease store records it, under
+`execution_lease`: `state` (`held`; `expired` once the last holder's term
+ended or lapsed and no controller holds it yet; `absent` when no controller
+ever held it; `unavailable` when the lease store could not be read),
+`generation` (the term) and `observed_at` for every caller; and, for an
+authenticated caller only, `holder` (the controller identity:
+`APEXLOAD_CONTROLLER_ID`, or the host name and an instance ID; never the owner
+token that fences its writes), `holder_is_self`, `acquired_at` and
+`expires_at`. Give every replica its own `APEXLOAD_CONTROLLER_ID`, or leave it
+unset, so the holder names one controller. The route itself stays
+unauthenticated, as the ingress, load-balancer and EndpointSlice checks need:
+an anonymous caller, or one whose credential (API key, session or
+trusted-proxy identity) does not authenticate, gets the same status and the
+lease's `state` and `generation` but no controller identity or term times;
+send the credentials you use for the API (for example
+`Authorization: Bearer <api key>`) to see the holder. With authentication off
+(`dev` or `disabled` mode) every caller counts as authenticated, as on every
+other route. `execution_leader` is computed live for each answer, while
+`execution_lease` comes from the shared read below and can be up to a second
+old: for about a second after a takeover or a step-down the two can disagree
+(a new leader can answer `execution_leader: true` with `state` `expired` and
+the previous holder's identity and generation, and a replica that just stepped
+down can answer `false` while `execution_lease` still shows itself holding).
+Read the pair again after a second before acting on a mismatch. The lease row is read at most once a second,
+with a 500 ms bound, and the read never changes the readiness status: a
+follower answering while the leader recovers, or while the lease store is
+unreachable, answers exactly as before with `state` `unavailable` in the
+second case. The same values are exported as `apexload_execution_leader`,
+`apexload_execution_lease_observed`, `apexload_execution_lease_generation` and
+`apexload_execution_lease_holder` (see [Observability integrations](OBSERVABILITY_INTEGRATIONS.md)),
+whose `holder` label names the controller identity to any scraper:
+`GET /metrics` is not behind the API's authentication, so protect it with
+`APEXLOAD_METRICS_TOKEN` and/or a dedicated `APEXLOAD_METRICS_ADDR` listener
+restricted by NetworkPolicy. Missing
 observations remain gaps, not zero load. Autonomous generator-driven phases
 (`ramp_up`, `target_duration`, `ramp_down`, pre/post resource baselines, and
 duration completion) continue through the orphan gap, whereas controller-driven
@@ -698,6 +801,50 @@ position upon adoption (or finalize `COMPLETE` if the run duration elapsed durin
 the gap). Verify terminal archive completeness; partial or missing generator
 evidence cannot become a complete result merely because execution reached a
 terminal status.
+
+Each failover record's unobserved gap (`last_observed_at` to `adopted_at`,
+`gap_seconds`) starts at the latest moment a controller is known, from the
+store, to have observed the run: normally the newest live-metrics sample the
+lost leader persisted, so the gap is at most one metrics tick longer than the
+outage. When the store has no newer observation it starts at the previous
+failover's adoption (a leader lost before its first sample), then at the run's
+start. The successor reads the history within the adoption pass, for at most
+2 s; when the read fails or times out, the gap starts at the latest of the
+previous failover's adoption and the checkpoint's arming time instead, an
+estimate the controller logs ("its failover gap is an estimate"). A leader lost after the load finished (while it collected archives) has
+its last sample at the end of the load, so the gap includes the archive
+collection time. Both ends are read from different controllers' clocks: a
+lost leader whose clock ran ahead records a gap of `0.0 s`, never a negative
+one. Every adoption records a gap; a record with none (`n/a` in the report,
+"Not recorded" in the dashboard) was written by an older release.
+
+A run that ends keeps, in `tests.continuity_checkpoint_json`, only what a
+finished run still needs: its failover history (report, API, comparisons),
+its participant targets (an archive collection retry still pending reads
+them), and the sealed pinned secrets (a support bundle's redaction opens
+them). The sealed run-supervision token, the adoption intents and the
+per-generator stop proofs are dropped in the transaction that writes the
+run's terminal status, whichever write it is (a status transition or a full
+save, such as a run aborted while it was still initializing); its telemetry
+recovery checkpoint is dropped there too. A failed-closed evacuation journal
+left in the column keeps its topology, fenced source and failover history;
+the checkpoints it nests lose their sealed tokens, adoption intents and stop
+proofs. Rows of runs that ended before this release are not rewritten.
+
+A run aborted by a controller, for example a fail-policy run that a
+gracefully stopped leader stops on a rolling restart, sends a `test_aborted`
+notification. Subscribe webhooks to `test_aborted` (Settings → Integrations →
+Notifications) to be told; its `aborted_by` condition is `user`,
+`controller_shutdown`, `controller_failover` or `controller`. Webhooks with
+no event filter already receive it. The origin is held in the memory of the
+controller that ends the run: a lost leader's shutdown stop that a successor
+finishes is reported as `controller_failover`, and a stop recorded with an
+operator (`stopped_by`) as `user` on any controller. A run a plan's Stop
+plan ends before it started is reported as `user` when a user stopped the
+plan, `controller` otherwise.
+
+`scripts/ha-failover-harness.sh` waits on `/api/v1/system/health` for each
+controller before it starts the run.
 
 The archived HA design record (`docs/archive/plans/HA_RUN_CONTINUITY_2026-10-19.md`)
 preserves historical decisions, protocol details, and measured controller-failover
@@ -1306,6 +1453,8 @@ Rollback expectations:
 | Failure | Detection | Recovery |
 | --- | --- | --- |
 | Metadata store unavailable | `metadata_store=not_ready`, API mutation errors | Restore database connectivity, then restart or let controller retry |
+| Redis/Valkey unreachable | `cache_backend=degraded` (readiness still 200), `redis fanout subscription unavailable` or rate-limit warnings in the controller log | Restore Redis/Valkey; controllers recover on their own. Until then, see [Redis Or Valkey Loss](#redis-or-valkey-loss) for what is refused |
+| Redis/Valkey refuses the controller | `cache_backend` with `reason` `authentication_failed` or `tls_failed`: `not_ready` (readiness 503) on a controller that has not reached the cache since it started (so all of them, when they were rolled out during a Redis/Valkey outage), `degraded` on one that had | Fix the password in `APEXLOAD_REDIS_URL` or the TLS setting (`APEXLOAD_REDIS_TLS`, `rediss://`), then restart the controllers |
 | Archive root unwritable | `archive_writer=not_ready`, run finalize failures | Fix permissions or storage mount, then rerun affected tests if evidence is incomplete |
 | All distributed generators unreachable | `generator_rpc=not_ready`, placement failures | Restore generator pods/services or switch to local execution only for small diagnostics |
 | Some generators unreachable | `generator_rpc=degraded` | Drain or replace failing generators; capacity advice reflects available inventory |

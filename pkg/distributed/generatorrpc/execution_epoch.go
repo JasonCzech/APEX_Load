@@ -42,6 +42,18 @@ const (
 // tell them apart from the gRPC code alone.
 const ExecutionGenerationSessionExpiredMessage = "execution generation session has expired"
 
+// ExecutionGenerationTransitionPersistingMessage and
+// ExecutionGenerationFencingMessage are the Unavailable details of a mutation
+// refused while the generator's execution epoch is changing: a new generation
+// is still being persisted, or the previous one is still being fenced. Both
+// clear on their own once the transition completes. Controllers match these
+// exact details, never the bare code, because Unavailable is also what gRPC
+// reports for a generator it cannot reach.
+const (
+	ExecutionGenerationTransitionPersistingMessage = "execution generation transition is being persisted"
+	ExecutionGenerationFencingMessage              = "previous execution generation is still being fenced"
+)
+
 // ExecutionGenerationExpiredMessage is the rejection detail a generator returns
 // from a *process-scoped* epoch claim whose generation is already current but
 // whose session has lapsed: a lapsed generation is never revived in place, only

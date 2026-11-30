@@ -99,7 +99,7 @@ func (s *Server) handleUpdateFleetPoolAllocation(w http.ResponseWriter, r *http.
 	// exactly like scaling does. Cluster CRUD is not gated, being a CAS-guarded
 	// database write that is safe on any replica.
 	if s.runner == nil || !s.runner.isExecutionLeader() {
-		writeError(w, http.StatusServiceUnavailable, "this controller is not the execution leader")
+		writeNotExecutionLeader(w, "", nil)
 		return
 	}
 	pool, ok := s.loadFleetPoolForAllocation(w, r)

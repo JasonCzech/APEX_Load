@@ -177,7 +177,7 @@ func TestPostgresLiveTableAdoptedGeneratorReplaysCommittedReceipt(t *testing.T) 
 		}
 		if !successor.awaitRunsFinalized(stopCtx, map[string]*ManagedTest{test.ID: adopted}) {
 			t.Error("adopted test fixture did not finish before database cleanup")
-			_ = successor.teardownActiveTestsAfterLeadershipLoss(stopCtx)
+			_ = successor.teardownActiveTestsAfterLeadershipLoss(stopCtx, 0)
 		}
 	})
 	select {

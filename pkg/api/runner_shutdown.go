@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -131,7 +132,18 @@ type leadershipLossRuntime struct {
 // correctly fenced and must not be a prerequisite for stopping process-local or
 // generator work. The durable active row is left untouched for the successor to
 // reconcile; only stale runtime ownership is canceled and detached here.
-func (tr *TestRunner) teardownActiveTestsAfterLeadershipLoss(ctx context.Context) error {
+//
+// lostGeneration is the durable generation of the term that ended (0 when
+// unknown). Every run a successor can adopt under that term
+// (continuityHandoffEligibleLocked) is handed off, whatever ended the term
+// (HA-01): a watchdog or renewal-error step-down, a refused renewal or a
+// failed recovery as well as a graceful release or a term rotation. It is
+// detached without a generator Stop, so its generators keep it under their
+// orphan grace for the successor's adoption claim (or this controller's own
+// next term). Runs a voluntary path marked beforehand (markContinuityHandoff,
+// or a rotation's own selection) are handed off as well; all other runs, and
+// every fail-policy run, are stopped as before. Every mark is consumed here.
+func (tr *TestRunner) teardownActiveTestsAfterLeadershipLoss(ctx context.Context, lostGeneration uint64) error {
 	if tr == nil {
 		return nil
 	}
@@ -145,11 +157,18 @@ func (tr *TestRunner) teardownActiveTestsAfterLeadershipLoss(ctx context.Context
 	if err := lockRWMutexWithContext(ctx, &tr.mu); err != nil {
 		return err
 	}
+	adoptable := tr.continuityHandoffPossible(lostGeneration)
+	handedOff := 0
 	runtimes := make([]leadershipLossRuntime, 0)
 	for _, test := range tr.tests {
 		if test == nil {
 			continue
 		}
+		// Decided under the same lock that detaches the run, so the run
+		// cannot start finalizing or stopping between the decision and the
+		// teardown. A mark is never carried into a later term.
+		handoff := test.continuityHandoff || (adoptable && continuityHandoffEligibleLocked(test, lostGeneration))
+		test.continuityHandoff = false
 		// Joint batches held for a sidecar (B5) will not be carried or
 		// committed by this controller once it has lost leadership, whether
 		// the run is still active or awaits its archive's publication retry.
@@ -167,9 +186,12 @@ func (tr *TestRunner) teardownActiveTestsAfterLeadershipLoss(ctx context.Context
 			test.remoteRunSupervisionCancel == nil && test.liveBrowserIntelligence == nil {
 			continue
 		}
+		if handoff {
+			handedOff++
+		}
 		runtime := leadershipLossRuntime{
 			testID:               test.ID,
-			handoff:              test.continuityHandoff,
+			handoff:              handoff,
 			executionGeneration:  test.executionGeneration,
 			runSupervisionToken:  cloneRunSupervisionToken(test.remoteRunSupervisionToken),
 			runSupervisionKeeper: detachRunSupervisionKeeperLocked(test),
@@ -187,7 +209,6 @@ func (tr *TestRunner) teardownActiveTestsAfterLeadershipLoss(ctx context.Context
 			runtime.stopLocal = engine.Stop
 		}
 		tr.cancelAllVUserScaleRampsLocked(test)
-		test.continuityHandoff = false
 		// Another controller may now hold the run's batches (B5).
 		test.jointHeldFromStart = false
 		test.cancel = nil
@@ -221,6 +242,10 @@ func (tr *TestRunner) teardownActiveTestsAfterLeadershipLoss(ctx context.Context
 		runtimes = append(runtimes, runtime)
 	}
 	tr.mu.Unlock()
+	if handedOff > 0 {
+		slog.Info("execution leadership ended; continue-policy runs left to their generators for the next leader's adoption, without a stop",
+			"runs", handedOff, "execution_generation", lostGeneration)
+	}
 
 	for _, runtime := range runtimes {
 		if runtime.cancel != nil {
@@ -421,16 +446,17 @@ func (tr *TestRunner) runFinalized(id string, test *ManagedTest) bool {
 	return !committing
 }
 
-// markContinuityHandoff marks every run a successor can adopt so a voluntary
-// step-down (graceful shutdown or failed acquire-time recovery) detaches it
-// instead of stopping it. The generators keep running it under their execution
-// epoch and orphan grace until the successor's adoption claim. It returns the
-// number of runs marked; all other runs keep the ordinary stop behaviour.
+// markContinuityHandoff marks every run a successor can adopt before a
+// voluntary step-down, for what runs before the loss teardown: graceful
+// shutdown's stop pass skips the marked runs, and the step-downs that log how
+// many runs they hand over (failed acquire-time recovery, a wrapping-key
+// mismatch) count them. The teardown itself hands off every such run of the
+// ended term on any loss path (teardownActiveTestsAfterLeadershipLoss), marked
+// or not. The generators keep running it under their execution epoch and
+// orphan grace until the successor's adoption claim. It returns the number of
+// runs marked; all other runs keep the ordinary stop behaviour.
 func (tr *TestRunner) markContinuityHandoff(generation uint64) int {
-	if tr == nil || generation == 0 || !tr.runAdoptionEnabled() {
-		return 0
-	}
-	if _, distributed := tr.execution.(*distributedExecutionBackend); !distributed {
+	if !tr.continuityHandoffPossible(generation) {
 		return 0
 	}
 	tr.mu.Lock()
@@ -446,6 +472,17 @@ func (tr *TestRunner) markContinuityHandoff(generation uint64) int {
 		}
 	}
 	return marked
+}
+
+// continuityHandoffPossible reports whether runs of the term at generation
+// can be handed to a successor at all: run adoption is enabled and execution
+// is distributed. It takes no lock.
+func (tr *TestRunner) continuityHandoffPossible(generation uint64) bool {
+	if tr == nil || generation == 0 || !tr.runAdoptionEnabled() {
+		return false
+	}
+	_, distributed := tr.execution.(*distributedExecutionBackend)
+	return distributed
 }
 
 // continuityHandoffEligibleLocked reports whether a successor can adopt test.

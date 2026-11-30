@@ -515,8 +515,18 @@ func (s *SQLiteStore) deleteScenario(id string, guard *ScenarioWriterGuard) erro
 		return err
 	}
 	defer tx.Rollback()
-	if err := lockScenarioExistingProjectTx(tx, id); err != nil {
+	exists, err := lockScenarioExistingProjectTx(tx, id)
+	if err != nil {
 		return err
+	}
+	if !exists {
+		// Missing when its project lock was settled: a scenario created
+		// since is not this delete's to touch (lockScenarioExistingProjectTx).
+		// The guard answers a missing scenario so too.
+		if guard != nil && guard.Expected != nil {
+			return ErrScenarioAuthoringNotFound
+		}
+		return nil
 	}
 	if guard != nil {
 		if err := guardScenarioWriterTx(tx, id, guard); err != nil {
@@ -595,7 +605,7 @@ func (s *SQLiteStore) DeleteScenarioIfUnchanged(id string, expectedUpdatedAt tim
 		return false, err
 	}
 	defer tx.Rollback()
-	if err := lockScenarioExistingProjectTx(tx, id); err != nil {
+	if exists, err := lockScenarioExistingProjectTx(tx, id); err != nil || !exists {
 		return false, err
 	}
 	locked, err := tx.Exec(`UPDATE scenarios SET updated_at = updated_at WHERE id = ? AND CAST(updated_at AS TEXT) = ?`, id, currentUpdatedRaw)
@@ -645,8 +655,17 @@ func (s *SQLiteStore) SaveScenarioDataPoolBindings(scenarioID string, bindings [
 		return err
 	}
 	defer tx.Rollback()
-	if err := lockScenarioExistingProjectTx(tx, scenarioID); err != nil {
+	exists, err := lockScenarioExistingProjectTx(tx, scenarioID)
+	if err != nil {
 		return err
+	}
+	if !exists {
+		// As saveScenarioDataPoolBindingsTx refuses a missing scenario,
+		// before any write of its rows (lockScenarioExistingProjectTx).
+		if scenarioID == "" {
+			return errors.New("scenario id is required")
+		}
+		return fmt.Errorf("scenario %q does not exist", scenarioID)
 	}
 	if err := ensureObjectActiveTx(tx, "scenario", scenarioID); err != nil {
 		return err
@@ -683,8 +702,17 @@ func (s *SQLiteStore) updateScenarioDataPoolBindings(scenarioID string, bindings
 		return time.Time{}, "", false, err
 	}
 	defer tx.Rollback()
-	if err := lockScenarioExistingProjectTx(tx, scenarioID); err != nil {
+	exists, err := lockScenarioExistingProjectTx(tx, scenarioID)
+	if err != nil {
 		return time.Time{}, "", false, err
+	}
+	if !exists {
+		// What the guard and the snapshot read below answer for a missing
+		// scenario, before any write of its rows.
+		if guard != nil {
+			return time.Time{}, "", false, ErrScenarioAuthoringNotFound
+		}
+		return time.Time{}, "", false, nil
 	}
 	if err := guardScenarioWriterTx(tx, scenarioID, guard); err != nil {
 		return time.Time{}, "", false, err
@@ -880,7 +908,8 @@ func (s *SQLiteStore) DeleteScenarioDataPoolBinding(id string) error {
 		}
 		return err
 	}
-	if err := lockScenarioExistingProjectTx(tx, scenarioID); err != nil {
+	// A missing scenario has no bindings left (their key names it).
+	if exists, err := lockScenarioExistingProjectTx(tx, scenarioID); err != nil || !exists {
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE scenarios SET updated_at=updated_at WHERE id=?`, scenarioID); err != nil {

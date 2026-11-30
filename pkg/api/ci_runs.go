@@ -798,6 +798,10 @@ func (s *Server) respondFailedCIRunStart(w http.ResponseWriter, r *http.Request,
 			writeNoUsableGenerator(w, test.ID, startErr)
 			return
 		}
+		if errors.Is(startErr, errNotExecutionLeader) {
+			writeNotExecutionLeader(w, test.ID, startErr)
+			return
+		}
 		writeError(w, http.StatusServiceUnavailable, startErr.Error())
 		return
 	}
@@ -907,11 +911,11 @@ func (s *Server) handleAbortCIRun(w http.ResponseWriter, r *http.Request) {
 				writeRunStopRecordRetry(w, "failed to abort CI run: ", err)
 				return
 			}
-			status := http.StatusConflict
 			if errors.Is(err, errNotExecutionLeader) {
-				status = http.StatusServiceUnavailable
+				writeNotExecutionLeader(w, "", err)
+				return
 			}
-			writeError(w, status, "failed to abort CI run: "+err.Error())
+			writeError(w, http.StatusConflict, "failed to abort CI run: "+err.Error())
 			return
 		}
 	}

@@ -48,7 +48,7 @@ func (s *Server) handleCreateExecutionPlan(w http.ResponseWriter, r *http.Reques
 	}
 	fence, err := service.CaptureMutationFence()
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "execution leader is unavailable")
+		writeNotExecutionLeader(w, "", nil)
 		return
 	}
 	var plan storage.ExecutionPlan
@@ -85,7 +85,7 @@ func (s *Server) handleCreateExecutionPlan(w http.ResponseWriter, r *http.Reques
 	plan.Status = "draft"
 	if err := service.Create(&plan, fence); err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
-			writeError(w, http.StatusServiceUnavailable, "execution leader is unavailable")
+			writeNotExecutionLeader(w, "", err)
 			return
 		}
 		if writeScenarioDeletedConflict(w, err) || writeTimeslotRefusal(w, err) {
@@ -160,7 +160,7 @@ func (s *Server) handleUpdateExecutionPlan(w http.ResponseWriter, r *http.Reques
 	}
 	fence, err := service.CaptureMutationFence()
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "execution leader is unavailable")
+		writeNotExecutionLeader(w, "", nil)
 		return
 	}
 	existing, ok := s.loadExecutionPlan(w, r)
@@ -214,7 +214,7 @@ func (s *Server) handleUpdateExecutionPlan(w http.ResponseWriter, r *http.Reques
 	}
 	if err := service.Update(&req, expectedRevision, fence); err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
-			writeError(w, http.StatusServiceUnavailable, "execution leader is unavailable")
+			writeNotExecutionLeader(w, "", err)
 			return
 		}
 		if errors.Is(err, errExecutionPlanRevisionConflict) {
@@ -239,14 +239,14 @@ func (s *Server) handleDeleteExecutionPlan(w http.ResponseWriter, r *http.Reques
 	}
 	fence, err := service.CaptureMutationFence()
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "execution leader is unavailable")
+		writeNotExecutionLeader(w, "", nil)
 		return
 	}
 	id := r.PathValue("id")
 	result, projectID, err := service.Delete(id, fence)
 	if err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
-			writeError(w, http.StatusServiceUnavailable, "execution leader is unavailable")
+			writeNotExecutionLeader(w, "", err)
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -1139,7 +1139,7 @@ func (s *Server) handleMaterializeAndRunExecutionPlan(w http.ResponseWriter, r *
 	})
 	if err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
-			writeError(w, http.StatusServiceUnavailable, "execution leader is unavailable")
+			writeNotExecutionLeader(w, "", err)
 			return
 		}
 		if errors.Is(err, errExecutionPlanRunPersistence) {
@@ -1235,7 +1235,7 @@ func (s *Server) handleStopExecutionPlanRun(w http.ResponseWriter, r *http.Reque
 	view, err := service.StopRun(plan.ID, runID, testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName})
 	switch {
 	case errors.Is(err, errNotExecutionLeader):
-		writeError(w, http.StatusServiceUnavailable, "execution leader is unavailable")
+		writeNotExecutionLeader(w, "", err)
 		return
 	case errors.Is(err, errExecutionPlanRunNotFound), errors.Is(err, sql.ErrNoRows):
 		writeError(w, http.StatusNotFound, "execution plan run not found")

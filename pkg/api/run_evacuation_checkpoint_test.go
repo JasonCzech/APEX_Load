@@ -397,6 +397,11 @@ func TestRunEvacuationCommittedPromotionRejectsStaleLeaseAndReplay(t *testing.T)
 	if err != nil || record.ContinuityCheckpoint != promoted {
 		t.Fatalf("replayed promotion changed durable topology: %v", err)
 	}
+	// The promotion keeps the predecessor's armed_at (HA-02 review): a
+	// second successor's failover gap must not start at this one's promotion.
+	if journalArm, promotedArm := lostTermArmedAt(guard), lostTermArmedAt(promoted); journalArm.IsZero() || !promotedArm.Equal(journalArm) {
+		t.Fatalf("promoted armed_at = %v, want the predecessor's arm %v", promotedArm, journalArm)
+	}
 	if !tr.isRunAdoptionCandidate(test) {
 		t.Fatal("promoted checkpoint is not adoptable by a second successor")
 	}

@@ -149,13 +149,15 @@ func (s *SQLiteStore) validateExistingTestStartPlacement(executor testSaveExecut
 // the same transaction.
 func (s *SQLiteStore) writePreparedTestWithExecutor(executor testSaveExecutor, test *TestRecord, args []any) error {
 	allowMaterializedPrelaunchAbort := false
-	if strings.EqualFold(strings.TrimSpace(test.Status), "ABORTED") {
-		var previousStatus string
+	terminal := isTerminalRunStatus(test.Status)
+	previousStatus := ""
+	if terminal {
 		err := executor.QueryRow(`SELECT COALESCE(status, '') FROM tests WHERE id = ?`, test.ID).Scan(&previousStatus)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("load prior test status for aborted occurrence reconciliation: %w", err)
+			return fmt.Errorf("load prior test status of a terminal save: %w", err)
 		}
-		allowMaterializedPrelaunchAbort = strings.EqualFold(strings.TrimSpace(previousStatus), "INITIALIZING")
+		allowMaterializedPrelaunchAbort = strings.EqualFold(strings.TrimSpace(test.Status), "ABORTED") &&
+			strings.EqualFold(strings.TrimSpace(previousStatus), "INITIALIZING")
 	}
 	query := `INSERT INTO tests (` + testRowColumns + `)
 			  VALUES (` + testRowPlaceholders + `)
@@ -172,6 +174,29 @@ func (s *SQLiteStore) writePreparedTestWithExecutor(executor testSaveExecutor, t
 	}
 	if affected != 1 {
 		return fmt.Errorf("test %q project ownership changed concurrently", test.ID)
+	}
+	// A full-row save that moves the run to a terminal status (a pre-start
+	// abort, a terminal save with run monitors) drops the run's recovery state
+	// in the same transaction, as the UpdateTestStatus* transitions do
+	// (HA-16).
+	//
+	// A save that keeps the stored terminal status (a rename, a tag edit, a
+	// baseline pin of a finished run) is not a terminal transition and leaves
+	// the record alone: the status write that ended the run already retired
+	// it, and nothing writes recovery state to a terminal run (the continuity
+	// and telemetry writers require an active status), so the save costs no
+	// retire statements and never moves the run-change revision. That also
+	// holds for a run that ended on a release before HA-16: its record keeps
+	// the ended run's adoption token until a status write, never a metadata
+	// edit, retires it. Decided so (review of HA-16): no upgrade rewrites those
+	// records, the first wrapping-key canary check counts that token as
+	// evidence of the installation's key (storedRunSealedItems), and a
+	// metadata edit must not remove that evidence or rewrite an archived row.
+	// A token on a finished run can no longer adopt anything.
+	if terminal && !strings.EqualFold(canonicalTestStatus(previousStatus), canonicalTestStatus(test.Status)) {
+		if err := retireTerminalRunRecoveryState(executor, test.ID, test.Status); err != nil {
+			return fmt.Errorf("retire terminal run recovery state: %w", err)
+		}
 	}
 	if strings.EqualFold(strings.TrimSpace(test.Status), "ABORTED") {
 		tx, ok := executor.(*storeTx)
@@ -1260,7 +1285,10 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveWithSummary(id string, status stri
 // UpdateTestStatusIfActiveAndMaterializationKey terminalizes only the
 // deterministic execution-plan materialization that the caller owns. The key
 // predicate is part of the UPDATE, so an ID deleted/recreated between a prior
-// read and this write cannot be changed by stale recovery work.
+// read and this write cannot be changed by stale recovery work. It reports
+// Updated only to the call that moved the run from an active status; a run
+// already in status is written again (a retry stays idempotent) and reported
+// Unchanged (updateMaterializationTestStatus).
 func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKey(id, materializationKey, status string, endTime *time.Time, errStr string) (TestStatusTransitionResult, error) {
 	return s.UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(id, materializationKey, status, endTime, errStr, "")
 }
@@ -1282,19 +1310,11 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(i
 	if err := keyShareTerminalRunProjectFirst(tx, id, status); err != nil {
 		return "", err
 	}
-	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
-	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?`+summarySet+`
-		WHERE id = ? AND TRIM(COALESCE(materialization_key, '')) = ?
-		  AND (status = ? OR status IN `+activeRunStatusIn+`)`,
-		joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, materializationKey, status}, activeRunStatusArgs)...)
+	result, err := updateMaterializationTestStatus(tx, id, materializationKey, status, endTime, errStr, summary)
 	if err != nil {
 		return "", err
 	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return "", err
-	}
-	if affected == 1 {
+	if result != "" {
 		if err := recordUnconfirmedTerminalArchive(tx, id, status); err != nil {
 			return "", err
 		}
@@ -1302,12 +1322,43 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(i
 			return "", err
 		}
 		s.finishPersistedTestHistory(id, status)
-		return TestStatusTransitionUpdated, nil
+		return result, nil
 	}
 	if err := tx.Rollback(); err != nil {
 		return "", err
 	}
 	return s.classifyMaterializationStatusTransition(id, materializationKey, status)
+}
+
+// updateMaterializationTestStatus writes status to the run the materialization
+// key owns. Updated means this call moved the run from an active status;
+// Unchanged, that the run already had status and the write was reapplied (a
+// retry, or a provisional summary replaced); "" that no row matched. The two
+// are told apart by the write, not a read before it: the first UPDATE matches
+// only an active row, so of two concurrent calls only the first to commit
+// sees Updated (PostgreSQL re-checks the predicate on the row the first
+// committed), and a call that read the row before the other's commit cannot
+// mistake it for its own transition.
+func updateMaterializationTestStatus(tx *storeTx, id, materializationKey, status string, endTime *time.Time, errStr, summary string) (TestStatusTransitionResult, error) {
+	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
+	update := `UPDATE tests SET status = ?, end_time = ?, error = ?` + summarySet + `
+		WHERE id = ? AND TRIM(COALESCE(materialization_key, '')) = ?`
+	result, err := tx.Exec(update+` AND status IN `+activeRunStatusIn,
+		joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, materializationKey}, activeRunStatusArgs)...)
+	if err != nil {
+		return "", err
+	}
+	if affected, err := result.RowsAffected(); err != nil || affected == 1 {
+		return TestStatusTransitionUpdated, err
+	}
+	result, err = tx.Exec(update+` AND status = ?`, joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, materializationKey, status})...)
+	if err != nil {
+		return "", err
+	}
+	if affected, err := result.RowsAffected(); err != nil || affected == 1 {
+		return TestStatusTransitionUnchanged, err
+	}
+	return "", nil
 }
 
 // UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermHeld combines the
@@ -1344,19 +1395,11 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 	if err := keyShareTerminalRunProjectFirst(tx, id, status); err != nil {
 		return "", err
 	}
-	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
-	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?`+summarySet+`
-		WHERE id = ? AND TRIM(COALESCE(materialization_key, '')) = ?
-		  AND (status = ? OR status IN `+activeRunStatusIn+`)`,
-		joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, materializationKey, status}, activeRunStatusArgs)...)
+	result, err := updateMaterializationTestStatus(tx, id, materializationKey, status, endTime, errStr, summary)
 	if err != nil {
 		return "", err
 	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return "", err
-	}
-	if affected == 1 {
+	if result != "" {
 		if err := recordUnconfirmedTerminalArchive(tx, id, status); err != nil {
 			return "", err
 		}
@@ -1364,7 +1407,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 			return "", err
 		}
 		s.finishPersistedTestHistory(id, status)
-		return TestStatusTransitionUpdated, nil
+		return result, nil
 	}
 	var currentStatus, currentKey string
 	if err := tx.QueryRow(`SELECT status, COALESCE(materialization_key, '') FROM tests WHERE id = ?`, id).Scan(&currentStatus, &currentKey); err != nil {
@@ -2496,6 +2539,29 @@ func (s *SQLiteStore) GetHistoryLimit(testID string, limit int) ([]any, error) {
 		history = append(history, metrics)
 	}
 	return history, rows.Err()
+}
+
+// NewestTestHistoryTimestamp is the time of a run's newest persisted history
+// sample, with found false when it has none: the typed interval summaries
+// first and, for a run that has none, the legacy history rows, as
+// GetHistoryLimit(testID, 1) reads them. It reads one timestamp per table
+// under ctx, so a caller with a deadline (an HA adoption pass sizing a
+// failover gap) is never held by a slow store.
+func (s *SQLiteStore) NewestTestHistoryTimestamp(ctx context.Context, testID string) (time.Time, bool, error) {
+	for _, table := range []string{"test_interval_summaries", "test_history"} {
+		var at sql.NullTime
+		err := s.db.QueryRowContext(ctx, `SELECT timestamp FROM `+table+` WHERE test_id = ? AND timestamp IS NOT NULL ORDER BY timestamp DESC LIMIT 1`, testID).Scan(&at)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return time.Time{}, false, err
+		}
+		if at.Valid {
+			return at.Time, true, nil
+		}
+	}
+	return time.Time{}, false, nil
 }
 
 func (s *SQLiteStore) getTypedHistory(testID string) ([]any, error) {

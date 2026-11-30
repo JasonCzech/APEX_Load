@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -340,10 +341,53 @@ func (tr *TestRunner) failExecutionPlanStagedTestWithTerm(testID, detail string,
 	return tr.endExecutionPlanStagedTestWithTerm(testID, "FAILED", detail, term, expectedMaterializationKeys...)
 }
 
+// executionPlanStagedRunStoppedDetail is the error of a staged run Stop plan
+// ended before it started.
+const executionPlanStagedRunStoppedDetail = "execution plan stopped before this run started"
+
+// abortExecutionPlanStagedTestWithTerm ends a plan's staged run ABORTED
+// because Stop plan was asked for before it started. planStopDetail is the
+// plan run's stop description (StopExecutionPlanRun): it names the operator
+// when a user stopped the plan, so the run's test_aborted notification is a
+// user's, and the controller's otherwise.
+func (tr *TestRunner) abortExecutionPlanStagedTestWithTerm(testID, planStopDetail string, term executionLeaseTerm, expectedMaterializationKey string) error {
+	return tr.endExecutionPlanStagedTestWithTermAndOrigin(testID, "ABORTED", executionPlanStagedRunStoppedDetail, executionPlanStopAbortOrigin(planStopDetail), term, expectedMaterializationKey)
+}
+
+// executionPlanStopAbortOrigin is who stopped a plan, from its stop
+// description: StopExecutionPlanRun appends " by <operator>" when the stop
+// has an actor.
+func executionPlanStopAbortOrigin(planStopDetail string) string {
+	if strings.HasPrefix(strings.TrimSpace(planStopDetail), executionPlanRunStopDetail+" by ") {
+		return testAbortOriginUser
+	}
+	return testAbortOriginController
+}
+
 // endExecutionPlanStagedTestWithTerm ends a plan's staged run with a terminal
 // status: FAILED when materialization failed, ABORTED when the plan was stopped
-// before the run started.
+// before the run started (abortExecutionPlanStagedTestWithTerm).
 func (tr *TestRunner) endExecutionPlanStagedTestWithTerm(testID, terminalStatus, detail string, term executionLeaseTerm, expectedMaterializationKeys ...string) error {
+	return tr.endExecutionPlanStagedTestWithTermAndOrigin(testID, terminalStatus, detail, testAbortOriginController, term, expectedMaterializationKeys...)
+}
+
+// endExecutionPlanStagedTestWithTermAndOrigin is endExecutionPlanStagedTestWithTerm.
+// A run it ends ABORTED sends one test_aborted notification, attributed to
+// abortOrigin: a staged run never started, so no terminal path of its own
+// sends it. The call that sends it is the one whose write moved the durable
+// row from an active status, which the store reports to that call alone
+// (Updated; a repeated, concurrent or fenced call gets another result and
+// sends none), so no read before the write decides it.
+//
+// As every terminal notification of a run (completeTestRun, the pre-start
+// abort in StopTest), it follows the commit that ended the run and is sent at
+// most once: once the write committed it is sent, also when rereading the row
+// fails or this term is lost before the in-memory cleanup (the write itself
+// was fenced by the term), and no later call sends it again, so a retry after
+// a commit whose result was lost sends nothing. It names the run from the
+// owned run cached here, otherwise from the stored row (read before the
+// write, or after it when that read failed).
+func (tr *TestRunner) endExecutionPlanStagedTestWithTermAndOrigin(testID, terminalStatus, detail, abortOrigin string, term executionLeaseTerm, expectedMaterializationKeys ...string) error {
 	if testID == "" {
 		return nil
 	}
@@ -366,6 +410,53 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTerm(testID, terminalStatus,
 	}
 	now := atMicrosecond(time.Now().UTC())
 	var durable *storage.TestRecord
+	// Without a store the in-memory transition below is the only one.
+	transitioned := tr.testStore == nil
+	// identity names the run in the notification when no owned run is cached
+	// here. It is read only for that: the write decides whether this call
+	// ended the run.
+	var identity *storage.TestRecord
+	if tr.testStore != nil && terminalStatus == "ABORTED" {
+		if prior, err := tr.testStore.GetTest(testID); err == nil && prior != nil && strings.TrimSpace(prior.MaterializationKey) == expectedKey {
+			identity = prior
+		}
+	}
+	// owed is the test_aborted this call's committed write owes; every return
+	// after the commit sends it.
+	var owed *ManagedTest
+	sent := false
+	sendOwed := func() {
+		if owed != nil {
+			event := owed
+			owed, sent = nil, true
+			// A return after the commit that skipped the tr.mu section below
+			// (a failed reread, a term lost) still brings the cached run under
+			// this plan entry's key in line with the row this call ended:
+			// ABORTED and marked notified, so a user's StopTest finds it
+			// ended (and sends nothing) instead of taking its pre-start
+			// branch and overwriting the row with a second test_aborted. The
+			// rest of the cleanup is left to the caller's retry, which finds
+			// the row ended (Unchanged) and the run marked. Never called with
+			// tr.mu held.
+			tr.mu.Lock()
+			if test := tr.tests[testID]; test != nil && strings.TrimSpace(test.MaterializationKey) == expectedKey {
+				if !isTerminalTestStatus(test.Status) {
+					test.Status = "ABORTED"
+					endedAt := now
+					test.EndedAt = &endedAt
+				}
+				test.abortNotified = true
+			}
+			tr.mu.Unlock()
+			tr.broadcastEvent(notificationEventTestAborted, event)
+		}
+	}
+	defer func() {
+		if tr.testStore != nil && transitioned && terminalStatus == "ABORTED" && owed == nil && !sent {
+			slog.Warn("a staged plan run was aborted but its test_aborted notification was not sent: neither the cached run nor the stored row could name it", "test_id", testID)
+		}
+		sendOwed()
+	}()
 	if tr.testStore != nil {
 		summary := tr.executionPlanStagedTestTerminalSummary(testID, expectedKey, terminalStatus)
 		var result storage.TestStatusTransitionResult
@@ -409,7 +500,14 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTerm(testID, terminalStatus,
 			return transitionErr
 		}
 		switch result {
-		case storage.TestStatusTransitionUpdated, storage.TestStatusTransitionUnchanged:
+		case storage.TestStatusTransitionUpdated:
+			transitioned = true
+			if terminalStatus == "ABORTED" {
+				owed = tr.executionPlanStagedRunAbortedEventFor(testID, expectedKey, identity, abortOrigin)
+			}
+		case storage.TestStatusTransitionUnchanged:
+			// The row already had terminalStatus: another call ended it, and
+			// that call's notification was sent.
 		case storage.TestStatusTransitionMissing:
 			return nil
 		default:
@@ -442,6 +540,10 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTerm(testID, terminalStatus,
 		if strings.TrimSpace(durable.MaterializationKey) != expectedKey {
 			return fmt.Errorf("%w: test %s changed ownership after terminalization", errExecutionPlanTestOwnership, testID)
 		}
+		if transitioned && terminalStatus == "ABORTED" && owed == nil {
+			// The read before the write failed: the row read now names it.
+			owed = executionPlanStagedRunAbortedEvent(durable, abortOrigin)
+		}
 	}
 	if !tr.executionLeaseTermCurrent(term) {
 		return errNotExecutionLeader
@@ -465,12 +567,35 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTerm(testID, terminalStatus,
 			if test.cancel != nil {
 				test.cancel()
 			}
+			if terminalStatus == "ABORTED" && test.abortNotified {
+				// A path that sends test_aborted already ended the owned run
+				// here, holding tr.mu: an earlier call of this one, or a
+				// user's StopTest that ran between this call's committed write
+				// and this lock (its full-row save is fenced only by the lease,
+				// so it succeeds on the row this call just ended). This call
+				// sends nothing more. A cached run that is merely terminal (a
+				// reload copied this call's committed ABORTED, or a repeated
+				// abort that changed nothing refreshed the cache) does not
+				// count: this call's write ended the run, so it still sends.
+				// A reload that replaced the cached object drops the mark, so
+				// that rare interleaving can still send twice.
+				transitioned = false
+				owed = nil
+			}
 			test.Status = terminalStatus
 			test.Error = detail
 			test.EndedAt = &now
 			test.PendingSince = nil
 			test.PendingReason = ""
 			test.QueuePosition = 0
+			if terminalStatus == "ABORTED" && transitioned {
+				if test.abortOrigin == "" {
+					test.abortOrigin = abortOrigin
+				}
+				// The owned run names the notification.
+				test.abortNotified = true
+				owed = cloneManagedTestFieldsLocked(test)
+			}
 			compactTerminalManagedTestLocked(test)
 			if test.TimeslotID != nil {
 				slotID = strings.TrimSpace(*test.TimeslotID)
@@ -478,6 +603,7 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTerm(testID, terminalStatus,
 		}
 	}
 	tr.mu.Unlock()
+	sendOwed()
 	if slotID == "" && durable != nil && durable.TimeslotID != nil {
 		slotID = strings.TrimSpace(*durable.TimeslotID)
 	}
@@ -489,6 +615,33 @@ func (tr *TestRunner) endExecutionPlanStagedTestWithTerm(testID, terminalStatus,
 		tr.enqueueCapacityReservationReleaseRetry(testID, slotID)
 	}
 	return releaseErr
+}
+
+// executionPlanStagedRunAbortedEventFor is the test_aborted a committed staged
+// abort owes before the in-memory cleanup: named by the stored row read before
+// the write, or by the run cached here under the same materialization key
+// when that read failed; nil when neither names it.
+func (tr *TestRunner) executionPlanStagedRunAbortedEventFor(testID, expectedKey string, identity *storage.TestRecord, abortOrigin string) *ManagedTest {
+	if identity != nil {
+		return executionPlanStagedRunAbortedEvent(identity, abortOrigin)
+	}
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	test := tr.tests[testID]
+	if test == nil || strings.TrimSpace(test.MaterializationKey) != expectedKey {
+		return nil
+	}
+	return &ManagedTest{ID: test.ID, ProjectID: test.ProjectID, Name: test.Name, Status: "ABORTED", abortOrigin: firstNonEmpty(test.abortOrigin, abortOrigin)}
+}
+
+// executionPlanStagedRunAbortedEvent is the test_aborted of a staged run with
+// no owned run cached here (a recovered entry), named by its stored row. It
+// carries no stopped_by: a staged end records none (Stop plan's actor is named
+// by the plan run's stop detail, and abortOrigin, taken from it, says whether
+// it was a user), and the notification never carries the operator's identity
+// (HA-18).
+func executionPlanStagedRunAbortedEvent(record *storage.TestRecord, abortOrigin string) *ManagedTest {
+	return &ManagedTest{ID: record.ID, ProjectID: record.ProjectID, Name: record.Name, Status: "ABORTED", abortOrigin: abortOrigin}
 }
 
 func (tr *TestRunner) startExecutionPlanTestWithTerm(testID string, term executionLeaseTerm) error {

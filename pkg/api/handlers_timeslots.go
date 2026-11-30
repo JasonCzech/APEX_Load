@@ -699,7 +699,7 @@ func (s *Server) handleBindCapacityTimeslot(w http.ResponseWriter, r *http.Reque
 	reservation, result, err := s.runner.BindCapacityTimeslot(r.PathValue("id"), req.TestID)
 	if err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
-			writeError(w, http.StatusServiceUnavailable, "this controller is not the execution leader")
+			writeNotExecutionLeader(w, "", err)
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())

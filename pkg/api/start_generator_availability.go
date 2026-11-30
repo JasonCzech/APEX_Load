@@ -184,12 +184,7 @@ func writeExecutionTermEnded(w http.ResponseWriter, leadership *executionLeaders
 		writeStartAdmissionTemporarilyUnavailable(w, testID, errExecutionTermChangedMidRequest)
 		return
 	}
-	w.Header().Set("Retry-After", "1")
-	writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-		"error":   notExecutionLeaderMessage,
-		"code":    "not_execution_leader",
-		"test_id": testID,
-	})
+	writeNotExecutionLeader(w, testID, nil)
 }
 
 // admissionStoreUnavailable marks a store read or write that failed while a
