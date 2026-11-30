@@ -83,12 +83,14 @@ func sealEveryStoredSource(t *testing.T, store *storage.SQLiteStore, key keywrap
 		t.Fatalf("store a cloud connection: %v", err)
 	}
 
-	liveMetadata := func(id string) string {
+	// A run live table holds its encrypted seed after the key, up to the
+	// recovery seed budget: the probe reads only a prefix of it.
+	liveMetadata := func(id string, seed json.RawMessage) string {
 		cipher, err := newLiveTableCipher(ctx, key, id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		encoded, err := json.Marshal(liveTablePrivateMetadata{Version: 1, Key: cipher.wrapped})
+		encoded, err := json.Marshal(liveTablePrivateMetadata{Version: 1, Key: cipher.wrapped, Seed: seed})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -102,13 +104,13 @@ func sealEveryStoredSource(t *testing.T, store *storage.SQLiteStore, key keywrap
 		t.Fatalf("lease %v %v", held, err)
 	}
 	term := storage.LiveTableExecutionTerm{LeaseName: lease.Name, OwnerID: lease.OwnerID, Generation: lease.Generation}
-	run := storage.LiveTableRecord{ID: "run-live-table", TestID: "live-run", ProjectID: storage.DefaultProjectID, RunIncarnation: "incarnation", Alias: "jobs", Profile: "native", Durability: "durable", SeedDigest: "seed", SeedMetadata: liveMetadata("run-live-table")}
+	run := storage.LiveTableRecord{ID: "run-live-table", TestID: "live-run", ProjectID: storage.DefaultProjectID, RunIncarnation: "incarnation", Alias: "jobs", Profile: "native", Durability: "durable", SeedDigest: "seed", SeedMetadata: liveMetadata("run-live-table", json.RawMessage(`"`+strings.Repeat("S", liveTableSeedBytes)+`"`))}
 	if _, err := store.InitializeLiveTable(ctx, run, []byte(`{"rows":["first"],"receipts":[]}`), term); err != nil {
 		t.Fatalf("store a run live table: %v", err)
 	}
 	project := storage.ProjectLiveTableCreate{
 		Definition: storage.ProjectLiveTableDefinition{ID: "project-table", ProjectID: storage.DefaultProjectID, Name: "Orders", CurrentInstanceID: "project-instance", RetentionDays: 7, Config: storage.ProjectLiveTableConfig{Profile: "native_queue", Columns: []string{"id"}, MaxReceipts: 100}},
-		Instance:   storage.ProjectLiveTableInstance{ID: "project-instance", TableID: "project-table", ProjectID: storage.DefaultProjectID, SeedDigest: "seed", SeedMetadata: liveMetadata("project-instance")},
+		Instance:   storage.ProjectLiveTableInstance{ID: "project-instance", TableID: "project-table", ProjectID: storage.DefaultProjectID, SeedDigest: "seed", SeedMetadata: liveMetadata("project-instance", nil)},
 		Checkpoint: []byte(`{"encrypted":"checkpoint"}`),
 	}
 	if _, err := store.CreateProjectLiveTable(ctx, project, term); err != nil {
@@ -417,5 +419,55 @@ func TestControllerWithoutWrappingKeyAndWithoutHAIsUnaffected(t *testing.T) {
 	}
 	if check := server.metadataStoreReadiness(context.Background()); check.Status != readinessStatusReady {
 		t.Fatalf("readiness = %+v, want ready", check)
+	}
+}
+
+// hangingSealedKeySampler is a store whose sealed-key sampling does not
+// answer until its context ends.
+type hangingSealedKeySampler struct {
+	*storage.SQLiteStore
+}
+
+func (h *hangingSealedKeySampler) SampleSealedKeys(ctx context.Context, _ int) ([]storage.SealedKeySample, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A keyless controller's check of whether the installation requires a key
+// ends after its timeout when a read hangs: it is a failure, so the
+// controller reaches the transient grace and contends unverified instead of
+// waiting for the read forever.
+func TestKeylessRequirementCheckIsBounded(t *testing.T) {
+	base := testCanaryStore(t)
+	store := sqliteOverlay(&hangingSealedKeySampler{SQLiteStore: base})
+	server, _ := keylessServer(t, base, "keyless-hung")
+	server.store = store
+	server.wrappingKey.requirement = 50 * time.Millisecond
+
+	started := time.Now()
+	reason, err := server.installationRequiresWrappingKey(context.Background(), base, false)
+	if !errors.Is(err, context.DeadlineExceeded) || reason != "" {
+		t.Fatalf("check = %q, %v; want the timeout", reason, err)
+	}
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("the check took %v", elapsed)
+	}
+	// The canaries alone are not sampled, so they answer at once.
+	if reason, err := server.installationRequiresWrappingKey(context.Background(), base, true); err != nil || reason != "" {
+		t.Fatalf("canaries-only check = %q, %v", reason, err)
+	}
+
+	result, stop := awaitInBackground(t, server)
+	defer stop()
+	select {
+	case ok := <-result:
+		if !ok {
+			t.Fatal("the wait failed")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a hung requirement check kept the controller from reaching the transient grace")
+	}
+	if server.wrappingKey.mismatchError() != nil {
+		t.Fatalf("mismatch = %v", server.wrappingKey.mismatchError())
 	}
 }

@@ -33,7 +33,7 @@ import (
 //
 //   - With no canary yet, the controller first tries its keys on data the
 //     installation already sealed (installationSealedDataProbe): what stored
-//     runs sealed, a bounded sample of the newest wrapped data keys of the
+//     runs sealed, a bounded sample of the wrapped data keys of the
 //     other stores the same wrapper seals (project and application secrets,
 //     protected-source sessions, business keys, live tables, cluster and
 //     cloud connection credentials), and the authoring receipt key. It
@@ -41,8 +41,10 @@ import (
 //     an active run's token, or when something a run or a store sealed
 //     refuses them and nothing it tried opens
 //     (errInstallationWrappingKeyUnverified: either the key is wrong, or the
-//     installation's key was replaced on purpose and the old data is
-//     unreadable, which only a REBIND accepts). What a run sealed is its
+//     data was sealed under a key the installation no longer configures, such
+//     as long-lived items sealed before a rotation whose old key was dropped;
+//     that data is unreadable already, and only a REBIND, which opens nothing,
+//     accepts the key). What a run sealed is its
 //     token, its sealed pinned-secret key, and what an evacuation journal
 //     nests; a terminal run keeps only the pinned-secret keys (HA-16), so an
 //     ended run's token is found only in rows written before that. When some
@@ -105,6 +107,10 @@ const (
 	maxStoredSealedProbes        = 16
 	storedSealedSamplesPerSource = 2
 	sealedDataProbeTimeout       = time.Minute
+	// wrappingKeyRequirementTimeout bounds one check of whether the
+	// installation requires a wrapping key (installationRequiresWrappingKey),
+	// well under wrappingKeyCheckTransientGrace.
+	wrappingKeyRequirementTimeout = 15 * time.Second
 	// maxInstallationKeyCanaries bounds the set: each start may add one for
 	// a previous key, and a mistyped one adds a useless canary.
 	maxInstallationKeyCanaries = 32
@@ -156,7 +162,11 @@ const wrappingKeyRefusedGuidance = "the key service refuses this controller's ac
 var errInstallationWrappingKeyUnverified = errors.New("none of the installation's sealed data opens with the configured keys")
 
 // wrappingKeyUnverifiedGuidance is logged beside errInstallationWrappingKeyUnverified.
-const wrappingKeyUnverifiedGuidance = "either this controller has the wrong wrapping key (configure the installation's key), or the installation's key was replaced on purpose and what the old key sealed can no longer be opened: to accept that, stop the other controllers and start one once with " + wrappingKeyRebindEnvVar + "=1"
+// The data tried may also be only long-lived items (business keys, connection
+// credentials, secrets not edited since) sealed under a key the installation
+// dropped after a rotation: those are unreadable with the configured keys
+// already, and a REBIND only records the configured key.
+const wrappingKeyUnverifiedGuidance = "either this controller has the wrong wrapping key: configure the installation's key; or the data tried was sealed under a key the installation no longer configures (one replaced, or dropped after a rotation): if that key still exists, configure it as APEXLOAD_WRAPPING_PREVIOUS_MASTER_KEY, APEXLOAD_WRAPPING_PREVIOUS_KEY_VAULT_KEY_ID or APEXLOAD_WRAPPING_PREVIOUS_KMS_KEY_ID and the data opens again; if it is gone, that data is already unreadable with the configured keys, and starting one controller once with " + wrappingKeyRebindEnvVar + "=1 (the other controllers stopped) records the configured key as the installation's key: a rebind opens, re-seals and deletes nothing, so that data stays unreadable until it is re-entered or recreated"
 
 // errInstallationWrappingKeyMissing is the mismatch of a controller with no
 // wrapping key in an installation that uses one: it has key canaries, or,
@@ -164,11 +174,11 @@ const wrappingKeyUnverifiedGuidance = "either this controller has the wrong wrap
 var errInstallationWrappingKeyMissing = errors.New("this controller has no wrapping key, but this installation uses one")
 
 // wrappingKeyMissingGuidance is logged beside errInstallationWrappingKeyMissing.
-const wrappingKeyMissingGuidance = "configure the installation's wrapping key in APEXLOAD_WRAPPING_MASTER_KEY, APEXLOAD_WRAPPING_KEY_VAULT_KEY_ID or APEXLOAD_WRAPPING_KMS_KEY_ID; or, to run the installation without a wrapping key and lose what its key sealed, stop the other controllers and start one without a key once with " + wrappingKeyRebindEnvVar + "=1"
+const wrappingKeyMissingGuidance = "configure the installation's wrapping key in APEXLOAD_WRAPPING_MASTER_KEY, APEXLOAD_WRAPPING_KEY_VAULT_KEY_ID or APEXLOAD_WRAPPING_KMS_KEY_ID; or, to run the installation without a wrapping key, stop the other controllers and start one without a key once with " + wrappingKeyRebindEnvVar + "=1: controllers without a key may then contend, and none of them can open what the key sealed (a rebind opens, re-seals and deletes nothing)"
 
 // wrappingKeyMismatchGuidance is logged beside a mismatch, outside any
 // scrubbed field, so the variable names stay readable.
-const wrappingKeyMismatchGuidance = "configure an active key the installation knows in APEXLOAD_WRAPPING_MASTER_KEY, APEXLOAD_WRAPPING_KEY_VAULT_KEY_ID or APEXLOAD_WRAPPING_KMS_KEY_ID; to rotate, first roll out the new key as APEXLOAD_WRAPPING_PREVIOUS_MASTER_KEY, APEXLOAD_WRAPPING_PREVIOUS_KEY_VAULT_KEY_ID or APEXLOAD_WRAPPING_PREVIOUS_KMS_KEY_ID, then make it active with the old key as previous; or, to adopt this key and lose what the old one sealed, stop the other controllers and start one once with " + wrappingKeyRebindEnvVar + "=1"
+const wrappingKeyMismatchGuidance = "configure an active key the installation knows in APEXLOAD_WRAPPING_MASTER_KEY, APEXLOAD_WRAPPING_KEY_VAULT_KEY_ID or APEXLOAD_WRAPPING_KMS_KEY_ID; to rotate, first roll out the new key as APEXLOAD_WRAPPING_PREVIOUS_MASTER_KEY, APEXLOAD_WRAPPING_PREVIOUS_KEY_VAULT_KEY_ID or APEXLOAD_WRAPPING_PREVIOUS_KMS_KEY_ID, then make it active with the old key as previous; only if the installation's key is gone (what it sealed is then already unreadable with this key), stop the other controllers and start one once with " + wrappingKeyRebindEnvVar + "=1 to record this key as the installation's key: a rebind opens, re-seals and deletes nothing"
 
 // installationKeyCanaryStore is the app_settings access the check needs.
 type installationKeyCanaryStore interface {
@@ -294,7 +304,7 @@ func verifyInstallationWrappingKeyStatus(ctx context.Context, store installation
 				if evidence := found.staleRefused + found.retainedRefused + found.activeUnusable + found.storedRefused; found.opened == 0 && evidence > 0 {
 					// What a run or a store sealed is evidence; the receipt key
 					// alone is not.
-					return status, fmt.Errorf("%w: %w (%d sealed item(s) of stored runs and stores tried)", errInstallationWrappingKeyMismatch, errInstallationWrappingKeyUnverified, evidence)
+					return status, fmt.Errorf("%w: %w (%d sealed item(s) of stored runs and stores refused the configured keys, none opened)", errInstallationWrappingKeyMismatch, errInstallationWrappingKeyUnverified, evidence)
 				}
 				if found.staleRefused > 0 || found.retainedRefused > 0 || found.storedRefused > 0 || found.receiptRefused {
 					slog.Warn("the configured wrapping key cannot open some older sealed data of this installation (ended runs, runs' sealed secrets or evacuation journals, stored secrets, sessions, business keys, live tables or connection credentials, or the authoring receipt key); recording its canary",
@@ -356,13 +366,28 @@ func verifyInstallationWrappingKeyStatus(ctx context.Context, store installation
 // loadInstallationKeyCanaries reads the set, migrating a single canary of the
 // earlier format into it.
 func loadInstallationKeyCanaries(store installationKeyCanaryStore) (string, installationKeyCanaries, error) {
+	return loadInstallationKeyCanariesContext(context.Background(), store)
+}
+
+// contextSettingReader is a store whose settings reads end with a context.
+type contextSettingReader interface {
+	GetSettingContext(ctx context.Context, key string) (string, error)
+}
+
+// loadInstallationKeyCanariesContext is loadInstallationKeyCanaries whose
+// reads end with ctx when the store supports it.
+func loadInstallationKeyCanariesContext(ctx context.Context, store installationKeyCanaryStore) (string, installationKeyCanaries, error) {
+	getSetting := store.GetSetting
+	if reader, ok := store.(contextSettingReader); ok {
+		getSetting = func(key string) (string, error) { return reader.GetSettingContext(ctx, key) }
+	}
 	var set installationKeyCanaries
-	raw, err := store.GetSetting(installationWrappingKeyCanariesSetting)
+	raw, err := getSetting(installationWrappingKeyCanariesSetting)
 	if err != nil {
 		return "", set, fmt.Errorf("read the installation's key canaries: %w", err)
 	}
 	if strings.TrimSpace(raw) == "" {
-		legacy, err := store.GetSetting(installationWrappingKeyCanarySetting)
+		legacy, err := getSetting(installationWrappingKeyCanarySetting)
 		if err != nil {
 			return "", set, fmt.Errorf("read the installation key canary: %w", err)
 		}
@@ -381,7 +406,7 @@ func loadInstallationKeyCanaries(store installationKeyCanaryStore) (string, inst
 		if _, err := store.CompareAndSwapSetting(installationWrappingKeyCanariesSetting, "", string(encoded)); err != nil {
 			return "", set, fmt.Errorf("migrate the installation key canary: %w", err)
 		}
-		if raw, err = store.GetSetting(installationWrappingKeyCanariesSetting); err != nil {
+		if raw, err = getSetting(installationWrappingKeyCanariesSetting); err != nil {
 			return "", set, fmt.Errorf("read the installation's key canaries: %w", err)
 		}
 	}
@@ -439,8 +464,8 @@ func keyOpensACanary(ctx context.Context, key keywrap.KeyWrapper, canaries []key
 // installationSealedDataProbe tries wrapper (every configured key) on what
 // this installation already sealed: what stored continue-policy runs sealed
 // (storedRunSealedItems), active runs' tokens first, then every other item
-// newest run first, at most maxSealedDataProbes items; the newest wrapped data
-// keys of the other stores (storedSealedKeyEnvelopes), at most
+// newest run first, at most maxSealedDataProbes items; a bounded sample of the
+// wrapped data keys of the other stores (storedSealedKeyEnvelopes), at most
 // maxStoredSealedProbes; and the authoring receipt credential key. A terminal
 // run's token is retired with the run (HA-16), so an ended run is evidence
 // through its token only in rows written before that, and otherwise through
@@ -653,9 +678,10 @@ type storedSealedEnvelope struct {
 	aad     []byte
 }
 
-// storedSealedKeyEnvelopes reads at most perSource of the newest wrapped data
-// keys of each store the installation's key wrapper seals besides runs (see
-// storage.SampleSealedKeys), each with the binding its store seals it with.
+// storedSealedKeyEnvelopes reads at most perSource wrapped data keys of each
+// store the installation's key wrapper seals besides runs, from a bounded
+// window of the store's rows (see storage.SampleSealedKeys), each with the
+// binding its store seals it with.
 // A sample that cannot be decoded, or whose store this build does not know,
 // is left out. Nothing is opened here.
 func (s *Server) storedSealedKeyEnvelopes(ctx context.Context, perSource int) ([]storedSealedEnvelope, error) {
@@ -691,13 +717,9 @@ func storedSealedKeyEnvelope(sample storage.SealedKeySample) (storedSealedEnvelo
 	case storage.SealedKeyBusinessKey:
 		envelope.aad = businessKeyAAD(sample.ID)
 	case storage.SealedKeyRunLiveTable, storage.SealedKeyProjectLiveTable:
-		var metadata liveTablePrivateMetadata
-		if json.Unmarshal([]byte(sample.Wrapped), &metadata) != nil || metadata.Key == nil {
-			return envelope, false
-		}
-		envelope.wrapped = *metadata.Key
+		// The sample is the "key" member of the table's seed metadata
+		// (liveTablePrivateMetadata.Key).
 		envelope.aad = liveTableKeyAAD(sample.ID)
-		return envelope, strings.TrimSpace(envelope.wrapped.Ciphertext) != ""
 	case storage.SealedKeyClusterConnection:
 		kind, ok := map[string]clusterCredentialKind{
 			storage.SealedKeyClientSecret:  clusterCredentialAADClientSecret,
@@ -740,10 +762,12 @@ type wrappingKeyCheck struct {
 	// one rebinds.
 	rebindSet  bool
 	rebindUsed bool
-	// recheck, when set, replaces wrappingKeyCheckMismatchRetry, and grace
-	// wrappingKeyCheckTransientGrace (tests only).
-	recheck time.Duration
-	grace   time.Duration
+	// recheck, when set, replaces wrappingKeyCheckMismatchRetry, grace
+	// wrappingKeyCheckTransientGrace, and requirement
+	// wrappingKeyRequirementTimeout (tests only).
+	recheck     time.Duration
+	grace       time.Duration
+	requirement time.Duration
 	// status is what the latest accepting check could not record, or that
 	// the controller contends unverified; retrying is set while the
 	// background recheck of it runs.
@@ -902,6 +926,15 @@ func (c *wrappingKeyCheck) mismatchRetry() time.Duration {
 		return c.recheck
 	}
 	return wrappingKeyCheckMismatchRetry
+}
+
+func (c *wrappingKeyCheck) requirementTimeout() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.requirement > 0 {
+		return c.requirement
+	}
+	return wrappingKeyRequirementTimeout
 }
 
 func (c *wrappingKeyCheck) transientGrace() time.Duration {
@@ -1067,9 +1100,13 @@ const keylessInstallationCanaries = `{"canaries":[],"keyless":true}`
 // key must not contend ("" when it may): the installation has key canaries,
 // or, with none and not marked keyless, holds sealed data (what stored runs
 // sealed, or a wrapped data key of another store). With canariesOnly it
-// reads only the canaries.
+// reads only the canaries. It ends after the requirement timeout
+// (wrappingKeyRequirementTimeout), an error the callers retry like any other
+// failed read, so a hung read reaches the transient grace.
 func (s *Server) installationRequiresWrappingKey(ctx context.Context, store installationKeyCanaryStore, canariesOnly bool) (string, error) {
-	_, set, err := loadInstallationKeyCanaries(store)
+	ctx, cancel := context.WithTimeout(ctx, s.wrappingKey.requirementTimeout())
+	defer cancel()
+	_, set, err := loadInstallationKeyCanariesContext(ctx, store)
 	if err != nil {
 		return "", err
 	}
