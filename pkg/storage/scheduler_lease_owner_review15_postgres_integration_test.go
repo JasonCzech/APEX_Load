@@ -63,7 +63,7 @@ func TestPostgresSchedulerLeaseUpsertRequiresTheOwnerItRead(t *testing.T) {
 		return f.a.db.QueryRowContext(ctx, postgresSchedulerLeaseUpsert,
 			leaseName, "owner-b", int64(30_000_000), int64(0), int64(0), "0",
 			int64(30_000_000), maxLeaseGeneration, expected).
-			Scan(&name, &owner, new(int64), new(time.Time), new(time.Time), new(time.Time))
+			Scan(&name, &owner, new(int64), new(time.Time), new(time.Time), new(time.Time), new(time.Time))
 	}
 	// The released row names owner-a; an upsert that read another owner
 	// (the row changed hands since) does not take it.

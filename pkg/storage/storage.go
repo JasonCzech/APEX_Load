@@ -1132,6 +1132,13 @@ type SchedulerLease struct {
 	// store answered it. Neither is stored or serialized.
 	PreviousOwnerID    string `json:"-"`
 	PreviousOwnerKnown bool   `json:"-"`
+	// LockWait is how long the statement that returned this term waited
+	// between its receipt by the database and the row update, by the
+	// database's clock: mostly a wait for the lease row's lock (PostgreSQL;
+	// zero where the store does not measure it). The execution leader keeps
+	// it out of the link latency it bounds renewal attempts by. Neither
+	// stored nor serialized.
+	LockWait time.Duration `json:"-"`
 }
 
 type SharedDataPool struct {
