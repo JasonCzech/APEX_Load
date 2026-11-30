@@ -8,6 +8,8 @@ import (
 
 	pb "github.com/jasonczech/apexload/api/proto"
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // fencingAdoptionClient is a generator that applies every claim (it adopts the
@@ -49,7 +51,7 @@ func TestRunAdoptionClaimRetriesWhileGeneratorFencing(t *testing.T) {
 		accepted bool
 	}{
 		{name: "still fencing, then accepted", client: &fencingAdoptionClient{refusals: 3, message: generatorrpc.ExecutionGenerationFencingIncompleteMessage}, retried: true, accepted: true},
-		{name: "lapsed generation is not retried", client: &fencingAdoptionClient{refusals: 1, message: generatorrpc.ExecutionGenerationExpiredMessage}},
+		{name: "a claim whose lease lapsed before its acknowledgement is not retried", client: &fencingAdoptionClient{refusals: 1, message: generatorrpc.ExecutionGenerationExpiredMessage}},
 		{name: "a higher generation claimed the generator", client: &fencingAdoptionClient{refusals: 1, message: generatorrpc.ExecutionGenerationFencingIncompleteMessage, current: 3}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -101,4 +103,71 @@ func TestPhaseAAdoptsRunWhenGeneratorFirstAnswersFencing(t *testing.T) {
 		t.Fatalf("claim attempts = %d, want 3", attempts)
 	}
 	backend.closeRemoteResources(runner, test)
+}
+
+// partitionedAfterFencingClient answers its first claim "fencing did not
+// complete" (so it has answered), then cannot be reached until healAt, after
+// which it accepts.
+type partitionedAfterFencingClient struct {
+	adoptionFakeClient
+	healAt   time.Time
+	attempts atomic.Int32
+}
+
+func (c *partitionedAfterFencingClient) ClaimExecutionEpochWithAdoptions(ctx context.Context, generation uint64, owner string, ttl time.Duration, adoptions []generatorrpc.RunAdoption) (generatorrpc.ExecutionEpochResult, error) {
+	first := c.attempts.Add(1) == 1
+	if !first && time.Now().Before(c.healAt) {
+		return generatorrpc.ExecutionEpochResult{}, status.Error(codes.Unavailable, "partitioned")
+	}
+	result, err := c.adoptionFakeClient.ClaimExecutionEpochWithAdoptions(ctx, generation, owner, ttl, adoptions)
+	if first {
+		result.Accepted, result.ErrorMessage = false, generatorrpc.ExecutionGenerationFencingIncompleteMessage
+	}
+	return result, err
+}
+
+// silentAdoptionClient never answers a claim.
+type silentAdoptionClient struct {
+	adoptionFakeClient
+}
+
+func (c *silentAdoptionClient) ClaimExecutionEpochWithAdoptions(context.Context, uint64, string, time.Duration, []generatorrpc.RunAdoption) (generatorrpc.ExecutionEpochResult, error) {
+	return generatorrpc.ExecutionEpochResult{}, status.Error(codes.Unavailable, "unreachable")
+}
+
+// A generator's own earlier answer is not another generator's: A answers
+// "fencing did not complete", B accepts, C is silent, and then a partition
+// cuts A. A must not count itself among the others that answered and give up
+// after its claim budget while C is still silent; it keeps retrying and is
+// accepted once the partition heals. C, silent while both others answered,
+// is still given up on.
+func TestRunAdoptionGeneratorDoesNotCountItsOwnAnswerAsAnothers(t *testing.T) {
+	adoption := func(id string) []generatorrpc.RunAdoption {
+		return []generatorrpc.RunAdoption{{TestID: id, PriorGeneration: 1, PriorToken: []byte{1}, NewToken: []byte{2}}}
+	}
+	a := &partitionedAfterFencingClient{healAt: time.Now().Add(runAdoptionTargetClaimBudget + 1500*time.Millisecond)}
+	a.outcome = pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ADOPTED
+	b := &adoptionFakeClient{outcome: pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ADOPTED}
+	c := &silentAdoptionClient{}
+	clients := map[string]generatorClient{"gen-a:9091": a, "gen-b:9091": b, "gen-c:9091": c}
+	backend := newDistributedExecutionBackend([]string{"gen-a:9091", "gen-b:9091", "gen-c:9091"}, time.Second, func(_ context.Context, target string) (generatorClient, error) {
+		return clients[target], nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	results := backend.claimRunAdoptions(ctx, map[string][]generatorrpc.RunAdoption{
+		"gen-a:9091": adoption("run-a"), "gen-b:9091": adoption("run-b"), "gen-c:9091": adoption("run-c"),
+	}, 2, "owner", time.Now().Add(time.Minute))
+	if ctx.Err() != nil {
+		t.Fatal("the claim pass ran out its whole context: C was never given up on")
+	}
+	if result := results["gen-a:9091"]; result.err != nil || result.outcomes["run-a"].Outcome != pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ADOPTED {
+		t.Fatalf("A = %v %+v after %d claims: it was given up on while C was still silent", result.err, result.outcomes, a.attempts.Load())
+	}
+	if result := results["gen-b:9091"]; result.err != nil {
+		t.Fatalf("B = %v", result.err)
+	}
+	if result := results["gen-c:9091"]; result.err == nil {
+		t.Fatal("C, which never answered, was taken as claimed")
+	}
 }

@@ -1362,9 +1362,26 @@ func (b *distributedExecutionBackend) claimRunAdoptions(ctx context.Context, byT
 			var claim generatorrpc.ExecutionEpochResult
 			var err error
 			// A generator that answered at all (accepted, refused, or not
-			// fenced yet) is not the one that is gone.
+			// fenced yet) is not the one that is gone. selfAnswered records
+			// that this generator's own answer is in answered, so the give-up
+			// check below counts only the others: a generator that answered
+			// "fencing did not complete" and then fell silent must not take
+			// its own earlier answer for another generator's.
 			var answeredOnce sync.Once
-			markAnswered := func() { answeredOnce.Do(func() { answered.Add(1) }) }
+			selfAnswered := false
+			markAnswered := func() {
+				answeredOnce.Do(func() {
+					selfAnswered = true
+					answered.Add(1)
+				})
+			}
+			othersAnswered := func() int32 {
+				count := answered.Load()
+				if selfAnswered {
+					count--
+				}
+				return count
+			}
 			fencingRetryDelay := runAdoptionFencingRetryDelay
 			if !acquire() {
 				// The pass ended before a slot was free: no claim was sent,
@@ -1396,7 +1413,7 @@ func (b *distributedExecutionBackend) claimRunAdoptions(ctx context.Context, byT
 					if err == nil || ctx.Err() != nil || (!unanswered && !fencing) {
 						break
 					}
-					if unanswered && !reverse && time.Since(started) >= runAdoptionTargetClaimBudget && total > 1 && answered.Load() == int32(total-1) {
+					if unanswered && !reverse && time.Since(started) >= runAdoptionTargetClaimBudget && total > 1 && othersAnswered() == int32(total-1) {
 						// Every other generator has answered and this one has
 						// had its claim budget: it is the one that is gone, and
 						// waiting longer would only hold admission for it.
