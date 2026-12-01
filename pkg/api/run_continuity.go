@@ -276,11 +276,22 @@ func (tr *TestRunner) writeRunContinuity(ctx context.Context, test *ManagedTest,
 			return err
 		}
 	} else if _, _, err := decodeRunContinuityCheckpoint(expected); err != nil {
-		// A re-arm never overlaps an evacuation of this run, so a journal this
-		// leader left behind is dead and its prior topology is about to go
-		// stale. Keep it for fail-closed recovery, but never roll back to it.
-		tr.markRunEvacuationCheckpointAbandoned(test, expected, generation, leaseOwnerID)
-		return fmt.Errorf("cannot overwrite unresolved continuity checkpoint: %w", err)
+		// A clean rollback may have kept its journal while a rolled-back
+		// candidate's archive source retraction was pending: retry it and
+		// restore the journal, as the rollback would have, then re-arm.
+		tr.restoreKeptEvacuationJournal(test, generation, leaseOwnerID)
+		tr.mu.RLock()
+		expected = test.continuityCheckpoint
+		tr.mu.RUnlock()
+		if _, _, err := decodeRunContinuityCheckpoint(expected); err != nil {
+			// A re-arm never overlaps an evacuation of this run, so a journal
+			// this leader left behind is dead and its prior topology is about
+			// to go stale. Keep it for fail-closed recovery, but never roll
+			// back to it. A kept journal is still restored once its
+			// retraction commits (restoreKeptEvacuationJournal).
+			tr.markRunEvacuationCheckpointAbandoned(test, expected, generation, leaseOwnerID)
+			return fmt.Errorf("cannot overwrite unresolved continuity checkpoint: %w", err)
+		}
 	}
 	if !tr.durableExecutionFence || tr.leadership == nil || tr.continuityKeyWrapper == nil {
 		return fmt.Errorf("run continuity unavailable: %s", strings.Join(tr.runContinuityUnavailableReasons(true), "; "))

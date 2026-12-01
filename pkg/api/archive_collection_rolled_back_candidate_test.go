@@ -545,6 +545,105 @@ func TestRolledBackJournalIsKeptUntilTheRetractionCommits(t *testing.T) {
 	}
 }
 
+// A continuity re-arm (a VUser scale) over a journal a clean rollback kept
+// for its pending retraction retries the retraction and restores the
+// journal first, so it re-arms instead of marking the journal abandoned.
+// When that retry fails too, the journal is marked abandoned but stays kept,
+// and a later re-arm still restores it once the retraction commits: the run
+// can re-arm, evacuate and be adopted again, and the rolled-back candidate is
+// retracted.
+func TestKeptRolledBackJournalIsRestoredByAContinuityReArm(t *testing.T) {
+	for _, failedRetries := range []int32{0, 1} {
+		t.Run(map[int32]string{0: "retry commits", 1: "retry fails once more"}[failedRetries], func(t *testing.T) {
+			t.Setenv("APEXLOAD_ARCHIVE_BACKEND", archiveBackendFilesystem)
+			t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
+			tr, sqlite, test, generation, owner, token, previous, next := evacuationCheckpointFixture(t)
+			tr.evacuationRollbackRecovery = true
+			row, err := sqlite.GetTest(test.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			test.ProjectID, test.CreatedAt = row.ProjectID, row.StartTime
+			if err := tr.prepareRunArchiveSources(test, []string{"gen-a"}, generation, token); err != nil {
+				t.Fatal(err)
+			}
+			tr.armRunContinuity(context.Background(), test, generation, owner, token, previous)
+			if err := tr.extendRunArchiveSources(test, []string{"gen-b"}, generation, token); err != nil {
+				t.Fatal(err)
+			}
+			guard, err := tr.beginRunEvacuationCheckpoint(context.Background(), test, generation, owner, "gen-a", token, previous, next, runEvacuationCapacity{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if guard, err = tr.markRunEvacuationStaged(context.Background(), test, guard, generation, owner, []string{"gen-b"}, runEvacuationStagedTiming{}); err != nil {
+				t.Fatal(err)
+			}
+			store := &failingRetractionStore{SQLiteStore: sqlite}
+			store.failures.Store(2 + failedRetries)
+			tr.testStore = sqliteOverlay(store)
+			// The rollback's own retraction and the restore's retry fail: the
+			// staged journal is kept.
+			if err := tr.retractRolledBackArchiveSources(test, []string{"gen-b"}, owner); err == nil {
+				t.Fatal("the injected retraction failure was not reported")
+			}
+			tr.restoreRolledBackEvacuationJournal(test, guard, generation, owner)
+			tr.mu.RLock()
+			kept := test.keptEvacuationJournal
+			tr.mu.RUnlock()
+			if kept != guard {
+				t.Fatalf("journal not kept: %q", kept)
+			}
+			durable := func() string {
+				t.Helper()
+				record, err := sqlite.GetTest(test.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return record.ContinuityCheckpoint
+			}
+			scaled := cloneGroupShardMap(previous)
+			scaled["ga"][0].VUsers = 8
+			if failedRetries > 0 {
+				// The re-arm's retry fails as well: the dead journal is marked
+				// abandoned and the re-arm fails, but the journal stays kept.
+				if err := tr.writeRunContinuity(context.Background(), test, generation, owner, token, scaled, ""); err == nil {
+					t.Fatal("re-arm over an unresolved journal succeeded")
+				}
+				var abandoned runEvacuationCheckpoint
+				if err := json.Unmarshal([]byte(durable()), &abandoned); err != nil || abandoned.AbandonedAt.IsZero() {
+					t.Fatalf("journal not marked abandoned: %v", err)
+				}
+				if got := collectionSources(t, sqlite, test.ID); !slices.Contains(got, "gen-b") {
+					t.Fatalf("sources = %v; the injected failures should have kept gen-b", got)
+				}
+			}
+			// The VUser scale's re-arm retries the retraction, restores the
+			// journal and re-arms with the scaled topology.
+			if err := tr.writeRunContinuity(context.Background(), test, generation, owner, token, scaled, ""); err != nil {
+				t.Fatalf("re-arm after a kept rollback: %v", err)
+			}
+			rearmed, present, err := decodeRunContinuityCheckpoint(durable())
+			if err != nil || !present || rearmed.Shards["ga"][0].VUsers != 8 {
+				t.Fatalf("re-armed checkpoint = %+v, %v", rearmed, err)
+			}
+			tr.mu.RLock()
+			kept = test.keptEvacuationJournal
+			tr.mu.RUnlock()
+			adoptable := tr.isRunAdoptionCandidate(test)
+			if kept != "" || !adoptable {
+				t.Fatalf("kept %q adoptable %v; want the journal restored and the run adoptable", kept, adoptable)
+			}
+			if got := collectionSources(t, sqlite, test.ID); !slices.Equal(got, []string{"gen-a"}) {
+				t.Fatalf("sources = %v, want gen-b retracted", got)
+			}
+			// The run can evacuate again.
+			if _, err := tr.beginRunEvacuationCheckpoint(context.Background(), test, generation, owner, "gen-a", token, scaled, next, runEvacuationCapacity{}); err != nil {
+				t.Fatalf("evacuation after the re-arm: %v", err)
+			}
+		})
+	}
+}
+
 // racingRetractionStore runs during once, the first time the retraction reads
 // the run's row: after it has read its proofs and the intent, before it
 // writes.

@@ -505,9 +505,10 @@ func (tr *TestRunner) retractRolledBackArchiveSources(test *ManagedTest, rolledB
 // retry worker would require the candidate (a COMPLETE run would end with a
 // failed archive). It is then kept, so a successor rolls the evacuation back
 // again and retracts the candidate with it; the next evacuation of the run
-// retries and restores it (restoreKeptEvacuationJournal), and the archive
-// stage retries the retraction. Until then the run cannot begin another
-// evacuation, and a continuity re-arm marks the journal abandoned.
+// retries and restores it (restoreKeptEvacuationJournal), as does a
+// continuity re-arm before it would mark the journal abandoned, and the
+// archive stage retries the retraction. Until then the run cannot begin
+// another evacuation.
 func (tr *TestRunner) restoreRolledBackEvacuationJournal(test *ManagedTest, raw string, generation uint64, owner string) {
 	if tr == nil || test == nil || raw == "" {
 		return
@@ -527,16 +528,19 @@ func (tr *TestRunner) restoreRolledBackEvacuationJournal(test *ManagedTest, raw 
 
 // restoreKeptEvacuationJournal finishes a journal restoreRolledBackEvacuationJournal
 // kept: once the pending retraction commits, the journal, if it is still the
-// run's continuity record unchanged, is restored to its prior checkpoint, as
-// the clean rollback would have done. A journal changed since (a re-arm
-// marked it abandoned) is left to the fail-closed recovery.
+// run's continuity record (marked abandoned since, by a re-arm whose own
+// retry failed, or not), is restored to its prior checkpoint, as the clean
+// rollback would have done. The mark changes nothing the restore or the
+// retraction reads: the journal still proves its staged candidates ran
+// nothing. A record changed otherwise is left alone. The journal stays kept
+// until it is no longer the record, so a failed restore write is retried.
 func (tr *TestRunner) restoreKeptEvacuationJournal(test *ManagedTest, generation uint64, owner string) {
 	if tr == nil || test == nil {
 		return
 	}
 	tr.mu.Lock()
-	kept := test.keptEvacuationJournal
-	if kept != "" && test.continuityCheckpoint != kept {
+	kept, current := test.keptEvacuationJournal, test.continuityCheckpoint
+	if kept != "" && !keptRunEvacuationJournalIsRecord(kept, current) {
 		test.keptEvacuationJournal, kept = "", ""
 	}
 	tr.mu.Unlock()
@@ -548,12 +552,29 @@ func (tr *TestRunner) restoreKeptEvacuationJournal(test *ManagedTest, generation
 			"test_id", test.ID, "error", err)
 		return
 	}
-	tr.restoreRunEvacuationPriorCheckpoint(test, kept, generation, owner)
+	tr.restoreRunEvacuationPriorCheckpoint(test, current, generation, owner)
 	tr.mu.Lock()
-	if test.keptEvacuationJournal == kept {
+	if test.keptEvacuationJournal == kept && test.continuityCheckpoint != current {
 		test.keptEvacuationJournal = ""
 	}
 	tr.mu.Unlock()
+}
+
+// keptRunEvacuationJournalIsRecord reports whether the continuity record
+// current is the kept journal, or that journal with only an abandonment mark
+// added (markRunEvacuationCheckpointAbandoned changes nothing else).
+func keptRunEvacuationJournalIsRecord(kept, current string) bool {
+	if kept == current {
+		return true
+	}
+	var keptGuard, currentGuard runEvacuationCheckpoint
+	if json.Unmarshal([]byte(kept), &keptGuard) != nil || json.Unmarshal([]byte(current), &currentGuard) != nil || currentGuard.AbandonedAt.IsZero() {
+		return false
+	}
+	keptGuard.AbandonedAt, currentGuard.AbandonedAt = time.Time{}, time.Time{}
+	keptEncoded, keptErr := json.Marshal(keptGuard)
+	currentEncoded, currentErr := json.Marshal(currentGuard)
+	return keptErr == nil && currentErr == nil && string(keptEncoded) == string(currentEncoded)
 }
 
 // runEvacuationCommitMayHaveBeenSent reports whether CommitWork may have been

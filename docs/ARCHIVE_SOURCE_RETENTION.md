@@ -387,13 +387,18 @@ successor that finds it rolls the evacuation back again and retracts the
 candidate with it, whereas a restored checkpoint would leave the collection
 retry worker requiring the candidate, and an otherwise `COMPLETE` run would
 end with a failed archive. While the journal is kept the run cannot begin
-another evacuation; the next one retries the retraction first and, once it
-commits, restores the kept journal (unless a continuity re-arm has meanwhile
-marked it abandoned). The archive stage retries any retraction still pending
-before it collects; if that fails too, a required collection fails on the
-candidate and the run's error says the rolled-back candidate is still a
-required source. A successor's rollback replaces its journal even when its
-retraction write failed, so only that successor retries it, in memory.
+another evacuation; the next one, and any continuity re-arm (a VUser scale,
+say), retries the retraction first and, once it commits, restores the kept
+journal and goes on. A re-arm whose retry fails too marks the journal
+abandoned, as it does any dead journal (a failover then fails the run closed),
+but the journal stays kept: a later evacuation or re-arm still restores it
+once the retraction commits, so the run regains evacuation and adoption. The
+mark changes nothing the retraction reads. The archive stage retries any
+retraction still pending before it collects; if that fails too, a required
+collection fails on the candidate and the run's error says the rolled-back
+candidate is still a required source. A successor's rollback replaces its
+journal even when its retraction write failed, so only that successor retries
+it, in memory.
 Staging a candidate again drops its proof, and an evacuation that stages it
 while a retraction is in flight waits for that retraction, then adds it back
 (on PostgreSQL the intent merge reads the row under its lock, so it never

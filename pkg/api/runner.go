@@ -835,9 +835,9 @@ type ManagedTest struct {
 	// process rolled back cleanly but kept in the continuity column because a
 	// rolled-back candidate's retraction did not commit: a successor that
 	// finds it rolls the evacuation back again and retracts the candidate
-	// with it. The next evacuation of the run restores it away once the
-	// retraction commits (restoreKeptEvacuationJournal). Guarded by the
-	// runner's mutex.
+	// with it. The next evacuation or continuity re-arm of the run restores
+	// it away once the retraction commits (restoreKeptEvacuationJournal).
+	// Guarded by the runner's mutex.
 	keptEvacuationJournal string
 	// abortOrigin is who first stopped the run in this process, for its
 	// test_aborted notification (testAbortOrigin*, HA-18). It is not
