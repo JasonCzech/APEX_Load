@@ -456,6 +456,20 @@ describe('ParameterForm', () => {
     expect(container.querySelector<HTMLSelectElement>('select[aria-label="On exhaustion for c_seq"]')?.disabled).toBe(true)
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Pad width for c_seq"]')?.disabled).toBe(true)
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Pad character for c_seq"]')?.disabled).toBe(true)
+
+    // Catalog default start_row: 1 and promoted format_dialect do not force Advanced open.
+    renderForm({
+      parameter: { name: 'sub', type: 'file', data_source: 'hdrless', start_row: 1 },
+      dataSources: [{ name: 'hdrless', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'a\n1' }],
+    })
+    expect(Array.from(container.querySelectorAll<HTMLDetailsElement>('details.parameter-form-advanced')).every(el => !el.open)).toBe(true)
+    renderForm({
+      parameter: { name: 'p_datetime', type: 'time', format_dialect: 'loadrunner_strftime', format: '%H:%M:%S' },
+    })
+    const formatSection = container.querySelector('section[aria-label="Date & time format"]')
+    expect(formatSection).toBeTruthy()
+    expect(formatSection?.querySelector('select[aria-label="Format syntax for p_datetime"]')).toBeTruthy()
+    expect(Array.from(formatSection?.querySelectorAll<HTMLDetailsElement>('details.parameter-form-advanced') || []).every(el => !el.open)).toBe(true)
   })
 
   it('omits per-field prose descriptions across parameter types while preserving validation alerts and group notices', () => {

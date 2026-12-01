@@ -1048,4 +1048,105 @@ describe('InputsPanel', () => {
     // "inventory" is unbound across multiple groups that lack data rows; the top-level notice renders once, not per group.
     expect(notices.filter(text => text.includes('Alias "inventory" is not bound to any data pool.'))).toHaveLength(1)
   })
+
+  it('keeps details.inputs-group open and scopes table containment inside .inputs-table-container across binding swaps', async () => {
+    const effective: EffectiveInputsResponse = {
+      editable: true,
+      groups: [{
+        ...baseEffective.groups[0],
+        data: [
+          { alias: 'users', columns: ['email'], available_columns: ['email'], source: 'data_pool', pool_id: 'pool-1', pool_name: 'Customers', layer: 'script', strategy: 'sequential' },
+        ],
+      }],
+    }
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="scenario"
+          inherited={effective}
+          bindings={[]}
+          parameterOverrides={{}}
+          scripts={[]}
+          capabilities={{ editBindings: true, tableChoices: ['snapshot', 'run'], editParameters: true }}
+          canManageDataPools={true}
+          canImportRows={true}
+        />,
+      )
+    })
+    await flush()
+
+    expect(container.querySelectorAll('.inputs-table-container > .inputs-table')).toHaveLength(2)
+    expect((container.querySelector('details.inputs-group') as HTMLDetailsElement).open).toBe(true)
+
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="scenario"
+          inherited={effective}
+          bindings={[{ alias: 'users', pool_id: 'pool-other', pool_name: 'Other accounts', access_mode: 'read_only', selection_strategy: 'sequential' }]}
+          parameterOverrides={{}}
+          scripts={[]}
+          capabilities={{ editBindings: true, tableChoices: ['snapshot', 'run'], editParameters: true }}
+          canManageDataPools={true}
+          canImportRows={true}
+        />,
+      )
+    })
+    await flush()
+
+    const details = container.querySelector('details.inputs-group') as HTMLDetailsElement
+    expect(details.open).toBe(true)
+    const usersRow = [...container.querySelectorAll('tbody tr')].find(row => row.querySelector('td[data-label="Alias"] code')?.textContent === 'users')
+    expect(usersRow?.textContent).toContain("Overrides the script's data pool")
+  })
+
+  it('toggles data-narrow on .inputs-panel via ResizeObserver for narrow widths while ignoring 0px unmeasured rects', async () => {
+    const callbacks: Array<(entries: Array<{ contentRect: { width: number } }>) => void> = []
+    class MockResizeObserver {
+      constructor(cb: (entries: Array<{ contentRect: { width: number } }>) => void) {
+        callbacks.push(cb)
+      }
+      observe() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver)
+    try {
+      await act(async () => {
+        root.render(
+          <InputsPanel
+            projectId="proj-1"
+            layer="scenario"
+            inherited={baseEffective}
+            bindings={[]}
+            parameterOverrides={{}}
+            scripts={[]}
+            capabilities={{ editBindings: true, tableChoices: ['snapshot', 'run'], editParameters: true }}
+            canManageDataPools={true}
+            canImportRows={true}
+          />,
+        )
+      })
+      await flush()
+
+      const panel = container.querySelector('section.inputs-panel') as HTMLElement
+      expect(panel.getAttribute('data-narrow')).toBeNull()
+      expect(callbacks.length).toBeGreaterThan(0)
+
+      callbacks[0]([{ contentRect: { width: 520 } }])
+      expect(panel.getAttribute('data-narrow')).toBe('true')
+
+      callbacks[0]([{ contentRect: { width: 0 } }])
+      expect(panel.getAttribute('data-narrow')).toBeNull()
+
+      callbacks[0]([{ contentRect: { width: 640 } }])
+      expect(panel.getAttribute('data-narrow')).toBe('true')
+
+      callbacks[0]([{ contentRect: { width: 800 } }])
+      expect(panel.getAttribute('data-narrow')).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

@@ -332,6 +332,19 @@ export function formatRuntimeSettingStatusLabel(status: string): string {
   }
 }
 
+const PRESERVED_AREA_CASE: ReadonlyMap<string, string> = new Map(
+  ['HTTP', 'HTML', 'HTTPS', 'QUIC', 'TLS', 'SSL', 'SOAP', 'JMS', 'Java', 'VM', 'gRPC', 'WebSocket', 'WinINet'].map(term => [term.toLowerCase(), term]),
+)
+
+export function formatParityAreaButtonLabel(area: string): string {
+  const formatted = area
+    .replace(/_/g, ' ')
+    .split(/(\s+|\/)/)
+    .map(token => PRESERVED_AREA_CASE.get(token.toLowerCase()) ?? token.toLowerCase())
+    .join('')
+  return `Open ${formatted} settings`
+}
+
 /** Per-key classification the importer records for every selected cfg/usp key. */
 export interface ImportedRuntimeSettingDisposition {
   reason?: string

@@ -301,7 +301,6 @@ describe('standalone layout fixes', () => {
       ['.editor-dialog.server-parameterization-dialog', '960px'],
       ['.metadata-json-dialog', '1100px'],
       ['.editor-dialog.add-parameter-dialog', '680px'],
-      ['.editor-dialog.move-dataset-pool-dialog', '560px'],
     ] as const) {
       const ruleIdx = scriptEditorCss.indexOf(`${selector} {`)
       expect(ruleIdx, selector).toBeGreaterThan(-1)
@@ -309,6 +308,8 @@ describe('standalone layout fixes', () => {
       const widthBase = selector === '.editor-dialog.add-parameter-dialog' ? '100vw - 32px' : '100vw - 48px'
       expect(cssRule(scriptEditorCss, selector)).toContain(`min(${maxPx}, calc((${widthBase}) * var(--dashboard-zoom-inverse, 1)))`)
     }
+    expect(cssRule(scriptEditorCss, '.ux-dialog-layer .ux-modal-dialog.move-dataset-pool-dialog')).toContain('--ux-modal-width: 560px;')
+    expect(cssRule(scriptEditorCss, '.move-dataset-pool-dialog .ux-modal-body')).toContain('grid-template-columns: minmax(0, 1fr);')
     expect(cssRule(scriptEditorCss, '.editor-dialog.add-parameter-dialog')).toContain('min(calc(86dvh * var(--dashboard-zoom-inverse, 1)), calc((100dvh - 40px) * var(--dashboard-zoom-inverse, 1)), 820px)')
     expect(cssRule(scriptEditorCss, '.add-parameter-dialog-body')).toContain('grid-template-columns: minmax(0, 1fr);')
     expect(cssRule(scriptEditorCss, '.add-parameter-dialog-body')).toContain('overflow-x: hidden;')
@@ -436,17 +437,17 @@ describe('standalone layout fixes', () => {
     expect(seUnder900).toContain('width: calc((100vw - 24px) * var(--dashboard-zoom-inverse, 1));')
     expect(seUnder900).toContain('max-width: calc((100vw - 24px) * var(--dashboard-zoom-inverse, 1));')
     expect(seUnder900).toContain('max-height: calc((100dvh - 24px) * var(--dashboard-zoom-inverse, 1));')
-    const dialogBodyChildRule = cssRule(scriptEditorCss, '.editor-dialog:not(.parameter-data-document) .editor-dialog-body > :is(p, ul, ol, label)')
+    const dialogBodyChildRule = cssRule(scriptEditorCss, '.editor-dialog:not(.parameter-data-document) .editor-dialog-body > :is(p, ul, ol, label),\n.move-dataset-pool-dialog .ux-modal-body > :is(p, ul, ol, label)')
     expect(dialogBodyChildRule).toContain('min-width: 0;')
     expect(dialogBodyChildRule).toContain('max-width: 100%;')
     expect(dialogBodyChildRule).toContain('overflow-wrap: anywhere;')
-    expect(cssRule(scriptEditorCss, '.editor-dialog:not(.parameter-data-document) .editor-dialog-body :is(code, .cell-mono)')).toContain('overflow-wrap: anywhere;')
+    expect(cssRule(scriptEditorCss, '.editor-dialog:not(.parameter-data-document) .editor-dialog-body :is(code, .cell-mono),\n.move-dataset-pool-dialog .ux-modal-body :is(code, .cell-mono)')).toContain('overflow-wrap: anywhere;')
     const dialogInputRule = cssRule(scriptEditorCss, '.editor-dialog:not(.parameter-data-document) .editor-dialog-body :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea)')
     expect(dialogInputRule).toContain('box-sizing: border-box;')
     expect(dialogInputRule).toContain('min-width: 0;')
     expect(dialogInputRule).toContain('max-width: 100%;')
-    expect(cssRule(scriptEditorCss, '.move-dataset-pool-dialog .editor-dialog-body > label')).toContain('grid-template-columns: minmax(0, 1fr);')
-    const moveDatasetInputRule = cssRule(scriptEditorCss, '.move-dataset-pool-dialog .editor-dialog-body :is(input, select, textarea)')
+    expect(cssRule(scriptEditorCss, '.move-dataset-pool-dialog :is(.editor-dialog-body, .ux-modal-body) > label')).toContain('grid-template-columns: minmax(0, 1fr);')
+    const moveDatasetInputRule = cssRule(scriptEditorCss, '.move-dataset-pool-dialog :is(.editor-dialog-body, .ux-modal-body) :is(input, select, textarea)')
     expect(moveDatasetInputRule).toContain('box-sizing: border-box;')
     expect(moveDatasetInputRule).toContain('width: 100%;')
     expect(moveDatasetInputRule).toContain('min-width: 0;')
@@ -561,6 +562,13 @@ describe('standalone layout fixes', () => {
     expect(uxCss.slice(popoverLayerIdx, uxCss.indexOf('}', popoverLayerIdx) + 1)).toContain('z-index: var(--z-popover, 120);')
     expect(cssRule(uxCss, ':is(.ux-dialog-layer, [aria-modal="true"]) > :is(.ux-info-popover-panel, .ux-row-actions-menu)')).toContain('z-index: var(--z-modal-nested, 240);')
     expect(uxCss).toContain('.ux-slide-over-drawer')
+    expect(cssRule(uxCss, '.ux-modal-form')).toContain('min-height: 0;')
+    expect(cssRule(uxCss, ':where(.ux-dialog-layer) .ux-modal-dialog--lg')).toContain('--ux-modal-width: 760px;')
+    const compactNumberRule = cssRule(
+      uxCss,
+      '.parameter-form-field input.compact-fit-number:not([type="checkbox"]):not([type="radio"]),\n.ux-dialog-layer input.compact-fit-number:not([type="checkbox"]):not([type="radio"]),\n.script-editor input.compact-fit-number:not([type="checkbox"]):not([type="radio"]),\n.action-editor-panel input.compact-fit-number:not([type="checkbox"]):not([type="radio"]),\n.parameter-value-preview-row input.compact-fit-number:not([type="checkbox"]):not([type="radio"])',
+    )
+    expect(compactNumberRule).toContain('width: 108px;')
     const rowActionsMenuRule = cssRule(uxCss, '.ux-row-actions-menu')
     expect(rowActionsMenuRule).toContain('z-index: var(--z-popover, 120);')
     expect(rowActionsMenuRule).toContain('box-sizing: border-box;')

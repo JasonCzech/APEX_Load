@@ -38,15 +38,15 @@ export function ParameterValuePreview({ script, name }: { script: ScriptDefiniti
       <div className="parameter-value-preview-row">
         <label>
           <span>VUser</span>
-          <input aria-label="Preview virtual user" type="number" min="1" max="100000" value={vuser} onChange={event => setVuser(Number(event.target.value))} />
+          <input className="compact-fit-number" aria-label="Preview virtual user" type="number" min="1" max="100000" value={vuser} onChange={event => setVuser(Number(event.target.value))} />
         </label>
         <label>
           <span>Iteration</span>
-          <input aria-label="Preview iteration" type="number" min="1" max="1000" value={iteration} onChange={event => setIteration(Number(event.target.value))} />
+          <input className="compact-fit-number" aria-label="Preview iteration" type="number" min="1" max="1000" value={iteration} onChange={event => setIteration(Number(event.target.value))} />
         </label>
         <label>
           <span>Occurrence</span>
-          <input aria-label="Preview occurrence" type="number" min="1" max="100" value={occurrence} onChange={event => setOccurrence(Number(event.target.value))} />
+          <input className="compact-fit-number" aria-label="Preview occurrence" type="number" min="1" max="100" value={occurrence} onChange={event => setOccurrence(Number(event.target.value))} />
         </label>
         <button type="button" className="btn btn-sm btn-secondary" disabled={busy} onClick={() => void runPreview()}>
           {busy ? 'Resolving…' : 'Preview value'}

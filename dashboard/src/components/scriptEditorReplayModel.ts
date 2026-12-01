@@ -11,13 +11,16 @@ import type {
 } from '../types/replay'
 import type { ScriptDefinition, ScriptParameterDefinition } from '../types/scripts'
 import { parameterReadsDataset, parameterUsesInlineValues } from './dslParameterCatalog'
+import { formatParameterTypeLabel } from './parameterChoiceCopy'
 import { formatReplayTime, parseReplayVariablesText } from './scriptEditorUtils'
 import { formatConcurrencyVUserLabel } from './debugConcurrencyModel'
 import type { ReplayActivityItem } from './scriptEditorState'
 
 export function debugParameterInputSource(parameter: ScriptParameterDefinition): string {
   if (parameterUsesInlineValues(parameter)) return 'Inline values'
-  return parameterReadsDataset(parameter) && parameter.data_source ? parameter.data_source : parameter.type
+  return parameterReadsDataset(parameter) && parameter.data_source
+    ? parameter.data_source
+    : formatParameterTypeLabel(parameter.type)
 }
 
 interface BrowserHTTPConversionReview {

@@ -3,6 +3,7 @@
 // workspace, the parameter form and the allocation preview) when the document
 // is first shown; the editor preloads it on mount.
 import { ParameterValuePreview } from './ParameterValuePreview'
+import DebugReadOnlyBanner from './DebugReadOnlyBanner'
 import ParameterAllocationPreview from './ParameterAllocationPreview'
 import ParameterRenameInput from './ParameterRenameInput'
 import { dataSourceColumns, hasHeaderRow, isDelimitedDataSource } from './inlineDataCodec'
@@ -27,6 +28,8 @@ import {
 import type { DataAliasUsage } from './scriptDataUsageModel'
 import TabList from './ux/TabList'
 import DialogLayer from './ux/DialogLayer'
+import ModalDialog from './ux/ModalDialog'
+import FieldHelpTip from './ux/FieldHelpTip'
 import { handleTabKey } from './tabKeyboard'
 import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { useModalDialog } from '../hooks/useModalDialog'
@@ -77,7 +80,6 @@ import {
   rawDraftKey,
 } from './scriptEditorParameterDataModel'
 import { ParameterDataEditor, type DatasetRawDraft } from './ScriptEditorParameterDataSources'
-import { useEditorDialogRef } from './useEditorDialogRef'
 import { groupThousands } from '../utils/numberFormat'
 import type { CreateParameterRequest, ParameterDetailTab } from './ScriptEditorParameterFeatures'
 
@@ -255,7 +257,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   const effectiveUserChoseSection = props.userChoseSection ?? internalUserChoseSection
   const [parameterSearch, setParameterSearch] = useState('')
   const [fallbackDetailTab, setFallbackDetailTab] = useState<ParameterDetailTab | undefined>(undefined)
-  const activeDetailTab = controlledDetailTab ?? fallbackDetailTab
+  const activeDetailTab = onDetailTabChange ? controlledDetailTab : (controlledDetailTab ?? fallbackDetailTab)
   const handleDetailTabChange = (next: ParameterDetailTab) => {
     setFallbackDetailTab(next)
     onDetailTabChange?.(next)
@@ -408,6 +410,9 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
         aria-modal={variant === 'document' ? undefined : true}
         aria-label="Data and parameters"
       >
+        {readOnly && props.onEditInAuthor && (
+          <DebugReadOnlyBanner onEditInAuthor={props.onEditInAuthor} />
+        )}
         <div className="parameter-workspace-toolbar">
           <div className="parameter-workspace-toolbar-lead">
             <div className="ux-segmented-control" role="group" aria-label="Data workspace section">
@@ -434,7 +439,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                   aria-pressed={selection.section === 'shared'}
                   onClick={() => setActiveSection('shared')}
                 >
-                  Shared ({nav.counts.shared})
+                  Shared data ({nav.counts.shared})
                 </button>
               )}
             </div>
@@ -473,12 +478,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
                 {props.toolbarActions}
               </>
             ) : (
-              <>
-                {props.onEditInAuthor && (
-                  <button type="button" className="btn btn-sm btn-secondary" onClick={props.onEditInAuthor}>Edit in Author</button>
-                )}
-                {props.toolbarActions}
-              </>
+              props.toolbarActions
             )}
             {onClose && (
               <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
@@ -488,6 +488,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
         <div className="parameter-workspace-layout">
           <div className="parameter-workspace-nav">
             <label>Find by name<input type="search" autoComplete="off" value={parameterSearch} onChange={event => setParameterSearch(event.target.value)} /></label>
+            {(parameterSearch.trim() !== '' || selection.section === 'parameters') && (
             <nav aria-label="Parameter selection">
               <h4>Parameters <span className="data-workspace-count">{nav.counts.parameters}</span></h4>
               {shown.parameters.map(item => (
@@ -505,6 +506,8 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
               ))}
               {nav.parameters.length === 0 ? <p>No parameters yet.</p> : shown.parameters.length === 0 && <p>No matching parameters.</p>}
             </nav>
+            )}
+            {(parameterSearch.trim() !== '' || selection.section === 'datasets') && (
             <nav aria-label="Dataset selection">
               <h4>Datasets <span className="data-workspace-count">{nav.counts.datasets}</span></h4>
               {shown.datasets.map(item => (
@@ -520,8 +523,18 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
               ))}
               {nav.datasets.length === 0 ? <p>No datasets yet.</p> : shown.datasets.length === 0 && <p>No matching datasets.</p>}
             </nav>
+            )}
+            {(parameterSearch.trim() !== '' || selection.section === 'shared') && (
             <nav aria-label="Scenario data selection">
-              <h4>Data a scenario supplies <span className="data-workspace-count">{nav.counts.shared}</span></h4>
+              <div className="parameter-nav-heading-row">
+                <div className="field-label-with-help">
+                  <h4>Data a scenario supplies</h4>
+                  <FieldHelpTip label="About scenario data" title="Shared data">
+                    Named datasets and live tables referenced in steps without inline data. Bind them in a scenario before running.
+                  </FieldHelpTip>
+                </div>
+                <span className="data-workspace-count">{nav.counts.shared}</span>
+              </div>
               {shown.shared.map(item => (
                 <DataWorkspaceNavButton
                   key={item.key}
@@ -535,6 +548,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
               ))}
               {nav.shared.length === 0 ? <p>This script reads no shared data.</p> : shown.shared.length === 0 && <p>No matching shared data.</p>}
             </nav>
+            )}
           </div>
           <div className="parameter-workspace-detail">
             {selection.section === 'parameters' && (
@@ -697,7 +711,6 @@ function AddParameterDialog({
   script,
   linkedColumns,
 }: AddParameterDialogProps) {
-  const dialogRef = useEditorDialogRef(onClose)
   const { catalog } = useDslParameterCatalog()
   const existingParameters = useMemo(() => script.parameters || [], [script.parameters])
   const defaultParameterName = useMemo(
@@ -847,25 +860,22 @@ function AddParameterDialog({
   }
 
   return (
-    <DialogLayer>
-      <div className="editor-dialog-backdrop parameter-choice-backdrop" {...dialogBackdropProps(onClose)}>
-        <div
-          ref={dialogRef}
-          className="editor-dialog parameter-choice-dialog add-parameter-dialog"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="add-parameter-dialog-title"
-        >
-          <div className="editor-dialog-header">
-            <div>
-              <h3 id="add-parameter-dialog-title" className="panel-title">Add parameter</h3>
-              <p className="editor-dialog-subtitle">
-                Configure parameter type, runtime behavior, data file mapping, or scan the script for parameter candidates.
-              </p>
-            </div>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
-          </div>
-          <div className="editor-dialog-body add-parameter-dialog-body">
+    <ModalDialog
+      open
+      title="Add parameter"
+      subtitle="Configure parameter type, runtime behavior, data file mapping, or scan the script for parameter candidates."
+      headerTag="h3"
+      size="lg"
+      className="parameter-choice-dialog add-parameter-dialog"
+      bodyClassName="add-parameter-dialog-body"
+      onClose={onClose}
+      footer={(
+        <>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-sm btn-primary" onClick={handleSubmit}>Create parameter</button>
+        </>
+      )}
+    >
             <section className="parameter-info-group add-parameter-section">
               <div className="add-parameter-section-header">
                 <h4 className="parameter-info-group-title">Identity and type</h4>
@@ -1034,14 +1044,7 @@ function AddParameterDialog({
                 </div>
               </section>
             )}
-          </div>
-          <div className="editor-dialog-footer add-parameter-dialog-footer">
-            <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
-            <button type="button" className="btn btn-sm btn-primary" onClick={handleSubmit}>Create parameter</button>
-          </div>
-        </div>
-      </div>
-    </DialogLayer>
+    </ModalDialog>
   )
 }
 
@@ -1124,6 +1127,9 @@ function ParameterDataDetail({
   const { catalog } = useDslParameterCatalog()
   const [internalDetailTab, setInternalDetailTab] = useState<ParameterDetailTab>(() => (readOnly ? 'data' : 'info'))
   const [userChoseDetailTab, setUserChoseDetailTab] = useState(false)
+  useEffect(() => {
+    setUserChoseDetailTab(false)
+  }, [readOnly, selectedParameterIdx])
   const detailTab = controlledDetailTab ?? internalDetailTab
   const setDetailTab = (next: ParameterDetailTab) => {
     setUserChoseDetailTab(true)
@@ -1186,9 +1192,16 @@ function ParameterDataDetail({
     return (
       <div className="parameter-data-selected-view">
         <p className="parameter-scope-note">
-          Shared dataset: {selectedSource.name}. Edits affect {(script.parameters || []).filter(parameter => (
-            parameterReadsDataset(parameter, catalog) && normalizeParameterDataLookup(parameter.data_source) === normalizeParameterDataLookup(selectedSource.name)
-          )).length} parameters. Selected column: <strong>{selectedParameter.column}</strong>.{' '}
+          {(() => {
+            const mappingCount = (script.parameters || []).filter(parameter => (
+              parameterReadsDataset(parameter, catalog) && normalizeParameterDataLookup(parameter.data_source) === normalizeParameterDataLookup(selectedSource.name)
+            )).length
+            return (
+              <>
+                Shared dataset: {selectedSource.name}. Edits affect {mappingCount} {mappingCount === 1 ? 'parameter' : 'parameters'}. Selected column: <strong>{selectedParameter.column}</strong>.{' '}
+              </>
+            )
+          })()}
           {onOpenDataset && (
             <button type="button" className="link-button" onClick={onOpenDataset}>Open the dataset</button>
           )}
@@ -1238,7 +1251,6 @@ function ParameterDataDetail({
 
   return (
     <div className="parameter-detail-panel">
-      {readOnly && <ParameterValuePreview key={selectedParameterIdx} script={script} name={parameterName} />}
       {(
         <TabList className="parameter-detail-tabs ux-underline-tabs" role="tablist" aria-label="Parameter detail tabs" onKeyDown={handleTabKey}>
           <button
@@ -1313,12 +1325,13 @@ function ParameterDataDetail({
                               <button
                                 type="button"
                                 className="btn btn-sm btn-ghost parameter-usage-cell-btn"
+                                title={usage.path}
                                 onClick={inspect}
                               >
                                 <code>{usage.path}</code>
                               </button>
                             ) : (
-                              <code>{usage.path}</code>
+                              <code title={usage.path}>{usage.path}</code>
                             )}
                           </td>
                           <td>
@@ -1347,7 +1360,7 @@ function ParameterDataDetail({
         )
       })()}
       <section className="parameter-detail-info" aria-label="Parameter settings" role="tabpanel" hidden={activeTab !== 'info'}>
-        {!readOnly && <ParameterValuePreview key={selectedParameterIdx} script={script} name={parameterName} />}
+        <ParameterValuePreview key={selectedParameterIdx} script={script} name={parameterName} />
         <ParameterInfoPanel
           dataPoolLinking={dataPoolLinking}
           readOnly={readOnly}

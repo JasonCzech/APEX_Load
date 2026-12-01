@@ -67,6 +67,58 @@ describe('HttpTransportRuntimeSection', () => {
     expect(container.querySelector('#http-transport-panel-request-defaults')).toBeNull()
   })
 
+  it('keeps header counts visible with descriptive labels when vertical tab headings hide duplicate text and formats singular error count', () => {
+    act(() => root.render(
+      <HttpTransportRuntimeSection
+        script={{
+          ...script('http'),
+          config: {
+            base_url: 'https://example.test',
+            http: { default_headers: { '': 'missing-header-name' } },
+          },
+        }}
+        sectionIsActive={() => true}
+        onSelectSection={() => {}}
+        onUpdateField={() => {}}
+        httpTransportTabs={['request_defaults', 'session_cache']}
+        activeHttpTransportTab="request_defaults"
+        hidePersistentSummary
+      />,
+    ))
+    const heading = container.querySelector('#http-transport-heading-request_defaults')!
+    expect(heading.classList.contains('sr-only')).toBe(false)
+    expect(heading.querySelector('.sr-only')?.textContent?.trim()).toBe('HTTP request defaults')
+    expect(heading.querySelector('.http-tab-count')?.closest('.sr-only')).toBeNull()
+    expect(heading.querySelector('.http-tab-count')?.textContent?.trim()).toBe('1 default header')
+    expect(heading.querySelector('.http-tab-error')?.textContent?.trim()).toBe('1 error')
+    expect(container.querySelector('.http-settings-persistent-summary')).toBeNull()
+  })
+
+  it('keeps proxy and authentication password show/hide toggles outside their labels', () => {
+    mount(script('http', {
+      http: {
+        proxy_mode: 'custom',
+        proxy: { url: 'http://proxy.example:8080', password: 'secret' },
+        auth: { type: 'basic', username: 'alice', password: 'secret' },
+      },
+    }), ['proxy', 'authentication'])
+
+    const proxyRow = container.querySelector('[data-catalog-path="config.http.proxy.password"]')!
+    const proxyInput = proxyRow.querySelector<HTMLInputElement>('input')!
+    const proxyLabel = proxyRow.querySelector<HTMLLabelElement>('label')!
+    const proxyToggle = proxyRow.querySelector<HTMLButtonElement>('button')!
+    expect(proxyLabel.htmlFor).toBe(proxyInput.id)
+    expect(proxyLabel.textContent).toBe('Proxy password')
+    expect(proxyToggle.closest('label')).toBeNull()
+
+    const authRow = container.querySelector('[data-catalog-path="config.http.auth.password"]')!
+    const authInput = authRow.querySelector<HTMLInputElement>('input')!
+    const authLabel = authRow.querySelector<HTMLLabelElement>('label')!
+    const authToggle = authRow.querySelector<HTMLButtonElement>('button')!
+    expect(authLabel.htmlFor).toBe(authInput.id)
+    expect(authToggle.closest('label')).toBeNull()
+  })
+
   describe('Playwright browser tab', () => {
     const control = <T extends Element>(path: string, selector: string) => container.querySelector<T>(`[data-catalog-path="${path}"] ${selector}`)
     const setValue = (element: HTMLInputElement | HTMLSelectElement, value: string) => act(() => {

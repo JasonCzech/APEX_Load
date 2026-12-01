@@ -1,3 +1,5 @@
+.link-data-pool-dialog .ux-modal-body,
+.link-data-pool-form,
 .link-data-pool-dialog .editor-dialog-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -5,26 +7,28 @@
   gap: 0.75rem;
 }
 
+.link-data-pool-dialog .ux-modal-body > *,
+.link-data-pool-form > *,
 .link-data-pool-dialog .editor-dialog-body > * {
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
 }
 
-.link-data-pool-dialog .editor-dialog-body label:not(.link-data-pool-option) {
+.link-data-pool-dialog :is(.editor-dialog-body, .ux-modal-body) label:not(.link-data-pool-option) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;
 }
 
-.link-data-pool-dialog .editor-dialog-body :is(input:not([type="radio"]):not([type="checkbox"]), select, textarea) {
+.link-data-pool-dialog :is(.editor-dialog-body, .ux-modal-body) :is(input:not([type="radio"]):not([type="checkbox"]), select, textarea) {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
   max-width: 100%;
 }
 
-.link-data-pool-dialog .editor-dialog-body select {
+.link-data-pool-dialog :is(.editor-dialog-body, .ux-modal-body) select {
   overflow: hidden;
   text-overflow: ellipsis;
 }

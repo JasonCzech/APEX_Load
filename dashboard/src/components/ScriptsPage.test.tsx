@@ -585,7 +585,7 @@ describe('ScriptsPage', () => {
     await flushPromises()
 
     const dialog = document.body.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')
-    expect(dialog?.textContent).toContain('Secret Bindings · Existing Script')
+    expect(dialog?.textContent).toContain('Secret bindings · Existing Script')
     expect(dialog?.textContent).toContain('LOGIN_TOKEN')
     expect(onNavigate).not.toHaveBeenCalled()
     expect(window.localStorage.getItem('apexload.settings.focusSection')).toBeNull()
@@ -2664,7 +2664,7 @@ describe('ScriptsPage', () => {
       expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull()
       await clickButton('mock-enterprise-archive-close')
       await clickButton('Script library')
-      await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')?.textContent).toContain('Secret Bindings'), { timeout: 5000 })
+      await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')?.textContent).toContain('Secret bindings'), { timeout: 5000 })
     })
 
     it('opens the secrets of each draft saved that way in turn', async () => {
@@ -2682,11 +2682,11 @@ describe('ScriptsPage', () => {
       await clickButton('mock-enterprise-archive-close')
       await clickButton('Script library')
       const dialogTitle = () => document.body.querySelector('[role="dialog"][aria-modal="true"] h3')?.textContent ?? ''
-      await vi.waitFor(() => expect(dialogTitle()).toBe('Secret Bindings · Converted Enterprise Script Archive Draft'), { timeout: 5000 })
+      await vi.waitFor(() => expect(dialogTitle()).toBe('Secret bindings · Converted Enterprise Script Archive Draft'), { timeout: 5000 })
       const close = () => Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"][aria-modal="true"] button')).find(button => button.textContent === 'Close')
       expect(close()).toBeTruthy()
       await act(async () => { close()!.click() })
-      await vi.waitFor(() => expect(dialogTitle()).toBe('Secret Bindings · Second Converted Draft'), { timeout: 5000 })
+      await vi.waitFor(() => expect(dialogTitle()).toBe('Secret bindings · Second Converted Draft'), { timeout: 5000 })
       await act(async () => { close()!.click() })
       await flushPromises()
       expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull()
@@ -3784,7 +3784,7 @@ describe('ScriptsPage', () => {
     )
     expect(onReturn).not.toHaveBeenCalled()
     await vi.waitFor(() => {
-      expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')?.textContent).toContain('Secret Bindings')
+      expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')?.textContent).toContain('Secret bindings')
     }, { timeout: 5000 })
   })
 
@@ -3984,7 +3984,7 @@ describe('ScriptsPage', () => {
     expect(container.querySelector('[data-testid="script-editor"]')).toBeNull()
     expect(container.querySelector('[data-testid="enterprise-archive-import"]')).not.toBeNull()
     await vi.waitFor(() => {
-      expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')?.textContent).toContain('Secret Bindings')
+      expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')?.textContent).toContain('Secret bindings')
     }, { timeout: 5000 })
   })
 

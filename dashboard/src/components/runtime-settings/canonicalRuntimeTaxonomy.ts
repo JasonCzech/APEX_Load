@@ -85,12 +85,20 @@ const HTTP_SCRIPT_PROTOCOLS: readonly string[] = [
 
 export const CANONICAL_RUNTIME_GROUP_IDS: readonly CanonicalRuntimeGroupId[] = RUNTIME_CONFIG_GROUPS.map(group => group.id)
 
+const SOURCE_NEUTRAL_TARGET_DESCRIPTION =
+  'Base URL, protocol identity, native service bindings, script metadata, and imported source context.'
+
+/** Returns a canonical runtime group's description with source-neutral phrasing. */
+export function canonicalRuntimeGroupDescription(group: { id: string; description: string }): string {
+  return group.id === 'target_identity' ? SOURCE_NEUTRAL_TARGET_DESCRIPTION : group.description
+}
+
 export const CANONICAL_RUNTIME_GROUPS: readonly CanonicalRuntimeGroupDefinition[] = [
   {
     id: 'target_identity',
     label: runtimeConfigGroupLabel('target_identity'),
     description:
-      'Base URL, protocol identity, native service bindings, script metadata, and read-only JMeter and sampler schedule metadata.',
+      'Base URL, protocol identity, native service bindings, script metadata, and imported source context.',
     defaultSectionId: 'script_config',
     // A JMS script's broker URL, message VPN, destination and client ID (target
     // fields in the catalog) live in its JMS section, the one place they render.

@@ -10,6 +10,7 @@ import { concurrencyDebugProtocolUnsupportedReason } from './debugConcurrencyMod
 import { hasPacingSessionOverride, promoteSessionOverrides, resetSessionOverride, sessionOverrideCount } from './debugSessionOverrides'
 import { debugContinuesAfterFailure } from './scriptSidebarModel'
 import LazyLoadBoundary from './LazyLoadBoundary'
+import FieldHelpTip from './ux/FieldHelpTip'
 import LoadingState from './ux/LoadingState'
 import {
   buildEffectiveRuntimeConfigModel,
@@ -20,7 +21,13 @@ import './DebugRuntimeSettingsWorkspace.css'
 const DebugSessionOverridesPanel = lazy(() => import('./DebugSessionOverridesPanel'))
 const ScriptRuntimeSettingsView = lazy(() => import('./ScriptRuntimeSettingsView'))
 
-const DEBUG_LOG_LEVELS: ScriptDebugLogLevel[] = ['error', 'warn', 'info', 'debug', 'trace']
+const DEBUG_LOG_LEVEL_LABELS: Record<ScriptDebugLogLevel, string> = {
+  error: 'Error',
+  warn: 'Warn',
+  info: 'Info',
+  debug: 'Debug',
+  trace: 'Trace',
+}
 
 export interface DebugRuntimeSettingsWorkspaceProps {
   projectId?: string | null
@@ -38,6 +45,8 @@ export interface DebugRuntimeSettingsWorkspaceProps {
   onSelectSection: (section: RuntimeSettingsSectionId) => void
   onSelectHTTPTransportTab: (tab: HTTPTransportTabId) => void
   onOpenDataAlias?: (alias: string) => void
+  onOpenSourceMapping?: () => void
+  onOpenDebugOptions?: () => void
   onEditInAuthor: () => void
   onPromoteSessionOverrides?: (update: (config: ScriptConfig) => ScriptConfig) => void
   promoteSessionOverridesBlockedReason?: string
@@ -66,6 +75,8 @@ export default function DebugRuntimeSettingsWorkspace({
   onSelectSection,
   onSelectHTTPTransportTab,
   onOpenDataAlias,
+  onOpenSourceMapping,
+  onOpenDebugOptions,
   onEditInAuthor,
   onPromoteSessionOverrides,
   promoteSessionOverridesBlockedReason,
@@ -108,7 +119,7 @@ export default function DebugRuntimeSettingsWorkspace({
       onSelectField(null)
       return
     }
-    if (element?.closest('.debug-runtime-quick-controls input, .debug-runtime-quick-controls select, .debug-runtime-quick-controls textarea, .debug-session-override-fields input, .debug-session-override-fields select, .debug-session-override-fields textarea, [role="radio"], [role="checkbox"], [role="switch"]')) {
+    if (element?.closest('.debug-session-override-fields input, .debug-session-override-fields select, .debug-session-override-fields textarea, .debug-runtime-quick-summary button, [role="radio"], [role="checkbox"], [role="switch"]')) {
       onSelectField(null)
     }
   }
@@ -192,46 +203,46 @@ export default function DebugRuntimeSettingsWorkspace({
 
       {view === 'effective' ? (
         <>
-          <fieldset className="debug-runtime-quick-controls" disabled={disabled}>
-            <legend className="sr-only">Debug session replay controls</legend>
-            <label className="checkbox-label" data-catalog-path="config.think_time.ignore">
-              <input
-                type="checkbox"
-                checked={replayOptions.ignoreThinkTime}
-                onChange={event => onChangeReplayOptions(prev => ({ ...prev, ignoreThinkTime: event.target.checked }))}
-              />
-              <span>Ignore think time</span>
-            </label>
-            <label>
-              <span>Log level</span>
-              <select
-                aria-label="Debug session log level"
-                value={replayOptions.logLevel}
-                onChange={event => onChangeReplayOptions(prev => ({ ...prev, logLevel: event.target.value as ScriptDebugLogLevel }))}
-              >
-                {DEBUG_LOG_LEVELS.map(level => (
-                  <option key={level} value={level}>{level.toUpperCase()}</option>
-                ))}
-              </select>
-            </label>
-            <label data-catalog-path="config.error_handling.continue_on_error">
-              <span>After a failure</span>
-              <select
-                aria-label="Debug session after a failure"
-                value={replayOptions.afterFailure}
-                onChange={event => onChangeReplayOptions(prev => ({ ...prev, afterFailure: event.target.value as ReplayOptionsState['afterFailure'] }))}
-              >
-                <option value="test-run">As a test run: {testRunContinues ? 'continue to the next action' : 'stop this iteration'}</option>
-                <option value="continue">Continue to the next action</option>
-                <option value="stop">Stop this iteration</option>
-              </select>
-            </label>
-          </fieldset>
+          <div className="debug-runtime-quick-summary" role="region" aria-label="Debug session replay options">
+            <div className="debug-runtime-quick-summary-items">
+              <strong>Debug options</strong>
+              <span className="ux-type-chip" data-testid="debug-runtime-summary-think-time">
+                {replayOptions.ignoreThinkTime ? 'Ignore think time' : 'Use script think time'}
+              </span>
+              <span className="ux-type-chip" data-testid="debug-runtime-summary-log-level">
+                {`${DEBUG_LOG_LEVEL_LABELS[replayOptions.logLevel] ?? replayOptions.logLevel} log`}
+              </span>
+              <span className="ux-type-chip" data-testid="debug-runtime-summary-failure-policy">
+                {replayOptions.afterFailure === 'continue'
+                  ? 'Continue on failure'
+                  : replayOptions.afterFailure === 'stop'
+                    ? 'Stop iteration on failure'
+                    : testRunContinues
+                      ? 'As test run (continue)'
+                      : 'As test run (stop)'}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary"
+              data-testid="debug-runtime-change-options"
+              data-debug-options-trigger
+              disabled={disabled || !onOpenDebugOptions}
+              onClick={onOpenDebugOptions}
+            >
+              Change debug options
+            </button>
+          </div>
 
           <section className="debug-runtime-effective-card" aria-label="Effective vs. script defaults">
             <div className="debug-runtime-effective-card-header">
-              <strong>Effective vs. script defaults</strong>
-              <small>Temporary session settings never edit script defaults unless promoted.</small>
+              <div className="field-label-with-help">
+                <strong>Effective vs. script defaults</strong>
+                <FieldHelpTip label="About session override precedence" title="Session override precedence">
+                  Temporary session settings apply to the next replay without editing script defaults until promoted.
+                </FieldHelpTip>
+              </div>
+              <span>Script value → Effective</span>
             </div>
             {effectiveModel.overriddenFields.length === 0 ? (
               <p className="debug-runtime-effective-calm" role="status">
@@ -253,9 +264,10 @@ export default function DebugRuntimeSettingsWorkspace({
                         <span className="ux-type-chip">Multi-VUser only</span>
                       )}
                     </span>
-                    <span className="debug-runtime-effective-baseline" title="Script default">
+                    <span className="debug-runtime-effective-baseline" title="Script value">
                       {formatEffectiveRuntimeValue(entry.baselineValue, entry.sensitive)}
                     </span>
+                    <span className="debug-runtime-effective-arrow" aria-hidden="true">→</span>
                     <span className="debug-runtime-effective-value" title="Effective replay value">
                       {formatEffectiveRuntimeValue(entry.effectiveValue, entry.sensitive)}
                     </span>
@@ -289,6 +301,7 @@ export default function DebugRuntimeSettingsWorkspace({
                 storedUnmodified={storedUnmodified}
                 ignoreThinkTime={replayOptions.ignoreThinkTime}
                 multiVUser={multiVUser}
+                hideResetButton
                 engineDefaults={engineDefaults}
                 onPromote={handlePromote}
                 promoteDisabledReason={promoteSessionOverridesBlockedReason}
@@ -304,7 +317,8 @@ export default function DebugRuntimeSettingsWorkspace({
             <ScriptRuntimeSettingsView
               hideSave
               readOnly
-              editorMode="debug"
+              editorMode="author"
+              omitSectionLandmark
               debugContext={replayOptions}
               baselineConfig={baselineConfig}
               baselineGoalConfig={baselineGoalConfig}
@@ -317,6 +331,7 @@ export default function DebugRuntimeSettingsWorkspace({
               onSelectField={onSelectField}
               onSelectHTTPTransportTab={onSelectHTTPTransportTab}
               onSelectSection={onSelectSection}
+              onOpenSourceMapping={onOpenSourceMapping}
               onOpenDataAlias={onOpenDataAlias}
               onUpdateField={() => {}}
               onUpdateProtocol={() => {}}

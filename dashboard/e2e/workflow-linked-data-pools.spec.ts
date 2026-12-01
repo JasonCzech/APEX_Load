@@ -122,6 +122,7 @@ test('a dataset a parameter reads moves its rows to a data pool, changes data po
   await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${scopeQuery(workspace)}`)
   await page.reload()
   await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
+  await page.getByRole('group', { name: 'Data workspace section' }).getByRole('button', { name: /^Datasets/ }).click()
   await page.getByRole('navigation', { name: 'Dataset selection' }).getByRole('button', { name: /^users/ }).click()
 
   // The parameter reading it no longer blocks the move: the dataset becomes a link.
@@ -143,6 +144,7 @@ test('a dataset a parameter reads moves its rows to a data pool, changes data po
   await expect(dataset).toContainText('Rows come from the project data pool Backup users · 1 stored row')
 
   // Add a column to the data pool for a new use of the parameter.
+  await page.getByRole('group', { name: 'Data workspace section' }).getByRole('button', { name: /^Parameters/ }).click()
   await page.getByRole('navigation', { name: 'Parameter selection' }).getByRole('button', { name: /^who/ }).click()
   await page.getByRole('button', { name: 'Add a column to this data pool', exact: true }).click()
   const add = page.getByRole('dialog', { name: 'Add a column to Backup users' })
@@ -162,6 +164,7 @@ test('a dataset a parameter reads moves its rows to a data pool, changes data po
   expect(stored.script.parameters[0]).toMatchObject({ data_source: 'users', column: 'tier' })
 
   // Copy the data pool's rows back into the script: the dataset stops following it.
+  await page.getByRole('group', { name: 'Data workspace section' }).getByRole('button', { name: /^Datasets/ }).click()
   await page.getByRole('navigation', { name: 'Dataset selection' }).getByRole('button', { name: /^users/ }).click()
   await page.getByRole('region', { name: 'Dataset users' }).getByRole('button', { name: 'Copy into this script', exact: true }).click()
   await page.getByRole('alertdialog', { name: 'Copy into this script?' }).getByRole('button', { name: 'Copy rows', exact: true }).click()

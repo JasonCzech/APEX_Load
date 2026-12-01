@@ -24,29 +24,27 @@
   gap: 8px 10px;
 }
 
-.debug-runtime-quick-controls {
+.debug-runtime-quick-summary {
   display: flex;
   flex-wrap: wrap;
-  align-items: end;
-  gap: 12px 18px;
-  padding: 12px 16px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 10px 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   background: var(--bg-secondary);
 }
 
-.debug-runtime-quick-controls > label {
-  display: grid;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--text-secondary);
+.debug-runtime-quick-summary-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
-.debug-runtime-quick-controls > label.checkbox-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  align-self: center;
+.debug-runtime-quick-summary-items strong {
+  font-size: 12.5px;
   color: var(--text-primary);
 }
 
@@ -67,7 +65,7 @@
   gap: 8px;
 }
 
-.debug-runtime-effective-card-header small {
+.debug-runtime-effective-card-header span:last-child {
   color: var(--text-muted);
   font-size: 12px;
 }
@@ -85,7 +83,7 @@
 
 .debug-runtime-effective-row {
   display: grid;
-  grid-template-columns: minmax(180px, 1.4fr) auto minmax(120px, 1fr) minmax(120px, 1fr) auto;
+  grid-template-columns: minmax(180px, 1.4fr) auto minmax(110px, 1fr) auto minmax(110px, 1fr) auto;
   align-items: center;
   gap: 8px 12px;
   padding: 8px 10px;
@@ -94,6 +92,11 @@
   border-radius: var(--radius-control);
   background: var(--override-surface);
   font-size: 12.5px;
+}
+
+.debug-runtime-effective-arrow {
+  color: var(--text-muted);
+  font-size: 12px;
 }
 
 .debug-runtime-effective-setting {

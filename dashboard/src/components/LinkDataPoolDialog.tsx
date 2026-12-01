@@ -5,7 +5,6 @@ import { useMaybeApi } from '../hooks/useMaybeApi'
 import type { SharedDataPool, SharedDataPoolListEntry } from '../types/dataPools'
 import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
 import { getErrorMessage } from '../utils/errorUtils'
-import { dialogBackdropProps } from './dialogBackdropProps'
 import {
   dataPoolColumns,
   datasetNameForPool,
@@ -22,8 +21,7 @@ import { STRATEGY_OPTION_LABELS } from './scriptEditorParameterDataModel'
 import { DATA_POOL_ACCESS_REASON } from './useCanManageDataPools'
 import { useDataPools } from './useDataPools'
 import { linkedReadAfter, readLinkedDataPoolPreview } from './useLinkedDataPool'
-import { useEditorDialogRef } from './useEditorDialogRef'
-import DialogLayer from './ux/DialogLayer'
+import ModalDialog from './ux/ModalDialog'
 import './LinkDataPoolDialog.css'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
@@ -103,7 +101,7 @@ export default function LinkDataPoolDialog({
   // Replace: the data pool passed every check; the author confirms that the script's own rows go.
   const [confirming, setConfirming] = useState<ScriptDataSource | null>(null)
   // The confirm step replaces the form: focus moves to its heading, so it is read out.
-  const confirmHeadingRef = useRef<HTMLHeadingElement | null>(null)
+  const confirmHeadingRef = useRef<HTMLSpanElement | null>(null)
   useEffect(() => {
     if (confirming) confirmHeadingRef.current?.focus()
   }, [confirming])
@@ -115,7 +113,6 @@ export default function LinkDataPoolDialog({
   }, [])
 
   const safeClose = () => { if (!busy) onClose() }
-  const dialogRef = useEditorDialogRef(safeClose)
 
   // A replaced or moved dataset keeps its name, so every step and parameter
   // that reads it reads the data pool; a column it lacks would break them.
@@ -223,44 +220,61 @@ export default function LinkDataPoolDialog({
     return typeof count === 'number' ? `${groupThousands(count)} stored row${count === 1 ? '' : 's'}` : ''
   }
 
+  if (confirming && mode.kind === 'replace') {
+    return (
+      <ModalDialog
+        open
+        busy={busy}
+        title={<span ref={confirmHeadingRef} tabIndex={-1}>Replace the rows of {mode.name}?</span>}
+        headerTag="h3"
+        size="md"
+        className="link-data-pool-dialog"
+        onClose={safeClose}
+        footer={(
+          <>
+            <button type="button" className="btn btn-ghost" onClick={() => setConfirming(null)}>Back</button>
+            <button type="button" className="btn btn-primary" onClick={() => onLink(confirming)}>Replace rows with the data pool</button>
+          </>
+        )}
+      >
+        <p>
+          {mode.name} will read the data pool {confirming.pool_name}.{' '}
+          {(mode.expected.encoding || '').trim()
+            ? 'The rows stored in this script (encoded) are removed from it; Undo structural edit restores them.'
+            : mode.rows > 0
+              ? `The ${groupThousands(mode.rows)} row${mode.rows === 1 ? '' : 's'} stored in this script are removed from it; Undo structural edit restores them.`
+              : 'It holds no rows in this script; where it reads its rows from now is removed, and Undo structural edit restores that.'}
+        </p>
+        {onExportRows && (
+          <p>
+            Keep a copy first:{' '}
+            <button type="button" className="btn btn-sm btn-secondary" onClick={onExportRows}>Export rows as {exportFormat}</button>
+          </p>
+        )}
+      </ModalDialog>
+    )
+  }
+
   return (
-    <DialogLayer>
-      <div className="editor-dialog-backdrop" {...dialogBackdropProps(safeClose)}>
-        <div ref={dialogRef} className="editor-dialog link-data-pool-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-busy={busy}>
-          {confirming && mode.kind === 'replace' ? (
-            <div>
-              <div className="editor-dialog-header">
-                <h3 id={titleId} ref={confirmHeadingRef} tabIndex={-1} className="panel-title">Replace the rows of {mode.name}?</h3>
-                <button type="button" className="btn btn-sm btn-ghost" onClick={safeClose}>Close</button>
-              </div>
-              <div className="editor-dialog-body">
-                <p>
-                  {mode.name} will read the data pool {confirming.pool_name}.{' '}
-                  {(mode.expected.encoding || '').trim()
-                    ? 'The rows stored in this script (encoded) are removed from it; Undo structural edit restores them.'
-                    : mode.rows > 0
-                      ? `The ${groupThousands(mode.rows)} row${mode.rows === 1 ? '' : 's'} stored in this script are removed from it; Undo structural edit restores them.`
-                      : 'It holds no rows in this script; where it reads its rows from now is removed, and Undo structural edit restores that.'}
-                </p>
-                {onExportRows && (
-                  <p>
-                    Keep a copy first:{' '}
-                    <button type="button" className="btn btn-sm btn-secondary" onClick={onExportRows}>Export rows as {exportFormat}</button>
-                  </p>
-                )}
-              </div>
-              <div className="editor-dialog-footer">
-                <button type="button" className="btn btn-primary" onClick={() => onLink(confirming)}>Replace rows with the data pool</button>
-                <button type="button" className="btn btn-ghost" onClick={() => setConfirming(null)}>Back</button>
-              </div>
-            </div>
-          ) : (
-          <form onSubmit={event => void submit(event)}>
-            <div className="editor-dialog-header">
-              <h3 id={titleId} className="panel-title">{title}</h3>
-              <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={safeClose}>Close</button>
-            </div>
-            <div className="editor-dialog-body">
+    <ModalDialog
+      open
+      busy={busy}
+      title={title}
+      headerTag="h3"
+      size="md"
+      className="link-data-pool-dialog"
+      bodyClassName="link-data-pool-form"
+      onClose={safeClose}
+      onSubmit={event => void submit(event)}
+      footer={(
+        <>
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={safeClose}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={busy || !selected || Boolean(nameProblem)}>
+            {busy ? (mode.kind === 'replace' ? 'Checking…' : 'Linking…') : mode.kind === 'replace' ? 'Continue' : mode.kind === 'change' ? 'Change data pool' : 'Link data pool'}
+          </button>
+        </>
+      )}
+    >
               <p>
                 A test copies the data pool&apos;s active rows when it is created, and a replay reads its first rows when it
                 starts. A scenario can still supply different data under the same name.
@@ -337,17 +351,6 @@ export default function LinkDataPoolDialog({
                 <small>How steps take rows from the copy a test makes of the data pool&apos;s active rows. Rows are not used up across runs or scripts.</small>
               </label>
               {error && <p role="alert">{error}</p>}
-            </div>
-            <div className="editor-dialog-footer">
-              <button type="submit" className="btn btn-primary" disabled={busy || !selected || Boolean(nameProblem)}>
-                {busy ? (mode.kind === 'replace' ? 'Checking…' : 'Linking…') : mode.kind === 'replace' ? 'Continue' : mode.kind === 'change' ? 'Change data pool' : 'Link data pool'}
-              </button>
-              <button type="button" className="btn btn-ghost" disabled={busy} onClick={safeClose}>Cancel</button>
-            </div>
-          </form>
-          )}
-        </div>
-      </div>
-    </DialogLayer>
+    </ModalDialog>
   )
 }

@@ -88,8 +88,16 @@ describe('DebugRuntimeSettingsWorkspace', () => {
     expect(defaultsBtn.getAttribute('aria-pressed')).toBe('true')
     expect(host.querySelector('.page-loading')).toBeNull()
     expect(workspace.querySelector('div.center-document-runtime')).toBeTruthy()
+    expect(workspace.querySelector('[data-testid="runtime-editor-mode-badge"]')?.textContent).toBe('Script runtime settings')
     expect(workspace.querySelectorAll('section[aria-label="Runtime settings"]')).toHaveLength(0)
     expect(workspace.textContent).toContain('Script configuration')
+    // Author-scoped search finds script-only fields such as run_logic.iterations.
+    const searchInput = workspace.querySelector<HTMLInputElement>('input[type="search"].runtime-canonical-group-search')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(searchInput, 'Iterations')
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(workspace.querySelector('[data-testid="runtime-settings-canonical-group-run_logic_pacing"]')).toBeTruthy()
 
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-testid="debug-runtime-edit-author"]')?.click()
@@ -106,6 +114,7 @@ describe('DebugRuntimeSettingsWorkspace', () => {
     const resetBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(
       button => button.textContent?.trim() === 'Reset session overrides',
     )!
+    expect(Array.from(host.querySelectorAll<HTMLButtonElement>('button')).some(button => button.textContent?.trim() === 'Clear session overrides')).toBe(false)
     await act(async () => {
       resetBtn.click()
     })
@@ -113,9 +122,10 @@ describe('DebugRuntimeSettingsWorkspace', () => {
     expect(currentOptions.runtimeOverrides).toBeUndefined()
   })
 
-  it('tracks catalog fields, header add controls, and clears selection on non-catalog or debugger-only inputs', async () => {
+  it('tracks catalog fields, header add controls, Change debug options trigger, and clears selection on non-catalog inputs', async () => {
     const onSelectField = vi.fn()
     const onActiveGroupChange = vi.fn()
+    const onOpenDebugOptions = vi.fn()
     const script = sampleScript()
 
     await act(async () => {
@@ -130,6 +140,7 @@ describe('DebugRuntimeSettingsWorkspace', () => {
           activeHTTPTransportTab="request_defaults"
           onSelectSection={vi.fn()}
           onSelectHTTPTransportTab={vi.fn()}
+          onOpenDebugOptions={onOpenDebugOptions}
           onEditInAuthor={vi.fn()}
           onSelectField={onSelectField}
           onActiveGroupChange={onActiveGroupChange}
@@ -142,17 +153,19 @@ describe('DebugRuntimeSettingsWorkspace', () => {
       await new Promise(resolve => setTimeout(resolve, 0))
     })
 
-    const ignoreCheckbox = host.querySelector<HTMLInputElement>('[data-catalog-path="config.think_time.ignore"] input')!
+    const baseUrlInput = host.querySelector<HTMLInputElement>('[data-override-path="base_url"] input')!
     await act(async () => {
-      ignoreCheckbox.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      baseUrlInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     })
-    expect(onSelectField).toHaveBeenLastCalledWith('config.think_time.ignore')
+    expect(onSelectField).toHaveBeenLastCalledWith('config.base_url')
 
-    // Debugger-only log level select has no catalog path and clears any stale selection.
-    const logLevelSelect = host.querySelector<HTMLSelectElement>('select[aria-label="Debug session log level"]')!
+    // Change debug options trigger opens the Debug options popover and clears stale catalog selection.
+    const changeOptionsBtn = host.querySelector<HTMLButtonElement>('[data-testid="debug-runtime-change-options"]')!
     await act(async () => {
-      logLevelSelect.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      changeOptionsBtn.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      changeOptionsBtn.click()
     })
+    expect(onOpenDebugOptions).toHaveBeenCalledTimes(1)
     expect(onSelectField).toHaveBeenLastCalledWith(null)
 
     // Switch to Protocol behavior & session group to exercise the Header name input.

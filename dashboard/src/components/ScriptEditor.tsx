@@ -91,6 +91,7 @@ import { useDeferredScriptInspectorFocus } from './useDeferredScriptInspectorFoc
 import { startPointerDrag } from './pointerDrag'
 import { actionBreadcrumb, dedupeAuthorIssues, insertAuthorAction, remapInsertedBreakpoints, changedDocumentLines, type InsertPosition } from './authorExperience'
 import { captureScript, type DebugRunRecord } from './debuggerExperience'
+import { RuntimeCompanionRailContext } from './runtime-settings/RuntimeCompanionRailContext'
 import {
   concurrencyDebugProtocolUnsupportedReason,
   highestConcurrencyEventCursor,
@@ -1709,6 +1710,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const [selectedSharedAlias, setSelectedSharedAlias] = useState<string | null>(null)
   const [parameterRawDrafts, setParameterRawDrafts] = useState<Record<string, DatasetRawDraft>>({})
   const [parameterDetailTab, setParameterDetailTab] = useState<ParameterDetailTab>('info')
+  const [userChoseParameterDetailTab, setUserChoseParameterDetailTab] = useState(false)
   useEffect(() => {
     setParameterRawDrafts(current => pruneDatasetRawDrafts(current, script.data_sources))
   }, [script.data_sources])
@@ -2117,6 +2119,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       return 'author'
     }
   })
+  useEffect(() => {
+    setUserChoseParameterDetailTab(false)
+  }, [selectedParameterIdx, workspaceTab])
   const [mountScriptScope] = useState(scriptId)
   const [mountCenterTabFallback, setMountCenterTabFallback] = useState<CenterWorkbenchTabId | null>(() => (
     initialCenterTab === undefined ? normalizeCenterWorkbenchTabId(readHashRouteParam('tab')) : null
@@ -2557,7 +2562,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const companionResetKey = String(portalScopeVersion)
   const runtimeCompanion = useRuntimeSettingsCompanionState(
     companionResetKey,
-    effectiveActiveCenterTabId === 'runtime-settings',
+    effectiveActiveCenterTabId === 'runtime-settings' || effectiveActiveCenterTabId === 'parameter-data',
     workspaceTab,
   )
   const { setAuthorMode: setAuthorCompanionMode } = runtimeCompanion
@@ -6717,7 +6722,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         draft: liveUnsavedReplayEdits,
         dataSourceCount: currentScript.data_sources?.length || 0,
         failurePolicy: debugContinuesAfterFailure(replayOptions, currentScript) ? 'Continue on error' : 'Stop on error',
-        inputs: (currentScript.parameters || []).map(p => ({ name: p.name, source: debugParameterInputSource(p), selection: p.selection || 'default', update: p.update, startRow: p.start_row, seed: p.seed ?? undefined })),
+        inputs: (currentScript.parameters || []).map(p => ({ name: p.name, source: debugParameterInputSource(p), selection: p.selection || 'sequential', update: p.update, startRow: p.start_row, seed: p.seed ?? undefined })),
       }
       nativeReplaySessionIdRef.current = null
       nativeReplayRunningRef.current = false
@@ -7697,7 +7702,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // held for reconciliation (saveScriptNow refuses quietly), so a start that
   // must save first waits and says why instead of doing nothing.
   const replaySaveUnavailableReason = secretBindingsOpen
-    ? 'Close Secret Bindings before saving and debugging.'
+    ? 'Close Secret bindings before saving and debugging.'
     : scriptId && (authoringRevisionState !== 'ready' || !authoringBaseline)
       ? authoringRevisionState === 'loading'
         ? 'Loading the saved script. Save and debug is available once it has loaded.'
@@ -12951,7 +12956,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   draft: liveUnsavedNativeReplayEdits,
                   dataSourceCount: currentScript.data_sources?.length || 0,
                   failurePolicy: debugContinuesAfterFailure(replayOptions, currentScript) ? 'Continue on error' : 'Stop on error',
-                  inputs: (currentScript.parameters || []).map(p => ({ name: p.name, source: debugParameterInputSource(p), selection: p.selection || 'default', update: p.update, startRow: p.start_row, seed: p.seed ?? undefined })),
+                  inputs: (currentScript.parameters || []).map(p => ({ name: p.name, source: debugParameterInputSource(p), selection: p.selection || 'sequential', update: p.update, startRow: p.start_row, seed: p.seed ?? undefined })),
                 }
                 const initialReport = response.session?.report && Array.isArray(response.session.report.events) ? response.session.report : null
                 const initialStatus = response.session?.status
@@ -13201,7 +13206,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const helpCompanionVisible = !authorRightSidebarCollapsed && (
     effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID
       ? activeScriptJsonSidebarTab === 'help'
-      : effectiveActiveCenterTabId === 'runtime-settings'
+      : (effectiveActiveCenterTabId === 'runtime-settings' || effectiveActiveCenterTabId === 'parameter-data')
         ? runtimeCompanion.activeTab === 'help'
         : authorCompanionMode === 'help'
   )
@@ -13712,6 +13717,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         ? { kind: 'runtime-settings', title: 'Agent', railLabel: 'Agent' }
         : { kind: 'runtime-settings', title: 'Help', railLabel: 'Help' }
     }
+    if (effectiveActiveCenterTabId === 'parameter-data') {
+      return runtimeCompanion.activeTab === 'agent'
+        ? { kind: 'companion-agent', title: 'Agent', railLabel: 'Agent' }
+        : { kind: 'companion-help', title: 'Help', railLabel: 'Help' }
+    }
     if (authorCompanionMode === 'help') {
       return { kind: 'companion-help', title: 'Help', railLabel: 'Help' }
     }
@@ -13724,8 +13734,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           return { kind: 'inspector', title: 'Action context', railLabel: 'Context' }
         }
         return { kind: 'signals', title: 'Insights', railLabel: 'Insights' }
-      case 'parameter-data':
-        return { kind: 'parameters', title: 'Parameters', railLabel: 'Parameters' }
       case 'imported-metadata':
         return { kind: 'imported-metadata', title: 'Source Mapping', railLabel: 'Map' }
       case 'object-descriptors':
@@ -13956,14 +13964,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       case 'auto-parameterization': {
         const showParameterDetails = selectedOutlineParameterExists && selectedOutlineParameter && !parameterPaneShowAuto
         const parameterPaneToggle = selectedOutlineParameterExists ? (
-          <TabList className="parameter-pane-toggle" role="tablist" aria-label="Parameter view">
+          <TabList className="parameter-pane-toggle ux-segmented-control" role="tablist" aria-label="Parameter view">
             <TooltipButton
               id="dsl-param-view-tab-details"
               type="button"
               role="tab"
               aria-selected={!parameterPaneShowAuto}
               aria-controls={!parameterPaneShowAuto ? 'dsl-param-view-panel-details' : undefined}
-              className={!parameterPaneShowAuto ? 'active' : ''}
+              className={`ux-segmented-item${!parameterPaneShowAuto ? ' active' : ''}`}
               onClick={() => setParameterPaneShowAuto(false)}
               title={`Settings for ${selectedOutlineParameterName}`} tabIndex={(!parameterPaneShowAuto) ? 0 : -1}
             >
@@ -13975,7 +13983,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               role="tab"
               aria-selected={parameterPaneShowAuto}
               aria-controls={parameterPaneShowAuto ? 'dsl-param-view-panel-auto' : undefined}
-              className={parameterPaneShowAuto ? 'active' : ''}
+              className={`ux-segmented-item${parameterPaneShowAuto ? ' active' : ''}`}
               onClick={() => setParameterPaneShowAuto(true)} tabIndex={(parameterPaneShowAuto) ? 0 : -1}
             >
               Auto params
@@ -14120,7 +14128,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   {httpConversionGenerating ? 'Generating…' : 'Generate HTTP Draft Preview'}
                 </button>
                 <button type="button" className="btn btn-sm btn-secondary" onClick={() => activateWorkspaceTab('debug')}>Debug</button>
-                <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditorSection('parameter-data')}>Review Parameters</button>
+                <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditorSection('parameter-data')}>Review parameters</button>
                 <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditorSection('runtime')}>Review runtime settings</button>
               </div>
             </div>
@@ -15343,7 +15351,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     Debug
                   </button>
                   <button type="button" className="btn btn-secondary" onClick={() => openEditorSection('parameter-data')}>
-                    Review Parameters
+                    Review parameters
                   </button>
                   <button type="button" className="btn btn-secondary" onClick={() => openEditorSection('runtime')}>
                     Review runtime settings
@@ -15362,42 +15370,55 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
               key={portalScopeVersion}
               active={workspaceTab === 'debug' && effectiveActiveCenterTabId === 'runtime-settings'}
               render={() => renderStructuredCenterDocument('Runtime settings', (
-                <LazyLoadBoundary title="Runtime settings could not be loaded.">
-                  <Suspense fallback={<LoadingState what="runtime settings" />}>
-                    <DebugRuntimeSettingsWorkspace
-                      projectId={projectId}
-                      scriptId={scriptId}
-                      script={script}
-                      replayOptions={replayOptions}
-                      onChangeReplayOptions={setReplayOptions}
-                      disabled={replaying || nativeReplayBusy}
-                      storedUnmodified={Boolean(scriptId) && !storedSessionSendsScriptBody({
-                        unsavedEdits: scriptEditorDirty,
-                        baselineRevision: authoringBaseline?.projection.content_revision,
-                      })}
-                      activeSection={activeRuntimeSettingsSection}
-                      activeHTTPTransportTab={activeHTTPTransportTab}
-                      draftScope={`script-editor:${editorResourceScopeVersionRef.current}`}
-                      {...baselineConfigProps}
-                      onSelectSection={selectRuntimeSettingsSection}
-                      onSelectHTTPTransportTab={setActiveHTTPTransportTab}
-                      onOpenDataAlias={alias => {
-                        setDataWorkspaceSection('shared')
-                        setSelectedSharedAlias(alias)
-                        openCenterTab('parameter-data')
-                      }}
-                      onEditInAuthor={() => editInAuthor('runtime-settings')}
-                      onPromoteSessionOverrides={update => {
-              if (structuralEditBlocked()) return
-              setScript(prev => ({ ...prev, config: update(prev.config) }))
-            }}
-                      promoteSessionOverridesBlockedReason={jsonDirty || jsonParseMessage ? 'Apply or reset your Source changes first, then promote the session overrides.' : undefined}
-                      onSelectField={runtimeCompanion.setDebugSelectedFieldPath}
-                      onActiveGroupChange={runtimeCompanion.setDebugActiveGroupId}
-                      concurrencyVUsers={effectiveBrowserReplaySession?.concurrency?.config?.vusers ?? (activeSavedRun ? undefined : currentRunRef.current?.concurrency?.vusers) ?? null}
-                    />
-                  </Suspense>
-                </LazyLoadBoundary>
+                <RuntimeCompanionRailContext.Provider value={!debugDetailCollapsed}>
+                  <LazyLoadBoundary title="Runtime settings could not be loaded.">
+                    <Suspense fallback={<LoadingState what="runtime settings" />}>
+                      <DebugRuntimeSettingsWorkspace
+                        projectId={projectId}
+                        scriptId={scriptId}
+                        script={script}
+                        replayOptions={replayOptions}
+                        onChangeReplayOptions={setReplayOptions}
+                        disabled={replaying || nativeReplayBusy}
+                        storedUnmodified={Boolean(scriptId) && !storedSessionSendsScriptBody({
+                          unsavedEdits: scriptEditorDirty,
+                          baselineRevision: authoringBaseline?.projection.content_revision,
+                        })}
+                        activeSection={activeRuntimeSettingsSection}
+                        activeHTTPTransportTab={activeHTTPTransportTab}
+                        draftScope={`script-editor:${editorResourceScopeVersionRef.current}`}
+                        {...baselineConfigProps}
+                        onSelectSection={selectRuntimeSettingsSection}
+                        onSelectHTTPTransportTab={setActiveHTTPTransportTab}
+                        onOpenSourceMapping={importMetadata ? () => {
+                          setSourceMappingSubView(hasSourceMappingRuntimeArchive ? 'runtime-archive' : 'mapping')
+                          editInAuthor('imported-metadata')
+                        } : undefined}
+                        onOpenDebugOptions={() => {
+                          setDebuggerSettingsOpen(prev => {
+                            const next = !prev
+                            if (next) setDebuggerReadinessOpen(false)
+                            return next
+                          })
+                        }}
+                        onOpenDataAlias={alias => {
+                          setDataWorkspaceSection('shared')
+                          setSelectedSharedAlias(alias)
+                          openCenterTab('parameter-data')
+                        }}
+                        onEditInAuthor={() => editInAuthor('runtime-settings')}
+                        onPromoteSessionOverrides={update => {
+                          if (structuralEditBlocked()) return
+                          setScript(prev => ({ ...prev, config: update(prev.config) }))
+                        }}
+                        promoteSessionOverridesBlockedReason={jsonDirty || jsonParseMessage ? 'Apply or reset your Source changes first, then promote the session overrides.' : undefined}
+                        onSelectField={runtimeCompanion.setDebugSelectedFieldPath}
+                        onActiveGroupChange={runtimeCompanion.setDebugActiveGroupId}
+                        concurrencyVUsers={effectiveBrowserReplaySession?.concurrency?.config?.vusers ?? (activeSavedRun ? undefined : currentRunRef.current?.concurrency?.vusers) ?? null}
+                      />
+                    </Suspense>
+                  </LazyLoadBoundary>
+                </RuntimeCompanionRailContext.Provider>
               ))}
             />,
             getPortalHost('runtime-settings:debug')!,
@@ -15462,9 +15483,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                         <span>Apply or discard your DSL JSON edits before changing runtime settings here.</span>
                       </div>
                     )}
-                    <LazyLoadBoundary title="Runtime settings could not be loaded.">
-                      <Suspense fallback={<LoadingState what="runtime settings" />}>
-                        <ScriptRuntimeSettingsView
+                    <RuntimeCompanionRailContext.Provider value={!authorRightSidebarCollapsed}>
+                      <LazyLoadBoundary title="Runtime settings could not be loaded.">
+                        <Suspense fallback={<LoadingState what="runtime settings" />}>
+                          <ScriptRuntimeSettingsView
                           hideSave
                           editorMode="author"
                           readOnly={jsonDirty || Boolean(jsonParseMessage)}
@@ -15494,8 +15516,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                           saving={saving}
                           script={script}
                         />
-                      </Suspense>
-                    </LazyLoadBoundary>
+                        </Suspense>
+                      </LazyLoadBoundary>
+                    </RuntimeCompanionRailContext.Provider>
                   </>
                 )
               })())}
@@ -15606,9 +15629,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       title={authorRightSidebarContext.title}
                       onChange={handleScriptJsonSidebarChange}
                     />
-                  ) : effectiveActiveCenterTabId === 'runtime-settings' ? (
+                  ) : effectiveActiveCenterTabId === 'runtime-settings' || effectiveActiveCenterTabId === 'parameter-data' ? (
                     <RuntimeSettingsCompanionHeader
                       activeTab={runtimeCompanion.activeTab}
+                      ariaLabel={effectiveActiveCenterTabId === 'parameter-data' ? 'Data and parameters companion panel' : 'Runtime settings companion panel'}
+                      bothPanelsMounted={effectiveActiveCenterTabId === 'runtime-settings'}
                       title={authorRightSidebarContext.title}
                       onChange={runtimeCompanion.setActiveTab}
                     />
@@ -15632,7 +15657,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                         setHelpFocusCue(null)
                         if (effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID) {
                           handleScriptJsonSidebarChange('help')
-                        } else if (effectiveActiveCenterTabId === 'runtime-settings') {
+                        } else if (effectiveActiveCenterTabId === 'runtime-settings' || effectiveActiveCenterTabId === 'parameter-data') {
                           runtimeCompanion.setActiveTab('help')
                         } else {
                           runtimeCompanion.setAuthorMode('help')
@@ -15706,6 +15731,18 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   )
                   if (effectiveActiveCenterTabId === 'runtime-settings') {
                     return companionBody
+                  }
+                  if (effectiveActiveCenterTabId === 'parameter-data') {
+                    return (
+                      <div
+                        id={`runtime-companion-panel-${runtimeCompanion.activeTab}`}
+                        role="tabpanel"
+                        aria-labelledby={`runtime-companion-tab-${runtimeCompanion.activeTab}`}
+                        className="author-companion-tabpanel"
+                      >
+                        {companionBody}
+                      </div>
+                    )
                   }
                   if (effectiveActiveCenterTabId === SCRIPT_JSON_TAB_ID) {
                     return (
@@ -15856,8 +15893,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                         onSelectSharedAlias={setSelectedSharedAlias}
                         rawDrafts={parameterRawDrafts}
                         onRawDraftsChange={setParameterRawDrafts}
-                        detailTab={parameterDetailTab}
-                        onDetailTabChange={setParameterDetailTab}
+                        detailTab={workspaceTab === 'debug' && !userChoseParameterDetailTab ? undefined : parameterDetailTab}
+                        onDetailTabChange={next => {
+                          setUserChoseParameterDetailTab(true)
+                          setParameterDetailTab(next)
+                        }}
                         sharedUsage={scenarioDataUsage}
                         dataUsage={dataUsage}
                         unboundAliases={unboundAliases}

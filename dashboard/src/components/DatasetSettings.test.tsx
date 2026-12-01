@@ -56,14 +56,20 @@ describe('DatasetSettings', () => {
     expect(Array.from(strategySelect.options).map(option => option.value)).toEqual(['sequential', 'random', 'unique', 'pop'])
     await act(async () => setSelect(strategySelect, 'unique'))
     expect(onUpdate).toHaveBeenCalledWith(0, 'strategy', 'unique')
+    const openStrategyTip = () => {
+      const tip = container.querySelector<HTMLButtonElement>('[data-datasource-field="strategy"] button')!
+      if (tip.getAttribute('aria-expanded') !== 'true') act(() => tip.click())
+      const pop = document.body.querySelector('.ux-popover-layer [role="dialog"], [role="tooltip"]')
+      return (pop?.textContent || '') + (document.body.textContent || '')
+    }
     await act(async () => root.render(<DatasetSettings index={0} source={{ ...csvSource, strategy: 'unique' }} onUpdateDataSource={onUpdate} />))
-    expect(container.textContent).toContain('one row for the whole run')
+    expect(openStrategyTip()).toContain('one row for the whole run')
     await act(async () => root.render(<DatasetSettings index={0} source={{ ...csvSource, strategy: 'pop' }} onUpdateDataSource={onUpdate} />))
-    expect(container.textContent).toContain('All VUsers consume each row once across the run')
+    expect(openStrategyTip()).toContain('All VUsers consume each row once across the run')
     await act(async () => root.render(<DatasetSettings index={0} source={{ ...csvSource, strategy: 'sequential' }} onUpdateDataSource={onUpdate} />))
-    expect(container.textContent).toContain('All VUsers share one position')
+    expect(openStrategyTip()).toContain('All VUsers share one position')
     await act(async () => root.render(<DatasetSettings index={0} source={{ ...csvSource, strategy: 'random' }} onUpdateDataSource={onUpdate} />))
-    expect(container.textContent).toContain('Each iteration takes a row at random')
+    expect(openStrategyTip()).toContain('Each iteration takes a row at random')
     await act(async () => root.render(<DatasetSettings index={0} source={csvSource} onUpdateDataSource={onUpdate} />))
 
     const delimiterSelect = container.querySelector('select[aria-label="Delimiter for users"]') as HTMLSelectElement
@@ -125,7 +131,7 @@ describe('DatasetSettings', () => {
     }
     await act(async () => root.render(<DatasetSettings index={0} source={jsonlSource} onUpdateDataSource={vi.fn()} />))
 
-    expect(container.querySelector('[aria-label="File type for events"]')?.textContent).toBe('jsonl')
+    expect(container.querySelector('[aria-label="File type for events"]')?.textContent).toBe('JSONL')
     expect(container.querySelector('select[aria-label="Delimiter for events"]')).toBeNull()
     expect(container.textContent).toContain('id ← $.id')
     expect(container.textContent).toContain('user ← user.name')

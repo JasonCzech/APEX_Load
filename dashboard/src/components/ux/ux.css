@@ -434,10 +434,10 @@
   overflow: hidden;
   overscroll-behavior: contain;
 }
-.ux-dialog-layer .ux-modal-dialog--sm { --ux-modal-width: 480px; }
-.ux-dialog-layer .ux-modal-dialog--md { --ux-modal-width: 640px; }
-.ux-dialog-layer .ux-modal-dialog--lg { --ux-modal-width: 760px; }
-.ux-dialog-layer .ux-modal-dialog--xl { --ux-modal-width: 1000px; }
+:where(.ux-dialog-layer) .ux-modal-dialog--sm { --ux-modal-width: 480px; }
+:where(.ux-dialog-layer) .ux-modal-dialog--md { --ux-modal-width: 640px; }
+:where(.ux-dialog-layer) .ux-modal-dialog--lg { --ux-modal-width: 760px; }
+:where(.ux-dialog-layer) .ux-modal-dialog--xl { --ux-modal-width: 1000px; }
 
 .ux-modal-header,
 .ux-slide-over-header {
@@ -495,6 +495,13 @@
   border-top: 1px solid var(--border);
   background: var(--bg-secondary);
 }
+.ux-modal-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
 
 /* Right-docked native slide-over drawer inside DialogLayer. */
 .ux-dialog-layer .ux-slide-over-drawer {
@@ -537,6 +544,17 @@
     border-radius: 0;
     border-inline-start: 0;
   }
+}
+
+.parameter-form-field input.compact-fit-number:not([type="checkbox"]):not([type="radio"]),
+.ux-dialog-layer input.compact-fit-number:not([type="checkbox"]):not([type="radio"]),
+.script-editor input.compact-fit-number:not([type="checkbox"]):not([type="radio"]),
+.action-editor-panel input.compact-fit-number:not([type="checkbox"]):not([type="radio"]),
+.parameter-value-preview-row input.compact-fit-number:not([type="checkbox"]):not([type="radio"]) {
+  width: 108px;
+  flex: 0 0 auto;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
 }
 
 .field-label-with-help {

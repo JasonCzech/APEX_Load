@@ -1116,7 +1116,7 @@ describe('ScriptEditor', () => {
       configureButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await flushReact()
-    expect(document.body.textContent).toContain('Secret Bindings · Checkout Flow')
+    expect(document.body.textContent).toContain('Secret bindings · Checkout Flow')
     expect(window.localStorage.getItem('apexload.settings.focusSection')).toBeNull()
     expect(window.location.hash).toBe('')
     await act(async () => {
@@ -1228,7 +1228,7 @@ describe('ScriptEditor', () => {
     expect(apiMock.updateScript).not.toHaveBeenCalled()
     expect(onSave).not.toHaveBeenCalled()
     expect(apiMock.startDraftScriptDebugSession).not.toHaveBeenCalled()
-    expect(document.body.textContent).not.toContain('Secret Bindings')
+    expect(document.body.querySelector('.script-secret-bindings-dialog')).toBeNull()
   })
 
   it('treats a fresh missing project status as authoritative over persisted configured status', async () => {
@@ -1279,7 +1279,7 @@ describe('ScriptEditor', () => {
     // Resolving it opens the script's secret bindings; nothing starts.
     await act(async () => { runButton?.click() })
     await flushReact()
-    expect(document.body.textContent).toContain('Secret Bindings · Checkout Flow')
+    expect(document.body.textContent).toContain('Secret bindings · Checkout Flow')
     expect(apiMock.startScriptDebugSession).not.toHaveBeenCalled()
   })
 
@@ -5257,12 +5257,11 @@ describe('ScriptEditor', () => {
     expect(parameterDialog?.textContent).not.toContain('Auto Parameterization')
     expect(parameterDialog?.textContent).not.toContain('Named Parameters')
     expect(parameterDialog?.textContent).toContain('Counter')
-    // Right-hand Parameters palette remains open on Data and parameters and exposes Parameters | Help | Agent tabs.
+    // Right-hand companion on Data and parameters exposes Help | Agent tabs (Parameters palette stays on DSL per Decision 1).
     expect(container.querySelector('.editor-utility-sidebar')?.classList.contains('collapsed')).toBe(false)
-    expect(container.querySelector('.editor-utility-sidebar .side-pane-header')?.textContent).toContain('Parameters')
     expect(
       Array.from(container.querySelectorAll('#script-details-panel .side-pane-header [role="tab"]')).map(tab => tab.textContent?.trim()),
-    ).toEqual(['Parameters', 'Help', 'Agent'])
+    ).toEqual(['Help', 'Agent'])
     expect(parameterDialog?.querySelector('.parameter-workspace-nav button[aria-current="true"]')?.textContent).toContain('COUNTER')
     expect(parameterDialog?.textContent).toContain('session_id')
 
@@ -5486,6 +5485,10 @@ describe('ScriptEditor', () => {
     expect((container.querySelector('.parameter-data-dialog input[aria-label="Parameter name"]') as HTMLInputElement | null)?.value).toBe('customer_email')
     expect((container.querySelector('.parameter-info-panel select[aria-label="Data source for customer_email"]') as HTMLSelectElement | null)?.value).toBe('customers')
     expect((container.querySelector('.parameter-info-panel select[aria-label="Column for customer_email"]') as HTMLSelectElement | null)?.value).toBe('email')
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))?.click()
+    })
     expect(container.querySelector('nav[aria-label="Dataset selection"]')?.textContent).toContain('customers')
     expect(container.querySelector('nav[aria-label="Dataset selection"]')?.textContent).toContain('2 rows · 2 cols · 1 parameter')
   })
@@ -5946,6 +5949,7 @@ describe('ScriptEditor', () => {
     expect(subsections()).toEqual(['HTTP timeouts', 'HTTP connection'])
     expect(container.querySelector('.http-transport-tabs')).toBeNull()
     const timeoutsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.runtime-subcategory-tablist [role="tab"]')).find(tab => tab.textContent?.trim() === 'HTTP timeouts')
+    expect(timeoutsTab?.getAttribute('aria-controls')).toBe('runtime-subcategory-panel-transport_connections')
     await act(async () => { timeoutsTab?.click() })
     expect((container.querySelector('#http-transport-panel-timeouts') as HTMLElement).hidden).toBe(false)
     expect((container.querySelector('#http-transport-panel-connection') as HTMLElement).hidden).toBe(true)
@@ -6195,15 +6199,15 @@ describe('ScriptEditor', () => {
     })
     const runtimeText = container.textContent || ''
     expect(runtimeText).toContain('Runtime settings parity')
-    expect(runtimeText).toContain('Migration Readiness')
+    expect(runtimeText).toContain('Migration readiness')
     expect(runtimeText).toContain('72%')
     expect(runtimeText).toContain('Blocking runtime settings matched the selected block statuses')
     expect(runtimeText).toContain('Executed: Run Logic')
     expect(runtimeText).toContain('Partial: Logging')
     expect(runtimeText).toContain('Iterations')
     expect(runtimeText).toContain('default.cfg')
-    expect(runtimeText).toContain('Open Run Logic Settings')
-    expect(runtimeText).toContain('Open Logging Settings')
+    expect(runtimeText).toContain('Open run logic settings')
+    expect(runtimeText).toContain('Open logging settings')
     const centerTabLabels = Array.from(container.querySelectorAll('.center-tab-button')).map(button => button.textContent?.trim())
     const sourceMappingTabIndex = centerTabLabels.indexOf('Source Mapping')
     expect(sourceMappingTabIndex).toBeGreaterThanOrEqual(0)
@@ -6267,7 +6271,7 @@ describe('ScriptEditor', () => {
     expect(metadataSection?.classList.contains('editor-support-dialog')).toBe(false)
     expect(metadataSection?.getAttribute('role')).toBeNull()
     expect(container.querySelector('.support-dialog-import')).toBeNull()
-    expect(metadataSection?.textContent).not.toContain('Parameter File Mappings')
+    expect(metadataSection?.textContent).not.toContain('Parameter file mappings')
     expect(container.querySelector('.imported-parameter-mappings-dialog')).toBeNull()
     await act(async () => {
       findCenterTab(container, 'Data and parameters')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -6410,7 +6414,7 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('#imported-metadata-section')).not.toBeNull()
 
     const openRunLogicSettingsButton = Array.from(container.querySelectorAll('button')).find(button =>
-      button.textContent?.trim() === 'Open Run Logic Settings',
+      button.textContent?.trim() === 'Open run logic settings',
     )
     expect(openRunLogicSettingsButton).toBeTruthy()
     if (!openRunLogicSettingsButton) {
@@ -6426,7 +6430,7 @@ describe('ScriptEditor', () => {
     expect(runtimeSectionText(container, 'runlogic')).toContain('Iterations')
 
     const openLoggingSettingsButton = Array.from(container.querySelectorAll('button')).find(button =>
-      button.textContent?.trim() === 'Open Logging Settings',
+      button.textContent?.trim() === 'Open logging settings',
     )
     expect(openLoggingSettingsButton).toBeTruthy()
     if (!openLoggingSettingsButton) {
@@ -6479,7 +6483,6 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.parameter-data-dialog')).not.toBeNull()
     expect(container.querySelector('nav[aria-label="Dataset selection"] button[aria-current="true"]')?.textContent).toContain('users')
     expect(container.querySelector('section[aria-label="Dataset users"]')).not.toBeNull()
-    expect(container.querySelector('nav[aria-label="Parameter selection"]')?.textContent).toContain('username')
     const readButton = Array.from(container.querySelectorAll<HTMLButtonElement>('section[aria-label="Dataset users"] button')).find(
       button => button.textContent?.trim() === 'How this data is read',
     )
@@ -6490,6 +6493,11 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('[aria-label="Dataset parameter mappings"]')?.textContent).toContain('username')
     expect(container.textContent).toContain('users')
     expect(container.querySelector('section[aria-label="Dataset users"] .data-grid-table')).not.toBeNull()
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Parameters'))?.click()
+    })
+    expect(container.querySelector('nav[aria-label="Parameter selection"]')?.textContent).toContain('username')
 
     expect(Array.from(container.querySelectorAll('button')).some(button =>
       button.textContent?.trim() === 'Open In Parameter Data',
@@ -6884,7 +6892,15 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.parameter-header-stats')).toBeNull()
     expect(findButtonByText(container, 'View rows →')).toBeUndefined()
     expect(container.querySelector('nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent).toContain('city')
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))?.click()
+    })
     expect(container.querySelector('nav[aria-label="Dataset selection"]')?.textContent).toContain('3 rows · 2 cols')
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Parameters'))?.click()
+    })
 
     const selectValueSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
     const cadence = container.querySelector('select[aria-label="Update cadence for city"]') as HTMLSelectElement | null
@@ -8037,9 +8053,9 @@ describe('ScriptEditor', () => {
     })
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Row 1, username for users"]')?.value).toBe('alice_same_tick')
 
-    // Blur a cell edit and click Merge source files in the same tick: merged dataset includes the same-tick cell value.
+    // Blur a cell edit and click Merge compatible sources in the same tick: merged dataset includes the same-tick cell value.
     const preMergeCell = container.querySelector<HTMLInputElement>('input[aria-label="Row 2, username for users"]')!
-    const mergeSidebarBtn = findButtonByText(container, 'Merge source files')!
+    const mergeSidebarBtn = findButtonByText(container, 'Merge compatible sources')!
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
       setter?.call(preMergeCell, 'bob_merged_same_tick')
@@ -14359,7 +14375,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       variablesTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    expect(container.textContent).toContain('Variable Timeline')
+    expect(container.textContent).toContain('Variable timeline')
     expect(container.textContent).toContain('csrf')
   })
 
@@ -15595,7 +15611,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       runtimeToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    expect(container.textContent).toContain('SOAP scripts reuse the HTTP transport model')
+    expect(container.textContent).toContain('SOAP scripts share the HTTP transport model')
 
     const soapToggle = runtimeGroupPill(container, 'SOAP settings')
     expect(soapToggle).toBeTruthy()
@@ -18866,7 +18882,7 @@ describe('ScriptEditor', () => {
       const startBtn = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!
       expect(startBtn.disabled).toBe(false)
       await act(async () => {
-        dialog.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        ;(dialog.querySelector('form') ?? dialog).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
         await Promise.resolve()
       })
       await flushReact()
@@ -19061,7 +19077,7 @@ describe('ScriptEditor', () => {
       await flushReact()
       const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
       await act(async () => {
-        dialog.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        ;(dialog.querySelector('form') ?? dialog).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
         await Promise.resolve()
       })
       await flushReact()
@@ -19186,7 +19202,7 @@ describe('ScriptEditor', () => {
       await flushReact()
       const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
       await act(async () => {
-        dialog.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        ;(dialog.querySelector('form') ?? dialog).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
         await Promise.resolve()
       })
       await flushReact()
@@ -19253,7 +19269,7 @@ describe('ScriptEditor', () => {
       await flushReact()
       const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
       await act(async () => {
-        dialog.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        ;(dialog.querySelector('form') ?? dialog).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
         await Promise.resolve()
       })
       await flushReact()
@@ -21610,6 +21626,12 @@ describe('ScriptEditor', () => {
     await flushReact()
 
     await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))?.click()
+    })
+    await flushReact()
+
+    await act(async () => {
       container.querySelector<HTMLButtonElement>('nav[aria-label="Dataset selection"] button')?.click()
     })
     await flushReact()
@@ -21763,7 +21785,13 @@ describe('ScriptEditor', () => {
     await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
     await flushReact()
 
-    expect(container.querySelector('.center-tab-panel.active .debug-readonly-banner')).toBeNull()
+    expect(container.querySelector('.center-tab-panel.active .debug-readonly-banner')).not.toBeNull()
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))?.click()
+    })
+    await flushReact()
+
     await act(async () => {
       container.querySelector<HTMLButtonElement>('nav[aria-label="Dataset selection"] button')?.click()
     })
@@ -21773,8 +21801,8 @@ describe('ScriptEditor', () => {
     expect(datasetTable()?.querySelector('input.data-grid-input')).toBeNull()
     expect(datasetTable()?.textContent).toContain('alice')
 
-    const toolbar = container.querySelector('.center-tab-panel.active .parameter-workspace-toolbar')!
-    await act(async () => { findButtonByText(toolbar, 'Edit in Author')?.click() })
+    const banner = container.querySelector('.center-tab-panel.active .debug-readonly-banner')!
+    await act(async () => { findButtonByText(banner, 'Edit in Author')?.click() })
     await flushReact()
 
     expect(modeChip('Author').classList.contains('active')).toBe(true)
@@ -21863,7 +21891,7 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('nav[aria-label="Parameter selection"] button[aria-current="true"]')?.textContent).toContain('session_id')
   })
 
-  it('omits the redundant debug read-only banner above Data and parameters while keeping toolbar Edit in Author and session-bar Debug options', async () => {
+  it('shows the debug read-only banner above Data and parameters while omitting duplicate toolbar Edit in Author and keeping session-bar Debug options', async () => {
     const modeChip = (label: string) =>
       Array.from(container.querySelectorAll<HTMLElement>('[data-testid="topbar-contribution"] .mode-chip')).find(
         chip => chip.textContent?.trim() === label,
@@ -21883,11 +21911,11 @@ describe('ScriptEditor', () => {
     await flushReact()
 
     const activePanel = container.querySelector('.center-tab-panel.active')!
-    expect(activePanel.querySelector('.debug-readonly-banner')).toBeNull()
-    expect(activePanel.textContent).not.toContain('Editing is off while debugging. Switch to Author to change the script.')
-    expect(activePanel.textContent).not.toContain('Parameters cannot be overridden for a session')
-    expect(activePanel.textContent).not.toContain('Open Debug options')
-    expect(findButtonByText(activePanel.querySelector('.parameter-workspace-toolbar')!, 'Edit in Author')).toBeDefined()
+    const banner = activePanel.querySelector('.debug-readonly-banner')
+    expect(banner).not.toBeNull()
+    expect(banner?.textContent).toContain('Editing is off while debugging. Switch to Author to change the script.')
+    expect(findButtonByText(banner!, 'Edit in Author')).toBeDefined()
+    expect(findButtonByText(activePanel.querySelector('.parameter-workspace-toolbar')!, 'Edit in Author')).toBeUndefined()
 
     const debugOptionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
       button => button.textContent?.startsWith('Debug options'),
@@ -21925,6 +21953,12 @@ describe('ScriptEditor', () => {
 
     await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
     await flushReact()
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button'))
+        .find(button => button.textContent?.startsWith('Datasets'))?.click()
+    })
+    await flushReact()
+
     await act(async () => {
       container.querySelector<HTMLButtonElement>('nav[aria-label="Dataset selection"] button')?.click()
     })
@@ -22496,12 +22530,12 @@ describe('ScriptEditor', () => {
       expect(nextDebugReq).not.toHaveProperty('script')
       expect(nextDebugReq.runtime_overrides?.http?.tls?.min_version).toBe('1.3')
 
-      // Switch to Debug -> Runtime settings: Run configuration hides, Variables | Help | Agent remain, field selection shows provenance.
+      // Switch to Debug -> Runtime settings: Run configuration remains visible beside Variables | Help | Agent, field selection shows provenance.
       await returnToDebugger(container)
       await act(async () => { findCenterTab(container, 'Runtime settings')?.click() })
       await flushLazyModules()
       const debugRuntimeTabs = Array.from(container.querySelectorAll('.debugger-center-tablist [role="tab"]')).map(tab => tab.textContent?.trim())
-      expect(debugRuntimeTabs).toEqual([expect.stringMatching(/variables$/i), 'Help', 'Agent'])
+      expect(debugRuntimeTabs).toEqual([expect.stringMatching(/variables$/i), 'Run configuration', 'Help', 'Agent'])
       expect(debugPanel.textContent).toContain('Group: Target & identity')
       expect(debugPanel.textContent).not.toContain('Group: undefined')
       expect(debugPanel.textContent).not.toContain('Group: target_identity')
@@ -24566,7 +24600,7 @@ describe('ScriptEditor', () => {
     // Switching to Data and parameters and then DSL keeps Help selected automatically.
     await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
     await flushReact()
-    expect(container.querySelector('#script-details-panel #author-companion-tab-help')?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('#script-details-panel #runtime-companion-tab-help')?.getAttribute('aria-selected')).toBe('true')
 
     await act(async () => { findCenterTab(container, 'DSL')?.click() })
     await act(async () => { await vi.dynamicImportSettled() })
@@ -24719,11 +24753,26 @@ describe('ScriptEditor', () => {
     await flushReact()
     expect(container.querySelector('[data-testid="companion-help-updated-cue"]')).toBeNull()
 
-    // Sticky Agent mode resets to primary when jumping to DSL Parameters from Usage dialog.
+    // Sticky Agent mode persists into Data and parameters, and "Open Help" from its cue switches the shared Help | Agent header back to Help.
     await act(async () => { findCenterTab(container, 'Data and parameters')?.click() })
     await flushReact()
-    expect(container.querySelector('#script-details-panel #author-companion-tab-agent')?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('#script-details-panel [role="tablist"]')?.getAttribute('aria-label')).toBe('Data and parameters companion panel')
+    expect(container.querySelector('#script-details-panel #runtime-companion-tab-agent')?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('#script-details-panel #runtime-companion-tab-agent')?.getAttribute('aria-controls')).toBe('runtime-companion-panel-agent')
+    expect(container.querySelector('#script-details-panel #runtime-companion-tab-help')?.hasAttribute('aria-controls')).toBe(false)
     const workspace = container.querySelector('[aria-label="Data and parameters"]')!
+    const dpInput = workspace.querySelector<HTMLElement>('.parameter-workspace-detail [data-parameter-field] input, .parameter-workspace-detail [data-parameter-field] select, .parameter-workspace-detail [data-parameter-field] textarea')
+    expect(dpInput).toBeTruthy()
+    await act(async () => { dpInput!.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
+    await flushReact()
+    const dpCueBtn = container.querySelector<HTMLButtonElement>('[data-testid="companion-help-updated-cue"] button')
+    expect(dpCueBtn?.textContent).toBe('Open Help')
+    await act(async () => { dpCueBtn!.click() })
+    await flushReact()
+    expect(container.querySelector('#script-details-panel #runtime-companion-tab-help')?.getAttribute('aria-selected')).toBe('true')
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#runtime-companion-tab-agent')?.click()
+    })
     const usageTab = Array.from(workspace.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent === 'Usage')!
     await act(async () => { usageTab.click() })
     const usageRowBtn = workspace.querySelector<HTMLButtonElement>('table.parameter-usage-table tbody tr button')!
@@ -28246,7 +28295,7 @@ describe('ScriptEditor', () => {
       await flushReact()
       const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
       await act(async () => {
-        dialog.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        ;(dialog.querySelector('form') ?? dialog).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
         await Promise.resolve()
       })
       await flushReact()

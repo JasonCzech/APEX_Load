@@ -464,6 +464,13 @@ const mib = (value) => value * 1024 * 1024
 // Scripts library route (217.76 KiB <= 238.00 KiB), Test execution route (508.47 KiB
 // <= 520.00 KiB), CSS totals, and all per-asset ceilings within budget.
 // Recalibrate only aggregate JS totals to 12.56 MiB raw / 3.69 MiB gzip (~1.4% headroom).
+// 2026-12-01 Script Editor Runtime settings & Data and parameters UX remediation:
+// adding responsive container-query layout rules, table alignment, and ModalDialog
+// rules inside deferred ScriptEditor/dialog CSS chunks measures 1.22 MiB raw /
+// 237.25 KiB gzip CSS (109 .css files; largest gzip asset index.css 36.12 KiB <= 38 KiB)
+// while keeping JS totals (12.46 MiB / 3.65 MiB gzip), Initial shell (212.87 KiB),
+// Scripts library (218.77 KiB), and Test execution (508.49 KiB) within budget.
+// Recalibrate only aggregate CSS totals to 1264 KiB raw / 240 KiB gzip (~1.1% headroom).
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
@@ -476,8 +483,8 @@ export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
     label: 'CSS',
     maxAssetBytes: kib(236),
     maxAssetGzipBytes: kib(38),
-    maxTotalBytes: kib(1248),
-    maxTotalGzipBytes: kib(237),
+    maxTotalBytes: kib(1264),
+    maxTotalGzipBytes: kib(240),
   }),
 })
 

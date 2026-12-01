@@ -13,15 +13,20 @@
   font-size: 13px;
 }
 
-/* Own the table's inline-size container query on each group card so dynamic
-   child swaps in .inputs-bindings do not trigger Chromium checkVisibility() bugs. */
 .inputs-group {
-  container-type: inline-size;
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 12px 14px;
   background: var(--bg-card);
   min-width: 0;
+}
+
+/* Avoid CSS container-type: inline-size inside InputsPanel: Chromium drops
+   nested <table> layout to 0px height during synchronous binding + scroll
+   updates. InputsPanel.tsx sets data-narrow="true" via ResizeObserver. */
+.inputs-table-container {
+  min-width: 0;
+  overflow-x: auto;
 }
 
 .inputs-group > summary {
@@ -130,7 +135,7 @@
 }
 
 .inputs-missing {
-  color: var(--danger-text, #b42318);
+  color: var(--danger-text);
   font-weight: 500;
 }
 
@@ -146,11 +151,11 @@
 }
 
 .inputs-issue-error {
-  color: var(--danger-text, #b42318);
+  color: var(--danger-text);
 }
 
 .inputs-issue-warning {
-  color: var(--warning-text, #9a6700);
+  color: var(--warning-text);
 }
 
 .inputs-stale {
@@ -169,6 +174,10 @@
   z-index: 240;
 }
 
+.ux-dialog-layer .ux-modal-dialog.inputs-override-dialog {
+  --ux-modal-width: 720px;
+}
+
 .editor-dialog.group-run-settings-dialog.inputs-override-dialog {
   width: min(720px, calc((100vw - 48px) * var(--dashboard-zoom-inverse, 1)));
   max-width: min(720px, calc((100vw - 48px) * var(--dashboard-zoom-inverse, 1)));
@@ -183,42 +192,40 @@
   }
 }
 
-@container (max-width: 640px) {
-  .inputs-table thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-  }
+.inputs-panel[data-narrow="true"] .inputs-table thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
 
-  .inputs-table tr {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 2px 8px;
-    padding: 8px 0;
-    border-bottom: 1px solid var(--border);
-  }
+.inputs-panel[data-narrow="true"] .inputs-table tr {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
 
-  .inputs-table td {
-    display: block;
-    padding: 2px 0;
-    border-bottom: 0;
-  }
+.inputs-panel[data-narrow="true"] .inputs-table td {
+  display: block;
+  padding: 2px 0;
+  border-bottom: 0;
+}
 
-  .inputs-table td[data-label]::before {
-    content: attr(data-label) ': ';
-    color: var(--text-muted, var(--text-secondary));
-  }
+.inputs-panel[data-narrow="true"] .inputs-table td[data-label]::before {
+  content: attr(data-label) ': ';
+  color: var(--text-muted, var(--text-secondary));
+}
 
-  .inputs-table td.inputs-actions {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-    align-self: start;
-    white-space: normal;
-  }
+.inputs-panel[data-narrow="true"] .inputs-table td.inputs-actions {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: start;
+  white-space: normal;
+}
 
-  .inputs-table tr.inputs-row-messages {
-    display: block;
-  }
+.inputs-panel[data-narrow="true"] .inputs-table tr.inputs-row-messages {
+  display: block;
 }

@@ -29,6 +29,7 @@ import {
 } from './debugSessionOverrides'
 import { catalogFieldDisplayValue, isWholeValueSensitiveCatalogField } from './runtime-settings/effectiveRuntimeConfigModel'
 import { normalizeRuntimeOverrideFieldPath } from './runtimeSettingsModel'
+import { runtimeSelectOptionLabel } from './runtime-settings/scenarioOverrideOptions'
 import { readConfigValueAtPath } from './scriptFieldPath'
 import { settingsHref } from './settingsNavigation'
 import type { RuntimeAgentPromptSeed } from './useRuntimeSettingsCompanionState'
@@ -187,6 +188,23 @@ function statusDescription(reason: string): string {
   }
 }
 
+function formatStatusReasonLabel(reason: string): string {
+  switch (reason) {
+    case 'disabled_by_policy':
+      return 'Disabled by policy'
+    case 'disabled_for_project':
+      return 'Disabled for project'
+    case 'provider_not_allowed':
+      return 'Provider not allowed'
+    case 'missing_credential':
+      return 'Missing credential'
+    case 'not_configured':
+      return 'Not configured'
+    default:
+      return reason.replace(/_/g, ' ')
+  }
+}
+
 function configValuesEqual(a: unknown, b: unknown): boolean {
   const aNull = a === undefined || a === null
   const bNull = b === undefined || b === null
@@ -211,6 +229,10 @@ function formatProposalDisplayValue(
   if (value === '') return isBaseline ? 'Not set' : 'Empty'
   if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled'
   const raw = String(value)
+  if (typeof value === 'string' && fieldMeta) {
+    const optionLabel = runtimeSelectOptionLabel(fieldMeta.path, raw)
+    if (optionLabel) return optionLabel
+  }
   if (fieldMeta?.unit) {
     return fieldMeta.unit === 'pct' ? `${raw}%` : `${raw} ${fieldMeta.unit}`
   }
@@ -694,10 +716,8 @@ export function RuntimeSettingsAgentPanel({
         ? `Group: ${activeGroupLabel}`
         : `Protocol: ${script.protocol || 'http'}`)
 
-  const settingsLink = useMemo(
-    () => settingsHref('ai-agent', typeof window !== 'undefined' ? window.location.hash : ''),
-    [],
-  )
+  const currentHash = typeof window !== 'undefined' ? window.location.hash : ''
+  const settingsLink = useMemo(() => settingsHref('ai-agent', currentHash), [currentHash])
   const adminCanConfigureReason =
     status?.status_reason === 'not_configured' ||
     status?.status_reason === 'provider_not_allowed' ||
@@ -829,7 +849,7 @@ export function RuntimeSettingsAgentPanel({
         <div className="utility-card runtime-help-card" data-testid="runtime-agent-status-banner">
           <div className="utility-card-header">
             <strong>AI agent not ready</strong>
-            <span className="ux-type-chip">{status.status_reason}</span>
+            <span className="ux-type-chip">{formatStatusReasonLabel(status.status_reason)}</span>
           </div>
           <p className="runtime-help-copy">{statusDescription(status.status_reason)}</p>
           {((accessLoaded && canManageSystem && adminCanConfigureReason) || showAskAdminInBanner) && (

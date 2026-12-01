@@ -6,6 +6,7 @@ interface CompanionHeaderBaseProps {
   title: string
   ariaLabel?: string
   idPrefix?: string
+  bothPanelsMounted?: boolean
 }
 
 export type RuntimeSettingsCompanionHeaderProps = CompanionHeaderBaseProps & (
@@ -22,7 +23,7 @@ export type RuntimeSettingsCompanionHeaderProps = CompanionHeaderBaseProps & (
 )
 
 export function RuntimeSettingsCompanionHeader(props: RuntimeSettingsCompanionHeaderProps) {
-  const { title, ariaLabel, idPrefix } = props
+  const { title, ariaLabel, idPrefix, bothPanelsMounted = false } = props
   const tabButtonRefs = useRef<Partial<Record<AuthorCompanionMode, HTMLButtonElement | null>>>({})
   const effectivePrefix = idPrefix ?? (props.primaryTab ? 'author-companion' : 'runtime-companion')
 
@@ -69,7 +70,7 @@ export function RuntimeSettingsCompanionHeader(props: RuntimeSettingsCompanionHe
           type="button"
           role="tab"
           aria-selected={props.activeTab === 'help'}
-          aria-controls={!props.primaryTab || props.activeTab === 'help' ? `${effectivePrefix}-panel-help` : undefined}
+          aria-controls={bothPanelsMounted || props.activeTab === 'help' ? `${effectivePrefix}-panel-help` : undefined}
           className={`script-json-sidebar-tab ux-underline-tab ${props.activeTab === 'help' ? 'active' : ''}`}
           onClick={() => handleSelect('help')}
           tabIndex={props.activeTab === 'help' ? 0 : -1}
@@ -82,7 +83,7 @@ export function RuntimeSettingsCompanionHeader(props: RuntimeSettingsCompanionHe
           type="button"
           role="tab"
           aria-selected={props.activeTab === 'agent'}
-          aria-controls={!props.primaryTab || props.activeTab === 'agent' ? `${effectivePrefix}-panel-agent` : undefined}
+          aria-controls={bothPanelsMounted || props.activeTab === 'agent' ? `${effectivePrefix}-panel-agent` : undefined}
           className={`script-json-sidebar-tab ux-underline-tab ${props.activeTab === 'agent' ? 'active' : ''}`}
           onClick={() => handleSelect('agent')}
           tabIndex={props.activeTab === 'agent' ? 0 : -1}

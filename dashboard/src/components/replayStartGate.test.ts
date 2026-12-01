@@ -173,7 +173,7 @@ describe('replayStartGate', () => {
     const others = replayBlockers(replayReadinessIssues(preflight({ issues: [tls(0)] })), [])
     expect(replayStartGate({ ...ready, blockers: [...saved, ...others], unsavedChanges: true })).toMatchObject({ kind: 'blocked' })
     // A save the editor cannot make now waits, and says why.
-    expect(replayStartGate({ ...ready, blockers: saved, unsavedChanges: true, saveUnavailableReason: 'Close Secret Bindings before saving and debugging.' })).toEqual({ kind: 'waiting', cause: 'save', reason: 'Close Secret Bindings before saving and debugging.' })
+    expect(replayStartGate({ ...ready, blockers: saved, unsavedChanges: true, saveUnavailableReason: 'Close Secret bindings before saving and debugging.' })).toEqual({ kind: 'waiting', cause: 'save', reason: 'Close Secret bindings before saving and debugging.' })
   })
 
   it('waits and says why when the saved copy is gated but the editor cannot save', () => {

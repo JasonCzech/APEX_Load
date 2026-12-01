@@ -1,7 +1,10 @@
+import { useId, useState } from 'react'
 import { runtimeConfigFieldDisplayLabel } from '../types/generated/runtimeConfigCatalog'
 import AuthHostsField from './AuthHostsField'
 import { BrowserAccessFields } from './BrowserAccessFields'
 import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
+import { useRuntimeCompanionRail } from './runtime-settings/RuntimeCompanionRailContext'
+import FieldHelpTip from './ux/FieldHelpTip'
 import { HTTP3ExecutionNote } from './HTTP3ExecutionNote'
 import { HTTPQUICSettingsFields } from './HTTPQUICSettingsFields'
 import { HTTPReplayPolicyFields } from './HTTPReplayPolicyFields'
@@ -18,7 +21,7 @@ import {
   countPinnedCookies,
   formatHTTPSettingsSummary,
 } from './httpRequestDefaultsModel'
-import { HTTP_VERSION_OPTIONS, inheritedHTTPActionVersion, scriptHTTPVersionSettings } from './httpVersionModel'
+import { HTTP_VERSION_OPTIONS, inheritedHTTPActionVersion, isHTTP3Policy, scriptHTTPVersionSettings } from './httpVersionModel'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import { BrowserDiagnosticsFields, BrowserGeolocationFields, BrowserSessionSummary } from './ScriptBrowserRuntimeExtras'
 import { getTlsMaxVersionHttp3Warning } from './runtime-settings'
@@ -57,6 +60,8 @@ export interface HttpTransportRuntimeSectionProps extends RuntimeSettingsSection
   httpTransportTabs: readonly HTTPTransportTabId[]
   /** When set, hides all HTTP transport sub-panels except the active vertical tab while keeping them mounted. */
   activeHttpTransportTab?: HTTPTransportTabId
+  /** Suppress the standalone persistent HTTP summary footer when an ancestor view renders a unified summary. */
+  hidePersistentSummary?: boolean
   onAddHTTPRuntimeAction?: (type: HTTPRuntimeActionType) => void
 }
 
@@ -65,10 +70,20 @@ export interface HttpTransportRuntimeSectionProps extends RuntimeSettingsSection
  * defaults, session and cache, connection, timeouts, TLS, proxy,
  * authentication and (for browser scripts) the Playwright browser.
  */
-export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField, httpTransportTabs, activeHttpTransportTab, onAddHTTPRuntimeAction }: HttpTransportRuntimeSectionProps) {
+export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField, httpTransportTabs, activeHttpTransportTab, hidePersistentSummary = false, onAddHTTPRuntimeAction }: HttpTransportRuntimeSectionProps) {
+  const clientCertInputId = useId()
+  const proxyPasswordId = useId()
+  const authPasswordId = useId()
+  const companionRail = useRuntimeCompanionRail()
+  const [showProxyPassword, setShowProxyPassword] = useState(false)
+  const [showAuthPassword, setShowAuthPassword] = useState(false)
   const runtimeSectionIsActive = sectionIsActive
   const selectRuntimeSettingsSection = onSelectSection
   const updateField = onUpdateField
+  const subHeadingClassName = activeHttpTransportTab !== undefined
+    ? 'runtime-group-subsection-heading sr-only'
+    : 'runtime-group-subsection-heading'
+  const badgedSubHeadingLabelClass = activeHttpTransportTab !== undefined ? 'sr-only' : undefined
   const showTab = (tab: HTTPTransportTabId) => httpTransportTabs.includes(tab) && httpTransportTabIsAvailable(tab, script.protocol)
   const panelHidden = (tab: HTTPTransportTabId) => (activeHttpTransportTab !== undefined && activeHttpTransportTab !== tab ? true : undefined)
   const isSoapScript = getRuntimeProtocolCapabilities(script.protocol).soap
@@ -97,6 +112,8 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
   const visibleHTTPTransportTabs = HTTP_TRANSPORT_TAB_OPTIONS.filter(tab => httpTransportTabIsAvailable(tab.id, script.protocol))
   const browserTransportTabVisible = visibleHTTPTransportTabs.some(tab => tab.id === 'browser')
   const { httpSettingsValue, updateBrowserEmulationCache, updateHTTPSettings } = scriptHTTPSettingsWriters(script, updateField)
+  const defaultHeaderCount = countHTTPDefaultHeaders(httpSettingsValue)
+  const pinnedCookieCount = countPinnedCookies(httpSettingsValue)
   const requestDefaultErrorCount = countHTTPDefaultHeaderErrors(httpSettingsValue)
   const pinnedCookieErrorCount = countPinnedCookieErrors(httpSettingsValue)
   return (
@@ -123,9 +140,18 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             hidden={panelHidden('request_defaults')}
           >
             <h4 id="http-transport-heading-request_defaults" className="runtime-group-subsection-heading">
-              {HTTP_TRANSPORT_PANEL_HEADINGS.request_defaults}
-              <span className="http-tab-count">{countHTTPDefaultHeaders(httpSettingsValue)}</span>
-              {requestDefaultErrorCount > 0 && <span className="http-tab-error" aria-label={`${requestDefaultErrorCount} request default errors`}>{requestDefaultErrorCount} errors</span>}
+              <span className={badgedSubHeadingLabelClass}>{HTTP_TRANSPORT_PANEL_HEADINGS.request_defaults}</span>
+              <span className="http-tab-count">
+                {badgedSubHeadingLabelClass ? `${defaultHeaderCount} default ${defaultHeaderCount === 1 ? 'header' : 'headers'}` : defaultHeaderCount}
+              </span>
+              {requestDefaultErrorCount > 0 && (
+                <span
+                  className="http-tab-error"
+                  aria-label={`${requestDefaultErrorCount} request default ${requestDefaultErrorCount === 1 ? 'error' : 'errors'}`}
+                >
+                  {requestDefaultErrorCount} {requestDefaultErrorCount === 1 ? 'error' : 'errors'}
+                </span>
+              )}
             </h4>
             <HttpRequestDefaultsEditor
               actions={[...(script.init || []), ...(script.actions || []), ...(script.teardown || [])]}
@@ -146,9 +172,18 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             hidden={panelHidden('session_cache')}
           >
             <h4 id="http-transport-heading-session_cache" className="runtime-group-subsection-heading">
-              {HTTP_TRANSPORT_PANEL_HEADINGS.session_cache}
-              <span className="http-tab-count">{countPinnedCookies(httpSettingsValue)}</span>
-              {pinnedCookieErrorCount > 0 && <span className="http-tab-error" aria-label={`${pinnedCookieErrorCount} pinned cookie errors`}>{pinnedCookieErrorCount} errors</span>}
+              <span className={badgedSubHeadingLabelClass}>{HTTP_TRANSPORT_PANEL_HEADINGS.session_cache}</span>
+              <span className="http-tab-count">
+                {badgedSubHeadingLabelClass ? `${pinnedCookieCount} pinned ${pinnedCookieCount === 1 ? 'cookie' : 'cookies'}` : pinnedCookieCount}
+              </span>
+              {pinnedCookieErrorCount > 0 && (
+                <span
+                  className="http-tab-error"
+                  aria-label={`${pinnedCookieErrorCount} pinned cookie ${pinnedCookieErrorCount === 1 ? 'error' : 'errors'}`}
+                >
+                  {pinnedCookieErrorCount} {pinnedCookieErrorCount === 1 ? 'error' : 'errors'}
+                </span>
+              )}
             </h4>
             {isSoapScript && (
               <div className="sub-header" style={{ marginBottom: 8 }}>
@@ -173,7 +208,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             aria-labelledby="http-transport-heading-timeouts"
             hidden={panelHidden('timeouts')}
           >
-            <h4 id="http-transport-heading-timeouts" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.timeouts}</h4>
+            <h4 id="http-transport-heading-timeouts" className={subHeadingClassName}>{HTTP_TRANSPORT_PANEL_HEADINGS.timeouts}</h4>
             <div className="form-grid">
               <HTTPReplayPolicyFields section="timeouts" value={script.config.http} onChange={patch => updateField('config.http', { ...script.config.http, ...patch })} />
               <label data-catalog-path="config.http.connect_timeout_ms"><span>{runtimeConfigFieldDisplayLabel('config.http.connect_timeout_ms')}</span>
@@ -197,10 +232,16 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             aria-labelledby="http-transport-heading-connection"
             hidden={panelHidden('connection')}
           >
-            <h4 id="http-transport-heading-connection" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.connection}</h4>
+            <h4 id="http-transport-heading-connection" className={subHeadingClassName}>{HTTP_TRANSPORT_PANEL_HEADINGS.connection}</h4>
             <div className="form-grid">
               <HTTPReplayPolicyFields section="connection" value={script.config.http} onChange={patch => updateField('config.http', { ...script.config.http, ...patch })} />
-              <label data-catalog-path="config.http.version"><span>HTTP version</span>
+              <div className="runtime-field-with-tip" data-catalog-path="config.http.version">
+                <div className="field-label-with-help">
+                  <span className="runtime-field-caption">HTTP version</span>
+                  <FieldHelpTip label="About HTTP version policy" title="HTTP version policy">
+                    Effective script policy: {httpVersionSettings.effectiveLabel}. Explicit versions are exact; required HTTP/2 never falls back to HTTP/1.1. Each request can inherit this policy or select its own policy, including Auto.
+                  </FieldHelpTip>
+                </div>
                 <select aria-label="HTTP version" value={httpVersionSettings.selection} aria-invalid={!httpVersionSettings.valid}
                   onChange={e => {
                     const value = e.target.value
@@ -211,13 +252,20 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                   ))}
                   {!httpVersionSettings.valid && <option value="invalid" disabled>Unsupported script HTTP version</option>}
                   {httpVersionSettings.selection === 'existing-auto' && <option value="existing-auto" disabled>Existing automatic setting (preserved)</option>}
-                </select></label>
+                </select>
+              </div>
               {!httpVersionSettings.valid && <p role="alert">This script HTTP version is unsupported. Its original value is preserved until you choose a supported setting or edit the source JSON.</p>}
               {http3PolicyIssues(effectiveHTTPPolicy, { http: script.config.http, web: script.config.web_runtime, target: script.config.base_url }).map(issue => <p key={issue} className="full-width http3-policy-issue" role="alert">{issue}</p>)}
-              <div className="form-hint full-width">
-                Effective script policy: {httpVersionSettings.effectiveLabel}. Explicit versions are exact; required HTTP/2 never falls back to HTTP/1.1. Each request can inherit this policy or select its own policy, including Auto.
-                <HTTP3ExecutionNote policy={effectiveHTTPPolicy} />
-              </div>
+              {!companionRail ? (
+                <div className="form-hint full-width">
+                  Effective script policy: {httpVersionSettings.effectiveLabel}. Explicit versions are exact; required HTTP/2 never falls back to HTTP/1.1. Each request can inherit this policy or select its own policy, including Auto.
+                  <HTTP3ExecutionNote policy={effectiveHTTPPolicy} />
+                </div>
+              ) : isHTTP3Policy(effectiveHTTPPolicy) ? (
+                <div className="form-hint full-width">
+                  <HTTP3ExecutionNote policy={effectiveHTTPPolicy} />
+                </div>
+              ) : null}
               <HTTPQUICSettingsFields value={script.config.http?.quic}
                 disabledReason={quicPanelDisabledReason(script.config.http, script.config.web_runtime)}
                 onChange={patch => updateField('config.http', { ...script.config.http, quic: patchQUICConfig(script.config.http?.quic, patch) })} />
@@ -251,7 +299,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             aria-labelledby="http-transport-heading-tls"
             hidden={panelHidden('tls')}
           >
-            <h4 id="http-transport-heading-tls" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.tls}</h4>
+            <h4 id="http-transport-heading-tls" className={subHeadingClassName}>{HTTP_TRANSPORT_PANEL_HEADINGS.tls}</h4>
             {tlsMaxVersionHttp3Warning && (
               <p className="full-width http3-policy-issue" role="alert" data-testid="http-tls-max-version-h3-warning">
                 {tlsMaxVersionHttp3Warning}
@@ -272,9 +320,16 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                   <option value="1.0">TLS 1.0</option><option value="1.1">TLS 1.1</option>
                   <option value="1.2">TLS 1.2</option><option value="1.3">TLS 1.3</option>
                 </select></label>
-              <label data-catalog-path="config.http.tls.client_cert_file"><span>{runtimeConfigFieldDisplayLabel('config.http.tls.client_cert_file')}</span>
-                <input type="text" value={script.config.http?.tls?.client_cert_file || ''} placeholder="/etc/apexload/certs/client.pem"
-                  onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, client_cert_file: e.target.value || undefined } })} /></label>
+              <div className="runtime-field-with-tip" data-catalog-path="config.http.tls.client_cert_file">
+                <div className="field-label-with-help">
+                  <label htmlFor={clientCertInputId}>{runtimeConfigFieldDisplayLabel('config.http.tls.client_cert_file')}</label>
+                  <FieldHelpTip label="About generator certificate paths" title="Certificate path resolution">
+                    Certificate paths resolve on the generator host running the VUsers, not in the browser.
+                  </FieldHelpTip>
+                </div>
+                <input id={clientCertInputId} type="text" value={script.config.http?.tls?.client_cert_file || ''} placeholder="/etc/apexload/certs/client.pem"
+                  onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, client_cert_file: e.target.value || undefined } })} />
+              </div>
               <label data-catalog-path="config.http.tls.client_key_file"><span>{runtimeConfigFieldDisplayLabel('config.http.tls.client_key_file')}</span>
                 <input type="text" value={script.config.http?.tls?.client_key_file || ''} placeholder="/etc/apexload/certs/client.key"
                   onChange={e => updateField('config.http', { ...script.config.http, tls: { ...script.config.http?.tls, client_key_file: e.target.value || undefined } })} /></label>
@@ -288,7 +343,6 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                   <span>{runtimeConfigFieldDisplayLabel('config.http.tls.insecure_skip_verify')}</span>
                 </label>
               </div>
-              <p className="new-test-inline-note">Certificate paths resolve on the generator host running the VUsers, not in the browser.</p>
             </div>
           </div>}
             </>
@@ -300,7 +354,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
               aria-labelledby="http-transport-heading-proxy"
               hidden={panelHidden('proxy')}
             >
-              <h4 id="http-transport-heading-proxy" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.proxy}</h4>
+              <h4 id="http-transport-heading-proxy" className={subHeadingClassName}>{HTTP_TRANSPORT_PANEL_HEADINGS.proxy}</h4>
               <div className="form-grid">
                 <label data-catalog-path="config.http.proxy_mode">
                   <span>Proxy mode</span>
@@ -309,23 +363,36 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                     {PROXY_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 </label>
-                <label className="full-width" data-catalog-path="config.http.proxy.pac_url"><span>{runtimeConfigFieldDisplayLabel('config.http.proxy.pac_url')}</span><input value={script.config.http?.proxy?.pac_url || ''} onChange={e => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, pac_url: e.target.value } })} placeholder="https://proxy.example/config.pac" /></label>
-                <label className="full-width" data-catalog-path="config.http.proxy.url"><span>{runtimeConfigFieldDisplayLabel('config.http.proxy.url')}</span>
-                  <input value={script.config.http?.proxy?.url || ''} placeholder="http://proxy.example.test:8080"
-                    onChange={e => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, url: e.target.value } })} /></label>
+                {(httpProxyMode === 'pac' || Boolean(script.config.http?.proxy?.pac_url)) && (
+                  <label className="full-width" data-catalog-path="config.http.proxy.pac_url"><span>{runtimeConfigFieldDisplayLabel('config.http.proxy.pac_url')}</span><input value={script.config.http?.proxy?.pac_url || ''} onChange={e => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, pac_url: e.target.value } })} placeholder="https://proxy.example/config.pac" /></label>
+                )}
+                {(httpProxyMode === 'custom' || Boolean(script.config.http?.proxy?.url)) && (
+                  <label className="full-width" data-catalog-path="config.http.proxy.url"><span>{runtimeConfigFieldDisplayLabel('config.http.proxy.url')}</span>
+                    <input value={script.config.http?.proxy?.url || ''} placeholder="http://proxy.example.test:8080"
+                      onChange={e => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, url: e.target.value } })} /></label>
+                )}
                 {httpProxyMode === 'custom' && (
                   <>
                     <label data-catalog-path="config.http.proxy.username"><span>Proxy username</span>
                       <input value={script.config.http?.proxy?.username || ''}
                         onChange={e => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, username: e.target.value } })} /></label>
-                    <label data-catalog-path="config.http.proxy.password"><span>Proxy password</span>
-                      <input type="password" value={script.config.http?.proxy?.password || ''}
-                        onChange={e => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, password: e.target.value } })} /></label>
+                    <div className="runtime-field-with-tip" data-catalog-path="config.http.proxy.password">
+                      <label htmlFor={proxyPasswordId}>Proxy password</label>
+                      <div className="runtime-secret-input-row">
+                        <input id={proxyPasswordId} type={showProxyPassword ? 'text' : 'password'} value={script.config.http?.proxy?.password || ''}
+                          onChange={e => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, password: e.target.value } })} />
+                        <button type="button" className="btn btn-sm btn-ghost" aria-label={showProxyPassword ? 'Hide proxy password' : 'Show proxy password'} onClick={() => setShowProxyPassword(s => !s)}>
+                          {showProxyPassword ? 'Hide' : 'Show'}
+                        </button>
+                      </div>
+                    </div>
                   </>
                 )}
-                <label className="full-width" data-catalog-path="config.http.proxy.no_proxy"><span>{runtimeConfigFieldDisplayLabel('config.http.proxy.no_proxy')}</span>
-                  <ParsedDraftTextarea rows={3} value={script.config.http?.proxy?.no_proxy} parse={parseLineList} format={formatLineList} placeholder={'localhost\n*.internal.example.com'}
+                {(httpProxyMode === 'custom' || Boolean(script.config.http?.proxy?.no_proxy?.length)) && (
+                  <label className="full-width" data-catalog-path="config.http.proxy.no_proxy"><span>{runtimeConfigFieldDisplayLabel('config.http.proxy.no_proxy')}</span>
+                    <ParsedDraftTextarea rows={3} value={script.config.http?.proxy?.no_proxy} parse={parseLineList} format={formatLineList} placeholder={'localhost\n*.internal.example.com'}
                     onValue={noProxy => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, no_proxy: noProxy } })} /></label>
+                )}
               </div>
               {[
                 ...scriptInactiveProxyCredentialNotes(script, 'http'),
@@ -342,7 +409,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             aria-labelledby="http-transport-heading-authentication"
             hidden={panelHidden('authentication')}
           >
-            <h4 id="http-transport-heading-authentication" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.authentication}</h4>
+            <h4 id="http-transport-heading-authentication" className={subHeadingClassName}>{HTTP_TRANSPORT_PANEL_HEADINGS.authentication}</h4>
             <div className="form-grid">
               <label data-catalog-path="config.http.auth.type"><span>{runtimeConfigFieldDisplayLabel('config.http.auth.type')}</span>
                 <select aria-label={runtimeConfigFieldDisplayLabel('config.http.auth.type')} value={script.config.http?.auth?.type || ''}
@@ -355,9 +422,16 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
                   <label data-catalog-path="config.http.auth.username"><span>{runtimeConfigFieldDisplayLabel('config.http.auth.username')}</span>
                     <input aria-label={runtimeConfigFieldDisplayLabel('config.http.auth.username')} value={script.config.http?.auth?.username || ''}
                       onChange={e => updateField('config.http', { ...script.config.http, auth: { ...script.config.http?.auth, username: e.target.value } })} /></label>
-                  <label data-catalog-path="config.http.auth.password"><span>{runtimeConfigFieldDisplayLabel('config.http.auth.password')}</span>
-                    <input aria-label={runtimeConfigFieldDisplayLabel('config.http.auth.password')} type="password" value={script.config.http?.auth?.password || ''}
-                      onChange={e => updateField('config.http', { ...script.config.http, auth: { ...script.config.http?.auth, password: e.target.value } })} /></label>
+                  <div className="runtime-field-with-tip" data-catalog-path="config.http.auth.password">
+                    <label htmlFor={authPasswordId}>{runtimeConfigFieldDisplayLabel('config.http.auth.password')}</label>
+                    <div className="runtime-secret-input-row">
+                      <input id={authPasswordId} type={showAuthPassword ? 'text' : 'password'} value={script.config.http?.auth?.password || ''}
+                        onChange={e => updateField('config.http', { ...script.config.http, auth: { ...script.config.http?.auth, password: e.target.value } })} />
+                      <button type="button" className="btn btn-sm btn-ghost" aria-label={showAuthPassword ? 'Hide authentication password' : 'Show authentication password'} onClick={() => setShowAuthPassword(s => !s)}>
+                        {showAuthPassword ? 'Hide' : 'Show'}
+                      </button>
+                    </div>
+                  </div>
                   {['ntlm', 'negotiate'].includes(script.config.http?.auth?.type || '') && (
                     <label data-catalog-path="config.http.auth.domain"><span>{runtimeConfigFieldDisplayLabel('config.http.auth.domain')}</span>
                       <input aria-label={runtimeConfigFieldDisplayLabel('config.http.auth.domain')} value={script.config.http?.auth?.domain || ''} placeholder="CORP (sent as CORP\user)"
@@ -385,7 +459,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             aria-labelledby="http-transport-heading-browser"
             hidden={panelHidden('browser')}
           >
-            <h4 id="http-transport-heading-browser" className="runtime-group-subsection-heading">{HTTP_TRANSPORT_PANEL_HEADINGS.browser}</h4>
+            <h4 id="http-transport-heading-browser" className={subHeadingClassName}>{HTTP_TRANSPORT_PANEL_HEADINGS.browser}</h4>
             {/* The catalog files the Playwright settings under five groups; each
                 group shows its own (CanonicalSubGroup). */}
             <CanonicalSubGroup group="target_identity" heading="Target & identity">
@@ -617,7 +691,7 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
             )}
           </div>}
           {/* The summary follows the fields it sums up; the Playwright browser tab alone has no HTTP settings to sum up. */}
-          {httpTransportTabs.some(tab => tab !== 'browser' && showTab(tab)) && (
+          {!hidePersistentSummary && httpTransportTabs.some(tab => tab !== 'browser' && showTab(tab)) && activeHttpTransportTab !== 'request_defaults' && (
             <div className="http-settings-persistent-summary">
               <strong>Effective HTTP settings</strong>
               <span>{formatHTTPSettingsSummary(

@@ -93,4 +93,53 @@ describe('ModalDialog', () => {
     })
     expect(onClose).not.toHaveBeenCalled()
   })
+
+  it('keeps the dialog root stable and retains Tab focus trapping when onSubmit toggles off', async () => {
+    await act(async () => {
+      root.render(
+        <ModalDialog
+          open
+          title="Multi-step"
+          onClose={vi.fn()}
+          onSubmit={event => event.preventDefault()}
+          footer={<button type="submit">Continue</button>}
+        >
+          <p>Step 1</p>
+        </ModalDialog>,
+      )
+    })
+    const initialDialog = document.body.querySelector<HTMLElement>('.ux-modal-dialog')!
+    expect(initialDialog.tagName).toBe('DIV')
+    expect(initialDialog.getAttribute('tabindex')).toBe('-1')
+    expect(initialDialog.querySelector('form.ux-modal-form')).toBeTruthy()
+
+    await act(async () => {
+      root.render(
+        <ModalDialog
+          open
+          title="Confirm step"
+          onClose={vi.fn()}
+          footer={<button type="button">Confirm</button>}
+        >
+          <p>Step 2</p>
+        </ModalDialog>,
+      )
+    })
+    const nextDialog = document.body.querySelector<HTMLElement>('.ux-modal-dialog')!
+    expect(nextDialog).toBe(initialDialog)
+    expect(nextDialog.getAttribute('tabindex')).toBe('-1')
+    expect(nextDialog.querySelector('form.ux-modal-form')).toBeNull()
+
+    const closeBtn = Array.from(nextDialog.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Close')!
+    const confirmBtn = Array.from(nextDialog.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Confirm')!
+    closeBtn.focus()
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(confirmBtn)
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(closeBtn)
+  })
 })

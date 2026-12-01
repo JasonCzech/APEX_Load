@@ -51,7 +51,7 @@ describe('DatasetReadExplainer', () => {
     ))
 
     expect(container.textContent).toContain('Parameters (1)')
-    expect(container.textContent).toContain('login_user → username (sequential, Each iteration)')
+    expect(container.textContent).toContain('login_user → username (Sequential, Each iteration)')
     expect(container.textContent).toContain('{{data.users.role}}')
     expect(container.textContent).toContain('Unique (unique)')
     expect(container.textContent).toContain('For-each loops (1)')
@@ -101,7 +101,7 @@ describe('DatasetReadExplainer', () => {
     await act(async () => root.render(
       <DatasetReadExplainer script={nestedScript} source={nestedScript.data_sources![0]} onShowParameter={vi.fn()} />,
     ))
-    expect(container.textContent).toContain('u_name → username (unique, Once per VUser)')
+    expect(container.textContent).toContain('u_name → username (Unique, Once per VUser)')
     expect(container.textContent).toContain('u_role → role (Same row as u_name)')
     expect(container.textContent).toContain('For-each loops (3)')
     expect(container.textContent).toContain('ElseLoop ({{var.else_row.<column>}})')

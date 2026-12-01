@@ -601,7 +601,7 @@ test('library secret rebind retains exact revision authority and requires review
     await expect(row).toHaveCount(1)
     await row.getByRole('button', { name: 'View 1 missing secret detail for Library rebind fixture', exact: true }).click()
     const dialog = page.locator('.script-secret-bindings-dialog')
-    await expect(dialog).toHaveAccessibleName('Secret Bindings · Library rebind fixture')
+    await expect(dialog).toHaveAccessibleName('Secret bindings · Library rebind fixture')
     const reuse = dialog.getByLabel('Use existing application or project secret', { exact: true })
     await reuse.selectOption('EXISTING_REFERENCE')
     const rejected = mutation(page, 'PUT', `/api/v1/scripts/${id}`)
@@ -864,6 +864,7 @@ test('combining script data files of different row counts keeps longer columns i
 
   // Engine value preview resolves iteration 3 using each column's own row count:
   // username -> row 3 ("carol"), region -> wraps after row 2 back to row 1 ("US").
+  await page.getByRole('group', { name: 'Data workspace section' }).getByRole('button', { name: /^Parameters/ }).click()
   const paramNav = page.getByRole('navigation', { name: 'Parameter selection' })
   await paramNav.getByRole('button', { name: /region/i }).click()
   const preview = page.getByRole('region', { name: 'Parameter value preview' })

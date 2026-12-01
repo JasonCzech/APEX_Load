@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } fr
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
 import Notice from './ux/Notice'
+import { formatParameterTypeLabel } from './parameterChoiceCopy'
 import ParameterOverrideDialog, { type ParameterOverrideDataSource } from './ParameterOverrideDialog'
 import ScenarioDataBindings from './ScenarioDataBindings'
 import {
@@ -218,6 +219,24 @@ export default function InputsPanel({
   const [editing, setEditing] = useState<EditingParameterState | null>(null)
   const [closedGroups, setClosedGroups] = useState<Set<string>>(() => new Set())
   const [openedExtraGroups, setOpenedExtraGroups] = useState<Set<string>>(() => new Set())
+
+  useEffect(() => {
+    const el = panelRef.current
+    if (!el) return
+    const syncNarrow = (width: number) => {
+      if (width > 0 && width <= 640) el.setAttribute('data-narrow', 'true')
+      else el.removeAttribute('data-narrow')
+    }
+    syncNarrow(el.getBoundingClientRect().width)
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        syncNarrow(entry.contentRect.width || el.getBoundingClientRect().width)
+      }
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
 
   const rawGroups = useMemo(() => inherited?.groups ?? [], [inherited?.groups])
 
@@ -627,6 +646,7 @@ export default function InputsPanel({
             {dataRows.length === 0 ? (
               <p className="inputs-empty">This script reads no data sources.</p>
             ) : (
+              <div className="inputs-table-container">
               <table className="inputs-table" aria-labelledby={`${id}-data-${group.group_index}-${index}`}>
                 <thead>
                   <tr>
@@ -741,12 +761,14 @@ export default function InputsPanel({
                   })}
                 </tbody>
               </table>
+              </div>
             )}
 
             <SectionHeading id={`${id}-params-${group.group_index}-${index}`}>Parameters</SectionHeading>
             {parameterViews.length === 0 ? (
               <p className="inputs-empty">This script defines no parameters.</p>
             ) : (
+              <div className="inputs-table-container">
               <table className="inputs-table" aria-labelledby={`${id}-params-${group.group_index}-${index}`}>
                 <thead>
                   <tr>
@@ -765,7 +787,7 @@ export default function InputsPanel({
                       <Fragment key={parameter.name}>
                         <tr>
                           <td data-label="Parameter"><code>{parameter.name}</code></td>
-                          <td data-label="Type">{parameter.type}</td>
+                          <td data-label="Type">{formatParameterTypeLabel(parameter.type)}</td>
                           <td data-label="Value" title={value.full}>{value.text}</td>
                           <td data-label="Set by">
                             <span className={`inputs-chip inputs-chip-${setBy}`} title={provenanceTitle}>
@@ -841,6 +863,7 @@ export default function InputsPanel({
                   })}
                 </tbody>
               </table>
+              </div>
             )}
 
             {stale.map(name => (

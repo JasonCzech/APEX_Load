@@ -21,6 +21,7 @@ describe('current paused watches and explicit qualified history', () => {
   it('keeps historical variable columns in a keyboard-scrollable region', () => {
     const html = renderToStaticMarkup(<DebugVariableWatches {...props} mode="retained" />)
     expect(html).toContain('class="debug-watch-table-scroll" role="region" aria-label="Variable values and provenance" tabindex="0"')
+    expect(html).toContain('<th scope="col"><span class="sr-only">Watch</span></th>')
     expect(html).toContain('class="debug-watch-column-name"')
     expect(html).toContain('Name / namespace')
     expect(html).toContain('historical-secret')

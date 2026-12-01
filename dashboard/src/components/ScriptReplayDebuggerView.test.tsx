@@ -457,16 +457,20 @@ describe('ScriptReplayDebuggerView', () => {
     await act(async () => { runConfigTab.click() })
     const inputsTable = host.querySelector<HTMLTableElement>('[aria-label="Effective parameter inputs"]')
     expect(inputsTable).not.toBeNull()
-    const rows = Array.from(inputsTable!.querySelectorAll('tbody tr')).map(tr => ({
-      name: tr.querySelector('th')?.textContent?.trim(),
-      source: tr.querySelector('td')?.textContent?.trim(),
-    }))
+    const rows = Array.from(inputsTable!.querySelectorAll('tbody tr')).map(tr => {
+      const cells = tr.querySelectorAll('td')
+      return {
+        name: tr.querySelector('th')?.textContent?.trim(),
+        source: cells[0]?.textContent?.trim(),
+        selection: cells[1]?.textContent?.trim(),
+      }
+    })
     expect(rows).toEqual([
-      { name: 'inline_file_param', source: 'Inline values' },
-      { name: 'gen_param', source: 'random_string' },
-      { name: 'blank_host_param', source: 'host' },
-      { name: 'override_host_param', source: 'Inline values' },
-      { name: 'dataset_param', source: 'active_users' },
+      { name: 'inline_file_param', source: 'Inline values', selection: 'Sequential' },
+      { name: 'gen_param', source: 'Random string', selection: 'Sequential' },
+      { name: 'blank_host_param', source: 'Host', selection: 'Sequential' },
+      { name: 'override_host_param', source: 'Inline values', selection: 'Sequential' },
+      { name: 'dataset_param', source: 'active_users', selection: 'Sequential' },
     ])
   })
 

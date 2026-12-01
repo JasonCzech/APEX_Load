@@ -47,6 +47,7 @@ import {
 import { concurrencyDebugProtocolUnsupportedReason } from './debugConcurrencyModel'
 import { ENGINE_DEFAULTS_FALLBACK } from './debugEngineDefaults'
 import { RuntimeUnitHint } from './MillisecondsInput'
+import FieldHelpTip from './ux/FieldHelpTip'
 
 // The debugger's session runtime overrides, in the shared runtime settings
 // editor (debug mode): temporary values for the next debug run only. Edits stay
@@ -80,6 +81,8 @@ export interface DebugSessionOverridesPanelProps {
   variant?: 'compact' | 'full'
   /** Hides the inner heading when hosted inside a parent disclosure summary. */
   hideHeader?: boolean
+  /** Hides the footer Clear session overrides button when the workspace header already owns Reset session overrides. */
+  hideResetButton?: boolean
   onOpenAllOverrides?: () => void
   multiVUser?: boolean
   /** Increments when the parent resets all debug options so transient confirmation/notice state clears. */
@@ -111,6 +114,7 @@ export default function DebugSessionOverridesPanel({
   onActiveGroupChange,
   variant = 'full',
   hideHeader = false,
+  hideResetButton = false,
   onOpenAllOverrides,
   multiVUser = false,
   resetVersion,
@@ -401,14 +405,12 @@ export default function DebugSessionOverridesPanel({
             : 'The run sends the editor’s copy of the script with these overrides applied on top. Debug options win over session overrides.'}
         </p>
       ) : (
-        <>
-          <p className="replay-panel-subtitle" data-testid="debug-session-overrides-source">
-            {storedUnmodified
-              ? 'Runs the saved script with these overrides applied by the controller. The script itself is not sent, so imported credentials and Java VUser approval stay valid.'
-              : 'The run sends the editor’s copy of the script (it has unsaved edits, or its saved revision is not loaded), and these overrides apply on top of it. Overrides never change the script; promote them to keep them.'}
-          </p>
-          <p className="replay-panel-subtitle">{DEBUG_SESSION_PRECEDENCE}</p>
-        </>
+        <p className="replay-panel-subtitle" data-testid="debug-session-overrides-source">
+          {storedUnmodified
+            ? 'Runs the saved script with these overrides applied by the controller. The script itself is not sent, so imported credentials and Java VUser approval stay valid.'
+            : 'The run sends the editor’s copy of the script (it has unsaved edits, or its saved revision is not loaded), and these overrides apply on top of it. Overrides never change the script; promote them to keep them.'}{' '}
+          <FieldHelpTip label="About session override precedence">{DEBUG_SESSION_PRECEDENCE}</FieldHelpTip>
+        </p>
       )}
       {variant === 'compact' ? (
         <fieldset className="replay-options-grid debug-session-override-fields" disabled={disabled}>
@@ -477,9 +479,11 @@ export default function DebugSessionOverridesPanel({
         </RuntimeSettingsEditor>
       )}
       <div className="debug-session-overrides-actions">
-        <button type="button" className="btn btn-sm btn-ghost" disabled={disabled || count === 0} onClick={() => { setNotice(''); setConfirmingPromote(false); onChange(undefined) }}>
-          Clear session overrides
-        </button>
+        {!hideResetButton && (
+          <button type="button" className="btn btn-sm btn-ghost" disabled={disabled || count === 0} onClick={() => { setNotice(''); setConfirmingPromote(false); onChange(undefined) }}>
+            Clear session overrides
+          </button>
+        )}
         <button
           type="button"
           className="btn btn-sm btn-secondary"

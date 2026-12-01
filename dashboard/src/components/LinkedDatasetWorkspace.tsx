@@ -1,9 +1,10 @@
-import { useMemo } from 'react'
+import { useId, useMemo } from 'react'
 
 import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
 import { formatDateTime } from '../utils/dateTime'
 import { isActiveDataPoolRowStatus } from './dataPoolRowStatus'
-import DatasetReadExplainer from './DatasetReadExplainer'
+import { DatasetReadPopover } from './DatasetReadExplainer'
+import FieldHelpTip from './ux/FieldHelpTip'
 import { parameterReadsDataset } from './dslParameterCatalog'
 import {
   datasetReadColumns,
@@ -108,6 +109,7 @@ export default function LinkedDatasetWorkspace({
   onRequestRemove?: (name: string) => void
   onShowParameter: (index: number) => void
 }) {
+  const strategyId = useId()
   const lookup = useLinkedDataPool(linking?.projectId, source.pool_id, linking?.refreshKey)
   const state = linkedDatasetState(source, lookup)
   const pool = state.kind === 'archived' || state.kind === 'empty' || state.kind === 'ready' ? state.pool : null
@@ -146,6 +148,7 @@ export default function LinkedDatasetWorkspace({
     <section className="dataset-workspace linked-dataset-workspace" aria-label={`Dataset ${source.name}`}>
       <div className="parameter-workspace-actions">
         <h3>{source.name} <span className="metric-badge">Linked data pool</span></h3>
+        <DatasetReadPopover script={script} source={source} dataUsage={dataUsage} onShowParameter={onShowParameter} />
         {pool && linking && <button type="button" className="btn btn-sm btn-secondary" onClick={() => linking.onOpenDataPool(pool.id)}>Open data pool</button>}
         {!readOnly && linking?.onChangeDataPool && <button type="button" className="btn btn-sm btn-secondary" onClick={() => linking.onChangeDataPool!(index)}>Change data pool</button>}
         {!readOnly && pool && state.kind === 'ready' && linking?.onCopyIntoScript && (
@@ -159,7 +162,7 @@ export default function LinkedDatasetWorkspace({
             {copyingThis ? 'Copying rows…' : 'Copy into this script'}
           </button>
         )}
-        {onRequestRemove && <button type="button" className="btn btn-sm btn-danger" disabled={readOnly} onClick={() => onRequestRemove(source.name)}>Delete dataset</button>}
+        {!readOnly && onRequestRemove && <button type="button" className="btn btn-sm btn-danger" onClick={() => onRequestRemove(source.name)}>Delete dataset</button>}
       </div>
       {linking?.linkNotSaved?.(source) && (
         <p className="new-test-inline-note" role="status">
@@ -232,14 +235,17 @@ export default function LinkedDatasetWorkspace({
           )}
         </p>
       )}
-      <label className="linked-dataset-strategy" data-datasource-field="strategy">
-        Row strategy
-        <select value={strategy} disabled={!canEdit} onChange={event => linking?.onUpdateLink?.(index, { strategy: event.target.value })}>
+      <div className="linked-dataset-strategy" data-datasource-field="strategy">
+        <div className="field-label-with-help">
+          <label htmlFor={strategyId}>Row strategy</label>
+          <FieldHelpTip label="About linked row strategy" title="Row strategy">
+            How steps that read {`{{data.${source.name}.<column>}}`} take rows from the copy a test makes. Rows are not used up across runs or scripts. Parameters use their own selection.
+          </FieldHelpTip>
+        </div>
+        <select id={strategyId} aria-label="Row strategy" value={strategy} disabled={!canEdit} onChange={event => linking?.onUpdateLink?.(index, { strategy: event.target.value })}>
           {STRATEGIES.map(option => <option key={option} value={option}>{STRATEGY_OPTION_LABELS[option] || option}</option>)}
         </select>
-        <small>How steps that read {`{{data.${source.name}.<column>}}`} take rows from the copy a test makes. Rows are not used up across runs or scripts. Parameters use their own selection.</small>
-      </label>
-      <DatasetReadExplainer script={script} source={source} dataUsage={dataUsage} onShowParameter={onShowParameter} />
+      </div>
       {pool && (
         <dl className="linked-dataset-columns">
           <dt>Data pool settings updated</dt>

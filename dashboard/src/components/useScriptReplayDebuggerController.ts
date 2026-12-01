@@ -368,6 +368,7 @@ export function useScriptReplayDebuggerController({
       const target = event.target as Node
       if (debuggerSettingsRef.current?.contains(target)) return
       if (debuggerSettingsBtnRef.current?.contains(target)) return
+      if (target instanceof Element && target.closest('[data-debug-options-trigger]')) return
       setDebuggerSettingsOpen(false)
     }
     const onKeyDown = (event: globalThis.KeyboardEvent) => {

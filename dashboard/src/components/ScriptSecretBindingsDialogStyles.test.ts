@@ -12,13 +12,16 @@ function cssRule(css: string, selector: string) {
   return matches.map(match => match[1]).join('\n')
 }
 
-describe('Secret Bindings dialog layout', () => {
+describe('Secret bindings dialog layout', () => {
   it('keeps the shared-value checkbox compact and left aligned', async () => {
     const css = await readStylesheet(new URL('./ScriptSecretBindingsDialog.css', import.meta.url))
+    const widthRule = cssRule(css, '.ux-dialog-layer .ux-modal-dialog.script-secret-bindings-dialog')
     const acknowledgement = cssRule(css, '.script-secret-impact-acknowledgement')
     const checkbox = cssRule(css, ".script-secret-impact-acknowledgement input[type='checkbox']")
     const internalReference = cssRule(css, '.script-secret-value-control .secret-binding-internal-reference')
     const internalReferenceCode = cssRule(css, '.script-secret-value-control .secret-binding-internal-reference code')
+
+    expect(widthRule).toContain('--ux-modal-width: 980px;')
 
     expect(css).toContain('.script-secret-value-control > input,')
     expect(acknowledgement).toContain('justify-content: flex-start;')
