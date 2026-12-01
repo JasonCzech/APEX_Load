@@ -428,9 +428,17 @@ func (tr *TestRunner) startExecutionPlanRunWithIDAndTermActor(plan *storage.Exec
 		// running sequential anchor. The error answer holds only once no run of
 		// this id can execute: the run is closed (or a closed record stands in
 		// for an anchor that never landed). Otherwise recovery launches the
-		// run, so the start answers with it.
-		if tr.abandonExecutionPlanRunDurably(initialRun, leaseTerm) {
+		// run, so the start answers with it. When no row could be seen, the
+		// run goes on only if the failed create may have committed unseen
+		// (PostgreSQL); on SQLite no row exists and the start answers with
+		// the error (answerUnseenExecutionPlanRun).
+		switch tr.abandonExecutionPlanRunDurably(initialRun, leaseTerm) {
+		case executionPlanRunAbandoned:
 			return nil, persistErr
+		case executionPlanRunUnseen:
+			if unanchoredErr := tr.answerUnseenExecutionPlanRun(false, persistErr); unanchoredErr != nil {
+				return nil, unanchoredErr
+			}
 		}
 		releaseHold()
 		tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
@@ -579,12 +587,79 @@ func (tr *TestRunner) executionLeaseTermStateWithin(term executionLeaseTerm, tim
 	}
 }
 
+// executionPlanAbandonOutcome is what abandonExecutionPlanRunDurably found.
+type executionPlanAbandonOutcome int
+
+const (
+	// executionPlanRunAbandoned: no run of the anchor's id executes; the
+	// error answer holds.
+	executionPlanRunAbandoned executionPlanAbandonOutcome = iota
+	// executionPlanRunGoesOn: a row of the run was seen that recovery
+	// continues (or may: the write that would stop it failed).
+	executionPlanRunGoesOn
+	// executionPlanRunUnseen: no row could be read and none written. The run
+	// exists only if a create of it committed unseen (its reply lost), which
+	// the caller judges (executionPlanRunWritesCanCommitUnseen).
+	executionPlanRunUnseen
+)
+
+// errExecutionPlanRunNotAnchored marks a start's or materialization's error
+// when no row of its run exists: the anchor's create failed where a failed
+// write is known not to have committed. Nothing of the run was written, so a
+// schedule occurrence stays materializing and is materialized again under
+// the same run id.
+var errExecutionPlanRunNotAnchored = errors.New("execution-plan run was not recorded")
+
+// executionPlanRunNotAnchoredError is cause, also matching
+// errExecutionPlanRunNotAnchored; its message is cause's.
+type executionPlanRunNotAnchoredError struct{ cause error }
+
+func (e executionPlanRunNotAnchoredError) Error() string { return e.cause.Error() }
+
+func (e executionPlanRunNotAnchoredError) Unwrap() []error {
+	return []error{errExecutionPlanRunNotAnchored, e.cause}
+}
+
+// executionPlanRunWritesCanCommitUnseen reports whether a run write that
+// reported an error may still have committed: true for a networked database
+// (PostgreSQL), whose reply can be lost after the commit, and false for
+// SQLite, which is in process, so that a write that failed (disk full, read
+// only, busy timeout) did not commit. A store that says neither is treated
+// as networked.
+func (tr *TestRunner) executionPlanRunWritesCanCommitUnseen() bool {
+	if tr == nil || tr.execPlanRunStore == nil {
+		return false
+	}
+	if reporter, ok := tr.execPlanRunStore.(interface{ executionPlanRunWritesCanCommitUnseen() bool }); ok {
+		return reporter.executionPlanRunWritesCanCommitUnseen()
+	}
+	if provider, ok := tr.execPlanRunStore.(storage.BackendInfoProvider); ok {
+		return provider.BackendInfo().Type != storage.StoreBackendSQLite
+	}
+	return true
+}
+
+// answerUnseenExecutionPlanRun decides the answer of a start or
+// materialization whose run abandonExecutionPlanRunDurably could not see. The
+// run goes on (nil: the caller answers with it) only if it may exist: its
+// anchor was written (anchorWritten), or the anchor's failed create may have
+// committed unseen. Otherwise no row of it exists and none will, and the
+// caller answers with cause, marked errExecutionPlanRunNotAnchored.
+func (tr *TestRunner) answerUnseenExecutionPlanRun(anchorWritten bool, cause error) error {
+	if anchorWritten || tr.executionPlanRunWritesCanCommitUnseen() {
+		return nil
+	}
+	return executionPlanRunNotAnchoredError{cause: cause}
+}
+
 // abandonExecutionPlanRunDurably is what a start or materialization that is
 // about to answer with an error does first, so that the answer holds: no run
-// of anchor's id may execute after it. It reports whether that is now so;
-// when it is not, the caller answers with the run instead, because recovery
-// (this term's, or the next term's) continues a running anchor that carries
-// no mark.
+// of anchor's id may execute after it. It reports executionPlanRunAbandoned
+// when that is now so. When it found a row that recovery (this term's, or
+// the next term's) continues, a running anchor that carries no mark, it
+// reports executionPlanRunGoesOn, and the caller answers with the run
+// instead. When it could see no row at all it reports executionPlanRunUnseen
+// (answerUnseenExecutionPlanRun decides).
 //
 // With the term confirmed current (awaitExecutionLeaseTermState) it writes:
 //   - no row (the anchor's create failed and did not land): a closed record of
@@ -602,16 +677,35 @@ func (tr *TestRunner) executionLeaseTermStateWithin(term executionLeaseTerm, tim
 // or a closed run that executed nothing. A create whose reply was lost and
 // that is still in flight when the row is read is the one case this cannot
 // see.
-func (tr *TestRunner) abandonExecutionPlanRunDurably(anchor *storage.ExecutionPlanRun, leaseTerm executionLeaseTerm) bool {
+func (tr *TestRunner) abandonExecutionPlanRunDurably(anchor *storage.ExecutionPlanRun, leaseTerm executionLeaseTerm) executionPlanAbandonOutcome {
 	if tr == nil || tr.execPlanRunStore == nil || anchor == nil {
-		return true
+		return executionPlanRunAbandoned
+	}
+	// decided is the outcome of a run that was seen.
+	decided := func(willNotExecute bool) executionPlanAbandonOutcome {
+		if willNotExecute {
+			return executionPlanRunAbandoned
+		}
+		return executionPlanRunGoesOn
 	}
 	if current, _ := tr.awaitExecutionLeaseTermState(leaseTerm); !current {
 		run, err := tr.execPlanRunStore.GetExecutionPlanRun(anchor.ID)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && run == nil) {
-			return true
+		switch {
+		case errors.Is(err, sql.ErrNoRows) || (err == nil && run == nil):
+			return executionPlanRunAbandoned
+		case err != nil:
+			return executionPlanRunUnseen
 		}
-		return err == nil && executionPlanRunWillNotExecute(run)
+		return decided(executionPlanRunWillNotExecute(run))
+	}
+	// seen: a row of the run was read, so a later failure leaves a run that
+	// recovery continues.
+	seen := false
+	notDecided := func() executionPlanAbandonOutcome {
+		if seen {
+			return executionPlanRunGoesOn
+		}
+		return executionPlanRunUnseen
 	}
 	for attempt := 0; attempt < 3; attempt++ {
 		run, err := tr.execPlanRunStore.GetExecutionPlanRun(anchor.ID)
@@ -622,17 +716,22 @@ func (tr *TestRunner) abandonExecutionPlanRunDurably(anchor *storage.ExecutionPl
 			record.Revision = 0
 			created, createErr := tr.createExecutionPlanRunDurableWithTerm(record, leaseTerm)
 			if createErr != nil {
-				return false
+				return notDecided()
 			}
 			if created {
-				return true
+				return executionPlanRunAbandoned
 			}
-			// The anchor's own create landed after all: decide from it.
+			// The anchor's own create landed after all (a row of the run
+			// stands where none was): decide from it.
+			seen = true
 			continue
 		case err != nil:
-			return false
+			return notDecided()
+		}
+		seen = true
+		switch {
 		case run.Status != "running" || executionPlanRunWillNotExecute(run):
-			return executionPlanRunWillNotExecute(run)
+			return decided(executionPlanRunWillNotExecute(run))
 		case run.RunMode == "parallel":
 			marked = cloneExecutionPlanRunRecord(run)
 			marked.TransitionToken = abandonedParallelMaterializationTransitionToken
@@ -641,20 +740,20 @@ func (tr *TestRunner) abandonExecutionPlanRunDurably(anchor *storage.ExecutionPl
 			// Only the sequential anchor this start wrote, and only before
 			// any entry of it was launched, is closed here.
 			if run.TransitionToken != anchor.TransitionToken || executionPlanRunHasLaunchedEntry(run) {
-				return false
+				return executionPlanRunGoesOn
 			}
 			marked = abandonedExecutionPlanRunRecord(run, atMicrosecond(time.Now().UTC()))
 		}
 		err = tr.persistExecutionPlanRunDurableWithTerm(marked, leaseTerm)
 		if err == nil {
-			return true
+			return executionPlanRunAbandoned
 		}
 		if !errors.Is(err, errExecutionPlanRunConflict) && !errors.Is(err, errExecutionPlanRunCommitUnknown) {
-			return false
+			return executionPlanRunGoesOn
 		}
 		// Lost to another writer, or the outcome is unknown: read again.
 	}
-	return false
+	return notDecided()
 }
 
 // abandonedExecutionPlanRunDetail is the Detail of every entry of a run that a
@@ -897,15 +996,21 @@ func (tr *TestRunner) enqueueExecutionPlanRunRecordRetryHoldingWithTerm(run *sto
 		release = func() {}
 	}
 	// A holding writer's run is left to a recovery pass when no worker
-	// starts (the lease cannot be read right now, or another worker already
-	// writes the run), as when the worker exits without committing.
+	// starts (its term ended, or another worker already writes the run), as
+	// when the worker exits without committing.
 	notStarted := func() {
 		release()
 		if holding {
 			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(leaseTerm)
 		}
 	}
-	if run == nil || !tr.executionLeaseTermCurrent(leaseTerm) {
+	// A holding worker starts unless its term is known to have ended: one
+	// that cannot read the lease right now retries until it can.
+	termGone := !tr.executionLeaseTermCurrent(leaseTerm)
+	if holding {
+		termGone = tr.executionLeaseTermEnded(leaseTerm)
+	}
+	if run == nil || termGone {
 		notStarted()
 		return
 	}
@@ -924,9 +1029,19 @@ func (tr *TestRunner) enqueueExecutionPlanRunRecordRetryHoldingWithTerm(run *sto
 			}
 		}()
 		defer tr.endExecutionPlanRetry(key)
+		// A holding worker keeps going while its term may still be current:
+		// a lease read that fails does not end it, only a term known to have
+		// ended (or the loss of leadership, or shutdown) does. Its write may
+		// have committed already (the reply lost), and then nothing but this
+		// worker hands the run's tests off: recovery lists running runs only.
+		allowed := func() bool { return tr.executionPlanRetryAllowed(leaseTerm) }
+		if holding {
+			allowed = func() bool { return tr.executionPlanRecoveryRetryAllowed(leaseTerm) }
+		}
 		delay := executionPlanRetryInitialDelay
-		for tr.executionPlanRetryAllowed(leaseTerm) {
-			if !tr.waitExecutionPlanRetry(delay, leaseTerm) {
+		for allowed() {
+			time.Sleep(delay)
+			if !allowed() {
 				return
 			}
 			if err := tr.persistExecutionPlanRunDurableWithTerm(snapshot, leaseTerm); err == nil {

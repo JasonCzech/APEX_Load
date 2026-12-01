@@ -84,6 +84,10 @@ func (s *lostAnchorReplyStore) CreateExecutionPlanRunIfAbsentAndLeaseTermHeld(ru
 	return created, err
 }
 
+// executionPlanRunWritesCanCommitUnseen: a lost reply is what a networked
+// database (PostgreSQL) can do; SQLite cannot.
+func (s *lostAnchorReplyStore) executionPlanRunWritesCanCommitUnseen() bool { return true }
+
 func (s *lostAnchorReplyStore) GetExecutionPlanRun(id string) (*storage.ExecutionPlanRun, error) {
 	if id == s.runID && s.lost.Load() && (s.failing.Load() || s.failNext.Add(-1) >= 0) {
 		return nil, errInjectedRunRead

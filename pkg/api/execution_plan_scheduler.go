@@ -1083,6 +1083,12 @@ func (tr *TestRunner) materializeClaimedExecutionPlanScheduleOccurrence(schedule
 		attribSubject = actor.Subject
 	}
 	result, err := tr.materializeAndRunExecutionPlanWithRunIDAndTerm(plan, attribSubject, actor.DisplayName, runName, occurrence.RunID, leaseTerm, actor)
+	if errors.Is(err, errExecutionPlanRunNotAnchored) {
+		// Nothing of the run was written (its anchor's create failed and did
+		// not commit): keep the occurrence materializing, and a later sweep
+		// materializes it again under the same run id.
+		return err
+	}
 	if err != nil {
 		persistedRunID := ""
 		if tr.execPlanRunStore != nil {
