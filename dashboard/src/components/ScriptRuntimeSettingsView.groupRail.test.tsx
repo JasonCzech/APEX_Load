@@ -706,7 +706,7 @@ describe('ScriptRuntimeSettingsView canonical group rail', () => {
     expect(tabs.map(tab => tab.textContent)).toEqual(['HTTP connection', 'HTTP timeouts'])
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
     expect(tabs[1].getAttribute('aria-selected')).toBe('false')
-    expect(tabs[0].hasAttribute('aria-controls')).toBe(false)
+    expect(tabs[0].getAttribute('aria-controls')).toBe('runtime-subcategory-panel-transport_connections')
     expect((container.querySelector('#http-transport-panel-connection') as HTMLElement).hidden).toBe(false)
     expect((container.querySelector('#http-transport-panel-timeouts') as HTMLElement).hidden).toBe(true)
 

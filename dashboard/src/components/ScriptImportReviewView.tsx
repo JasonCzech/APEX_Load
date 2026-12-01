@@ -12,6 +12,7 @@ import SalesforceCorrelationReview from './SalesforceCorrelationReview'
 import RecordingEnvironmentReview from './RecordingEnvironmentReview'
 import type { SalesforceReview } from '../types/scriptImports'
 import { ImportedSourceRuntimeSection, type ImportedSourceRuntimeSectionProps } from './ScriptRuntimeSettingsProtocolSections'
+import { formatParityAreaButtonLabel } from './scriptEditorRuntimeSettingsModel'
 import { sourceReviewIsSourceOnly } from './sourceReviewDomain'
 import {
   formatImportParameterMapping,
@@ -172,11 +173,11 @@ function ImportedParameterMappingsDialog({
         className="editor-dialog imported-parameter-mappings-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Parameter File Mappings"
+        aria-label="Parameter file mappings"
       >
         <div className="editor-dialog-header">
           <div>
-            <h2 className="panel-title">Parameter File Mappings</h2>
+            <h2 className="panel-title">Parameter file mappings</h2>
             <p className="editor-dialog-subtitle">
               Review the preserved source parameter definitions without shrinking the source and DSL mapping workspace.
             </p>
@@ -476,13 +477,17 @@ export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings,
   const { importSummary } = controller
   if (!importSummary.runtimeSettingReadiness && importSummary.runtimeSettingsParity.length === 0) return null
   const blockingCount = importSummary.runtimeSettingReadiness?.blocking_settings.length || 0
+  const readinessScorePct = importSummary.runtimeSettingReadiness?.score_pct
+  const compactReadinessBarText = importSummary.runtimeSettingReadiness
+    ? `Migration readiness ${readinessScorePct}% · ${blockingCount > 0 ? `${blockingCount} blocking ${blockingCount === 1 ? 'setting' : 'settings'}` : 'No blocked settings'}`
+    : ''
   return (
     <div className="imported-runtime-parity-shell">
       <h2 className="sr-only">Imported runtime settings</h2>
       <h3 className="sr-only">Parity details</h3>
       <div className="imported-runtime-parity-bar">
         <span>
-          Imported runtime settings{importSummary.runtimeSettingReadiness ? ` · ${controller.runtimeSettingReadinessSummary}` : ''}
+          Imported runtime settings{compactReadinessBarText ? ` · ${compactReadinessBarText}` : ''}
         </span>
         {onOpenSourceMapping && (
           <button
@@ -500,7 +505,7 @@ export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings,
         </summary>
       {importSummary.runtimeSettingReadiness && (
         <div className="import-correlation-section">
-          <h4>Migration Readiness</h4>
+          <h4>Migration readiness</h4>
           <p>{controller.runtimeSettingReadinessSummary}</p>
           {importSummary.runtimeSettingReadiness.blocking_settings.length > 0 && (
             <div className="import-correlation-list">
@@ -509,7 +514,7 @@ export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings,
                   <strong>{formatRuntimeSettingStatusLabel(entry.status)}: {entry.area}</strong>
                   <span>{entry.concept}</span>
                   <span>{entry.runtime_files.length > 0 ? entry.runtime_files.join(', ') : 'No runtime file recorded'}</span>
-                  {getImportedRuntimeSectionId(entry.area) && <div className="replay-panel-actions" style={{ marginTop: 12, justifyContent: 'flex-start', flexWrap: 'wrap' }}><button className="btn btn-secondary btn-sm" type="button" onClick={() => onOpenRuntimeSettings(entry.area)}>{`Open ${entry.area} Settings`}</button></div>}
+                  {getImportedRuntimeSectionId(entry.area) && <div className="replay-panel-actions" style={{ marginTop: 12, justifyContent: 'flex-start', flexWrap: 'wrap' }}><button className="btn btn-secondary btn-sm" type="button" onClick={() => onOpenRuntimeSettings(entry.area)}>{formatParityAreaButtonLabel(entry.area)}</button></div>}
                 </div>
               ))}
             </div>
@@ -527,7 +532,7 @@ export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings,
                 <strong>{formatRuntimeSettingStatusLabel(entry.status)}: {entry.area}</strong>
                 <span>{entry.concept}</span>
                 <span>{entry.runtime_files.length > 0 ? entry.runtime_files.join(', ') : 'No runtime file recorded'}</span>
-                {getImportedRuntimeSectionId(entry.area) && <div className="replay-panel-actions" style={{ marginTop: 12, justifyContent: 'flex-start', flexWrap: 'wrap' }}><button className="btn btn-secondary btn-sm" type="button" onClick={() => onOpenRuntimeSettings(entry.area)}>{`Open ${entry.area} Settings`}</button></div>}
+                {getImportedRuntimeSectionId(entry.area) && <div className="replay-panel-actions" style={{ marginTop: 12, justifyContent: 'flex-start', flexWrap: 'wrap' }}><button className="btn btn-secondary btn-sm" type="button" onClick={() => onOpenRuntimeSettings(entry.area)}>{formatParityAreaButtonLabel(entry.area)}</button></div>}
               </div>
             ))}
           </div>

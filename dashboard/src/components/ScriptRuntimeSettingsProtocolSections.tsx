@@ -617,7 +617,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                 ...script.config.web_runtime,
                 content_checks: [...(script.config.web_runtime?.content_checks || []), { text: '', scope: 'any_response', fail_if_found: true }],
               })}
-              rowClassName="form-grid"
+              rowClassName="form-grid runtime-repeat-card"
               addButtonClassName="btn btn-secondary"
             />
           </div>
@@ -734,7 +734,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                 ...script.config.web_runtime,
                 network_profiles: next,
               })}
-              rowClassName="form-grid"
+              rowClassName="form-grid runtime-repeat-card"
               addButtonClassName="btn btn-secondary"
               removeButtonClassName="btn btn-ghost"
             />

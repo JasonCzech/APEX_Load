@@ -5,6 +5,7 @@ import { scriptDataUsage, type DataAliasUsage } from './scriptDataUsageModel'
 import { parameterReadsDataset } from './dslParameterCatalog'
 import { normalizeParameterDataLookup } from './scriptEditorImportModel'
 import { useAnchoredPopover } from './ux/useAnchoredPopover'
+import { parameterOptionLabel } from './parameterChoiceCopy'
 import './ux/ux.css'
 
 type ScriptParameter = NonNullable<ScriptDefinition['parameters']>[number]
@@ -13,7 +14,7 @@ function describeParameterRule(parameter: ScriptParameter): string {
   if (parameter.same_line_as) {
     return `Same row as ${parameter.same_line_as}`
   }
-  const selection = parameter.selection || 'sequential'
+  const selection = parameterOptionLabel('selection', parameter.selection || 'sequential')
   const update = parameter.update === 'once'
     ? 'Once per VUser'
     : parameter.update === 'each_occurrence'

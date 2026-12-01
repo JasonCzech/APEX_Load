@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from 'react'
 import type { HTTPQUICConfig } from '../types/scripts'
+import { DurationHint } from './MillisecondsInput'
 import { ScriptValueInheritText } from './runtime-settings/inheritedScriptValue'
 import { useInheritedScriptValueAt, useInheritsUnknownScriptValue } from './runtime-settings/inheritedScriptValueState'
 import { inheritLabel } from './runtimeFieldParsers'
@@ -67,6 +68,7 @@ export function HTTPQUICSettingsFields({ value, inherited, overrideLayer = inher
               const raw = event.target.value
               onChange({ [field]: raw === '' ? undefined : Number(raw) })
             }} />
+          <DurationHint valueMs={current} />
           {!companionRail && <small id={`${id}-${field}-hint`}>{hint}</small>}
           {issue && <small id={`${id}-${field}-error`} className="http-quic-error" role="alert">{issue}</small>}
         </label>)

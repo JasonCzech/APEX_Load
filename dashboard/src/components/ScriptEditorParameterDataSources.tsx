@@ -356,6 +356,7 @@ export function ParameterDataEditor({
             searchable
             sortable
             virtualizeAbove={50}
+            hideUnfilteredRowCount
             scrollRequest={scrollRequest}
             resetToken={effectiveGridResetToken}
             shouldCommitOnUnmount={cellDraftContext?.canCommitDatasetOnUnmount

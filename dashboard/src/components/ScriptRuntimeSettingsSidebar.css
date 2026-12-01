@@ -21,10 +21,10 @@
 .runtime-overview-stack { display: flex; flex-direction: column; gap: 10px; }
 .runtime-configured-groups { display: flex; flex-direction: column; gap: 10px; }
 .runtime-configured-group { display: flex; flex-direction: column; gap: 6px; }
-.runtime-configured-group-title { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+.runtime-configured-group-title { margin: 0; font-size: 11px; font-weight: 600; text-transform: var(--label-case, none); letter-spacing: var(--label-tracking, 0.02em); color: var(--text-muted); }
 .runtime-configured-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.runtime-configured-item { padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-secondary); }
-.runtime-configured-item-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; }
+.runtime-configured-item { padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-control, 6px); background: var(--bg-secondary); min-width: 0; }
+.runtime-configured-item-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; font-size: 12px; }
 .runtime-configured-link { padding: 0; font-weight: 600; font-size: 12px; text-align: left; }
-.runtime-configured-value { font-size: 12px; color: var(--text-primary); font-weight: 500; text-align: right; word-break: break-word; }
+.runtime-configured-value { font-size: 12px; color: var(--text-primary); font-weight: 500; text-align: right; word-break: normal; overflow-wrap: anywhere; max-width: 100%; }
 .companion-help-updated-cue { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border)); border-radius: 6px; background: color-mix(in srgb, var(--accent) 8%, transparent); font-size: 12px; color: var(--text-primary); }

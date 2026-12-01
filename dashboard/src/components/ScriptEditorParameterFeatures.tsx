@@ -6,7 +6,7 @@ import {
   sanitizeVarName,
   type JsonStringOccurrence,
 } from './scriptEditorUtils'
-import { PARAMETER_CHOICE_DEFINITIONS } from './parameterChoiceCopy'
+import { formatParameterTypeLabel, PARAMETER_CHOICE_DEFINITIONS, parameterOptionLabel } from './parameterChoiceCopy'
 import { canonicalParameterType, parameterReadsDataset, parameterUsesInlineValues } from './dslParameterCatalog'
 import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
 import {
@@ -89,7 +89,7 @@ export function ParameterSidebar({
             : 'Requires at least two compatible inline .dat or .csv sources with matching strategies and no unbound or directly referenced columns'}
           type="button"
         >
-          Merge source files
+          Merge compatible sources
         </button>
       </div>
       {parameters.length === 0 ? (
@@ -168,14 +168,14 @@ export function SelectedParameterDetails({ parameter, referenceLines, usages, da
     ? `${inlineCount} inline ${inlineCount === 1 ? 'value' : 'values'}`
     : parameterReadsDataset(parameter, FALLBACK_DSL_PARAMETER_CATALOG) && parameter.data_source
       ? `${parameter.data_source}.${parameter.column || ''}`
-      : `${parameter.type} generator`
+      : `${formatParameterTypeLabel(parameter.type)} generator`
   return <section className="selected-parameter-details" aria-label={`Parameter ${parameter.name}`}>
-    <h2 tabIndex={-1} data-inspector-focus>{parameter.name} <small>{parameter.type}</small></h2>
+    <h2 tabIndex={-1} data-inspector-focus>{parameter.name} <small>{formatParameterTypeLabel(parameter.type)}</small></h2>
     <p>Current draft definition</p>
     <dl className="sidebar-definition">
       <dt>Value source</dt><dd>{valueSourceText}</dd>
       <dt>Refresh cadence</dt><dd>{parameter.update === 'once' ? 'Once per virtual user' : parameter.update === 'each_occurrence' ? 'Every template reference' : 'Each iteration'}</dd>
-      <dt>Allocation</dt><dd>{parameter.same_line_as ? `Same row as ${parameter.same_line_as}` : parameter.selection || 'Sequential'}</dd>
+      <dt>Allocation</dt><dd>{parameter.same_line_as ? `Same row as ${parameter.same_line_as}` : parameterOptionLabel('selection', !parameter.selection || parameter.selection === 'default' ? 'sequential' : parameter.selection)}</dd>
       {dataInfo && <><dt>Dataset</dt><dd>{dataInfo.fileName}{dataInfo.rows !== null ? ` · ${dataInfo.rows} rows` : ''}</dd></>}
     </dl>
     <button type="button" className="btn btn-sm btn-primary" onClick={onEditInDataTab}>Edit in Parameters →</button>
@@ -395,7 +395,7 @@ export function ExistingParameterDialog({
                   >
                     <span className="parameter-choice-option-heading">
                       <strong>{name}</strong>
-                      <span className="cell-mono">{parameter.type || 'list'}</span>
+                      <span className="cell-mono">{formatParameterTypeLabel(parameter.type)}</span>
                     </span>
                     <span>{summary}</span>
                     <span className="cell-mono">{`{{param.${name}}}`}</span>

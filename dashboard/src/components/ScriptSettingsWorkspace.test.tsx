@@ -33,6 +33,10 @@ describe('settings workspace review regressions', () => {
     act(() => (container.querySelector('[type="checkbox"]') as HTMLInputElement).click())
     expect(onChange).toHaveBeenLastCalledWith(0)
     act(() => root.render(<RuntimeCountLimit label="Iterations" value={0} onChange={onChange} help="Per user" />))
+    const input = container.querySelector<HTMLInputElement>('input[type="number"]')!
+    expect(input.disabled).toBe(true)
+    expect(input.placeholder).toBe('Unlimited')
+    expect(input.value).toBe('')
     act(() => (container.querySelector('[type="checkbox"]') as HTMLInputElement).click())
     expect(onChange).toHaveBeenLastCalledWith(7)
   })
@@ -52,6 +56,7 @@ describe('settings workspace review regressions', () => {
     expect(container.textContent).toContain('may reflect an earlier draft')
 
     const table = container.querySelector('table.debug-parameter-sources-table')!
+    expect(Array.from(table.querySelectorAll('tbody tr:first-child td')).map(el => el.getAttribute('data-label'))).toEqual(['Value source', 'Refresh', 'Allocation'])
     const names = () => Array.from(table.querySelectorAll('tbody tr th[scope="row"]')).map(el => el.textContent)
     expect(names()).toEqual(['password', 'account_id', 'nonce'])
 

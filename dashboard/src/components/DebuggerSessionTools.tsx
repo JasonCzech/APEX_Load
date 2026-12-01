@@ -12,6 +12,7 @@ import { compareRuns, eventLocation, readProfiles, safeProfile, variablesAt, typ
 import { buildMultiVUserRunDiff, findConcurrencyOnlyFailures } from './debugConcurrencySummaryModel'
 import { formatConcurrencyVUserLabel } from './debugConcurrencyModel'
 import { debugRunConfiguration } from './debugRunConfigurationModel'
+import { formatParameterTypeLabel } from './parameterChoiceCopy'
 import { omitUnavailableReplayReport, RUNTIME_VARIABLE_EVIDENCE_UNAVAILABLE } from './runtimeVariableEvidence'
 import BrowserReplayDebugger from './BrowserReplayDebugger'
 import LazyLoadBoundary from './LazyLoadBoundary'
@@ -34,6 +35,12 @@ import { appliedReplayExtractions } from './replayExtractionValues'
 import { ReplayExtractions } from './ReplayExtractions'
 import { placeSteps, stepOutputs } from './referenceScopeModel'
 import { isCredentialLocatorName, isSensitiveCredentialPreviewHeader, isSensitiveCredentialPreviewName } from './credentialPreviewPolicy'
+
+function formatWatchTypeChipLabel(type: string): string {
+  if (type === 'var') return 'Variable'
+  if (type === 'param') return 'Parameter'
+  return formatParameterTypeLabel(type)
+}
 
 function collectScriptAuthoredVariables(script?: ScriptDefinition): Map<string, string> {
   const result = new Map<string, string>()
@@ -66,7 +73,7 @@ function collectScriptParameters(script?: ScriptDefinition): Map<string, { confi
       ? 'Inline values'
       : readsDataset && parameter.data_source
         ? `Data source (${parameter.data_source}${parameter.column ? `.${parameter.column}` : ''})`
-        : `${paramType} generator`
+        : `${formatParameterTypeLabel(paramType)} generator`
     let configuredValue: string | undefined
     if (protectedParam) {
       configuredValue = '[REDACTED]'
@@ -84,7 +91,7 @@ function collectScriptParameters(script?: ScriptDefinition): Map<string, { confi
     } else if (canonicalType === 'current_iteration' || canonicalType === 'vuser_id') {
       configuredValue = '1'
     } else if (parameter.type) {
-      configuredValue = `Generated (${parameter.type})`
+      configuredValue = `Generated (${formatParameterTypeLabel(parameter.type)})`
     }
     result.set(key, { configuredValue, provenance, type: paramType })
   }
@@ -186,18 +193,21 @@ export function DebugVariableWatches({ events, seed, latest, selected, onSelect,
   })()
   const activeSelectedTypes = selectedTypes.filter(type => availableTypes.includes(type))
   const names = allCandidateNames
-    .filter(name => (activeSelectedTypes.length === 0 || activeSelectedTypes.includes(variableTypeForName(name))) && `${name} ${variableTypeForName(name)} ${displayValueForName(name) ?? ''} ${scriptParameters.get(name)?.provenance ?? ''} ${authoredVariables.get(name) ?? ''}`.toLowerCase().includes(search.toLowerCase()) && (!changedOnly || changedAtExecution(name)))
+    .filter(name => {
+      const varType = variableTypeForName(name)
+      return (activeSelectedTypes.length === 0 || activeSelectedTypes.includes(varType)) && `${name} ${varType} ${formatWatchTypeChipLabel(varType)} ${displayValueForName(name) ?? ''} ${scriptParameters.get(name)?.provenance ?? ''} ${authoredVariables.get(name) ?? ''}`.toLowerCase().includes(search.toLowerCase()) && (!changedOnly || changedAtExecution(name))
+    })
     .sort((a, b) => Number(pinned.includes(b)) - Number(pinned.includes(a)) || a.localeCompare(b))
   if (evidenceUnavailable) return <section aria-label="Variable watches" className="debug-watch-panel" data-table-pagination="off"><p role="status">{RUNTIME_VARIABLE_EVIDENCE_UNAVAILABLE}</p></section>
   return <section aria-label="Variable watches" className="debug-watch-panel" data-table-pagination="off">
-    <div className="debug-session-tools"><label>Values at<select value={scope} onChange={e => changeMode(e.target.value as RuntimeInspectionMode)}><option value="current">Current paused state</option><option value="retained">Retained history</option><option value="selected" disabled={selected == null}>Selected execution (after)</option></select></label>{showWatchTable && <><label>Search variables<input value={search} onChange={e => setSearch(e.target.value)} /></label><div className="debug-watch-type-filter ux-segmented-control" role="group" aria-label="Filter by parameter or variable type"><span className="debug-watch-type-filter-label">Type</span><button type="button" className={`ux-segmented-item debug-watch-type-chip${activeSelectedTypes.length === 0 ? ' active' : ''}`} aria-pressed={activeSelectedTypes.length === 0} onClick={() => setSelectedTypes([])}>All types</button>{availableTypes.map(type => { const isSelected = activeSelectedTypes.includes(type); return <button key={type} type="button" className={`ux-segmented-item debug-watch-type-chip${isSelected ? ' active' : ''}`} aria-pressed={isSelected} onClick={() => setSelectedTypes(prev => { const base = prev.filter(item => availableTypes.includes(item)); return base.includes(type) ? base.filter(item => item !== type) : [...base, type] })}>{type}</button> })}</div>{scope !== 'current' && <label><input type="checkbox" checked={changedOnly} onChange={e => setChangedOnly(e.target.checked)} />Changed at this execution</label>}</>}</div>
+    <div className="debug-session-tools"><label>Values at<select value={scope} onChange={e => changeMode(e.target.value as RuntimeInspectionMode)}><option value="current">Current paused state</option><option value="retained">Retained history</option><option value="selected" disabled={selected == null}>Selected execution (after)</option></select></label>{showWatchTable && <><label>Search variables<input value={search} onChange={e => setSearch(e.target.value)} /></label><div className="debug-watch-type-filter ux-segmented-control" role="group" aria-label="Filter by parameter or variable type"><span className="debug-watch-type-filter-label">Type</span><button type="button" className={`ux-segmented-item debug-watch-type-chip${activeSelectedTypes.length === 0 ? ' active' : ''}`} aria-pressed={activeSelectedTypes.length === 0} onClick={() => setSelectedTypes([])}>All types</button>{availableTypes.map(type => { const isSelected = activeSelectedTypes.includes(type); return <button key={type} type="button" className={`ux-segmented-item debug-watch-type-chip${isSelected ? ' active' : ''}`} aria-pressed={isSelected} onClick={() => setSelectedTypes(prev => { const base = prev.filter(item => availableTypes.includes(item)); return base.includes(type) ? base.filter(item => item !== type) : [...base, type] })}>{formatWatchTypeChipLabel(type)}</button> })}</div>{scope !== 'current' && <label><input type="checkbox" checked={changedOnly} onChange={e => setChangedOnly(e.target.checked)} />Changed at this execution</label>}</>}</div>
     {scope === 'current' && snapshot ? <DebugRuntimeStateEvidence snapshot={snapshot} canInspectFrame={canInspectFrame} onInspectFrame={onInspectFrame} /> : null}
     {scope === 'current' && !snapshot && !showPreRunTable ? <p role="status">{currentReason}</p> : null}
     {showWatchTable && <>
     {scope !== 'current' && <p role="status">Retained history · {scope === 'selected' && selected != null && events[selected] ? `After ${eventLocation(events[selected])}` : completed ? 'Final historical values' : 'Reconstructed from session inputs and retained extractions'} · This is historical evidence, not current engine state. Values omitted from retained evidence cannot be reconstructed.</p>}
     {scope !== 'current' && historyIncomplete && <p role="status">Execution evidence may be incomplete; variable origins and changes are unavailable.{incompleteValuesUnverified ? ' Reconstructed values are unverified and may be stale.' : ''}</p>}
     <div className="debug-watch-table-scroll" role="region" aria-label="Variable values and provenance" tabIndex={0}>
-    <table className="debug-watch-table" data-table-pagination="off"><caption className="sr-only">Variable values and provenance</caption><colgroup><col className="debug-watch-column-action" /><col className="debug-watch-column-name" /><col className="debug-watch-column-value" /><col className="debug-watch-column-changed" /></colgroup><thead><tr><th scope="col">Watch</th><th scope="col">Name / namespace</th><th scope="col">Value</th><th scope="col">Last changed</th></tr></thead><tbody>{names.map(name => {
+    <table className="debug-watch-table" data-table-pagination="off"><caption className="sr-only">Variable values and provenance</caption><colgroup><col className="debug-watch-column-action" /><col className="debug-watch-column-name" /><col className="debug-watch-column-value" /><col className="debug-watch-column-changed" /></colgroup><thead><tr><th scope="col"><span className="sr-only">Watch</span></th><th scope="col">Name / namespace</th><th scope="col">Value</th><th scope="col">Last changed</th></tr></thead><tbody>{names.map(name => {
       const changed = lastChanged.get(name) ?? -1
       const runtimeVal = valueForName(values, name) ?? ((!finalValuesRecorded || showPreRunTable) ? valueForName(seed, name) : undefined)
       const paramInfo = scriptParameters.get(name)
@@ -205,7 +215,17 @@ export function DebugVariableWatches({ events, seed, latest, selected, onSelect,
       const value = runtimeVal !== undefined ? runtimeVal : paramInfo?.configuredValue
       const originKnown = !historyIncomplete && scope !== 'current' && valueForName(reconstructed, name) !== undefined && reconstructed[name] === runtimeVal
       const rowChanged = changedAtExecution(name)
-      return <tr key={name} className={rowChanged ? 'is-changed' : undefined}><td><button type="button" className="debug-watch-pin-btn" aria-label={`Pin ${name}`} title={pinned.includes(name) ? 'Unpin' : 'Pin'} aria-pressed={pinned.includes(name)} onClick={() => setPinned(p => p.includes(name) ? p.filter(n => n !== name) : [...p, name])}>{pinned.includes(name) ? '★' : '☆'}</button></td><th scope="row">{paramInfo && onSelectParameter ? <button type="button" className="link-button debug-watch-param-link" onClick={() => onSelectParameter(paramShortName)}>{name}</button> : name}<small><span className="ux-type-chip">{paramInfo ? `param · ${paramInfo.type}` : name.includes('.') ? name.split('.')[0] : 'var'}</span></small></th><td>{value === undefined ? <span className="debug-watch-unset" title="Not resolved yet">—<span className="sr-only"> Not available</span></span> : <code>{value === '' ? '(empty)' : value}</code>}{rowChanged && <small>Changed</small>}</td><td>{originKnown && changed >= 0 ? <button type="button" onClick={() => onSelect(changed)}>{events[changed].action_name} · {eventLocation(events[changed])}</button> : (originKnown || showPreRunTable) && valueForName(seed, name) !== undefined && valueForName(seed, name) === value ? 'Session input' : paramInfo ? paramInfo.provenance : authoredVariables.has(name) && runtimeVal === undefined ? authoredVariables.get(name)! : 'Unknown / not retained'}</td></tr>
+      const valueDisplay = value === undefined ? undefined : value === '' ? '(empty)' : value
+      const originLabel = originKnown && changed >= 0
+        ? `${events[changed].action_name} · ${eventLocation(events[changed])}`
+        : (originKnown || showPreRunTable) && valueForName(seed, name) !== undefined && valueForName(seed, name) === value
+          ? 'Session input'
+          : paramInfo
+            ? paramInfo.provenance
+            : authoredVariables.has(name) && runtimeVal === undefined
+              ? authoredVariables.get(name)!
+              : 'Unknown / not retained'
+      return <tr key={name} className={rowChanged ? 'is-changed' : undefined}><td><button type="button" className="debug-watch-pin-btn" aria-label={`Pin ${name}`} title={pinned.includes(name) ? 'Unpin' : 'Pin'} aria-pressed={pinned.includes(name)} onClick={() => setPinned(p => p.includes(name) ? p.filter(n => n !== name) : [...p, name])}>{pinned.includes(name) ? '★' : '☆'}</button></td><th scope="row" title={name}>{paramInfo && onSelectParameter ? <button type="button" className="link-button debug-watch-param-link" onClick={() => onSelectParameter(paramShortName)}>{name}</button> : name}<small><span className="ux-type-chip">{paramInfo ? `param · ${formatParameterTypeLabel(paramInfo.type)}` : name.includes('.') ? name.split('.')[0] : 'var'}</span></small></th><td title={valueDisplay ?? 'Not resolved yet'}>{valueDisplay === undefined ? <span className="debug-watch-unset" title="Not resolved yet">—<span className="sr-only"> Not available</span></span> : <code>{valueDisplay}</code>}{rowChanged && <small>Changed</small>}</td><td title={originLabel}>{originKnown && changed >= 0 ? <button type="button" onClick={() => onSelect(changed)}>{originLabel}</button> : originLabel}</td></tr>
     })}</tbody></table></div>{!names.length && <p>No variables match this view.</p>}
     {scope !== 'current' && <details><summary>Values as JSON</summary><SnapshotBodyPreview body={JSON.stringify(values, null, 2)} headers={{ 'Content-Type': 'application/json' }} /></details>}
     </>}

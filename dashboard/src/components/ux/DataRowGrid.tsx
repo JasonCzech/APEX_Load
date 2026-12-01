@@ -64,6 +64,8 @@ interface DataRowGridProps {
   sortable?: boolean
   /** Virtualizes body rows when filtered/sorted row count exceeds this threshold. */
   virtualizeAbove?: number
+  /** Omit the redundant unfiltered row count badge when a parent header already shows row totals. */
+  hideUnfilteredRowCount?: boolean
   /** Scrolls the matching row index (0-based in `rows`) into view when `token` changes. */
   scrollRequest?: { row: number; token: number } | null
   /** Optional UI label overrides for search, filter, column headers and cells. */
@@ -123,7 +125,7 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
 export default function DataRowGrid({
   label, columns, rows, firstRowNumber = 1, detailsLabel = 'Row details', disabled = false, emptyMessage, markEmpty = false,
   maxColumns, onCellCommit, onAddRows, onAddColumn, onRemoveColumn, rowActions,
-  virtualizeAbove, scrollRequest, searchable = false, sortable = false, labels,
+  virtualizeAbove, hideUnfilteredRowCount = false, scrollRequest, searchable = false, sortable = false, labels,
   onPasteCells, parsePaste, onRenameColumn, maskedColumns,
   columnLabels, highlightedColumns, columnActions, onCellDraftChange, noRowsMessage, fillPane = false, resetToken, shouldCommitOnUnmount, initialDrafts,
 }: DataRowGridProps) {
@@ -823,9 +825,11 @@ export default function DataRowGrid({
           ))}
         </select>
       </label>
-      <span className="data-grid-search-count">
-        {query.trim() ? `${view.length}/${rows.length} rows` : `${rows.length} ${rows.length === 1 ? 'row' : 'rows'}`}
-      </span>
+      {(query.trim() || !hideUnfilteredRowCount) && (
+        <span className="data-grid-search-count">
+          {query.trim() ? `${view.length}/${rows.length} rows` : `${rows.length} ${rows.length === 1 ? 'row' : 'rows'}`}
+        </span>
+      )}
       {query.trim() && (
         <button type="button" className="btn btn-sm btn-ghost" onClick={() => setQuery('')}>
           Clear search

@@ -87,7 +87,7 @@ export const PARAMETER_GROUP_LABELS: Record<DslParameterFieldGroup, string> = {
   selection: 'Values and selection',
   allocation: 'Allocation',
   generation: 'Generated value',
-  format: 'Format',
+  format: 'Date & time format',
   source_owned: 'Imported behavior',
 }
 
@@ -95,4 +95,29 @@ export const PARAMETER_ENUM_DEFAULTS: Record<string, string> = {
   update: 'each_iteration',
   selection: 'sequential',
   on_exhaustion: 'wrap',
+}
+
+const DATASET_FILE_TYPE_LABELS: Readonly<Record<string, string>> = {
+  csv: 'CSV',
+  dat: 'DAT',
+  jsonl: 'JSONL',
+  file: 'File',
+  data_pool: 'Data pool',
+}
+
+const PARAMETER_TYPE_ALIASES: Readonly<Record<string, string>> = {
+  hostname: 'host',
+}
+
+/** Format a script parameter type code into human-readable sentence case (e.g. random_number -> Random number). */
+export function formatParameterTypeLabel(type?: string | null): string {
+  const normalized = (type || 'list').trim().toLowerCase()
+  const canonical = PARAMETER_TYPE_ALIASES[normalized] ?? normalized
+  return parameterOptionLabel('type', canonical)
+}
+
+/** Format a dataset source file type code cleanly (CSV, DAT, JSONL, Data pool). */
+export function formatDatasetFileTypeLabel(type?: string | null): string {
+  const normalized = (type || 'csv').trim().toLowerCase()
+  return DATASET_FILE_TYPE_LABELS[normalized] ?? normalized.replace(/_/g, ' ')
 }

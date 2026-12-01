@@ -727,11 +727,11 @@ test('Companion Help | Agent persists across Author non-runtime tabs into Debug 
     await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${scopeQuery(workspace)}`)
     await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Author', exact: true }).click()
 
-    // Author Data and parameters keeps the right rail expanded with Parameters | Help | Agent.
+    // Author Data and parameters keeps the right rail expanded with Help | Agent (parameter selection lives in the center pane).
     await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
     const authorSidebar = page.locator('#script-details-panel')
     await expect(authorSidebar).toBeVisible()
-    await expect(authorSidebar.getByRole('tab', { name: 'Parameters', exact: true })).toBeVisible()
+    await expect(authorSidebar.getByRole('tab', { name: 'Parameters', exact: true })).toHaveCount(0)
     await expect(authorSidebar.getByRole('tab', { name: 'Help', exact: true })).toBeVisible()
     await expect(authorSidebar.getByRole('tab', { name: 'Agent', exact: true })).toBeVisible()
 
@@ -745,6 +745,7 @@ test('Companion Help | Agent persists across Author non-runtime tabs into Debug 
 
     // Switch to DSL -> Full Script JSON -> click visible "error_handling" section and scrolled "base_url" field inside real CodeMirror -> Help explains each via /api/v1/dsl/help-catalog.
     await page.getByRole('tab', { name: 'DSL', exact: true }).click()
+    await expect(authorSidebar.getByRole('tab', { name: 'Parameters', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Full Script JSON', exact: true }).click()
     await authorSidebar.getByRole('tab', { name: 'Help', exact: true }).click()
     await page.locator('.script-code-editor .cm-content').getByText('"error_handling"', { exact: true }).first().click()

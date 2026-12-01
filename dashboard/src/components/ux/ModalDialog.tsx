@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useId, useRef } from 'react'
+import { type FormEventHandler, type ReactNode, type RefObject, useCallback, useId, useRef } from 'react'
 import { useModalDialog } from '../../hooks/useModalDialog'
 import { dialogBackdropProps } from '../dialogBackdropProps'
 import { confirmAction } from './confirmAction'
@@ -18,6 +18,10 @@ export interface ModalDialogProps {
   discardTitle?: string
   discardConfirmLabel?: string
   returnFocusSelector?: string
+  initialFocusRef?: RefObject<HTMLElement | null>
+  ariaLabel?: string
+  dataTestId?: string
+  onSubmit?: FormEventHandler<HTMLFormElement>
   onClose: () => void
   footer?: ReactNode
   headerActions?: ReactNode
@@ -40,6 +44,10 @@ export default function ModalDialog({
   discardTitle = 'Discard changes',
   discardConfirmLabel = 'Discard',
   returnFocusSelector,
+  initialFocusRef,
+  ariaLabel,
+  dataTestId,
+  onSubmit,
   onClose,
   footer,
   headerActions,
@@ -77,7 +85,7 @@ export default function ModalDialog({
   useModalDialog({
     dialogRef,
     enabled: open,
-    initialFocusRef: closeButtonRef,
+    initialFocusRef: initialFocusRef ?? closeButtonRef,
     returnFocusSelector,
     onClose: () => { void requestClose() },
   })
@@ -86,6 +94,38 @@ export default function ModalDialog({
 
   const Heading = headerTag
 
+  const content = (
+    <>
+      <header className="ux-modal-header">
+        <div className="ux-modal-heading">
+          <Heading id={titleId} className="ux-modal-title">{title}</Heading>
+          {subtitle && <p id={subtitleId} className="ux-modal-subtitle">{subtitle}</p>}
+        </div>
+        <div className="ux-modal-header-actions">
+          {headerActions}
+          <button
+            ref={closeButtonRef}
+            type="button"
+            className="btn btn-sm btn-ghost"
+            disabled={busy}
+            aria-label={closeLabel}
+            onClick={() => { void requestClose() }}
+          >
+            {closeLabel}
+          </button>
+        </div>
+      </header>
+      <div className={`ux-modal-body${bodyClassName ? ` ${bodyClassName}` : ''}`}>
+        {children}
+      </div>
+      {footer && (
+        <footer className="ux-modal-footer">
+          {footer}
+        </footer>
+      )}
+    </>
+  )
+
   return (
     <DialogLayer>
       <div className="ux-modal-backdrop" {...dialogBackdropProps(() => { void requestClose() })}>
@@ -93,37 +133,19 @@ export default function ModalDialog({
           ref={dialogRef}
           role="dialog"
           aria-modal="true"
-          aria-labelledby={titleId}
+          aria-label={ariaLabel || undefined}
+          aria-labelledby={ariaLabel ? undefined : titleId}
           aria-describedby={subtitle ? subtitleId : undefined}
           aria-busy={busy || undefined}
+          data-testid={dataTestId}
           className={`ux-modal-dialog ux-modal-dialog--${size}${className ? ` ${className}` : ''}`}
         >
-          <header className="ux-modal-header">
-            <div className="ux-modal-heading">
-              <Heading id={titleId} className="ux-modal-title">{title}</Heading>
-              {subtitle && <p id={subtitleId} className="ux-modal-subtitle">{subtitle}</p>}
-            </div>
-            <div className="ux-modal-header-actions">
-              {headerActions}
-              <button
-                ref={closeButtonRef}
-                type="button"
-                className="btn btn-sm btn-ghost"
-                disabled={busy}
-                aria-label={closeLabel}
-                onClick={() => { void requestClose() }}
-              >
-                {closeLabel}
-              </button>
-            </div>
-          </header>
-          <div className={`ux-modal-body${bodyClassName ? ` ${bodyClassName}` : ''}`}>
-            {children}
-          </div>
-          {footer && (
-            <footer className="ux-modal-footer">
-              {footer}
-            </footer>
+          {onSubmit ? (
+            <form className="ux-modal-form" onSubmit={onSubmit}>
+              {content}
+            </form>
+          ) : (
+            content
           )}
         </div>
       </div>

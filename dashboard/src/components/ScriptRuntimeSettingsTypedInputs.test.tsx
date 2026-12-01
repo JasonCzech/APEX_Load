@@ -129,7 +129,7 @@ describe('Author list and pair inputs typed one key at a time', () => {
   })
 
   it('stores two proxy bypass hosts typed with Enter', () => {
-    mount(script('http', { http: { proxy: {} } }), props => <HttpTransportRuntimeSection {...props} httpTransportTabs={['proxy']} />)
+    mount(script('http', { http: { proxy_mode: 'custom', proxy: {} } }), props => <HttpTransportRuntimeSection {...props} httpTransportTabs={['proxy']} />)
     typeKeys(byPlaceholder<HTMLTextAreaElement>('localhost\n*.internal.example.com'), 'localhost\n*.corp.test')
     expect(latest.config.http?.proxy?.no_proxy).toEqual(['localhost', '*.corp.test'])
   })

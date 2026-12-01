@@ -1,6 +1,7 @@
 import SecretBoundValuesEditor from './SecretBoundValuesEditor'
 import { boundValueDraftsIssue, toBoundValues, type BoundValueDraft } from './secretBoundValues'
-import DialogLayer from './ux/DialogLayer'
+import ModalDialog from './ux/ModalDialog'
+import { sharedAssetsHrefWithReturn } from './sharedAssetsNavigation'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { useApi } from '../hooks/useApi'
@@ -9,8 +10,6 @@ import { type ProjectSecretMetadata, type ProjectSecretStatus, type ProjectSecre
 import { type ScriptDefinition } from '../types/scripts'
 import type { ScriptAuthoringBaseline } from '../types/storedContent'
 import { getErrorMessage } from '../utils/errorUtils'
-import { useModalDialog } from '../hooks/useModalDialog'
-import { dialogBackdropProps } from './dialogBackdropProps'
 import {
   collisionSafeSecretName,
   isValidSecretBindingName,
@@ -160,10 +159,12 @@ export default function ScriptSecretBindingsDialog({
 }: Props) {
   const api = useApi()
   const rebindDisabled = rebindDisabledByOwner || !authoringBaseline
-  const dialogRef = useRef<HTMLDivElement | null>(null)
-  const closeRef = useRef<HTMLButtonElement | null>(null)
   const titleId = useId()
-  const descriptionId = useId()
+  const secretsHref = sharedAssetsHrefWithReturn(
+    'secrets',
+    typeof window === 'undefined' ? '' : window.location.hash,
+    applicationId || undefined,
+  )
   const requestGenerationRef = useRef(0)
   const mutationScopeRef = useRef({ scriptId, projectId, applicationId, script })
   if (mutationScopeRef.current.scriptId !== scriptId || mutationScopeRef.current.projectId !== projectId
@@ -205,7 +206,6 @@ export default function ScriptSecretBindingsDialog({
     setReferencedNames(new Set()); createdNamesRef.current = new Set()
   }, [scriptId, projectId, applicationId])
   useLayoutEffect(() => { setBusyName('') }, [script])
-  useModalDialog({ dialogRef, initialFocusRef: closeRef, onClose })
 
   const draftSummaries = useMemo(() => scriptSecretReferenceSummaries(script), [script])
   const displayNames = useMemo(
@@ -579,25 +579,15 @@ export default function ScriptSecretBindingsDialog({
   }
 
   return (
-    <DialogLayer><div className="modal-overlay script-secret-bindings-overlay" {...dialogBackdropProps(onClose)}>
-      <div
-        ref={dialogRef}
-        className="modal modal-wide script-secret-bindings-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={descriptionId}
-      >
-        <div className="modal-header">
-          <div>
-            <h3 id={titleId}>Secret Bindings · {scriptName}</h3>
-            <p id={descriptionId} className="page-subtitle">
-              Script references select write-only values from the {applicationId ? 'application' : 'project'} vault. Reuse a name only when scripts should share one credential.
-            </p>
-          </div>
-          <button ref={closeRef} className="btn btn-sm btn-ghost" type="button" onClick={onClose}>Close</button>
-        </div>
-
+    <ModalDialog
+      open
+      title={`Secret bindings · ${scriptName}`}
+      subtitle={`Script references select write-only values from the ${applicationId ? 'application' : 'project'} vault. Reuse a name only when scripts should share one credential.`}
+      headerTag="h3"
+      size="lg"
+      className="script-secret-bindings-dialog"
+      onClose={onClose}
+    >
         {message && <p className="settings-notice" role="status">{message}</p>}
         {error && <p className="settings-error-inline" role="alert">{error}</p>}
         {reconciliation}
@@ -642,7 +632,11 @@ export default function ScriptSecretBindingsDialog({
                   {missingBoundValueNames(binding).length > 0 && (
                     <p className="script-secret-shared-warning">
                       Missing bound value{missingBoundValueNames(binding).length === 1 ? '' : 's'}: {missingBoundValueNames(binding).join(', ')}
-                      {binding.configured ? '. Add it in Shared assets → Secrets with Edit bound values.' : '. Add it when you create the secret.'}
+                      {binding.configured ? (
+                        <>
+                          . Add it in <a href={secretsHref}>Shared assets → Secrets</a> with Edit bound values.
+                        </>
+                      ) : '. Add it when you create the secret.'}
                     </p>
                   )}
                   {shared && (
@@ -844,7 +838,6 @@ export default function ScriptSecretBindingsDialog({
             )
           })}
         </div>
-      </div>
-    </div></DialogLayer>
+    </ModalDialog>
   )
 }

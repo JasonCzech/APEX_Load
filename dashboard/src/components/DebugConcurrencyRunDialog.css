@@ -1,19 +1,8 @@
-.concurrency-debug-dialog {
-  width: min(680px, calc(100vw - 40px));
-  max-height: calc(100vh - 48px);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.concurrency-debug-dialog .project-modal-header,
-.concurrency-debug-dialog .project-modal-actions {
-  flex: 0 0 auto;
+.ux-dialog-layer .ux-modal-dialog.concurrency-debug-dialog {
+  --ux-modal-width: 680px;
 }
 
 .concurrency-debug-body {
-  padding: 16px 20px;
-  overflow-y: auto;
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -22,7 +11,7 @@
   margin: 0 0 14px;
   padding: 10px 12px;
   border: 1px solid var(--warning-border, var(--border));
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--warning-soft, var(--bg-tertiary, var(--bg-primary)));
   color: var(--text-primary);
   font-size: 13px;
@@ -126,5 +115,5 @@
 
 .concurrency-debug-input:user-invalid,
 .concurrency-debug-input[aria-invalid='true'] {
-  border-color: var(--danger, #dc2626);
+  border-color: var(--danger);
 }

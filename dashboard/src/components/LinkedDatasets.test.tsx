@@ -120,6 +120,11 @@ describe('LinkedDatasetWorkspace', () => {
     expect(document.body.textContent).toContain('Data pool settings updated')
     expect(document.body.textContent).toContain(formatDateTime('2026-11-01T00:00:00Z'))
     expect(document.querySelector('.linked-dataset-strategy')?.getAttribute('data-datasource-field')).toBe('strategy')
+    expect(document.querySelector('.linked-dataset-strategy-row')).toBeNull()
+    const strategySelect = document.querySelector<HTMLSelectElement>('.linked-dataset-strategy select')!
+    const strategyLabel = document.querySelector<HTMLLabelElement>('.linked-dataset-strategy .field-label-with-help label')!
+    expect(strategyLabel.htmlFor).toBe(strategySelect.id)
+    expect(document.querySelector('.linked-dataset-strategy .field-label-with-help button')).toBeTruthy()
     const reads = document.querySelector('ul[aria-label="Columns this script reads"]')!
     expect([...reads.querySelectorAll('li')].map(item => item.textContent)).toEqual(['email In the data pool', 'tier In the data pool'])
     // Update columns takes the columns only; a rename has its own action.
@@ -342,7 +347,8 @@ describe('LinkedDatasetWorkspace switching links', () => {
     expect(document.body.textContent).toContain('disabled, skipped by runs')
     // Its only stored row is skipped, so a test or replay would be refused.
     expect(document.body.textContent).toContain('The data pool Customer accounts has no active rows.')
-    const select = Array.from(document.querySelectorAll('label')).find(label => label.textContent?.startsWith('Row strategy'))!.querySelector('select') as HTMLSelectElement
+    const strategyLabel = Array.from(document.querySelectorAll('label')).find(label => label.textContent?.startsWith('Row strategy'))!
+    const select = (strategyLabel.htmlFor ? document.getElementById(strategyLabel.htmlFor) : strategyLabel.querySelector('select')) as HTMLSelectElement
     await act(async () => {
       select.value = 'random'
       select.dispatchEvent(new Event('change', { bubbles: true }))

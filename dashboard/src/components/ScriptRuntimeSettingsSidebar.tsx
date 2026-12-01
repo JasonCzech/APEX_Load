@@ -13,11 +13,13 @@ import {
 import type { ScriptDefinition } from '../types/scripts'
 import { scriptUsesWebSocketSteps } from './runtimeSettingsModel'
 import {
+  canonicalRuntimeGroupDescription,
   catalogFieldsForScript,
   getCanonicalGroupForSection,
   type CanonicalRuntimeGroupId,
 } from './runtime-settings/canonicalRuntimeTaxonomy'
 import { catalogFieldDisplayValue, isWholeValueSensitiveCatalogField } from './runtime-settings/effectiveRuntimeConfigModel'
+import { runtimeSelectOptionLabel } from './runtime-settings/scenarioOverrideOptions'
 import type { HTTPTransportTabId, RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
 import { readConfigValueAtPath, withScriptFieldValue } from './scriptFieldPath'
 import type { ReplayOptionsState } from './scriptEditorState'
@@ -128,6 +130,7 @@ function SidebarSubsection({ title, text }: { title: string; text: string }) {
 }
 
 function renderSidebarOptionChoices(
+  fieldPath: string | undefined,
   options: readonly string[] | undefined,
   activeOption: string | undefined,
   notes: Readonly<Record<string, string>> | undefined,
@@ -139,7 +142,9 @@ function renderSidebarOptionChoices(
       <div className="utility-stack" data-testid="runtime-help-options">
         {options.map(option => {
           const isCurrent = activeOption === option
-          const optionLabel = option === '' ? 'Unset (default)' : option
+          const optionLabel = option === ''
+            ? 'Unset (default)'
+            : ((fieldPath ? runtimeSelectOptionLabel(fieldPath, option) : undefined) ?? option)
           const note = notes && Object.prototype.hasOwnProperty.call(notes, option) ? notes[option] : undefined
           return (
             <div
@@ -243,9 +248,12 @@ export function RuntimeSettingsConfigHelpBody({
       if (isUnsetConfigValue(authoredVal)) return []
       const fieldSensitive = isWholeValueSensitiveCatalogField(meta)
       const displayVal = fieldSensitive ? authoredVal : catalogFieldDisplayValue(meta, authoredVal)
+      const selectLabel = !fieldSensitive && typeof displayVal === 'string'
+        ? runtimeSelectOptionLabel(meta.path, displayVal)
+        : undefined
       const valueText = fieldSensitive
         ? 'Set'
-        : formatHelpValue(displayVal, meta.unit)
+        : selectLabel ?? formatHelpValue(displayVal, meta.unit)
       const label = runtimeConfigFieldDisplayLabel(meta.path) ?? meta.label
       return [{ field: meta, label, valueText }]
     })
@@ -337,7 +345,6 @@ export function RuntimeSettingsConfigHelpBody({
                 ))}
               </div>
             )}
-            {parityNotice}
           </div>
         ) : (
           <div className="utility-card runtime-help-card" data-testid="runtime-help-overview">
@@ -352,7 +359,7 @@ export function RuntimeSettingsConfigHelpBody({
             <p className="runtime-help-copy">
               {isImported
                 ? 'Compares runtime configuration extracted from the imported source bundle against APEX Load runtime settings.'
-                : group.description}
+                : canonicalRuntimeGroupDescription(group)}
             </p>
             <p className="utility-empty-state">
               {isImported
@@ -376,21 +383,24 @@ export function RuntimeSettingsConfigHelpBody({
   const richHelp = selectedField ? lookupConfigRichHelp(helpCatalog, selectedField.path) : undefined
 
   const title = scriptKeywordPath
-    ? (scriptKeywordHelp?.label || (scriptKeywordPath === 'protocol' ? 'Protocol' : 'DSL Schema Version'))
+    ? (scriptKeywordHelp?.label || (scriptKeywordPath === 'protocol' ? 'Protocol' : 'DSL schema version'))
     : (runtimeConfigFieldDisplayLabel(selectedField!.path) ?? selectedField!.label)
   const codePath = scriptKeywordPath ? `script.${scriptKeywordPath}` : selectedField!.path
   const currentValueDisplay = scriptKeywordPath
     ? (rawScriptValue || 'Unset')
     : sensitive
       ? (isUnsetConfigValue(rawValue) ? 'Not set' : 'Set')
-      : formatHelpValue(rawValue, selectedField!.unit, 'Unset (uses default)')
+      : (typeof rawValue === 'string' && rawValue !== '' ? runtimeSelectOptionLabel(selectedField!.path, rawValue) : undefined)
+        ?? formatHelpValue(rawValue, selectedField!.unit, 'Unset (uses default)')
   const defaultLabel = scriptKeywordPath ? 'Default' : 'Engine default'
   const defaultValueDisplay = scriptKeywordPath
     ? (scriptKeywordPath === 'version' ? '1.0' : 'http')
     : sensitive
       ? 'None (sensitive)'
       : selectedField!.default !== undefined
-        ? formatHelpValue(selectedField!.default, selectedField!.unit)
+        ? (typeof selectedField!.default === 'string' && selectedField!.default !== ''
+          ? runtimeSelectOptionLabel(selectedField!.path, selectedField!.default)
+          : undefined) ?? formatHelpValue(selectedField!.default, selectedField!.unit)
         : 'Protocol / automatic default'
   const rangeBounds = selectedField ? formatRangeBounds(selectedField) : null
   const whatItDoes = scriptKeywordPath
@@ -454,7 +464,7 @@ export function RuntimeSettingsConfigHelpBody({
 
       {implications && <SidebarSubsection title="Implications" text={implications} />}
 
-      {renderSidebarOptionChoices(choiceOptions, choiceActive, choiceNotes)}
+      {renderSidebarOptionChoices(scriptKeywordPath ? undefined : selectedField!.path, choiceOptions, choiceActive, choiceNotes)}
 
       <div className="utility-subsection">
         <div className="utility-inline-actions">
@@ -468,8 +478,6 @@ export function RuntimeSettingsConfigHelpBody({
           </button>
         </div>
       </div>
-
-      {parityNotice}
     </div>
   )
 }
@@ -643,7 +651,7 @@ function resolveDebugRuntimeFieldOverlay(
 
   if (overridePath === 'http.user_agent' && browserEmulationUserAgent(script.config)) {
     const emulated = browserEmulationUserAgent(script.config)!
-    return { updated: true, value: emulated.value, provenanceLabel: 'Script default', provenanceNote: emulated.note }
+    return { updated: true, value: emulated.value, provenanceLabel: 'Script value', provenanceNote: emulated.note }
   }
 
   if (isSessionOverridden(replayOptions.runtimeOverrides, overridePath, allowPacing)) {
@@ -702,7 +710,7 @@ function resolveDebugRuntimeFieldOverlay(
   if (inherited.provenance === 'script' || (rawScriptVal !== undefined && rawScriptVal !== null && rawScriptVal !== '')) {
     return {
       updated: false,
-      provenanceLabel: 'Script default',
+      provenanceLabel: 'Script value',
       provenanceNote: 'Inherited from the script runtime settings.',
     }
   }

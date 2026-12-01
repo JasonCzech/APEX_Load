@@ -12,6 +12,7 @@ import type {
 import type { ScriptParameterDefinition } from '../types/scripts'
 import { NON_OVERRIDABLE_FIELDS, hasParameterPatch } from './parameterPatch'
 import { canonicalParameterType, parameterReadsDataset, parameterUsesInlineValues } from './dslParameterCatalog'
+import { formatParameterTypeLabel, parameterOptionLabel } from './parameterChoiceCopy'
 
 export { hasParameterPatch }
 
@@ -216,7 +217,7 @@ export function describeParameterValue(parameter: ScriptParameterDefinition): st
     const source = parameter.data_source || 'data source'
     return parameter.column ? `${source} → ${parameter.column}` : source
   }
-  return parameter.type || 'list'
+  return formatParameterTypeLabel(parameter.type || 'list')
 }
 
 const PARAMETER_SELECTION_LABELS: Record<string, string> = {
@@ -231,11 +232,8 @@ const PARAMETER_UPDATE_LABELS: Record<string, string> = {
   each_occurrence: 'Each occurrence',
 }
 
-const PARAMETER_EXHAUSTION_LABELS: Record<string, string> = {
-  wrap: 'Wrap',
+const EXTRA_EXHAUSTION_LABELS: Record<string, string> = {
   abort: 'Abort',
-  error: 'Error',
-  last: 'Last value',
   random: 'Random value',
 }
 
@@ -256,7 +254,7 @@ export function describeParameterPolicy(parameter: ScriptParameterDefinition): s
     }
     if (parameter.on_exhaustion) {
       const exh = parameter.on_exhaustion.trim().toLowerCase()
-      parts.push(`On exhaustion: ${PARAMETER_EXHAUSTION_LABELS[exh] ?? parameter.on_exhaustion}`)
+      parts.push(`On exhaustion: ${EXTRA_EXHAUSTION_LABELS[exh] ?? parameterOptionLabel('on_exhaustion', exh)}`)
     }
     if (typeof parameter.start_row === 'number' && parameter.start_row > 1) {
       parts.push(`Start row: ${parameter.start_row}`)

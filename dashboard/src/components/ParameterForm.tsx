@@ -82,6 +82,9 @@ function isAdvancedFieldSet(
 ): boolean {
   if (error || overridden) return true
   const value = parameter[field.name]
+  if (field.name === 'start_row' && value === 1) {
+    return false
+  }
   if (field.kind === 'optional_int64') {
     return value !== undefined && value !== null
   }
@@ -93,6 +96,20 @@ function isAdvancedFieldSet(
   }
   return true
 }
+
+const COMPACT_NUMBER_FIELDS = new Set([
+  'start_row',
+  'block_size',
+  'step',
+  'end',
+  'min',
+  'max',
+  'length',
+  'min_length',
+  'max_length',
+  'pad_width',
+  'offset_seconds',
+])
 
 function formatInheritedValue(value: unknown): string {
   if (value === undefined || value === null || value === '') return 'Not set'
@@ -526,6 +543,7 @@ export default function ParameterForm({
           <input
             type="number"
             step={1}
+            className="compact-fit-number"
             aria-label={ariaLabel}
             disabled={fieldDisabled || uniqueCounter}
             title={uniqueCounter ? 'Unique counters step by 1 with no end' : undefined}
@@ -554,6 +572,7 @@ export default function ParameterForm({
               type="number"
               step={1}
               min={fieldMin}
+              className={COMPACT_NUMBER_FIELDS.has(fieldName) ? 'compact-fit-number' : undefined}
               aria-label={ariaLabel}
               disabled={fieldDisabled}
               value={rawValue === undefined || rawValue === null ? '' : String(rawValue)}
@@ -685,7 +704,9 @@ export default function ParameterForm({
       }
     }
 
-    const fieldClass = `parameter-form-field${isOverridden ? ' overridden' : ''}`
+    const isBooleanField = fieldName === 'auto_allocate' || fieldName === 'value_for_each_vuser' || field.kind === 'bool'
+    const hasFieldAction = Boolean(fieldActions?.[fieldName])
+    const fieldClass = `parameter-form-field${isOverridden ? ' overridden' : ''}${isBooleanField ? ' parameter-form-field-checkbox' : ''}`
     const resetControl = isOverridden && inheritedRecord ? (
       <>
         <small className="parameter-form-inherited">
@@ -703,28 +724,41 @@ export default function ParameterForm({
       </>
     ) : null
 
-    const body = (
-      <>
-        <span>{field.label}</span>
-        {control}
-        {fieldActions?.[fieldName] && <span className="parameter-form-actions">{fieldActions[fieldName]}</span>}
-        {extraAlert}
-        {errorMessage && <span role="alert">{errorMessage}</span>}
-        {resetControl}
-      </>
-    )
-
-    if (wrapWithDiv || fieldActions?.[fieldName] || resetControl || extraAlert) {
+    if (isBooleanField) {
       return (
         <div key={fieldName} data-parameter-field={fieldName} className={fieldClass}>
-          {body}
+          <label className="checkbox-label">
+            {control}
+            <span>{field.label}</span>
+          </label>
+          {hasFieldAction && <span className="parameter-form-actions">{fieldActions?.[fieldName]}</span>}
+          {extraAlert}
+          {errorMessage && <span role="alert">{errorMessage}</span>}
+          {resetControl}
+        </div>
+      )
+    }
+
+    if (wrapWithDiv || hasFieldAction || resetControl || extraAlert) {
+      return (
+        <div key={fieldName} data-parameter-field={fieldName} className={fieldClass}>
+          <div className="parameter-form-field-head">
+            <span>{field.label}</span>
+            {hasFieldAction && <span className="parameter-form-actions">{fieldActions?.[fieldName]}</span>}
+          </div>
+          {control}
+          {extraAlert}
+          {errorMessage && <span role="alert">{errorMessage}</span>}
+          {resetControl}
         </div>
       )
     }
 
     return (
       <label key={fieldName} data-parameter-field={fieldName} className={fieldClass}>
-        {body}
+        <span>{field.label}</span>
+        {control}
+        {errorMessage && <span role="alert">{errorMessage}</span>}
       </label>
     )
   }
@@ -761,8 +795,9 @@ export default function ParameterForm({
           )
         }
 
-        const regularFields = groupFields.filter(field => !field.advanced)
-        const advancedFields = groupFields.filter(field => field.advanced)
+        const isRegularField = (field: DslParameterFieldMeta) => !field.advanced || field.name === 'format_dialect'
+        const regularFields = groupFields.filter(isRegularField)
+        const advancedFields = groupFields.filter(field => !isRegularField(field))
         const advancedOpen = advancedFields.some(field => {
           const rawValue = parameterRecord[field.name]
           const isOverridden = Boolean(

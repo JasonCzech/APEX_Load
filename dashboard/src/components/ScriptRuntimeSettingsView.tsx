@@ -105,6 +105,8 @@ export interface ScriptRuntimeSettingsViewProps {
   baselineGoalConfig?: ScriptDefinition['goal_config']
   hideSave?: boolean
   editorMode?: RuntimeSettingsSurfaceMode
+  /** Renders the outer wrapper as a <div> when hosted inside a parent <section aria-label="Runtime settings">. */
+  omitSectionLandmark?: boolean
   activeHTTPTransportTab: HTTPTransportTabId
   activeSection: RuntimeSettingsSectionId
   canEditProtocol?: boolean
@@ -147,6 +149,7 @@ export function ScriptRuntimeSettingsView({
   baselineGoalConfig,
   hideSave = false,
   editorMode,
+  omitSectionLandmark = false,
   activeHTTPTransportTab,
   activeSection,
   canEditProtocol = false,
@@ -389,6 +392,7 @@ export function ScriptRuntimeSettingsView({
     }
     const subsection = (section: RuntimeSettingsSectionId, body: ReactNode, isHidden = false) => {
       const subsectionTitle = section === 'jms' ? formatScriptProtocolLabel(script.protocol) : RUNTIME_SUBSECTION_HEADINGS[section]
+      const statusText = headed ? sectionStatus(section) : undefined
       return (
         <section
           key={section}
@@ -398,9 +402,12 @@ export function ScriptRuntimeSettingsView({
           hidden={isHidden || undefined}
         >
           {section !== 'http' && (
-            <h4 id={`runtime-subsection-${section}`} className={headed ? 'runtime-group-subsection-heading' : 'sr-only'}>
-              {subsectionTitle}
-              {headed && sectionStatus(section) && <span className="repository-status-pill runtime-subsection-status" data-testid={`runtime-subsection-status-${section}`}>{sectionStatus(section)}</span>}
+            <h4
+              id={`runtime-subsection-${section}`}
+              className={headed ? `runtime-group-subsection-heading${useVerticalSubcategories && !statusText ? ' sr-only' : ''}` : 'sr-only'}
+            >
+              {useVerticalSubcategories && statusText ? <span className="sr-only">{subsectionTitle}</span> : subsectionTitle}
+              {statusText && <span className="repository-status-pill runtime-subsection-status" data-testid={`runtime-subsection-status-${section}`}>{statusText}</span>}
             </h4>
           )}
           {sectionTimingIssues(section).length > 0 && (
@@ -453,6 +460,7 @@ export function ScriptRuntimeSettingsView({
                 {...sectionProps}
                 httpTransportTabs={httpTabs}
                 activeHttpTransportTab={useVerticalSubcategories && selectedPanel.section === 'http' ? selectedPanel.httpTransportTab : undefined}
+                hidePersistentSummary={selectedPanel?.section === 'http' && selectedPanel.httpTransportTab === 'request_defaults'}
                 onAddHTTPRuntimeAction={readOnly ? undefined : onAddHTTPRuntimeAction}
               />
             )
@@ -532,6 +540,7 @@ export function ScriptRuntimeSettingsView({
                     type="button"
                     role="tab"
                     className="runtime-subcategory-tab"
+                    aria-controls={`runtime-subcategory-panel-${groupId}`}
                     aria-selected={isSelected}
                     tabIndex={isSelected ? 0 : -1}
                     onClick={() => selectSubcategory(panel)}
@@ -577,7 +586,7 @@ export function ScriptRuntimeSettingsView({
   {!(hideSave || readOnly) && <div className="center-document-header runtime-settings-save-header">
     <div className="runtime-settings-header-actions">
       <button type="button" className="btn btn-primary" onClick={handleSave} disabled={saveScriptDisabled} title={saveScriptTitle}>
-        {saving ? 'Saving…' : 'Save Script'}
+        {saving ? 'Saving…' : 'Save script'}
       </button>
     </div>
   </div>}
@@ -596,7 +605,7 @@ export function ScriptRuntimeSettingsView({
   )
 
   const workspaceBody = (groupId: CanonicalRuntimeGroupId) => (
-    editorMode === 'debug' ? (
+    omitSectionLandmark || editorMode === 'debug' ? (
       <div className="center-document runtime-settings config-panel center-document-runtime" style={{ padding: 0 }}>
         <ActiveGroupSync groupId={groupId} onActiveGroupChange={onActiveGroupChange} />
         {workspaceContent(groupId)}

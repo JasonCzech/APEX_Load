@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
-import { useModalDialog } from '../hooks/useModalDialog'
 import type {
   ScriptDebugConcurrencyOptions,
   ScriptDebugConcurrencyPreflightResponse,
@@ -13,13 +12,19 @@ import {
   toConcurrencyOptions,
   type ConcurrencyDialogDraft,
 } from './debugConcurrencyModel'
-import { dialogBackdropProps } from './dialogBackdropProps'
-import DialogLayer from './ux/DialogLayer'
+import { parameterOptionLabel } from './parameterChoiceCopy'
+import ModalDialog from './ux/ModalDialog'
 import FormErrorSummary, { type FormIssue } from './ux/FormErrorSummary'
 import FormField from './ux/FormField'
 import IntegerField from './ux/IntegerField'
 import './ProjectModal.css'
 import './DebugConcurrencyRunDialog.css'
+
+function formatExhaustionPolicy(policy: string): string {
+  const normalized = policy.trim().toLowerCase()
+  if (normalized === 'abort') return 'Stop VUser'
+  return parameterOptionLabel('on_exhaustion', normalized || 'wrap')
+}
 
 export interface DebugConcurrencyRunDialogProps {
   scriptName: string
@@ -52,7 +57,6 @@ export default function DebugConcurrencyRunDialog({
   onClose,
 }: DebugConcurrencyRunDialogProps) {
   const idPrefix = useId()
-  const dialogRef = useRef<HTMLFormElement>(null)
   const initialFocusRef = useRef<HTMLInputElement>(null)
   const closeRef = useRef(false)
   const preflightSeqRef = useRef(0)
@@ -85,13 +89,6 @@ export default function DebugConcurrencyRunDialog({
     closeRef.current = true
     onClose()
   }, [onClose, starting])
-
-  useModalDialog({
-    dialogRef,
-    enabled: true,
-    initialFocusRef: initialFocusRef as React.RefObject<HTMLElement>,
-    onClose: requestClose,
-  })
 
   const limits = preflight?.limits
   const maxVUsers = limits?.max_vusers ?? Math.max(50, initialConfig?.vusers ?? 50)
@@ -211,30 +208,38 @@ export default function DebugConcurrencyRunDialog({
   const sampledId = `${idPrefix}-sampled`
 
   return (
-    <DialogLayer>
-      <div className="project-modal-backdrop" {...dialogBackdropProps(requestClose)}>
-        <form
-          ref={dialogRef}
-          className="project-modal concurrency-debug-dialog"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Run with multiple VUsers"
-          onSubmit={handleSubmit}
-        >
-          <div className="project-modal-header">
-            <h3>Run with multiple VUsers</h3>
-            <button
-              type="button"
-              className="project-modal-close"
-              aria-label="Close Run with multiple VUsers"
-              onClick={requestClose}
-              disabled={starting}
-            >
-              ×
-            </button>
-          </div>
-
-          <div className="concurrency-debug-body">
+    <ModalDialog
+      open
+      busy={starting}
+      initialFocusRef={initialFocusRef}
+      title="Run with multiple VUsers"
+      ariaLabel="Run with multiple VUsers"
+      headerTag="h3"
+      size="lg"
+      className="concurrency-debug-dialog"
+      bodyClassName="concurrency-debug-body"
+      onClose={requestClose}
+      onSubmit={handleSubmit}
+      footer={(
+        <>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={requestClose}
+            disabled={starting}
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={hasBlockingIssues || preflightLoading || starting}
+          >
+            {starting ? 'Starting…' : 'Start run'}
+          </button>
+        </>
+      )}
+    >
             <p className="concurrency-debug-traffic-notice" role="note">
               This run starts concurrent virtual users inside the controller and sends real traffic to{' '}
               <strong>{scriptName || 'this script'}</strong>&rsquo;s target.
@@ -442,35 +447,14 @@ export default function DebugConcurrencyRunDialog({
                         <td>{req.data_source || '—'}</td>
                         <td>{String(req.rows_needed)}</td>
                         <td>{req.rows_available}</td>
-                        <td>{req.exhaustion_policy}</td>
+                        <td>{formatExhaustionPolicy(req.exhaustion_policy)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </section>
             )}
-          </div>
-
-          <div className="project-modal-actions">
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={requestClose}
-              disabled={starting}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={hasBlockingIssues || preflightLoading || starting}
-            >
-              {starting ? 'Starting…' : 'Start run'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </DialogLayer>
+    </ModalDialog>
   )
 }
 

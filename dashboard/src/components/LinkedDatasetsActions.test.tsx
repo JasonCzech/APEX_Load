@@ -89,8 +89,21 @@ describe('replacing a dataset with a data pool', () => {
     // A separate step says the script's own rows go, and offers them as CSV first.
     expect(document.body.textContent).toContain('Replace the rows of users?')
     expect(document.body.textContent).toContain('The 2 rows stored in this script are removed from it; Undo structural edit restores them.')
-    // Focus moves to the confirm step's heading, so it is read out.
+    // Focus moves to the confirm step's heading, so it is read out, and Tab trapping stays active across the step change.
     expect(document.activeElement?.textContent).toBe('Replace the rows of users?')
+    const confirmDialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+    const closeBtn = button('Close')!
+    const replaceBtn = button('Replace rows with the data pool')!
+    replaceBtn.focus()
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(closeBtn)
+    expect(confirmDialog.contains(document.activeElement)).toBe(true)
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(replaceBtn)
     await act(async () => { button('Export rows as CSV')!.click() })
     expect(onExportRows).toHaveBeenCalled()
     expect(onLink).not.toHaveBeenCalled()
