@@ -593,7 +593,7 @@
   border-radius: 12px;
   background: var(--bg-card);
   color: var(--text-primary);
-  box-shadow: var(--shadow-lg, 0 20px 40px rgba(0, 0, 0, 0.35));
+  box-shadow: var(--shadow-md);
   overflow: hidden;
 }
 

@@ -942,7 +942,7 @@ Finished recordings of browser and proxy methods are listed under **Recent recor
 - On a Salesforce Lightning page, each browser step records the Aura actions it sent:
   an Apex call by its class and method, any other action by its descriptor, with the
   time of the request that carried it and the state its response gave. Only names are
-  kept, never what the actions sent or got back. The run report's **Browser Metrics**
+  kept, never what the actions sent or got back. The run report's **Browser metrics**
   section lists each transaction's actions, most time first. When a run has both browser
   observers and HTTP load groups, its **Aura parity** table compares each transaction's
   Aura calls in the browsers with those the HTTP scripts send, flagging actions the HTTP
@@ -1499,7 +1499,7 @@ page an earlier step loaded (moving through a single-page app such as Salesforce
 Lightning) adds its INP and layout shift, not the load again. A browser group that keeps its
 browser session across iterations runs its first iteration cold, starting the app, and the
 rest warm; SLAs judge the warm iterations (a transaction SLA rule can judge `all` or only
-`cold` ones instead), and the run report's **Browser Metrics** section shows each
+`cold` ones instead), and the run report's **Browser metrics** section shows each
 transaction's cold and warm times side by side. A group that simulates a new user each
 iteration starts every iteration cold, and its SLAs judge every iteration. To give each
 browser observer its own user, list one identity per observer in the script's
@@ -1520,7 +1520,7 @@ charts. The launch review warns when an observer's user also appears in another 
 data or in a second observer group: give observers their own users, so their timings
 don't share sessions or record locks with the load. For a Salesforce qualification run,
 `config.browser.ept_calibration` reads Salesforce's Experienced Page Time counter after
-each step, and the **Browser Metrics** section sets it beside the step's own time. Page timings and Web
+each step, and the **Browser metrics** section sets it beside the step's own time. Page timings and Web
 Vitals, like the interaction evidence on
 the run report's **Browser** tab, are recorded only when **Capture document navigation
 metrics** (and **Capture interaction evidence**) is on in the browser script's Runtime
@@ -1720,7 +1720,7 @@ When a generator is lost mid-run, the run fails, and its error names the generat
 
 ### Inputs
 
-The run's Execution view, the Configuration / Test Manifest card, and the archive
+The run's Execution view, the Configuration / Test manifest card, and the archive
 metadata display an **Inputs** section recorded from the run manifest. For each group,
 it lists data aliases with their source, columns, and row selection, plus each script
 parameter with its type, source, and any overridden fields with the layer that supplied

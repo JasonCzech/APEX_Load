@@ -37,6 +37,7 @@ const workspaceSharedModuleSuffixes = [
   '/src/hooks/useWebSocket.ts',
   '/src/components/ux/LoadingState.tsx',
   '/src/utils/dateTime.ts',
+  '/src/workspaceScopeHref.ts',
 ]
 
 // The shell's active-run summaries and the execution route share these pure

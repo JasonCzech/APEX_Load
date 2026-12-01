@@ -16,23 +16,17 @@ import {
 import type { BarShapeProps } from 'recharts'
 
 import { RunArchiveReport } from '../types'
+import { chartTooltipContentStyle, chartTooltipLabelStyle } from './chartTooltipTheme'
 import ExportableChart from './ExportableChart'
 import { type ChartExportColumn } from './exportableChartUtils'
 import { computeSlaMissPct, transactionChartSeriesPresentation } from './transactionChartSeries'
 
 const ACCENT = 'var(--accent, #0f766e)'
 const ACCENT_2 = 'var(--warning-text, #b45309)'
-const GRID = 'var(--border, #e2e8f0)'
-const INK = 'var(--text-primary, #1f2933)'
-const SURFACE = 'var(--bg-card, #ffffff)'
+const GRID = 'var(--border)'
+const INK = 'var(--text-primary)'
 
-const tooltipStyle = {
-  background: SURFACE,
-  border: `1px solid ${GRID}`,
-  borderRadius: 8,
-  color: INK,
-  fontSize: 12,
-}
+const tooltipStyle = chartTooltipContentStyle
 
 interface ActionBar {
   name: string
@@ -213,7 +207,7 @@ export default function ReportCharts({ report, population = 'action' }: Props) {
                 <CartesianGrid stroke={GRID} strokeDasharray="4 4" />
                 <XAxis dataKey="label" tick={{ fontSize: 11, fill: INK }} stroke={GRID} minTickGap={32} />
                 <YAxis tick={{ fontSize: 11, fill: INK }} stroke={GRID} width={48} />
-                <Tooltip contentStyle={tooltipStyle} />
+                <Tooltip contentStyle={tooltipStyle} labelStyle={chartTooltipLabelStyle} />
                 <Line type="monotone" dataKey="tps" name="Actual TPS" stroke={ACCENT} strokeWidth={2} dot={false} isAnimationActive={false} />
                 {hasTarget && (
                   <Line type="monotone" dataKey="target" name="Target TPS" stroke={ACCENT_2} strokeWidth={2} strokeDasharray="5 4" dot={false} isAnimationActive={false} />
@@ -228,7 +222,7 @@ export default function ReportCharts({ report, population = 'action' }: Props) {
                 <CartesianGrid stroke={GRID} strokeDasharray="4 4" />
                 <XAxis dataKey="label" tick={{ fontSize: 11, fill: INK }} stroke={GRID} minTickGap={32} />
                 <YAxis tick={{ fontSize: 11, fill: INK }} stroke={GRID} width={48} />
-                <Tooltip contentStyle={tooltipStyle} />
+                <Tooltip contentStyle={tooltipStyle} labelStyle={chartTooltipLabelStyle} />
                 <Area type="monotone" dataKey="p95" name="p95 latency" stroke={ACCENT} fill={ACCENT} fillOpacity={0.15} strokeWidth={2} isAnimationActive={false} />
               </AreaChart>
             </ResponsiveContainer>
@@ -240,7 +234,7 @@ export default function ReportCharts({ report, population = 'action' }: Props) {
                 <CartesianGrid stroke={GRID} strokeDasharray="4 4" />
                 <XAxis dataKey="label" tick={{ fontSize: 11, fill: INK }} stroke={GRID} minTickGap={32} />
                 <YAxis tick={{ fontSize: 11, fill: INK }} stroke={GRID} width={48} />
-                <Tooltip contentStyle={tooltipStyle} />
+                <Tooltip contentStyle={tooltipStyle} labelStyle={chartTooltipLabelStyle} />
                 <Line type="monotone" dataKey="errorPct" name="Error rate (%)" stroke={ACCENT_2} strokeWidth={2} dot={false} isAnimationActive={false} />
               </LineChart>
             </ResponsiveContainer>
@@ -253,7 +247,7 @@ export default function ReportCharts({ report, population = 'action' }: Props) {
                   <CartesianGrid stroke={GRID} strokeDasharray="4 4" />
                   <XAxis dataKey="label" tick={{ fontSize: 11, fill: INK }} stroke={GRID} minTickGap={32} />
                   <YAxis tick={{ fontSize: 11, fill: INK }} stroke={GRID} width={48} domain={[0, 100]} />
-                  <Tooltip contentStyle={tooltipStyle} />
+                  <Tooltip contentStyle={tooltipStyle} labelStyle={chartTooltipLabelStyle} />
                   <Line type="monotone" dataKey="slaMissPct" name="All SLA transactions" stroke={INK} strokeWidth={2} dot={false} isAnimationActive={false} />
                   {slaTimelineModel.txNames.map((txName) => {
                     const presentation = transactionChartSeriesPresentation(txName)
@@ -282,7 +276,7 @@ export default function ReportCharts({ report, population = 'action' }: Props) {
                 <CartesianGrid stroke={GRID} strokeDasharray="4 4" />
                 <XAxis dataKey="label" tick={{ fontSize: 11, fill: INK }} stroke={GRID} minTickGap={32} />
                 <YAxis tick={{ fontSize: 11, fill: INK }} stroke={GRID} width={48} />
-                <Tooltip contentStyle={tooltipStyle} />
+                <Tooltip contentStyle={tooltipStyle} labelStyle={chartTooltipLabelStyle} />
                 <Area type="monotone" dataKey="vusers" name="Active VUsers" stroke={ACCENT} fill={ACCENT} fillOpacity={0.15} strokeWidth={2} isAnimationActive={false} />
               </AreaChart>
             </ResponsiveContainer>

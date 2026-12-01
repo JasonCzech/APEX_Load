@@ -1407,11 +1407,13 @@
   font-weight: 600;
   padding: 0;
   text-align: left;
+  text-decoration: none;
 }
 
 .dash-source-link:hover,
 .dash-source-link:focus-visible {
   color: var(--accent-text);
+  text-decoration: underline;
 }
 
 .dash-source-link:focus-visible {
@@ -1503,7 +1505,7 @@
 
 .release-trend-row-selected,
 .release-trend-row-selected:hover {
-  background: var(--accent-bg, rgba(var(--info-rgb), 0.12));
+  background: var(--accent-soft);
   box-shadow: inset 3px 0 0 var(--accent);
 }
 

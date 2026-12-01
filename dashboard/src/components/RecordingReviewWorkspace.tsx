@@ -1,5 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ImportReviewTabList } from './ImportReviewTabs'
+import './recordingSharedControls.css'
 import './RecordingStudio.css'
 
 export interface RecordingReviewTabItem<T extends string = string> {

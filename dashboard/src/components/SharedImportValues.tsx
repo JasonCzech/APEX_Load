@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+
+const SharedAssetsDialog = lazy(() => import('./SharedAssetsDialog'))
 
 import { useApi } from '../hooks/useApi'
+import LazyLoadBoundary from './LazyLoadBoundary'
 import type { SharedDataPool } from '../types/dataPools'
 import {
   type ImportPreviousInput,
@@ -192,6 +195,7 @@ export default function SharedImportValues({
   const [pools, setPools] = useState<SharedDataPool[]>([])
   const [projectSecrets, setProjectSecrets] = useState<string[]>([])
   const [applying, setApplying] = useState(false)
+  const [sharedAssetsSection, setSharedAssetsSection] = useState<'secrets' | 'test-data' | null>(null)
   const [appliedCount, setAppliedCount] = useState(0)
   // Scripts whose protected session the last apply could not replace.
   const [sourcesNotKept, setSourcesNotKept] = useState<string[]>([])
@@ -517,6 +521,8 @@ export default function SharedImportValues({
                     onValue={value => setValue(candidate, value)}
                     onMode={mode => setMode(candidate, mode)}
                     onBinding={binding => setBinding(candidate, binding)}
+                    onOpenSecrets={projectIdProp ? () => setSharedAssetsSection('secrets') : undefined}
+                    onOpenDataPools={projectIdProp ? () => setSharedAssetsSection('test-data') : undefined}
                   />
                   {nameError && <p className="shared-values-name-error">{nameError}</p>}
                 </>
@@ -572,6 +578,13 @@ export default function SharedImportValues({
           </>
         )}
       </div>
+      {sharedAssetsSection && projectIdProp && (
+        <LazyLoadBoundary dialog title="The shared assets dialog could not be loaded." onDismiss={() => setSharedAssetsSection(null)}>
+          <Suspense fallback={null}>
+            <SharedAssetsDialog projectId={projectIdProp} section={sharedAssetsSection} onClose={() => setSharedAssetsSection(null)} />
+          </Suspense>
+        </LazyLoadBoundary>
+      )}
     </section>
   )
 }

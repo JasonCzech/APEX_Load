@@ -149,7 +149,33 @@ const clustersApiMock = {
 }
 
 vi.mock('./DatabaseBrowserPage', () => ({
-  default: ({ canManage, initialTable }: { canManage: boolean; initialTable?: string }) => <p data-testid="database-browser">browser canManage={String(canManage)} table={initialTable}</p>,
+  default: ({
+    canManage,
+    initialTable,
+    onDetailSlotChange,
+    onDetailOpen,
+  }: {
+    canManage: boolean
+    initialTable?: string
+    onDetailSlotChange?: (slot: unknown) => void
+    onDetailOpen?: () => void
+  }) => (
+    <>
+      <p data-testid="database-browser">browser canManage={String(canManage)} table={initialTable}</p>
+      {onDetailOpen && (
+        <button
+          type="button"
+          data-testid="database-open-row-detail"
+          onClick={() => {
+            onDetailSlotChange?.(<div data-testid="mock-database-detail">Row details: sample row</div>)
+            onDetailOpen()
+          }}
+        >
+          Inspect mock row
+        </button>
+      )}
+    </>
+  ),
 }))
 
 vi.mock('../hooks/useApi', () => ({
@@ -9444,6 +9470,32 @@ describe('SettingsPage', () => {
     expect(libraryPanel.textContent).not.toContain('System administrator permission is required')
     const newRemoteBtn = Array.from(libraryPanel.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'New Remote') as HTMLButtonElement | undefined
     expect(newRemoteBtn?.disabled).toBe(false)
+  })
+
+  it('expands a collapsed Settings right rail and opens Details when DatabaseBrowserPage opens a row detail', async () => {
+    window.localStorage.setItem('apexload.settings.rightRailCollapsed', 'true')
+    await act(async () => {
+      renderWithSettingsTopbar(
+        root,
+        <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="database" onDestinationChange={vi.fn()} />,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const layout = container.querySelector('.settings-tabbed-layout')!
+    expect(layout.classList.contains('right-rail-collapsed')).toBe(true)
+    expect(container.querySelector('[data-testid="settings-right-rail"]')).toBeNull()
+
+    const openBtn = container.querySelector<HTMLButtonElement>('[data-testid="database-open-row-detail"]')!
+    await act(async () => { openBtn.click() })
+    await flushPromises()
+
+    expect(layout.classList.contains('right-rail-collapsed')).toBe(false)
+    expect(window.localStorage.getItem('apexload.settings.rightRailCollapsed')).toBe('false')
+    const rail = container.querySelector('[data-testid="settings-right-rail"]')!
+    expect(rail).toBeTruthy()
+    expect(rail.querySelector('[data-testid="settings-panel-details"]')?.textContent).toContain('Row details: sample row')
   })
 })
 

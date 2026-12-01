@@ -16,6 +16,13 @@ vi.mock('./ProjectSecretsPanel', () => stub('secrets'))
 vi.mock('./CorrelationRulesetPanel', () => stub('correlation-rules'))
 vi.mock('./ObjectRepositoryPanel', () => stub('object-repositories'))
 vi.mock('./SavedBlocksPanel', () => stub('saved-blocks'))
+vi.mock('./RecordingProfilesCard', () => ({
+  default: (props: Record<string, unknown>) => (
+    <div data-testid="recording-profiles" data-props={JSON.stringify(props, (_key, value) => typeof value === 'object' && value && 'created_at' in value ? (value as { id: string }).id : value)}>
+      <button type="button" onClick={() => (props.onSelect as ((id: string) => void) | undefined)?.('profile-1')}>Pick profile</button>
+    </div>
+  ),
+}))
 
 const project = { id: 'project-1', name: 'Retail', created_at: '', updated_at: '' } as Project
 const applications = [
@@ -49,8 +56,8 @@ describe('SharedAssetsPage', () => {
     await render({ section: 'test-data', kind: 'live' })
     const links = [...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Shared assets"] a')]
     // Data pools and project live tables share one Test data section.
-    expect(links.map(link => link.textContent)).toEqual(['Test data', 'Secrets', 'Correlation rules', 'Object repositories', 'Saved blocks'])
-    expect(links.map(link => link.getAttribute('href'))).toEqual(['test-data', 'secrets', 'correlation-rules', 'object-repositories', 'saved-blocks'].map(section => `#/shared-assets?section=${section}&projectId=project-1`))
+    expect(links.map(link => link.textContent)).toEqual(['Test data', 'Secrets', 'Correlation rules', 'Object repositories', 'Saved blocks', 'Recording profiles'])
+    expect(links.map(link => link.getAttribute('href'))).toEqual(['test-data', 'secrets', 'correlation-rules', 'object-repositories', 'saved-blocks', 'recording-profiles'].map(section => `#/shared-assets?section=${section}&projectId=project-1`))
     expect(links.find(link => link.getAttribute('aria-current') === 'page')?.textContent).toBe('Test data')
     expect(container.querySelector('h2')?.textContent).toBe('Test data')
     // Outside the Settings-style heading, which only screen readers get.
@@ -81,6 +88,12 @@ describe('SharedAssetsPage', () => {
     expect(propsOf('object-repositories')).toMatchObject({ projectId: 'project-1', canManage: true })
     await render({ section: 'saved-blocks', permissions: viewer })
     expect(propsOf('saved-blocks')).toMatchObject({ projectId: 'project-1', canManage: false })
+    await render({ section: 'recording-profiles', resourceId: 'p-deep', permissions: viewer })
+    expect(propsOf('recording-profiles')).toMatchObject({ projectId: 'project-1', selectedId: 'p-deep', canManage: false, showProfileList: true })
+    await render({ section: 'recording-profiles', permissions: viewer })
+    expect(propsOf('recording-profiles')).toMatchObject({ projectId: 'project-1', selectedId: '', canManage: false, showProfileList: true })
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="recording-profiles"] button')?.click())
+    expect(propsOf('recording-profiles')).toMatchObject({ projectId: 'project-1', selectedId: 'profile-1', canManage: false, showProfileList: true })
   })
 
   it('lets editors add secrets and project admins rotate them', async () => {

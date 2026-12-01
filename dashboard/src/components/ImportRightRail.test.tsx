@@ -200,14 +200,14 @@ describe('ImportRightRail', () => {
         toJSON: () => ({}),
       })
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
-      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1199 })
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1320 })
       await act(async () => {
         window.dispatchEvent(new Event('resize'))
         await new Promise(resolve => setTimeout(resolve, 25))
       })
       expect(aside.style.getPropertyValue('--settings-right-rail-max-height')).toBe('')
 
-      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 })
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1321 })
       await act(async () => {
         window.dispatchEvent(new Event('resize'))
         await new Promise(resolve => setTimeout(resolve, 25))

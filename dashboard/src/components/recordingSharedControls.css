@@ -1,0 +1,176 @@
+/* Shared recorder controls used by RecordingStudio, RecordingProfilesCard, RecordingHelpPopover, and SharedAssetsPage. */
+.rec-feedback {
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  font-size: 13px;
+  animation: fadeIn 0.2s;
+}
+
+.rec-feedback-dismissible {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rec-feedback-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rec-feedback-dismiss {
+  flex: none;
+  min-height: 24px;
+}
+
+.rec-feedback.success {
+  background: rgba(var(--success-rgb), 0.1);
+  color: var(--success-text);
+  border: 1px solid rgba(var(--success-rgb), 0.2);
+}
+
+.rec-feedback.error {
+  background: rgba(var(--danger-rgb), 0.1);
+  color: var(--danger-text);
+  border: 1px solid rgba(var(--danger-rgb), 0.2);
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.rec-inline-action {
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.rec-inline-action:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.rec-inline-action:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.rec-controls-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px;
+}
+
+.rec-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.rec-checkbox-row input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+
+.rec-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.rec-hint {
+  font-weight: 400;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.rec-input {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.rec-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.pp-modal-close {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.pp-modal-close:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.pp-modal-close:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.pp-modal-close:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.rec-field-with-help {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ux-info-popover-trigger.rec-help-popover-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  flex: none;
+}
+
+.ux-info-popover-trigger.rec-help-popover-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--accent);
+}
+
+.ux-dialog-layer .ux-info-popover .ux-info-popover-trigger.rec-help-popover-btn {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+}

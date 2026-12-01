@@ -66,7 +66,7 @@ export default function RunReportLLMPanel({ report }: { report?: RunArchiveLLMRe
   const goldenEntries: LLMGoldenPromptVarianceRow[] = golden_prompts || golden_prompt_variance || golden_prompt_drift?.items || []
 
   return (
-    <details className="run-report-panel llm-diagnostics-panel" open>
+    <details className="run-report-panel llm-diagnostics-panel">
       <summary>LLM inference diagnostics</summary>
       <p className="run-report-muted">
         Prefill time to first token (TTFT), decode time per output token (TPOT), token throughput, and input-length bands observed across inference requests in this run.

@@ -79,6 +79,8 @@ export default function CorrelationRulesetPanel({ projectId, canManage = false, 
   const [discoverForm, setDiscoverForm] = useState({ scriptId: '', name: '' })
   const { openerRef, formRef } = useDisclosedFormFocus(showDiscover)
   const [expanded, setExpanded] = useState<string | null>(null)
+  const [visibleRuleLimit, setVisibleRuleLimit] = useState(25)
+  const [visibleDiffLimit, setVisibleDiffLimit] = useState(12)
   const [applyForm, setApplyForm] = useState<{ rulesetId: string; scriptId: string }>({ rulesetId: '', scriptId: '' })
   const [applyResult, setApplyResult] = useState<CorrelationRulesetApplyResponse | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<CorrelationRuleset | null>(null)
@@ -111,6 +113,8 @@ export default function CorrelationRulesetPanel({ projectId, canManage = false, 
     setShowDiscover(false)
     setDiscoverForm({ scriptId: '', name: '' })
     setExpanded(null)
+    setVisibleRuleLimit(25)
+    setVisibleDiffLimit(12)
     setApplyForm({ rulesetId: '', scriptId: '' })
     setApplyResult(null)
     setDeleteTarget(null)
@@ -406,9 +410,9 @@ export default function CorrelationRulesetPanel({ projectId, canManage = false, 
 
       <div className="pp-list">
         {rulesets.map(ruleset => (
-          <div key={ruleset.id} className="pp-row">
+          <div key={ruleset.id} className="pp-row is-clickable">
             <div className="pp-row-main">
-              <button type="button" className="pp-row-title pp-row-title-button" onClick={() => setExpanded(id => id === ruleset.id ? null : ruleset.id)}>
+              <button type="button" className="pp-row-title pp-row-title-button" aria-expanded={expanded === ruleset.id} aria-controls={`${titleId}-ruleset-${ruleset.id}`} onClick={() => { setVisibleRuleLimit(25); setVisibleDiffLimit(12); setExpanded(id => id === ruleset.id ? null : ruleset.id) }}>
                 {ruleset.name}
                 <span className="pp-pill pp-pill-muted">{ruleset.rules?.length || 0} rule{(ruleset.rules?.length || 0) === 1 ? '' : 's'}</span>
               </button>
@@ -416,12 +420,12 @@ export default function CorrelationRulesetPanel({ projectId, canManage = false, 
                 {learnedFromLabel(ruleset.source, rulesetUse(ruleset.id)?.learned_from?.name, Boolean(usage))}updated {formatTimestamp(ruleset.updated_at)}{rulesetUse(ruleset.id) ? ` · ${appliedToCount(rulesetUse(ruleset.id)!.applied_to.length)}` : ''}
               </div>
               {expanded === ruleset.id && (
-                <>
+                <div id={`${titleId}-ruleset-${ruleset.id}`}>
                   {projectId && rulesetUse(ruleset.id)?.learned_from && <p className="shared-asset-used-by"><span className="shared-asset-used-by-label">Learned from</span> <a href={scriptEditorHref(rulesetUse(ruleset.id)!.learned_from!.id, projectId)}>{rulesetUse(ruleset.id)!.learned_from!.name}</a></p>}
                   {projectId && rulesetUse(ruleset.id) && <SharedAssetUsedBy kind="script" label="Applied to" projectId={projectId} uses={rulesetUse(ruleset.id)!.applied_to} none="Not applied to a script yet." />}
                   {(ruleset.rules?.length || 0) > 0 && (
                     <ul className="pp-sublist">
-                      {ruleset.rules.slice(0, 25).map((rule, index) => (
+                      {ruleset.rules.slice(0, visibleRuleLimit).map((rule, index) => (
                         <li key={`${ruleset.id}-${index}`} className="pp-subrow">
                           <strong>{rule.name}</strong>
                           <span className="pp-pill pp-pill-kind">{rule.extract_type}</span>
@@ -431,7 +435,17 @@ export default function CorrelationRulesetPanel({ projectId, canManage = false, 
                           )}
                         </li>
                       ))}
-                      {ruleset.rules.length > 25 && <li className="pp-muted">+{ruleset.rules.length - 25} more</li>}
+                      {ruleset.rules.length > visibleRuleLimit && (
+                        <li className="pp-subrow">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-secondary"
+                            onClick={() => setVisibleRuleLimit(limit => limit + 25)}
+                          >
+                            Show more ({ruleset.rules.length - visibleRuleLimit} remaining)
+                          </button>
+                        </li>
+                      )}
                     </ul>
                   )}
                   {canManage && projectId && (
@@ -457,15 +471,24 @@ export default function CorrelationRulesetPanel({ projectId, canManage = false, 
                       {applyResult.applied
                         ? <span className="pp-pill pp-pill-heal">applied {applyResult.matched_rules} rule{applyResult.matched_rules === 1 ? '' : 's'}</span>
                         : <span className="pp-pill pp-pill-muted">{applyResult.matched_rules} rule{applyResult.matched_rules === 1 ? '' : 's'} matched · {(applyResult.diffs?.length || 0)} change{(applyResult.diffs?.length || 0) === 1 ? '' : 's'}</span>}
-                      {(applyResult.diffs || []).slice(0, 12).map((diff, i) => (
+                      {(applyResult.diffs || []).slice(0, visibleDiffLimit).map((diff, i) => (
                         <div key={i} className="pp-candidate">
                           <span className="pp-pill pp-pill-kind">{diff.kind}</span>
                           <code className="pp-candidate-value">{diff.path || ''}</code>
                         </div>
                       ))}
+                      {(applyResult.diffs?.length || 0) > visibleDiffLimit && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-secondary"
+                          onClick={() => setVisibleDiffLimit(limit => limit + 12)}
+                        >
+                          Show more ({(applyResult.diffs?.length || 0) - visibleDiffLimit} remaining)
+                        </button>
+                      )}
                     </div>
                   )}
-                </>
+                </div>
               )}
             </div>
             {canManage && (

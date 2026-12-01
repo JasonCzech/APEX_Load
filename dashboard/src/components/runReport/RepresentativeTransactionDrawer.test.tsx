@@ -231,7 +231,10 @@ describe('RepresentativeTransactionDrawer', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('The archive is busy rebuilding other transactions. Try again in a moment.')
     const retry = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Retry')
     expect(retry).toBeTruthy()
-    await act(async () => retry?.click())
+    await act(async () => {
+      retry?.focus()
+      retry?.click()
+    })
     // The Retry button unmounts; keyboard focus must stay inside the dialog.
     const dialog = container.querySelector('[role="dialog"]')
     expect(dialog).toBeTruthy()

@@ -6,6 +6,7 @@ import type { Project, StoredScenario, TestSummary } from '../types'
 import ReferenceKeyBadge from './ReferenceKeyBadge'
 import ActorAttributionValue from './ActorAttributionValue'
 import { formatRailActorText, resolveRunByAttribution } from './objectAttribution'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 import { repositoryDataPoolHref } from './repositoryAssetNavigation'
 import { formatCatalogStatus, repositoryKindLabel, type RepositoryAssetRow, type RepositoryStructureSelection } from './repositoryCatalogUtils'
 import { settingsHref } from './settingsNavigation'
@@ -170,7 +171,13 @@ export default function RepositoryDetailsPanel({
               </button>
             )}
             {canOpenSettings && (
-              <a className="btn btn-sm btn-ghost" href={settingsHref('projects')}>
+              <a
+                className="btn btn-sm btn-ghost"
+                href={preserveWorkspaceScopeHref(
+                  settingsHref('projects', repositoryOrigin),
+                  `#/repository?projectId=${encodeURIComponent(project.id)}`,
+                )}
+              >
                 Manage project settings
               </a>
             )}
@@ -260,6 +267,17 @@ export default function RepositoryDetailsPanel({
               New run
             </button>
           )}
+          {row.kind === 'scenario' && (
+            <a
+              className="btn btn-sm btn-secondary"
+              href={preserveWorkspaceScopeHref(
+                `#/tests?view=builder&scenarioId=${encodeURIComponent(row.id)}&returnTo=${encodeURIComponent(repositoryOrigin)}`,
+                `#/repository?projectId=${encodeURIComponent(row.projectId)}`,
+              )}
+            >
+              Edit scenario
+            </a>
+          )}
           {row.kind === 'test' && onOpenTest && (
             <button type="button" className="btn btn-sm btn-primary" onClick={() => onOpenTest(row.id, row.projectId)}>
               Open
@@ -308,7 +326,19 @@ export default function RepositoryDetailsPanel({
             </div>
           )}
           {row.scenarioId && (
-            <div><dt>Scenario</dt><dd>{row.scenarioName || row.scenarioId}</dd></div>
+            <div>
+              <dt>Scenario</dt>
+              <dd>
+                <a
+                  href={preserveWorkspaceScopeHref(
+                    `#/tests?view=inspect&scenarioId=${encodeURIComponent(row.scenarioId)}&returnTo=${encodeURIComponent(repositoryOrigin)}`,
+                    `#/repository?projectId=${encodeURIComponent(row.projectId)}`,
+                  )}
+                >
+                  {row.scenarioName || row.scenarioId}
+                </a>
+              </dd>
+            </div>
           )}
           {row.protocol && <div><dt>Protocol</dt><dd>{row.protocol}</dd></div>}
           <div><dt>Summary</dt><dd>{row.summary}</dd></div>

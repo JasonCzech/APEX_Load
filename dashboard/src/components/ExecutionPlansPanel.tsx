@@ -69,6 +69,8 @@ import './parityPanels.css'
 import LoadingState from './ux/LoadingState'
 import EmptyState from './ux/EmptyState'
 import Notice from './ux/Notice'
+import LibraryToolbar from './ux/LibraryToolbar'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 import { useCanManageDataPools } from './useCanManageDataPools'
 import PlanEntryDataNote from './PlanEntryDataNote'
 import { dataBindingErrors, isUntouchedDataBinding } from './scenarioDataBindingModel'
@@ -612,6 +614,8 @@ export default function ExecutionPlansPanel({
   const [releasesByApplication, setReleasesByApplication] = useState<Record<string, { id: string; name: string }[]>>({})
   const requestedReleaseListsRef = useRef(new Set<string>())
   const [plans, setPlans] = useState<ExecutionPlanListItem[]>([])
+  const [planQuery, setPlanQuery] = useState('')
+  const [runModeFilter, setRunModeFilter] = useState<'all' | 'sequential' | 'parallel'>('all')
   const [inspectedPlanId, setInspectedPlanId] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -1253,6 +1257,15 @@ export default function ExecutionPlansPanel({
     () => (inspectedPlanId ? plans.find(plan => plan.id === inspectedPlanId) || null : null),
     [inspectedPlanId, plans],
   )
+  const filteredPlans = useMemo(() => {
+    const q = planQuery.trim().toLowerCase()
+    return plans.filter(plan => {
+      if (runModeFilter !== 'all' && plan.run_mode !== runModeFilter) return false
+      if (!q) return true
+      if (plan.name.toLowerCase().includes(q)) return true
+      return plan.entries.some(entry => entryScenarioName(entry).toLowerCase().includes(q))
+    })
+  }, [entryScenarioName, planQuery, plans, runModeFilter])
   const inspectActionsRef = useRef({
     onInspectPlan,
     entryScenarioName,
@@ -1303,7 +1316,9 @@ export default function ExecutionPlansPanel({
     <div className="pp-panel">
       <div className="pp-toolbar">
         <span className="pp-toolbar-title">
-          {plans.length} execution plan{plans.length === 1 ? '' : 's'}
+          {filteredPlans.length === plans.length
+            ? `${plans.length} execution plan${plans.length === 1 ? '' : 's'}`
+            : `${filteredPlans.length} of ${plans.length} execution plan${plans.length === 1 ? '' : 's'}`}
         </span>
         {canManage && (
           <button
@@ -1324,6 +1339,62 @@ export default function ExecutionPlansPanel({
         )}
       </div>
 
+      {projectId && plans.length > 0 && (
+        <LibraryToolbar
+          label="Execution plan controls"
+          filtersActive={Boolean(planQuery.trim() || runModeFilter !== 'all')}
+          filterCount={runModeFilter !== 'all' ? 1 : 0}
+          search={
+            <label className="library-search">
+              <span>Search execution plans</span>
+              <input
+                type="search"
+                autoComplete="off"
+                aria-label="Search execution plans"
+                value={planQuery}
+                onChange={event => setPlanQuery(event.target.value)}
+                placeholder="Filter plans or scenarios…"
+              />
+            </label>
+          }
+          filters={
+            <label className="library-filter">
+              <span>Run mode</span>
+              <select
+                aria-label="Filter execution plans by run mode"
+                value={runModeFilter}
+                onChange={event => setRunModeFilter(event.target.value as 'all' | 'sequential' | 'parallel')}
+              >
+                <option value="all">All modes</option>
+                <option value="sequential">Sequential</option>
+                <option value="parallel">Parallel</option>
+              </select>
+            </label>
+          }
+          actions={
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={loading}
+                onClick={() => { void load(true) }}
+              >
+                Refresh
+              </button>
+              {(planQuery.trim() || runModeFilter !== 'all') && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => { setPlanQuery(''); setRunModeFilter('all') }}
+                >
+                  Clear filters
+                </button>
+              )}
+            </>
+          }
+        />
+      )}
+
       {/* An open editor or progress dialog shows the error itself; behind its overlay it would go unseen. */}
       {error && !draft && !planRun && <div className="pp-error" role="alert">{error}</div>}
 
@@ -1333,13 +1404,15 @@ export default function ExecutionPlansPanel({
         <LoadingState what="execution plans" className="pp-loading" />
       ) : plans.length === 0 ? (
         <EmptyState title="No execution plans yet." hint="An execution plan runs several scenarios, in parallel or one after another, and says for each what happens if it fails." />
+      ) : filteredPlans.length === 0 ? (
+        <EmptyState title="No execution plans match these filters." hint="Adjust or clear your search query and run-mode filter." />
       ) : (
         <div className="pp-list">
-          {plans.map(plan => {
+          {filteredPlans.map(plan => {
             const inspected = inspectedPlanId === plan.id
             return (
             <div
-              className={`pp-row${inspected ? ' is-inspected' : ''}`}
+              className={`pp-row is-clickable${inspected ? ' is-inspected' : ''}`}
               key={plan.id}
               data-help-topic="plan-run-mode"
             >
@@ -1712,9 +1785,17 @@ export default function ExecutionPlansPanel({
                     </div>
                     {result.test_id && onOpenTest ? (
                       <div className="pp-row-actions">
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenTest(result.test_id!)}>
+                        <a
+                          href={preserveWorkspaceScopeHref(`#/test/${encodeURIComponent(result.test_id)}`, typeof window !== 'undefined' ? window.location.hash : '')}
+                          className="btn btn-ghost btn-sm"
+                          onClick={event => {
+                            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                            event.preventDefault()
+                            onOpenTest(result.test_id!)
+                          }}
+                        >
                           Open run
-                        </button>
+                        </a>
                       </div>
                     ) : null}
                   </div>
@@ -1762,9 +1843,18 @@ export default function ExecutionPlansPanel({
                       </div>
                       {entry.test_id && onOpenTest && (('test_status' in entry && entry.test_status) || entry.status !== 'failed') ? (
                         <div className="pp-row-actions">
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenTest(entry.test_id!)} aria-label={`Open run for ${entryScenarioName(entry)}`}>
+                          <a
+                            href={preserveWorkspaceScopeHref(`#/test/${encodeURIComponent(entry.test_id)}`, typeof window !== 'undefined' ? window.location.hash : '')}
+                            className="btn btn-ghost btn-sm"
+                            aria-label={`Open run for ${entryScenarioName(entry)}`}
+                            onClick={event => {
+                              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                              event.preventDefault()
+                              onOpenTest(entry.test_id!)
+                            }}
+                          >
                             Open run
-                          </button>
+                          </a>
                         </div>
                       ) : null}
                     </div>

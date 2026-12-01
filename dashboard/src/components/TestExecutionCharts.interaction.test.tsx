@@ -971,7 +971,7 @@ describe('TestExecutionCharts context menu', () => {
       buttonByText('Configure Graphs')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     const ioChart = () => Array.from(container.querySelectorAll('.chart-card')).find(chart => chart.querySelector('.chart-title')?.textContent?.startsWith('Network & Disk I/O'))
-    const diskWriteRow = () => ioChart()?.querySelector<HTMLInputElement>('input[aria-label="Show Disk Write"]') ?? null
+    const diskWriteRow = () => ioChart()?.querySelector<HTMLInputElement>('input[aria-label="Show Disk write"]') ?? null
     expect(diskWriteRow()?.checked).toBe(true)
 
     await act(async () => { diskWriteRow()?.click() })
@@ -2100,7 +2100,7 @@ describe('TestExecutionCharts context menu', () => {
     })
 
     const drawer = container.querySelector('.charts-config-drawer')
-    expect(drawer?.textContent).toContain('Graph Configuration')
+    expect(drawer?.textContent).toContain('Graph configuration')
     expect(drawer?.textContent).toContain('Graph Cards')
     expect(drawer?.textContent).toContain('Display Window')
     expect(drawer?.textContent).not.toContain('Max')
@@ -2224,7 +2224,7 @@ describe('TestExecutionCharts context menu', () => {
     })
 
     const drawer = container.querySelector<HTMLElement>('.charts-config-drawer')
-    const closeButton = drawer?.querySelector<HTMLButtonElement>('.charts-config-drawer-header button')
+    const closeButton = drawer?.querySelector<HTMLButtonElement>('button[aria-label="Close"]')
     expect(drawer?.getAttribute('aria-modal')).toBe('true')
     expect(document.activeElement).toBe(closeButton)
 
@@ -3458,7 +3458,7 @@ describe('TestExecutionCharts live exemplars and waterfall', () => {
     expect(zoom.zoomRange).toBeNull()
     expect(zoom.refAreaLeft).toBeNull()
     // A real drag still zooms.
-    await act(async () => document.querySelector<HTMLButtonElement>('.live-exemplar-drawer .modal-header button')!.click())
+    await act(async () => document.querySelector<HTMLButtonElement>('.live-exemplar-drawer button[aria-label="Close"]')!.click())
     await act(async () => {
       latencyChart().dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 100, clientY: 50 }))
       latencyChart().dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 160, clientY: 50 }))
@@ -3518,7 +3518,7 @@ describe('TestExecutionCharts live exemplars and waterfall', () => {
     expect(item).toBeDefined()
     await act(async () => item!.click())
     expect(document.querySelector('.live-exemplar-drawer')?.textContent).toContain('Checkout')
-    await act(async () => document.querySelector<HTMLButtonElement>('.live-exemplar-drawer .modal-header button')!.click())
+    await act(async () => document.querySelector<HTMLButtonElement>('.live-exemplar-drawer button[aria-label="Close"]')!.click())
     expect(document.querySelector('.live-exemplar-drawer')).toBeNull()
     expect(document.activeElement).toBe(container.querySelector('[data-chart-id="latency"] .chart-actions-button'))
   })
@@ -3538,7 +3538,7 @@ describe('TestExecutionCharts live exemplars and waterfall', () => {
       const item = Array.from(container.querySelectorAll<HTMLButtonElement>('.chart-context-menu [role="menuitem"]')).find(b => b.textContent === 'Show Trace Exemplars')!
       await act(async () => item.click())
       const text = document.querySelector('.live-exemplar-drawer')?.textContent ?? ''
-      await act(async () => document.querySelector<HTMLButtonElement>('.live-exemplar-drawer .modal-header button')!.click())
+      await act(async () => document.querySelector<HTMLButtonElement>('.live-exemplar-drawer button[aria-label="Close"]')!.click())
       return text
     }
     const rightClick = async () => act(async () => { latencyChart().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 50 })) })
@@ -4277,7 +4277,7 @@ describe('TestExecutionCharts right-rail details readout', () => {
     expect(detailsHost.textContent).toContain('Cursor')
 
     // Close exemplar drawer and test a plain click (without wobble) on regular TPS chart -> cursor stays intact.
-    const closeDrawer = document.querySelector<HTMLButtonElement>('.live-exemplar-drawer .modal-header button')!
+    const closeDrawer = document.querySelector<HTMLButtonElement>('.live-exemplar-drawer button[aria-label="Close"]')!
     await act(async () => {
       closeDrawer.click()
     })

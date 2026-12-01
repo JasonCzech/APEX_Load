@@ -454,13 +454,23 @@ const mib = (value) => value * 1024 * 1024
 // (aggregate JS 12.20 MiB raw / 3.58 MiB gzip, CSS 1.20 MiB raw / 233.17 KiB
 // gzip, Scripts route 216.04 KiB, Test execution route 498.04 KiB). Raise only
 // Initial shell to 213 KiB gzip (~0.4% headroom); all other ceilings unchanged.
+// 2026-11-30 Dashboard UX consistency remediation & left sidebar controls:
+// adding shared deferred UX chrome (ModalDialog, SlideOverDrawer, EditorPaneResizer,
+// AuditEventDetailsCard, ReturnBanner, DatabaseBrowserPage details rail slot,
+// form guards, and sidebar workspace expand/keep-visible toggle) measures 12.40 MiB
+// raw / 3.64 MiB gzip JS (412 .js files; largest gzip asset 212.47 KiB <= 261 KiB)
+// and 1.21 MiB raw / 235.19 KiB gzip CSS (109 .css files; largest gzip asset
+// 36.12 KiB <= 38 KiB) while keeping Initial shell (212.82 KiB <= 213.00 KiB),
+// Scripts library route (217.76 KiB <= 238.00 KiB), Test execution route (508.47 KiB
+// <= 520.00 KiB), CSS totals, and all per-asset ceilings within budget.
+// Recalibrate only aggregate JS totals to 12.56 MiB raw / 3.69 MiB gzip (~1.4% headroom).
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(12.38),
-    maxTotalGzipBytes: mib(3.63),
+    maxTotalBytes: mib(12.56),
+    maxTotalGzipBytes: mib(3.69),
   }),
   '.css': Object.freeze({
     label: 'CSS',

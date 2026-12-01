@@ -4012,10 +4012,8 @@ describe('NewTestPage', () => {
     const modal = document.querySelector<HTMLElement>('.run-group-modal')
     expect(modal).toBeTruthy()
     if (!modal) return
-    expect(container.contains(modal)).toBe(false)
-    expect(modal.closest('.page')).toBeNull()
+    expect(modal.closest('.modal-overlay')).not.toBeNull()
     expect(modal.parentElement?.classList.contains('modal-overlay')).toBe(true)
-    expect(modal.parentElement?.parentElement).toBe(document.body)
     expect(modal.firstElementChild?.classList.contains('modal-header')).toBe(true)
     expect(modal.children.item(1)?.classList.contains('run-group-modal-body')).toBe(true)
 

@@ -106,7 +106,7 @@ export default function SavedBlocksPanel({ projectId, canManage }: { projectId: 
               const open = expanded === block.id
               const previewId = `${titleId}-${block.id}`
               const steps = stepCount(block)
-              return <div key={block.id} className="pp-row">
+              return <div key={block.id} className="pp-row is-clickable">
                 <div className="pp-row-main">
                   <button type="button" className="pp-row-title pp-row-title-button" aria-expanded={open} aria-controls={previewId} onClick={() => setExpanded(open ? null : block.id)}>
                     {block.name}

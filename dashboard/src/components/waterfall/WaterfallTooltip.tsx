@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { dashboardZoom, fixedOrigin } from '../ux/floatingPlacement'
 import { phaseTotals, selfChildTime, timingChildren } from './analysis'
 import { TIMING_SOURCE_LABELS, WATERFALL_PHASES, formatWaterfallMs, type WaterfallPhaseKey } from './phases'
 import type { WaterfallNode } from './types'
@@ -24,22 +25,46 @@ export function WaterfallTooltip({ id, className, node, state, critical, phaseLa
   const phases = WATERFALL_PHASES.filter(p => (totals.get(p.key) ?? 0) > 0)
   const split = selfChildTime(node)
   const child = state.childId ? timingChildren(node).find(c => c.id === state.childId) : undefined
-  const vw = typeof window !== 'undefined' ? window.innerWidth : 1024
-  const vh = typeof window !== 'undefined' ? window.innerHeight : 768
-  const left = Math.max(8, Math.min(state.x + 14, vw - TOOLTIP_WIDTH - 8))
-  // Measure the real height, then place below the pointer, flip above, or clamp.
+  const zoom = dashboardZoom()
+  // Measure the real height and containing-block origin, then place below the pointer, flip above, or clamp.
   const ref = useRef<HTMLDivElement>(null)
-  const [height, setHeight] = useState(0)
+  const [layout, setLayout] = useState<{
+    height: number
+    origin: { left: number; top: number; right: number; bottom: number }
+  }>(() => ({
+    height: 0,
+    origin: {
+      left: 0,
+      top: 0,
+      right: typeof window !== 'undefined' ? window.innerWidth : 1024,
+      bottom: typeof window !== 'undefined' ? window.innerHeight : 768,
+    },
+  }))
   useLayoutEffect(() => {
-    const h = ref.current?.getBoundingClientRect().height ?? 0
-    if (Math.abs(h - height) > 0.5) setHeight(h)
-  }, [node, state, critical, height])
-  const below = state.y + 18
-  const above = state.y - 12 - height
+    const el = ref.current
+    if (!el) return
+    const measured = el.getBoundingClientRect().height / zoom
+    const nextOrigin = fixedOrigin(el, zoom)
+    const originChanged = Math.abs(nextOrigin.left - layout.origin.left) > 0.5
+      || Math.abs(nextOrigin.top - layout.origin.top) > 0.5
+      || Math.abs(nextOrigin.right - layout.origin.right) > 0.5
+      || Math.abs(nextOrigin.bottom - layout.origin.bottom) > 0.5
+    if (Math.abs(measured - layout.height) > 0.5 || originChanged) {
+      setLayout({ height: measured, origin: nextOrigin })
+    }
+  }, [node, state, critical, layout, zoom])
+  const { height, origin } = layout
+  const pointerX = (state.x - origin.left) / zoom
+  const pointerY = (state.y - origin.top) / zoom
+  const vw = Math.max(TOOLTIP_WIDTH + 16, (origin.right - origin.left) / zoom)
+  const vh = Math.max(80, (origin.bottom - origin.top) / zoom)
+  const left = Math.max(8, Math.min(pointerX + 14, vw - TOOLTIP_WIDTH - 8))
+  const below = pointerY + 18
+  const above = pointerY - 12 - height
   const top = below + height + 8 <= vh ? below : above >= 8 ? above : Math.max(8, vh - height - 8)
   const source = node.timingSource ? TIMING_SOURCE_LABELS[node.timingSource] : null
   return (
-    <div ref={ref} id={id} role="tooltip" className={`wf-tooltip${className ? ` ${className}` : ''}`} style={{ left, top, width: TOOLTIP_WIDTH, maxBlockSize: 'calc(100vh - 16px)', overflow: 'hidden' }}>
+    <div ref={ref} id={id} role="tooltip" className={`wf-tooltip${className ? ` ${className}` : ''}`} style={{ left, top, width: TOOLTIP_WIDTH, maxBlockSize: 'calc((100vh - 16px) * var(--dashboard-zoom-inverse, 1))', overflow: 'hidden' }}>
       <strong>{node.label}</strong>
       <div className="wf-tooltip-meta">
         {node.statusCode != null ? `HTTP ${node.statusCode} · ` : ''}

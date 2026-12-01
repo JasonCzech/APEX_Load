@@ -1164,7 +1164,7 @@ export function ActionParameterMenu({
       onClick={event => event.stopPropagation()}
       onKeyDown={event => event.stopPropagation()}
     >
-      <button type="button" className="btn btn-sm" onClick={() => onOpenParameterEditor(selectionState.existingName)}>
+      <button type="button" className="btn btn-secondary btn-sm" onClick={() => onOpenParameterEditor(selectionState.existingName)}>
         {isJson ? 'Create new parameter' : 'Parameterize selection'}
       </button>
       {isJson && onOpenExistingParameter && (

@@ -1,1 +1,0 @@
-function e(e){let t=Object.create(null);for(let n of e.streamed_children||[])Object.assign(t,n.extractions||{});return Object.assign(t,e.extractions||{}),t}export{e as t};

@@ -147,7 +147,7 @@ test('[U13 U14] a run dismisses confirmation, pauses, resumes, scales, extends, 
     await page.goto(`/#/test/${testId}?tab=archive`)
     await expect(page).toHaveURL(new RegExp(`/report/${testId}\\?section=evidence`))
     await page.getByText('Raw evidence downloads', { exact: true }).click()
-    const downloadButton = page.getByRole('button', { name: 'Download Transactions JSONL' }).first()
+    const downloadButton = page.getByRole('button', { name: 'Download transactions JSONL' }).first()
     await expect(downloadButton).toBeVisible({ timeout: 30_000 })
     const downloadPromise = page.waitForEvent('download')
     await downloadButton.click()

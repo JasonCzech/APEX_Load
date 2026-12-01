@@ -634,50 +634,6 @@
   line-height: 1.4;
 }
 
-.load-impact-graph-drawer-layer {
-  position: fixed;
-  inset: 0;
-  z-index: 70;
-  pointer-events: none;
-}
-
-.load-impact-graph-backdrop {
-  position: absolute;
-  inset: 0;
-  border: 0;
-  background: rgba(15, 23, 42, 0.34);
-  cursor: pointer;
-  pointer-events: auto;
-}
-
-.load-impact-graph-drawer {
-  position: absolute;
-  top: 72px;
-  right: 16px;
-  bottom: 18px;
-  display: flex;
-  flex-direction: column;
-  width: min(420px, calc(100vw - 32px));
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  /* --bg-card is intentionally translucent in several themes. Layer it over
-     the opaque application background so configuration choices never compete
-     with the report content behind the dialog. */
-  background: linear-gradient(var(--bg-elevated), var(--bg-elevated)), var(--bg-primary);
-  box-shadow: 0 24px 80px rgba(15, 23, 42, 0.28);
-  pointer-events: auto;
-}
-
-.load-impact-graph-drawer-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 16px;
-  border-bottom: 1px solid var(--border);
-}
-
 .load-impact-graph-drawer-actions {
   display: flex;
   flex-wrap: wrap;
@@ -772,12 +728,5 @@
   .load-impact-3d-readout {
     align-items: flex-start;
     flex-direction: column;
-  }
-
-  .load-impact-graph-drawer {
-    top: 56px;
-    right: 10px;
-    bottom: 10px;
-    width: calc(100vw - 20px);
   }
 }

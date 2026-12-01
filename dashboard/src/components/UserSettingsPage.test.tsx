@@ -84,4 +84,22 @@ describe('UserSettingsPage', () => {
     act(() => expandBtn.click())
     expect(host.querySelector('[data-testid="settings-right-rail"]')).toBeTruthy()
   })
+
+  it('reads returnTo from props instead of window.location.hash and forwards section changes', () => {
+    window.location.hash = '#/settings?setting=personal-appearance'
+    const navigate = vi.fn()
+    act(() => root.render(
+      <UserSettingsPage
+        theme="dark"
+        onThemeChange={vi.fn()}
+        destinationId="personal-appearance"
+        returnTo="#/monitoring"
+        onDestinationChange={navigate}
+      />,
+    ))
+    const returnLink = host.querySelector<HTMLAnchorElement>('.ux-return-banner a')
+    expect(returnLink?.textContent).toContain('Return to Monitoring')
+    act(() => host.querySelector<HTMLButtonElement>('nav#personal-settings-navigation button:nth-of-type(2)')!.click())
+    expect(navigate).toHaveBeenCalledWith('personal-workspace')
+  })
 })

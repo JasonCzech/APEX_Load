@@ -408,7 +408,7 @@ export function buildArchiveBrowserBreakdownSeries(): BrowserBreakdownSeries[] {
     {
       dataKey: 'inp',
       name: 'INP',
-      stroke: 'var(--accent-2, #d97706)',
+      stroke: 'var(--chart-2)',
       yAxisId: 'timings',
       valueFormat: 'ms',
     },

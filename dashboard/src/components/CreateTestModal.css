@@ -55,7 +55,7 @@
   font-weight: 600;
 }
 
-.modal-form input,
+.modal-form input:not([type="checkbox"]):not([type="radio"]),
 .modal-form select {
   width: 100%;
   padding: 10px 12px;
@@ -68,7 +68,7 @@
   transition: all 0.2s;
 }
 
-.modal-form input:focus,
+.modal-form input:not([type="checkbox"]):not([type="radio"]):focus,
 .modal-form select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);

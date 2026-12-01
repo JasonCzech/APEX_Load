@@ -39,6 +39,7 @@ import { getErrorMessage } from '../utils/errorUtils'
 import { importJunkReason } from '../utils/importJunkFiles'
 import { readDroppedImportSources } from './droppedImportSources'
 import { useHasTopbarContributionProvider, useTopbarContribution } from '../hooks/TopbarContributionProvider'
+import LoadingState from './ux/LoadingState'
 import StoredScriptSecretBindingsDialog from './StoredScriptSecretBindingsDialog'
 import { requestSettingsFocus } from './settingsSectionLayout'
 import {
@@ -1676,6 +1677,9 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
                 </button>
               </BulkActions>
           )}
+          {scriptsLoading && sortedScripts.length === 0 && federationRemoteRows.length === 0 ? (
+            <LoadingState what="scripts" />
+          ) : (
           <ScriptsLibraryTable
             paginationScope={filterScope}
             onArchiveChanged={refresh}
@@ -1709,8 +1713,8 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
             onToggleAllVisibleScripts={toggleAllVisibleScripts}
             deletingScriptIds={deletingScriptIds}
             canManageScripts={canManageScripts}
-            emptyMessage={scriptsLoading ? 'Loading scripts…' : scriptsLoadFailed ? 'Scripts unavailable. Use Refresh to retry.' : assignedApplicationFilter !== 'all' || assignedReleaseFilter !== 'all' || libraryQuery.trim() || healthFilter !== 'all' || releaseFilter !== 'all' || folderFilter !== 'all' ? 'No scripts match these filters.' : 'No scripts yet.'}
-            onCreate={!scriptsLoading && !scriptsLoadFailed && scripts.length === 0 && !libraryQuery.trim() && healthFilter === 'all' && releaseFilter === 'all' && folderFilter === 'all' ? openCreateOptions : undefined}
+            emptyMessage={scriptsLoadFailed ? 'Scripts unavailable. Use Refresh to retry.' : assignedApplicationFilter !== 'all' || assignedReleaseFilter !== 'all' || libraryQuery.trim() || healthFilter !== 'all' || releaseFilter !== 'all' || folderFilter !== 'all' ? 'No scripts match these filters.' : 'No scripts yet.'}
+            onCreate={!scriptsLoadFailed && scripts.length === 0 && !libraryQuery.trim() && healthFilter === 'all' && releaseFilter === 'all' && folderFilter === 'all' ? openCreateOptions : undefined}
             onImport={openImportCatalog}
             folders={scriptFolders}
             federation={scriptFederation}
@@ -1721,6 +1725,7 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
             onRetrySecretStatus={retryScriptSecretStatus}
             onValidateScriptDetails={api.validateScript}
           />
+          )}
           {canManageScripts && !isHostedDesktopSurface() && (
             <p className="muted library-drop-hint" style={{ marginTop: 8, fontSize: 12 }}>
               Drop <code>.zip</code> / <code>.usz</code> archives, VuGen folders, Bruno collections, <code>.har</code>, <code>.jmx</code>, or API specs anywhere on this library to import.

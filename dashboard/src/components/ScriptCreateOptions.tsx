@@ -6,6 +6,8 @@ import { type ScriptDefinition } from '../types/scripts'
 import { useApi } from '../hooks/useApi'
 import { useHasTopbarContributionProvider } from '../hooks/TopbarContributionProvider'
 import PageViewToggle from './PageViewToggle'
+import WorkspaceCompanionRail, { type WorkspaceHelpTopic } from './ux/WorkspaceCompanionRail'
+import { useWorkspaceCompanionRailState } from './ux/workspaceCompanionRailState'
 import { HealthCountBadge, ObjectInfoBadge, ScriptHealthBadge } from './LibraryRowBadges'
 import { authoringHealthCounts, prioritizeHealthInputs } from './authoringHealthInputs'
 import { SortIndicator } from './SortIndicator'
@@ -394,6 +396,7 @@ export default function ScriptCreateOptions({
 }: Props) {
   const api = useApi()
   const hasTopbarContributionProvider = useHasTopbarContributionProvider()
+  const companionRail = useWorkspaceCompanionRailState('apexload.scriptCreate')
   const [templates, setTemplates] = useState<AuthoringTemplate[]>([])
   const [components, setComponents] = useState<AuthoringComponent[]>([])
   // Templates and blocks load together; until they do (or if they fail) the
@@ -714,8 +717,68 @@ export default function ScriptCreateOptions({
       </div>
     )
 
+  const authoringHelpTopic: WorkspaceHelpTopic = useMemo(() => {
+    if (activeWorkflow === 'existing') {
+      return {
+        id: 'script-create-existing',
+        eyebrow: 'Script builder · Copy',
+        title: 'Start from an existing script',
+        summary: 'Duplicate a validated script from the project library into an editable draft with a new name and fresh revision history.',
+        points: [
+          'Check health and secret status badges before copying so missing credentials or unpinned pools are clear up front.',
+          'Review scenario usage and associated releases to verify you are cloning the intended baseline flow.',
+        ],
+        docsHref: '#/docs?guide=user-guide&article=authoring',
+        docsLabel: 'Script authoring guide',
+      }
+    }
+    if (activeWorkflow === 'source') {
+      return {
+        id: 'script-create-import',
+        eyebrow: 'Script builder · Import',
+        title: 'Import or review source assets',
+        summary: 'Convert OpenAPI, HAR captures, JMeter plans, Bruno collections, or VuGen archives into native APEX scripts with pre-save correlation and credential review.',
+        points: [
+          'Use Request / Response Sample for quick curl or raw HTTP snippets.',
+          'Configure extracted secret references under Shared assets → Secrets before replaying.',
+        ],
+        relatedLinks: [
+          { label: 'Shared assets → Secrets', href: '#/shared-assets?section=secrets' },
+          { label: 'LoadRunner import guide', href: '#/docs?guide=user-guide&article=lr-web' },
+        ],
+        docsHref: '#/docs?guide=user-guide&article=imports',
+        docsLabel: 'Import & authoring guide',
+      }
+    }
+    return {
+      id: `script-create-start-${startNewCategory}`,
+      eyebrow: 'Script builder · Create',
+      title: startNewCategory === 'templates'
+        ? 'Starter templates'
+        : startNewCategory === 'blocks'
+          ? 'Reusable blocks'
+          : 'Protocol & recorder editors',
+      summary: startNewCategory === 'templates'
+        ? 'Seed HTTP, API, database, or messaging drafts with pre-wired assertions, parameterization, and pacing defaults.'
+        : startNewCategory === 'blocks'
+          ? 'Start from curated authentication flows, teardown blocks, or request groups composed into reusable script building blocks.'
+          : 'Launch Recording Studio to capture real browser/device journeys or open a clean protocol editor directly.',
+      points: [
+        'Use Recording Studio for multi-step web journeys and automatic correlation suggestions.',
+        'Save drafts once generated, then iterate with 1-VUser Debug before scheduling load runs.',
+      ],
+      relatedLinks: [
+        { label: 'Shared assets → Data pools', href: '#/shared-assets?section=test-data' },
+      ],
+      docsHref: '#/docs?guide=user-guide&article=authoring',
+      docsLabel: 'Script authoring guide',
+    }
+  }, [activeWorkflow, startNewCategory])
+
   return (
     <div className="page">
+      <div className={`workspace-companion-layout${companionRail.collapsed ? ' right-rail-collapsed' : ''}`}>
+        <div className="workspace-companion-main">
       <div className="page-header">
         <div>
           <h2>Create script</h2>
@@ -1179,6 +1242,23 @@ export default function ScriptCreateOptions({
             </div>
           </section>
         )}
+      </div>
+        </div>
+        <WorkspaceCompanionRail
+          storagePrefix="apexload.scriptCreate"
+          ariaLabel="Script builder contextual help"
+          testId="script-create-right-rail"
+          panelName="script builder contextual help panel"
+          collapsedLabel="Contextual help"
+          tabs={[{ id: 'help', label: 'Contextual help' }]}
+          activeTab="help"
+          detailsSlot={null}
+          collapsed={companionRail.collapsed}
+          onToggleCollapsed={companionRail.toggleCollapsed}
+          helpFocusTrigger={companionRail.helpFocusTrigger}
+          defaultHelpTopic={authoringHelpTopic}
+          currentHash={typeof window !== 'undefined' ? window.location.hash : ''}
+        />
       </div>
     </div>
   )

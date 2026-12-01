@@ -1,6 +1,6 @@
 import HelpWorkspace from './HelpWorkspace'
 import { useHelpRightRailState } from './helpRightRailModel'
-import { helpRouteKey, WORKSPACE_SCOPE_PARAMS } from './helpRouteKey'
+import { helpRouteKey, preserveWorkspaceScopeHref, WORKSPACE_SCOPE_PARAMS } from './helpRouteKey'
 import { notifyHelpHashSync, useHelpHash } from '../hooks/useHelpHash'
 import { ApiGuideTopbarToggle } from './ApiGuideTopbarToggle'
 import { useHasTopbarContributionProvider } from '../hooks/TopbarContributionProvider'
@@ -294,7 +294,7 @@ export default function SwaggerDocsPage({
   }, [loadAttempt])
   useEffect(() => { window.document.querySelector('.main-content')?.scrollTo?.({ top: 0, behavior: 'instant' }) }, [])
 
-  const rightRail = docsState ? (
+  const rightRail = (
     <LazyLoadBoundary title="The API reference companion panel could not be loaded.">
       <Suspense fallback={null}>
         <HelpRightRail
@@ -303,15 +303,16 @@ export default function SwaggerDocsPage({
           isDesktopWide={isDesktopWide}
           mode={{
             kind: 'swagger',
-            title: document.title,
-            version: document.version,
-            serverUrl: document.serverUrl,
-            totalOperations: document.operations.length,
-            filteredCount: filteredOperations.length,
-            categories: categoryStats,
+            title: docsState ? document.title : 'APEX Load API',
+            version: docsState ? document.version : '',
+            serverUrl: docsState ? document.serverUrl : '',
+            totalOperations: docsState ? document.operations.length : 0,
+            filteredCount: docsState ? filteredOperations.length : 0,
+            categories: docsState ? categoryStats : [],
             selectedCategory: category,
             onSelectCategory: nextCategory => commitFilters({ query, category: nextCategory, method, myAccessOnly }),
             onDownloadOpenApi: handleDownloadOpenApi,
+            downloadDisabled: !docsState,
             downloadStatus: downloadMessage,
             accessSummary: {
               accessible: accessEligibleCount,
@@ -323,7 +324,7 @@ export default function SwaggerDocsPage({
         />
       </Suspense>
     </LazyLoadBoundary>
-  ) : undefined
+  )
 
   return (
     <div className="page swagger-docs-page help-page">
@@ -341,7 +342,7 @@ export default function SwaggerDocsPage({
         <section className="api-guide-callout">
           <h3>{loadError ? 'API docs unavailable' : 'Loading API docs'}</h3>
           <p role={loadError ? 'alert' : 'status'}>{loadError || 'Loading the controller-backed OpenAPI document and endpoint catalog.'}</p>
-          {loadError && <button type="button" onClick={() => setLoadAttempt(value => value + 1)}>Retry API reference</button>}
+          {loadError && <button type="button" className="btn btn-secondary btn-sm" onClick={() => setLoadAttempt(value => value + 1)}>Retry API reference</button>}
         </section>
       )}
 
@@ -360,9 +361,9 @@ export default function SwaggerDocsPage({
       </section>
 
       <div className="swagger-reference-links">
-        <button className="btn btn-secondary btn-sm" type="button" onClick={handleDownloadOpenApi}>Download OpenAPI</button>
-        <a href="#/docs?guide=general&article=authentication">Authentication guide</a>
-        <a href="#/docs?guide=general&article=api-workflows">API workflow examples</a>
+        <button className="btn btn-secondary btn-sm" type="button" disabled={!docsState} onClick={handleDownloadOpenApi}>Download OpenAPI</button>
+        <a href={preserveWorkspaceScopeHref('#/docs?guide=general&article=authentication', hash)}>Authentication guide</a>
+        <a href={preserveWorkspaceScopeHref('#/docs?guide=general&article=api-workflows', hash)}>API workflow examples</a>
       </div>
       <span role="status">{downloadMessage}</span>
       <section className="swagger-docs-controls" aria-label="Swagger documentation filters">

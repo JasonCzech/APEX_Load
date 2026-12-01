@@ -606,6 +606,7 @@ describe('terminal run route compatibility', () => {
   it.each(['COMPLETE', 'FAILED', 'ABORTED'])('keeps %s runs inside Results regardless of legacy entry point', status => {
     const scope = { projectId: 'p', applicationId: 'a', releaseId: 'r' }
     expect(terminalRunReportView({ page: 'command-center', testId: 'run', ...scope }, status, true)).toEqual({ page: 'report', testId: 'run', ...scope, section: 'summary' })
+    expect(terminalRunReportView({ page: 'command-center', testId: 'run', ccView: 'wall', ...scope }, status, true)).toEqual({ page: 'report', testId: 'run', ...scope, section: 'performance' })
     expect(terminalRunReportView({ page: 'test', testId: 'run', ...scope }, status, true)).toEqual({ page: 'report', testId: 'run', ...scope, section: 'summary' })
     for (const [tab, section] of [['overview', 'summary'], ['control', 'execution'], ['configuration', 'execution'], ['graphs', 'performance'], ['diagnostics', 'diagnostics'], ['archive', 'evidence'], ['action-summary', 'performance'], ['load-impact', 'performance'], ['transaction-drilldown', 'diagnostics']] as const) {
       const focus = ['action-summary', 'load-impact', 'transaction-drilldown'].includes(tab) ? { focus: tab } : {}
@@ -866,5 +867,47 @@ describe('scripts recording routes', () => {
       page: 'tests',
       scenarioView: 'library',
     })
+  })
+
+  it('preserves valid returnTo origins and workspace scope on monitoring routes', () => {
+    const hash = viewToLocationHash({
+      page: 'monitoring',
+      category: 'telemetry',
+      returnTo: '#/tests?view=builder&scenarioId=s1&projectId=p1',
+      projectId: 'p1',
+    })
+    expect(hash).toBe('#/monitoring?category=telemetry&returnTo=%23%2Ftests%3Fview%3Dbuilder%26scenarioId%3Ds1%26projectId%3Dp1&projectId=p1')
+    expect(parseAppViewFromHash(hash)).toEqual({
+      page: 'monitoring',
+      category: 'telemetry',
+      returnTo: '#/tests?view=builder&scenarioId=s1&projectId=p1',
+      projectId: 'p1',
+    })
+  })
+
+  it('validates every static #/scripts and #/access query link in dashboard sources', () => {
+    const modules = import.meta.glob<string>(
+      ['./**/*.{ts,tsx}', '!./**/*.test.{ts,tsx}', '!./test/**'],
+      { query: '?raw', import: 'default', eager: true },
+    )
+    const invalid: string[] = []
+    for (const [file, source] of Object.entries(modules)) {
+      for (const match of source.matchAll(/#\/(scripts|access)\?[^'"`\s)$]*/g)) {
+        const href = match[0]
+        const query = new URLSearchParams(href.split('?')[1] || '')
+        const parsed = parseAppViewFromHash(href)
+        if (match[1] === 'scripts') {
+          if (query.has('step')) invalid.push(`${file}: unexpected step param in ${href}`)
+          if (query.has('mode') && !('mode' in parsed && parsed.mode)) {
+            invalid.push(`${file}: invalid scripts mode in ${href}`)
+          }
+        } else if (match[1] === 'access') {
+          if (query.has('accessView') && !('accessView' in parsed && parsed.accessView)) {
+            invalid.push(`${file}: invalid accessView in ${href}`)
+          }
+        }
+      }
+    }
+    expect(invalid).toEqual([])
   })
 })

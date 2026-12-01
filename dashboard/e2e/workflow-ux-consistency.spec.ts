@@ -1,5 +1,6 @@
-import { test, expect, seedScript } from './support/workflow'
+import { test, expect, seedScript, login, json, idOf } from './support/workflow'
 import { createWorkspace, scopeQuery } from './support/workspace'
+import { defaultPolicy } from '../src/components/baselineComparison/model'
 
 test('narrow dev sidebar returns keyboard focus to the brand when collapsed', async ({ page }) => {
   test.skip(process.env.APEXLOAD_E2E_PROFILE !== 'dev-admin', 'requires an unauthenticated dev sidebar')
@@ -114,6 +115,7 @@ test('desktop preview identity removal restores focus from the rail and account 
 const themes = ['dark', 'light', 'solarized-dark', 'solarized-light', 'monokai-dimmed']
 for (const theme of themes) for (const width of [923, 1440]) {
   test(`UX structure remains usable in ${theme} at ${width}px`, async ({ page, request }, testInfo) => {
+    test.skip(process.env.APEXLOAD_E2E_PROFILE !== 'dev-admin', 'theme matrix uses unauthenticated request fixture')
     test.setTimeout(120_000)
     const workspace = await createWorkspace(request)
     await seedScript(request, workspace)
@@ -149,3 +151,182 @@ for (const theme of themes) for (const width of [923, 1440]) {
     }
   })
 }
+
+test('left sidebar collapsed workspace icon expands sidebar and keep-visible toggle persists', async ({ page }) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  await page.setViewportSize({ width: 1280, height: 1000 })
+  await page.goto('/#/dashboard')
+  await page.evaluate(() => {
+    localStorage.removeItem('apexload.sidebarCollapsed')
+    localStorage.removeItem('apexload.sidebarKeepVisible')
+  })
+  await page.reload()
+
+  const sidebar = page.locator('aside.sidebar')
+  await expect(sidebar).toBeVisible()
+  const collapseBtn = page.getByRole('button', { name: 'Collapse sidebar', exact: true })
+  if (await collapseBtn.isVisible()) {
+    await collapseBtn.click()
+  }
+  await expect(sidebar).toHaveClass(/\bcollapsed\b/)
+
+  await page.locator('button.workspace-summary').click()
+  await expect(sidebar).not.toHaveClass(/\bcollapsed\b/)
+  const workspaceContext = page.locator('#sidebar-workspace-context')
+  await expect(workspaceContext).toHaveAttribute('aria-hidden', 'false')
+  await expect(workspaceContext).toBeVisible()
+  await workspaceContext.locator('button, select').first().focus()
+  await page.keyboard.press('Escape')
+  await expect(workspaceContext).toHaveAttribute('aria-hidden', 'true')
+  await expect(page.locator('button.workspace-summary')).toBeFocused()
+  await page.locator('button.workspace-summary').click()
+  await expect(workspaceContext).toHaveAttribute('aria-hidden', 'false')
+
+  const keepVisibleBtn = page.locator('button.sidebar-keep-visible-btn')
+  await expect(keepVisibleBtn).toHaveAttribute('aria-pressed', 'false')
+  await expect(keepVisibleBtn).toHaveAttribute('aria-label', 'Keep visible')
+  await keepVisibleBtn.click()
+  await expect(keepVisibleBtn).toHaveAttribute('aria-pressed', 'true')
+  await expect(keepVisibleBtn).toHaveAttribute('aria-label', 'Hide')
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('apexload.sidebarKeepVisible'))).toBe('true')
+
+  await page.reload()
+  await expect(keepVisibleBtn).toHaveAttribute('aria-pressed', 'true')
+  await expect(keepVisibleBtn).toHaveAttribute('aria-label', 'Hide')
+  await keepVisibleBtn.click()
+  await expect(sidebar).toHaveClass(/\bcollapsed\b/)
+  await expect(keepVisibleBtn).toHaveAttribute('aria-pressed', 'false')
+  await expect(keepVisibleBtn).toHaveAttribute('aria-label', 'Keep visible')
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('apexload.sidebarKeepVisible'))).toBeNull()
+})
+
+test('script editor author and debug modes share unified EditorWorkbenchRail framing', async ({ page }) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const scriptId = await seedScript(request, workspace)
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${scopeQuery(workspace)}`)
+
+  const modeGroup = page.getByRole('group', { name: 'Script workspace' })
+  await modeGroup.getByRole('button', { name: 'Author', exact: true }).click()
+  const authorRail = page.locator('aside#script-details-panel')
+  await expect(authorRail).toBeVisible()
+  await expect(authorRail.locator('.ux-underline-tabs [role="tab"]').first()).toBeVisible()
+  await expect(page.locator('[role="separator"][aria-controls="script-details-panel"]')).toBeVisible()
+
+  await modeGroup.getByRole('button', { name: 'Debug', exact: true }).click()
+  const debugRail = page.locator('section#debug-detail-panel')
+  await expect(debugRail).toBeVisible()
+  await expect(debugRail.locator('.ux-underline-tabs [role="tab"]').first()).toBeVisible()
+  await expect(debugRail.locator('[role="separator"][aria-controls="debug-detail-panel"]')).toBeVisible()
+
+  await page.locator('button[aria-controls="debug-detail-panel"][aria-expanded="true"]').click()
+  await expect(debugRail).toHaveClass(/\bcollapsed\b/)
+  await page.locator('button[aria-controls="debug-detail-panel"][aria-expanded="false"]').click()
+  await expect(debugRail).not.toHaveClass(/\bcollapsed\b/)
+})
+
+test('slide-over drawer docks to viewport right edge and dismisses on Escape at 100% and 125% zoom', async ({ page }) => {
+  test.setTimeout(90_000)
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const scriptId = await seedScript(request, workspace)
+  const currentId = idOf(await json(await request.post('/api/v1/tests', {
+    data: {
+      project_id: workspace.projectId,
+      application_id: workspace.applicationId,
+      release_id: workspace.releaseId,
+      name: 'Slide-over UX check',
+      duration: '1m',
+      groups: [{ name: 'checkout', script_id: scriptId, vusers: 10 }],
+    },
+  })))
+  const baseRun = {
+    id: 'baseline-0',
+    name: 'Baseline 1',
+    release_id: 'release-0',
+    release_name: 'Release 1',
+    scenario_id: 'scenario',
+    status: 'COMPLETE',
+    vusers: 10,
+    peak_vusers: 10,
+    completed_at: '2026-09-01T12:00:00Z',
+    pinned: true,
+    archive_available: true,
+  }
+  const measurement = {
+    samples: 100, successes: 100, errors: 0, mean: 150, min: 80, max: 300,
+    p50: 140, p90: 210, p95: 250, p99: 290, throughput: 10, successful_throughput: 10,
+    error_pct: 0, coverage_pct: 100, instances: 1,
+    points: [{ seconds: 30, load: 10, value: 150 }],
+  }
+  const windowObj = { start_seconds: 10, end_seconds: 60, load: 10, total_load: 10, group: 'checkout', direction: 'steady', mix: { checkout: 1 } }
+  const snapshot = {
+    id: 'saved-comp-ux',
+    project_id: workspace.projectId,
+    current: { ...baseRun, id: currentId, name: 'Slide-over UX check', release_name: 'Current release' },
+    baselines: [baseRun],
+    created_at: '2026-09-25T12:00:00Z',
+    rule_version: 'baseline-comparison-v1',
+    request: { baseline_ids: [baseRun.id], regression_metrics: ['mean'], regression_identities: [], regression_protocols: [], regression_groups: [], minimum_load: 0, maximum_load: 0 },
+    policy: defaultPolicy,
+    verdict: { status: 'pass', evaluated: 1, unavailable: 0, metrics: ['mean'], evidence: [] },
+    telemetry: [],
+    transactions: [],
+    resources: [{ id: 'resource/0', name: 'external/java_heap', group: '', source: 'application', unit: 'bytes', window: windowObj, current: measurement, baselines: { [baseRun.id]: { measurement: { ...measurement, mean: 100 }, window: windowObj, qualification: [], approximate: false, delta: 50, delta_pct: 50 } } }],
+    setup: [],
+    findings: [{ baseline_id: baseRun.id, row_id: 'resource/0', category: 'resource', metric: 'mean', message: 'Java heap +50% at 10 VUsers', status: 'changed' }],
+    warnings: [],
+  }
+  await page.route('**/api/v1/scenarios/*/comparison-policy', route => route.fulfill({ json: defaultPolicy }))
+  await page.route(`**/api/v1/tests/${currentId}**`, async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === `/api/v1/tests/${currentId}/baseline-candidates`) return route.fulfill({ json: { runs: [baseRun], total: 1, suggested_baseline: baseRun } })
+    if (path === `/api/v1/tests/${currentId}/baseline-comparisons/saved-comp-ux`) return route.fulfill({ json: snapshot })
+    if (path === `/api/v1/tests/${currentId}/archive/report`) return route.fulfill({ json: { manifest: { test_id: currentId, test_name: 'Slide-over UX check', status: 'COMPLETE', provenance: { total_vusers: 10, duration: '1m', started_at: '2026-09-25T10:00:00Z' } }, overview: { transactions: 100, peak_active_vusers: 10 }, metric_populations: { transaction: { transactions: 100, errors: 0, avg_response_ms: 150, p95_ms: 250 } }, by_action: {}, completeness: { score_pct: 100 }, verdict: { status: 'pass' } } })
+    if (path === `/api/v1/tests/${currentId}`) {
+      const response = await route.fetch()
+      const payload = await response.json()
+      return route.fulfill({ response, json: { ...payload, scenario_id: 'scenario', status: 'COMPLETE', archive: { transaction_count: 100 } } })
+    }
+    return route.continue()
+  })
+
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto('/#/dashboard')
+  for (const zoom of ['1', '1.25']) {
+    await page.evaluate(z => {
+      localStorage.setItem('apexload.dashboardZoom', z)
+    }, zoom)
+    await page.goto(`/#/report/${currentId}?section=comparison&comparison_id=saved-comp-ux&${scopeQuery(workspace)}`)
+    await page.evaluate(z => {
+      document.documentElement.style.setProperty('--dashboard-zoom', z)
+      document.documentElement.style.setProperty('--dashboard-zoom-inverse', String(1 / Number(z)))
+    }, zoom)
+    await page.getByRole('button', { name: /Java heap \+50%/ }).click()
+    const drawer = page.locator('.ux-slide-over-drawer[role="dialog"]')
+    await expect(drawer).toBeVisible()
+    const box = await drawer.boundingBox()
+    expect(box).not.toBeNull()
+    expect(Math.abs((box!.x + box!.width) - 1440)).toBeLessThanOrEqual(4)
+    await page.keyboard.press('Escape')
+    await expect(drawer).toHaveCount(0)
+  }
+})
+
+test('scoped returnTo navigation preserves projectId on round-trip', async ({ page }) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto(`/#/monitoring?${scopeQuery(workspace)}`)
+  await page.getByRole('tablist', { name: 'Monitor categories' }).getByRole('tab', { name: 'Schedules', exact: true }).click()
+  await page.getByRole('link', { name: 'Schedule defaults', exact: true }).first().click()
+  await expect(page).toHaveURL(new RegExp(`setting=scheduling.*projectId=${workspace.projectId}`))
+  const returnLink = page.locator('.ux-return-banner a')
+  await expect(returnLink).toBeVisible()
+  await returnLink.click()
+  await expect(page).toHaveURL(new RegExp(`projectId=${workspace.projectId}`))
+})

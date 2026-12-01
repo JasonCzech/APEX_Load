@@ -1,5 +1,7 @@
+import { useModalDialog } from '../hooks/useModalDialog'
+import { dialogBackdropProps } from './dialogBackdropProps'
 import DialogLayer from './ux/DialogLayer'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
 import { isDesktopSurface } from '../desktop/desktopBridge'
 import { saveApiResourceViaBridge, startDesktopBrowserDownload } from '../desktop/desktopFiles'
@@ -60,6 +62,16 @@ export default function DesktopApiResourceLink({
     if (openResource) URL.revokeObjectURL(openResource.objectURL)
   }, [openResource])
 
+  const viewerDialogRef = useRef<HTMLElement | null>(null)
+  const viewerCloseRef = useRef<HTMLButtonElement | null>(null)
+  const viewerTitleId = useId()
+  useModalDialog({
+    dialogRef: viewerDialogRef,
+    enabled: Boolean(openResource),
+    initialFocusRef: viewerCloseRef,
+    onClose: () => setOpenResource(null),
+  })
+
   // The desktop browser bootstrap has no native bridge, but it still carries a
   // capability in sessionStorage. It must mint a short-lived navigation URL;
   // an ordinary direct navigation cannot attach the capability header.
@@ -118,18 +130,18 @@ export default function DesktopApiResourceLink({
 
   return (
     <span>
-      <button className={className} type="button" title={title} disabled={pending} onClick={() => { void open() }}>
+      <button className={className || 'btn btn-secondary btn-sm'} type="button" title={title} disabled={pending} onClick={() => { void open() }}>
         {pending ? 'Loading…' : children}
       </button>
       {error && !onError && <span className="scenario-script-status error" role="alert">{error}</span>}
       {openResource && (
-        <DialogLayer><div className="modal-overlay" role="presentation">
-          <section className="modal-content desktop-api-resource-viewer" role="dialog" aria-modal="true" aria-label={`Preview ${openResource.filename}`}>
+        <DialogLayer><div className="modal-overlay" {...dialogBackdropProps(() => setOpenResource(null))}>
+          <section ref={viewerDialogRef} className="modal-content desktop-api-resource-viewer" role="dialog" aria-modal="true" aria-labelledby={viewerTitleId}>
             <div className="modal-header">
-              <h3>{openResource.filename}</h3>
+              <h3 id={viewerTitleId}>{openResource.filename}</h3>
               <div className="desktop-api-resource-viewer-actions">
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => { void downloadPreview() }}>Download</button>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpenResource(null)}>Close</button>
+                <button ref={viewerCloseRef} type="button" className="btn btn-ghost btn-sm" onClick={() => setOpenResource(null)}>Close</button>
               </div>
             </div>
             <iframe title={openResource.filename} src={openResource.objectURL} sandbox="allow-scripts" />

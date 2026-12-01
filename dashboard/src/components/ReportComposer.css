@@ -579,12 +579,26 @@
      report pages and stays loaded, and File > Print… elsewhere prints the page
      showing. The page behind the composer leaves the layout, not just the
      view, so it does not print as blank pages ahead of the report. */
-  body:has(> .report-composer-overlay) > :not(.report-composer-overlay) {
+  body:has(> .report-composer-dialog-layer) > :not(.report-composer-dialog-layer) {
     display: none !important;
   }
 
+  .ux-dialog-layer.report-composer-dialog-layer {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    padding: 0;
+    display: block;
+    background: transparent;
+    transform: none;
+  }
+
+  .ux-dialog-layer.report-composer-dialog-layer .report-composer-overlay,
   .report-composer-overlay {
     position: static;
+    width: auto;
+    height: auto;
     background: #fff;
   }
 

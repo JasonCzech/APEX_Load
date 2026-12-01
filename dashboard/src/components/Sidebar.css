@@ -455,7 +455,8 @@ body.is-desktop.is-mac .sidebar.collapsed .sidebar-brand {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  background: linear-gradient(135deg, rgba(220, 179, 89, 0.25), rgba(75, 135, 198, 0.28));
+  border: 1px solid var(--border);
+  background: linear-gradient(135deg, var(--warning-bg), var(--info-bg));
   color: var(--text-primary);
   font-size: 12px;
   font-weight: 700;
@@ -497,7 +498,7 @@ body.is-desktop.is-mac .sidebar.collapsed .sidebar-brand {
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 50%;
-  background: linear-gradient(135deg, rgba(220, 179, 89, 0.25), rgba(75, 135, 198, 0.28));
+  background: linear-gradient(135deg, var(--warning-bg), var(--info-bg));
   color: var(--text-primary);
   font: inherit;
   font-size: 12px;
@@ -738,7 +739,7 @@ body.is-desktop.is-mac .sidebar.collapsed .sidebar-brand {
 }
 
 .sidebar-status.connecting {
-  color: var(--chart-3);
+  color: var(--warning-text);
 }
 
 .sidebar-status.disconnected {
@@ -797,6 +798,49 @@ body.is-desktop.is-mac .sidebar.collapsed .sidebar-brand {
   color: var(--text-primary);
 }
 
+.sidebar-keep-visible-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.sidebar-keep-visible-btn:hover,
+.sidebar-keep-visible-btn:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--text-muted);
+}
+
+.sidebar-keep-visible-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.sidebar.collapsed .sidebar-keep-visible-btn {
+  width: 32px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+}
+
 /* Responsive */
 @media (max-width: 768px) {
   .sidebar-shell,
@@ -813,7 +857,9 @@ body.is-desktop.is-mac .sidebar.collapsed .sidebar-brand {
   .sidebar .nav-label,
   .sidebar .project-name,
   .sidebar .project-chevron,
-  .sidebar .workspace-summary-copy {
+  .sidebar .workspace-summary-copy,
+  .sidebar .workspace-context-heading,
+  .sidebar .sidebar-keep-visible-btn {
     display: none;
   }
   .sidebar .project-menu {

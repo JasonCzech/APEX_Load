@@ -174,14 +174,14 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
   },
   {
     id: 'throttling',
-    title: 'CPU Throttling',
+    title: 'CPU throttling',
     group: 'Diagnostics',
     unit: 's/s',
     series: [{ key: 'containerCPUThrottledSecondsRate', name: 'Throttled time' }],
   },
   {
     id: 'oom',
-    title: 'OOM Kills',
+    title: 'OOM kills',
     group: 'Diagnostics',
     unit: 'kills / interval',
     series: [{ key: 'containerOOMKillCountDelta', name: 'OOM kills' }],

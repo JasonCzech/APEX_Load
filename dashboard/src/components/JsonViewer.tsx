@@ -169,9 +169,9 @@ function JsonNode({ name, value, path, depth, isLast, defaultExpandedDepth, visi
           type="button"
           className="json-viewer-action-btn"
           onClick={(e) => void handleCopyValue(e)}
-          title="Copy Value"
+          title="Copy value"
         >
-          {copiedValue ? 'Copied Val!' : 'Copy Value'}
+          {copiedValue ? 'Copied Val!' : 'Copy value'}
         </button>
       </span>
     )

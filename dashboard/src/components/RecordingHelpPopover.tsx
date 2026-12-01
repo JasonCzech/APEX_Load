@@ -1,4 +1,5 @@
 import InfoPopover from './ux/InfoPopover'
+import './recordingSharedControls.css'
 
 export type RecordingHelpFieldId =
   | 'http_script_level'

@@ -43,10 +43,10 @@ describe('TestExecutionManifestCard', () => {
   it('renders manifest sections and supports JSON copy and download', async () => {
     await renderCard(makeManifest())
 
-    expect(container.textContent).toContain('Test Manifest')
+    expect(container.textContent).toContain('Test manifest')
     expect(container.textContent).toContain('Checkout Run')
-    expect(container.textContent).toContain('Initial Configuration')
-    expect(container.textContent).toContain('Current Configuration')
+    expect(container.textContent).toContain('Initial configuration')
+    expect(container.textContent).toContain('Current configuration')
     expect(container.textContent).toContain('Scripts & groups')
     expect(container.textContent).toContain('Checkout Flow')
     // The group's initialization reads as the group editors name it.
@@ -55,9 +55,9 @@ describe('TestExecutionManifestCard', () => {
     expect(cells).not.toContain('at_runtime')
     expect(container.textContent).toContain('Load generators')
     expect(container.textContent).toContain('generator-a')
-    expect(container.textContent).toContain('Runtime Changes')
+    expect(container.textContent).toContain('Runtime changes')
     expect(container.textContent).toContain('VUsers changed')
-    expect(container.textContent).toContain('Data Quality')
+    expect(container.textContent).toContain('Data quality')
     expect(container.textContent).toContain('older archive warning')
 
     await click(buttonNamed('Copy JSON'))

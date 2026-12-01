@@ -318,11 +318,11 @@
 .dashboard-workspace-tab:hover,
 .dashboard-workspace-tab.active {
   color: var(--text-primary);
-  background: rgba(14, 165, 233, 0.08);
+  background: var(--bg-hover);
 }
 
 .dashboard-workspace-tab[aria-selected='true'] {
-  box-shadow: inset 0 -2px 0 var(--accent);
+  box-shadow: inset 0 -2px 0 var(--brand-highlight, var(--accent));
 }
 
 .dashboard-workspace-tab small {
@@ -332,8 +332,8 @@
   min-width: 22px;
   height: 20px;
   padding: 0 7px;
-  border-radius: 999px;
-  background: rgba(125, 211, 252, 0.12);
+  border-radius: var(--radius-pill);
+  background: var(--subtle-fill-strong);
   color: var(--text-muted);
   font-size: 11px;
   font-weight: 700;
@@ -2854,7 +2854,7 @@
   flex-wrap: wrap;
   padding: 10px 12px;
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--bg-card);
   border-radius: var(--radius);
   color: var(--text-muted);
   font-size: 13px;
@@ -3539,56 +3539,30 @@
 }
 
 .monitor-infrastructure-status-ready {
-  color: #d1fae5;
-  background: #065f46;
+  color: var(--success-text);
+  background: var(--success-bg);
+  border: 1px solid var(--success-border);
 }
 
 .monitor-infrastructure-status-degraded {
-  color: #fef3c7;
-  background: #92400e;
+  color: var(--warning-text);
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
 }
 
 .monitor-infrastructure-status-not-ready {
-  color: #fee2e2;
-  background: #991b1b;
+  color: var(--danger-text);
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
 }
 
 .monitor-infrastructure-status-not-configured,
 .monitor-infrastructure-status-not-reported,
 .monitor-infrastructure-status-checking,
 .monitor-infrastructure-status-unknown {
-  color: #f1f5f9;
-  background: #475569;
-}
-
-:root[data-theme='light'] .monitor-infrastructure-status-ready,
-:root[data-theme='solarized-light'] .monitor-infrastructure-status-ready {
-  color: var(--success-text);
-  background: var(--success-bg);
-}
-
-:root[data-theme='light'] .monitor-infrastructure-status-degraded,
-:root[data-theme='solarized-light'] .monitor-infrastructure-status-degraded {
-  color: var(--warning-text);
-  background: var(--warning-bg);
-}
-
-:root[data-theme='light'] .monitor-infrastructure-status-not-ready,
-:root[data-theme='solarized-light'] .monitor-infrastructure-status-not-ready {
-  color: var(--danger-text);
-  background: var(--danger-bg);
-}
-
-:root[data-theme='light'] .monitor-infrastructure-status-not-configured,
-:root[data-theme='light'] .monitor-infrastructure-status-not-reported,
-:root[data-theme='light'] .monitor-infrastructure-status-checking,
-:root[data-theme='light'] .monitor-infrastructure-status-unknown,
-:root[data-theme='solarized-light'] .monitor-infrastructure-status-not-configured,
-:root[data-theme='solarized-light'] .monitor-infrastructure-status-not-reported,
-:root[data-theme='solarized-light'] .monitor-infrastructure-status-checking,
-:root[data-theme='solarized-light'] .monitor-infrastructure-status-unknown {
   color: var(--text-secondary);
   background: var(--subtle-fill-strong);
+  border: 1px solid var(--border);
 }
 
 @media (max-width: 480px) {
@@ -5494,32 +5468,9 @@
 }
 
 .new-test-script-table {
-  min-width: 1240px;
+  min-width: 720px;
   table-layout: fixed;
 }
-
-.new-test-script-table th:nth-child(1),
-.new-test-script-table td:nth-child(1) { width: 8%; }
-.new-test-script-table th:nth-child(2),
-.new-test-script-table td:nth-child(2) { width: 14%; }
-.new-test-script-table th:nth-child(3),
-.new-test-script-table td:nth-child(3) { width: 8%; }
-.new-test-script-table th:nth-child(4),
-.new-test-script-table td:nth-child(4) { width: 17%; }
-.new-test-script-table th:nth-child(5),
-.new-test-script-table td:nth-child(5) { width: 9%; }
-.new-test-script-table th:nth-child(6),
-.new-test-script-table td:nth-child(6) { width: 10%; }
-.new-test-script-table th:nth-child(7),
-.new-test-script-table td:nth-child(7) { width: 10%; }
-.new-test-script-table th:nth-child(8),
-.new-test-script-table td:nth-child(8) { width: 8%; }
-.new-test-script-table th:nth-child(9),
-.new-test-script-table td:nth-child(9) { width: 7%; }
-.new-test-script-table th:nth-child(10),
-.new-test-script-table td:nth-child(10) { width: 10%; }
-.new-test-script-table th:nth-child(11),
-.new-test-script-table td:nth-child(11) { width: 9%; }
 
 .new-test-script-table th,
 .new-test-script-table td {
@@ -5620,13 +5571,16 @@
 
 .new-test-sidebar-column {
   position: sticky;
-  top: 20px;
+  top: 64px;
   display: flex;
   flex-direction: column;
   gap: 18px;
   align-self: start;
   min-width: 0;
-  overflow: visible;
+  max-height: calc(100vh / var(--dashboard-zoom, 1) - 92px);
+  max-height: calc(100dvh / var(--dashboard-zoom, 1) - 92px);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 
 .new-test-sidebar-column .new-test-summary {
@@ -7961,6 +7915,8 @@ col.results-actions-col {
 .dashboard-workspace.is-reading .dashboard-workspace-add-tab,
 .dashboard-workspace.is-reading .dashboard-workspace-card-library,
 .dashboard-workspace.is-reading .dashboard-workspace-card-header button { display: none; }
+.dashboard-workspace.is-reading .dashboard-workspace-tab,
+.dashboard-workspace.is-reading .dashboard-workspace-tab:active { cursor: pointer; }
 .dashboard-workspace.is-reading .dashboard-workspace-body { grid-template-columns: minmax(0, 1fr); }
 .run-outcome-summary { padding: 1rem; margin-bottom: 1rem; border: 1px solid var(--border); border-radius: 8px; }
 .run-outcome-summary dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; }
@@ -8208,6 +8164,8 @@ col.results-actions-col {
 /* Access administration: keep identity, scope and remediation visible. */
 :is(.access-users-table, .access-accounts-table) :is(th, td):first-child { position: sticky; left: 0; background: var(--bg-secondary); z-index: 2; max-width: 220px; }
 :is(.access-users-table, .access-accounts-table) :is(th, td):last-child { position: sticky; right: 0; background: var(--bg-secondary); z-index: 2; box-shadow: -2px 0 0 var(--border); }
+:is(.access-users-table, .access-accounts-table) tbody tr:hover td:is(:first-child, :last-child) { background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg-secondary); }
+:is(.access-users-table, .access-accounts-table) tbody tr:is(.selected, .is-selected, [aria-selected='true']) td:is(:first-child, :last-child) { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg-secondary); }
 :is(.access-users-table, .access-accounts-table) th:is(:first-child, :last-child) { z-index: 3; }
 @media (max-width: 760px) {
   :is(.access-users-table, .access-accounts-table) :is(th, td):first-child { max-width: 130px; }

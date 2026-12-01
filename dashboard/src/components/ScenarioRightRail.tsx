@@ -121,7 +121,7 @@ export default function ScenarioRightRail({
   const configuredTabRef = useRef<HTMLButtonElement>(null)
   const viewportRef = useViewportMaxHeight({
     maxHeightProperty: '--settings-right-rail-max-height',
-    minWidthPx: 1121,
+    minWidthPx: 1321,
   })
 
   const parsedSelectedField = useMemo(() => parseSelectedScenarioField(selectedField), [selectedField])
@@ -245,7 +245,7 @@ export default function ScenarioRightRail({
       data-testid="scenario-right-rail"
     >
       <div className="settings-right-rail-header">
-        <TabList className="settings-right-rail-tabs" aria-label="Scenario companion views">
+        <TabList className="settings-right-rail-tabs ux-underline-tabs" aria-label="Scenario companion views">
           <button
             ref={previewTabRef}
             id={previewTabId}
@@ -253,7 +253,7 @@ export default function ScenarioRightRail({
             role="tab"
             aria-selected={activeTab === 'preview'}
             tabIndex={activeTab === 'preview' ? 0 : -1}
-            className="settings-right-rail-tab"
+            className="settings-right-rail-tab ux-underline-tab"
             onClick={() => onSelectTab('preview')}
           >
             Preview
@@ -265,7 +265,7 @@ export default function ScenarioRightRail({
             role="tab"
             aria-selected={activeTab === 'help'}
             tabIndex={activeTab === 'help' ? 0 : -1}
-            className="settings-right-rail-tab"
+            className="settings-right-rail-tab ux-underline-tab"
             onClick={() => onSelectTab('help')}
           >
             <span>Contextual help</span>
@@ -282,7 +282,7 @@ export default function ScenarioRightRail({
             role="tab"
             aria-selected={activeTab === 'configured'}
             tabIndex={activeTab === 'configured' ? 0 : -1}
-            className="settings-right-rail-tab"
+            className="settings-right-rail-tab ux-underline-tab"
             onClick={() => onSelectTab('configured')}
           >
             <span>Configured</span>

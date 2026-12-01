@@ -230,7 +230,7 @@ function ELKConnectionEditor({ projectId, canManage = false, canView = true, sum
           </div>)}
           <button className="btn btn-secondary btn-sm" type="button" disabled={draft.metric_aggregations.length >= 16} onClick={() => setDraft({ ...draft, metric_aggregations: [...draft.metric_aggregations, { name: '', field: '', operation: 'avg' }] })}>Add aggregation</button>
         </fieldset>
-        <label className="capture-checkbox"><span>Enable for new tests</span><input type="checkbox" checked={draft.enabled} disabled={!canEnable && !draft.enabled} onChange={e => setDraft({ ...draft, enabled: e.target.checked })} /></label>
+        <label className="capture-checkbox"><input type="checkbox" checked={draft.enabled} disabled={!canEnable && !draft.enabled} onChange={e => setDraft({ ...draft, enabled: e.target.checked })} /><span>Enable for new tests</span></label>
       </div>
       <div className="capture-actions"><button className="btn btn-primary btn-sm" type="button" disabled={busy || !draft.name.trim() || (draft.enabled && (missing.length > 0 || !canEnable))} onClick={() => void save()}>{busy ? 'Saving…' : draft.enabled ? 'Save connection' : 'Save draft'}</button>{<button className="btn btn-secondary btn-sm" type="button" onClick={resetDraft}>Discard draft</button>}</div>
     {!canEnable && <p>Save a disabled draft, verify its saved revision, then enable it for future sources and runs. Identity or trust changes require fresh verification and credentials.</p>}</fieldset></section>}

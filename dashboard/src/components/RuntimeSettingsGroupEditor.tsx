@@ -1714,7 +1714,7 @@ export default function RuntimeSettingsGroupEditor({
   const scopeProtocolLabel = railProtocolBadge ?? formatScriptProtocolLabel(railProtocol)
 
   const resetAllButton = resetAllPaths.length > 0 && !resetAllPending ? (
-    <button type="button" className="btn btn-sm" onClick={() => setResetAllPending(true)} data-testid="runtime-reset-all">
+    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setResetAllPending(true)} data-testid="runtime-reset-all">
       Reset all to inherited
     </button>
   ) : null
@@ -1745,12 +1745,12 @@ export default function RuntimeSettingsGroupEditor({
           <ul data-testid="runtime-reset-all-paths">
             {resetAllPaths.map(path => <li key={path}>{effectiveRuntimeFieldLabel(path)}</li>)}
           </ul>
-          <button type="button" className="btn btn-sm btn-danger" onClick={resetAll} data-testid="runtime-reset-all-confirm-button">
-            Reset all
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setResetAllPending(false)}>
+            Cancel
           </button>
           {' '}
-          <button type="button" className="btn btn-sm" onClick={() => setResetAllPending(false)}>
-            Cancel
+          <button type="button" className="btn btn-sm btn-danger" onClick={resetAll} data-testid="runtime-reset-all-confirm-button">
+            Reset all
           </button>
         </div>
       )}

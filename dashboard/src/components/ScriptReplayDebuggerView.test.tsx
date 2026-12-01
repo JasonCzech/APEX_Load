@@ -1709,4 +1709,36 @@ describe('ScriptReplayDebuggerView', () => {
     expect(selectOutlineParameter).toHaveBeenCalledWith('account')
     expect(host.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('editor')
   })
+
+  it('uncollapses the outline rail when clicking narrow Outline and recomputes detail max width on collapse toggle', async () => {
+    const mockResizeObserver = class {
+      observe = vi.fn()
+      unobserve = vi.fn()
+      disconnect = vi.fn()
+    }
+    vi.stubGlobal('ResizeObserver', mockResizeObserver)
+    try {
+      await act(async () => {
+        root.render(<Harness detailHost={portalHost} report={null} session={null} />)
+      })
+
+      const outlineRail = host.querySelector('#debugger-outline-panel')!
+      const collapseOutline = host.querySelector<HTMLButtonElement>('button[aria-controls="debugger-outline-panel"][aria-expanded="true"]')!
+      const varsResizer = () => host.querySelector<HTMLElement>('[role="separator"][aria-controls="debug-detail-panel"]')
+      const initialMax = Number(varsResizer()?.getAttribute('aria-valuemax'))
+
+      await act(async () => { collapseOutline.click() })
+      expect(outlineRail.classList.contains('collapsed')).toBe(true)
+      const expandedMax = Number(varsResizer()?.getAttribute('aria-valuemax'))
+      expect(expandedMax).toBeGreaterThanOrEqual(initialMax)
+
+      const outlineBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Debug panes"] button'))
+        .find(b => b.textContent === 'Outline')!
+      await act(async () => { outlineBtn.click() })
+      expect(host.querySelector('.debugger-shell')?.getAttribute('data-narrow-pane')).toBe('outline')
+      expect(outlineRail.classList.contains('collapsed')).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

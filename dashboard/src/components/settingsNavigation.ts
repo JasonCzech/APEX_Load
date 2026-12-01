@@ -1,4 +1,4 @@
-import { RETURN_TO_ORIGIN_PATTERN, sanitizeReturnToOrigin, sharedAssetsHref, type SharedAssetsSection, type TestDataKind } from './sharedAssetsNavigation'
+import { RETURN_TO_ORIGIN_PATTERN, sanitizeReturnToOrigin, sharedAssetsHrefWithReturn, type SharedAssetsSection, type TestDataKind } from './sharedAssetsNavigation'
 import type { SettingsSectionId } from './settingsSectionLayout'
 
 export interface SettingsDestination {
@@ -109,7 +109,7 @@ export function settingsOwner(id: string): 'settings' | 'access' | 'shared-asset
 
 export function settingsHref(id: string, currentHash = typeof window === 'undefined' ? '' : window.location.hash, resourceId?: string): string {
   const shared = sharedAssetsSectionForSetting(id)
-  if (shared) return sharedAssetsHref(shared, resourceId, currentHash, sharedAssetsKindForSetting(id))
+  if (shared) return sharedAssetsHrefWithReturn(shared, currentHash, resourceId, sharedAssetsKindForSetting(id))
   const targetOwner = settingsOwner(id)
   const current = new URLSearchParams(currentHash.split('?')[1] || '')
   const params = new URLSearchParams({ setting: settingsDestination(id)?.id || 'platform' })

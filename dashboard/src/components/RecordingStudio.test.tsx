@@ -12634,12 +12634,11 @@ describe("RecordingStudio", () => {
     expect(detailsPanel!.textContent).toContain("GET");
     expect(detailsPanel!.textContent).toContain("https://shop.example.com/Cart");
 
-    // Collapsing via Help & context persists across remount.
-    const toggleBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".rec-stage-header button"))
-      .find((b) => b.textContent?.includes("Help & context"))!;
-    expect(toggleBtn).toBeDefined();
+    // Collapsing via the right rail PanelToggle persists across remount.
+    const toggleBtn = container.querySelector<HTMLButtonElement>('[data-testid="recording-right-rail"] .ux-panel-toggle');
+    expect(toggleBtn).not.toBeNull();
     await act(async () => {
-      toggleBtn.click();
+      toggleBtn!.click();
     });
     expect(window.localStorage.getItem("apexload.recording.rightRailCollapsed")).toBe("true");
     expect(container.querySelector('[data-testid="recording-right-rail"]')).toBeNull();

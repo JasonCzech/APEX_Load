@@ -80,7 +80,9 @@ import { SortHeader } from './SortHeader'
 import { SortIndicator } from './SortIndicator'
 import { useViewportMaxHeight } from './ux/useSectionListKeys'
 import WorkspaceCompanionRail from './ux/WorkspaceCompanionRail'
+import ReturnBanner from './ux/ReturnBanner'
 import { useWorkspaceCompanionRailState, useWorkspaceHelpSelection, type WorkspaceHelpTopicTarget } from './ux/workspaceCompanionRailState'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 import ScenarioLibraryDetailsPanel from './ScenarioLibraryDetailsPanel'
 import ExecutionPlanDetailsPanel, { type ExecutionPlanInspectionContext } from './ExecutionPlanDetailsPanel'
 import { EXECUTION_PLANS_DEFAULT_HELP_TOPIC, getScenarioLibraryHelpTopic, SCENARIO_LIBRARY_DEFAULT_HELP_TOPIC } from './scenarioLibraryHelpCatalog'
@@ -226,6 +228,7 @@ interface Props {
   initialScenarioStep?: ScenarioWizardStep
   /** A project scenario draft a link names, opened in the builder. */
   initialScenarioDraftId?: string
+  returnTo?: string
   featurePolicySignal?: number
   onScriptWorkflowChange?: (active: boolean) => void
   effectiveAccessResources?: DashboardAuthEffectiveAccessResource[]
@@ -938,7 +941,7 @@ function ScenarioModelPreviewPanel({
   )
 }
 
-function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, onOpenCommandCenter, onCreateTestFromScenario, onNavigate, onScenarioViewChange, onScenarioRouteChange, initialView = 'library', initialScenarioId, initialScenarioStep, initialScenarioDraftId, featurePolicySignal = 0, effectiveAccessResources: effectiveAccessResourcesProp, effectiveAccessLoaded: effectiveAccessLoadedProp, effectiveAccessError: effectiveAccessErrorProp, canCreateReleases: canCreateReleasesProp }: Props) {
+function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, onOpenCommandCenter, onCreateTestFromScenario, onNavigate, onScenarioViewChange, onScenarioRouteChange, initialView = 'library', initialScenarioId, initialScenarioStep, initialScenarioDraftId, returnTo, featurePolicySignal = 0, effectiveAccessResources: effectiveAccessResourcesProp, effectiveAccessLoaded: effectiveAccessLoadedProp, effectiveAccessError: effectiveAccessErrorProp, canCreateReleases: canCreateReleasesProp }: Props) {
   const api = useApi()
   const { activeProject } = useProject()
   const activeProjectId = activeProject?.id
@@ -1282,6 +1285,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const [sortField, setSortField] = useLibraryFilter<ScenarioSortField>(filterScope, 'sortField', 'updated_at', SCENARIO_SORT_FIELDS)
   const [sortDirection, setSortDirection] = useLibraryFilter<'asc' | 'desc'>(filterScope, 'sortDirection', 'desc', SORT_DIRECTIONS)
   const libraryRailState = useWorkspaceCompanionRailState('apexload.scenarioLibrary')
+  const plansRailState = useWorkspaceCompanionRailState('apexload.executionPlans')
+  const inspectRailState = useWorkspaceCompanionRailState('apexload.scenarioInspect')
   const [inspectedScenarioId, setInspectedScenarioId] = useState<string | null>(null)
   const [inspectedRemoteKey, setInspectedRemoteKey] = useState<string | null>(null)
   const [inspectedPlanContext, setInspectedPlanContext] = useState<ExecutionPlanInspectionContext | null>(null)
@@ -2460,6 +2465,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     }
     clearScenarioBuilderDraft()
     resetBuilderToBlank()
+    setSelectedLibraryHelpTarget(null)
     setAuthoringDraft(readScenarioDraftCheckpoint(activeProjectId || ''))
     setSavedNotice('')
     setInspectingScenario(false)
@@ -2499,6 +2505,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 
   const openScenarioLibrary = useCallback(() => {
     resetBuilderToBlank()
+    setSelectedLibraryHelpTarget(null)
     setAuthoringDraft(readScenarioDraftCheckpoint(activeProjectId || ''))
     setInspectingScenario(false)
     setShowForm(false)
@@ -2508,6 +2515,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 
   const openExecutionPlans = useCallback(() => {
     resetBuilderToBlank()
+    setSelectedLibraryHelpTarget(null)
     setInspectingScenario(false)
     setShowForm(false)
     setShowPlans(true)
@@ -2527,9 +2535,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   }, [openExecutionPlans, runGuarded])
 
   const addScenarioToPlan = useCallback((scenarioId: string) => {
-    setPlanSeedScenarioId(scenarioId)
-    openExecutionPlans()
-  }, [openExecutionPlans])
+    runGuarded(() => {
+      setPlanSeedScenarioId(scenarioId)
+      openExecutionPlans()
+    })
+  }, [openExecutionPlans, runGuarded])
 
   const scenarioPageControls = useMemo(() => (
     <PageViewToggle<'library' | 'builder' | 'plans' | 'inspect'>
@@ -2543,6 +2553,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       }}
       options={[
         { value: 'library', label: 'Scenario library' },
+        ...(inspectingScenario ? [{ value: 'inspect' as const, label: 'Inspect scenario' }] : []),
         { value: 'builder', label: 'Scenario builder', disabled: !canManageTests },
         { value: 'plans', label: 'Execution plans' },
       ]}
@@ -7727,8 +7738,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             </button>
           </div>
         </div>
-        <div className="scenario-inspect-layout">
-          <div className="scenario-inspect-main">
+        <div className={`workspace-companion-layout${inspectRailState.collapsed ? ' right-rail-collapsed' : ''}`}>
+          <div className="workspace-companion-main scenario-inspect-main">
             {renderReviewSummaryGrid()}
             {renderRuntimePlacementSummary(false, 'h3')}
             {scenarioBindings.length > 0 && (
@@ -7761,17 +7772,41 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             </LazyLoadBoundary>
             {renderReviewGroupsTable()}
           </div>
-          <aside className="scenario-inspect-preview" aria-label="Scenario load model preview">
-            <h3 className="sr-only">Model preview</h3>
-            <ScenarioModelPreviewPanel
-              model={scenarioModel}
-              runPlan={scenarioRunPlan}
-              shapeLabel={shapeLabel}
-              dataPoolLabel={dataPoolLabel}
-              validationStatus={validationLabel}
-              openEnded={form.termination_mode === 'iterations'}
-            />
-          </aside>
+          <WorkspaceCompanionRail
+            storagePrefix="apexload.scenarioInspect"
+            ariaLabel="Scenario load model preview and help"
+            testId="scenario-inspect-right-rail"
+            panelName="scenario inspection panel"
+            collapsedLabel="Preview & help"
+            tabs={[
+              {
+                id: 'preview',
+                label: 'Preview',
+                content: (
+                  <div className="settings-right-rail-panel-body">
+                    <div className="scenario-inspect-preview">
+                      <h3 className="sr-only">Model preview</h3>
+                      <ScenarioModelPreviewPanel
+                        model={scenarioModel}
+                        runPlan={scenarioRunPlan}
+                        shapeLabel={shapeLabel}
+                        dataPoolLabel={dataPoolLabel}
+                        validationStatus={validationLabel}
+                        openEnded={form.termination_mode === 'iterations'}
+                      />
+                    </div>
+                  </div>
+                ),
+              },
+              { id: 'help', label: 'Contextual help' },
+            ]}
+            detailsSlot={null}
+            collapsed={inspectRailState.collapsed}
+            onToggleCollapsed={inspectRailState.toggleCollapsed}
+            helpFocusTrigger={inspectRailState.helpFocusTrigger}
+            defaultHelpTopic={SCENARIO_LIBRARY_DEFAULT_HELP_TOPIC}
+            currentHash={typeof window !== 'undefined' ? window.location.hash : ''}
+          />
         </div>
       </section>
     )
@@ -7822,6 +7857,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   return (
     <ScenarioScriptDetailsProvider>
     <div className="page">
+      <ReturnBanner returnTo={returnTo} owner="tests" />
       {assignmentNotice && <p role="status">{assignmentNotice}</p>}
       {assignmentScenarios && activeProjectId && canManageTests && <LibraryAssignmentDialog key={activeProjectId} projectId={activeProjectId} kind="scenarios" items={assignmentScenarios} onClose={() => setAssignmentScenarios(null)} onBusy={ids => setAssigningScenarioIds(new Set(ids))} onResult={(values, notice) => {
         refreshGenerationRef.current += 1
@@ -7886,7 +7922,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       {showPlans && (
         <div
           ref={libraryCompanionHelpRef}
-          className={`workspace-companion-layout${libraryRailState.collapsed ? ' right-rail-collapsed' : ''}`}
+          className={`workspace-companion-layout${plansRailState.collapsed ? ' right-rail-collapsed' : ''}`}
         >
           <div className="page-section workspace-companion-main">
             <LazyLoadBoundary title="Execution plans could not be loaded.">
@@ -7900,21 +7936,21 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   seedScenarioId={planSeedScenarioId ?? undefined}
                   onSeedConsumed={() => setPlanSeedScenarioId(null)}
                   onInspectPlan={setInspectedPlanContext}
-                  onRequestOpenDetails={libraryRailState.openDetails}
+                  onRequestOpenDetails={plansRailState.openDetails}
                 />
               </Suspense>
             </LazyLoadBoundary>
           </div>
           <WorkspaceCompanionRail
-            storagePrefix="apexload.scenarioLibrary"
+            storagePrefix="apexload.executionPlans"
             ariaLabel="Execution plans inspector and contextual help"
             testId="execution-plans-right-rail"
             panelName="execution plan details & contextual help panel"
             collapsedLabel="Details & help"
-            collapsed={libraryRailState.collapsed}
-            onToggleCollapsed={libraryRailState.toggleCollapsed}
-            detailsFocusTrigger={libraryRailState.detailsFocusTrigger}
-            helpFocusTrigger={libraryRailState.helpFocusTrigger}
+            collapsed={plansRailState.collapsed}
+            onToggleCollapsed={plansRailState.toggleCollapsed}
+            detailsFocusTrigger={plansRailState.detailsFocusTrigger}
+            helpFocusTrigger={plansRailState.helpFocusTrigger}
             defaultHelpTopic={EXECUTION_PLANS_DEFAULT_HELP_TOPIC}
             activeHelpTopic={getScenarioLibraryHelpTopic(selectedLibraryHelpTarget?.key)}
             onClearHelpTopic={() => setSelectedLibraryHelpTarget(null)}
@@ -8467,7 +8503,22 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                       <td className="workspace-col-actions library-row-actions-cell" style={{ textAlign: 'right' }}>
                         {canManageTests ? (
                           onCreateTestFromScenario
-                            ? <button type="button" className="btn btn-sm btn-ghost" disabled={!!scenario.archived_at} aria-label={`New run from ${scenario.name}`} onClick={() => onCreateTestFromScenario(scenario.id)}>New run</button>
+                            ? (scenario.archived_at ? (
+                                <button type="button" className="btn btn-sm btn-ghost" disabled aria-label={`New run from ${scenario.name}`}>New run</button>
+                              ) : (
+                                <a
+                                  href={preserveWorkspaceScopeHref(`#/new-test?scenarioId=${encodeURIComponent(scenario.id)}`, typeof window !== 'undefined' ? window.location.hash : '')}
+                                  className="btn btn-sm btn-ghost"
+                                  aria-label={`New run from ${scenario.name}`}
+                                  onClick={event => {
+                                    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                                    event.preventDefault()
+                                    onCreateTestFromScenario(scenario.id)
+                                  }}
+                                >
+                                  New run
+                                </a>
+                              ))
                             : editButton
                         ) : (
                           <>

@@ -1,5 +1,4 @@
 import { useId, useRef } from 'react'
-import { createPortal } from 'react-dom'
 import { useModalDialog } from '../hooks/useModalDialog'
 import type { ActivityResourceType, ObjectActivitySummary } from '../types/objectActivity'
 import { dialogBackdropProps } from './dialogBackdropProps'
@@ -12,7 +11,7 @@ export default function ObjectHistoryDialog({ title, projectId, resourceType, re
   const closeRef = useRef<HTMLButtonElement | null>(null)
   const titleId = useId()
   useModalDialog({ dialogRef, initialFocusRef: closeRef, onClose })
-  return createPortal(<DialogLayer><div className="modal-overlay" {...dialogBackdropProps(onClose)}>
+  return <DialogLayer><div className="modal-overlay" {...dialogBackdropProps(onClose)}>
     <div ref={dialogRef} className="modal object-history-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <div className="modal-header">
         <h3 id={titleId}>{title}</h3>
@@ -20,5 +19,5 @@ export default function ObjectHistoryDialog({ title, projectId, resourceType, re
       </div>
       <ObjectHistory projectId={projectId} resourceType={resourceType} resourceId={resourceId} activity={activity} expanded />
     </div>
-  </div></DialogLayer>, document.body)
+  </div></DialogLayer>
 }

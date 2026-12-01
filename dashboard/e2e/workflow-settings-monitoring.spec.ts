@@ -43,7 +43,7 @@ for (const width of [1024, 1280, 1440]) {
     await expect(page.getByRole('tab', { name: /Alerts/ })).toHaveAttribute('aria-selected', 'true')
     await page.locator('.monitoring-main').getByRole('link', { name: 'Notification routes', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Notification routes', exact: true })).toBeVisible()
-    await page.getByRole('link', { name: 'Return to originating workflow', exact: true }).click()
+    await page.getByRole('link', { name: 'Return to Monitoring', exact: true }).click()
     await expect(page.getByRole('tab', { name: /Alerts/ })).toHaveAttribute('aria-selected', 'true')
     await page.goto(`/#/access?setting=redaction&${scopeQuery(workspace)}`)
     await page.getByText('Validate rules and preview redaction', { exact: true }).click()

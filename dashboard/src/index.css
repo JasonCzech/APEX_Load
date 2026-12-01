@@ -53,6 +53,7 @@
   --text: var(--text-primary);
   --warning-soft: var(--warning-bg);
   --radius-sm: 8px;
+  --radius-md: 12px;
   --radius-tab: 0px;
   --radius-chip: 4px;
   --radius-control: 6px;
@@ -638,7 +639,7 @@ select {
   color-scheme: inherit;
   min-height: 34px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background-color: var(--select-bg) !important;
   color: var(--text-primary) !important;
   padding: 8px 10px;
@@ -797,10 +798,12 @@ select option:checked {
 /* Shared button styles */
 .btn {
   padding: 8px 16px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   font-size: 14px;
   font-weight: 500;
-  border: none;
+  border: 1px solid var(--border);
+  background: var(--control-bg);
+  color: var(--text-primary);
   cursor: pointer;
   transition:
     background-color var(--transition-fast),
@@ -808,6 +811,11 @@ select option:checked {
     color var(--transition-fast),
     box-shadow var(--transition-fast),
     transform var(--transition-fast);
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--text-muted);
 }
 
 .btn:active:not(:disabled) {
@@ -887,6 +895,7 @@ select option:checked {
 
 .btn-danger {
   background: var(--danger-fill);
+  border-color: var(--danger-fill);
   color: var(--danger-fill-text);
   box-shadow: 0 2px 8px rgba(var(--danger-rgb), 0.15);
 }
@@ -900,6 +909,18 @@ select option:checked {
 .btn-danger:active {
   transform: translateY(0) scale(0.97);
   box-shadow: 0 2px 4px rgba(var(--danger-rgb), 0.15);
+}
+
+.btn-danger-outline {
+  background: transparent;
+  color: var(--danger-text);
+  border: 1px solid var(--danger-border);
+}
+
+.btn-danger-outline:hover:not(:disabled) {
+  background: var(--danger-bg);
+  border-color: var(--danger);
+  color: var(--danger-text);
 }
 
 .btn-success {
@@ -995,6 +1016,9 @@ select option:checked {
   cursor: help;
   color: var(--text-muted);
 }
+
+.text-danger { color: var(--danger-text); }
+.text-success { color: var(--success-text); }
 
 /* Shared horizontally scrollable tables used across Monitoring, Settings, and Run Execution. */
 .advanced-group-table-wrap { overflow-x: auto; max-width: 100%; }

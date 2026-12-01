@@ -7,6 +7,7 @@ import { useViewportMaxHeight } from './ux/useSectionListKeys'
 import type { DslCursorContext } from './dslCursorContext'
 import type { ScriptDefinition } from '../types/scripts'
 import type { ImportReviewedHelpSurface, ImportRightRailTab } from './importRightRailState'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 import './SettingsRightRail.css'
 import './ImportRightRail.css'
 
@@ -37,7 +38,7 @@ const DEFAULT_GUIDE: ImportGuideSpec = {
     'Save a draft and debug one iteration against a controlled target.',
   ],
   pitfalls: [
-    'Secret literals are held in protected session storage and must be bound to Project Secrets or retained carefully before replay.',
+    'Secret literals are held in protected session storage and must be bound to Shared assets → Secrets or retained carefully before replay.',
   ],
   coverageNotes: [
     'Unrecognized constructs are preserved as review findings rather than silently omitted.',
@@ -362,7 +363,7 @@ export default function ImportRightRail({
   const [focusedConfigPath, setFocusedConfigPath] = useState<string | null>(null)
   const viewportMaxHeightRef = useViewportMaxHeight({
     maxHeightProperty: '--settings-right-rail-max-height',
-    minWidthPx: 1200,
+    minWidthPx: 1321,
   })
   const setAsideRef = useCallback((node: HTMLElement | null) => {
     asideRef.current = node
@@ -432,14 +433,14 @@ export default function ImportRightRail({
     >
       <div className="settings-right-rail-header">
         <TabList
-          className="settings-right-rail-tabs"
+          className="settings-right-rail-tabs ux-underline-tabs"
           aria-label="Import companion sections"
         >
           <button
             id="import-right-rail-tab-help"
             type="button"
             role="tab"
-            className="settings-right-rail-tab"
+            className="settings-right-rail-tab ux-underline-tab"
             aria-selected={activeTab === 'help'}
             aria-controls="import-right-rail-panel-help"
             tabIndex={activeTab === 'help' ? 0 : -1}
@@ -451,7 +452,7 @@ export default function ImportRightRail({
             id="import-right-rail-tab-coverage"
             type="button"
             role="tab"
-            className="settings-right-rail-tab"
+            className="settings-right-rail-tab ux-underline-tab"
             aria-selected={activeTab === 'coverage'}
             aria-controls="import-right-rail-panel-coverage"
             tabIndex={activeTab === 'coverage' ? 0 : -1}
@@ -492,6 +493,17 @@ export default function ImportRightRail({
             <ul className="import-right-rail-list">
               {guide.pitfalls.map(pitfall => <li key={pitfall}>{pitfall}</li>)}
             </ul>
+            <div className="settings-help-subsection">
+              <h4>Documentation</h4>
+              <div className="settings-companion-links">
+                <a className="related-link" href={preserveWorkspaceScopeHref(sourceKey === 'enterprise_archive' ? '#/docs?guide=user-guide&article=lr-web' : '#/docs?guide=user-guide&article=imports', typeof window !== 'undefined' ? window.location.hash : '')}>
+                  {sourceKey === 'enterprise_archive' ? 'LoadRunner import guide' : 'Script authoring & import guide'}
+                </a>
+                <a className="related-link" href={preserveWorkspaceScopeHref('#/shared-assets?section=secrets', typeof window !== 'undefined' ? window.location.hash : '')}>
+                  Shared assets → Secrets
+                </a>
+              </div>
+            </div>
           </article>
 
           {(reviewedScript || focusedDslCursorContext) && (

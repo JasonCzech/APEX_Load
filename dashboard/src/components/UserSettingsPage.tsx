@@ -6,6 +6,8 @@ import { type SelectedSettingTarget } from './settingsHelpCatalog'
 import { useSettingFieldSelection } from './useSettingFieldSelection'
 import { useTopbarContribution } from '../hooks/TopbarContributionProvider'
 import { readStoredString, writeStoredString } from '../utils/browserStorage'
+import { sanitizeReturnToOrigin } from './sharedAssetsNavigation'
+import ReturnBanner from './ux/ReturnBanner'
 import { useSectionListKeys } from './ux/useSectionListKeys'
 
 const RIGHT_RAIL_COLLAPSED_STORAGE_KEY = 'apexload.settings.rightRailCollapsed'
@@ -19,16 +21,16 @@ const PERSONAL_SECTIONS: { id: PersonalSection; title: string }[] = [
 
 type Props = PersonalSettingsProps & {
   destinationId?: string
+  returnTo?: string
   onDestinationChange: (id: string) => void
 }
 
-export default function UserSettingsPage({ destinationId, onDestinationChange, ...props }: Props) {
+export default function UserSettingsPage({ destinationId, returnTo: requestedReturn, onDestinationChange, ...props }: Props) {
   const headingRef = useRef<HTMLHeadingElement>(null)
   const navRef = useSectionListKeys()
   const requested = destinationId?.replace(/^personal-/, '')
   const administrativeDestination = !!destinationId && !destinationId.startsWith('personal-') && destinationId !== 'preferences'
-  const requestedReturn = new URLSearchParams(window.location.hash.split('?')[1] || '').get('returnTo') || ''
-  const returnTo = /^#\/(monitoring|fleet|dashboard|schedules|command-center|tests|test\/[^?#]+)(\?|$)/.test(requestedReturn) ? requestedReturn : ''
+  const returnTo = sanitizeReturnToOrigin(requestedReturn ?? '', 'settings')
   const destination = PERSONAL_SECTIONS.find(item => item.id === requested) || PERSONAL_SECTIONS[0]
   const [rightRailCollapsed, setRightRailCollapsed] = useState(
     () => readStoredString(RIGHT_RAIL_COLLAPSED_STORAGE_KEY) === 'true',
@@ -109,7 +111,8 @@ export default function UserSettingsPage({ destinationId, onDestinationChange, .
   useTopbarContribution(contribution)
 
   return <div className="page settings-page personal-settings-page">
-    {administrativeDestination && <section className="settings-subsection" role="note"><h2>Administrator settings</h2><p>Your account can manage personal preferences here. The requested setting requires administrator access.</p>{returnTo && <a className="btn btn-secondary" href={returnTo}>Return to previous page</a>}</section>}
+    {administrativeDestination && <section className="settings-subsection" role="note"><h2>Administrator settings</h2><p>Your account can manage personal preferences here. The requested setting requires administrator access.</p><ReturnBanner returnTo={returnTo} owner="settings" /></section>}
+    {!administrativeDestination && <ReturnBanner returnTo={returnTo} owner="settings" />}
     {/* Personal sections share the responsive .section-nav rail layout used across Access and Shared assets. */}
     <div className={`settings-tabbed-layout has-settings-right-rail${rightRailCollapsed ? ' right-rail-collapsed' : ''}`}>
       <nav ref={navRef} id="personal-settings-navigation" className="section-nav personal-settings-navigation" aria-label="Personal settings sections">

@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import SlideOverDrawer from '../ux/SlideOverDrawer'
 import { Waterfall } from './Waterfall'
 import type { WaterfallNode } from './types'
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -108,5 +109,40 @@ describe('Waterfall sinks and drawer styles', () => {
     expect(css).toMatch(/\.wf-drawer-tabs\s*\{[^}]*flex-wrap:\s*nowrap[^}]*overflow-x:\s*auto/)
     expect(css).toMatch(/\.wf-drawer-tabs\s+\[role='tab'\]\s*\{[^}]*white-space:\s*nowrap/)
     expect(css).toMatch(/\.wf-drawer-actions\s+button\s*\{[^}]*white-space:\s*nowrap/)
+  })
+
+  it('portals tooltips inside an enclosing SlideOverDrawer instead of a body popover layer behind DialogLayer', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    cleanup = () => {
+      act(() => root.unmount())
+      container.remove()
+    }
+    await act(async () => {
+      root.render(
+        <SlideOverDrawer open title="Representative run" onClose={vi.fn()}>
+          <Waterfall
+            roots={[sampleRoot('req-drawer-1')]}
+            spanMs={250}
+            ariaLabel="Drawer waterfall"
+            selectedId={null}
+            onSelect={vi.fn()}
+          />
+        </SlideOverDrawer>,
+      )
+    })
+
+    const cell = document.body.querySelector<HTMLElement>('[data-node-id="req-drawer-1"] .wf-cell-timeline')!
+    expect(cell).not.toBeNull()
+    await act(async () => {
+      cell.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 40, clientY: 40 }))
+    })
+
+    const tooltip = document.body.querySelector<HTMLElement>('[role="tooltip"].wf-tooltip')
+    expect(tooltip).not.toBeNull()
+    expect(tooltip?.closest('[role="dialog"][aria-modal="true"]')).not.toBeNull()
+    expect(tooltip?.closest('[inert]')).toBeNull()
+    expect(document.body.querySelector(':scope > .ux-popover-layer')).toBeNull()
   })
 })

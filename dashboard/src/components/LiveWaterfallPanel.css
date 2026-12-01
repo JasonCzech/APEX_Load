@@ -12,8 +12,7 @@
 .live-waterfall-phase-table td { font-variant-numeric: tabular-nums; }
 
 /* Live exemplar drawer (L3). */
-.live-exemplar-drawer { inline-size: min(760px, calc(100vw - 32px)); max-block-size: min(86vh, 860px); display: flex; flex-direction: column; }
-.live-exemplar-body { display: flex; flex-direction: column; gap: 10px; overflow: auto; padding: 12px 16px 16px; font-size: 13px; }
+.live-exemplar-body { display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
 .live-exemplar-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 /* The nav buttons stay focusable at the ends (aria-disabled), but read as disabled. */
 .live-exemplar-nav .btn[aria-disabled="true"] { cursor: not-allowed; opacity: 0.5; transform: none; box-shadow: none; }

@@ -458,7 +458,7 @@
 .center-tab-close:hover,
 .center-tab-close:focus-visible {
   color: var(--text-primary);
-  background: rgba(148, 163, 184, 0.12);
+  background: var(--bg-hover);
   outline: none;
 }
 .center-tab-panels {
@@ -2251,7 +2251,7 @@
   gap: 10px;
   padding: 12px;
   border-bottom: 1px solid var(--border);
-  background: rgba(148, 163, 184, 0.04);
+  background: var(--subtle-fill);
 }
 
 .browser-debugger-main .browser-debugger-details {
@@ -2294,7 +2294,7 @@
   font-weight: 700;
   text-transform: var(--label-case, uppercase);
   letter-spacing: var(--label-tracking, 0.05em);
-  background: rgba(148, 163, 184, 0.15);
+  background: var(--subtle-fill-strong);
   color: var(--text-muted);
 }
 
@@ -2386,7 +2386,7 @@
   align-items: center;
   justify-content: center;
   border-radius: 999px;
-  background: rgba(148, 163, 184, 0.16);
+  background: var(--subtle-fill-strong);
   color: var(--text-primary);
   font-weight: 700;
 }
@@ -3536,11 +3536,15 @@ details.replay-code-block > summary,
 }
 
 .side-pane-header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 9px 12px;
+  padding: 0 10px;
+  min-height: 36px;
   border-bottom: 1px solid var(--border);
   color: var(--text-muted);
   background: var(--bg-secondary);
@@ -3553,10 +3557,9 @@ details.replay-code-block > summary,
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
-  align-items: center;
+  align-items: stretch;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
 .script-json-sidebar-header-title {
   flex: 0 1 auto;
@@ -3567,47 +3570,56 @@ details.replay-code-block > summary,
 }
 .script-json-sidebar-tabs {
   display: flex;
-  flex: 0 1 auto;
-  flex-wrap: wrap;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
   min-width: 0;
   max-width: 100%;
-  overflow-x: visible;
+  overflow-x: auto;
   scrollbar-width: none;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-primary);
+  align-items: stretch;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 .script-json-sidebar-tab {
+  position: relative;
   flex: none;
-  min-height: 24px;
-  padding: 3px 8px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 6px 10px 8px;
   border: 0;
-  border-radius: 4px;
+  border-radius: 0;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   cursor: pointer;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: var(--label-tracking, 0.03em);
-  text-transform: var(--label-case, uppercase);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
   white-space: nowrap;
 }
 .script-json-sidebar-tab:hover {
   color: var(--text-primary);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  background: var(--bg-hover);
 }
 .script-json-sidebar-tab:focus-visible {
   color: var(--text-primary);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
   outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 .script-json-sidebar-tab.active {
   color: var(--text-primary);
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  background: transparent;
+}
+.script-json-sidebar-tab.active::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 2px solid var(--brand-highlight, var(--accent));
 }
 
 .action-editor-panel { padding: 20px; display: flex; flex-direction: column; gap: 20px; }
@@ -3691,18 +3703,21 @@ details.replay-code-block > summary,
   grid-area: author-utility;
   min-width: 0;
   border-left: 1px solid var(--border);
-  background: var(--subtle-fill);
-  padding: 16px;
+  background: var(--bg-card);
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 0;
   overflow-y: auto;
   max-height: none;
+}
+.editor-utility-sidebar:not(.context-inspector) > :not(.side-pane-header):not(.utility-sidebar-restore):not(.companion-help-updated-cue) {
+  padding: 12px 14px;
 }
 .author-companion-tabpanel {
   display: flex;
   flex-direction: column;
-  gap: inherit;
+  gap: 14px;
   min-height: 0;
   flex: 1 1 auto;
 }
@@ -3719,9 +3734,9 @@ details.replay-code-block > summary,
 }
 
 .editor-utility-sidebar.collapsed {
-  padding: 8px;
+  padding: 4px 2px;
   overflow: hidden;
-  align-items: stretch;
+  align-items: center;
   justify-content: flex-start;
   gap: 0;
 }
@@ -3865,7 +3880,7 @@ details.replay-code-block > summary,
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: rgba(148, 163, 184, 0.04);
+  background: var(--subtle-fill);
 }
 .utility-suggestion-card strong {
   color: var(--text-primary);
@@ -3894,7 +3909,7 @@ details.replay-code-block > summary,
   padding: 9px 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: rgba(148, 163, 184, 0.04);
+  background: var(--subtle-fill);
 }
 .utility-checklist-item div {
   display: grid;
@@ -5687,21 +5702,28 @@ details.replay-code-block > summary,
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: var(--rail-w, 300px) minmax(0, 1fr) min(var(--vars-w, 400px), max(220px, calc(100% - var(--rail-w, 300px) - 100px)));
+  grid-template-columns: var(--rail-w, 300px) minmax(0, 1fr) min(var(--vars-w, 360px), max(220px, calc(100% - var(--rail-w, 300px) - 100px)));
   grid-template-rows: minmax(0, 1fr) var(--bottom-h, 220px);
   grid-template-areas:
     "rail code center"
     "bottom bottom bottom";
-  gap: 10px;
+  gap: 0;
+  border-top: 1px solid var(--border);
 }
 .debugger-shell.debug-dock-collapsed {
   --debugger-dock-offset: 42px;
+}
+.debugger-shell.debugger-rail-collapsed {
+  grid-template-columns: 36px minmax(0, 1fr) min(var(--vars-w, 360px), max(220px, calc(100% - 36px - 100px)));
 }
 .debugger-shell.debugger-detail-collapsed {
   grid-template-columns: var(--rail-w, 300px) minmax(0, 1fr) 36px;
   grid-template-areas:
     "rail code center"
     "bottom bottom bottom";
+}
+.debugger-shell.debugger-rail-collapsed.debugger-detail-collapsed {
+  grid-template-columns: 36px minmax(0, 1fr) 36px;
 }
 
 .debugger-code-center {
@@ -5743,7 +5765,7 @@ details.replay-code-block > summary,
   transition: background 0.12s ease, opacity 0.12s ease, transform 0.12s ease;
 }
 .debugger-resizer::after {
-  background: rgba(148, 163, 184, 0.34);
+  background: transparent;
 }
 .debugger-resizer-col::before {
   top: 50%;
@@ -5751,10 +5773,10 @@ details.replay-code-block > summary,
   width: 8px;
   height: 30px;
   background:
-    radial-gradient(circle at 50% 20%, rgba(148, 163, 184, 0.7) 1.5px, transparent 2px),
-    radial-gradient(circle at 50% 50%, rgba(148, 163, 184, 0.7) 1.5px, transparent 2px),
-    radial-gradient(circle at 50% 80%, rgba(148, 163, 184, 0.7) 1.5px, transparent 2px);
-  opacity: 0.5;
+    radial-gradient(circle at 50% 20%, var(--text-muted) 1.5px, transparent 2px),
+    radial-gradient(circle at 50% 50%, var(--text-muted) 1.5px, transparent 2px),
+    radial-gradient(circle at 50% 80%, var(--text-muted) 1.5px, transparent 2px);
+  opacity: 0;
   transform: translateY(-50%);
 }
 .debugger-resizer-col::after {
@@ -5769,10 +5791,10 @@ details.replay-code-block > summary,
   width: 36px;
   height: 8px;
   background:
-    radial-gradient(circle at 20% 50%, rgba(148, 163, 184, 0.7) 1.5px, transparent 2px),
-    radial-gradient(circle at 50% 50%, rgba(148, 163, 184, 0.7) 1.5px, transparent 2px),
-    radial-gradient(circle at 80% 50%, rgba(148, 163, 184, 0.7) 1.5px, transparent 2px);
-  opacity: 0.5;
+    radial-gradient(circle at 20% 50%, var(--text-muted) 1.5px, transparent 2px),
+    radial-gradient(circle at 50% 50%, var(--text-muted) 1.5px, transparent 2px),
+    radial-gradient(circle at 80% 50%, var(--text-muted) 1.5px, transparent 2px);
+  opacity: 0.35;
   transform: translateX(-50%);
 }
 .debugger-resizer-row::after {
@@ -5812,10 +5834,27 @@ details.replay-code-block > summary,
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border: 0;
+  border-inline-end: 1px solid var(--border);
+  border-radius: 0;
   background: var(--bg-primary);
   overflow: hidden;
+}
+.debugger-rail.collapsed {
+  padding: 4px 2px;
+  align-items: center;
+  justify-content: flex-start;
+  background: var(--bg-card);
+}
+.debugger-rail-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 4px 12px;
+}
+.debugger-rail-top > .script-outline-filter {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 /* A transaction heads its steps in the rail, as in the Author outline. */
 /* Sub-request / sub-step rows under an expanded container: lighter weight.
@@ -5830,9 +5869,10 @@ details.replay-code-block > summary,
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-primary);
+  border: 0;
+  border-inline-start: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--bg-card);
   overflow: hidden;
 }
 .debugger-center.collapsed {
@@ -5843,10 +5883,12 @@ details.replay-code-block > summary,
 .debugger-center-tabs,
 .debugger-bottom-tabs {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: 4px;
   flex-shrink: 0;
   padding: 0 10px;
+  min-height: 36px;
+  background: var(--bg-secondary);
   border-bottom: 1px solid var(--border);
 }
 .debugger-center-tabs {
@@ -5893,12 +5935,12 @@ details.replay-code-block > summary,
 }
 .debugger-pane-close:hover {
   border-color: var(--border);
-  background: rgba(148, 163, 184, 0.12);
+  background: var(--bg-hover);
   color: var(--text-primary);
 }
 .debugger-pane-close:focus-visible {
   border-color: var(--border);
-  background: rgba(148, 163, 184, 0.12);
+  background: var(--bg-hover);
   color: var(--text-primary);
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
@@ -6049,7 +6091,7 @@ details.replay-code-block > summary,
 .debugger-variables-subtabs [role="tab"].active,
 .debugger-variables-subtabs [role="tab"][aria-selected="true"] {
   color: var(--text-primary);
-  border-bottom-color: var(--accent-primary, var(--primary));
+  border-bottom-color: var(--accent);
 }
 
 .debug-parameter-sources-panel {
@@ -6439,6 +6481,14 @@ button.debugger-problem-row:hover {
       "bottom";
     overflow: auto;
   }
+  .debugger-shell.debugger-rail-collapsed:not(.debugger-detail-collapsed) {
+    grid-template-rows: minmax(max(420px, 52vh / var(--dashboard-zoom, 1)), 1fr) max-content 320px 260px;
+    grid-template-areas:
+      "code"
+      "rail"
+      "center"
+      "bottom";
+  }
   .debugger-shell.debugger-detail-collapsed {
     grid-template-rows: minmax(max(420px, 52vh / var(--dashboard-zoom, 1)), 1fr) 220px max-content 260px;
     grid-template-areas:
@@ -6447,6 +6497,15 @@ button.debugger-problem-row:hover {
       "center"
       "bottom";
   }
+  .debugger-shell.debugger-rail-collapsed.debugger-detail-collapsed {
+    grid-template-rows: minmax(max(420px, 52vh / var(--dashboard-zoom, 1)), 1fr) max-content max-content 260px;
+    grid-template-areas:
+      "code"
+      "rail"
+      "center"
+      "bottom";
+  }
+  .debugger-rail.collapsed,
   .debugger-center.collapsed { padding: 6px 10px; align-items: stretch; }
   .debugger-resizer { display: none; }
 }
@@ -6473,7 +6532,7 @@ button.debugger-problem-row:hover {
   padding: 3px 6px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: var(--surface-alt, var(--surface));
+  background: var(--bg-secondary);
   font-size: 12px;
 }
 .java-env-classpath-asset-chip .chip-file { color: var(--text); }
@@ -6495,7 +6554,12 @@ button.debugger-problem-row:hover {
   
 }
 @container script-editor (width <= 960px) {
-  .debugger-shell.debugger-detail-collapsed {
+  .debugger-shell.debugger-rail-collapsed,
+  .debugger-shell.debugger-detail-collapsed,
+  .debugger-shell.debugger-rail-collapsed.debugger-detail-collapsed,
+  .debugger-shell.browser-evidence-workspace.debugger-rail-collapsed,
+  .debugger-shell.browser-evidence-workspace.debugger-detail-collapsed,
+  .debugger-shell.browser-evidence-workspace.debugger-rail-collapsed.debugger-detail-collapsed {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -6553,7 +6617,8 @@ button.debugger-problem-row:hover {
 .selected-evidence-body { padding-top: 12px; min-width: 0; }
 .selected-evidence-screenshot { display: block; width: 100%; height: auto; max-height: 520px; object-fit: contain; object-position: top left; margin-top: 12px; }
 @container script-editor (width > 960px) {
-  .debugger-shell.browser-evidence-workspace.debugger-detail-collapsed { grid-template-columns: minmax(180px, min(var(--rail-w, 300px), 28%)) minmax(0, 1fr) 36px; grid-template-areas: 'rail code center' 'bottom bottom bottom'; }
+  .debugger-shell.browser-evidence-workspace.debugger-detail-collapsed:not(.debugger-rail-collapsed) { grid-template-columns: minmax(180px, min(var(--rail-w, 300px), 28%)) minmax(0, 1fr) 36px; grid-template-areas: 'rail code center' 'bottom bottom bottom'; }
+  .debugger-shell.browser-evidence-workspace.debugger-rail-collapsed.debugger-detail-collapsed { grid-template-columns: 36px minmax(0, 1fr) 36px; grid-template-areas: 'rail code center' 'bottom bottom bottom'; }
 }
 
 .debugger-shell.debug-dock-collapsed { min-height: 440px; }
@@ -6890,7 +6955,7 @@ button.debugger-problem-row:hover {
 .debug-watch-panel small { display: block; color: var(--text-secondary); }
 .debug-watch-table-scroll { max-width: 100%; overflow-x: auto; }
 .debug-watch-table-scroll:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-.debug-watch-panel .debug-watch-table { width: 100%; min-width: 0; table-layout: fixed; }
+.debug-watch-panel .debug-watch-table { width: 100%; min-width: 560px; table-layout: fixed; }
 .debug-watch-panel .debug-watch-table th, .debug-watch-panel .debug-watch-table td { overflow-wrap: anywhere; }
 .debug-watch-table .debug-watch-column-action { width: 80px; }
 .debug-watch-table .debug-watch-column-name { width: 28%; }
@@ -6950,7 +7015,9 @@ button.debugger-problem-row:hover {
 }
 @container script-editor (width <= 960px) {
   .editor-body.workspace-debug .debugger-shell.debug-dock-collapsed { grid-template-rows: minmax(max(420px, 52vh / var(--dashboard-zoom, 1)), 1fr) 220px 320px minmax(42px, auto); }
+  .editor-body.workspace-debug .debugger-shell.debugger-rail-collapsed:not(.debugger-detail-collapsed).debug-dock-collapsed { grid-template-rows: minmax(max(420px, 52vh / var(--dashboard-zoom, 1)), 1fr) max-content 320px minmax(42px, auto); }
   .editor-body.workspace-debug .debugger-shell.debugger-detail-collapsed.debug-dock-collapsed { grid-template-rows: minmax(max(420px, 52vh / var(--dashboard-zoom, 1)), 1fr) 220px max-content minmax(42px, auto); }
+  .editor-body.workspace-debug .debugger-shell.debugger-rail-collapsed.debugger-detail-collapsed.debug-dock-collapsed { grid-template-rows: minmax(max(420px, 52vh / var(--dashboard-zoom, 1)), 1fr) max-content max-content minmax(42px, auto); }
 }
 .editor-body.workspace-debug .debugger-live-strip { padding: 5px 10px; }
 .editor-body.workspace-debug .debugger-center-body { min-height: 0; overflow: auto; }
@@ -6984,13 +7051,18 @@ button.debugger-problem-row:hover {
   .editor-body.workspace-debug .debugger-shell > .debugger-bottom { flex: 0 0 auto; height: 260px; min-height: 0; }
 }
 @container script-editor (max-width: 1100px) {
-  .editor-body.workspace-debug .debugger-shell > .debugger-center.collapsed { height: auto; min-height: 0; padding: 8px 12px; align-items: stretch; }
-  .debugger-center .debugger-detail-restore.ux-panel-toggle.ux-panel-rail { flex-direction: row; justify-content: center; align-items: center; min-height: 36px; padding: 6px 12px; }
-  .debugger-center .debugger-detail-restore.ux-panel-toggle.ux-panel-rail > span { writing-mode: horizontal-tb; }
+  .editor-body.workspace-debug .debugger-shell > .debugger-center.collapsed,
+  .editor-body.workspace-debug .debugger-shell > .debugger-rail.collapsed { height: auto; min-height: 0; padding: 8px 12px; align-items: stretch; }
+  .debugger-center .debugger-detail-restore.ux-panel-toggle.ux-panel-rail,
+  .debugger-rail .debugger-rail-restore.ux-panel-toggle.ux-panel-rail { flex-direction: row; justify-content: center; align-items: center; min-height: 36px; padding: 6px 12px; }
+  .debugger-center .debugger-detail-restore.ux-panel-toggle.ux-panel-rail > span,
+  .debugger-rail .debugger-rail-restore.ux-panel-toggle.ux-panel-rail > span { writing-mode: horizontal-tb; }
 }
 @container script-editor (width > 1100px) {
-  .debugger-center .debugger-detail-restore.ux-panel-toggle.ux-panel-rail { flex-direction: column; justify-content: flex-start; min-height: 136px; padding: 8px 0; }
-  .debugger-center .debugger-detail-restore.ux-panel-toggle.ux-panel-rail > span { writing-mode: vertical-rl; }
+  .debugger-center .debugger-detail-restore.ux-panel-toggle.ux-panel-rail,
+  .debugger-rail .debugger-rail-restore.ux-panel-toggle.ux-panel-rail { flex-direction: column; justify-content: flex-start; min-height: 136px; padding: 8px 0; }
+  .debugger-center .debugger-detail-restore.ux-panel-toggle.ux-panel-rail > span,
+  .debugger-rail .debugger-rail-restore.ux-panel-toggle.ux-panel-rail > span { writing-mode: vertical-rl; }
 }
 .debug-session-disclosures { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 12px; flex-shrink: 1; min-inline-size: 0; max-inline-size: 100%; }
 .debug-session-disclosures > details[open] { flex-basis: 100%; order: 1; }
@@ -7215,9 +7287,10 @@ button.debugger-problem-row:hover {
 .actions-sidebar { position: relative; }
 .actions-sidebar > .editor-outline-nav:has(> .editor-outline-header-actions-only) { position: absolute; top: 6px; right: 6px; z-index: 2; margin: 0; padding: 0; border: 0; background: transparent; }
 .actions-sidebar .editor-outline-header-actions-only { margin: 0; }
-.actions-content-grid.author-outline-collapsed { --author-rail-width: 32px; }
-.actions-content-grid.author-right-sidebar-collapsed { --author-utility-width: 32px; }
-@media (width > 900px) { .actions-sidebar.collapsed { padding: 4px 2px; } }
+.actions-content-grid.author-outline-collapsed { --author-rail-width: 36px; }
+.actions-content-grid.author-right-sidebar-collapsed { --author-utility-width: 36px; }
+.script-editor .actions-content-grid.author-right-sidebar-collapsed { --author-utility-width: 36px; }
+@media (width > 900px) { .actions-sidebar.collapsed { padding: 4px 2px; align-items: center; } }
 .side-pane-header > .ux-panel-toggle-icon { margin-left: auto; }
 /* Outline tree: the column's full height holds the steps, one line each,
    with transactions as collapsible groups. The steps scroll; the find box,

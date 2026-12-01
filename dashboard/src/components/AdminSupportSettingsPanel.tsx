@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { notifyAdminSupportStatusChanged } from '../hooks/AdminSupportContext'
 import { useSupportApi } from '../hooks/api/useSupportApi'
+import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import type { DashboardAdminSupportSettings } from '../types/settings'
 import type {
   AdminSupportRequestDetailResponse,
@@ -8,7 +9,9 @@ import type {
   AdminSupportStatus,
   AdminSupportTestWebhookResponse,
 } from '../types/support'
+import { formatDateTime } from '../utils/dateTime'
 import { getErrorMessage } from '../utils/errorUtils'
+import { confirmAction } from './ux/confirmAction'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
 import './AdminSupport.css'
@@ -48,9 +51,7 @@ function canRetryDelivery(item: AdminSupportRequestItem): boolean {
 
 function formatShortTimestamp(value?: string): string {
   if (!value) return ''
-  const parsed = new Date(value)
-  if (Number.isNaN(parsed.getTime())) return value
-  return parsed.toLocaleString()
+  return formatDateTime(value)
 }
 
 export default function AdminSupportSettingsPanel({
@@ -121,6 +122,20 @@ export default function AdminSupportSettingsPanel({
   const [credBusy, setCredBusy] = useState(false)
   const [credMessage, setCredMessage] = useState('')
   const [credError, setCredError] = useState('')
+  const saveCredentialsRef = useRef<() => Promise<boolean>>(async () => false)
+  const credentialsDirty = Boolean(webhookInput.trim() || clientSecretInput.trim())
+  const credentialsGuard = useMemo<NavigationGuard>(() => ({
+    id: 'admin-support-credentials-draft',
+    label: 'Admin support credentials draft',
+    isDirty: () => Boolean(webhookInput.trim() || clientSecretInput.trim()),
+    save: () => saveCredentialsRef.current(),
+    discard: () => {
+      setWebhookInput('')
+      setClientSecretInput('')
+    },
+    canSave: canEdit && !hasUnsavedChanges,
+  }), [canEdit, clientSecretInput, hasUnsavedChanges, webhookInput])
+  useNavigationGuard(credentialsGuard, credentialsDirty)
 
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<AdminSupportTestWebhookResponse | null>(null)
@@ -293,9 +308,9 @@ export default function AdminSupportSettingsPanel({
     notifyAdminSupportStatusChanged()
   }
 
-  const saveWebhookURL = async () => {
+  const saveWebhookURL = async (): Promise<boolean> => {
     const trimmed = webhookInput.trim()
-    if (!canEditRef.current || !trimmed) return
+    if (!canEditRef.current || !trimmed) return false
     setCredBusy(true)
     setCredMessage('')
     setCredError('')
@@ -303,13 +318,15 @@ export default function AdminSupportSettingsPanel({
     setTestError('')
     try {
       const res = await saveAdminSupportCredentials({ webhook_url: trimmed })
-      if (!canManageRef.current) return
+      if (!canManageRef.current) return false
       setWebhookInput('')
       applyCredentialResponse(res)
       setCredMessage('Stored Teams Workflows webhook URL saved.')
+      return true
     } catch (error) {
-      if (!canManageRef.current) return
+      if (!canManageRef.current) return false
       setCredError(getErrorMessage(error, 'Failed to save Teams Workflows webhook URL'))
+      return false
     } finally {
       setCredBusy(false)
     }
@@ -317,6 +334,11 @@ export default function AdminSupportSettingsPanel({
 
   const removeWebhookURL = async () => {
     if (!canEditRef.current) return
+    const accepted = await confirmAction(
+      'Remove the stored Teams Workflows webhook URL? Delivery will fall back to the environment variable if configured.',
+      { title: 'Remove stored webhook URL?', confirmLabel: 'Remove URL', destructive: true },
+    )
+    if (!accepted || !canEditRef.current) return
     setCredBusy(true)
     setCredMessage('')
     setCredError('')
@@ -335,9 +357,9 @@ export default function AdminSupportSettingsPanel({
     }
   }
 
-  const saveClientSecret = async () => {
+  const saveClientSecret = async (): Promise<boolean> => {
     const trimmed = clientSecretInput.trim()
-    if (!canEditRef.current || !trimmed) return
+    if (!canEditRef.current || !trimmed) return false
     setCredBusy(true)
     setCredMessage('')
     setCredError('')
@@ -345,20 +367,33 @@ export default function AdminSupportSettingsPanel({
     setTestError('')
     try {
       const res = await saveAdminSupportCredentials({ client_secret: trimmed })
-      if (!canManageRef.current) return
+      if (!canManageRef.current) return false
       setClientSecretInput('')
       applyCredentialResponse(res)
       setCredMessage('Stored Microsoft Entra client secret saved.')
+      return true
     } catch (error) {
-      if (!canManageRef.current) return
+      if (!canManageRef.current) return false
       setCredError(getErrorMessage(error, 'Failed to save Microsoft Entra client secret'))
+      return false
     } finally {
       setCredBusy(false)
     }
   }
 
+  saveCredentialsRef.current = async () => {
+    if (webhookInput.trim() && !(await saveWebhookURL())) return false
+    if (clientSecretInput.trim() && !(await saveClientSecret())) return false
+    return true
+  }
+
   const removeClientSecret = async () => {
     if (!canEditRef.current) return
+    const accepted = await confirmAction(
+      'Remove the stored Microsoft Entra client secret? Authentication will fall back to the environment variable if configured.',
+      { title: 'Remove stored client secret?', confirmLabel: 'Remove secret', destructive: true },
+    )
+    if (!accepted || !canEditRef.current) return
     setCredBusy(true)
     setCredMessage('')
     setCredError('')
@@ -491,7 +526,7 @@ export default function AdminSupportSettingsPanel({
             Shows the Ask admin button and command palette action across the workspace once credentials and Dashboard base URL are configured.
           </span>
         </div>
-        <div className="settings-checkbox-label">
+        <label className="settings-checkbox-label" htmlFor={domId('enabled')}>
           <input
             id={domId('enabled')}
             aria-describedby={descId('enabled')}
@@ -500,8 +535,8 @@ export default function AdminSupportSettingsPanel({
             disabled={!canEdit}
             onChange={event => update({ enabled: event.target.checked })}
           />
-          <span aria-hidden="true">Enabled</span>
-        </div>
+          <span>Enabled</span>
+        </label>
       </div>
 
       <div className="setting-row" data-setting-field="admin_support.dashboard_base_url">
@@ -844,7 +879,7 @@ export default function AdminSupportSettingsPanel({
         </div>
       </div>
 
-      {canEdit && credError && <div className="settings-error" role="alert">{credError}</div>}
+      {canEdit && credError && <div className="settings-error settings-error-inline" role="alert">{credError}</div>}
       {canEdit && credMessage && <div className="settings-notice" role="status">{credMessage}</div>}
 
       <div className="setting-row" data-setting-field="admin_support.allow_agent_requests">
@@ -854,7 +889,7 @@ export default function AdminSupportSettingsPanel({
             Off by default. Permits service accounts and MCP tools to submit user-confirmed support requests. Human requests opened from the AI companion panel are always allowed when the channel is enabled.
           </span>
         </div>
-        <div className="settings-checkbox-label">
+        <label className="settings-checkbox-label" htmlFor={domId('allow-agent')}>
           <input
             id={domId('allow-agent')}
             aria-describedby={descId('allow-agent')}
@@ -863,8 +898,8 @@ export default function AdminSupportSettingsPanel({
             disabled={!canEdit}
             onChange={event => update({ allow_agent_requests: event.target.checked })}
           />
-          <span aria-hidden="true">Allowed</span>
-        </div>
+          <span>Allowed</span>
+        </label>
       </div>
 
       <div className="setting-row" data-setting-field="admin_support.retention_days">

@@ -1,5 +1,6 @@
 import type { TestSummary } from '../types'
 import { formatTimeOfDay } from '../utils/dateTime'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 import { runReference, summarizeAcceptance, type DashboardAttentionItem, type DashboardReports } from './dashboardLandingModel'
 
 interface Props {
@@ -48,7 +49,7 @@ export default function DashboardLandingSummary({ compact = false, releaseName, 
   const body = (
     <section className="dashboard-landing-summary" aria-label="Release readiness and attention">
       <div className="dashboard-readiness">
-        <div className="dashboard-summary-heading"><h2>{releaseName} · Release quality</h2><button type="button" className="btn btn-secondary btn-sm" onClick={onResults}>Review results</button></div>
+        <div className="dashboard-summary-heading"><h2>{releaseName} · Release quality</h2><a className="btn btn-secondary btn-sm" href={preserveWorkspaceScopeHref('#/results', typeof window !== 'undefined' ? window.location.hash : '')} onClick={event => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return; event.preventDefault(); onResults() }}>Review results</a></div>
         <p>Execution completion does not establish performance acceptance.</p>
         <dl className="dashboard-acceptance-counts" aria-label="Acceptance outcomes">
           {Object.entries(counts).filter(([label, count]) => label !== 'Loading' || count > 0).map(([label, count]) => <div key={label}><dt>{label === 'Pass' ? 'Passed' : label === 'Fail' ? 'Failed' : label === 'Unavailable' ? 'Assessment unavailable' : label}</dt><dd>{count}</dd></div>)}

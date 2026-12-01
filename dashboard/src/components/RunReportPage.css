@@ -549,6 +549,7 @@
   top: 0;
   z-index: 1;
   background: var(--bg-secondary);
+  box-shadow: inset 0 -1px 0 var(--border);
 }
 
 .run-report-table tr.selected,

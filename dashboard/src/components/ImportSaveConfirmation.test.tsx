@@ -27,7 +27,7 @@ afterEach(async () => {
 const saved = (count: number) => Array.from({ length: count }, (_, index) => ({
   id: `script-${index + 1}`, name: `Request ${index + 1}`, protocol: 'http', version: '1.0', created_at: '2026-10-14T00:00:00Z',
 }) as StoredScript)
-const button = (name: string) => [...container.querySelectorAll('button')].find(item => item.textContent?.trim() === name)
+const button = (name: string) => [...container.querySelectorAll<HTMLElement>('button, a')].find(item => item.textContent?.trim() === name)
 
 describe('ImportSaveConfirmation', () => {
   it('lists each data pool link the save left to choose again', async () => {

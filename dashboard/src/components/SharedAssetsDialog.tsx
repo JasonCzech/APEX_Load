@@ -10,7 +10,7 @@ import type { Project } from '../types'
 import { isEffectiveOperationAllowed } from '../utils/authAccessUtils'
 import { dialogBackdropProps } from './dialogBackdropProps'
 import { SharedAssetSection, type SharedAssetsPermissions } from './SharedAssetsPage'
-import { SHARED_ASSET_SECTIONS, sharedAssetsHref, type SharedAssetsSection } from './sharedAssetsNavigation'
+import { SHARED_ASSET_SECTIONS, sharedAssetsHrefWithReturn, type SharedAssetsSection } from './sharedAssetsNavigation'
 import DialogLayer from './ux/DialogLayer'
 import LoadingState from './ux/LoadingState'
 import './SharedAssetsDialog.css'
@@ -58,7 +58,8 @@ function SharedAssetsDialogBody({ projectId, section, resourceId, onClose, pageR
     ?? { id: projectId, name: projectId } as Project
   ), [projectContext?.activeProject, projectContext?.projects, projectId])
   const permissions = useSharedAssetsPermissions(project)
-  const href = sharedAssetsHref(section, resourceId, `?${new URLSearchParams({ projectId })}`)
+  const originHash = typeof window !== 'undefined' && window.location.hash ? window.location.hash : `#/shared-assets?${new URLSearchParams({ projectId })}`
+  const href = sharedAssetsHrefWithReturn(section, originHash, resourceId)
 
   return <DialogLayer><div className="shared-assets-dialog-backdrop" {...dialogBackdropProps(close)}>
     <div ref={dialogRef} className="shared-assets-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>

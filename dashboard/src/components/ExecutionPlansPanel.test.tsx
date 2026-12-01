@@ -953,7 +953,7 @@ describe('ExecutionPlansPanel', () => {
     expect(dialog.textContent).toContain('elapsed')
     expect(dialog.textContent).not.toContain('updating…')
     await act(async () => {
-      ;([...dialog.querySelectorAll('button')].find(b => b.textContent === 'Open run') as HTMLElement).click()
+      ;([...dialog.querySelectorAll('a, button')].find(b => b.textContent === 'Open run') as HTMLElement).click()
     })
     expect(onOpenTest).toHaveBeenCalledWith('t1')
 
@@ -2093,5 +2093,35 @@ describe('ExecutionPlansPanel', () => {
       expect(inputsDialog.querySelector('.ux-notice-error')).toBeNull()
       expect(applyBtn.disabled).toBe(false)
     })
+  })
+
+  it('tracks active run mode filters accurately in LibraryToolbar filterCount', async () => {
+    plansApiMock.listExecutionPlans.mockResolvedValue({
+      execution_plans: [plan({ id: 'p1', name: 'nightly', run_mode: 'sequential' }), plan({ id: 'p2', name: 'burst', run_mode: 'parallel' })],
+      count: 2,
+    })
+
+    await act(async () => {
+      root.render(<ExecutionPlansPanel projectId="proj-a" canManage />)
+    })
+    await flush()
+
+    const filtersToggle = container.querySelector<HTMLButtonElement>('button.ux-library-filters-toggle')!
+    expect(filtersToggle).not.toBeNull()
+    expect(filtersToggle.querySelector('.ux-library-filters-count')).toBeNull()
+
+    await act(async () => { filtersToggle.click() })
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="Filter execution plans by run mode"]')!
+    await act(async () => {
+      select.value = 'parallel'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(filtersToggle.querySelector('.ux-library-filters-count')?.textContent).toBe('1')
+
+    await act(async () => {
+      select.value = 'all'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(filtersToggle.querySelector('.ux-library-filters-count')).toBeNull()
   })
 })

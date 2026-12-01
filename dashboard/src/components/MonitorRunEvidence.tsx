@@ -38,8 +38,8 @@ export default function MonitorRunEvidence({ testId, jobs, sourceId }: { testId:
     <p>Bounded, redacted diagnostic summaries. Selection by time and entity includes production activity; an empty result does not prove the absence of errors. Required incomplete capture makes the test inconclusive.</p>
     {error && <p role="alert">Monitoring evidence unavailable: {error}</p>}
     <label>{provider} evidence type<select value={kind} onChange={event => setKind(event.target.value)}><option value="">All retained diagnostics</option>{(provider === 'AppDynamics' ? ['event', 'violation', 'snapshot', 'log', 'transaction'] : provider === 'Dynatrace' ? ['problem', 'event', 'log', 'span', 'trace', 'topology'] : ['event', 'violation', 'snapshot', 'problem', 'log', 'transaction', 'span', 'trace', 'topology']).map(value => <option key={value} value={value}>{value}</option>)}</select></label>
-    <button type="button" onClick={() => { setCursor(''); setRevision(value => value + 1) }}>Refresh {provider} evidence</button>
+    <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setCursor(''); setRevision(value => value + 1) }}>Refresh {provider} evidence</button>
     {page && <MonitorEvidenceTable evidence={page.evidence.map(record => ({ ...record, provider: record.provider || (selected.find(job => job.source.id === record.source_id)?.source.pack === 'dynatrace' ? 'dynatrace' : provider === 'Dynatrace' ? 'dynatrace' : 'appdynamics') }))} provider={provider} />}
-    {page?.has_more && <button type="button" onClick={() => setCursor(page.after_key)}>Next evidence page</button>}
+    {page?.has_more && <button type="button" className="btn btn-secondary btn-sm" onClick={() => setCursor(page.after_key)}>Next evidence page</button>}
   </section>
 }
