@@ -468,7 +468,12 @@ of these:
 
 If the lease stays unreadable, the term has ended, or that write fails,
 recovery will continue the run. The caller then gets the run, still `running`,
-not an error.
+not an error. That needs a run that may exist: when the record's create failed
+and the record cannot be read, the run goes on only on PostgreSQL, where the
+create may have committed although its reply was lost. On SQLite a create that
+failed (disk full, read-only database, busy timeout) wrote nothing, so the
+caller gets the error, and a scheduled occurrence stays `materializing` and is
+started again, under the same run id, by a later scheduler sweep.
 
 - **Sequential plan.** Once its record exists, the run is answered with:
   recovery (the same leader's, once the lease can be read again, or the next
@@ -489,7 +494,12 @@ not an error.
   reply to its last write lost.** The controller cannot make an error answer
   hold. The next leader's recovery (or this controller's, once the lease can
   be read, or its own retry of the lost write) finishes the run and starts its
-  tests. The caller gets the run, not an error.
+  tests. The caller gets the run, not an error. The retry of a lost last write
+  keeps going while the lease cannot be read and stops only once the term is
+  known to have ended: if that write did commit, the run already reads
+  `completed`, recovery passes over it, and only the retry starts its tests.
+  If the term ends before the retry gets through, those tests stay `QUEUED`
+  and must be started or deleted by an operator.
 
 The run a start answers with is the run as it stood when the answer was made.
 A run still being finished reads `running`, with its entries `pending` and

@@ -532,16 +532,28 @@ func (tr *TestRunner) materializeAndRunExecutionPlanWithRunIDAndTerm(plan *stora
 	// could not be written) recovery continues the unmarked anchor: the next
 	// term's, or this term's in the pass the deferred cleanup asks for. The
 	// run executes, so the caller gets it as accepted (still running), not an
-	// error it could not honour.
+	// error it could not honour. That needs a run that may exist: when no row
+	// could be read, it goes on only if the anchor was written or its failed
+	// create may have committed unseen (answerUnseenExecutionPlanRun); on
+	// SQLite a failed create did not, and the caller gets the error.
+	anchorWritten := false
 	giveUp := func(cause error) (*ExecutionPlanMaterializeResult, error) {
-		if tr.abandonExecutionPlanRunDurably(anchor, leaseTerm) {
+		switch tr.abandonExecutionPlanRunDurably(anchor, leaseTerm) {
+		case executionPlanRunAbandoned:
 			abandoned = true
 			tr.markParallelMaterializationAbandoned(runID)
 			return nil, cause
+		case executionPlanRunUnseen:
+			if unanchoredErr := tr.answerUnseenExecutionPlanRun(anchorWritten, cause); unanchoredErr != nil {
+				// No row exists and none will: nothing is left running.
+				anchorLeftRunning = false
+				return nil, unanchoredErr
+			}
 		}
 		return tr.acceptedExecutionPlanRunResult(runID, anchor), nil
 	}
 	createdAnchor, err := tr.createExecutionPlanRunDurableWithTerm(anchor, leaseTerm)
+	anchorWritten = err == nil && createdAnchor
 	if err != nil {
 		// The anchor may exist although its create failed (the reply was
 		// lost, and so was the read that reconciles it): giveUp decides from
