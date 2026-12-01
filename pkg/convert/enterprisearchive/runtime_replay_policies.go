@@ -23,14 +23,11 @@ func replayPolicyDefinitions() []runtimeSettingSupportDefinition {
 		makeDefinition("http_new_user_cache", "Browser emulation", "Clear cache for a new user", "config.browser_emulation.cache.clear_cache_for_new_user", "Separates cache clearing from cookie reset when new-user simulation is enabled.", http, []string{"ClearCacheForSimulateNewUser"}),
 		makeDefinition("runtime_response_log_limit", "Logging", "Response-log byte limit", "config.log.max_response_bytes", "Limits redacted response log output within engine evidence bounds; zero uses the engine bound.", http, []string{"LogEnableResponseLimit", "LogMaxResponseSize"}),
 	}
-	for _, row := range []struct{ id, concept, field, key string }{
-		{"runtime_replay_snapshots", "Replay snapshots", "config.results.message_detail", "EnableSnapshotsInReplay"},
-		{"runtime_snapshot_resources", "Snapshot resources", "config.results.message_detail.include_resources", "SaveSnapshotResources"},
-	} {
-		d := makeDefinition(row.id, "Diagnostics", row.concept, row.field, "Bounded APEX HTTP exchange evidence for replay and load tests; not LoadRunner snapshot files or visual rendering. Resource evidence shares the parent retention budget.", http, []string{row.key})
-		d.entry.Status = RuntimeSettingStatusPartial
-		definitions = append(definitions, d)
-	}
+	replaySnapshots := makeDefinition("runtime_replay_snapshots", "Diagnostics", "Replay snapshots", "config.results.message_detail", "Bounded APEX HTTP exchange evidence (errors mode for EnableSnapshotsInReplay=1, off for 0) so scenarios and load tests stay compatible without enabling project-level successful_message_detail; interactive Script Debugger runs capture all exchanges in Diagnostic mode. Not LoadRunner snapshot files or visual rendering.", http, []string{"EnableSnapshotsInReplay"})
+	replaySnapshots.entry.Status = RuntimeSettingStatusPartial
+	snapshotResources := makeDefinition("runtime_snapshot_resources", "Diagnostics", "Snapshot resources", "config.results.message_detail.include_resources", "Bounded APEX HTTP resource evidence for replay and load tests; not LoadRunner snapshot files or visual rendering. Resource evidence shares the parent retention budget.", http, []string{"SaveSnapshotResources"})
+	snapshotResources.entry.Status = RuntimeSettingStatusPartial
+	definitions = append(definitions, replaySnapshots, snapshotResources)
 	return definitions
 }
 
@@ -55,9 +52,9 @@ func parseRuntimeReplayPolicies(rc *RuntimeConfig, sections map[string]map[strin
 	capture := boolean(http, "EnableSnapshotsInReplay", "runtime_replay_snapshots")
 	resources := boolean(http, "SaveSnapshotResources", "runtime_snapshot_resources")
 	if capture != nil {
-		policy := &dsl.MessageDetailConfig{Mode: "errors", IncludeResources: resources}
+		policy := &dsl.MessageDetailConfig{Mode: "off", IncludeResources: resources}
 		if *capture {
-			policy.Mode, policy.SampleRate = "sampled", 1
+			policy.Mode = "errors"
 			policy.MaxItems, policy.MaxItemBytes, policy.MaxTotalBytes = 128, 1<<20, 16<<20
 		}
 		rc.runtimePolicies.Results.MessageDetail = policy
