@@ -50,6 +50,17 @@ type reccAuthenticatedFaultTarget struct {
 	highestGenerationByTest   map[string]uint64
 	duplicateOverlapByTest    map[string]uint64
 	unauthorizedRejectedCount uint64
+	// recoveredGenerationByTest is the newest generation whose recovery the
+	// scenario confirmed (waitForGenerationTraffic): the new term's claims had
+	// all been answered and its traffic was flowing. From then on a request
+	// stamped with an older generation is load the new term never took over
+	// (an unfenced source, a late stale commit) and counts as a duplicate
+	// generation overlap. Before it, old-generation requests are the adoption
+	// pass in progress: a run's generators are claimed concurrently, and each
+	// keeps stamping the old generation until its own claim is acknowledged,
+	// so one generator's old-generation request can follow another's first
+	// new-generation request without any load being duplicated.
+	recoveredGenerationByTest map[string]uint64
 }
 
 type reccTargetSnapshot struct {
@@ -79,15 +90,16 @@ func newRECCAuthenticatedFaultTarget(t *testing.T, rep int) (*reccAuthenticatedF
 	loadToken := fmt.Sprintf("recc-load-token-rep-%d-%s", rep, runID)
 	observerToken := fmt.Sprintf("recc-observer-token-rep-%d-%s", rep, runID)
 	target := &reccAuthenticatedFaultTarget{
-		runID:                   runID,
-		loadToken:               loadToken,
-		observerToken:           observerToken,
-		instanceID:              hex.EncodeToString(instBytes[:]),
-		startedAtUnix:           float64(time.Now().UnixNano()) / 1e9,
-		totalRequestsByTest:     make(map[string]uint64),
-		perGenerationByTest:     make(map[string]map[uint64]uint64),
-		highestGenerationByTest: make(map[string]uint64),
-		duplicateOverlapByTest:  make(map[string]uint64),
+		runID:                     runID,
+		loadToken:                 loadToken,
+		observerToken:             observerToken,
+		instanceID:                hex.EncodeToString(instBytes[:]),
+		startedAtUnix:             float64(time.Now().UnixNano()) / 1e9,
+		totalRequestsByTest:       make(map[string]uint64),
+		perGenerationByTest:       make(map[string]map[uint64]uint64),
+		highestGenerationByTest:   make(map[string]uint64),
+		duplicateOverlapByTest:    make(map[string]uint64),
+		recoveredGenerationByTest: make(map[string]uint64),
 	}
 	server := httptest.NewServer(target)
 	t.Cleanup(server.Close)
@@ -153,9 +165,10 @@ func (f *reccAuthenticatedFaultTarget) ServeHTTP(w http.ResponseWriter, r *http.
 			f.perGenerationByTest[testID] = make(map[uint64]uint64)
 		}
 		f.perGenerationByTest[testID][gen]++
-		if highest := f.highestGenerationByTest[testID]; gen < highest {
+		if gen < f.recoveredGenerationByTest[testID] {
 			f.duplicateOverlapByTest[testID]++
-		} else if gen > highest {
+		}
+		if gen > f.highestGenerationByTest[testID] {
 			f.highestGenerationByTest[testID] = gen
 		}
 		f.mu.Unlock()
@@ -232,6 +245,7 @@ func (f *reccAuthenticatedFaultTarget) waitForGenerationTraffic(t *testing.T, se
 	for time.Now().Before(deadline) {
 		snap := f.observeSnapshotHTTP(t, serverURL, testID)
 		if snap.PerGenerationRequests[key] >= minRequests {
+			f.markGenerationRecovered(testID, gen)
 			return
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -240,19 +254,38 @@ func (f *reccAuthenticatedFaultTarget) waitForGenerationTraffic(t *testing.T, se
 	t.Fatalf("timed out waiting for >= %d requests at generation %d for %s (snapshot=%+v)", minRequests, gen, testID, snap)
 }
 
+// markGenerationRecovered records that the scenario confirmed traffic at gen
+// for testID. Every scenario waits for it only after the term of gen has
+// claimed the run's generators (and any restart has committed), so from here
+// on a request stamped below gen is a duplicate generation overlap (see
+// recoveredGenerationByTest).
+func (f *reccAuthenticatedFaultTarget) markGenerationRecovered(testID string, gen uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if gen > f.recoveredGenerationByTest[testID] {
+		f.recoveredGenerationByTest[testID] = gen
+	}
+}
+
 // reccRealGenerator wraps a real in-process generatorrpc.Service (*restartGenerator)
 // and attaches a per-generator outbound HTTP proxy that stamps outbound VUser
 // HTTP requests with the execution generation accepted by that generator's real
 // gRPC control plane (ClaimExecutionEpoch, ClaimExecutionEpochWithAdoptions,
 // ClaimRunSupervision, or AssignWork).
 type reccRealGenerator struct {
-	id               string
-	incarnation      string
-	targetURL        string
-	outboundServer   *httptest.Server
-	outboundURL      string
-	rg               *restartGenerator
-	acceptedEpoch    atomic.Uint64
+	id             string
+	incarnation    string
+	targetURL      string
+	outboundServer *httptest.Server
+	outboundURL    string
+	rg             *restartGenerator
+	acceptedEpoch  atomic.Uint64
+	// stampMu orders stamps against epoch advances: a request holds it shared
+	// from reading acceptedEpoch until the target has counted it, and an
+	// advance holds it exclusively. So once an advance returns, no request
+	// stamped with the older epoch is still on its way to the target, and the
+	// target never sees this generator's stamps out of order.
+	stampMu          sync.RWMutex
 	claimCalls       atomic.Int32
 	archiveReadCalls atomic.Int32
 	rewrittenHashes  sync.Map
@@ -273,9 +306,11 @@ func wrapRECCRestartGenerator(t *testing.T, id string, rg *restartGenerator, tar
 		rg:          rg,
 	}
 	g.outboundServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g.stampMu.RLock()
 		epoch := g.acceptedEpoch.Load()
 		forwardReq, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL+r.URL.RequestURI(), nil)
 		if err != nil {
+			g.stampMu.RUnlock()
 			http.Error(w, "forward build failed", http.StatusInternalServerError)
 			return
 		}
@@ -288,7 +323,10 @@ func wrapRECCRestartGenerator(t *testing.T, id string, rg *restartGenerator, tar
 			}
 		}
 		forwardReq.Header.Set("X-Apexload-Fault-Generation", strconv.FormatUint(epoch, 10))
+		// The target counts a request before it answers, so the stamp is
+		// accounted for once the response (or a failure) is back.
 		resp, err := http.DefaultClient.Do(forwardReq)
+		g.stampMu.RUnlock()
 		if err != nil {
 			http.Error(w, "forward failed", http.StatusBadGateway)
 			return
@@ -313,18 +351,16 @@ func newRECCRealGenerator(t *testing.T, id string, maxVUsers int, readyCapacity 
 	return wrapRECCRestartGenerator(t, id, rg, targetURL)
 }
 
+// advanceAcceptedEpoch raises the epoch this generator's traffic is stamped
+// with. It waits for requests already stamped to be counted (stampMu).
 func (g *reccRealGenerator) advanceAcceptedEpoch(gen uint64) {
-	if gen == 0 {
+	if gen == 0 || gen <= g.acceptedEpoch.Load() {
 		return
 	}
-	for {
-		cur := g.acceptedEpoch.Load()
-		if gen <= cur {
-			return
-		}
-		if g.acceptedEpoch.CompareAndSwap(cur, gen) {
-			return
-		}
+	g.stampMu.Lock()
+	defer g.stampMu.Unlock()
+	if gen > g.acceptedEpoch.Load() {
+		g.acceptedEpoch.Store(gen)
 	}
 }
 
@@ -1863,6 +1899,79 @@ func runRECCLocalStorageArchiveInterruption(t *testing.T, rep int) reccScenarioR
 	}
 	verifyAndFinalizeRECCResult(t, target, targetServer.URL, &res, false)
 	return res
+}
+
+// TestRECCFaultTargetOverlapCountsOnlyAfterRecovery pins how the qualification
+// measures duplicate generation overlap. While a new term claims a run's
+// generators one by one, a generator not yet acknowledged still stamps the old
+// generation after another's first new-generation request: that is not
+// duplicated load. Once the scenario has confirmed the new generation's
+// traffic, any older stamp is (a generator the new term never took over). An
+// epoch advance also waits for requests already stamped with the older epoch,
+// so a generator's own stamps never reach the target out of order.
+func TestRECCFaultTargetOverlapCountsOnlyAfterRecovery(t *testing.T) {
+	target, server := newRECCAuthenticatedFaultTarget(t, 1)
+	const testID = "recc-overlap-unit"
+	adopted := wrapRECCRestartGenerator(t, "gen-x", nil, server.URL)
+	lagging := wrapRECCRestartGenerator(t, "gen-y", nil, server.URL)
+	adopted.advanceAcceptedEpoch(1)
+	lagging.advanceAcceptedEpoch(1)
+	send := func(g *reccRealGenerator) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, g.outboundURL+"/load", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+target.loadToken)
+		req.Header.Set("X-Apexload-Fault-Run", target.runID)
+		req.Header.Set("X-Apexload-Fault-Test", testID)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("load status = %d", resp.StatusCode)
+		}
+	}
+	overlap := func() uint64 {
+		t.Helper()
+		return target.observeSnapshotHTTP(t, server.URL, testID).DuplicateGenerationOverlap
+	}
+
+	send(adopted)
+	send(lagging)
+	adopted.advanceAcceptedEpoch(2)
+	send(adopted)
+	send(lagging) // its claim is not acknowledged yet
+	if got := overlap(); got != 0 {
+		t.Fatalf("overlap during the adoption pass = %d, want 0", got)
+	}
+	target.waitForGenerationTraffic(t, server.URL, testID, 2, 1)
+	send(adopted)
+	send(lagging) // never taken over by generation 2
+	if got := overlap(); got != 1 {
+		t.Fatalf("overlap after generation 2 recovered = %d, want 1", got)
+	}
+
+	// A request stamped with epoch 2 and not yet counted holds the advance.
+	adopted.stampMu.RLock()
+	advanced := make(chan struct{})
+	go func() {
+		defer close(advanced)
+		adopted.advanceAcceptedEpoch(3)
+	}()
+	select {
+	case <-advanced:
+		adopted.stampMu.RUnlock()
+		t.Fatal("the epoch advanced while a request stamped with the older epoch was in flight")
+	case <-time.After(50 * time.Millisecond):
+	}
+	adopted.stampMu.RUnlock()
+	<-advanced
+	if got := adopted.acceptedEpoch.Load(); got != 3 {
+		t.Fatalf("accepted epoch = %d, want 3", got)
+	}
 }
 
 func TestRECCIntegratedLocalFaultQualification3Rep(t *testing.T) {
