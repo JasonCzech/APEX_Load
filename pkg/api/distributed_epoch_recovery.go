@@ -481,7 +481,7 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 	localLeaseDeadline := requestStartedAt.Add(l.ttl)
 	l.mu.Lock()
 	sameTerm := l.leader.Load() && l.pendingLoss == 0 && l.durableGeneration == generation && l.leaseOwnerID == owner
-	valid := lease != nil && lease.OwnerID == newOwner && lease.Generation == generation+1 && !lease.ExpiresAt.IsZero() && l.now().Before(localLeaseDeadline)
+	valid := lease != nil && lease.OwnerID == newOwner && lease.Generation == generation+1 && !lease.ExpiresAt.IsZero() && l.clock().Before(localLeaseDeadline)
 	if !sameTerm || !valid {
 		// The watchdog stepped down meanwhile, or the answer came too late to
 		// trust: never use the rotated term. Release its exact token.
@@ -549,7 +549,7 @@ func (l *executionLeadership) termRotatable(generation uint64, owner string) boo
 	if l == nil {
 		return false
 	}
-	now := l.now()
+	now := l.clock()
 	l.mu.Lock()
 	current := l.leader.Load() && l.pendingLoss == 0 && !l.reconciling.Load() &&
 		l.durableGeneration == generation && l.leaseOwnerID == owner && !l.leaseExpiredLocked(now)
@@ -618,7 +618,7 @@ func (l *executionLeadership) releaseIdleExecutionTerm(ctx context.Context, gene
 	}
 	l.mu.Lock()
 	current := l.leader.Load() && l.pendingLoss == 0 && !l.reconciling.Load() &&
-		l.durableGeneration == generation && l.leaseOwnerID == owner && !l.leaseExpiredLocked(l.now())
+		l.durableGeneration == generation && l.leaseOwnerID == owner && !l.leaseExpiredLocked(l.clock())
 	l.mu.Unlock()
 	if !current {
 		return false
@@ -926,7 +926,7 @@ func (l *executionLeadership) fencedStreamTerm(generation uint64, owner string) 
 	if !l.leader.Load() || l.pendingLoss > 0 || l.durableGeneration != generation || (owner != "" && l.leaseOwnerID != owner) {
 		return fencedTermEnded, owner
 	}
-	if l.leaseExpiredLocked(l.now()) {
+	if l.leaseExpiredLocked(l.clock()) {
 		return fencedTermExpiring, l.leaseOwnerID
 	}
 	return fencedTermCurrent, l.leaseOwnerID
