@@ -20,6 +20,9 @@
 :is(.ux-dialog-layer, [aria-modal="true"]) > :is(.ux-info-popover-panel, .ux-row-actions-menu) {
   z-index: var(--z-modal-nested, 240);
 }
+:is(.ux-dialog-layer, [aria-modal="true"]) > .ux-field-help-panel {
+  z-index: var(--z-modal-nested, 240);
+}
 .ux-dialog-layer > *,
 .ux-popover-layer > * { pointer-events: auto; }
 .ux-dialog-layer :is(.modal-overlay, .pp-modal-overlay, .project-modal-backdrop, .lr-modal-backdrop) {
@@ -38,7 +41,7 @@
 .ux-dialog-layer :is(.modal-actions, .pp-modal-actions, .project-modal-actions) {
   display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 20px;
 }
-.ux-dialog-layer button:not(.btn-icon):not(.test-notes-list-item) { min-height: var(--ux-control-height); }
+.ux-dialog-layer button:not(.btn-icon):not(.test-notes-list-item):not(.ux-field-help-tip) { min-height: var(--ux-control-height); }
 .ux-dialog-layer :is(.modal-actions, .pp-modal-actions, .project-modal-actions) button { white-space: nowrap; flex: 0 0 auto; }
 .ux-dialog-layer .test-notes-dialog { padding: 20px; overflow: hidden; }
 .ux-dialog-layer .test-notes-grid { overflow: auto; }
@@ -534,4 +537,111 @@
     border-radius: 0;
     border-inline-start: 0;
   }
+}
+
+.field-label-with-help {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.ux-field-help-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.ux-field-help-tip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--subtle-fill);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ux-field-help-tip:hover,
+.ux-field-help-tip[aria-expanded='true'] {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.ux-field-help-tip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ux-field-help-panel {
+  position: fixed;
+  z-index: var(--z-popover, 120);
+  box-sizing: border-box;
+  display: grid;
+  gap: 6px;
+  width: max-content;
+  min-width: min(200px, calc((100vw - 16px) * var(--dashboard-zoom-inverse, 1)));
+  max-width: min(350px, calc((100vw - 16px) * var(--dashboard-zoom-inverse, 1)));
+  max-height: calc((100dvh - 16px) * var(--dashboard-zoom-inverse, 1));
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: linear-gradient(var(--bg-elevated), var(--bg-elevated)), var(--bg-primary);
+  box-shadow: var(--shadow-sm);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.ux-field-help-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.ux-field-help-body {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+
+.ux-field-help-body p {
+  margin: 0;
+}
+
+.ux-field-help-body dl {
+  display: grid;
+  grid-template-columns: minmax(90px, auto) minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 0;
+  align-items: baseline;
+}
+
+.ux-field-help-body dt {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ux-field-help-body dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
 }

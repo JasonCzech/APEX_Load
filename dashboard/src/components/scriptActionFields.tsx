@@ -1,14 +1,13 @@
 import ReferenceField from './ReferenceField'
-import { bodyLanguage } from './actionBodyModel'
+import { ActionBodyEditorSlot } from './actionInspectorContext'
 import { HTTPActionVersionFields } from './HTTPActionVersionFields'
 import type { HTTP3ScriptContext } from './httpQUICModel'
-import { OpenActionBody } from './actionInspectorContext'
 // Per-protocol action field editors and the shared header/extractor/assertion
 // section editors used by the ScriptEditor ActionEditor. Extracted from
 // ScriptEditor.tsx: these are self-contained presentational components driven
 // entirely by props (no parent state, hooks, or shared mutable helpers).
 
-import { type MouseEvent as ReactMouseEvent, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type MouseEvent as ReactMouseEvent, type RefObject, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
   ScriptActionDefinition,
 } from '../types/scripts'
@@ -17,11 +16,49 @@ import CodeLineWrapToggle from './CodeLineWrapToggle'
 import SourceCodeViewer from './SourceCodeViewer'
 import { useCodeLineWrapPreference } from './codeLineWrapPreference'
 import { formatXMLForDisplay } from './xmlDisplayFormat'
-import { BODY_ENCODING_OPTIONS, bodyEncodingLabel, knownBodyEncoding } from './bodyEncodings'
+import { BODY_ENCODING_OPTIONS, knownBodyEncoding } from './bodyEncodings'
+import { parseTargetQueryParams, serializeTargetQueryParams, type ParsedQueryParam } from './urlQueryParamsModel'
+import { CatalogFieldDraftContext } from './catalogFieldDrafts'
 
 type Action = ScriptActionDefinition
 
 const FORBIDDEN_KV_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function CollapsibleSectionHeader({
+  title,
+  count,
+  summary,
+  expanded,
+  onToggle,
+  addRef,
+  addLabel,
+  onAdd,
+}: {
+  title: string
+  count: number
+  summary?: string
+  expanded: boolean
+  onToggle: () => void
+  addRef: RefObject<HTMLButtonElement>
+  addLabel: string
+  onAdd: () => void
+}) {
+  return (
+    <div className="sub-header sub-header-collapsible">
+      <h4 className="sub-header-heading">
+        <button type="button" className="sub-header-toggle" aria-expanded={expanded} onClick={onToggle}>
+          <span aria-hidden="true" className="sub-header-chevron">{expanded ? '▾' : '▸'}</span>
+          <span>{title}</span>
+          <span className="sub-header-count">{count}</span>
+          {summary && <span className="sub-header-preview">{summary}</span>}
+        </button>
+      </h4>
+      <button ref={addRef} type="button" className="btn btn-sm btn-ghost" aria-label={addLabel} onClick={onAdd}>
+        + Add
+      </button>
+    </div>
+  )
+}
 
 interface InlineKeyValueDraftRowProps {
   keyPlaceholder: string
@@ -153,6 +190,135 @@ function ActionBodyWrapToggle() {
   return <CodeLineWrapToggle wrapLines={wrapLines} onChange={setWrapLines} />
 }
 
+export interface QueryParamsSectionProps {
+  target: string
+  onChangeTarget: (nextTarget: string) => void
+}
+
+interface QueryParamRow extends ParsedQueryParam {
+  id: number
+}
+
+/** Two-way URL query parameter editor that preserves `{{...}}` template tokens verbatim. */
+export function QueryParamsSection({ target, onChangeTarget }: QueryParamsSectionProps) {
+  const fieldDraft = useContext(CatalogFieldDraftContext)
+  const isReadOnly = Boolean(fieldDraft?.disabled || fieldDraft?.sourcePending)
+  const parsed = useMemo(() => parseTargetQueryParams(target), [target])
+  const nextIdRef = useRef(1)
+  const allocRows = (items: readonly ParsedQueryParam[]): QueryParamRow[] =>
+    items.map(item => ({ ...item, id: nextIdRef.current++ }))
+
+  const [rows, setRows] = useState<QueryParamRow[]>(() => allocRows(parsed.params))
+  const rowsRef = useRef(rows)
+  rowsRef.current = rows
+  const lastSyncedTargetRef = useRef(target)
+  const lastRowKeyRef = useRef<HTMLInputElement | null>(null)
+  const focusLastRowRef = useRef(false)
+
+  useEffect(() => {
+    if (target !== lastSyncedTargetRef.current) {
+      lastSyncedTargetRef.current = target
+      const next = allocRows(parsed.params)
+      rowsRef.current = next
+      setRows(next)
+    }
+  }, [parsed.params, rows, target])
+
+  useLayoutEffect(() => {
+    if (focusLastRowRef.current) {
+      focusLastRowRef.current = false
+      lastRowKeyRef.current?.focus()
+    }
+  }, [rows.length])
+
+  const commitRows = (nextRows: QueryParamRow[]) => {
+    const nextTarget = serializeTargetQueryParams(parsed.basePath, nextRows, parsed.hash)
+    rowsRef.current = nextRows
+    lastSyncedTargetRef.current = nextTarget
+    setRows(nextRows)
+    if (nextTarget !== target) onChangeTarget(nextTarget)
+  }
+
+  const updateRow = (rowId: number, patch: { key?: string; value?: string }) => {
+    if (isReadOnly) return
+    const nextRows = rowsRef.current.map(row => (
+      row.id !== rowId
+        ? row
+        : {
+          id: row.id,
+          key: patch.key ?? row.key,
+          value: patch.value ?? row.value,
+          hasEquals: patch.value !== undefined ? true : row.hasEquals,
+        }
+    ))
+    commitRows(nextRows)
+  }
+
+  const removeRow = (rowId: number) => {
+    if (isReadOnly) return
+    commitRows(rowsRef.current.filter(row => row.id !== rowId))
+  }
+
+  const addParam = () => {
+    if (isReadOnly) return
+    focusLastRowRef.current = true
+    const nextRows = [...rowsRef.current, { id: nextIdRef.current++, key: '', value: '', hasEquals: true }]
+    rowsRef.current = nextRows
+    setRows(nextRows)
+  }
+
+  return (
+    <div className="sub-section query-params-section" role="region" aria-label="Query parameters" data-dsl-field="target">
+      <div className="sub-header">
+        <h4>Query parameters</h4>
+        <button
+          type="button"
+          className="btn btn-sm btn-ghost"
+          aria-label="Add query parameter"
+          disabled={isReadOnly}
+          onClick={addParam}
+        >
+          + Add
+        </button>
+      </div>
+      {rows.length === 0 ? (
+        <p className="query-params-empty">No query parameters on this URL. Click + Add to append one.</p>
+      ) : (
+        rows.map((param, rowIndex) => (
+          <div key={param.id} className="kv-row">
+            <input
+              ref={rowIndex === rows.length - 1 ? lastRowKeyRef : undefined}
+              aria-label={`Query parameter ${rowIndex + 1} name`}
+              className="kv-key"
+              disabled={isReadOnly}
+              value={param.key}
+              onChange={event => updateRow(param.id, { key: event.target.value })}
+              placeholder="Parameter"
+            />
+            <ReferenceField
+              value={param.value}
+              onChange={value => updateRow(param.id, { value })}
+              field={['target']}
+              makesParameter={false}
+              label={`Query parameter ${rowIndex + 1} value`}
+              inputProps={{ 'aria-label': `Query parameter ${rowIndex + 1} value`, className: 'kv-val', placeholder: 'Value or {{param.name}}', disabled: isReadOnly }}
+            />
+            <button
+              type="button"
+              aria-label={`Remove query parameter ${rowIndex + 1}`}
+              className="btn-icon danger"
+              disabled={isReadOnly}
+              onClick={() => removeRow(param.id)}
+            >
+              ✕
+            </button>
+          </div>
+        ))
+      )}
+    </div>
+  )
+}
+
 export interface BrowserActionFieldsProps {
   action: Action
   index: number
@@ -170,10 +336,11 @@ export function BrowserActionFields({ action, index, onUpdate }: BrowserActionFi
       {action.type === 'browser_wait' && (
         <div className="sub-section browser-action-section" data-dsl-field="wait_for">
           <div className="sub-header"><h4>Wait Condition</h4></div>
-          <div className="browser-action-grid">
-            <label>
+          <div className="action-compact-row">
+            <label className="action-inline-field action-inline-field-compact">
               <span>Type</span>
               <select
+                className="compact-fit-select"
                 value={waitFor.type || 'selector'}
                 onChange={e => onUpdate(index, 'wait_for', { ...waitFor, type: e.target.value })}
               >
@@ -184,7 +351,7 @@ export function BrowserActionFields({ action, index, onUpdate }: BrowserActionFi
                 <option value="duration">Duration</option>
               </select>
             </label>
-            <label>
+            <label className="action-inline-field">
               <span>Value</span>
               <input
                 value={waitFor.value || ''}
@@ -192,9 +359,10 @@ export function BrowserActionFields({ action, index, onUpdate }: BrowserActionFi
                 placeholder={waitFor.type === 'duration' ? '1000ms' : '#ready or expected text'}
               />
             </label>
-            <label>
+            <label className="action-inline-field action-inline-field-compact">
               <span>Timeout (ms)</span>
               <input
+                className="compact-fit-number"
                 type="number"
                 min="0"
                 value={waitFor.timeout_ms ?? 10000}
@@ -208,10 +376,11 @@ export function BrowserActionFields({ action, index, onUpdate }: BrowserActionFi
       {action.type === 'browser_long_press' && (
         <div className="sub-section browser-action-section">
           <div className="sub-header"><h4>Long Press</h4></div>
-          <div className="browser-action-grid">
-            <label data-dsl-field="params.duration_ms">
+          <div className="action-compact-row">
+            <label className="action-inline-field action-inline-field-compact" data-dsl-field="params.duration_ms">
               <span>Duration (ms)</span>
               <input
+                className="compact-fit-number"
                 type="number"
                 min="1"
                 value={typeof params.duration_ms === 'number' ? params.duration_ms : 350}
@@ -225,10 +394,11 @@ export function BrowserActionFields({ action, index, onUpdate }: BrowserActionFi
       {action.type === 'browser_swipe' && (
         <div className="sub-section browser-action-section">
           <div className="sub-header"><h4>Swipe Gesture</h4></div>
-          <div className="browser-action-grid">
-            <label data-dsl-field="params.direction">
+          <div className="action-compact-row">
+            <label className="action-inline-field action-inline-field-compact" data-dsl-field="params.direction">
               <span>Direction</span>
               <select
+                className="compact-fit-select"
                 value={typeof params.direction === 'string' ? params.direction : 'left'}
                 onChange={e => onUpdate(index, 'params', { ...params, direction: e.target.value })}
               >
@@ -238,9 +408,10 @@ export function BrowserActionFields({ action, index, onUpdate }: BrowserActionFi
                 <option value="down">Down</option>
               </select>
             </label>
-            <label data-dsl-field="params.distance">
+            <label className="action-inline-field action-inline-field-compact" data-dsl-field="params.distance">
               <span>Distance (px)</span>
               <input
+                className="compact-fit-number"
                 type="number"
                 min="1"
                 value={typeof params.distance === 'number' ? params.distance : 180}
@@ -254,8 +425,8 @@ export function BrowserActionFields({ action, index, onUpdate }: BrowserActionFi
       {action.type === 'browser_drag_and_drop' && (
         <div className="sub-section browser-action-section">
           <div className="sub-header"><h4>Drag Target</h4></div>
-          <div className="browser-action-grid">
-            <label className="full-width" data-dsl-field="params.target">
+          <div className="action-compact-row">
+            <label className="action-inline-field" data-dsl-field="params.target">
               <span>Drop Target Selector</span>
               <input
                 value={typeof params.target === 'string' ? params.target : ''}
@@ -269,10 +440,10 @@ export function BrowserActionFields({ action, index, onUpdate }: BrowserActionFi
 
       <details className="browser-action-section" data-dsl-field="sync"><summary>Advanced: synchronization and capture</summary><div className="sub-section browser-action-section">
         <div className="sub-header"><h4>Post-Action Sync</h4></div>
-        <div className="browser-action-grid">
-          <label>
+        <div className="action-compact-row">
+          <label className="action-inline-field action-inline-field-compact">
             <span>Type</span>
-            <select value={sync.type || ''} onChange={e => onUpdate(index, 'sync', { ...sync, type: e.target.value || undefined })}>
+            <select className="compact-fit-select" value={sync.type || ''} onChange={e => onUpdate(index, 'sync', { ...sync, type: e.target.value || undefined })}>
               <option value="">Default</option>
               <option value="network_idle">Network idle</option>
               <option value="dom_stable">DOM stable</option>
@@ -282,7 +453,7 @@ export function BrowserActionFields({ action, index, onUpdate }: BrowserActionFi
               <option value="duration">Duration</option>
             </select>
           </label>
-          <label>
+          <label className="action-inline-field">
             <span>Value</span>
             <input
               value={sync.value || ''}
@@ -290,18 +461,20 @@ export function BrowserActionFields({ action, index, onUpdate }: BrowserActionFi
               placeholder={sync.type === 'duration' ? '750ms' : '#ready'}
             />
           </label>
-          <label>
+          <label className="action-inline-field action-inline-field-compact">
             <span>Timeout (ms)</span>
             <input
+              className="compact-fit-number"
               type="number"
               min="0"
               value={sync.timeout_ms ?? ''}
               onChange={e => onUpdate(index, 'sync', { ...sync, timeout_ms: e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0) })}
             />
           </label>
-          <label>
+          <label className="action-inline-field action-inline-field-compact">
             <span>Stable (ms)</span>
             <input
+              className="compact-fit-number"
               type="number"
               min="0"
               value={sync.stable_ms ?? ''}
@@ -381,26 +554,30 @@ export function WebSocketActionFields({
           <h4>WebSocket Operation</h4>
           {action.type === 'ws_send' && <ActionBodyWrapToggle />}
         </div>
+        {((action.type === 'ws_send' || action.type === 'ws_receive') || (action.type === 'ws_receive' || action.type === 'ws_connect')) && (
+          <div className="action-compact-row">
+            {(action.type === 'ws_send' || action.type === 'ws_receive') && (
+              <label className="action-inline-field action-inline-field-compact">
+                <span>Message Type</span>
+                <select className="compact-fit-select" value={typeof params.type === 'string' ? params.type : 'text'} onChange={e => onUpdate(index, 'params', { ...params, type: e.target.value })}>
+                  <option value="text">Text</option>
+                  <option value="binary">Binary</option>
+                  <option value="json">JSON</option>
+                </select>
+              </label>
+            )}
+            {(action.type === 'ws_receive' || action.type === 'ws_connect') && (
+              <label className="action-inline-field action-inline-field-compact">
+                <span>Timeout (ms)</span>
+                <input className="compact-fit-number" type="number" value={typeof params.timeout_ms === 'number' ? params.timeout_ms : 30000}
+                  onChange={e => onUpdate(index, 'params', { ...params, timeout_ms: Number(e.target.value) || undefined })} />
+              </label>
+            )}
+          </div>
+        )}
         <div className="form-grid">
-          {(action.type === 'ws_send' || action.type === 'ws_receive') && (
-            <label>
-              <span>Message Type</span>
-              <select value={typeof params.type === 'string' ? params.type : 'text'} onChange={e => onUpdate(index, 'params', { ...params, type: e.target.value })}>
-                <option value="text">Text</option>
-                <option value="binary">Binary</option>
-                <option value="json">JSON</option>
-              </select>
-            </label>
-          )}
-          {(action.type === 'ws_receive' || action.type === 'ws_connect') && (
-            <label>
-              <span>Timeout (ms)</span>
-              <input type="number" value={typeof params.timeout_ms === 'number' ? params.timeout_ms : 30000}
-                onChange={e => onUpdate(index, 'params', { ...params, timeout_ms: Number(e.target.value) || undefined })} />
-            </label>
-          )}
           {action.type === 'ws_receive' && (
-            <label className="full-width">
+            <label className="action-inline-field full-width">
               <span>Expected Message Text</span>
               <input value={typeof params.expected === 'string' ? params.expected : ''} onChange={e => onUpdate(index, 'params', { ...params, expected: e.target.value })} placeholder="created, pong, or {{var.expected_event}}" />
             </label>
@@ -450,19 +627,21 @@ export function GrpcActionFields({
     <>
       <div className="sub-section">
         <div className="sub-header"><h4>gRPC Message</h4><ActionBodyWrapToggle /></div>
-        <div className="form-grid">
-          <label>
+        <div className="action-compact-row">
+          <label className="action-inline-field action-inline-field-compact">
             <span>Timeout (ms)</span>
-            <input type="number" value={typeof params.timeout_ms === 'number' ? params.timeout_ms : 30000}
+            <input className="compact-fit-number" type="number" value={typeof params.timeout_ms === 'number' ? params.timeout_ms : 30000}
               onChange={e => onUpdate(index, 'params', { ...params, timeout_ms: Number(e.target.value) || undefined })} />
           </label>
           {(action.type === 'grpc_server_stream' || action.type === 'grpc_bidi_stream') && (
-            <label>
+            <label className="action-inline-field action-inline-field-compact">
               <span>Max Messages</span>
-              <input type="number" value={typeof params.max_messages === 'number' ? params.max_messages : 1}
+              <input className="compact-fit-number" type="number" value={typeof params.max_messages === 'number' ? params.max_messages : 1}
                 onChange={e => onUpdate(index, 'params', { ...params, max_messages: Number(e.target.value) || undefined })} />
             </label>
           )}
+        </div>
+        <div className="form-grid">
           {(action.type === 'grpc_client_stream' || action.type === 'grpc_bidi_stream') && (
             <label className="full-width">
               <span>Stream Messages</span>
@@ -536,10 +715,12 @@ export function DatabaseActionFields({
                 placeholder={'{{param.user_id}}\n{{data.orders.id}}'}
               />
             </label>
-            <label>
+          </div>
+          <div className="action-compact-row">
+            <label className="action-inline-field action-inline-field-compact">
               <span>Max Rows</span>
-              <input type="number" value={typeof params.max_rows === 'number' ? params.max_rows : ''}
-                onChange={e => onUpdate(index, 'params', { ...params, max_rows: Number(e.target.value) || undefined })} placeholder="Use runtime default" />
+              <input className="compact-fit-number" type="number" value={typeof params.max_rows === 'number' ? params.max_rows : ''}
+                onChange={e => onUpdate(index, 'params', { ...params, max_rows: Number(e.target.value) || undefined })} placeholder="Runtime default" />
             </label>
           </div>
         </div>
@@ -572,11 +753,11 @@ export function NetworkActionFields({
           <h4>Protocol Controls</h4>
           {hasPayload && <ActionBodyWrapToggle />}
         </div>
-        <div className="form-grid">
-          {action.type === 'dns_query' && (
-            <label>
+        {action.type === 'dns_query' && (
+          <div className="action-compact-row">
+            <label className="action-inline-field action-inline-field-compact">
               <span>Record Type</span>
-              <select value={typeof params.record_type === 'string' ? params.record_type : 'A'} onChange={e => onUpdate(index, 'params', { ...params, record_type: e.target.value })}>
+              <select className="compact-fit-select" value={typeof params.record_type === 'string' ? params.record_type : 'A'} onChange={e => onUpdate(index, 'params', { ...params, record_type: e.target.value })}>
                 <option value="A">A</option>
                 <option value="AAAA">AAAA</option>
                 <option value="CNAME">CNAME</option>
@@ -585,52 +766,56 @@ export function NetworkActionFields({
                 <option value="TXT">TXT</option>
               </select>
             </label>
-          )}
-          {(action.type === 'tcp_request' || action.type === 'udp_request') && (
-            <>
-              <label className="checkbox-label">
-                <input type="checkbox" checked={Boolean(params.read)}
-                  onChange={e => onUpdate(index, 'params', { ...params, read: e.target.checked })} />
-                <span>Read response</span>
-              </label>
-              <label>
-                <span>Read Bytes</span>
-                <input type="number" value={typeof params.read_bytes === 'number' ? params.read_bytes : 4096}
-                  onChange={e => onUpdate(index, 'params', { ...params, read_bytes: Number(e.target.value) || undefined })} />
-              </label>
-            </>
-          )}
-          {hasCommand && (
-            <label className="full-width">
+          </div>
+        )}
+        {(action.type === 'tcp_request' || action.type === 'udp_request') && (
+          <div className="action-compact-row">
+            <label className="checkbox-label">
+              <input type="checkbox" checked={Boolean(params.read)}
+                onChange={e => onUpdate(index, 'params', { ...params, read: e.target.checked })} />
+              <span>Read response</span>
+            </label>
+            <label className="action-inline-field action-inline-field-compact">
+              <span>Read Bytes</span>
+              <input className="compact-fit-number" type="number" value={typeof params.read_bytes === 'number' ? params.read_bytes : 4096}
+                onChange={e => onUpdate(index, 'params', { ...params, read_bytes: Number(e.target.value) || undefined })} />
+            </label>
+          </div>
+        )}
+        {hasCommand && (
+          <div className="action-compact-row">
+            <label className="action-inline-field">
               <span>Command</span>
               <input value={typeof params.command === 'string' ? params.command : action.body || ''} onChange={e => onUpdate(index, 'params', { ...params, command: e.target.value })} placeholder="NOOP, STAT, CAPABILITY" />
             </label>
-          )}
-          {(action.type === 'smtp_send' || action.type === 'ldap_bind' || action.type === 'ldap_search') && (
-            <>
-              <label>
-                <span>Username</span>
-                <input value={typeof params.username === 'string' ? params.username : ''} onChange={e => onUpdate(index, 'params', { ...params, username: e.target.value })} />
-              </label>
-              <label>
-                <span>Password</span>
-                <input type="password" value={typeof params.password === 'string' ? params.password : ''} onChange={e => onUpdate(index, 'params', { ...params, password: e.target.value })} />
-              </label>
-            </>
-          )}
-          {action.type === 'ldap_search' && (
-            <>
-              <label className="full-width">
-                <span>LDAP Filter</span>
-                <input value={typeof params.filter === 'string' ? params.filter : '(objectClass=*)'} onChange={e => onUpdate(index, 'params', { ...params, filter: e.target.value })} />
-              </label>
-              <label>
-                <span>Max Entries</span>
-                <input type="number" value={typeof params.max_entries === 'number' ? params.max_entries : 100} onChange={e => onUpdate(index, 'params', { ...params, max_entries: Number(e.target.value) || undefined })} />
-              </label>
-            </>
-          )}
-          {hasPayload && (
+          </div>
+        )}
+        {(action.type === 'smtp_send' || action.type === 'ldap_bind' || action.type === 'ldap_search') && (
+          <div className="action-compact-row">
+            <label className="action-inline-field">
+              <span>Username</span>
+              <input value={typeof params.username === 'string' ? params.username : ''} onChange={e => onUpdate(index, 'params', { ...params, username: e.target.value })} />
+            </label>
+            <label className="action-inline-field">
+              <span>Password</span>
+              <input type="password" value={typeof params.password === 'string' ? params.password : ''} onChange={e => onUpdate(index, 'params', { ...params, password: e.target.value })} />
+            </label>
+          </div>
+        )}
+        {action.type === 'ldap_search' && (
+          <div className="action-compact-row">
+            <label className="action-inline-field">
+              <span>LDAP Filter</span>
+              <input value={typeof params.filter === 'string' ? params.filter : '(objectClass=*)'} onChange={e => onUpdate(index, 'params', { ...params, filter: e.target.value })} />
+            </label>
+            <label className="action-inline-field action-inline-field-compact">
+              <span>Max Entries</span>
+              <input className="compact-fit-number" type="number" value={typeof params.max_entries === 'number' ? params.max_entries : 100} onChange={e => onUpdate(index, 'params', { ...params, max_entries: Number(e.target.value) || undefined })} />
+            </label>
+          </div>
+        )}
+        {hasPayload && (
+          <div className="form-grid">
             <label className="full-width">
               <span>Payload</span>
               <ActionBodyTextarea
@@ -641,8 +826,8 @@ export function NetworkActionFields({
                 value={action.body || ''}
               />
             </label>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
     </>
@@ -673,6 +858,8 @@ export function JmsActionFields({
   const params = action.params || {}
   const [addingHeader, setAddingHeader] = useState(false)
   const [addingMetadata, setAddingMetadata] = useState(false)
+  const [headersExpanded, setHeadersExpanded] = useState(true)
+  const [metadataExpanded, setMetadataExpanded] = useState(true)
   const addHeaderBtnRef = useRef<HTMLButtonElement>(null)
   const addMetadataBtnRef = useRef<HTMLButtonElement>(null)
   const returnHeaderFocusRef = useRef(false)
@@ -699,6 +886,9 @@ export function JmsActionFields({
     }
   }, [addingMetadata])
 
+  const headerEntries = Object.entries(action.headers || {})
+  const metadataEntries = Object.entries(action.metadata || {})
+
   return (
     <>
       <div className="sub-section">
@@ -706,8 +896,8 @@ export function JmsActionFields({
           <h4>Message</h4>
           {(action.type === 'jms_publish' || action.type === 'jms_request_reply') && <ActionBodyWrapToggle />}
         </div>
-        <div className="form-grid">
-          {(action.type === 'jms_publish' || action.type === 'jms_request_reply') && (
+        {(action.type === 'jms_publish' || action.type === 'jms_request_reply') && (
+          <div className="form-grid">
             <label className="full-width">
               <span>Body</span>
               <ActionBodyTextarea
@@ -718,8 +908,10 @@ export function JmsActionFields({
                 value={action.body || ''}
               />
             </label>
-          )}
-          <label>
+          </div>
+        )}
+        <div className="action-compact-row">
+          <label className="action-inline-field">
             <span>Correlation ID</span>
             <input
               value={typeof params.correlation_id === 'string' ? params.correlation_id : ''}
@@ -728,19 +920,22 @@ export function JmsActionFields({
             />
           </label>
           {(action.type === 'jms_request_reply' || action.type === 'jms_publish' || action.type === 'jms_consume') && (
-            <label>
+            <label className="action-inline-field action-inline-field-compact">
               <span>Timeout (ms)</span>
               <input
+                className="compact-fit-number"
                 type="number"
                 min="0"
                 value={typeof params.timeout_ms === 'number' ? params.timeout_ms : ''}
                 onChange={e => onUpdate(index, 'params', { ...params, timeout_ms: Number(e.target.value) || undefined })}
-                placeholder="Use script default"
+                placeholder="Default"
               />
             </label>
           )}
-          {action.type === 'jms_request_reply' && (
-            <label className="full-width">
+        </div>
+        {action.type === 'jms_request_reply' && (
+          <div className="action-compact-row">
+            <label className="action-inline-field">
               <span>Reply To Override</span>
               <input
                 value={typeof params.reply_to === 'string' ? params.reply_to : ''}
@@ -748,85 +943,93 @@ export function JmsActionFields({
                 placeholder="orders.reply"
               />
             </label>
-          )}
-        </div>
-      </div>
-
-      <div className="sub-section">
-        <div className="sub-header">
-          <h4>Message Headers</h4>
-          <button
-            ref={addHeaderBtnRef}
-            type="button"
-            className="btn btn-sm btn-ghost"
-            aria-label="Add message header"
-            onClick={() => setAddingHeader(true)}
-          >
-            + Add
-          </button>
-        </div>
-        {Object.entries(action.headers || {}).map(([key, value]) => (
-          <div key={key} className="kv-row">
-            <input className="kv-key" aria-label={`Message header ${key} name`} value={key} onChange={e => onUpdateHeader(index, key, e.target.value, value)} placeholder="Header" />
-            <input className="kv-val" aria-label={`Message header ${key} value`} value={value} onChange={e => onUpdateHeader(index, key, key, e.target.value)} placeholder="Value" />
-            <button type="button" aria-label={`Remove header ${key}`} className="btn-icon danger" onClick={() => onRemoveHeader(index, key)}>✕</button>
           </div>
-        ))}
-        {addingHeader && (
-          <InlineKeyValueDraftRow
-            keyPlaceholder="Header"
-            keyAriaLabel="New message header name"
-            valueAriaLabel="New message header value"
-            existingKeys={Object.keys(action.headers || {})}
-            onCommit={(key, value) => {
-              onUpdateHeader(index, key, key, value)
-              returnHeaderFocusRef.current = true
-              setAddingHeader(false)
-            }}
-            onCancel={() => {
-              returnHeaderFocusRef.current = true
-              setAddingHeader(false)
-            }}
-          />
         )}
       </div>
 
       <div className="sub-section">
-        <div className="sub-header">
-          <h4>Message Properties</h4>
-          <button
-            ref={addMetadataBtnRef}
-            type="button"
-            className="btn btn-sm btn-ghost"
-            aria-label="Add message property"
-            onClick={() => setAddingMetadata(true)}
-          >
-            + Add
-          </button>
-        </div>
-        {Object.entries(action.metadata || {}).map(([key, value]) => (
-          <div key={key} className="kv-row">
-            <input className="kv-key" aria-label={`Message property ${key} name`} value={key} onChange={e => onUpdateMetadata(index, key, e.target.value, String(value || ''))} placeholder="Property" />
-            <input className="kv-val" aria-label={`Message property ${key} value`} value={String(value || '')} onChange={e => onUpdateMetadata(index, key, key, e.target.value)} placeholder="Value" />
-            <button type="button" aria-label={`Remove property ${key}`} className="btn-icon danger" onClick={() => onRemoveMetadata(index, key)}>✕</button>
-          </div>
-        ))}
-        {addingMetadata && (
-          <InlineKeyValueDraftRow
-            keyPlaceholder="Property"
-            keyAriaLabel="New message property name"
-            valueAriaLabel="New message property value"
-            existingKeys={Object.keys(action.metadata || {})}
-            onCommit={(key, value) => {
-              onUpdateMetadata(index, key, key, value)
-              returnMetadataFocusRef.current = true
-              setAddingMetadata(false)
-            }}
-            onCancel={() => {
-              returnMetadataFocusRef.current = true
-              setAddingMetadata(false)
-            }}
-          />
+        <CollapsibleSectionHeader
+          title="Message Headers"
+          count={headerEntries.length}
+          expanded={headersExpanded}
+          onToggle={() => setHeadersExpanded(prev => !prev)}
+          addRef={addHeaderBtnRef}
+          addLabel="Add message header"
+          onAdd={() => {
+            if (!headersExpanded) setHeadersExpanded(true)
+            setAddingHeader(true)
+          }}
+        />
+        {headersExpanded && (
+          <>
+            {headerEntries.map(([key, value]) => (
+              <div key={key} className="kv-row">
+                <input className="kv-key" aria-label={`Message header ${key} name`} value={key} onChange={e => onUpdateHeader(index, key, e.target.value, value)} placeholder="Header" />
+                <input className="kv-val" aria-label={`Message header ${key} value`} value={value} onChange={e => onUpdateHeader(index, key, key, e.target.value)} placeholder="Value" />
+                <button type="button" aria-label={`Remove header ${key}`} className="btn-icon danger" onClick={() => onRemoveHeader(index, key)}>✕</button>
+              </div>
+            ))}
+            {addingHeader && (
+              <InlineKeyValueDraftRow
+                keyPlaceholder="Header"
+                keyAriaLabel="New message header name"
+                valueAriaLabel="New message header value"
+                existingKeys={Object.keys(action.headers || {})}
+                onCommit={(key, value) => {
+                  onUpdateHeader(index, key, key, value)
+                  returnHeaderFocusRef.current = true
+                  setAddingHeader(false)
+                }}
+                onCancel={() => {
+                  returnHeaderFocusRef.current = true
+                  setAddingHeader(false)
+                }}
+              />
+            )}
+          </>
+        )}
+      </div>
+
+      <div className="sub-section">
+        <CollapsibleSectionHeader
+          title="Message Properties"
+          count={metadataEntries.length}
+          expanded={metadataExpanded}
+          onToggle={() => setMetadataExpanded(prev => !prev)}
+          addRef={addMetadataBtnRef}
+          addLabel="Add message property"
+          onAdd={() => {
+            if (!metadataExpanded) setMetadataExpanded(true)
+            setAddingMetadata(true)
+          }}
+        />
+        {metadataExpanded && (
+          <>
+            {metadataEntries.map(([key, value]) => (
+              <div key={key} className="kv-row">
+                <input className="kv-key" aria-label={`Message property ${key} name`} value={key} onChange={e => onUpdateMetadata(index, key, e.target.value, String(value || ''))} placeholder="Property" />
+                <input className="kv-val" aria-label={`Message property ${key} value`} value={String(value || '')} onChange={e => onUpdateMetadata(index, key, key, e.target.value)} placeholder="Value" />
+                <button type="button" aria-label={`Remove property ${key}`} className="btn-icon danger" onClick={() => onRemoveMetadata(index, key)}>✕</button>
+              </div>
+            ))}
+            {addingMetadata && (
+              <InlineKeyValueDraftRow
+                keyPlaceholder="Property"
+                keyAriaLabel="New message property name"
+                valueAriaLabel="New message property value"
+                existingKeys={Object.keys(action.metadata || {})}
+                onCommit={(key, value) => {
+                  onUpdateMetadata(index, key, key, value)
+                  returnMetadataFocusRef.current = true
+                  setAddingMetadata(false)
+                }}
+                onCancel={() => {
+                  returnMetadataFocusRef.current = true
+                  setAddingMetadata(false)
+                }}
+              />
+            )}
+          </>
         )}
       </div>
 
@@ -862,11 +1065,15 @@ export function HttpActionFields({
   onUpdate,
   onUpdateHeader,
 }: HttpActionFieldsProps) {
-  const openBody = useContext(OpenActionBody)
+  const bodyEditor = useContext(ActionBodyEditorSlot)
+  const fieldDraft = useContext(CatalogFieldDraftContext)
+  const isReadOnly = Boolean(fieldDraft?.disabled || fieldDraft?.sourcePending)
   const [wrapLines, setWrapLines] = useCodeLineWrapPreference()
   const method = (action.method || action.type || '').trim().toUpperCase()
   const bodyVisible = action.body !== undefined
     || action.body_encoding !== undefined
+    || Boolean(action.body_multipart)
+    || Boolean(action.body_file)
     || ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(method)
   const bodyEncoding = action.body_encoding || ''
   const knownEncoding = knownBodyEncoding(bodyEncoding)
@@ -895,24 +1102,38 @@ export function HttpActionFields({
         />
       )}
 
-      {!isBrowserScript && bodyVisible && openBody && <div className="sub-section"><h4>Request body</h4><p>{(action.body || '').length.toLocaleString()} characters · {action.body_encoding ? bodyEncodingLabel(action.body_encoding) : bodyLanguage(action).toUpperCase()}</p><button type="button" className="btn btn-secondary" onClick={openBody}>Edit request body in center</button></div>}
-      {!isBrowserScript && bodyVisible && !openBody && (
+      {!isBrowserScript && bodyVisible && bodyEditor && bodyEditor}
+      {!isBrowserScript && !bodyVisible && bodyEditor && (
+        <div className="sub-section body-empty-bar" aria-label="Request body editor">
+          <span className="body-empty-label">Request body · None</span>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            disabled={isReadOnly}
+            onClick={() => { if (!isReadOnly) onUpdate(index, 'body', '') }}
+          >
+            + Add body
+          </button>
+        </div>
+      )}
+      {!isBrowserScript && bodyVisible && !bodyEditor && (
         <div className="sub-section">
           <div className="sub-header">
             <h4>Body</h4>
-            <CodeLineWrapToggle wrapLines={wrapLines} onChange={setWrapLines} />
-          </div>
-          <div className="form-grid">
-            <label>
-              <span>Body representation</span>
-              <select
-                value={bodyEncodingSelection}
-                onChange={event => onUpdate(index, 'body_encoding', event.target.value || undefined)}
-              >
-                {BODY_ENCODING_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                {!bodyEncodingKnown && <option value={bodyEncoding}>Legacy/unknown: {bodyEncoding}</option>}
-              </select>
-            </label>
+            <div className="author-body-header-actions">
+              <label className="author-body-inline-control">
+                <span>Body representation</span>
+                <select
+                  className="compact-fit-select"
+                  value={bodyEncodingSelection}
+                  onChange={event => onUpdate(index, 'body_encoding', event.target.value || undefined)}
+                >
+                  {BODY_ENCODING_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  {!bodyEncodingKnown && <option value={bodyEncoding}>Legacy/unknown: {bodyEncoding}</option>}
+                </select>
+              </label>
+              <CodeLineWrapToggle wrapLines={wrapLines} onChange={setWrapLines} />
+            </div>
           </div>
           {knownEncoding?.note && (
             <p className="sequence-summary-note">{knownEncoding.note}</p>
@@ -971,18 +1192,18 @@ export function SoapActionFields({ action, index, onUpdate }: SoapActionFieldsPr
   return (
     <div className="sub-section">
       <div className="sub-header"><h4>SOAP Action</h4></div>
-      <div className="form-grid">
-        <label>
+      <div className="action-compact-row">
+        <label className="action-inline-field">
           <span>SOAPAction</span>
           <input value={action.soap?.action || ''} onChange={e => onUpdate(index, 'soap', { ...(action.soap || {}), action: e.target.value })} placeholder="urn:CreateOrder" />
         </label>
-        <label>
+        <label className="action-inline-field">
           <span>Operation</span>
           <input value={action.soap?.operation || ''} onChange={e => onUpdate(index, 'soap', { ...(action.soap || {}), operation: e.target.value })} placeholder="CreateOrder" />
         </label>
-        <label>
+        <label className="action-inline-field action-inline-field-compact">
           <span>Body Mode</span>
-          <select value={action.soap?.body_mode || 'raw_xml'} onChange={e => onUpdate(index, 'soap', { ...(action.soap || {}), body_mode: e.target.value })}>
+          <select className="compact-fit-select" value={action.soap?.body_mode || 'raw_xml'} onChange={e => onUpdate(index, 'soap', { ...(action.soap || {}), body_mode: e.target.value })}>
             <option value="raw_xml">raw_xml</option>
             <option value="generated">generated</option>
           </select>
@@ -990,6 +1211,29 @@ export function SoapActionFields({ action, index, onUpdate }: SoapActionFieldsPr
       </div>
     </div>
   )
+}
+
+function formatCollapsedHeadersPreview(entries: ReadonlyArray<{ name: string; value: string }>): string {
+  const named = entries.filter(entry => entry.name.trim())
+  if (named.length === 0) return ''
+  const priority = ['content-type', 'authorization', 'accept']
+  const sorted = [...named].sort((a, b) => {
+    const ai = priority.indexOf(a.name.trim().toLowerCase())
+    const bi = priority.indexOf(b.name.trim().toLowerCase())
+    if (ai !== -1 && bi !== -1) return ai - bi
+    if (ai !== -1) return -1
+    if (bi !== -1) return 1
+    return 0
+  })
+  const previewItems = sorted.slice(0, 2).map(entry => {
+    const lower = entry.name.trim().toLowerCase()
+    if (lower === 'content-type' && entry.value.trim()) {
+      return `${entry.name.trim()}: ${entry.value.split(';')[0].trim()}`
+    }
+    return entry.name.trim()
+  })
+  const remaining = sorted.length - previewItems.length
+  return remaining > 0 ? `${previewItems.join(' · ')} · +${remaining} more` : previewItems.join(' · ')
 }
 
 export interface ProtocolHeadersSectionProps {
@@ -1002,6 +1246,7 @@ export interface ProtocolHeadersSectionProps {
 
 export function ProtocolHeadersSection({ action, index, onRemoveHeader, onUpdate, onUpdateHeader }: ProtocolHeadersSectionProps) {
   const [addingCompatibilityHeader, setAddingCompatibilityHeader] = useState(false)
+  const [expanded, setExpanded] = useState(true)
   const addHeaderBtnRef = useRef<HTMLButtonElement>(null)
   const returnFocusRef = useRef(false)
 
@@ -1016,6 +1261,7 @@ export function ProtocolHeadersSection({ action, index, onRemoveHeader, onUpdate
       addHeaderBtnRef.current?.focus()
     }
   }, [addingCompatibilityHeader])
+
   const orderedHeaders = action.header_list
   const usesOrderedHeaders = Array.isArray(orderedHeaders)
     && (orderedHeaders.length > 0 || Object.keys(action.headers || {}).length === 0)
@@ -1026,11 +1272,21 @@ export function ProtocolHeadersSection({ action, index, onRemoveHeader, onUpdate
     Object.entries(action.headers || {})
       .filter(([name]) => !orderedHeaderNames.has(name.trim().toLowerCase())),
   )
+  const allHeaderEntries: Array<{ name: string; value: string }> = usesOrderedHeaders && orderedHeaders
+    ? [
+        ...orderedHeaders.map(h => ({ name: h.name, value: h.value })),
+        ...Object.entries(compatibilityOnlyHeaders).map(([name, value]) => ({ name, value })),
+      ]
+    : Object.entries(action.headers || {}).map(([name, value]) => ({ name, value }))
+  const totalCount = allHeaderEntries.length
+  const collapsedSummary = !expanded ? formatCollapsedHeadersPreview(allHeaderEntries) : ''
+
   const updateOrderedHeaders = (next: NonNullable<Action['header_list']>) => {
     onUpdate(index, 'header_list', next)
     onUpdate(index, 'headers', headerListToCompatibilityMap(next, compatibilityOnlyHeaders))
   }
   const addHeader = () => {
+    if (!expanded) setExpanded(true)
     if (usesOrderedHeaders && orderedHeaders) {
       updateOrderedHeaders([...orderedHeaders, { name: '', value: '' }])
       return
@@ -1051,19 +1307,17 @@ export function ProtocolHeadersSection({ action, index, onRemoveHeader, onUpdate
 
   return (
     <div className="sub-section" data-dsl-field={usesOrderedHeaders && orderedHeaders ? 'header_list' : 'headers'}>
-      <div className="sub-header">
-        <h4>Headers</h4>
-        <button
-          ref={addHeaderBtnRef}
-          type="button"
-          className="btn btn-sm btn-ghost"
-          aria-label="Add header"
-          onClick={addHeader}
-        >
-          + Add
-        </button>
-      </div>
-      {usesOrderedHeaders && orderedHeaders
+      <CollapsibleSectionHeader
+        title="Headers"
+        count={totalCount}
+        summary={collapsedSummary}
+        expanded={expanded}
+        onToggle={() => setExpanded(prev => !prev)}
+        addRef={addHeaderBtnRef}
+        addLabel="Add header"
+        onAdd={addHeader}
+      />
+      {expanded && (usesOrderedHeaders && orderedHeaders
         ? <>
           {orderedHeaders.map((header, headerIndex) => (
             <div key={headerIndex} className="kv-row">
@@ -1128,8 +1382,7 @@ export function ProtocolHeadersSection({ action, index, onRemoveHeader, onUpdate
               }}
             />
           )}
-        </>}
+        </>)}
     </div>
   )
 }
-

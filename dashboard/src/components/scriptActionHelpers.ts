@@ -53,16 +53,13 @@ export function headerListToCompatibilityMap(
   }
   const spelling = new Map<string, string>()
   for (const header of headerList) {
+    if (header.enabled === false) continue
     const name = header.name.trim()
     if (!name) continue
     const identity = name.toLowerCase()
     const previous = spelling.get(identity)
     if (previous && previous !== name) delete headers[previous]
     spelling.set(identity, name)
-    if (header.enabled === false) {
-      delete headers[name]
-      continue
-    }
     headers[name] = header.value
   }
   return headers
@@ -285,4 +282,75 @@ export function actionRowLabel(action: Action): string {
   const name = (action.name || '').trim()
   if (name) return name
   return humanizeActionType(action.type)
+}
+
+/** Returns the effective authored `Content-Type` header value on `action`, or `''`. */
+export function actionContentTypeHeader(action: Action): string {
+  const list = action.header_list
+  if (Array.isArray(list)) {
+    let shadowedByOrderedList = false
+    for (let i = list.length - 1; i >= 0; i--) {
+      const entry = list[i]
+      if (!entry || entry.name.trim().toLowerCase() !== 'content-type') continue
+      if (entry.enabled !== false) return entry.value.trim()
+      shadowedByOrderedList = true
+    }
+    if (shadowedByOrderedList) return ''
+  }
+  const mapEntries = Object.entries(action.headers || {})
+  for (let i = mapEntries.length - 1; i >= 0; i--) {
+    const [key, value] = mapEntries[i]
+    if (key.trim().toLowerCase() === 'content-type' && typeof value === 'string') {
+      return value.trim()
+    }
+  }
+  return ''
+}
+
+/** Sets or updates `Content-Type` on `action` while preserving ordered headers and unknown fields. */
+export function setActionContentTypeHeader(action: Action, contentType: string): Action {
+  const orderedHeaders = action.header_list
+  const usesOrderedHeaders = Array.isArray(orderedHeaders)
+    && (orderedHeaders.length > 0 || Object.keys(action.headers || {}).length === 0)
+  if (usesOrderedHeaders && orderedHeaders) {
+    let lastEnabled = -1
+    let lastMatch = -1
+    orderedHeaders.forEach((entry, index) => {
+      if (entry.name.trim().toLowerCase() !== 'content-type') return
+      lastMatch = index
+      if (entry.enabled !== false) lastEnabled = index
+    })
+    const targetIndex = lastEnabled >= 0 ? lastEnabled : lastMatch
+    const nextList = targetIndex >= 0
+      ? orderedHeaders.map((entry, index) => {
+          if (entry.name.trim().toLowerCase() !== 'content-type') return entry
+          if (index === targetIndex) {
+            return { ...entry, value: contentType, ...(entry.enabled === false ? { enabled: true } : {}) }
+          }
+          return entry.enabled === false ? entry : { ...entry, enabled: false }
+        })
+      : [...orderedHeaders, { name: 'Content-Type', value: contentType }]
+    const remainingCompatibility = Object.fromEntries(
+      Object.entries(action.headers || {}).filter(([name]) => name.trim().toLowerCase() !== 'content-type'),
+    )
+    return {
+      ...action,
+      header_list: nextList,
+      headers: headerListToCompatibilityMap(nextList, remainingCompatibility),
+    }
+  }
+  const existingHeaders = action.headers || {}
+  const remainingHeaders = Object.fromEntries(
+    Object.entries(existingHeaders).filter(([name]) => name.trim().toLowerCase() !== 'content-type'),
+  )
+  const lastKey = Object.keys(existingHeaders)
+    .filter(name => name.trim().toLowerCase() === 'content-type')
+    .pop()
+  return {
+    ...action,
+    headers: {
+      ...remainingHeaders,
+      [lastKey || 'Content-Type']: contentType,
+    },
+  }
 }

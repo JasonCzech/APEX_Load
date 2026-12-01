@@ -124,7 +124,6 @@ test('Author creates, reverses, validates, edits source and saves without losing
   await page.getByRole('dialog', { name: 'Author Problems', exact: true }).getByRole('button', { name: /Action target is required/ }).click()
   await expect(editor.getByLabel('Target (URL or path)', { exact: true })).toBeFocused()
   await editor.getByLabel('Target (URL or path)', { exact: true }).fill('/orders')
-  await editor.getByRole('button', { name: 'Edit request body in center' }).click()
   const body = page.getByRole('region', { name: 'Request body editor' })
   await expect(body.getByLabel('Editor language')).toHaveValue('json')
   await expect(body.locator('.cm-editor')).not.toHaveCSS('background-color', 'rgb(255, 255, 255)')
@@ -195,12 +194,16 @@ test('Author wraps outline steps in a transaction from the row menu', async ({ p
   await expect(pay).toBeFocused()
 
   // Inside a loop, by keyboard: Shift+Down extends, Shift+F10 opens the menu.
-  // (Selecting a row moves focus to its editor, so keys go to the row itself.)
+  // (Selecting a row moves focus to its editor on an animation frame, so wait for
+  // that deferred focus before returning focus to the treeitem for keyboard nav.)
+  const actionEditor = page.getByRole('region', { name: 'Action editor' })
   const loop = outline.getByRole('treeitem', { name: /^Poll cart Loop/ })
   await loop.click()
+  await expect(actionEditor.getByRole('heading', { name: 'Poll cart', level: 2 })).toBeFocused()
   await loop.press('ArrowRight')
   const readCart = outline.getByRole('treeitem', { name: /^Read cart GET/ })
   await readCart.click()
+  await expect(actionEditor.getByRole('heading', { name: 'Read cart', level: 2 })).toBeFocused()
   await readCart.press('Shift+ArrowDown')
   await expect(outline.getByRole('toolbar', { name: 'Selected steps' })).toContainText('2 selected')
   await outline.getByRole('treeitem', { name: /^Price cart GET/ }).press('Shift+F10')

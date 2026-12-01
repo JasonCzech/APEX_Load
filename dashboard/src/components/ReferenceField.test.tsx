@@ -155,4 +155,75 @@ describe('ReferenceField', () => {
     await act(async () => { root.render(<ReferenceField value="x" onChange={() => undefined} field={['target']} label="Target" />) })
     expect(container.querySelector('.reference-insert')).toBeNull()
   })
+
+  it('disables insert and ReferenceWarnings quick-fix buttons when inputProps.disabled is true', async () => {
+    const onChange = vi.fn()
+    const onAddExtractor = vi.fn()
+    const onCreateParameter = vi.fn(() => 'tok')
+    await act(async () => {
+      root.render(
+        <ReferenceFieldContext.Provider value={{ scope, onAddExtractor, onCreateParameter }}>
+          <ReferenceField
+            value="{{var.order_i}}"
+            onChange={onChange}
+            field={['target']}
+            label="Target"
+            inputProps={{ disabled: true }}
+          />
+        </ReferenceFieldContext.Provider>,
+      )
+    })
+    expect(container.querySelector<HTMLButtonElement>('.reference-insert')?.disabled).toBe(true)
+    const fixButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.reference-warnings button'))
+    expect(fixButtons.length).toBeGreaterThanOrEqual(3)
+    for (const button of fixButtons) {
+      expect(button.disabled).toBe(true)
+      act(() => { button.click() })
+    }
+    expect(onChange).not.toHaveBeenCalled()
+    expect(onAddExtractor).not.toHaveBeenCalled()
+    expect(onCreateParameter).not.toHaveBeenCalled()
+  })
+
+  it('clears aria-expanded, releases insert target, and closes the picker when disabled', async () => {
+    const onChange = vi.fn()
+    const registerInsertTarget = vi.fn()
+    const releaseInsertTarget = vi.fn()
+    const renderDisabled = async (disabled: boolean) => {
+      await act(async () => {
+        root.render(
+          <ReferenceFieldContext.Provider value={{ scope, registerInsertTarget, releaseInsertTarget }}>
+            <ReferenceField
+              value="hello"
+              onChange={onChange}
+              field={['target']}
+              label="Target"
+              inputProps={{ 'aria-label': 'Target', disabled }}
+            />
+          </ReferenceFieldContext.Provider>,
+        )
+      })
+    }
+    await renderDisabled(false)
+    const fieldInput = container.querySelector<HTMLInputElement>('input[aria-label="Target"]')!
+    await act(async () => { fieldInput.focus() })
+    expect(registerInsertTarget).toHaveBeenCalledTimes(1)
+    const registeredHandle = registerInsertTarget.mock.calls[0][0] as (expr: string) => void
+
+    const insertBtn = () => container.querySelector<HTMLButtonElement>('.reference-insert')!
+    await act(async () => { insertBtn().click() })
+    expect(insertBtn().getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('.reference-picker')).not.toBeNull()
+
+    await renderDisabled(true)
+    expect(insertBtn().getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('.reference-picker')).toBeNull()
+    expect(releaseInsertTarget).toHaveBeenCalledWith(registeredHandle)
+    act(() => { registeredHandle('param.user') })
+    expect(onChange).not.toHaveBeenCalled()
+
+    await renderDisabled(false)
+    expect(insertBtn().getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('.reference-picker')).toBeNull()
+  })
 })
