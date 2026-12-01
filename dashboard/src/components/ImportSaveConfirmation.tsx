@@ -101,9 +101,23 @@ export default function ImportSaveConfirmation({ result, onImportMore, onOpen, d
       )}
       <div className="script-import-review-actions">
         {savedScenario && (
-          <button type="button" className="btn btn-primary" disabled={disabled} onClick={() => { window.location.hash = savedScenarioBuilderHash(savedScenario.id, savedScenario.project_id) }}>
-            Open scenario {savedScenario.name}
-          </button>
+          disabled ? (
+            <button type="button" className="btn btn-primary" disabled>
+              Open scenario {savedScenario.name}
+            </button>
+          ) : (
+            <a
+              className="btn btn-primary"
+              href={savedScenarioBuilderHash(savedScenario.id, savedScenario.project_id)}
+              onClick={event => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                event.preventDefault()
+                window.location.hash = savedScenarioBuilderHash(savedScenario.id, savedScenario.project_id)
+              }}
+            >
+              Open scenario {savedScenario.name}
+            </a>
+          )
         )}
         {createScenario && (
           <button type="button" className="btn btn-primary" disabled={disabled || scenarioBusy} onClick={createScenario}>

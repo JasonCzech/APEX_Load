@@ -101,6 +101,7 @@ import {
   recorderProxyHostIsLocal,
   recorderProxyPort,
 } from "./recordingProxyCommands";
+import "./recordingSharedControls.css";
 import "./RecordingStudio.css";
 import { HTTPVersionModeField } from "./HTTPVersionModeField";
 import { type HTTPVersionImportMode } from "./httpVersionModel";
@@ -6378,14 +6379,6 @@ export default function RecordingStudio({
           <h2 className="rec-stage-heading" tabIndex={-1} ref={stageHeadingRef}>
             {stageHeadingText}
           </h2>
-          <button
-            type="button"
-            className="rec-inline-action"
-            aria-expanded={!rightRailCollapsed}
-            onClick={toggleRightRailCollapsed}
-          >
-            Help &amp; context
-          </button>
         </div>
       </div>
       <RecordingProfilesCard

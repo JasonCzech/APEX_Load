@@ -120,7 +120,8 @@ it('renders custom tab lists with checking indicators, custom labels, badge/acti
   try {
     act(() => root.render(<CustomReview checking={true} />))
     const tablist = container.querySelector('[role="tablist"]')!
-    expect(tablist.className).toBe('lr-validation-review-tabs')
+    expect(tablist.className).toContain('lr-validation-review-tabs')
+    expect(tablist.className).toContain('ux-underline-tabs')
     expect(tablist.getAttribute('aria-label')).toBe('Script archive review sections')
     const checkingTabs = [...container.querySelectorAll<HTMLButtonElement>('[role=tab]')]
     expect(checkingTabs[0].getAttribute('aria-label')).toBe('Review, checking issues')

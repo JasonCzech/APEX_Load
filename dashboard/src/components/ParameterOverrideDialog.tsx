@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { dialogBackdropProps } from './dialogBackdropProps'
 import DialogLayer from './ux/DialogLayer'
 import LoadingState from './ux/LoadingState'
 import Notice from './ux/Notice'
@@ -81,9 +81,9 @@ export default function ParameterOverrideDialog({
 
   const hasDraft = hasParameterPatch(draft)
 
-  return createPortal(
+  return (
     <DialogLayer>
-      <div className="editor-dialog-backdrop group-run-settings-overlay inputs-override-overlay" role="presentation">
+      <div className="editor-dialog-backdrop group-run-settings-overlay inputs-override-overlay" {...dialogBackdropProps(onClose)}>
         <div
           ref={dialogRef}
           className="editor-dialog group-run-settings-dialog inputs-override-dialog"
@@ -141,7 +141,7 @@ export default function ParameterOverrideDialog({
               Reset to inherited
             </button>
             <div className="action-parameter-editor-actions group-run-settings-actions">
-              <button type="button" className="btn" onClick={onClose}>
+              <button type="button" className="btn btn-secondary" onClick={onClose}>
                 Cancel
               </button>
               <button
@@ -158,7 +158,6 @@ export default function ParameterOverrideDialog({
           </footer>
         </div>
       </div>
-    </DialogLayer>,
-    document.body,
+    </DialogLayer>
   )
 }

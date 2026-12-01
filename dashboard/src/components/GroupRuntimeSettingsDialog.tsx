@@ -607,7 +607,7 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
               {view ? `run ${view.ref_key || view.test_id}` : 'Loading run details…'}
             </p>
           </div>
-          <button ref={closeButtonRef} type="button" className="btn btn-sm" onClick={requestClose} disabled={saving}>
+          <button ref={closeButtonRef} type="button" className="btn btn-ghost btn-sm" onClick={requestClose} disabled={saving}>
             Close
           </button>
         </header>
@@ -692,11 +692,11 @@ export default function GroupRuntimeSettingsDialog({ testId, groupName, onClose,
           </span>
           <div className="action-parameter-editor-actions group-run-settings-actions">
             {conflict && (
-              <button type="button" className="btn" onClick={reloadKeepingEdits} disabled={saving}>
+              <button type="button" className="btn btn-secondary" onClick={reloadKeepingEdits} disabled={saving}>
                 Reload settings
               </button>
             )}
-            <button type="button" className="btn" onClick={requestClose} disabled={saving}>
+            <button type="button" className="btn btn-secondary" onClick={requestClose} disabled={saving}>
               {editable ? 'Cancel' : 'Close'}
             </button>
             {editable && (

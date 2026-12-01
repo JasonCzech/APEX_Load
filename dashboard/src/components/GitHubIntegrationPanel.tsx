@@ -12,6 +12,7 @@ import {
   GitHubDiagnosticsResponse,
 } from "../types";
 import { getErrorMessage } from "../utils/errorUtils";
+import { confirmAction } from "./ux/confirmAction";
 
 type GitHubIntegrationPanelProps = {
   value: DashboardGitHubSettings;
@@ -136,6 +137,11 @@ export default function GitHubIntegrationPanel({
   }
 
   async function disconnect() {
+    const accepted = await confirmAction(
+      "Disconnect your GitHub account from APEX Load? Scripts already pushed remain in GitHub.",
+      { title: "Disconnect GitHub account?", confirmLabel: "Disconnect", destructive: true },
+    );
+    if (!accepted) return;
     setLoading(true);
     try {
       await githubApi.disconnect();
@@ -309,7 +315,7 @@ export default function GitHubIntegrationPanel({
           <span>Enable GitHub integration</span>
         </label>
         <label className="project-redaction-rule-field" data-setting-field="github.client_id">
-          <span>OAuth Client ID</span>
+          <span>OAuth client ID</span>
           <input
             className="settings-input"
             value={value.client_id}
@@ -470,7 +476,7 @@ export default function GitHubIntegrationPanel({
           <span>Publish GitHub Checks</span>
         </label>
         <label className="project-redaction-rule-field" data-setting-field="github.api_base_url">
-          <span>API Base URL</span>
+          <span>API base URL</span>
           <input
             className="settings-input"
             type="url"

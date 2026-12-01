@@ -205,6 +205,9 @@ export function useScriptReplayDebuggerController({
   const [debuggerTab, setDebuggerTab] = useState<DebuggerTab>('variables')
   const [debuggerSettingsOpen, setDebuggerSettingsOpen] = useState(false)
   const [debuggerReadinessOpen, setDebuggerReadinessOpen] = useState(false)
+  const [debuggerRailCollapsed, setDebuggerRailCollapsed] = useState(() => {
+    try { return window.localStorage.getItem('debuggerRailCollapsed') === 'true' } catch { return false }
+  })
   const [debugDetailCollapsed, setDebugDetailCollapsed] = useState(false)
   const [narrowPane, setNarrowPane] = useState<DebuggerNarrowPane>('editor')
   const [debuggerBottomTab, setDebuggerBottomTab] = useState<DebuggerBottomTab>('console')
@@ -328,7 +331,7 @@ export function useScriptReplayDebuggerController({
       observer?.disconnect()
       rootStyleObserver?.disconnect()
     }
-  }, [debugDetailCollapsed, debuggerDetailElement, debuggerRailWidth])
+  }, [debugDetailCollapsed, debuggerDetailElement, debuggerRailCollapsed, debuggerRailWidth])
 
   useEffect(() => {
     if (!debugRawAutoScroll || !debugRawOutputRef.current) return
@@ -459,15 +462,27 @@ export function useScriptReplayDebuggerController({
     if (started) setActiveDebuggerResize(kind)
   }, [debuggerBottomHeight, debuggerRailWidth, debuggerVarsWidth])
 
+  useEffect(() => {
+    try { window.localStorage.setItem('debuggerRailCollapsed', String(debuggerRailCollapsed)) } catch { /* storage may be unavailable */ }
+  }, [debuggerRailCollapsed])
+
+  const resetDebuggerPaneSize = useCallback((kind: DebuggerResizeKind) => {
+    if (kind === 'rail') setDebuggerRailWidth(DEBUGGER_LAYOUT_DEFAULTS.rail)
+    else if (kind === 'vars') setDebuggerVarsWidth(DEBUGGER_LAYOUT_DEFAULTS.vars)
+    else setDebuggerBottomHeight(DEBUGGER_LAYOUT_DEFAULTS.bottom)
+  }, [])
+
   const resetLayout = useCallback(() => {
     setDebuggerRailWidth(DEBUGGER_LAYOUT_DEFAULTS.rail)
     setDebuggerVarsWidth(DEBUGGER_LAYOUT_DEFAULTS.vars)
     setDebuggerBottomHeight(DEBUGGER_LAYOUT_DEFAULTS.bottom)
+    setDebuggerRailCollapsed(false)
     setDebugDetailCollapsed(false)
   }, [])
 
   return {
     resetLayout,
+    resetDebuggerPaneSize,
     activeDebuggerResize,
     currentDebugAction,
     currentDebugAncestorKeys: currentDebugAncestorKeySet,
@@ -475,7 +490,9 @@ export function useScriptReplayDebuggerController({
     currentDebugStepKey,
     debugBreakpoints,
     debugBreakpointsRef,
+    debuggerRailCollapsed,
     debugDetailCollapsed,
+    setDebuggerRailCollapsed,
     narrowPane,
     debugEvents,
     debugFilteredLogs,

@@ -6,11 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { request } from '../hooks/apiClient'
 import type { ObjectActivityEvent, ObjectActivityResponse } from '../types/objectActivity'
+import { downloadTextFile } from '../utils/fileUtils'
 import ActivityPage from './ActivityPage'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 vi.mock('../hooks/apiClient', () => ({ request: vi.fn() }))
+vi.mock('../utils/fileUtils', () => ({ downloadTextFile: vi.fn(async () => true) }))
 
 const SAMPLE_EVENTS: ObjectActivityEvent[] = [
   {
@@ -143,7 +145,7 @@ describe('ActivityPage', () => {
     // Active objects expose Open link; deleted objects never expose a link.
     const activeLink = rows[0].querySelector<HTMLAnchorElement>('a')
     expect(activeLink?.textContent).toBe('Open')
-    expect(activeLink?.getAttribute('href')).toBe('#/new-test?scenarioId=scn-2&projectId=proj-1')
+    expect(activeLink?.getAttribute('href')).toBe('#/tests?view=builder&scenarioId=scn-2&projectId=proj-1')
     expect(rows[1].querySelector('a')).toBeNull()
     expect(rows[1].querySelector('td.workspace-col-actions')?.textContent).toBe('Deleted')
   })
@@ -323,5 +325,34 @@ describe('ActivityPage', () => {
     const restoreButton = container.querySelector<HTMLButtonElement>('.settings-right-rail-restore')!
     await act(async () => { restoreButton.click() })
     expect(container.querySelector('[data-testid="activity-right-rail"]')).not.toBeNull()
+  })
+
+  it('exports sorted activity events as formula-safe CSV', async () => {
+    vi.mocked(downloadTextFile).mockClear()
+    const formulaEvent: ObjectActivityEvent = {
+      ...SAMPLE_EVENTS[0],
+      id: 'evt-formula',
+      resource_name: '=HYPERLINK("https://example.com")',
+    }
+    vi.mocked(request).mockResolvedValue(responseFor([formulaEvent, SAMPLE_EVENTS[1]]))
+
+    await act(async () => root.render(<ActivityPage projectId="proj-1" projectName="Storefront" />))
+    await flushPromises()
+
+    const exportButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+      btn => btn.textContent?.trim() === 'Export CSV',
+    )
+    expect(exportButton).not.toBeUndefined()
+    expect(exportButton!.disabled).toBe(false)
+
+    await act(async () => { exportButton!.click() })
+    await flushPromises()
+
+    expect(downloadTextFile).toHaveBeenCalledTimes(1)
+    const [csvText, filename, mimeType] = vi.mocked(downloadTextFile).mock.calls[0]
+    expect(filename).toBe('activity-proj-1.csv')
+    expect(mimeType).toBe('text/csv;charset=utf-8')
+    expect(csvText).toContain('"Time","Object","Type","Action","Actor","Outcome","Changes"')
+    expect(csvText).toContain('"\'=HYPERLINK(""https://example.com"")"')
   })
 })

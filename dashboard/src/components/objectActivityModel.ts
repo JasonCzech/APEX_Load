@@ -64,7 +64,7 @@ export function activityObjectHref(event: ObjectActivityEvent): string {
     return `#/test/${encodeURIComponent(event.resource_id)}?${scope}`
   }
   if (event.resource_type === 'scenario') {
-    return `#/new-test?scenarioId=${encodeURIComponent(event.resource_id)}&${scope}`
+    return `#/tests?view=builder&scenarioId=${encodeURIComponent(event.resource_id)}&${scope}`
   }
   return `#/results?${scope}`
 }

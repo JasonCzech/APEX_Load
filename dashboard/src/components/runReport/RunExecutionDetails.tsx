@@ -137,15 +137,16 @@ export default function RunExecutionDetails({ test, report, history = [], histor
         {test.scenario_id && (
           <p className="run-report-muted">
             Scenario:{' '}
-            {onOpenScenario ? (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenScenario(test.scenario_id!, test.project_id)}>
-                Open scenario ({test.scenario_id})
-              </button>
-            ) : (
-              <a href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'tests', scenarioView: 'inspect', scenarioId: test.scenario_id, projectId: test.project_id }, workspaceScopeForAppView(parseAppViewFromHash(currentHash || window.location.hash || '#/results'))))}>
-                {test.scenario_id}
-              </a>
-            )}
+            <a
+              href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'tests', scenarioView: 'inspect', scenarioId: test.scenario_id, projectId: test.project_id }, workspaceScopeForAppView(parseAppViewFromHash(currentHash || window.location.hash || '#/results'))))}
+              onClick={event => {
+                if (!onOpenScenario || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                event.preventDefault()
+                onOpenScenario(test.scenario_id!, test.project_id)
+              }}
+            >
+              {onOpenScenario ? `Open scenario (${test.scenario_id})` : test.scenario_id}
+            </a>
           </p>
         )}
         {facts.groups.length > 0 ? <div className="run-report-table-wrap"><table className="run-report-table run-execution-groups">
@@ -153,12 +154,19 @@ export default function RunExecutionDetails({ test, report, history = [], histor
           <tbody>{facts.groups.map((group, index) => <tr key={`${group.name}-${index}`}>
             <th scope="row">{group.name || 'Unnamed group'}</th>
             <td>
-              {onEditScript && group.script_id ? (
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => onEditScript(group.script_id, test.project_id)}>
+              {group.script_id ? (
+                <a
+                  href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'scripts', mode: 'edit', scriptId: group.script_id, projectId: test.project_id }, workspaceScopeForAppView(parseAppViewFromHash(currentHash || window.location.hash || '#/results'))))}
+                  onClick={event => {
+                    if (!onEditScript || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                    event.preventDefault()
+                    onEditScript(group.script_id, test.project_id)
+                  }}
+                >
                   {group.script_name || group.script_id}
-                </button>
+                </a>
               ) : (
-                group.script_name || group.script_id || 'Not recorded'
+                group.script_name || 'Not recorded'
               )}
             </td>
             <td>{recordedNumber(group.vusers)}</td>

@@ -2071,7 +2071,7 @@ button.command-group-name:focus-visible {
   margin: 0 0 12px;
   padding: 12px 14px;
   border: 1px solid var(--warning-border);
-  border-radius: var(--radius-md, 10px);
+  border-radius: var(--radius-md);
   background: var(--warning-bg);
   color: var(--text-primary);
   font-size: 13px;

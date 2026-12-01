@@ -301,7 +301,7 @@ export const MONITORING_CARD_HELP: Record<string, MonitoringCardHelp> = {
     key: 'prometheus-test-connections',
     cardId: 'prometheus-test-connections',
     categoryId: 'telemetry',
-    title: 'Prometheus Test Monitoring',
+    title: 'Prometheus test monitoring',
     scope: 'Active project',
     summary: 'Summarizes target-system Prometheus HTTP API and Azure Monitor managed Prometheus connections for run metric ingestion.',
     whatItMonitors: 'Saved PromQL endpoint revision, verification state, and execution location (controller or assigned collector).',

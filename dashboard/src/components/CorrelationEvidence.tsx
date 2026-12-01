@@ -4,6 +4,7 @@ import type { AnalysisPoint } from '../types/analysis'
 import { formatAnalysisTimeTick } from '../utils/analysisTime'
 import { formatPercentValue } from '../utils/numberFormat'
 import './CorrelationEvidence.css'
+import { chartTooltipContentStyle, chartTooltipLabelStyle } from './chartTooltipTheme'
 
 // Lagged correlation evidence (B6). Each series keeps its own semantics:
 // unit, kind, source semantics, population and the statistic or conversion
@@ -123,7 +124,7 @@ export default function CorrelationEvidence({ scores, semantics, left, right }: 
               <XAxis dataKey="timestamp" tickFormatter={formatAnalysisTimeTick} tick={{ fontSize: 11 }} interval="preserveStartEnd" minTickGap={20} />
               <YAxis yAxisId="left" orientation="left" label={{ value: leftUnit || 'dataset', angle: -90, position: 'insideLeft', fontSize: 11 }} tick={{ fontSize: 11 }} />
               {!sharedAxis && <YAxis yAxisId="right" orientation="right" label={{ value: rightUnit || 'comparison', angle: 90, position: 'insideRight', fontSize: 11 }} tick={{ fontSize: 11 }} />}
-              <Tooltip />
+              <Tooltip contentStyle={chartTooltipContentStyle} labelStyle={chartTooltipLabelStyle} />
               <Line yAxisId="left" isAnimationActive={false} type="linear" dataKey="left" name={semantics?.left.metric || 'Dataset series'} stroke="var(--accent)" dot={false} connectNulls={false} />
               <Line yAxisId={sharedAxis ? 'left' : 'right'} isAnimationActive={false} type="linear" dataKey="right" name={semantics?.right.metric || 'Comparison series'} stroke="var(--warning, #bd7800)" dot={false} connectNulls={false} />
             </LineChart>

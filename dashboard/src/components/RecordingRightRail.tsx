@@ -3,6 +3,7 @@ import type { ScriptsRecordMethod } from '../appRouting'
 import type { RecorderRequestRecord as RecordedRequest } from '../hooks/api/useRecorderApi'
 import type { RecordingProfile } from '../types/recordingProfiles'
 import { readStoredString, writeStoredString } from '../utils/browserStorage'
+import { preserveWorkspaceScopeHref } from './helpRouteKey'
 import type { SelectedRecordingStepSummary } from './BrowserRecorderControlPanel'
 import type { RecordingHelpFieldId } from './RecordingHelpPopover'
 import {
@@ -314,7 +315,7 @@ export default function RecordingRightRail({
     >
       <div className="settings-right-rail-header">
         <TabList
-          className="settings-right-rail-tabs"
+          className="settings-right-rail-tabs ux-underline-tabs"
           aria-label="Recording companion views"
         >
           <button
@@ -323,7 +324,7 @@ export default function RecordingRightRail({
             role="tab"
             aria-selected={activeTab === 'details'}
             tabIndex={activeTab === 'details' ? 0 : -1}
-            className="settings-right-rail-tab"
+            className="settings-right-rail-tab ux-underline-tab"
             onClick={() => selectTab('details')}
           >
             Details
@@ -334,7 +335,7 @@ export default function RecordingRightRail({
             role="tab"
             aria-selected={activeTab === 'help'}
             tabIndex={activeTab === 'help' ? 0 : -1}
-            className="settings-right-rail-tab"
+            className="settings-right-rail-tab ux-underline-tab"
             onClick={() => selectTab('help')}
           >
             Help
@@ -345,7 +346,7 @@ export default function RecordingRightRail({
             role="tab"
             aria-selected={activeTab === 'configured'}
             tabIndex={activeTab === 'configured' ? 0 : -1}
-            className="settings-right-rail-tab"
+            className="settings-right-rail-tab ux-underline-tab"
             onClick={() => selectTab('configured')}
           >
             <span>Configured</span>
@@ -599,7 +600,7 @@ export default function RecordingRightRail({
                   <h4>Documentation</h4>
                   <div className="settings-companion-links">
                     {selectedFieldHelp.docsLinks.map(link => (
-                      <a key={link.href} className="related-link" href={link.href}>
+                      <a key={link.href} className="related-link" href={preserveWorkspaceScopeHref(link.href, typeof window !== 'undefined' ? window.location.hash : '')}>
                         {link.label}
                       </a>
                     ))}
@@ -630,7 +631,7 @@ export default function RecordingRightRail({
                   <h4>Help center guides</h4>
                   <div className="settings-companion-links">
                     {stageHelp.docsLinks.map(link => (
-                      <a key={link.href} className="related-link" href={link.href}>
+                      <a key={link.href} className="related-link" href={preserveWorkspaceScopeHref(link.href, typeof window !== 'undefined' ? window.location.hash : '')}>
                         {link.label}
                       </a>
                     ))}

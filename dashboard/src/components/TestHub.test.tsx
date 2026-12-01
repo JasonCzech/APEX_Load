@@ -2742,7 +2742,7 @@ describe('TestHub', () => {
     const onCreateTestFromScenario = vi.fn()
     await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} onCreateTestFromScenario={onCreateTestFromScenario} initialView="library" />))
     await flushPromises()
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="New run from Ready scenario"]')!.click())
+    await act(async () => container.querySelector<HTMLElement>('[aria-label="New run from Ready scenario"]')!.click())
     expect(onCreateTestFromScenario).toHaveBeenCalledWith('ready-scenario')
   })
 
@@ -5138,7 +5138,7 @@ describe('TestHub', () => {
     // Only the primary New run action lives in the row; secondary actions live in Details.
     const cell = rows[0].querySelector('.library-row-actions-cell')!
     expect(cell.querySelector('.ux-row-actions-toggle')).toBeNull()
-    expect(Array.from(cell.querySelectorAll('button')).map(button => button.textContent)).toEqual(['New run'])
+    expect(Array.from(cell.querySelectorAll('a, button')).map(button => button.textContent)).toEqual(['New run'])
     // The load model by name stays on one line, while Duplicate name and ref keys live in Details.
     expect(rows[0].textContent).toContain('Closed VUser')
     expect(rows[0].textContent).not.toContain('closed-vuser')

@@ -19,13 +19,13 @@ export type AppView = AppWorkspaceScope & (
   | { page: 'results'; resultsQuery?: string }
   | { page: 'activity'; activityQuery?: string }
   | { page: 'settings' | 'access' | 'repository'; setting?: string; returnTo?: string; resourceId?: string; accessView?: AccessView }
-  | { page: 'monitoring'; category?: MonitoringCategoryID }
+  | { page: 'monitoring'; category?: MonitoringCategoryID; returnTo?: string }
   | { page: 'docs'; guidePage?: ApiGuideContentPageID; guideArticle?: string; guideSection?: string }
   | { page: 'command-center'; testId?: string; ccView?: CommandCenterRouteView }
   | { page: 'report'; testId: string; lens?: ReportLens; compare?: string; comparisonId?: string; section?: ReportSection; transaction?: string; population?: 'action' | 'transaction' | 'unknown'; focus?: ReportFocus } & RootCauseRouteState
   // scenarioId opens that scenario in the builder, at scenarioStep when given.
   // scenarioDraftId opens that project scenario draft in the builder.
-  | { page: 'tests'; scenarioView?: 'library' | 'builder' | 'inspect' | 'plans'; scenarioId?: string; scenarioStep?: ScenarioWizardStep; scenarioDraftId?: string }
+  | { page: 'tests'; scenarioView?: 'library' | 'builder' | 'inspect' | 'plans'; scenarioId?: string; scenarioStep?: ScenarioWizardStep; scenarioDraftId?: string; returnTo?: string }
   | { page: 'new-test'; scenarioId?: string; prefillStartLocal?: string }
   // The Script builder's steps are routes of one page: the builder (create,
   // with its workflow and Start new category), Recording Studio (record,
@@ -271,26 +271,29 @@ export function parseAppViewFromHash(hash: string): AppView {
     const scenarioView = params.get('view')
     const scenarioId = params.get('scenarioId')?.trim() || undefined
     const scenarioStep = SCENARIO_STEPS.find(step => step === params.get('step'))
+    const returnTo = sanitizeReturnToOrigin(params.get('returnTo'), 'tests')
+    const returnScope = returnTo ? { returnTo } : {}
     // A scenario opens in the builder (or read-only inspect view); the library and plans name none.
     if (scenarioId && scenarioView === 'inspect') {
-      return { page: 'tests', scenarioView: 'inspect', scenarioId, ...workspaceScope }
+      return { page: 'tests', scenarioView: 'inspect', scenarioId, ...returnScope, ...workspaceScope }
     }
     if (scenarioId && (!scenarioView || scenarioView === 'builder')) {
-      return { page: 'tests', scenarioView: 'builder', scenarioId, ...(scenarioStep ? { scenarioStep } : {}), ...workspaceScope }
+      return { page: 'tests', scenarioView: 'builder', scenarioId, ...(scenarioStep ? { scenarioStep } : {}), ...returnScope, ...workspaceScope }
     }
     const scenarioDraftId = params.get('draftId')?.trim() || params.get('scenarioDraftId')?.trim() || undefined
     if (scenarioDraftId && (!scenarioView || scenarioView === 'builder')) {
-      return { page: 'tests', scenarioView: 'builder', scenarioDraftId, ...(scenarioStep ? { scenarioStep } : {}), ...workspaceScope }
+      return { page: 'tests', scenarioView: 'builder', scenarioDraftId, ...(scenarioStep ? { scenarioStep } : {}), ...returnScope, ...workspaceScope }
     }
     if (scenarioView === 'builder') {
-      return { page: 'tests', scenarioView: 'builder', ...(scenarioStep ? { scenarioStep } : {}), ...workspaceScope }
+      return { page: 'tests', scenarioView: 'builder', ...(scenarioStep ? { scenarioStep } : {}), ...returnScope, ...workspaceScope }
     }
     if (scenarioView === 'inspect') {
-      return { page: 'tests', scenarioView: 'library', ...workspaceScope }
+      return { page: 'tests', scenarioView: 'library', ...returnScope, ...workspaceScope }
     }
     return {
       page: 'tests',
       ...(isScenarioView(scenarioView) ? { scenarioView } : {}),
+      ...returnScope,
       ...workspaceScope,
     }
   }
@@ -419,12 +422,14 @@ export function parseAppViewFromHash(hash: string): AppView {
 
   if (page === 'monitoring') {
     const category = params.get('category')
+    const validReturnTo = sanitizeReturnToOrigin(params.get('returnTo'), 'monitoring')
     // Fleet and Schedules are Monitoring tabs with their own pages; a category
     // link to either opens that page, as the tab itself does.
     if (category === 'fleet' || category === 'schedules') return { page: category, ...workspaceScope }
     return {
       page: 'monitoring',
       ...(isMonitoringCategory(category) && category !== 'overview' ? { category } : {}),
+      ...(validReturnTo ? { returnTo: validReturnTo } : {}),
       ...workspaceScope,
     }
   }
@@ -579,6 +584,7 @@ export function viewToLocationHash(view: AppView): string {
     } else if (view.scenarioId && view.scenarioStep) {
       params.set('step', view.scenarioStep)
     }
+    if (view.returnTo) params.set('returnTo', view.returnTo)
     appendWorkspaceScope(params, view)
     const query = params.toString()
     return query ? `#/tests?${query}` : '#/tests'
@@ -643,6 +649,8 @@ export function viewToLocationHash(view: AppView): string {
   if (view.page === 'monitoring') {
     const params = new URLSearchParams()
     if (view.category && view.category !== 'overview') params.set('category', view.category)
+    const validReturnTo = sanitizeReturnToOrigin(view.returnTo, 'monitoring')
+    if (validReturnTo) params.set('returnTo', validReturnTo)
     appendWorkspaceScope(params, view)
     const query = params.toString()
     return query ? `#/monitoring?${query}` : '#/monitoring'
@@ -991,6 +999,6 @@ export function terminalRunReportView(view: AppView, status: string, enabled: bo
   }
   const focus = view.page === 'test' && REPORT_FOCUS.includes(view.tab as ReportFocus) ? view.tab as ReportFocus : undefined
   return { page: 'report', testId: view.testId, ...workspaceScopeForAppView(view),
-    section: view.page === 'test' && view.tab ? sections[view.tab] || 'summary' : 'summary',
+    section: view.page === 'test' && view.tab ? sections[view.tab] || 'summary' : view.page === 'command-center' && view.ccView === 'wall' ? 'performance' : 'summary',
     ...(focus ? { focus } : {}) }
 }

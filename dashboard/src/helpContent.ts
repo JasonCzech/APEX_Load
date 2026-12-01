@@ -1,6 +1,7 @@
 import catalog from '../../docs/help-content-catalog.json'
 import { type HelpAreaID } from './apiGuideNavigation'
 import { markdownPlainText, parseMarkdown, type MarkdownBlock } from './components/repositoryGuideMarkdown'
+import { preserveWorkspaceScopeHref } from './workspaceScopeHref'
 
 export type HelpArticle = { id: string; area: HelpAreaID; title: string; path: string; sections?: string[]; group?: string; owner: string }
 export const helpArticles = catalog as HelpArticle[]
@@ -68,10 +69,11 @@ export function loadHelpSource(article: HelpArticle): Promise<string> {
   }
   return result
 }
-export function helpArticleHash(article: Pick<HelpArticle, 'area' | 'id'>, section?: string): string {
+
+export function helpArticleHash(article: Pick<HelpArticle, 'area' | 'id'>, section?: string, currentHash = typeof window === 'undefined' ? '' : window.location.hash): string {
   const params = new URLSearchParams({ guide: article.area, article: article.id })
   if (section) params.set('section', section)
-  return `#/docs?${params}`
+  return preserveWorkspaceScopeHref(`#/docs?${params}`, currentHash)
 }
 const MAX_HELP_CACHE_ENTRIES = 128
 const markdownAstCache = new Map<string, MarkdownBlock[]>()
@@ -207,8 +209,8 @@ export function isBlockedHelpLink(href: string): boolean {
   const host = url.hostname.replace(/\.+$/, '')
   return BLOCKED_LINK_HOSTS.some(blocked => host === blocked || host.endsWith(`.${blocked}`))
 }
-export function resolveHelpLink(href: string, current: HelpArticle, source: string): string {
-  if (href.startsWith('#/')) return href
+export function resolveHelpLink(href: string, current: HelpArticle, source: string, currentHash = typeof window === 'undefined' ? '' : window.location.hash): string {
+  if (href.startsWith('#/')) return preserveWorkspaceScopeHref(href, currentHash)
   if (/^(https?:|mailto:)/i.test(href)) return isBlockedHelpLink(href) ? '' : href
   const [rawPath, rawSection] = href.split('#')
   let section: string
@@ -243,8 +245,8 @@ export function resolveHelpLink(href: string, current: HelpArticle, source: stri
     const companionArticle = helpArticles.find(article => article.id === companion.id)
     if (companionArticle) return helpArticleHash(companionArticle, companion.section)
   }
-  if (path === 'docs/swagger.yaml' || path === 'docs/api-endpoint-catalog.json') return '#/swagger'
-  if (path === 'docs/dsl.schema.json') return '#/docs?guide=user-guide&article=dsl'
+  if (path === 'docs/swagger.yaml' || path === 'docs/api-endpoint-catalog.json') return preserveWorkspaceScopeHref('#/swagger', currentHash)
+  if (path === 'docs/dsl.schema.json') return preserveWorkspaceScopeHref('#/docs?guide=user-guide&article=dsl', currentHash)
   return ''
 }
 export function helpBlockText(blocks: MarkdownBlock[]): string {

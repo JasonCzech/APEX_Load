@@ -443,11 +443,11 @@ export default function TestExecutionStatusPanels({
               <span className="goal-status-value">{formatSampleAge(metrics.telemetry.sample_age_ms)}</span>
             </div>
             <div className="goal-status-metric">
-              <span className="goal-status-label">Generator Lag</span>
+              <span className="goal-status-label">Generator lag</span>
               <span className="goal-status-value">{formatSampleAge(metrics.telemetry.generator_processing_lag_ms)}</span>
             </div>
             <div className="goal-status-metric">
-              <span className="goal-status-label">Transport Lag</span>
+              <span className="goal-status-label">Transport lag</span>
               <span className="goal-status-value">{formatSampleAge(metrics.telemetry.transport_lag_ms)}</span>
             </div>
             <div className="goal-status-metric">
@@ -539,11 +539,11 @@ export default function TestExecutionStatusPanels({
               <span className="goal-status-value">{formatBrowserMetric(metrics.browser.avg_inp_ms, ' ms')}</span>
             </div>
             <div className="goal-status-metric">
-              <span className="goal-status-label">Avg Long Tasks</span>
+              <span className="goal-status-label">Avg long tasks</span>
               <span className="goal-status-value">{formatBrowserMetric(metrics.browser.avg_long_task_count, '', 1)}</span>
             </div>
             <div className="goal-status-metric">
-              <span className="goal-status-label">Avg Blocking Resources</span>
+              <span className="goal-status-label">Avg blocking resources</span>
               <span className="goal-status-value">{formatBrowserMetric(metrics.browser.avg_blocking_resources, '', 1)}</span>
             </div>
             <div className="goal-status-metric">
@@ -551,11 +551,11 @@ export default function TestExecutionStatusPanels({
               <span className="goal-status-value">{formatBrowserMetric(metrics.browser.avg_js_heap_used_mb, ' MB')}</span>
             </div>
             <div className="goal-status-metric">
-              <span className="goal-status-label">Avg Browser CPU</span>
+              <span className="goal-status-label">Avg browser CPU</span>
               <span className="goal-status-value">{formatBrowserMetric(metrics.browser.avg_browser_process_cpu_pct, '%')}</span>
             </div>
             <div className="goal-status-metric">
-              <span className="goal-status-label">Avg Browser Memory</span>
+              <span className="goal-status-label">Avg browser memory</span>
               <span className="goal-status-value">{formatBrowserMetric(metrics.browser.avg_browser_process_mem_mb, ' MB')}</span>
             </div>
           </div>

@@ -78,6 +78,7 @@ import {
 } from '../utils/snapshotFormatUtils'
 import { errorRateBasisLabel, errorRateLabel, groupRunCounts, liveCountsErrorPercent, livePopulation, liveRate, liveRunCounts, liveThroughputPopulation, throughputLabel, type ErrorRateBasis, type LivePopulation } from '../utils/liveErrorRate'
 import { formatPercentValue } from '../utils/numberFormat'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 import './TestExecution.css'
 import './CommandCenterPrototype.css'
 import { MISSING_VALUE } from './runReport/reportPresentation'
@@ -1880,7 +1881,21 @@ export default function CommandCenterPrototype({
       ) : (
         <>
       {onSelectRun && <nav className="command-run-switcher" aria-label="Switch active run">
-        <button type="button" className="btn btn-secondary" onClick={onOpenOverview}>All active runs</button>
+        {onOpenOverview ? (
+          <a
+            href={preserveWorkspaceScopeHref('#/command-center', currentHash)}
+            className="btn btn-secondary"
+            onClick={event => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+              event.preventDefault()
+              onOpenOverview()
+            }}
+          >
+            All active runs
+          </a>
+        ) : (
+          <a href={preserveWorkspaceScopeHref('#/command-center', currentHash)} className="btn btn-secondary">All active runs</a>
+        )}
         <label>Current run<select aria-label="Current run" value={testId || ''} onChange={event => onSelectRun(event.target.value)}>
           {!liveRunOptions.some(run => run.id === testId) && <option value={testId || ''}>{displayTest.name} · {displayTest.ref_key || testId}</option>}
           {liveRunOptions.map(run => <option key={run.id} value={run.id}>{run.name} · {run.ref_key || run.id} · {liveMode && run.id === testId ? runStatus : run.status}</option>)}

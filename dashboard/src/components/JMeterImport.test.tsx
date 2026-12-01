@@ -288,7 +288,7 @@ describe('JMeterImport', () => {
     // A save that also made a scenario from the thread groups opens that one.
     await saveAndConfirm({ count: 1, scripts: [saved], scenario: { id: 'scenario-3', name: 'Checkout load', project_id: 'project-1' } })
     expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'Create a scenario from this script')).toBe(false)
-    expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'Open scenario Checkout load')).toBe(true)
+    expect(Array.from(container.querySelectorAll('a')).some(link => link.textContent === 'Open scenario Checkout load' && link.getAttribute('href')?.includes('scenarioId=scenario-3'))).toBe(true)
   })
 
   it('reports a deferred batch save as busy until its persistence response settles', async () => {

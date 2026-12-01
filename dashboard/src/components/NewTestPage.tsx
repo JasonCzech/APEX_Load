@@ -8,6 +8,7 @@ import RunMonitorBindingSelector from './RunMonitorBindingSelector'
 import type { MonitorBinding, MonitorRule } from '../types/runMonitoring'
 import MonitorRuleEditor from './MonitorRuleEditor'
 import ObjectHistoryDialog from './ObjectHistoryDialog'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 import RowActions from './ux/RowActions'
 import ObjectArchiveControls from './ObjectArchiveControls'
 import ThinkTimePercentageInputs from './ThinkTimePercentageInputs'
@@ -19,7 +20,7 @@ import FormErrorSummary from './ux/FormErrorSummary'
 import FormField from './ux/FormField'
 import DialogLayer from './ux/DialogLayer'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { createPortal, flushSync } from 'react-dom'
+import { flushSync } from 'react-dom'
 import LoadPlanChart from './LoadPlanChart'
 import { LOAD_PLAN_COLORS } from './loadPlanSteps'
 import { Application, ApplicationRepository, CapacityTimeslot, DashboardAuthEffectiveAccessResource, DashboardScheduleDefaultsSettings, DraftCapacityEstimate, DynatraceConnection, ELKConnection, GeneratorAssignmentSettings, LaunchPreflightResponse, Release, RuntimeSettingsOverride, ScenarioDataPoolBinding, ScenarioSchedule, ScenarioScheduleOccurrence, ScenarioScheduleWindow, StoredScenario, SystemInventoryGenerator, TestSummary } from '../types'
@@ -185,7 +186,7 @@ interface Props {
   onSelectTest: (id: string) => void
   onOpenCommandCenter?: (id: string) => void
   onCreateRelease: (name: string) => Promise<Release | null>
-  onOpenScenarioBuilder?: () => void
+  onOpenScenarioBuilder?: (scenarioId?: string, returnTo?: string) => void
 }
 
 // The fields the launch blockers link to.
@@ -3913,7 +3914,20 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                                                 <td>{formatScheduleInstant(occurrence.materialized_at, item.timezone)}</td>
                                                 <td><span className={`script-health-token ${scheduleStatusTone(occurrence.status)}`}>{formatScheduleToken(occurrence.status)}</span></td>
                                                 <td>{formatScheduleToken(occurrence.reason_code) || 'None'}</td>
-                                                <td className="cell-mono">{occurrence.test_id || 'None'}</td>
+                                                <td className="cell-mono">
+                                                  {occurrence.test_id ? (
+                                                    <a
+                                                      href={preserveWorkspaceScopeHref(`#/test/${encodeURIComponent(occurrence.test_id)}`, typeof window !== 'undefined' ? window.location.hash : '')}
+                                                      onClick={event => {
+                                                        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                                                        event.preventDefault()
+                                                        onSelectTest(occurrence.test_id!)
+                                                      }}
+                                                    >
+                                                      {occurrence.test_id}
+                                                    </a>
+                                                  ) : 'None'}
+                                                </td>
                                                 <td className="cell-mono">{occurrence.approval_id || 'None'}</td>
                                                 <td>{occurrence.conflict_summary || 'None'}</td>
 											<td>
@@ -3975,7 +3989,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                 <button
                   type="button"
                   className="new-test-builder-button new-test-step-header-link"
-                  onClick={onOpenScenarioBuilder}
+                  onClick={() => onOpenScenarioBuilder(scenarioId || undefined, typeof window !== 'undefined' ? window.location.hash : undefined)}
                 >
                   Open scenario builder
                 </button>
@@ -4206,7 +4220,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                       <button className="btn btn-ghost btn-sm" onClick={() => { setShowNewRelease(false); setNewReleaseName('') }}>Cancel</button>
                     </div>
                   ) : (
-                    <button className="btn btn-ghost btn-sm btn-primary new-test-add-release-link" onClick={() => setShowNewRelease(true)}>+ New Release</button>
+                    <button className="btn btn-ghost btn-sm new-test-add-release-link" onClick={() => setShowNewRelease(true)}>+ New Release</button>
                   )}
                 </div>
                 <div className="setting-row">
@@ -4534,7 +4548,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
         </div></DialogLayer>
       )}
 
-      {editingGroupKey && editingGroup && scenario && createPortal(
+      {editingGroupKey && editingGroup && scenario && (
         <DialogLayer><div className="modal-overlay" {...dialogBackdropProps(() => setEditingGroupKey(null))}>
           <div
             ref={runGroupDialogRef}
@@ -4919,8 +4933,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               </div>
             </div>
           </div>
-        </div></DialogLayer>,
-        document.body,
+        </div></DialogLayer>
       )}
       {editingGroupKey && editingGroup && scenario && groupRuntimeEditorOpen && (
         <RunGroupRuntimeEditorDialog

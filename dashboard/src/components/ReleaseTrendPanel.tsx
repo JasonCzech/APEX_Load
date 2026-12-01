@@ -39,6 +39,7 @@ import {
 import { chartTooltipContentStyle } from './chartTooltipTheme'
 import StatusBadge from './StatusBadge'
 import { formatDateTime } from '../utils/dateTime'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 
 interface Props {
   releaseId: string
@@ -700,7 +701,7 @@ export function ReleaseTrendPanel({
       ) : error ? (
         <p role="alert">
           {error}{' '}
-          <button type="button" onClick={() => setRetry((value) => value + 1)}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRetry((value) => value + 1)}>
             Retry
           </button>
         </p>
@@ -971,31 +972,39 @@ export function ReleaseTrendPanel({
                   <div className="analysis-actions">
                     <StatusBadge status={selected.row.point.status} />
                     {onOpenRun && (
-                      <button
-                        type="button"
+                      <a
                         className="btn btn-secondary btn-sm"
-                        onClick={() => onOpenRun(selectedRunId)}
+                        href={preserveWorkspaceScopeHref(`#/command-center/${encodeURIComponent(selectedRunId)}`, typeof window !== 'undefined' ? window.location.hash : '')}
+                        onClick={event => {
+                          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                          event.preventDefault()
+                          onOpenRun(selectedRunId)
+                        }}
                       >
                         Open run
-                      </button>
+                      </a>
                     )}
                     {(onOpenAnalysisReport || onOpenRunArchive) && (
-                      <button
-                        type="button"
+                      <a
                         className="btn btn-secondary btn-sm"
-                        onClick={() =>
-                          onOpenAnalysisReport
-                            ? onOpenAnalysisReport(selectedRunId, {
-                                compare:
-                                  selected.comparison.baseline?.point.run_id,
-                                transaction: effectiveTransaction || undefined,
-                                population,
-                              })
-                            : onOpenRunArchive?.(selectedRunId)
-                        }
+                        href={preserveWorkspaceScopeHref(`#/report/${encodeURIComponent(selectedRunId)}?section=performance`, typeof window !== 'undefined' ? window.location.hash : '')}
+                        onClick={event => {
+                          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                          event.preventDefault()
+                          if (onOpenAnalysisReport) {
+                            onOpenAnalysisReport(selectedRunId, {
+                              compare:
+                                selected.comparison.baseline?.point.run_id,
+                              transaction: effectiveTransaction || undefined,
+                              population,
+                            })
+                          } else {
+                            onOpenRunArchive?.(selectedRunId)
+                          }
+                        }}
                       >
                         Full report
-                      </button>
+                      </a>
                     )}
                   </div>
                 </div>

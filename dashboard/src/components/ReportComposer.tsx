@@ -1,5 +1,5 @@
 import LiveTableReportSummary from './LiveTableReportSummary'
-import { createPortal } from 'react-dom'
+import DialogLayer from './ux/DialogLayer'
 import RunOutcomeSummary from './RunOutcomeSummary'
 import { reportAcceptance, formatReportPercent, defaultReportPopulation, populationLabels, reportPopulationOverview, type MetricPopulation } from './runReport/reportPresentation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -356,8 +356,9 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
     setStatus('Inserted finding')
   }, [selectedNote])
 
-  return createPortal(
-    <div ref={dialogRef} className="report-composer-overlay" role="dialog" aria-modal="true" aria-label="Report composer">
+  return (
+    <DialogLayer className="report-composer-dialog-layer">
+      <div ref={dialogRef} className="report-composer-overlay" role="dialog" aria-modal="true" aria-label="Report composer">
       <div className="report-toolbar">
         <div className="report-toolbar-left">
           <button ref={closeButtonRef} type="button" className="btn btn-secondary" onClick={handleClose}>Close</button>
@@ -828,7 +829,8 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
           </article>
         )}
       </div>
-    </div>, document.body
+    </div>
+    </DialogLayer>
   )
 }
 

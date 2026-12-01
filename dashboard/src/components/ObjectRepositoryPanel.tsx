@@ -62,6 +62,7 @@ export default function ObjectRepositoryPanel({ projectId, canManage = false, sc
   const [newRepository, setNewRepository] = useState<NewRepositoryForm>(blankNewRepository)
   const { openerRef, formRef } = useDisclosedFormFocus(showCreate)
   const [expanded, setExpanded] = useState<string | null>(null)
+  const [visibleObjectLimit, setVisibleObjectLimit] = useState(25)
   const [deleteTarget, setDeleteTarget] = useState<ObjectRepository | null>(null)
   // The scripts whose actions point at each repository: a referenced one cannot be deleted.
   const { usage, error: usageError, refresh: refreshUsage } = useSharedAssetUsage(projectId, 'object_repositories')
@@ -95,6 +96,7 @@ export default function ObjectRepositoryPanel({ projectId, canManage = false, sc
     setShowCreate(false)
     setNewRepository(blankNewRepository)
     setExpanded(null)
+    setVisibleObjectLimit(25)
     setDeleteTarget(null)
     setBusy(false)
     activeActionRef.current = null
@@ -368,9 +370,9 @@ export default function ObjectRepositoryPanel({ projectId, canManage = false, sc
 
       <div className="pp-list">
         {repositories.map(repo => (
-          <div key={repo.id} className="pp-row">
+          <div key={repo.id} className="pp-row is-clickable">
             <div className="pp-row-main">
-              <button type="button" className="pp-row-title pp-row-title-button" onClick={() => setExpanded(id => id === repo.id ? null : repo.id)}>
+              <button type="button" className="pp-row-title pp-row-title-button" aria-expanded={expanded === repo.id} aria-controls={`${titleId}-repo-${repo.id}`} onClick={() => { setVisibleObjectLimit(25); setExpanded(id => id === repo.id ? null : repo.id) }}>
                 {repo.name}
                 <span className="pp-pill pp-pill-muted">{repo.objects?.length || 0} object{(repo.objects?.length || 0) === 1 ? '' : 's'}</span>
               </button>
@@ -379,8 +381,8 @@ export default function ObjectRepositoryPanel({ projectId, canManage = false, sc
               </div>
               {expanded === repo.id && projectId && repositoryUses(repo.id) && <SharedAssetUsedBy kind="script" projectId={projectId} uses={repositoryUses(repo.id)!} none="No script points at these objects yet." />}
               {expanded === repo.id && (repo.objects?.length || 0) > 0 && (
-                <ul className="pp-sublist">
-                  {repo.objects.slice(0, 25).map((object, objectIndex) => {
+                <ul id={`${titleId}-repo-${repo.id}`} className="pp-sublist">
+                  {repo.objects.slice(0, visibleObjectLimit).map((object, objectIndex) => {
                     const ranked = (object.candidates || [])
                       .map((candidate, ci) => ({ candidate, ci }))
                       .sort((a, b) => (b.candidate.confidence || 0) - (a.candidate.confidence || 0))
@@ -414,7 +416,17 @@ export default function ObjectRepositoryPanel({ projectId, canManage = false, sc
                       </li>
                     )
                   })}
-                  {repo.objects.length > 25 && <li className="pp-muted">+{repo.objects.length - 25} more</li>}
+                  {repo.objects.length > visibleObjectLimit && (
+                    <li className="pp-subrow">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-secondary"
+                        onClick={() => setVisibleObjectLimit(limit => limit + 25)}
+                      >
+                        Show more ({repo.objects.length - visibleObjectLimit} remaining)
+                      </button>
+                    </li>
+                  )}
                 </ul>
               )}
             </div>

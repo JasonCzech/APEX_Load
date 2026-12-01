@@ -44,14 +44,14 @@ export default function DependencyEvidence({ testId, projectId, select }: { test
     <h3>Dependency monitoring evidence</h3>
     <p>Infrastructure links use the configured dependency identity. Measurements show association, not proof of causation.</p>
     <form onSubmit={event => { event.preventDefault(); setRefresh(value => value + 1); if (!at) { setWindow(''); return }; const parsed = new Date(at); if (Number.isNaN(parsed.getTime())) { setError('Enter a valid timestamp.'); return }; setWindow(parsed.toISOString()) }}>
-      <label>Observation time (ISO timestamp, blank for latest)<input value={at} onChange={e => setAt(e.target.value)} /></label><button type="submit">Inspect time window</button>
+      <label>Observation time (ISO timestamp, blank for latest)<input value={at} onChange={e => setAt(e.target.value)} /></label><button type="submit" className="btn btn-secondary btn-sm">Inspect time window</button>
     </form>
     {error && <p role="alert">{error}</p>}
     {evidence && <>
       <p role="status">Coverage: {evidence.coverage} · {formatDateTime(evidence.timestamp, { seconds: true })} · {evidence.interval_seconds}s interval</p>
       <ul>{evidence.graph?.nodes.filter(node => node.kind === 'dependency').map(node => <li key={node.id}>
         {node.label} ({node.dependency_type ?? 'unknown'}) · P95 {node.p95_ms ?? 'unavailable'} ms · {node.errors ?? 0} errors
-        {evidence.monitors.filter(monitor => monitor.dependency === node.label).map(monitor => <div key={monitor.source_id}>{monitor.name}: {monitor.coverage} ({monitor.state}) {monitor.metrics.map(metric => <button type="button" key={metric} onClick={() => select(monitor.source_id, metric, new Date(Date.parse(evidence.timestamp) - evidence.interval_seconds * 1000).toISOString(), evidence.timestamp)}>Inspect {metric}</button>)}</div>)}
+        {evidence.monitors.filter(monitor => monitor.dependency === node.label).map(monitor => <div key={monitor.source_id}>{monitor.name}: {monitor.coverage} ({monitor.state}) {monitor.metrics.map(metric => <button type="button" className="btn btn-ghost btn-sm" key={metric} onClick={() => select(monitor.source_id, metric, new Date(Date.parse(evidence.timestamp) - evidence.interval_seconds * 1000).toISOString(), evidence.timestamp)}>Inspect {metric}</button>)}</div>)}
       </li>)}</ul>
     </>}
   </section>

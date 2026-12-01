@@ -155,7 +155,7 @@ body .debug-summary-tabs.ux-underline-tabs {
 .debug-save-run-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 16px; }
 .debug-save-run-field { display: flex; flex-direction: column; gap: 6px; }
 .debug-save-run-field label { font-size: 13px; font-weight: 600; }
-.debug-save-run-field input, .debug-save-run-field textarea { font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-primary, var(--surface)); color: var(--text-primary); }
+.debug-save-run-field input, .debug-save-run-field textarea { font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); }
 .debug-save-run-field input[aria-invalid='true'] { border-color: var(--danger); }
 .debug-save-run-field-error { margin: 0; font-size: 12px; color: var(--danger-text, var(--danger)); }
 .debug-save-run-actions, .debug-saved-run-banner-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; max-width: 100%; }

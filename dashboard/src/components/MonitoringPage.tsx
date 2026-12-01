@@ -11,6 +11,7 @@ import TabList from './ux/TabList'
 import PodCapacityMeter from './PodCapacityMeter'
 import PanelToggle from './ux/PanelToggle'
 import DialogLayer from './ux/DialogLayer'
+import ReturnBanner from './ux/ReturnBanner'
 import { AuditEventTable } from './AuditEventTable'
 import { handleTabKey } from './tabKeyboard'
 import { settingsHref } from './settingsNavigation'
@@ -64,6 +65,7 @@ interface Props {
   activeCategoryId?: MonitorCategoryId
   onCategoryChange?: (categoryId: MonitorCategoryId) => void
   onScheduleForDate?: (prefillStartLocal: string) => void
+  returnTo?: string
   currentHash?: string
   fleetEventSignal?: number
 }
@@ -410,7 +412,7 @@ function restartErrorMessage(error: unknown): string {
 const FLEET_ALERT_PAGE = 25
 const CATEGORY_SWITCH_STALE_MS = 2000
 
-export default function MonitoringPage({ connectionState, telemetryDiagnostics = [], onSelectTest, canManageSystem = false, canManageProjects = false, canManageTests = false, globalObservers = 'allowed', initialCategoryId = 'overview', activeCategoryId: controlledCategoryId, onCategoryChange, onScheduleForDate, currentHash: currentHashProp, fleetEventSignal = 0 }: Props) {
+export default function MonitoringPage({ connectionState, telemetryDiagnostics = [], onSelectTest, canManageSystem = false, canManageProjects = false, canManageTests = false, globalObservers = 'allowed', initialCategoryId = 'overview', activeCategoryId: controlledCategoryId, onCategoryChange, onScheduleForDate, returnTo, currentHash: currentHashProp, fleetEventSignal = 0 }: Props) {
   const api = useApi()
   const { listClusters } = useClustersApi()
   const { listFleetPools } = useFleetApi()
@@ -2032,7 +2034,7 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
     },
     {
       id: 'prometheus-test-connections',
-      title: 'Prometheus Test Monitoring',
+      title: 'Prometheus test monitoring',
       icon: (
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M3 3v18h18" />
@@ -2387,6 +2389,7 @@ export default function MonitoringPage({ connectionState, telemetryDiagnostics =
       >
         {readinessLiveAnnouncement}
       </div>
+      <ReturnBanner returnTo={returnTo} owner="monitoring" />
       <div className="page-header">
         <div>
           <h2 className="monitor-page-title">
@@ -2744,7 +2747,7 @@ function GeneratorInventoryList({
             <span className="monitor-value">{generator.cpu_limit_cores ? formatCPUCores(generator.cpu_limit_cores) : 'No limit reported'}</span>
           </div>
           <div className="monitor-row">
-            <span className="monitor-label">Memory Usage</span>
+            <span className="monitor-label">Memory usage</span>
             <span className="monitor-value">{formatMemoryBytes(generator.memory_bytes)}</span>
           </div>
           <div className="monitor-row">

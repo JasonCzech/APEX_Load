@@ -75,7 +75,7 @@ test('Dashboard preserves queue routing, evidence truth, filters and narrow run 
   await expect(row).toContainText('Configured VUsers')
   await expect(row.getByText('Unavailable — publication progress unknown', { exact: true })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('dashboard-narrow-details.png'), fullPage: true })
-  await row.getByRole('button', { name: /^View results for Legacy checkout/ }).click()
+  await row.getByRole('link', { name: /^View results for Legacy checkout/ }).click()
   await expect(page.getByRole('heading', { name: 'Saved archive unavailable' })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Evidence availability' })).toContainText('publication progress is unknown')
 })
@@ -88,13 +88,13 @@ test('Dashboard labels failed health refreshes stale and recovers independently 
   await page.route('**/api/v1/system/health', route => failHealth ? route.fulfill({ status: 503, json: { error: 'health probe unavailable' } }) : route.continue())
   await page.goto(`/#/dashboard?${scopeQuery(workspace)}`)
   await page.reload()
-  await expect(page.getByRole('button', { name: 'Healthy API Health', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Healthy API health', exact: true })).toBeVisible()
   failHealth = true
-  await expect(page.getByRole('button', { name: 'Stale API Health', exact: true })).toBeVisible({ timeout: 25_000 })
+  await expect(page.getByRole('button', { name: 'Stale API health', exact: true })).toBeVisible({ timeout: 25_000 })
   await expect(page.getByRole('button', { name: '— Load generators ready', exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Release readiness and attention' })).toContainText('Run data: last updated')
   failHealth = false
-  await expect(page.getByRole('button', { name: 'Healthy API Health', exact: true })).toBeVisible({ timeout: 25_000 })
+  await expect(page.getByRole('button', { name: 'Healthy API health', exact: true })).toBeVisible({ timeout: 25_000 })
 })
 
 test('recent completed runs fit their rows and use the available viewport while scrolling', async ({ page }) => {

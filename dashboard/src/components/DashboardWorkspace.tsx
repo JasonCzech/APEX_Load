@@ -673,7 +673,7 @@ export default function DashboardWorkspace({
           </select>
         </label>
         <label>
-          <span>Profile Name</span>
+          <span>Profile name</span>
           <input
             aria-label={`${ariaLabel} profile name`}
             value={selectedProfile.name}
@@ -750,12 +750,12 @@ export default function DashboardWorkspace({
             <div
               key={tab.id}
               className={`dashboard-workspace-tab-shell ${draggedTabId === tab.id ? 'dragging' : ''}`}
-              draggable
-              onDragStart={event => handleDragStart(event, { type: 'tab', id: tab.id })}
-              onDragOver={event => event.preventDefault()}
-              onDrop={event => handleDropOnTab(event, tab.id)}
-              onDragEnd={() => setDraggedTabId(null)}
-              onContextMenu={event => handleTabContextMenu(event, tab.id)}
+              draggable={allowCustomization}
+              onDragStart={allowCustomization ? event => handleDragStart(event, { type: 'tab', id: tab.id }) : undefined}
+              onDragOver={allowCustomization ? event => event.preventDefault() : undefined}
+              onDrop={allowCustomization ? event => handleDropOnTab(event, tab.id) : undefined}
+              onDragEnd={allowCustomization ? () => setDraggedTabId(null) : undefined}
+              onContextMenu={allowCustomization ? event => handleTabContextMenu(event, tab.id) : undefined}
             >
               <button
                 ref={element => { tabButtonRefs.current[tab.id] = element }}
@@ -763,11 +763,11 @@ export default function DashboardWorkspace({
                 className={`dashboard-workspace-tab ${activeTab.id === tab.id ? 'active' : ''}`}
                 role="tab"
                 aria-selected={activeTab.id === tab.id}
-                aria-haspopup="menu"
-                aria-controls={tabContextMenu?.tabId === tab.id ? `dashboard-workspace-tab-menu-${tab.id}` : undefined}
+                aria-haspopup={allowCustomization ? 'menu' : undefined}
+                aria-controls={allowCustomization && tabContextMenu?.tabId === tab.id ? `dashboard-workspace-tab-menu-${tab.id}` : undefined}
                 onClick={() => selectTab(tab.id)}
-                onKeyDown={event => handleTabKeyDown(event, tab.id)}
-                title="Drag to reorder. Use Shift+Arrow to reorder with the keyboard. Press Shift+F10 for tab actions." tabIndex={(activeTab.id === tab.id) ? 0 : -1}
+                onKeyDown={allowCustomization ? event => handleTabKeyDown(event, tab.id) : undefined}
+                title={allowCustomization ? 'Drag to reorder. Use Shift+Arrow to reorder with the keyboard. Press Shift+F10 for tab actions.' : undefined} tabIndex={(activeTab.id === tab.id) ? 0 : -1}
               >
                 <span>{tab.label}</span>
                 <small>{tab.cardIds.length}</small>
@@ -812,8 +812,8 @@ export default function DashboardWorkspace({
           className="dashboard-workspace-panel"
           role="tabpanel"
           aria-label={`${activeTab.label} tab`}
-          onDragOver={event => event.preventDefault()}
-          onDrop={event => handleDropOnTab(event, activeTab.id)}
+          onDragOver={allowCustomization ? event => event.preventDefault() : undefined}
+          onDrop={allowCustomization ? event => handleDropOnTab(event, activeTab.id) : undefined}
         >
           {activeCards.length === 0 ? (
             <div className="dashboard-workspace-empty">
@@ -829,11 +829,11 @@ export default function DashboardWorkspace({
               className={`dashboard-workspace-card width-${cardWidth} ${draggedCardId === card.id ? 'dragging' : ''}`}
               data-card-id={card.id}
               data-card-width={cardWidth}
-              draggable
-              onDragStart={event => handleDragStart(event, { type: 'card', id: card.id, sourceTabId: activeTab.id })}
-              onDragOver={event => event.preventDefault()}
-              onDrop={event => handleDropOnCard(event, activeTab.id, card.id)}
-              onDragEnd={() => setDraggedCardId(null)}
+              draggable={allowCustomization}
+              onDragStart={allowCustomization ? event => handleDragStart(event, { type: 'card', id: card.id, sourceTabId: activeTab.id }) : undefined}
+              onDragOver={allowCustomization ? event => event.preventDefault() : undefined}
+              onDrop={allowCustomization ? event => handleDropOnCard(event, activeTab.id, card.id) : undefined}
+              onDragEnd={allowCustomization ? () => setDraggedCardId(null) : undefined}
             >
               <div className="dashboard-workspace-card-header">
                 {allowCustomization && <button

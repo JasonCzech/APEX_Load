@@ -6,6 +6,8 @@ import { ApiError } from '../hooks/apiClient'
 import type { EffectiveInputsResponse } from '../types/inputs'
 import RunInputsDialog from './RunInputsDialog'
 
+vi.unmock('./ux/DialogLayer')
+
 const apiMock = vi.hoisted(() => ({
   getTestInputs: vi.fn(),
   updateTestGroupParameters: vi.fn(),

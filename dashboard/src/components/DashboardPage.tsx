@@ -19,7 +19,8 @@ import { useProject } from '../hooks/useProject'
 import { TestSummary, MetricsHistoryPoint, Release, RunArchiveReport, GroupLiveMetrics } from '../types'
 import { downloadBlob } from '../utils/fileUtils'
 import { getErrorMessage } from '../utils/errorUtils'
-import { readStoredStringArrayRecord, removeStoredItem, writeStoredJSON } from '../utils/browserStorage'
+import { readStoredString, readStoredStringArrayRecord, removeStoredItem, writeStoredJSON, writeStoredString } from '../utils/browserStorage'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 import { isCompletedTestStatus, isLiveTestStatus, isPendingTestStatus, resolveTestStatus } from '../utils/testStatusUtils'
 import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { runtimeBrowserSettings } from './runtimeSettingsModel'
@@ -163,8 +164,26 @@ interface DashboardTestListState {
 const ARCHIVE_REPORT_BATCH_LIMIT = 50
 const EMPTY_DASHBOARD_TESTS: TestSummary[] = []
 const DASHBOARD_ATTENTION_DISMISSALS_KEY = 'apexload.dashboard.dismissedAttention'
+const DASHBOARD_RELEASE_PANEL_OPEN_KEY = 'apexload.dashboard.releasePanelOpen'
 const MAX_DASHBOARD_ATTENTION_SCOPES = 20
 const MAX_DASHBOARD_DISMISSALS_PER_SCOPE = 100
+
+function primaryLinkClick(callback: (() => void) | undefined, stopPropagation = false) {
+  return (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (stopPropagation) event.stopPropagation()
+    if (!callback || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+    event.preventDefault()
+    callback()
+  }
+}
+
+function scopedDashboardHref(target: string): string {
+  return preserveWorkspaceScopeHref(target, typeof window !== 'undefined' ? window.location.hash : '')
+}
+
+function readStoredReleasePanelOpen(): boolean {
+  return readStoredString(DASHBOARD_RELEASE_PANEL_OPEN_KEY) !== 'false'
+}
 
 const tableBottomGutterPx = 24
 const tableMinimumViewportHeightPx = 80
@@ -531,7 +550,7 @@ function ReleaseSnapshotPanel({
     ? `${effectiveGenerators}/${configuredGenerators ?? effectiveGenerators}`
     : '—'
   const releaseName = activeRelease?.name || 'All releases'
-  const panelModeLabel = audience === 'admin' ? 'Operations snapshot' : 'Release Quality'
+  const panelModeLabel = audience === 'admin' ? 'Operations snapshot' : 'Release quality'
   const latestStatus = latestReleaseRun ? `${latestReleaseRun.name} · ${latestReleaseRun.status}` : 'No completed runs'
   const qualityTone = releaseStats.failed > 0 || releaseTrendStats.slaBreaches > 0 ? 'warning' : 'success'
 
@@ -543,7 +562,7 @@ function ReleaseSnapshotPanel({
         <div className="release-panel-header">
           <div>
             <span className="release-panel-eyebrow">{panelModeLabel}</span>
-            <h3>Release Snapshot</h3>
+            <h3>Release snapshot</h3>
             <p>{releaseName}</p>
           </div>
           <PanelToggle side="end" className="release-panel-toggle" expanded panelName="Release snapshot" controls={panelId} onToggle={onToggle} />
@@ -582,7 +601,7 @@ function ReleaseSnapshotPanel({
           <div className="release-panel-status-strip" aria-label="Run status summary">
             <SnapshotStat label="Completed" value={dashboardStats.completed} tone="success" onClick={onResults} />
             <SnapshotStat label="Aborted" value={dashboardStats.aborted} tone="warning" onClick={onResults} />
-            <SnapshotStat label="Active Now" value={dashboardStats.active} tone="accent" onClick={onPrimaryActiveRun} />
+            <SnapshotStat label="Active now" value={dashboardStats.active} tone="accent" onClick={onPrimaryActiveRun} />
           </div>
         )}
 
@@ -590,43 +609,43 @@ function ReleaseSnapshotPanel({
           audience === 'admin' ? (
             <div className="release-panel-section" aria-label="Operations activity">
               <div className="release-panel-section-header">
-                <h4>Operations Activity</h4>
+                <h4>Operations activity</h4>
                 <span>{activeTests.length} live · {pendingTests.length} queued</span>
               </div>
               <p className="dashboard-context-note">System-wide health · last successful check: {healthUpdatedAt ? new Date(healthUpdatedAt).toLocaleTimeString() : 'Not available'}</p>
               <div className="release-panel-detail-grid">
-                <SnapshotStat label="API Health" value={statusLabel} tone={statusColor === 'healthy' ? 'success' : statusColor === 'offline' ? 'danger' : 'warning'} onClick={onMonitoring} />
+                <SnapshotStat label="API health" value={statusLabel} tone={statusColor === 'healthy' ? 'success' : statusColor === 'offline' ? 'danger' : 'warning'} onClick={onMonitoring} />
                 <SnapshotStat label="Load generators ready" value={generatorAvailability} onClick={onMonitoring} />
-                <SnapshotStat label="WebSocket Clients" value={health?.ws_clients ?? '—'} />
-                <SnapshotStat label="Pending Runs" value={pendingTests.length} tone={pendingTests.length > 0 ? 'warning' : 'neutral'} onClick={() => onPendingRun(pendingTests[0]?.id)} />
+                <SnapshotStat label="WebSocket clients" value={health?.ws_clients ?? '—'} />
+                <SnapshotStat label="Pending runs" value={pendingTests.length} tone={pendingTests.length > 0 ? 'warning' : 'neutral'} onClick={() => onPendingRun(pendingTests[0]?.id)} />
               </div>
               <div className="release-panel-actions" aria-label="Release operations links">
-                <button type="button" className="btn btn-secondary btn-sm" onClick={onMonitoring}>Monitoring</button>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={onNewTest}>New run</button>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={onResults}>Results</button>
+                <a className="btn btn-secondary btn-sm" href={scopedDashboardHref('#/monitoring')} onClick={primaryLinkClick(onMonitoring)}>Monitoring</a>
+                <a className="btn btn-secondary btn-sm" href={scopedDashboardHref('#/new-test')} onClick={primaryLinkClick(onNewTest)}>New run</a>
+                <a className="btn btn-secondary btn-sm" href={scopedDashboardHref('#/results')} onClick={primaryLinkClick(onResults)}>Results</a>
               </div>
             </div>
           ) : (
             <div className="release-panel-section" aria-label="Release quality">
               <div className="release-panel-section-header">
-                <h4>Release Quality</h4>
+                <h4>Release quality</h4>
                 <span>{latestReleaseRun ? latestReleaseRun.status : 'No result'}</span>
               </div>
               <div className="release-panel-detail-grid">
-                <SnapshotStat label="SLA Breaches" value={releaseTrendStats.slaBreaches} tone={releaseTrendStats.slaBreaches > 0 ? 'danger' : 'success'} onClick={onResults} />
-                <SnapshotStat label="Avg Completeness" value={`${formatNumber(releaseTrendStats.avgCompleteness, 0)}%`} tone={qualityTone} onClick={onResults} />
+                <SnapshotStat label="SLA breaches" value={releaseTrendStats.slaBreaches} tone={releaseTrendStats.slaBreaches > 0 ? 'danger' : 'success'} onClick={onResults} />
+                <SnapshotStat label="Avg completeness" value={`${formatNumber(releaseTrendStats.avgCompleteness, 0)}%`} tone={qualityTone} onClick={onResults} />
                 <SnapshotStat label="Peak VUsers" value={releaseTrendStats.peakVUsers.toLocaleString()} />
-                <SnapshotStat label="Telemetry Breaches" value={releaseTrendStats.telemetryBreached} tone={releaseTrendStats.telemetryBreached > 0 ? 'warning' : 'success'} onClick={onResults} />
-                <SnapshotStat label="Invalid / Suspect Runs" value={`${releaseTrendStats.invalidRuns} / ${releaseTrendStats.suspectRuns}`} tone={releaseTrendStats.invalidRuns > 0 ? 'danger' : releaseTrendStats.suspectRuns > 0 ? 'warning' : 'success'} onClick={onResults} />
+                <SnapshotStat label="Telemetry breaches" value={releaseTrendStats.telemetryBreached} tone={releaseTrendStats.telemetryBreached > 0 ? 'warning' : 'success'} onClick={onResults} />
+                <SnapshotStat label="Invalid / suspect runs" value={`${releaseTrendStats.invalidRuns} / ${releaseTrendStats.suspectRuns}`} tone={releaseTrendStats.invalidRuns > 0 ? 'danger' : releaseTrendStats.suspectRuns > 0 ? 'warning' : 'success'} onClick={onResults} />
                 <SnapshotStat label="Max CPU" value={`${formatNumber(releaseTrendStats.maxCPU, 1)}%`} />
-                <SnapshotStat label="Max Memory" value={`${formatNumber(releaseTrendStats.maxMemoryMB, 0)} MB`} />
+                <SnapshotStat label="Max memory" value={`${formatNumber(releaseTrendStats.maxMemoryMB, 0)} MB`} />
               </div>
               <button type="button" className="release-panel-quality-callout dash-card-button" onClick={onLatestResult}>
-                <span>Latest Outcome</span>
+                <span>Latest outcome</span>
                 <strong>{latestStatus}</strong>
               </button>
               <div className="release-panel-actions" aria-label="Release quality links">
-                <button type="button" className="btn btn-secondary btn-sm" onClick={onResults}>View Results</button>
+                <a className="btn btn-secondary btn-sm" href={scopedDashboardHref('#/results')} onClick={primaryLinkClick(onResults)}>View results</a>
               </div>
             </div>
           )
@@ -787,7 +806,8 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
   const [healthUpdatedAt, setHealthUpdatedAt] = useState<number | null>(null)
   const [runFilters, setRunFilters] = useState<RunFilters>(emptyRunFilters)
   const [archiveReports, setArchiveReports] = useState<Record<string, RunArchiveReport | null>>({})
-  const [releasePanelOpen, setReleasePanelOpen] = useState(true)
+  const [userReleasePanelOpen, setUserReleasePanelOpen] = useState<boolean>(readStoredReleasePanelOpen)
+  const [analysisReleasePanelOpen, setAnalysisReleasePanelOpen] = useState(false)
   const [activeDashboardTab, setActiveDashboardTab] = useState<DashboardTabKey>('activity')
   const [performanceSort, setPerformanceSort] = useState<{ field: PerformanceSortField; direction: SortDirection }>({ field: 'completed', direction: 'desc' })
   const [activitySort, setActivitySort] = useState<{ field: ActivitySortField; direction: SortDirection }>({ field: 'date', direction: 'desc' })
@@ -973,8 +993,11 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
 
   const archivedApplicationRuns = useMemo(() => tests.filter(test => isCompletedTestStatus(test.status) && test.archive), [tests])
   const analysisActive = activeDashboardTab === 'performance' || activeDashboardTab === 'releaseTrend'
+  const releasePanelOpen = analysisActive ? analysisReleasePanelOpen : userReleasePanelOpen
   const reportRuns = analysisActive ? archivedApplicationRuns : archivedReleaseRuns
-  useEffect(() => { if (analysisActive) setReleasePanelOpen(false) }, [analysisActive])
+  useEffect(() => {
+    setAnalysisReleasePanelOpen(false)
+  }, [activeDashboardTab])
 
   useEffect(() => {
     const missingReports = reportRuns.filter(test => !(test.id in archiveReports))
@@ -1384,12 +1407,14 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
       ))}
     </TabList>
   ), [activeDashboardTab, dashboardTabCounts, pendingTests.length])
+  const dashboardScopeLabel = `${activeApplication?.name || 'Application'} / ${activeRelease?.name || 'All releases'}`
   const dashboardTopbarContribution = useMemo(() => ({
     id: 'dashboard-page',
     title: 'Dashboard',
+    meta: [{ id: 'dashboard-scope', label: dashboardScopeLabel }],
     controls: dashboardTabControls,
     priority: 10,
-  }), [dashboardTabControls])
+  }), [dashboardScopeLabel, dashboardTabControls])
 
   useTopbarContribution(dashboardTopbarContribution)
   const renderPerformanceSortHeader = (field: PerformanceSortField, label: string, className = '') => (
@@ -1486,9 +1511,9 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
               <h3 className="dash-section-title">Application performance evidence</h3>
               <div className="dash-section-heading-actions">
                 {performanceTrend.length > 0 && (
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={navigateToResults}>
-                    View Results
-                  </button>
+                  <a className="btn btn-secondary btn-sm" href={scopedDashboardHref('#/results')} onClick={primaryLinkClick(navigateToResults)}>
+                    View results
+                  </a>
                 )}
                 <span className="dash-context-chip">{archivedApplicationRuns.length || 0} archived runs across application releases</span>
               </div>
@@ -1569,17 +1594,14 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
                             </label>
                           </td>
                           <td aria-label="Trend actions">
-                            <button
-                              type="button"
+                            <a
                               className="dash-source-link"
                               title={test.name}
-                              onClick={event => {
-                                event.stopPropagation();
-                                (onOpenTestArchive ?? onSelectTest)(test.id)
-                              }}
+                              href={scopedDashboardHref(`#/report/${encodeURIComponent(test.id)}`)}
+                              onClick={primaryLinkClick(() => (onOpenTestArchive ?? onSelectTest)(test.id), true)}
                             >
                               {test.name}
-                            </button>
+                            </a>
                             <span className="trend-run-meta">{runReference(test)} · {releaseNameById.get(test.release_id || '') || test.release_id} · {test.total_vusers} planned VUsers</span>
                             {runtimeSummary && <span className="trend-run-meta">{runtimeSummary}</span>}
                           </td>
@@ -1596,7 +1618,7 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
                           {onOpenTestArchive && (
                             <td aria-label="Trend actions">
                               <div className="trend-row-actions">
-                                <button type="button" className="btn btn-sm btn-primary" aria-label={`View results for ${test.name} (${runReference(test)})`} onClick={event => { event.stopPropagation(); onOpenTestArchive(test.id) }}>View results</button>
+                                <a className="btn btn-sm btn-primary" aria-label={`View results for ${test.name} (${runReference(test)})`} href={scopedDashboardHref(`#/report/${encodeURIComponent(test.id)}`)} onClick={primaryLinkClick(() => onOpenTestArchive(test.id), true)}>View results</a>
                               </div>
                             </td>
                           )}
@@ -1620,7 +1642,7 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
               <div className="dashboard-summary-heading"><h3>Queued runs ({pendingTests.length})</h3><button type="button" className="btn btn-secondary btn-sm" onClick={() => navigateToPendingRun(pendingTests[0]?.id)}>View queued tests</button></div>
               {pendingTests.map(test => <div className="dashboard-queue-row" key={test.id}>
                 <div><strong>{test.name}</strong><span>{runReference(test)} · {test.queue_position ? `Queue #${test.queue_position}` : test.status}</span><span>{pendingRunDetail(test)}</span></div>
-                <button type="button" className="btn btn-secondary btn-sm" aria-label={`Open queued run ${test.name} (${runReference(test)})`} onClick={() => navigateToPendingRun(test.id)}>Open in Command Center</button>
+                <a className="btn btn-secondary btn-sm" aria-label={`Open queued run ${test.name} (${runReference(test)})`} href={scopedDashboardHref(`#/command-center/${encodeURIComponent(test.id)}`)} onClick={primaryLinkClick(() => navigateToPendingRun(test.id))}>Open in Command Center</a>
               </div>)}
             </section>}
             {activeTests.length === 0 && pendingTests.length > 0 ? <p className="dashboard-context-note">No tests currently running. Generator readiness does not guarantee project capacity.</p> : activeTests.length === 0 ? (
@@ -1632,13 +1654,13 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
                 </span>
                 <span>No tests currently running</span>
                 <span className="dash-empty-hint">Start a scenario from the New run page</span>
-                <button
-                  type="button"
+                <a
                   className="btn btn-sm btn-primary"
-                  onClick={navigateToNewTest}
+                  href={scopedDashboardHref('#/new-test')}
+                  onClick={primaryLinkClick(navigateToNewTest)}
                 >
                   Start a new run
-                </button>
+                </a>
               </div>
             ) : (
               <div className="dash-active-grid">
@@ -1670,7 +1692,7 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
                     >
                       <div className="dac-header">
                         <div className="dac-title-wrap">
-                          <button type="button" className="btn btn-ghost dac-name" aria-label={`Open live test ${test.name}`} title={test.name} onClick={() => onSelectTest(test.id)}>{test.name}</button>
+                          <a className="btn btn-ghost dac-name" aria-label={`Open live test ${test.name}`} title={test.name} href={scopedDashboardHref(`#/command-center/${encodeURIComponent(test.id)}`)} onClick={primaryLinkClick(() => onSelectTest(test.id))}>{test.name}</a>
                         </div>
                         <StatusBadge status={test.status} />
                       </div>
@@ -1798,7 +1820,7 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
               <div className="dash-empty compact">
                 <span>No completed tests yet</span>
                 <span className="dash-empty-hint">Start a test to build activity, performance, and release history.</span>
-                <button type="button" className="btn btn-primary btn-sm" onClick={navigateToNewTest}>Start a new run</button>
+                <a className="btn btn-primary btn-sm" href={scopedDashboardHref('#/new-test')} onClick={primaryLinkClick(navigateToNewTest)}>Start a new run</a>
               </div>
             ) : (
               <div className="trend-table-wrap" ref={activityTableBounds.ref} style={activityTableBounds.style}>
@@ -1810,27 +1832,25 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
                       {renderActivitySortHeader('vusers', 'VUsers', 'num')}
                       {renderActivitySortHeader('duration', 'Configured duration', 'num')}
                       {renderActivitySortHeader('transactions', 'Archive records', 'num')}
-                      {renderActivitySortHeader('date', 'Date / Time')}
+                      {renderActivitySortHeader('date', 'Date / time')}
                       {onOpenCommandCenter && <th>Actions</th>}
                     </tr>
                   </thead>
                   <tbody>
                     {sortedRecentTests.map(test => {
                       const runtimeSummary = formatBrowserRuntimeSummary(runtimeBrowserSettings(test.runtime_settings))
+                      const completedAction = ['COMPLETE', 'FAILED', 'ABORTED'].includes(test.status) && Boolean(onOpenTestArchive)
                       return (
                         <tr key={test.id} onClick={event => { if (!insideRowDisclosure(event)) onSelectTest(test.id) }}>
                           <td>
-                            <button
-                              type="button"
+                            <a
                               className="dash-source-link"
                               title={test.name}
-                              onClick={event => {
-                                event.stopPropagation()
-                                onSelectTest(test.id)
-                              }}
+                              href={scopedDashboardHref(`#/${completedAction ? 'report' : 'command-center'}/${encodeURIComponent(test.id)}`)}
+                              onClick={primaryLinkClick(() => onSelectTest(test.id), true)}
                             >
                               {test.name}
-                            </button>
+                            </a>
                             <span className="trend-run-meta dashboard-run-reference">{runReference(test)}</span>
                             <span className="dashboard-evidence" title={test.archive ? 'A saved archive is available. Acceptance is assessed separately.' : 'Saved archive unavailable; publication progress is unknown.'}>{test.archive ? 'Archive available' : 'Archive unavailable'} · Acceptance: {dashboardAcceptance(test, archiveReports)}{dashboardRootCauseText(archiveReports[test.id])}</span>
                             <details className="dashboard-run-details">
@@ -1848,17 +1868,14 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
                           <td>{formatDateTime(test.ended_at || test.start_time || test.created_at)}</td>
                           {onOpenCommandCenter && (
                             <td>
-                              <button
-                                type="button"
+                              <a
                                 className="btn btn-sm btn-ghost"
-                                aria-label={`${onOpenTestArchive ? 'View results' : 'Command Center'} for ${test.name} (${runReference(test)})`}
-                                onClick={event => {
-                                  event.stopPropagation();
-                                  (['COMPLETE', 'FAILED', 'ABORTED'].includes(test.status) && onOpenTestArchive ? onOpenTestArchive : onOpenCommandCenter)(test.id)
-                                }}
+                                aria-label={`${completedAction ? 'View results' : 'Command Center'} for ${test.name} (${runReference(test)})`}
+                                href={scopedDashboardHref(`#/${completedAction ? 'report' : 'command-center'}/${encodeURIComponent(test.id)}`)}
+                                onClick={primaryLinkClick(() => (completedAction && onOpenTestArchive ? onOpenTestArchive : onOpenCommandCenter)(test.id), true)}
                               >
-                                {['COMPLETE', 'FAILED', 'ABORTED'].includes(test.status) && onOpenTestArchive ? 'View results' : 'Command Center'}
-                              </button>
+                                {completedAction ? 'View results' : 'Command Center'}
+                              </a>
                             </td>
                           )}
                         </tr>
@@ -1916,7 +1933,17 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
           activeTests={activeTests}
           pendingTests={pendingTests}
           testDataReady={testListState.ready}
-          onToggle={() => setReleasePanelOpen(value => !value)}
+          onToggle={() => {
+            if (analysisActive) {
+              setAnalysisReleasePanelOpen(value => !value)
+              return
+            }
+            setUserReleasePanelOpen(value => {
+              const next = !value
+              writeStoredString(DASHBOARD_RELEASE_PANEL_OPEN_KEY, String(next))
+              return next
+            })
+          }}
           onReleaseChange={setActiveRelease}
           onLatestResult={navigateToLatestResult}
           onPrimaryActiveRun={navigateToPrimaryActiveRun}

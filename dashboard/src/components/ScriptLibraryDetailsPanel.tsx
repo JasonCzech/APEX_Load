@@ -34,6 +34,7 @@ import {
 import { scriptContainsSecretReferences } from './scriptSecretReferenceModel'
 import { secretBindingDisplayNames, secretDisplayName } from './secretBindingUtils'
 import StatusBadge from './StatusBadge'
+import { resolveTestStatus } from '../utils/testStatusUtils'
 import type { ScriptLibraryFederation, ScriptLibraryGitHub } from './ScriptsLibraryTable'
 import type { ScriptValidationResponse } from '../types/scripts'
 
@@ -194,7 +195,13 @@ export default function ScriptLibraryDetailsPanel({
   const lastEditor = resolveLastEditorAttribution(script.activity, script.script?.updated_at)
   const latestRunActor = scriptRuns.length > 0 ? resolveRunByAttribution(scriptRuns[0]) : null
   const scenarioHref = (scenarioId: string) => {
-    const base = `#/new-test?scenarioId=${encodeURIComponent(scenarioId)}`
+    const base = `#/tests?view=builder&scenarioId=${encodeURIComponent(scenarioId)}`
+    return currentHash ? preserveWorkspaceScopeHref(base, currentHash) : base
+  }
+  const runHref = (run: TestSummary) => {
+    const status = resolveTestStatus(run)
+    const isTerminal = status === 'COMPLETE' || status === 'FAILED' || status === 'STOPPED' || status === 'ERROR' || status === 'COMPLETED' || status === 'ABORTED' || status === 'CANCELLED'
+    const base = isTerminal ? `#/report/${encodeURIComponent(run.id)}` : `#/test/${encodeURIComponent(run.id)}`
     return currentHash ? preserveWorkspaceScopeHref(base, currentHash) : base
   }
 
@@ -418,7 +425,7 @@ export default function ScriptLibraryDetailsPanel({
             <div className="cell-muted">
               {secretStatusState === 'loading'
                 ? 'Credential configuration is still being checked. This script is not considered ready until the check completes.'
-                : 'Credential configuration could not be verified. Retry the check or open Project secrets to configure values.'}
+                : 'Credential configuration could not be verified. Retry the check or open Shared assets → Secrets to configure values.'}
             </div>
             <div className="settings-inline-actions">
               {onConfigureSecrets && (
@@ -482,9 +489,17 @@ export default function ScriptLibraryDetailsPanel({
                     <li key={run.id} className="workspace-details-list-item">
                       <div className="workspace-details-list-main">
                         {onSelectRun ? (
-                          <button type="button" className="script-run-link" onClick={() => onSelectRun(run.id)}>
+                          <a
+                            href={runHref(run)}
+                            className="script-run-link"
+                            onClick={event => {
+                              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                              event.preventDefault()
+                              onSelectRun(run.id)
+                            }}
+                          >
                             {run.name}
-                          </button>
+                          </a>
                         ) : (
                           <strong>{run.name}</strong>
                         )}

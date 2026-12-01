@@ -120,8 +120,8 @@ export function DraftJSONReview({
       <summary>Review baseline vs current JSON</summary>
       {expanded && (
         <div className="utility-json-grid">
-          <div><strong>Review Baseline</strong>{previews?.baseline != null ? <pre>{previews.baseline}</pre> : <div className="utility-empty-state">Script too large to preview inline.</div>}</div>
-          <div><strong>Current Draft</strong>{previews ? <pre>{previews.current}</pre> : <div className="utility-empty-state">Script too large to preview inline.</div>}</div>
+          <div><strong>Review baseline</strong>{previews?.baseline != null ? <pre>{previews.baseline}</pre> : <div className="utility-empty-state">Script too large to preview inline.</div>}</div>
+          <div><strong>Current draft</strong>{previews ? <pre>{previews.current}</pre> : <div className="utility-empty-state">Script too large to preview inline.</div>}</div>
         </div>
       )}
     </details>

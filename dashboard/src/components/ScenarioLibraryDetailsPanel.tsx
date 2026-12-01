@@ -13,6 +13,7 @@ import { runtimeBrowserSettings } from './runtimeSettingsModel'
 import { dataPoolList, hostTargets, peakVUsers, resultCount } from './scenarioRowModels'
 import { formatDateTime } from '../utils/dateTime'
 import BadgeIcon from './ux/BadgeIcon'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 
 interface Props {
   scenario: StoredScenario | null
@@ -186,9 +187,23 @@ export default function ScenarioLibraryDetailsPanel({
           {canManageTests ? (
             <>
               {onNewRun && (
-                <button type="button" className="btn btn-sm btn-primary" disabled={!!scenario.archived_at} onClick={() => onNewRun(scenario.id)}>
-                  New run
-                </button>
+                scenario.archived_at ? (
+                  <button type="button" className="btn btn-sm btn-primary" disabled>
+                    New run
+                  </button>
+                ) : (
+                  <a
+                    href={preserveWorkspaceScopeHref(`#/new-test?scenarioId=${encodeURIComponent(scenario.id)}`, typeof window !== 'undefined' ? window.location.hash : '')}
+                    className="btn btn-sm btn-primary"
+                    onClick={event => {
+                      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                      event.preventDefault()
+                      onNewRun(scenario.id)
+                    }}
+                  >
+                    New run
+                  </a>
+                )
               )}
               <button
                 type="button"
@@ -320,7 +335,13 @@ export default function ScenarioLibraryDetailsPanel({
               return (
                 <li key={`${group.script_id}-${idx}`} className="workspace-details-list-item">
                   <div className="workspace-details-list-main">
-                    <strong>{scriptTitle}</strong>
+                    {group.script_id ? (
+                      <a href={preserveWorkspaceScopeHref(`#/scripts?mode=edit&scriptId=${encodeURIComponent(group.script_id)}`, typeof window !== 'undefined' ? window.location.hash : '')}>
+                        <strong>{scriptTitle}</strong>
+                      </a>
+                    ) : (
+                      <strong>{scriptTitle}</strong>
+                    )}
                     <span>
                       {[group.name && group.name !== scriptTitle ? group.name : '', `${group.vusers} VUsers`, group.protocol || '', group.role === 'observer' ? 'observer' : ''].filter(Boolean).join(' · ')}
                     </span>

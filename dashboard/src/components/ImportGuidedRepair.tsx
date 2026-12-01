@@ -111,7 +111,7 @@ export function ImportGuidedRepair({ script, projectId, disabled, disabledReason
       if (event.key !== 'Escape' || event.defaultPrevented) return
       const target = event.target as HTMLElement | null
       const section = target?.closest('.lr-issue-detail')
-      if (!section || target?.tagName === 'SELECT' || target?.closest('[role="dialog"], [aria-expanded="true"]')) return
+      if (!section || target?.tagName === 'SELECT' || target?.closest('dialog[open], [role="dialog"], [aria-expanded="true"]')) return
       const activeIssue = section.closest('.lr-issue-layout')?.querySelector<HTMLButtonElement>('.lr-issue-row[aria-pressed="true"]')
       if (!activeIssue || activeIssue.disabled) return
       const groupDetails = activeIssue.closest('details')

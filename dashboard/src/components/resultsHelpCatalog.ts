@@ -48,7 +48,7 @@ const RESULTS_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
   'release-filter': {
     id: 'release-filter',
     eyebrow: 'Filter',
-    title: 'Associated Release',
+    title: 'Associated release',
     summary:
       'Filter runs across releases in the active application, including unassigned runs or mapped remote releases.',
   },

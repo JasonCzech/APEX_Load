@@ -728,7 +728,7 @@ export function LoadComparisonPanel({
       ) : error ? (
         <div role="alert">
           {error}{' '}
-          <button type="button" onClick={() => setRetry((value) => value + 1)}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRetry((value) => value + 1)}>
             Retry
           </button>
         </div>

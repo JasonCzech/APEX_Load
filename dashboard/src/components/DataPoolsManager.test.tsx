@@ -1607,6 +1607,58 @@ describe('DataPoolsManager', () => {
     expect(container.querySelector('#settings-section-data-pools')?.textContent).toContain('1 shown')
     expect(container.querySelector('#settings-section-data-pools')?.textContent).toContain('0 rows')
   })
+
+  it('allows Save and leave to commit a pending CSV import draft and blocks when the import fails', async () => {
+    const pool = { id: 'pool-1', name: 'Customers', project_id: 'project-1', columns: ['customer_id'], created_at: '', updated_at: '' }
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [pool], count: 1 })
+    apiMock.getDataPool.mockResolvedValue({ data_pool: pool, rows: [], total: 0 })
+    apiMock.importDataPoolRows
+      .mockResolvedValueOnce({ dry_run: true, mode: 'append', columns: ['customer_id'], row_count: 1, sample_rows: [{ customer_id: 'C-1' }], warnings: [] })
+      .mockRejectedValueOnce(new Error('network timeout'))
+      .mockResolvedValueOnce({ mode: 'append', columns: ['customer_id'], imported: 1, total: 1, warnings: [] })
+
+    const leave = vi.fn()
+    function Probe() {
+      const runner = useNavigationGuardRunner()
+      return <button type="button" onClick={() => { void runner.runGuarded(leave) }}>Leave page</button>
+    }
+
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider>
+          <div id="settings-section-data-pools">
+            <TestDataSection project={projectContextMock.activeProject!} canManage={true} />
+          </div>
+          <Probe />
+        </NavigationGuardProvider>,
+      )
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const fileInput = container.querySelector('#settings-section-data-pools input[type="file"]') as HTMLInputElement
+    const file = new File(['customer_id\nC-1\n'], 'customers.csv', { type: 'text/csv' })
+    Object.defineProperty(fileInput, 'files', { value: [file], configurable: true })
+    await act(async () => { fileInput.dispatchEvent(new Event('change', { bubbles: true })) })
+    await flushPromises()
+    expect(container.textContent).toContain('Import preview')
+
+    const leaveBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Leave page')!
+    await act(async () => { leaveBtn.click() })
+    await act(async () => {
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Save changes')!.click()
+    })
+    await flushPromises()
+    expect(leave).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Network timeout')
+
+    await act(async () => { leaveBtn.click() })
+    await act(async () => {
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Save changes')!.click()
+    })
+    await flushPromises()
+    expect(leave).toHaveBeenCalledTimes(1)
+  })
 })
 
 async function setFieldValue(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) {

@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../hooks/apiClient'
 import { type Folder } from '../types'
 import BrunoImport from './BrunoImport'
+
+vi.unmock('./ux/DialogLayer')
 import { ImportDestinationContext } from './importDestinationContext'
 import { brunoDestinationFolderOptions } from './brunoFolderOptions'
 import { nativeReviewGuidance } from './brunoNativeReviewGuidance'
@@ -1330,7 +1332,7 @@ describe('BrunoImport', () => {
     })
     dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')
     expect(container.querySelector('[role="dialog"]')).toBeNull()
-    expect(dialog?.parentElement?.parentElement).toBe(document.body)
+    expect(dialog?.closest('.ux-dialog-layer')?.parentElement).toBe(document.body)
     expect(dialog?.getAttribute('aria-modal')).toBe('true')
     expect(dialog?.parentElement?.getAttribute('role')).toBe('presentation')
     expect(dialog?.parentElement?.hasAttribute('tabindex')).toBe(false)

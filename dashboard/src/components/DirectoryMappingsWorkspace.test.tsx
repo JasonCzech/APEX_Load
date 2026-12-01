@@ -41,12 +41,14 @@ it.each(['response', 'error'] as const)('ignores a superseded mapping page %s af
   document.body.append(container)
   const root = createRoot(container)
   const button = (label: string) => Array.from(container.querySelectorAll('button')).find(item => item.textContent === label)
+  const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
   try {
     await act(async () => root.render(<DirectoryMappingsWorkspace projects={[]} domains={[]} allowGlobal graphEnabled={false} />))
     expect(container.textContent).toContain('Deleted mapping')
     await act(async () => button('Load more mappings')!.click())
     expect(send).toHaveBeenNthCalledWith(2, '/auth/directory-mappings?cursor=original-cursor')
     await act(async () => button('Delete mapping')!.click())
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
     expect(send).toHaveBeenNthCalledWith(3, '/auth/directory-mappings/deleted-mapping', expect.objectContaining({ method: 'DELETE' }))
     expect(container.textContent).toContain('Retained mapping')
 
@@ -59,6 +61,7 @@ it.each(['response', 'error'] as const)('ignores a superseded mapping page %s af
     expect(container.textContent).not.toContain('Stale page failed.')
     expect(button('Load more mappings')).toBeUndefined()
   } finally {
+    confirmSpy.mockRestore()
     await act(async () => root.unmount())
     container.remove()
   }

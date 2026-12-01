@@ -63,7 +63,7 @@ test('[U01] sign in, build workspace, import, edit, launch, stop and retrieve th
   await page.getByRole('tab', { name: 'Evidence', exact: true }).click()
   await page.getByText('Raw evidence downloads', { exact: true }).click()
   const download = page.waitForEvent('download')
-  await page.getByRole('button', { name: 'Download Transactions JSONL' }).first().click()
+  await page.getByRole('button', { name: 'Download transactions JSONL' }).first().click()
   const downloaded = await download
   const path = await downloaded.path(); expect(path).not.toBeNull()
   expect((await stat(path!)).size).toBeGreaterThan(0)

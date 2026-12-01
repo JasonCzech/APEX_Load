@@ -2,7 +2,6 @@ import SecretBoundValuesEditor from './SecretBoundValuesEditor'
 import { boundValueDraftsIssue, toBoundValues, type BoundValueDraft } from './secretBoundValues'
 import DialogLayer from './ux/DialogLayer'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
 
 import { useApi } from '../hooks/useApi'
 import { ApiError } from '../hooks/apiClient'
@@ -579,7 +578,7 @@ export default function ScriptSecretBindingsDialog({
     }
   }
 
-  return createPortal((
+  return (
     <DialogLayer><div className="modal-overlay script-secret-bindings-overlay" {...dialogBackdropProps(onClose)}>
       <div
         ref={dialogRef}
@@ -674,7 +673,7 @@ export default function ScriptSecretBindingsDialog({
                       onValueChange={value => setValues(current => ({ ...current, [binding.name]: value }))}
                       nameReadOnly
                       nameLabel="Internal script reference"
-                      valueLabel="Secret Value"
+                      valueLabel="Secret value"
                       valueDisabled={busyName === binding.name}
                       valuePlaceholder="Enter once; it cannot be revealed later"
                       collapseReference
@@ -847,5 +846,5 @@ export default function ScriptSecretBindingsDialog({
         </div>
       </div>
     </div></DialogLayer>
-  ), document.body)
+  )
 }

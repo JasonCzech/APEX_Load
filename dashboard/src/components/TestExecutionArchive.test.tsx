@@ -488,13 +488,13 @@ describe('TestExecutionArchive', () => {
     expect(container.textContent).toContain('Region summary')
     expect(container.textContent).toContain('us-east')
     expect(container.querySelector('[data-testid="archive-by-network-profile"]')).toBeTruthy()
-    expect(container.textContent).toContain('Network Profile Summary')
+    expect(container.textContent).toContain('Network profile summary')
 
-    expect(container.textContent).toContain('SOAP Fault')
+    expect(container.textContent).toContain('SOAP fault')
     expect(container.textContent).toContain('SOAP 1.2')
     expect(container.textContent).toContain('Code: env:Sender')
     expect(container.textContent).toContain('Reason: Request validation failed')
-    expect(container.textContent).toContain('Summary Timeline')
+    expect(container.textContent).toContain('Summary timeline')
     expect(container.textContent).toContain(new Date('2026-05-14T20:00:00Z').toLocaleString(undefined, {
       year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
     }))
@@ -515,36 +515,36 @@ describe('TestExecutionArchive', () => {
     expect(container.textContent).toContain('2 tx · 0.00% err · avg 90.0 ms')
     expect(container.textContent).toContain('us-east / buyers / Checkout Flow / CreateOrder / soap:orders')
     expect(container.textContent).toContain('soap: orders')
-    expect(container.textContent).toContain('Run Provenance')
+    expect(container.textContent).toContain('Run provenance')
     expect(container.textContent).toContain('Target 2.0 TPS')
-    expect(container.textContent).toContain('Throughput Gap')
+    expect(container.textContent).toContain('Throughput gap')
     expect(container.textContent).toContain('3 missed target intervals')
     expect(container.textContent).toContain('Named transaction volume')
     expect(container.textContent).toContain('1 / 10 transactions')
     expect(container.textContent).toContain('Staged load')
     expect(container.textContent).toContain('1 group · 1 once-only')
     expect(container.textContent).toContain('buyers · 1 VUsers · init once')
-    expect(container.textContent).toContain('Completeness Score')
+    expect(container.textContent).toContain('Completeness score')
     expect(container.textContent).toContain('92% · needs review')
     expect(container.textContent).toContain('telemetry gaps')
     const metadataBoxes = Array.from(container.querySelectorAll('.archive-metadata-box'))
     expect(metadataBoxes.map(box => box.querySelector('h3')?.textContent)).toEqual([
       'Legacy telemetry classification',
-      'Schema Compatibility',
-      'Evidence Tiers',
-      'Run Provenance',
-      'Change Attribution',
+      'Schema compatibility',
+      'Evidence tiers',
+      'Run provenance',
+      'Change attribution',
     ])
     expect(container.textContent).toContain('1 healthy · 2 degraded · 0 breached')
     expect(container.textContent).toContain('Retained legacy mixed diagnostic classifications')
     expect(container.textContent).toContain('Legacy: degraded')
     expect(container.textContent).toContain('do not establish synchronized source clocks, complete wall-time coverage, exact run loss totals, or a telemetry CI verdict')
-    expect(container.textContent).toContain('Max Sample Age')
+    expect(container.textContent).toContain('Max sample age')
     expect(container.textContent).toContain('850ms')
-    expect(container.textContent).toContain('Schema Compatibility')
+    expect(container.textContent).toContain('Schema compatibility')
     expect(container.textContent).toContain('apexload.archive_report.v1')
     expect(container.textContent).toContain('standalone html')
-    expect(container.textContent).toContain('Evidence Tiers')
+    expect(container.textContent).toContain('Evidence tiers')
     expect(container.textContent).toContain('Summary')
     expect(container.textContent).toContain('present · 3')
     expect(container.textContent).toContain('External Metrics')
@@ -590,7 +590,7 @@ describe('TestExecutionArchive', () => {
     expect(container.textContent).toContain('Goal-oriented · 1 VUsers · 1m')
     expect(container.textContent).toContain('project-1 / release-7 / scenario-9')
     expect(container.textContent).toContain('Shakeout Enabled · Baseline Enabled')
-    expect(container.textContent).toContain('Change Attribution')
+    expect(container.textContent).toContain('Change attribution')
     expect(container.textContent).toContain('script-a, script-b')
     expect(container.textContent).toContain('perf-lab')
     expect(container.textContent).toContain('Browser runtime')
@@ -598,7 +598,7 @@ describe('TestExecutionArchive', () => {
     expect(container.textContent).toContain('Pinned')
     expect(container.textContent).toContain('APEXLOAD_SAMPLE_FLAG=enabled')
     expect(container.textContent).toContain('generator-1 · healthy · 50 available')
-    expect(container.textContent).toContain('Browser Metrics')
+    expect(container.textContent).toContain('Browser metrics')
     expect(container.textContent).toContain('Legacy action summaries')
     expect(container.textContent).toContain('UX Intelligence')
     expect(container.textContent).toContain('Unscored')
@@ -610,8 +610,8 @@ describe('TestExecutionArchive', () => {
     expect(container.textContent).toContain('Legacy threshold: 2500 ms to 4000 ms; weight 1/7.')
     const reportLink = container.querySelector('a[href="/api/v1/tests/test-1/report"]') as HTMLAnchorElement | null
     expect(reportLink).toBeTruthy()
-    expect(reportLink?.textContent).toContain('Download Report')
-    const browserDiagnosticsButton = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('Download Browser Diagnostics ZIP'))
+    expect(reportLink?.textContent).toContain('Download report')
+    const browserDiagnosticsButton = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('Download browser diagnostics ZIP'))
     expect(browserDiagnosticsButton).toBeTruthy()
     await act(async () => {
       browserDiagnosticsButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -625,8 +625,8 @@ describe('TestExecutionArchive', () => {
     expect(onDownloadArchiveArtifact).toHaveBeenCalledWith('transactions.jsonl')
     expect(container.textContent).toContain('Browser Device Breakdown (LCP / INP / CLS)')
     expect(container.textContent).toContain('Avg FCP')
-    expect(container.textContent).toContain('Engine Rollup')
-    expect(container.textContent).toContain('Platform Rollup')
+    expect(container.textContent).toContain('Engine rollup')
+    expect(container.textContent).toContain('Platform rollup')
     expect(container.textContent).toContain('Devices')
     expect(container.textContent).toContain('WebKit')
     expect(container.textContent).toContain('1 samples')
@@ -635,9 +635,9 @@ describe('TestExecutionArchive', () => {
     expect(container.textContent).toContain('iOS · WebKit · low tier')
     const archiveDeviceTierTexts = Array.from(container.querySelectorAll('.archive-browser-section .browser-device-tier')).map(node => node.textContent)
     expect(archiveDeviceTierTexts).toEqual(['1 samples', 'WebKit · 1 samples', 'iOS · WebKit · low tier'])
-    expect(container.textContent).toContain('Client Metrics')
+    expect(container.textContent).toContain('Client metrics')
     expect(container.textContent).toContain('iphone_se · iOS · WebKit · low tier')
-    expect(container.textContent).toContain('Navigation Waterfall')
+    expect(container.textContent).toContain('Navigation waterfall')
     expect(container.textContent).toContain('DOM content loaded: 180.0 ms')
     expect(container.textContent).toContain('DOM complete: 320.0 ms')
     expect(container.textContent).toContain('Load event: 340.0 ms')
@@ -825,8 +825,8 @@ describe('TestExecutionArchive', () => {
       )
     })
 
-    expect(container.textContent).toContain('Run Provenance')
-    expect(container.textContent).toContain('Metrics Interval')
+    expect(container.textContent).toContain('Run provenance')
+    expect(container.textContent).toContain('Metrics interval')
     expect(container.textContent).toContain('—')
   })
 
@@ -1153,8 +1153,8 @@ describe('TestExecutionArchive', () => {
       )
     })
 
-    expect(container.textContent).toContain('Engine Rollup')
-    expect(container.textContent).toContain('Platform Rollup')
+    expect(container.textContent).toContain('Engine rollup')
+    expect(container.textContent).toContain('Platform rollup')
     expect(container.textContent).toContain('Devices')
     expect(container.textContent).toContain('Browser Device Breakdown (LCP / INP / CLS)')
     expect(container.textContent).toContain('Series: LCP and INP on the left axis, CLS on the right axis.')
@@ -1347,7 +1347,7 @@ describe('TestExecutionArchive', () => {
       )
     })
 
-    expect(container.textContent).toContain('Server Telemetry')
+    expect(container.textContent).toContain('Server telemetry')
     expect(container.textContent).toContain('Server processing: 48.0 ms')
     expect(container.textContent).toContain('Transfer: 14.0 ms')
     expect(container.textContent).toContain('Serialization: 3.0 ms')
@@ -1358,12 +1358,12 @@ describe('TestExecutionArchive', () => {
     expect(container.textContent).toContain('Response size class: small')
     expect(container.textContent).toContain('Envelope overhead: 0.75 KB')
     expect(container.textContent).toContain('Stream: first event 125.0 ms / 7 events')
-	expect(container.textContent).toContain('Network Waterfall')
+	expect(container.textContent).toContain('Network waterfall')
 	expect(container.textContent).toContain('DNS')
 	expect(container.textContent).toContain('script')
 	expect(container.querySelector('[aria-label="Network waterfall"]')).not.toBeNull()
 
-    const serverTelemetryCard = Array.from(container.querySelectorAll('.archive-event-detail-card')).find(card => card.textContent?.includes('Server Telemetry'))
+    const serverTelemetryCard = Array.from(container.querySelectorAll('.archive-event-detail-card')).find(card => card.textContent?.includes('Server telemetry'))
     expect(serverTelemetryCard).toBeDefined()
     const openFullTextButton = Array.from(serverTelemetryCard?.querySelectorAll('button') ?? []).find(button => button.textContent?.includes('Open full text'))
     expect(openFullTextButton).toBeDefined()
@@ -1465,7 +1465,7 @@ describe('TestExecutionArchive', () => {
       )
     })
 
-    expect(container.textContent).toContain('Protocol Evidence')
+    expect(container.textContent).toContain('Protocol evidence')
     expect(container.textContent).toContain('database / db_query / failed / sqlite')
     expect(container.textContent).toContain('row_count')
     expect(container.textContent).toContain('row_count assertion failed')
@@ -1590,9 +1590,9 @@ describe('TestExecutionArchive', () => {
     })
 
     expect(container.textContent).toContain('SOAP operation summary')
-    expect(container.textContent).toContain('SOAP Fault Summary')
-    expect(container.textContent).toContain('SOAP Fault Trend')
-    expect(container.textContent).toContain('SOAP Payload Trend')
+    expect(container.textContent).toContain('SOAP fault summary')
+    expect(container.textContent).toContain('SOAP fault trend')
+    expect(container.textContent).toContain('SOAP payload trend')
     expect(container.textContent).toContain('CreateOrder')
     expect(container.textContent).toContain('CancelOrder')
     expect(container.textContent).toContain('All SOAP operations')
@@ -1648,8 +1648,8 @@ describe('TestExecutionArchive', () => {
 
     await renderArchiveView('report-assets')
 
-    expect(container.textContent).toContain('Download Report')
-    expect(container.textContent).toContain('Download Transactions JSONL')
+    expect(container.textContent).toContain('Download report')
+    expect(container.textContent).toContain('Download transactions JSONL')
     expect(container.textContent).not.toContain('Error patterns')
   })
 
@@ -1740,10 +1740,10 @@ describe('TestExecutionArchive', () => {
       const panel = Array.from(container.querySelectorAll('.archive-metadata-box')).find(node => node.querySelector('h3')?.textContent === title)
       return Array.from(panel?.querySelectorAll('.archive-compact-row') ?? []).find(node => node.querySelector('dt')?.textContent === label)?.querySelector('dd')?.textContent
     }
-    expect(value('Run Provenance', 'Scope')).toBe('Payments / Checkout / R26.4 / Peak hour')
-    expect(value('Change Attribution', 'Scripts')).toBe('browse, buy')
-    expect(value('Change Attribution', 'Scenario')).toBe('Peak hour')
-    expect(value('Change Attribution', 'Data')).toBe('browse data, buy data')
+    expect(value('Run provenance', 'Scope')).toBe('Payments / Checkout / R26.4 / Peak hour')
+    expect(value('Change attribution', 'Scripts')).toBe('browse, buy')
+    expect(value('Change attribution', 'Scenario')).toBe('Peak hour')
+    expect(value('Change attribution', 'Data')).toBe('browse data, buy data')
   })
   it('keeps short IDs on different scripts that share a name', async () => {
     const report = {
@@ -1753,7 +1753,7 @@ describe('TestExecutionArchive', () => {
       change_attribution: { script_revisions: ['aaaaaaaa-1111', 'bbbbbbbb-2222'], runtime_overrides: false },
     } as unknown as RunArchiveReport
     await renderArchiveView('report-metadata', report)
-    const panel = Array.from(container.querySelectorAll('.archive-metadata-box')).find(node => node.querySelector('h3')?.textContent === 'Change Attribution')
+    const panel = Array.from(container.querySelectorAll('.archive-metadata-box')).find(node => node.querySelector('h3')?.textContent === 'Change attribution')
     const scripts = Array.from(panel?.querySelectorAll('.archive-compact-row') ?? []).find(node => node.querySelector('dt')?.textContent === 'Scripts')
     expect(scripts?.querySelector('dd')?.textContent).toBe('login (aaaaaaaa), login (bbbbbbbb)')
   })

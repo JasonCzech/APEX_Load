@@ -363,7 +363,7 @@ describe('DashboardPage', () => {
     expect(container.textContent).not.toContain('Active Runs')
     expect(container.querySelector('.dash-release-panel.is-open')).toBeTruthy()
     expect(container.querySelector('button[aria-label="Collapse Release snapshot"]')?.getAttribute('aria-expanded')).toBe('true')
-    expect(container.textContent).toContain('Operations Activity')
+    expect(container.textContent).toContain('Operations activity')
     expect(container.textContent).toContain('Load generators ready')
     expect(container.querySelector('.dash-attention')).toBeNull()
     expect(container.querySelectorAll('.release-panel-stat-grid.shared .release-panel-stat')).toHaveLength(6)
@@ -392,14 +392,14 @@ describe('DashboardPage', () => {
     expect(performancePanelText).toContain('Baseline')
     expect(performancePanelText).toContain('Candidate')
     expect(performancePanelText).toContain('Measured values and changes at matching load')
-    expect(performancePanelText).not.toContain('SLA Breaches')
-    expect(performancePanelText).not.toContain('Avg Completeness')
+    expect(performancePanelText).not.toContain('SLA breaches')
+    expect(performancePanelText).not.toContain('Avg completeness')
     expect(performancePanelText).not.toContain('Max CPU')
-    expect(performancePanelText).not.toContain('Max Memory')
-    expect(performancePanelText).not.toContain('Telemetry Breaches')
+    expect(performancePanelText).not.toContain('Max memory')
+    expect(performancePanelText).not.toContain('Telemetry breaches')
     expect(container.textContent).toContain('Not available')
     expect(container.textContent).toContain('Export this comparison')
-    expect(container.textContent).toContain('View Results')
+    expect(container.textContent).toContain('View results')
     expect(container.textContent).not.toContain('Test Summary')
     expect(container.textContent).toContain('pixel_8 · Landscape · Touch enabled · Headless')
     expect(container.querySelector('[data-testid="release-trend-panel"]')).toBeNull()
@@ -411,7 +411,7 @@ describe('DashboardPage', () => {
     expect(container.querySelector('[data-testid="release-trend-panel"]')).toBeTruthy()
     expect(container.textContent).toContain('No archived runs yet for this release.')
 
-    clickButtonByText('API Health')
+    clickButtonByText('API health')
     expect(onNavigate).toHaveBeenCalledWith('monitoring')
 
     clickButtonByText('Payments Failure Drill failed')
@@ -430,7 +430,7 @@ describe('DashboardPage', () => {
     clickButtonByText('Completed')
     expect(onNavigate).toHaveBeenCalledWith('results')
 
-    clickButtonByText('Active Now')
+    clickButtonByText('Active now')
     expect(onSelectTest).toHaveBeenCalledWith('test-active')
 
     clickButtonByText('Release trend analysis')
@@ -444,7 +444,7 @@ describe('DashboardPage', () => {
 
     clickButtonByText('Active tests')
     expect(getTabByText('Active tests').getAttribute('aria-selected')).toBe('true')
-    expect(container.querySelector('.dash-release-panel.is-collapsed')).toBeTruthy()
+    expect(container.querySelector('.dash-release-panel.is-open')).toBeTruthy()
     expect(container.textContent).toContain('iphone_se · Portrait · Touch enabled · Headed')
 
     clickButtonByText('Aggregate TPS (active tests)')
@@ -592,12 +592,12 @@ describe('DashboardPage', () => {
 
     const panelText = releasePanelText()
     expect(panelText).toContain('Operations snapshot')
-    expect(panelText).toContain('Operations Activity')
+    expect(panelText).toContain('Operations activity')
     expect(panelText).toContain('Load generators ready')
     expect(panelText).toContain('2/2')
-    expect(panelText).toContain('WebSocket Clients')
-    expect(panelText).toContain('Pending Runs')
-    expect(panelText).not.toContain('Release Quality')
+    expect(panelText).toContain('WebSocket clients')
+    expect(panelText).toContain('Pending runs')
+    expect(panelText).not.toContain('Release quality')
 
     clickButtonByText('New run')
     expect(onNavigate).toHaveBeenCalledWith('new-test')
@@ -812,14 +812,14 @@ describe('DashboardPage', () => {
     await flushDashboard()
 
     const panelText = releasePanelText()
-    expect(panelText).toContain('Release Quality')
-    expect(panelText).toContain('SLA Breaches')
-    expect(panelText).toContain('Avg Completeness')
+    expect(panelText).toContain('Release quality')
+    expect(panelText).toContain('SLA breaches')
+    expect(panelText).toContain('Avg completeness')
     expect(panelText).toContain('Peak VUsers')
-    expect(panelText).toContain('Telemetry Breaches')
-    expect(panelText).toContain('Max Memory')
-    expect(panelText).toContain('Latest Outcome')
-    expect(panelText).not.toContain('Operations Activity')
+    expect(panelText).toContain('Telemetry breaches')
+    expect(panelText).toContain('Max memory')
+    expect(panelText).toContain('Latest outcome')
+    expect(panelText).not.toContain('Operations activity')
     expect(panelText).not.toContain('Load generators ready')
   })
 
@@ -961,7 +961,7 @@ describe('DashboardPage', () => {
     expect(container.querySelector('.dash-release-panel')).toBeTruthy()
     expect(currentTableRunNames()).toEqual(['Payments Failure Drill', 'Release Smoke', 'Checkout Archive'])
 
-    clickSortButton('Date / Time')
+    clickSortButton('Date / time')
     expect(currentTableRunNames()).toEqual(['Checkout Archive', 'Release Smoke', 'Payments Failure Drill'])
     clickSortButton('Status')
     expect(currentTableRunNames()).toEqual(['Release Smoke', 'Checkout Archive', 'Payments Failure Drill'])
@@ -1139,7 +1139,7 @@ describe('DashboardPage', () => {
     expect(card?.textContent).toContain('Checkout Multi')
     expect(card?.getAttribute('role')).not.toBe('button')
     expect(card?.querySelector('[role="button"] button')).toBeNull()
-    const openRun = card?.querySelector<HTMLButtonElement>('button[aria-label="Open live test Checkout Multi"]')
+    const openRun = card?.querySelector<HTMLAnchorElement>('a[aria-label="Open live test Checkout Multi"]')
     expect(openRun).toBeTruthy()
     const csvButton = card?.querySelector<HTMLButtonElement>('button[aria-label$="data as CSV"]')
     expect(csvButton).toBeTruthy()
@@ -1468,7 +1468,7 @@ describe('DashboardPage', () => {
 
     expect(activeTestsEmptyState).toBeDefined()
     expect(activeTestsEmptyState?.textContent).toContain('Start a scenario from the New run page')
-    const startButton = Array.from(activeTestsEmptyState?.querySelectorAll('button') || [])
+    const startButton = Array.from(activeTestsEmptyState?.querySelectorAll('a, button') || [])
       .find(button => button.textContent?.trim() === 'Start a new run')
     expect(startButton).toBeDefined()
     await act(async () => {
@@ -1787,12 +1787,12 @@ describe('DashboardPage', () => {
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
     await flushDashboard()
     expect(container.textContent).toContain('System health is stale')
-    expect(getButtonByText('API Health').textContent).toContain('Stale')
+    expect(getButtonByText('API health').textContent).toContain('Stale')
     expect(getButtonByText('Load generators ready').textContent).toContain('—')
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
     await flushDashboard()
     expect(container.textContent).not.toContain('System health is stale')
-    expect(getButtonByText('API Health').textContent).toContain('Healthy')
+    expect(getButtonByText('API health').textContent).toContain('Healthy')
   })
 
   it('distinguishes a loading report from unavailable comparison evidence', async () => {
@@ -1815,7 +1815,7 @@ describe('DashboardPage', () => {
     clickButtonByText('1 run missing archives')
     expect(currentTableRunNames()).toEqual(['Missing run'])
     expect(container.querySelector('.dashboard-run-details')?.textContent).toContain('publication progress unknown')
-    expect(container.querySelector('button[aria-label="View results for Missing run (missing)"]')).toBeTruthy()
+    expect(container.querySelector('a[aria-label="View results for Missing run (missing)"]')).toBeTruthy()
     expect(container.querySelector('[aria-label="Release readiness and attention"]')?.textContent).toContain('1 of 2')
     clickButtonByText('Clear filters')
     expect(currentTableRunNames()).toHaveLength(2)
@@ -1840,7 +1840,7 @@ describe('DashboardPage', () => {
   }
 
   function clickButtonInRow(row: Element, text: string) {
-    const button = Array.from(row.querySelectorAll<HTMLButtonElement>('button'))
+    const button = Array.from(row.querySelectorAll<HTMLElement>('button, a'))
       .find(element => element.textContent?.trim() === text)
     if (!button) {
       throw new Error(`Missing row button with text: ${text}`)
@@ -1888,7 +1888,7 @@ describe('DashboardPage', () => {
   }
 
   function getButtonByText(text: string) {
-    const button = Array.from(container.querySelectorAll('button')).find(element => element.textContent?.includes(text))
+    const button = Array.from(container.querySelectorAll<HTMLElement>('button, a')).find(element => element.textContent?.includes(text))
     if (!button) {
       throw new Error(`Missing button containing text: ${text}`)
     }

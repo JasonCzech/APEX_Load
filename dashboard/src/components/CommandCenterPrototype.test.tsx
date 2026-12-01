@@ -1728,7 +1728,7 @@ describe('CommandCenterPrototype', () => {
     expect(selectedGroupButtons?.[0].querySelector('.command-group-select-status-dot')).not.toBeNull()
     expect(Array.from(graphSidebar!.children).indexOf(graphSwitchPanel!)).toBeLessThan(Array.from(graphSidebar!.children).indexOf(rightRail!))
     expect(graphOptionsPanel).not.toBeNull()
-    expect(graphOptionsPanel?.textContent).toContain('Graph Configuration')
+    expect(graphOptionsPanel?.textContent).toContain('Graph configuration')
     expect(graphOptionsPanel?.textContent).not.toContain('Display Window')
     expect(graphDisplayOptions?.textContent).toContain('Layout')
     expect(graphDisplayOptions?.textContent).toContain('2x2')
@@ -3754,7 +3754,7 @@ describe('CommandCenterPrototype', () => {
   }
 
   function buttonNamed(name: string) {
-    const button = Array.from(container.querySelectorAll('button')).find(candidate => candidate.textContent?.includes(name))
+    const button = Array.from(container.querySelectorAll('button, a')).find(candidate => candidate.textContent?.includes(name))
     expect(button, `Expected button named ${name}`).toBeDefined()
     return button as HTMLButtonElement
   }

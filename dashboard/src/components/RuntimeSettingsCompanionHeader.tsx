@@ -42,9 +42,9 @@ export function RuntimeSettingsCompanionHeader(props: RuntimeSettingsCompanionHe
 
   return (
     <div className="script-json-sidebar-header">
-      <span className="script-json-sidebar-header-title">{title}</span>
+      <span className="script-json-sidebar-header-title sr-only">{title}</span>
       <TabList
-        className="script-json-sidebar-tabs"
+        className="script-json-sidebar-tabs ux-underline-tabs"
         role="tablist"
         aria-label={ariaLabel ?? (props.primaryTab ? `${title} companion panel` : 'Runtime settings companion panel')}
       >
@@ -56,7 +56,7 @@ export function RuntimeSettingsCompanionHeader(props: RuntimeSettingsCompanionHe
             role="tab"
             aria-selected={props.activeTab === 'primary'}
             aria-controls={props.activeTab === 'primary' ? `${effectivePrefix}-panel-primary` : undefined}
-            className={`script-json-sidebar-tab ${props.activeTab === 'primary' ? 'active' : ''}`}
+            className={`script-json-sidebar-tab ux-underline-tab ${props.activeTab === 'primary' ? 'active' : ''}`}
             onClick={() => handleSelect('primary')}
             tabIndex={props.activeTab === 'primary' ? 0 : -1}
           >
@@ -70,7 +70,7 @@ export function RuntimeSettingsCompanionHeader(props: RuntimeSettingsCompanionHe
           role="tab"
           aria-selected={props.activeTab === 'help'}
           aria-controls={!props.primaryTab || props.activeTab === 'help' ? `${effectivePrefix}-panel-help` : undefined}
-          className={`script-json-sidebar-tab ${props.activeTab === 'help' ? 'active' : ''}`}
+          className={`script-json-sidebar-tab ux-underline-tab ${props.activeTab === 'help' ? 'active' : ''}`}
           onClick={() => handleSelect('help')}
           tabIndex={props.activeTab === 'help' ? 0 : -1}
         >
@@ -83,7 +83,7 @@ export function RuntimeSettingsCompanionHeader(props: RuntimeSettingsCompanionHe
           role="tab"
           aria-selected={props.activeTab === 'agent'}
           aria-controls={!props.primaryTab || props.activeTab === 'agent' ? `${effectivePrefix}-panel-agent` : undefined}
-          className={`script-json-sidebar-tab ${props.activeTab === 'agent' ? 'active' : ''}`}
+          className={`script-json-sidebar-tab ux-underline-tab ${props.activeTab === 'agent' ? 'active' : ''}`}
           onClick={() => handleSelect('agent')}
           tabIndex={props.activeTab === 'agent' ? 0 : -1}
         >

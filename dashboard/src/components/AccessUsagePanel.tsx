@@ -244,7 +244,7 @@ export default function AccessUsagePanel({
       </p>
       {error ? (
         <p role="alert">
-          {error} <button type="button" onClick={() => setRevision((value) => value + 1)}>Retry usage</button>
+          {error} <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRevision((value) => value + 1)}>Retry usage</button>
         </p>
       ) : !data ? (
         <LoadingState inline what="usage" />

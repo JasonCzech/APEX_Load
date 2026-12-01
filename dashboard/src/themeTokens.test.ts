@@ -87,6 +87,42 @@ function hardcodedWhiteOnAccent(css: string, file: string): Array<{ file: string
   return findings
 }
 
+const DYNAMIC_INLINE_CSS_VARS = new Set([
+  'author-utility-requested',
+  'bottom-h',
+  'command-header-offset',
+  'command-right-rail-max-height',
+  'command-scroll-inset',
+  'command-shelf-height',
+  'dashboard-table-max-height',
+  'dashboard-zoom',
+  'dashboard-zoom-inverse',
+  'drawer-width',
+  'help-scroll-offset',
+  'help-sidebar-max-height',
+  'load-impact-alpha',
+  'lr-review-header-height',
+  'lr-review-navigation-height',
+  'outline-level',
+  'rail-w',
+  'room-to-pane-bottom',
+  'rr-inspector-header-h',
+  'section-nav-max-height',
+  'settings-right-rail-max-height',
+  'snapshot-preview-max-height',
+  'source-map-panels-room',
+  'source-map-panels-top',
+  'vars-w',
+  'window-end',
+  'window-start',
+  'workspace-table-max-height',
+])
+
+const componentSources = import.meta.glob<string>(
+  ['./**/*.tsx', '!./**/*.test.tsx'],
+  { query: '?raw', import: 'default', eager: true },
+)
+
 describe('dashboard theme tokens', () => {
   it('defines every CSS custom property that is used without a fallback', () => {
     const definitions = new Set<string>()
@@ -100,6 +136,38 @@ describe('dashboard theme tokens', () => {
     })
 
     expect(uses.filter(use => !definitions.has(use.name))).toEqual([])
+  })
+
+  it('defines every CSS custom property (even with fallbacks) or explicitly documents dynamic runtime variables', () => {
+    const definitions = new Set<string>()
+    const undefinedUses: Array<{ name: string; file: string }> = []
+
+    Object.entries(cssFiles).forEach(([, css]) => {
+      for (const match of css.matchAll(/--([\w-]+)\s*:/g)) definitions.add(match[1])
+    })
+
+    Object.entries(cssFiles).forEach(([file, css]) => {
+      for (const match of css.matchAll(/var\(--([\w-]+)[^)]*\)/g)) {
+        const name = match[1]
+        if (!definitions.has(name) && !DYNAMIC_INLINE_CSS_VARS.has(name)) {
+          undefinedUses.push({ name, file })
+        }
+      }
+    })
+
+    expect(undefinedUses).toEqual([])
+  })
+
+  it('forbids bare .btn elements without an explicit button variant in TSX components', () => {
+    const offenders: string[] = []
+    const bareBtn = /className=(?:"btn(?:\s+btn-(?:sm|lg|block|wide))*"|'btn(?:\s+btn-(?:sm|lg|block|wide))*')/
+    for (const [file, source] of Object.entries(componentSources)) {
+      const lines = source.split('\n')
+      lines.forEach((line, idx) => {
+        if (bareBtn.test(line)) offenders.push(`${file}:${idx + 1}: ${line.trim()}`)
+      })
+    }
+    expect(offenders).toEqual([])
   })
 
   it('does not hard-code white text on accent-token backgrounds', () => {

@@ -796,7 +796,7 @@ export default function RunReportPage({
         {(comparison.limitedSamples || comparison.differentObservedLoad || comparison.observedLoadUnknown) && <strong>Limited comparability: {[comparison.limitedSamples && 'insufficient sample evidence', comparison.differentObservedLoad && 'different observed load', comparison.observedLoadUnknown && 'observed load unavailable'].filter(Boolean).join('; ')}. Do not use the deltas alone as acceptance evidence.</strong>}
       </section>}
       <OrchestrationReturn testId={testId} />
-      <TabList className="run-report-areas" role="tablist" aria-label="Result sections">{areas.map((name,index) => <button key={name} type="button" role="tab" id={`result-tab-${reportSectionForArea(name)}`} aria-controls={area === name ? `result-panel-${reportSectionForArea(name)}` : undefined} aria-selected={area === name} tabIndex={area === name ? 0 : -1}
+      <TabList className="run-report-areas ux-underline-tabs" role="tablist" aria-label="Result sections">{areas.map((name,index) => <button key={name} type="button" role="tab" className={`ux-underline-tab${area === name ? ' active' : ''}`} id={`result-tab-${reportSectionForArea(name)}`} aria-controls={area === name ? `result-panel-${reportSectionForArea(name)}` : undefined} aria-selected={area === name} tabIndex={area === name ? 0 : -1}
         onClick={() => setArea(name)} onKeyDown={e => { const next = e.key === 'ArrowRight' ? (index+1)%areas.length : e.key === 'ArrowLeft' ? (index+areas.length-1)%areas.length : e.key === 'Home' ? 0 : e.key === 'End' ? areas.length-1 : -1; if(next >= 0){e.preventDefault();setArea(areas[next]);document.getElementById(`result-tab-${reportSectionForArea(areas[next])}`)?.focus()} }}>{name === 'Comparison' ? 'Baseline comparison' : name}</button>)}</TabList>
       <section role="tabpanel" id={`result-panel-${reportSectionForArea(area)}`} aria-labelledby={`result-tab-${reportSectionForArea(area)}`} className="run-report-area-content">
         {archiveModel.archiveLoading && <p role="status">Loading archived results…</p>}
@@ -882,7 +882,6 @@ export default function RunReportPage({
           <MessagingDiagnostics series={Object.entries(report?.by_action || {}).map(([name, stats]) => ({ name, messaging: stats.messaging }))} />
           <RunReportLLMPanel report={report?.llm ?? report?.llm_inference} />
           {test.project_id && <RunReportProjectPanels key={`${testId}-${test.project_id}`} testId={testId} projectId={test.project_id} history={timelineHistory} properties={Object.keys(report?.by_property || {}).sort()} canManage={canManageTests} />}
-          <RunAnnotations key={`annotations-${testId}`} testId={testId} startedAt={test.started_at} canEdit={canPublishConfluence} onAnnotationsChange={setTimelineAnnotations} reloadKey={annotationReload} />
         </>}
         {area === 'Diagnostics' && hasArchive && <>
           <RootCausePanel testId={testId} model={rootCause} report={report} history={timelineHistory} historyLoading={archiveSummariesLoading || archiveResourcesLoading}

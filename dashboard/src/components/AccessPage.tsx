@@ -10,6 +10,7 @@ import AccessUsagePanel from './AccessUsagePanel'
 import EmptyState from './ux/EmptyState'
 import FormField from './ux/FormField'
 import LoadingState from './ux/LoadingState'
+import ReturnBanner from './ux/ReturnBanner'
 import TabList from './ux/TabList'
 import { confirmAction } from './ux/confirmAction'
 import { handleTabKey } from './tabKeyboard'
@@ -37,6 +38,7 @@ import { SortHeader } from './SortHeader'
 import { type ConfiguredSettingEntry } from './accessConfiguredSummaryModel'
 import { isAccessWorkspaceView, resolveAccessFieldFromEventTarget } from './accessHelpCatalog'
 import AccessRightRail, { ACCESS_RIGHT_RAIL_COLLAPSED_KEY } from './AccessRightRail'
+import AuditEventDetailsCard from './AuditEventDetailsCard'
 import { type SelectedSettingTarget } from './settingsHelpCatalog'
 import { normalizeDashboardSystemSettings } from './settingsPageModel'
 import { useSettingFieldSelection } from './useSettingFieldSelection'
@@ -55,7 +57,7 @@ import {
   userBindingDraftFromBinding, bindingSignature, draftSignature, isValidUserBindingDraft, normalizedUserBindingDrafts, userStatusBadge,
   accountBadges, accountStatusKeys, bindingLabel, directoryBindingSource, userRoleList, userAccessLabels, userMatchesDomain,
   userMatchesProject, accountRoleList, accountAccessLabels, accountMatchesDomain, accountMatchesProject,
-  usageSummary, usageForUser, eventScopeLabel, eventResourceLabel, detailsSummary,
+  usageSummary, usageForUser,
 } from './accessUtils'
 
 const USER_PAGE_SIZE_OPTIONS = [25, 50, 100]
@@ -257,6 +259,7 @@ export default function AccessPage({
   canViewAudit: rawCanViewAudit = false,
   canManageProjects: rawCanManageProjects = false,
   effectiveAccessLoading = false,
+  returnTo,
   currentHash,
   summaryCounts,
   onCountsChange,
@@ -2628,7 +2631,7 @@ export default function AccessPage({
     if (!selectedUser) return null
     const selectedUsage = usageForUser(selectedUser, userBuckets)
     return (
-      <aside className="access-inspector access-panel" id="access-user-details" aria-label="Selected user details">
+      <section className="access-inspector access-panel" id="access-user-details" aria-label="Selected user details">
         <div className="access-panel-header">
           <div>
             <h3 ref={userInspectorHeadingRef} tabIndex={-1}>User details: {selectedUser.display_name || selectedUser.email || selectedUser.subject}</h3>
@@ -2694,7 +2697,7 @@ export default function AccessPage({
           <button className="btn btn-primary btn-sm" type="button" onClick={() => editUser(selectedUser)} disabled={accessMutationBusy || !canManageUserBindings}>Edit</button>
           {renderUserLifecycleButtons(selectedUser)}
         </div>
-      </aside>
+      </section>
     )
   }
 
@@ -2973,7 +2976,7 @@ export default function AccessPage({
     const roles = accountRoleList(selectedAccount)
     const accessLabels = accountAccessLabels(selectedAccount, projects, domains)
     return (
-      <aside className="access-inspector access-panel" id="access-account-details" aria-label="Selected service account details">
+      <section className="access-inspector access-panel" id="access-account-details" aria-label="Selected service account details">
         <div className="access-panel-header">
           <div>
             <h3>Account details</h3>
@@ -3007,7 +3010,7 @@ export default function AccessPage({
           </button>
           <button className="btn btn-ghost btn-sm access-danger-action" type="button" onClick={() => deleteAccount(selectedAccount)} disabled={accessMutationBusy || !canManageServiceAccounts}>Delete</button>
         </div>
-      </aside>
+      </section>
     )
   }
 
@@ -3053,7 +3056,7 @@ export default function AccessPage({
 
   const renderAccessReview = () => {
     if (accessReviewLoading) return <LoadingState inline what="access review" />
-    if (accessReviewError) return <div className="access-error" role="alert">{accessReviewError} <button type="button" onClick={() => void loadAccessReview()}>Retry access review</button></div>
+    if (accessReviewError) return <div className="access-error" role="alert">{accessReviewError} <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadAccessReview()}>Retry access review</button></div>
     if (!accessReview) return <EmptyState compact title="No access review data." />
     const { users: reviewUsers, service_accounts: reviewAccounts, stale_after_days } = accessReview
     return (
@@ -3121,23 +3124,14 @@ export default function AccessPage({
   const renderActivityInspector = () => {
     if (!selectedActivity) return null
     return (
-      <aside className="access-inspector access-panel" id="access-activity-details" aria-label="Selected activity event details">
-        <div className="access-panel-header">
-          <div>
-            <h3>Event details</h3>
-            <p>{selectedActivity.action}</p>
-          </div>
-        </div>
-        <span className={`access-status-badge ${selectedActivity.status === 'success' ? 'healthy' : 'warning'}`}>{selectedActivity.status}</span>
-        <dl className="access-detail-grid">
-          <div><dt>Time</dt><dd>{formatTimestamp(selectedActivity.created_at)}</dd></div>
-          <div><dt>Actor</dt><dd>{selectedActivity.actor_display_name || selectedActivity.actor_subject || selectedActivity.actor_type}</dd></div>
-          <div><dt>Actor type</dt><dd>{selectedActivity.actor_type}</dd></div>
-          <div><dt>Resource</dt><dd>{eventResourceLabel(selectedActivity)}</dd></div>
-          <div><dt>Scope</dt><dd>{eventScopeLabel(selectedActivity, projects, domains)}</dd></div>
-          <div><dt>Details</dt><dd>{detailsSummary(selectedActivity.details)}</dd></div>
-        </dl>
-      </aside>
+      <AuditEventDetailsCard
+        id="access-activity-details"
+        event={selectedActivity}
+        projects={projects}
+        domains={domains}
+        ariaLabel="Selected activity event details"
+        className="access-inspector"
+      />
     )
   }
 
@@ -3167,6 +3161,7 @@ export default function AccessPage({
         canAccessSecurityPolicies={canAccessSecurityPolicies ?? Boolean(canManageSystem || canManageProjects)}
       />
       <div className="section-layout-main" ref={accessMainCallbackRef}>
+      <ReturnBanner returnTo={returnTo} owner="access" />
       <div className="page-header">
         <div>
           <h2>Access</h2>

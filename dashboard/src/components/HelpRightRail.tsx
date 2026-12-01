@@ -48,6 +48,7 @@ export type HelpRightRailMode =
       selectedCategory: string
       onSelectCategory: (category: string) => void
       onDownloadOpenApi: () => void
+      downloadDisabled?: boolean
       downloadStatus: string
       accessSummary: { accessible: number; total: number; loaded: boolean; error: boolean }
     }
@@ -495,7 +496,12 @@ export default function HelpRightRail({ collapsed, onToggleCollapsed, isDesktopW
               </div>
             </dl>
             <div className="help-rail-actions">
-              <button type="button" className="btn btn-secondary btn-sm" onClick={swaggerMode.onDownloadOpenApi}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={swaggerMode.downloadDisabled}
+                onClick={swaggerMode.onDownloadOpenApi}
+              >
                 Download OpenAPI spec
               </button>
               <span className="help-rail-status" role="status">{swaggerMode.downloadStatus}</span>

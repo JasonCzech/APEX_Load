@@ -6,6 +6,7 @@ import { targetOrigin } from './newTestPresentation'
 import { useScenarioScriptDetails } from './useScenarioScriptDetails'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 
 // assertionCount is undefined when the script's assertions were not verified.
 // documentCapture is the script's own page-timing setting, which a group's or
@@ -110,7 +111,7 @@ export default function NewTestReadiness({ scenario, projectId, scripts: storedS
   const refreshButton = <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRefresh(value => value + 1)}>Refresh review</button>
   const body = (
     <div className="new-test-readiness-body">
-      {!scripts ? <LoadingState what="script targets and assertions" inline /> : scripts.length === 0 ? <EmptyState compact title="No scripts assigned yet." hint="Assign scripts before reviewing targets and assertions." /> : <ul>{scripts.map(script => <li key={script.id}><strong>{script.name}</strong><p>{script.target}</p><p>{script.assertions}</p></li>)}</ul>}
+      {!scripts ? <LoadingState what="script targets and assertions" inline /> : scripts.length === 0 ? <EmptyState compact title="No scripts assigned yet." hint="Assign scripts before reviewing targets and assertions." /> : <ul>{scripts.map(script => <li key={script.id}><a href={preserveWorkspaceScopeHref(`#/scripts?mode=edit&scriptId=${encodeURIComponent(script.id)}`, typeof window !== 'undefined' ? window.location.hash : '')}><strong>{script.name}</strong></a><p>{script.target}</p><p>{script.assertions}</p></li>)}</ul>}
       <SubHeading>Response-time acceptance</SubHeading>
       <ul>{scenario.scripts.map(group => <li key={`${group.order}:${group.script_id}`}>{groupLabel(group)}: {group.transaction_response_time_sla_ms && group.transaction_response_time_sla_ms > 0 ? `transaction response-time SLA ${group.transaction_response_time_sla_ms} ms` : 'No group response-time SLA configured'}</li>)}</ul>
       <SubHeading>Data requirements</SubHeading>

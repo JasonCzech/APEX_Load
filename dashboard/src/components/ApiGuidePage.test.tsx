@@ -506,4 +506,23 @@ describe('Help documentation', () => {
       window.localStorage.removeItem('apexload.help.rightRailTab')
     }
   })
+
+  it('resolves every internal #/docs article link in dashboard sources to a cataloged article', async () => {
+    const modules = import.meta.glob<string>(
+      ['../**/*.{ts,tsx}', '!../**/*.test.{ts,tsx}', '!../test/**'],
+      { query: '?raw', import: 'default', eager: true },
+    )
+    const knownArticleIds = new Set(helpArticles.map(article => article.id))
+    const broken: string[] = []
+    for (const [file, source] of Object.entries(modules)) {
+      for (const match of source.matchAll(/#\/docs\?[^'"`\s)]*/g)) {
+        const query = match[0].slice('#/docs?'.length)
+        const article = new URLSearchParams(query).get('article')
+        if (article && !knownArticleIds.has(article)) {
+          broken.push(`${file}: ${article}`)
+        }
+      }
+    }
+    expect(broken).toEqual([])
+  })
 })

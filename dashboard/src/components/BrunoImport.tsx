@@ -7,7 +7,7 @@ import ImportReviewTabs, { type ImportReviewTab } from './ImportReviewTabs';
 import DialogLayer from './ux/DialogLayer';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider';
-import { createPortal } from 'react-dom';
+import { dialogBackdropProps } from './dialogBackdropProps';
 import { type Folder, type StoredScript } from '../types';
 import { type ScriptDefinition } from '../types/scripts';
 import { type BrunoCollectionItem, type BrunoInspectResponse, type BrunoNativeDiagnostic, type BrunoNativeScriptCandidate, type BrunoSecretRequirement, type BrunoSupportMatrixResponse, type CommitBrunoImportResponse, type CommitBrunoNativeBatchResponse, type SecretBindingRequirement, type SecretBindingSelection, } from '../types/scriptImports';
@@ -271,10 +271,7 @@ function BrunoNativeReviewDialog({ candidate, candidateSelected, requirementDest
     const dialogRef = useRef<HTMLElement | null>(null);
     const closeButtonRef = useRef<HTMLButtonElement | null>(null);
     useModalDialog({ dialogRef, initialFocusRef: closeButtonRef, onClose });
-    return createPortal(<DialogLayer><div className="modal-overlay bruno-native-review-overlay" role="presentation" onClick={event => {
-            if (event.target === event.currentTarget)
-                onClose();
-        }}>
+    return <DialogLayer><div className="modal-overlay bruno-native-review-overlay" {...dialogBackdropProps(onClose)}>
       <section ref={dialogRef} className="modal-content bruno-native-review-dialog" role="dialog" aria-modal="true" aria-labelledby="bruno-native-review-dialog-title" aria-describedby="bruno-native-review-dialog-source">
         <h2 className="sr-only">{candidateSelected ? 'Review imported script' : 'Preview detected script'}</h2>
         <header className="bruno-native-review-dialog-header">
@@ -355,15 +352,15 @@ function BrunoNativeReviewDialog({ candidate, candidateSelected, requirementDest
           </section>
         </div>
         <footer className="bruno-native-review-dialog-footer">
+          <button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>
           {onEdit && (
             <button type="button" className="btn btn-primary" onClick={() => { onClose(); onEdit(); }}>
               Open in Visual Editor
             </button>
           )}
-          <button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>
         </footer>
       </section>
-    </div></DialogLayer>, document.body);
+    </div></DialogLayer>;
 }
 function BrunoNativeSourceDialog({ candidate, importSessionId, projectId, loadSource, onClose, }: {
     candidate: BrunoNativeScriptCandidate;
@@ -391,10 +388,7 @@ function BrunoNativeSourceDialog({ candidate, importSessionId, projectId, loadSo
         });
         return () => { cancelled = true; };
     }, [candidate.candidate_id, candidate.source_path, importSessionId, loadSource, projectId]);
-    return createPortal(<DialogLayer><div className="modal-overlay bruno-native-review-overlay" role="presentation" onClick={event => {
-            if (event.target === event.currentTarget)
-                onClose();
-        }}>
+    return <DialogLayer><div className="modal-overlay bruno-native-review-overlay" {...dialogBackdropProps(onClose)}>
       <section ref={dialogRef} className="modal-content bruno-native-review-dialog bruno-native-source-dialog" role="dialog" aria-modal="true" aria-labelledby="bruno-native-source-dialog-title" aria-describedby="bruno-native-source-dialog-source">
         <h2 className="sr-only">Inspect source API</h2>
         <header className="bruno-native-review-dialog-header">
@@ -418,7 +412,7 @@ function BrunoNativeSourceDialog({ candidate, importSessionId, projectId, loadSo
           <button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>
         </footer>
       </section>
-    </div></DialogLayer>, document.body);
+    </div></DialogLayer>;
 }
 function SkippedFilesList({ files, total }: {
     files: ReadonlyArray<{ path: string; reason: string }>;
@@ -624,6 +618,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
     const credentialReviewRef = useRef<SecretBindingReviewHandle | null>(null);
     // Shared assets › Secrets open over the review, which keeps its place.
     const [secretsOpen, setSecretsOpen] = useState(false);
+  const [sharedAssetsSection, setSharedAssetsSection] = useState<'secrets' | 'test-data'>('secrets');
     const [committed, setCommitted] = useState<CommitBrunoImportResponse | null>(null);
     // Project secrets the saved scripts still need a value for: as the server
     // reported at save, or as re-checked for that save when Secrets closed.
@@ -2167,9 +2162,9 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                       {secretsStillUnset
                         ? <><p>Replay stays blocked until each of these has a value.</p><ul>{secretsStillUnset.map(name => <li key={name}><code>{name}</code></li>)}</ul></>
                         : <p>The saved scripts’ project secrets could not be checked. Open Secrets to confirm each one has a value before a run.</p>}
-                      {projectId && <button className="btn btn-secondary" type="button" onClick={() => setSecretsOpen(true)}>Open Secrets</button>}
+                      {projectId && <button className="btn btn-secondary" type="button" onClick={() => { setSharedAssetsSection('secrets'); setSecretsOpen(true); }}>Open Secrets</button>}
                     </section>)}
-                  {secretsOpen && projectId && <SharedAssetsDialog projectId={projectId} section="secrets" onClose={() => {
+                  {secretsOpen && projectId && <SharedAssetsDialog projectId={projectId} section={sharedAssetsSection} onClose={() => {
                     setSecretsOpen(false)
                     // Back in the review: the secrets as they are now.
                     if (committed)
@@ -2187,7 +2182,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
               </section>
 
               <section className="bruno-tab-panel" id="bruno-inspection-panel-data" hidden={activeInspectionTab !== 'data'}>
-                  {!committed && <BrunoDataReview key={inspection.import_session_id} candidates={selectedNativeCandidates} shared={inspection.shared_values} values={sharedValueSelections} onChange={setSharedValueSelections} bindings={inputBindings} onBindingsChange={handleInputBindingsChange} previous={inspection.previous_inputs} loadDataPools={loadDataPools} projectSecrets={projectSecrets} environments={inspection.result.environments} onInspect={setNativeSourceCandidateId} onCredentials={() => goToReviewTab('credentials')} disabled={loading || protectedSessionExpired}/>}
+                  {!committed && <BrunoDataReview key={inspection.import_session_id} candidates={selectedNativeCandidates} shared={inspection.shared_values} values={sharedValueSelections} onChange={setSharedValueSelections} bindings={inputBindings} onBindingsChange={handleInputBindingsChange} previous={inspection.previous_inputs} loadDataPools={loadDataPools} projectSecrets={projectSecrets} environments={inspection.result.environments} onInspect={setNativeSourceCandidateId} onCredentials={() => goToReviewTab('credentials')} onOpenSharedAssets={projectId ? section => { setSharedAssetsSection(section); setSecretsOpen(true); } : undefined} disabled={loading || protectedSessionExpired}/>}
                   {!committed && <BrunoGeneratedValues groups={generatedValueGroups} choices={generatedValueChoices} onChange={setGeneratedValueChoices} disabled={loading || protectedSessionExpired}/>}
               </section>
               {(['runtime', 'dsl', 'source'] as const).map(section => <section key={section} className="bruno-tab-panel" id={`bruno-inspection-panel-${section}`} hidden={activeInspectionTab !== section}>
