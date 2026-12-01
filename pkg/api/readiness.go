@@ -967,24 +967,34 @@ func (s *Server) metadataStoreReadiness(ctx context.Context) SystemReadinessChec
 			Details: details,
 		}
 	}
+	status := s.wrappingKey.checkStatus()
+	if status.walking {
+		// The controller does not contend until its walk of every store
+		// concludes: a check in progress, not a refusal. Not ready, so a
+		// rolling update waits for it instead of terminating the controllers
+		// that lead (or may) while the new ones cannot. Liveness
+		// (/api/v1/system/health) is unaffected.
+		details["reason"] = "wrapping_key_checking_sealed_data"
+		message := "this controller's wrapping key opened none of the installation's sealed data sampled so far, and is reading every store before it records the first wrapping key canary; it does not contend for execution leadership until that completes"
+		if s.runner != nil && s.runner.continuityKeyWrapper == nil {
+			details["reason"] = "wrapping_key_requirement_checking"
+			message = "this controller has no wrapping key and is reading every store for sealed data; it does not contend for execution leadership until that completes"
+		}
+		return SystemReadinessCheck{
+			Name:    "metadata_store",
+			Status:  readinessStatusNotReady,
+			Message: message + rebindNote,
+			Details: details,
+		}
+	}
 	// Degraded conditions, most urgent first; the reason is the first that
 	// applies, and its message names the others.
-	status := s.wrappingKey.checkStatus()
 	type degradation struct{ reason, message string }
 	var degraded []degradation
 	if s.wrappingKey.rebindRequested() {
 		// The override is for one start; left set it would let a later
 		// misconfigured start replace the installation's key canaries.
 		degraded = append(degraded, degradation{"wrapping_key_rebind_set", wrappingKeyRebindEnvVar + " is set; unset it"})
-	}
-	if status.walking {
-		// The controller does not contend until its walk of every store
-		// concludes: a check in progress, not a refusal.
-		if s.runner != nil && s.runner.continuityKeyWrapper == nil {
-			degraded = append(degraded, degradation{"wrapping_key_requirement_checking", "this controller has no wrapping key and is reading every store for sealed data; it does not contend for execution leadership until that completes"})
-		} else {
-			degraded = append(degraded, degradation{"wrapping_key_checking_sealed_data", "this controller's wrapping key opened none of the installation's sealed data sampled so far, and is reading every store before it records the first wrapping key canary; it does not contend for execution leadership until that completes"})
-		}
 	}
 	if status.unverified {
 		// The key service could not be reached for the transient grace: the

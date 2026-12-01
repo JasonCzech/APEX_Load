@@ -781,18 +781,24 @@ installation with no canary yet rotated its key earlier and then dropped the old
 key: items sealed once and never sealed again (a project's business key, a
 cluster or cloud connection credential not edited since, a secret not changed
 since) still need the old key, and if a check's sample holds only such items
-nothing opens. The controller rechecks every 30 seconds, each time with the
-walking windows further on, so when items sealed under its key exist anywhere in
-a sampled store (a secret or connection credential written since the rotation,
-a project, live table or session created since), a recheck reaches them and the
-key is accepted; in a large store this can take a while (1024 rows per store per
-recheck; for run live tables 256 on PostgreSQL, 16 on SQLite).
+nothing opens. Once a check has first found such data, the controller takes the
+rest of the walk in progress at the walk's pace (the next step 50 milliseconds
+later, each step with the walking windows further on), so when items sealed
+under its key exist anywhere in a sampled store (a secret or connection
+credential written since the rotation, a project, live table or session created
+since), the walk reaches them and the key is accepted in minutes even in a large
+store (1024 rows per store per step; for run live tables 256 on PostgreSQL, 16
+on SQLite). Once that walk has read every store to its end without opening
+anything, the controller rechecks every 30 seconds, one step per recheck (a
+controller contending unverified, below, backs off from every 30 seconds to
+every 4 minutes). A restart starts the walk over.
 
 A key that opens nothing records the first canary only once the controller has
 read every store to its end, since it started, with nothing sealed found: a
 check whose windows happen to hold no sealed item proves nothing. Until then the
-controller does not contend and reports `degraded` (`reason:
-wrapping_key_checking_sealed_data`), taking the next step of the walk 50
+controller does not contend and reports `not_ready` (`reason:
+wrapping_key_checking_sealed_data`; see the rolling-update note below), taking
+the next step of the walk 50
 milliseconds later (each step is one bounded read per store, so a store of N
 rows takes about N/1024 steps; run live tables N/256 on PostgreSQL, N/16 on
 SQLite). An installation with nothing sealed is read in one step, and its first
@@ -864,7 +870,9 @@ sealed found. The steps follow one another 50 milliseconds apart, each a
 bounded read through an index, so an installation with large stores takes
 longer to conclude (a store of N rows takes about N/1024 steps; run live tables
 N/256 on PostgreSQL, N/16 on SQLite); meanwhile the controller reports
-`degraded` (`reason: wrapping_key_requirement_checking`). What stored runs
+`not_ready` (`reason: wrapping_key_requirement_checking`). Nothing records the
+conclusion: every start of a controller without a key walks again (a recorded
+conclusion would hide sealed data written after it). What stored runs
 sealed is counted at the first step and at the step that completes the walk.
 One sealed item is enough, so a step stops at the first store whose windows
 hold one; the controller then refuses, and its next check, 30 seconds later,
@@ -959,11 +967,11 @@ confirm they stopped.
 The `metadata_store` check reports one reason. `not_ready` reasons, in order:
 `wrapping_key_configuration_invalid`, `wrapping_key_unverified_sealed_data`,
 `wrapping_key_refused`, `wrapping_key_missing`, `wrapping_key_requirement_unknown`,
-`wrapping_key_mismatch`; while
+`wrapping_key_mismatch`, then `wrapping_key_checking_sealed_data` or
+`wrapping_key_requirement_checking` (a walk of the stores before contending, by
+a controller with or without a key); while
 `APEXLOAD_WRAPPING_KEY_REBIND` is set their message says so as well. `degraded`
 reasons, in order: `wrapping_key_rebind_set`,
-`wrapping_key_checking_sealed_data` or `wrapping_key_requirement_checking` (a
-walk of the stores before contending, by a controller with or without a key),
 `wrapping_key_unverified`,
 `wrapping_key_refused` (a refusal seen while contending or leading) or else
 `wrapping_key_unreachable`, `wrapping_key_canary_set_full`,
@@ -972,6 +980,22 @@ message names every one that applies. `wrapping_key_refused` is therefore
 `not_ready` for a controller the start-up check or the background recheck keeps
 from contending, and `degraded` for one that contends or leads (the periodic
 check, or a recheck while leading).
+
+**Rolling updates and the walk.** A `not_ready` answer is HTTP 503 on
+`/api/v1/system/readiness`, the controllers' Kubernetes readiness probe in the
+shipped manifests and Helm chart (liveness and the Helm startup probe use
+`/api/v1/system/health`, which the walk does not affect). A controller that is
+still walking the stores (`wrapping_key_checking_sealed_data` or
+`wrapping_key_requirement_checking`) is therefore not Ready, and a rolling
+update does not terminate the old controllers, the leader among them, until a
+new one has finished its walk and contends. Every start of a controller without
+a key walks again, and so does a keyed controller's first start on an
+installation with no canary (for example when a key is first added to an
+installation that ran without one), so on an installation with large stores a
+rollout step can take minutes: raise the Deployment's `progressDeadlineSeconds`
+(and any `helm --wait` timeout) above the walk's duration if a rollout is
+reported as stalled. If every controller restarts at once, none is Ready, and
+none leads, until the first walk completes.
 
 Once a controller contends, it seals and opens a random value with its active key
 every 5 minutes (two key-service calls). While that fails (the key service
