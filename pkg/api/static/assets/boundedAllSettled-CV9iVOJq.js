@@ -1,0 +1,1 @@
+async function e(e,t,n=6){let r=Array(e.length),i=Number.isFinite(n)?Math.floor(n):1,a=Math.min(e.length,Math.max(1,i)),o=0,s=async()=>{for(;o<e.length;){let n=o;o+=1;try{r[n]={status:`fulfilled`,value:await t(e[n],n)}}catch(e){r[n]={status:`rejected`,reason:e}}}};return await Promise.all(Array.from({length:a},()=>s())),r}export{e as t};
