@@ -421,7 +421,7 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 	if ctx.Err() != nil {
 		return false
 	}
-	requestStartedAt := l.now()
+	requestStartedAt := l.clock()
 	l.mu.Lock()
 	current := l.leader.Load() && l.pendingLoss == 0 && !l.reconciling.Load() &&
 		l.durableGeneration == generation && l.leaseOwnerID == owner && !l.leaseExpiredLocked(requestStartedAt)

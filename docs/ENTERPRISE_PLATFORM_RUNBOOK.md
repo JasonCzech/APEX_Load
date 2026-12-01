@@ -194,19 +194,27 @@ lease would expire usually leaves the term in place. A renewal attempt that
 hangs instead, for example on a pooled connection left dead by a PostgreSQL
 failover whose old address now drops packets, is given up after 5 seconds
 (longer on a database link whose recent renewals were slow), its connection
-and the lease pool's other idle connections are discarded, and the retry 2
-seconds later opens a new one with the rest of the lease (13 seconds), so a
-database that answers new connections keeps the lease. Because the retry has
-the rest of the lease, a database link that suddenly becomes slow also keeps
-it, as long as one renewal takes less than about 13 seconds; once a slow
-renewal has completed, later renewals are given at least four times as long
-(all the time their lease has left, on a link slower than about 4 seconds).
-Two hung attempts in a row lose the lease, since the retry is the last
-attempt; a second dead pooled connection does not cause that, because it is
-discarded with the first. Opening a connection for a renewal is bounded on its
+is closed, and the retry 2 seconds later gets the rest of the lease (13
+seconds). The retry runs on the lease pool's other connection if one is open
+and it answers a check within the connection bound below (5 seconds); one
+that does not answer, because the failover left it dead too, is closed at
+that bound and the retry opens a new connection. So a database that answers
+new connections keeps the lease. A database that suddenly becomes slow keeps
+it too when the retry can run on the pool's other connection and one renewal
+takes less than about 13 seconds; that connection is open only while lease
+calls have recently overlapped, though, so usually the retry has to open a
+new connection, and then it keeps the lease only if the connection opens
+within its bound and the renewal still fits in what is left (see below).
+Once a slow renewal has completed, later renewals are given at least four
+times as long (all the time their lease has left, on a link slower than about
+4 seconds). Two hung attempts in a row lose the lease, since the retry is the
+last attempt; a second dead pooled connection does not cause that, because
+the check gives it up within the bound. Opening a connection for a renewal is bounded on its
 own: the host name lookup, which is made afresh for every connection, by 5
-seconds (or four times the slowest recent renewal on a slow link), and the
-connection to each address it finds by the same again. So
+seconds (or four times the slowest recent renewal on a slow link; after a
+renewal given up, at least as long as that renewal ran, unless opening a
+connection has failed since), and the connection to each address it finds by
+the same again. So
 a retry whose new connection hangs after a failover, because a DNS answer
 still names the old address (cluster DNS such as CoreDNS can cache it for up
 to 30 seconds) or a virtual IP or Service endpoint has not moved yet, fails
@@ -230,9 +238,11 @@ first hangs, the second is first tried about 22 seconds into the lease, again
 at about 27 seconds only if that try failed at once, and not by the retry at
 29 seconds, whose last second goes to the first address: about one try at
 the new primary per lease. A `connect_timeout` in the database URL longer than the bound is
-lowered to it for the lease connections; a shorter one is kept. A link that
-suddenly becomes so slow that opening a connection takes more than 5 seconds
-loses the lease after a renewal is given up, and so does a renewal whose new
+lowered to it for the lease connections; a shorter one is kept. A database
+that suddenly becomes so slow that opening a connection takes more than 5
+seconds loses the lease after a renewal is given up unless the retry can run
+on the pool's other connection; so do a database at `max_connections`, which
+refuses every new connection, and a renewal whose new
 connection's host name lookup needs the DNS client's second try (5 seconds
 each), for example after a dropped DNS packet with Kubernetes' `ndots:5`
 search list; the next renewal tries again. A controller that does not lead

@@ -518,3 +518,118 @@ func startLeaseTestListener(t *testing.T, closeAtOnce bool) *leaseTestListener {
 	})
 	return l
 }
+
+// fakePooledLeaseConn is a pooled lease connection for checkPooled: its ping
+// answers after delay, or hangs until its context ends (dead).
+type fakePooledLeaseConn struct {
+	dead   bool
+	delay  time.Duration
+	pinged atomic.Int32
+	closed atomic.Bool
+}
+
+func (c *fakePooledLeaseConn) Ping(ctx context.Context) error {
+	c.pinged.Add(1)
+	if c.dead {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	select {
+	case <-time.After(c.delay):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (c *fakePooledLeaseConn) Close(ctx context.Context) error {
+	if ctx.Err() == nil {
+		return errors.New("closed with a context that can still wait")
+	}
+	c.closed.Store(true)
+	return nil
+}
+
+// A lease call given up (markGivenUp) no longer discards the lease pool's
+// other connections; each one last taken before it is checked when a call
+// takes it, within the call's connect bound: (a) one left dead by a failover
+// is closed at that bound and the call is told to ping, which fails at once
+// on the closed connection, so database/sql discards it and the call dials;
+// (b, c) a healthy one, on a database that is merely slow or refuses new
+// connections, answers and is the call's without another ping. A connection
+// taken since, or any connection before a call was given up, gets pgx's own
+// rule (a ping when idle for over a second) and is not pinged here.
+func TestLeaseConnectorChecksPooledConnectionsAfterACallGivenUp(t *testing.T) {
+	connector := &leaseConnector{}
+	ctx := WithSchedulerLeaseConnectTimeout(context.Background(), 100*time.Millisecond)
+
+	// Before any call was given up: pgx's rule, no ping here.
+	for _, tc := range []struct {
+		idle time.Duration
+		want bool
+	}{{idle: 500 * time.Millisecond, want: false}, {idle: 2 * time.Second, want: true}} {
+		conn := &fakePooledLeaseConn{dead: true}
+		if got := connector.checkPooled(ctx, tc.idle, conn); got != tc.want || conn.pinged.Load() != 0 || conn.closed.Load() {
+			t.Fatalf("idle %v before a call given up = %v (pinged %d, closed %v), want %v without a ping", tc.idle, got, conn.pinged.Load(), conn.closed.Load(), tc.want)
+		}
+	}
+
+	connector.markGivenUp()
+	acrossTheCut := leaseClockNow() + time.Hour // last taken before the call given up
+
+	// (a) Dead: closed at the connect bound, and the call told to ping.
+	dead := &fakePooledLeaseConn{dead: true}
+	started := time.Now()
+	if !connector.checkPooled(ctx, acrossTheCut, dead) {
+		t.Fatal("a dead pooled connection was handed to the call")
+	}
+	if elapsed := time.Since(started); elapsed < 100*time.Millisecond || elapsed > 2*time.Second {
+		t.Fatalf("dead pooled connection checked for %v, want about the 100ms connect bound", elapsed)
+	}
+	if !dead.closed.Load() {
+		t.Fatal("the dead pooled connection was not closed")
+	}
+
+	// (b, c) Healthy, if slow: handed to the call, not closed, not pinged
+	// again.
+	healthy := &fakePooledLeaseConn{delay: 30 * time.Millisecond}
+	if connector.checkPooled(ctx, acrossTheCut, healthy) || healthy.closed.Load() || healthy.pinged.Load() != 1 {
+		t.Fatalf("healthy pooled connection: pinged %d, closed %v; want it kept after one ping", healthy.pinged.Load(), healthy.closed.Load())
+	}
+
+	// The check is bounded by the call's own deadline too.
+	short, cancel := context.WithTimeout(WithSchedulerLeaseConnectTimeout(context.Background(), time.Hour), 50*time.Millisecond)
+	defer cancel()
+	dead = &fakePooledLeaseConn{dead: true}
+	started = time.Now()
+	if !connector.checkPooled(short, acrossTheCut, dead) || !dead.closed.Load() {
+		t.Fatal("a dead pooled connection was not given up at the call's deadline")
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("dead pooled connection checked for %v, past the call's 50ms deadline", elapsed)
+	}
+
+	// Taken since the call given up: pgx's rule again.
+	time.Sleep(20 * time.Millisecond)
+	taken := &fakePooledLeaseConn{dead: true}
+	if connector.checkPooled(ctx, 10*time.Millisecond, taken) || taken.pinged.Load() != 0 {
+		t.Fatalf("connection taken after the call given up was checked (pinged %d)", taken.pinged.Load())
+	}
+}
+
+// Only the execution lease's reserved pool records a call given up.
+func TestMarkLeaseCallGivenUp(t *testing.T) {
+	connector := &leaseConnector{}
+	db := &storeDB{leaseDB: &storeDB{leaseConnector: connector}}
+	db.markLeaseCallGivenUp("scenario-scheduler")
+	if connector.givenUpAt.Load() != 0 {
+		t.Fatal("another lease's call given up was recorded on the execution lease pool")
+	}
+	db.markLeaseCallGivenUp(ExecutionLeaseName)
+	if connector.givenUpAt.Load() == 0 {
+		t.Fatal("the execution lease call given up was not recorded")
+	}
+	(&storeDB{}).markLeaseCallGivenUp(ExecutionLeaseName) // no lease pool (SQLite): nothing to do
+	var none *storeDB
+	none.markLeaseCallGivenUp(ExecutionLeaseName)
+}

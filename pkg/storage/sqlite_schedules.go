@@ -1627,30 +1627,29 @@ func (s *SQLiteStore) TryAcquireSchedulerLeaseTermContext(ctx context.Context, n
 	if s.db.dialect == storeDialectPostgres {
 		acquired, lease, err := s.tryAcquireSchedulerLeaseTermPostgres(ctx, name, ownerID, ttl)
 		if err != nil && ctx.Err() != nil {
-			s.db.discardIdleLeaseConnections(name)
+			s.db.markLeaseCallGivenUp(name)
 		}
 		return acquired, lease, err
 	}
 	return s.tryAcquireSchedulerLeaseTermSQLite(ctx, name, ownerID, ttl)
 }
 
-// discardIdleLeaseConnections closes the idle connections of the reserved
-// execution lease pool after a lease call that ran out of time. That call's
-// own connection is already discarded (pgx closes a connection whose
-// statement its context interrupted, and database/sql drops it), but an idle
-// one may be just as dead: a database failover that black-holes the old
-// address leaves every connection open to it hanging, and the pool holds up
-// to postgresLeasePoolConns. The caller's retry (the execution leader retries
-// a renewal attempt given up at its bound once, with the rest of its term)
-// then opens a fresh connection instead of hanging on the next dead one.
-// Other pools and SQLite are left alone; a lease call in flight keeps its
-// connection.
-func (db *storeDB) discardIdleLeaseConnections(name string) {
-	if db == nil || db.leaseDB == nil || db.leaseDB.db == nil || name != ExecutionLeaseName {
+// markLeaseCallGivenUp records, for the reserved execution lease pool, a
+// lease call that ran out of time. That call's own connection is already
+// discarded (pgx closes a connection whose statement its context
+// interrupted, and database/sql drops it). The pool's other connections are
+// kept: each one taken by a later call is first checked within that call's
+// connect bound (leaseConnector.checkPooled), so a connection left dead by a
+// failover is discarded before the caller's retry (the execution leader
+// retries a renewal attempt given up at its bound once, with the rest of its
+// term) can hang on it, while a healthy one, on a database that is only slow
+// or refuses new connections (max_connections), stays the retry's. Other
+// pools and SQLite are left alone.
+func (db *storeDB) markLeaseCallGivenUp(name string) {
+	if db == nil || db.leaseDB == nil || db.leaseDB.leaseConnector == nil || name != ExecutionLeaseName {
 		return
 	}
-	db.leaseDB.db.SetMaxIdleConns(0)
-	db.leaseDB.db.SetMaxIdleConns(postgresLeasePoolConns)
+	db.leaseDB.leaseConnector.markGivenUp()
 }
 
 // postgresSchedulerLeaseUpsert acquires or renews the lease in one autocommit
