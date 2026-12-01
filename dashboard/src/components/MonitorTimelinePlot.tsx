@@ -3,6 +3,7 @@ import SeriesChartExport from './SeriesChartExport'
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
 import type { MetricsHistoryPoint } from '../types'
 import type { AnalysisPoint } from '../types/analysis'
+import { chartTooltipContentStyle, chartTooltipLabelStyle } from './chartTooltipTheme'
 import { buildMonitorTimelineRows, latestMonitorQueryAggregate, monitorLoadOverlays, type MonitorLoadOverlay, type MonitorTimelineRow } from './monitorTimelineModel'
 
 export default function MonitorTimelinePlot({ points, history, window, runId, selection }: { points: AnalysisPoint[]; history: MetricsHistoryPoint[]; window?: { from: string; to: string }; runId?: string; selection?: Record<string, unknown> }) {
@@ -34,7 +35,7 @@ export default function MonitorTimelinePlot({ points, history, window, runId, se
         <XAxis dataKey="time" type="number" domain={['dataMin', 'dataMax']} tickFormatter={value => new Date(value).toLocaleTimeString()} />
         <YAxis yAxisId="monitor" unit={points[0]?.unit ? ` ${points[0].unit}` : undefined} />
         <YAxis yAxisId="load" orientation="right" unit={` ${load.unit}`} />
-        <Tooltip labelFormatter={value => new Date(Number(value)).toISOString()} />
+        <Tooltip labelFormatter={value => new Date(Number(value)).toISOString()} contentStyle={chartTooltipContentStyle} labelStyle={chartTooltipLabelStyle} />
         <Line name={points[0]?.metric_name || 'Monitor'} isAnimationActive={false} data={rows.filter(row => 'monitor' in row)} yAxisId="monitor" dataKey="monitor" stroke="var(--chart-1)" dot={false} connectNulls={false} />
         <Line name={load.label} isAnimationActive={false} data={rows.filter(row => 'load' in row)} yAxisId="load" dataKey="load" stroke="var(--chart-2)" dot={false} connectNulls={false} />
       </LineChart></ResponsiveContainer>

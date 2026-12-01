@@ -307,14 +307,14 @@ function formatServerTelemetryBlock(telemetry: NonNullable<TransactionEvent['ser
 }
 
 function formatProtocolEvidenceSummary(evidence?: TransactionEvent['protocol_evidence']): string {
-  if (!evidence) return 'Protocol Evidence'
+  if (!evidence) return 'Protocol evidence'
   const parts = [
     evidence.protocol,
     evidence.operation,
     evidence.status,
     evidence.target,
   ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-  return parts.length > 0 ? parts.join(' / ') : 'Protocol Evidence'
+  return parts.length > 0 ? parts.join(' / ') : 'Protocol evidence'
 }
 
 function buildArchiveStatsEntries(stats?: Record<string, RunArchiveActionStats>) {
@@ -566,15 +566,15 @@ function buildArchiveCompactPanels(
             ? `${compactValue(telemetry.healthy_intervals)} healthy · ${compactValue(telemetry.degraded_intervals)} degraded · ${compactValue(telemetry.breached_intervals)} breached${telemetry.unscored_intervals ? ` · ${compactValue(telemetry.unscored_intervals)} unscored` : ''}`
             : MISSING_VALUE,
         },
-        { label: 'Max Sample Age', value: compactDurationMs(telemetry?.max_sample_age_ms) },
-        { label: 'Generator Lag', value: compactDurationMs(telemetry?.max_generator_processing_lag_ms) },
-        { label: 'Transport Lag', value: compactDurationMs(telemetry?.max_transport_lag_ms) },
+        { label: 'Max sample age', value: compactDurationMs(telemetry?.max_sample_age_ms) },
+        { label: 'Generator lag', value: compactDurationMs(telemetry?.max_generator_processing_lag_ms) },
+        { label: 'Transport lag', value: compactDurationMs(telemetry?.max_transport_lag_ms) },
         { label: 'Breach window', value: telemetry?.first_breach_at || telemetry?.last_breach_at ? `${compactTimestamp(telemetry?.first_breach_at)} - ${compactTimestamp(telemetry?.last_breach_at)}` : MISSING_VALUE },
       ],
     },
     {
       id: 'schema',
-      title: 'Schema Compatibility',
+      title: 'Schema compatibility',
       status: compactStatus(compatibilityStatus),
       tone: compactToneForStatus(compatibilityStatus),
       items: [
@@ -594,7 +594,7 @@ function buildArchiveCompactPanels(
     },
     {
       id: 'evidence',
-      title: 'Evidence Tiers',
+      title: 'Evidence tiers',
       status: evidenceStatus,
       tone: compactToneForStatus(evidenceStatus),
       items: [
@@ -605,24 +605,24 @@ function buildArchiveCompactPanels(
     },
     {
       id: 'provenance',
-      title: 'Run Provenance',
+      title: 'Run provenance',
       status: provenance ? 'captured' : 'not captured',
       tone: provenance ? 'healthy' : 'warning',
       items: [
         { label: 'Execution profile', value: provenance ? `${humanizeArchiveMode(provenance.scenario_mode)} · ${provenance.total_vusers || test.total_vusers} VUsers · ${provenance.duration || test.duration}` : MISSING_VALUE },
         { label: 'Scope', value: provenance ? archiveScopeLabel(report) : MISSING_VALUE },
-        { label: 'Runtime Flags', value: provenance ? `Shakeout ${formatArchiveFlag(provenance.script_shakeout)} · Baseline ${formatArchiveFlag(provenance.resource_baseline)}` : MISSING_VALUE },
+        { label: 'Runtime flags', value: provenance ? `Shakeout ${formatArchiveFlag(provenance.script_shakeout)} · Baseline ${formatArchiveFlag(provenance.resource_baseline)}` : MISSING_VALUE },
         { label: 'Browser runtime', value: compactValue(runtimeBrowserSummary) },
-        { label: 'Metrics Interval', value: provenance?.execution_settings?.general?.metrics_interval_seconds !== undefined ? `${provenance.execution_settings.general.metrics_interval_seconds}s` : MISSING_VALUE },
+        { label: 'Metrics interval', value: provenance?.execution_settings?.general?.metrics_interval_seconds !== undefined ? `${provenance.execution_settings.general.metrics_interval_seconds}s` : MISSING_VALUE },
         { label: 'Pinned baseline', value: provenance?.baseline_pinned ? 'Pinned' : 'Not pinned' },
-        { label: 'Scenario Groups', value: compactList((provenance?.groups || []).map(formatCompactGroup), 3) },
-        { label: 'Controller Environment', value: compactList(Object.entries(provenance?.controller_env || {}).map(([key, value]) => `${key}=${value}`), 2) },
-        { label: 'Generator Inventory', value: compactList((provenance?.generator_inventory || []).map(entry => `${formatGeneratorInventoryLabel(entry.target)} · ${entry.status} · ${entry.available_capacity} available`), 3) },
+        { label: 'Scenario groups', value: compactList((provenance?.groups || []).map(formatCompactGroup), 3) },
+        { label: 'Controller environment', value: compactList(Object.entries(provenance?.controller_env || {}).map(([key, value]) => `${key}=${value}`), 2) },
+        { label: 'Generator inventory', value: compactList((provenance?.generator_inventory || []).map(entry => `${formatGeneratorInventoryLabel(entry.target)} · ${entry.status} · ${entry.available_capacity} available`), 3) },
       ],
     },
     {
       id: 'change',
-      title: 'Change Attribution',
+      title: 'Change attribution',
       status: report.change_attribution ? 'captured' : 'not captured',
       tone: report.change_attribution ? 'healthy' : 'warning',
       items: [
@@ -730,7 +730,7 @@ function renderBrowserSummary(
     <div className="archive-browser-section">
       <div className="archive-section-header archive-section-header-stack">
         <div>
-          <h3 className="chart-title">Browser Metrics</h3>
+          <h3 className="chart-title">Browser metrics</h3>
           <p className="archive-section-copy">Legacy action summaries: client-side rendering and interaction timings averaged over browser actions. They are not qualified final document measurements; compare document metrics through browser document lifecycle evidence and Baseline comparison.</p>
         </div>
         <span className="archive-chip">{formatBrowserSampleCount(summary?.samples)}</span>
@@ -758,19 +758,19 @@ function renderBrowserSummary(
           <span className="scenario-script-detail-value">{formatBrowserMetric(summary.avg_inp_ms, ' ms')}</span>
         </div>
         <div className="scenario-script-detail-card">
-          <span className="scenario-script-detail-label">Avg Long Tasks</span>
+          <span className="scenario-script-detail-label">Avg long tasks</span>
           <span className="scenario-script-detail-value">{formatBrowserMetric(summary.avg_long_task_count, '', 1)}</span>
         </div>
         <div className="scenario-script-detail-card">
-          <span className="scenario-script-detail-label">Avg Blocking Resources</span>
+          <span className="scenario-script-detail-label">Avg blocking resources</span>
           <span className="scenario-script-detail-value">{formatBrowserMetric(summary.avg_blocking_resources, '', 1)}</span>
         </div>
         <div className="scenario-script-detail-card">
-          <span className="scenario-script-detail-label">Avg Browser CPU</span>
+          <span className="scenario-script-detail-label">Avg browser CPU</span>
           <span className="scenario-script-detail-value">{formatBrowserMetric(summary.avg_browser_process_cpu_pct, '%')}</span>
         </div>
         <div className="scenario-script-detail-card">
-          <span className="scenario-script-detail-label">Avg Browser Memory</span>
+          <span className="scenario-script-detail-label">Avg browser memory</span>
           <span className="scenario-script-detail-value">{formatBrowserMetric(summary.avg_browser_process_mem_mb, ' MB')}</span>
         </div>
       </div>
@@ -799,7 +799,7 @@ function renderBrowserSummary(
 
       {engineEntries.length > 0 && (
         <>
-          <span className="results-compare-label">Engine Rollup</span>
+          <span className="results-compare-label">Engine rollup</span>
           <div className="browser-device-grid archive-browser-device-grid">
             {engineEntries.map(metrics => (
               <div key={metrics.sourceKey} className="browser-device-card">
@@ -823,7 +823,7 @@ function renderBrowserSummary(
 
       {platformEntries.length > 0 && (
         <>
-          <span className="results-compare-label">Platform Rollup</span>
+          <span className="results-compare-label">Platform rollup</span>
           <div className="browser-device-grid archive-browser-device-grid">
             {platformEntries.map(metrics => (
               <div key={metrics.sourceKey} className="browser-device-card">
@@ -1056,7 +1056,7 @@ export default function TestExecutionArchive({
       {showFullReportView && (
         <div className="archive-report-header">
           <div>
-            <h3 className="archive-report-title">Archive Report</h3>
+            <h3 className="archive-report-title">Archive report</h3>
             <p className="archive-report-subtitle">
               Post-run summary derived from the saved JSONL bundle. Completed {formatArchiveTimestamp(test.archive?.completed_at)}.
             </p>
@@ -1134,7 +1134,7 @@ export default function TestExecutionArchive({
                   </div>
                   {archiveReport.overview.max_throughput_gap_pct !== undefined && (
                     <div className="scenario-script-detail-card">
-                      <span className="scenario-script-detail-label">Throughput Gap</span>
+                      <span className="scenario-script-detail-label">Throughput gap</span>
                       <span className="scenario-script-detail-value">{formatFixed(archiveReport.overview.max_throughput_gap_pct, 1)}%</span>
                       <span className="capacity-advisory-detail">{archiveReport.overview.throughput_missed_intervals || 0} missed target interval{archiveReport.overview.throughput_missed_intervals === 1 ? '' : 's'}</span>
                     </div>
@@ -1160,11 +1160,11 @@ export default function TestExecutionArchive({
                     </div>
                   ) : null}
                   <div className="scenario-script-detail-card">
-                    <span className="scenario-script-detail-label">Peak Active VUsers</span>
+                    <span className="scenario-script-detail-label">Peak active VUsers</span>
                     <span className="scenario-script-detail-value">{archiveReport.overview.peak_active_vusers}</span>
                   </div>
                   <div className="scenario-script-detail-card">
-                    <span className="scenario-script-detail-label">Response Range</span>
+                    <span className="scenario-script-detail-label">Response range</span>
                     <span className="scenario-script-detail-value">{archiveReport.overview.min_response_ms.toFixed(1)} - {archiveReport.overview.max_response_ms.toFixed(1)} ms</span>
                   </div>
                   <div className="scenario-script-detail-card">
@@ -1176,16 +1176,16 @@ export default function TestExecutionArchive({
                     <span className="scenario-script-detail-value">{archiveReport.resource_peaks.mem_process_mb.toFixed(1)} MB</span>
                   </div>
                   <div className="scenario-script-detail-card">
-                    <span className="scenario-script-detail-label">Network Peak</span>
+                    <span className="scenario-script-detail-label">Network peak</span>
                     <span className="scenario-script-detail-value">{archiveReport.resource_peaks.net_sent_kbps.toFixed(1)} / {archiveReport.resource_peaks.net_recv_kbps.toFixed(1)} KB/s</span>
                   </div>
 				</div>
 				{archiveReport.load_level_summaries && archiveReport.load_level_summaries.length > 0 && (
 					<div className="tx-section archive-summary-section">
 						<div className="archive-section-header archive-section-header-stack">
-							<div><h3 className="chart-title">Performance by Load Level</h3><p className="archive-section-copy">Retained interval evidence for each stepped-ramp group and aggregate load level.</p></div>
+							<div><h3 className="chart-title">Performance by load level</h3><p className="archive-section-copy">Retained interval evidence for each stepped-ramp group and aggregate load level.</p></div>
 						</div>
-						<div className="scenario-table-scroll"><table className="tx-table"><thead><tr><th>Group</th><th>Level</th><th>VUsers</th><th>Observed</th><th>Requests</th><th>Errors</th><th>Error Rate</th><th>TPS</th><th>P50</th><th>P90</th><th>P95</th><th>P99</th></tr></thead><tbody>
+						<div className="scenario-table-scroll"><table className="tx-table"><thead><tr><th>Group</th><th>Level</th><th>VUsers</th><th>Observed</th><th>Requests</th><th>Errors</th><th>Error rate</th><th>TPS</th><th>P50</th><th>P90</th><th>P95</th><th>P99</th></tr></thead><tbody>
 							{archiveReport.load_level_summaries.map(level => <tr key={`${level.group}-${level.stage_index}-${level.target_vusers}`}><td>{level.group === '__total__' ? 'Total' : level.group}</td><td>{level.name}{level.partial ? ' (partial)' : ''}</td><td>{level.target_vusers}</td><td>{formatTimeCompact(level.observed_duration_seconds)}</td><td>{level.requests.toLocaleString()}</td><td>{level.errors.toLocaleString()}</td><td>{formatFixed(level.error_rate_pct, 2)}%</td><td>{formatFixed(level.throughput, 1)}</td><td><PercentileQualityMark quality={level.percentile_quality} />{formatFixed(level.p50_ms, 1)}</td><td><PercentileQualityMark quality={level.percentile_quality} />{formatFixed(level.p90_ms, 1)}</td><td><PercentileQualityMark quality={level.percentile_quality} />{formatFixed(level.p95_ms, 1)}</td><td><PercentileQualityMark quality={level.percentile_quality} />{formatFixed(level.p99_ms, 1)}</td></tr>)}
 						</tbody></table></div>
 					</div>
@@ -1198,7 +1198,7 @@ export default function TestExecutionArchive({
                   <div className="tx-section archive-summary-section">
                     <div className="archive-section-header archive-section-header-stack">
                       <div>
-                        <h3 className="chart-title">Completeness Score</h3>
+                        <h3 className="chart-title">Completeness score</h3>
                         <p className="archive-section-copy">Archive coverage score for intervals, telemetry, writer health, and artifact availability.</p>
                       </div>
                       <span className={`archive-chip ${archiveReport.completeness.status === 'incomplete' ? 'danger' : ''}`}>
@@ -1399,7 +1399,7 @@ export default function TestExecutionArchive({
                 <div className="archive-artifact-group">
                   <span className="archive-artifact-label">Browser</span>
                   <button className="btn btn-secondary btn-sm" onClick={onDownloadBrowserDiagnostics}>
-                    Download Browser Diagnostics ZIP
+                    Download browser diagnostics ZIP
                   </button>
                 </div>
               )}
@@ -1412,7 +1412,7 @@ export default function TestExecutionArchive({
                   rel="noreferrer"
                   mode="open"
                   filename={`${test.id}-report.html`}>
-                  Download Report
+                  Download report
                 </DesktopApiResourceLink>
                 <DesktopApiResourceLink
                   className="btn btn-secondary btn-sm"
@@ -1421,7 +1421,7 @@ export default function TestExecutionArchive({
                   rel="noreferrer"
                   filename={`${test.id}-report.json`}
                 >
-                  Download Report JSON
+                  Download report JSON
                 </DesktopApiResourceLink>
                 {archiveReport.report_profiles?.map(profile => (
                   <DesktopApiResourceLink
@@ -1442,25 +1442,25 @@ export default function TestExecutionArchive({
                 {hideReportExports && <DesktopApiResourceLink className="btn btn-secondary btn-sm" href={buildArchiveReportHref(test.id, undefined, undefined, true)} filename={`${test.id}-report.json`}>Download report data JSON</DesktopApiResourceLink>}
                 <span className="archive-artifact-label">JSONL</span>
                 <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest.transactions_file || 'transactions.jsonl')}>
-                  Download Transactions JSONL
+                  Download transactions JSONL
                 </button>
                 <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest.resource_samples_file || 'resources.jsonl')}>
-                  Download Resources JSONL
+                  Download resources JSONL
                 </button>
                 <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest.interval_summaries_file || 'interval_summaries.jsonl')}>
-                  Download Summaries JSONL
+                  Download summaries JSONL
                 </button>
               </div>
               <div className="archive-artifact-group">
                 <span className="archive-artifact-label">Parquet</span>
                 <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest.transactions_parquet_file || 'transactions.parquet')}>
-                  Download Transactions Parquet
+                  Download transactions Parquet
                 </button>
                 <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest.resource_samples_parquet_file || 'resources.parquet')}>
-                  Download Resources Parquet
+                  Download resources Parquet
                 </button>
                 <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest.interval_summaries_parquet_file || 'interval_summaries.parquet')}>
-                  Download Summaries Parquet
+                  Download summaries Parquet
                 </button>
               </div>
             </div>
@@ -1472,7 +1472,7 @@ export default function TestExecutionArchive({
               <div className="tx-section archive-summary-section">
                 <div className="archive-section-header archive-section-header-stack">
                   <div>
-                    <h3 className="chart-title">Summary Timeline</h3>
+                    <h3 className="chart-title">Summary timeline</h3>
                     <p className="archive-section-copy">Archived interval snapshots for throughput, latency, and error progression across the run.</p>
                   </div>
                   <div className="archive-filter-bar">
@@ -1501,8 +1501,8 @@ export default function TestExecutionArchive({
                           <th scope="col">TPS</th>
                           <th scope="col">P95 (ms)</th>
                           <th scope="col">Error rate</th>
-                          <th scope="col">Total Tx</th>
-                          <th scope="col">Total Errors</th>
+                          <th scope="col">Total tx</th>
+                          <th scope="col">Total errors</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1795,7 +1795,7 @@ export default function TestExecutionArchive({
                 <>
                   <div className="archive-section-header archive-subsection-header">
                     <div>
-                      <h3 className="chart-title">Network Profile Summary</h3>
+                      <h3 className="chart-title">Network profile summary</h3>
                       <p className="archive-section-copy">Archived response time and errors grouped by the assigned network condition (population mix).</p>
                     </div>
                   </div>
@@ -1830,14 +1830,14 @@ export default function TestExecutionArchive({
                 <>
                   <div className="archive-section-header archive-subsection-header">
                     <div>
-                      <h3 className="chart-title">SOAP Fault Summary</h3>
+                      <h3 className="chart-title">SOAP fault summary</h3>
                       <p className="archive-section-copy">Archived SOAP fault distribution grouped by reported code and category.</p>
                     </div>
                   </div>
                   <div className="archive-overview-grid">
                     {soapFaultCodeEntries.length > 0 && (
                       <div>
-                        <span className="results-compare-label">Fault Codes</span>
+                        <span className="results-compare-label">Fault codes</span>
                         <table className="tx-table">
                           <thead>
                             <tr>
@@ -1858,7 +1858,7 @@ export default function TestExecutionArchive({
                     )}
                     {soapFaultCategoryEntries.length > 0 && (
                       <div>
-                        <span className="results-compare-label">Fault Categories</span>
+                        <span className="results-compare-label">Fault categories</span>
                         <table className="tx-table">
                           <thead>
                             <tr>
@@ -1885,7 +1885,7 @@ export default function TestExecutionArchive({
                 <>
                   <div className="archive-section-header archive-subsection-header">
                     <div>
-                      <h3 className="chart-title">SOAP Fault Trend</h3>
+                      <h3 className="chart-title">SOAP fault trend</h3>
                       <p className="archive-section-copy">Minute buckets of archived SOAP faults, including the fault-code and category mix seen in each bucket.</p>
                     </div>
                   </div>
@@ -1893,7 +1893,7 @@ export default function TestExecutionArchive({
                     <thead>
                       <tr>
                         <th>Bucket</th>
-                        <th>Total Faults</th>
+                        <th>Total faults</th>
                         <th>Codes</th>
                         <th>Categories</th>
                       </tr>
@@ -1916,7 +1916,7 @@ export default function TestExecutionArchive({
                 <>
                   <div className="archive-section-header archive-subsection-header">
                     <div>
-                      <h3 className="chart-title">SOAP Payload Trend</h3>
+                      <h3 className="chart-title">SOAP payload trend</h3>
                       <p className="archive-section-copy">Minute buckets of archived SOAP payload sizes, highlighting average wire sizes and XML envelope overhead to spot bloat.</p>
                     </div>
                   </div>
@@ -1925,10 +1925,10 @@ export default function TestExecutionArchive({
                       <tr>
                         <th>Bucket</th>
                         <th>Samples</th>
-                        <th>Avg Request</th>
-                        <th>Avg Response</th>
-                        <th>Avg XML Overhead</th>
-                        <th>Max XML Overhead</th>
+                        <th>Avg request</th>
+                        <th>Avg response</th>
+                        <th>Avg XML overhead</th>
+                        <th>Max XML overhead</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2232,7 +2232,7 @@ export default function TestExecutionArchive({
                                   <div className="archive-event-detail-grid">
                                   {hasSnapshot && snapshotSections.length > 0 && (
                                     <div className="archive-event-detail-grid-header">
-                                      <span className="scenario-script-detail-label">Captured Snapshot</span>
+                                      <span className="scenario-script-detail-label">Captured snapshot</span>
                                       <button
                                         type="button"
                                         className="btn btn-sm btn-ghost"
@@ -2249,7 +2249,7 @@ export default function TestExecutionArchive({
                                   {soapFault && (
                                     <div className="archive-event-detail-card">
                                       <div className="archive-event-detail-header">
-                                        <span className="scenario-script-detail-label">SOAP Fault</span>
+                                        <span className="scenario-script-detail-label">SOAP fault</span>
                                         <button
                                           type="button"
                                           className="btn btn-sm btn-ghost"
@@ -2264,20 +2264,20 @@ export default function TestExecutionArchive({
                                   )}
 									{(event.network_entries?.length || event.dns_ms || event.connect_ms || event.tls_ms || event.ttfb_ms) ? (
 										<div className="archive-event-detail-card archive-waterfall-card">
-											<div className="archive-event-detail-header"><span className="scenario-script-detail-label">Network Waterfall</span></div>
+											<div className="archive-event-detail-header"><span className="scenario-script-detail-label">Network waterfall</span></div>
 											<TransactionNetworkWaterfall event={event} />
 										</div>
 									) : null}
                                   {event.client_metrics && (
                                     <div className="archive-event-detail-card">
                                       <div className="archive-event-detail-header">
-                                        <span className="scenario-script-detail-label">Client Metrics</span>
+                                        <span className="scenario-script-detail-label">Client metrics</span>
                                       </div>
                                       <span className="scenario-script-detail-value">{event.client_metrics.device_profile || 'browser'} · {formatDevicePlatformLabel(event.client_metrics.device_platform)} · {formatBrowserEngineLabel(event.client_metrics.browser_engine)} · {event.client_metrics.device_tier || 'unknown'} tier</span>
                                       <pre className="archive-event-detail-pre">{formatClientMetricsBlock(event.client_metrics)}</pre>
                                       {browserWaterfall && (
                                         <>
-                                          <span className="scenario-script-detail-label">Navigation Waterfall</span>
+                                          <span className="scenario-script-detail-label">Navigation waterfall</span>
                                           <pre className="archive-event-detail-pre">{browserWaterfall}</pre>
                                         </>
                                       )}
@@ -2286,7 +2286,7 @@ export default function TestExecutionArchive({
                                   {event.server_telemetry && (
                                     <div className="archive-event-detail-card">
                                       <div className="archive-event-detail-header">
-                                        <span className="scenario-script-detail-label">Server Telemetry</span>
+                                        <span className="scenario-script-detail-label">Server telemetry</span>
                                       </div>
                                       <SnapshotTextPreview
                                         text={formatServerTelemetryBlock(event.server_telemetry)}
@@ -2297,7 +2297,7 @@ export default function TestExecutionArchive({
                                   {event.protocol_evidence && (
                                     <div className="archive-event-detail-card">
                                       <div className="archive-event-detail-header">
-                                        <span className="scenario-script-detail-label">Protocol Evidence</span>
+                                        <span className="scenario-script-detail-label">Protocol evidence</span>
                                       </div>
                                       <span className="scenario-script-detail-value">{formatProtocolEvidenceSummary(event.protocol_evidence)}</span>
                                       <SnapshotBodyPreview

@@ -91,9 +91,9 @@ describe('TestExecutionSummary', () => {
 			)
 		})
 
-		expect(container.textContent).toContain('Live Server Telemetry')
+		expect(container.textContent).toContain('Live server telemetry')
 		expect(container.textContent).toContain('Baseline: Checkout Run - Previous (latest successful)')
-		expect(container.textContent).toContain('Server Telemetry')
+		expect(container.textContent).toContain('Server telemetry')
 		expect(container.textContent).toContain('Server 48.0 ms (+6.0 ms vs prev)')
 		expect(container.textContent).toContain('Transfer 14.0 ms (-4.0 ms vs prev)')
 		expect(container.textContent).toContain('First event 125.0 ms / max 180.0 ms (-25.0 ms vs prev)')
@@ -144,7 +144,7 @@ describe('TestExecutionSummary', () => {
 		const name = container.querySelector('.server-telemetry-name')
 		const target = container.querySelector('.server-telemetry-target')
 
-		expect(container.textContent).toContain('Live Server Telemetry')
+		expect(container.textContent).toContain('Live server telemetry')
 		expect(container.textContent).toContain('Live HTTP Response Decomposition')
 		expect(card).not.toBeNull()
 		expect(name).not.toBeNull()

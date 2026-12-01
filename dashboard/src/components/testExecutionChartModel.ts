@@ -1751,10 +1751,10 @@ export function chartMetricRows(
       break
     case 'io':
       rows = [
-        { key: 'netSent', label: 'Net Egress', color: 'var(--chart-1)', unit: 'KB/s' },
-        { key: 'netRecv', label: 'Net Ingress', color: 'var(--chart-2)', unit: 'KB/s' },
-        { key: 'diskRead', label: 'Disk Read', color: 'var(--chart-3)', unit: 'KB/s' },
-        { key: 'diskWrite', label: 'Disk Write', color: 'var(--chart-6)', unit: 'KB/s' },
+        { key: 'netSent', label: 'Net egress', color: 'var(--chart-1)', unit: 'KB/s' },
+        { key: 'netRecv', label: 'Net ingress', color: 'var(--chart-2)', unit: 'KB/s' },
+        { key: 'diskRead', label: 'Disk read', color: 'var(--chart-3)', unit: 'KB/s' },
+        { key: 'diskWrite', label: 'Disk write', color: 'var(--chart-6)', unit: 'KB/s' },
       ]
       break
     case 'generator_impact':

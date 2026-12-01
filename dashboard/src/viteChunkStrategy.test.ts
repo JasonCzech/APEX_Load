@@ -41,6 +41,7 @@ describe('chunkNameForModule', () => {
     'hooks/useWebSocket.ts',
     'components/ux/LoadingState.tsx',
     'utils/dateTime.ts',
+    'workspaceScopeHref.ts',
   ])('separates the shared workspace module %s from the shell entry', suffix => {
     expect(chunkNameForModule(`/repo/dashboard/src/${suffix}`)).toBe('workspace-shared')
   })

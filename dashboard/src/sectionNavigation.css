@@ -454,11 +454,11 @@ body .help-columns > .help-sidebar {
     color: var(--accent-hover);
   }
 
-  body .settings-tabbed-layout > :is(.settings-task-navigation, .access-navigation):not(.is-open) {
+  body .settings-tabbed-layout > :is(.settings-task-navigation, .access-navigation, .shared-assets-navigation):not(.is-open) {
     display: none;
   }
 
-  body .settings-tabbed-layout > :is(.settings-task-navigation, .access-navigation).is-open:not([hidden]) {
+  body .settings-tabbed-layout > :is(.settings-task-navigation, .access-navigation, .shared-assets-navigation).is-open:not([hidden]) {
     position: static;
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));

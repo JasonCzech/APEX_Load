@@ -5,6 +5,7 @@ import { thresholdAlertMetricLabel } from '../thresholdAlerts'
 
 import { incidentHealth, type Incident, type IncidentResponse, type IncidentHealth } from './thresholdIncidentModel'
 import { formatDateTime } from '../utils/dateTime'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 
 function buildIncidentLabelMap(incidents: Incident[]): Map<string, string> {
   const counts = new Map<string, number>()
@@ -98,7 +99,7 @@ export default function ThresholdIncidentPanel({ projectId, canManage, onSelectT
     <p>{incident.severity} · {incident.active ? 'Active breach' : 'Resolved'}{incident.payload.action === 'stop_requested' ? ' · Auto-stop requested' : ''} · {incident.payload.value} / threshold {incident.payload.threshold}{incident.payload.transaction ? ` · ${incident.payload.transaction}` : ''}</p>
     <p className="monitor-status-note">First observed {formatDateTime(incident.first_seen_at, { seconds: true })} · Last observed {formatDateTime(incident.last_seen_at, { seconds: true })}</p>
     {incident.acknowledged_at && <p className="monitor-status-note">Acknowledged by {incident.acknowledged_by} at {formatDateTime(incident.acknowledged_at, { seconds: true })}</p>}
-    <div className="monitor-workflow-actions">{onSelectTest && <button type="button" className="btn btn-secondary btn-sm" aria-label={`Open test for ${incidentLabel}`} onClick={() => onSelectTest(incident.test_id)}>Open test</button>}{canManage && <button type="button" className="btn btn-secondary btn-sm" disabled={!!ackBusy} aria-label={`${incident.acknowledged_at ? 'Clear acknowledgement for' : 'Acknowledge'} ${incidentLabel}`} onClick={() => void acknowledge(incident)}>{ackBusy === incident.id ? 'Saving…' : incident.acknowledged_at ? 'Clear acknowledgement' : 'Acknowledge'}</button>}</div>
+    <div className="monitor-workflow-actions">{onSelectTest && <a className="btn btn-secondary btn-sm" aria-label={`Open test for ${incidentLabel}`} href={preserveWorkspaceScopeHref(`#/test/${encodeURIComponent(incident.test_id)}`, currentHash || '')} onClick={event => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return; event.preventDefault(); onSelectTest(incident.test_id) }}>Open test</a>}{canManage && <button type="button" className="btn btn-secondary btn-sm" disabled={!!ackBusy} aria-label={`${incident.acknowledged_at ? 'Clear acknowledgement for' : 'Acknowledge'} ${incidentLabel}`} onClick={() => void acknowledge(incident)}>{ackBusy === incident.id ? 'Saving…' : incident.acknowledged_at ? 'Clear acknowledgement' : 'Acknowledge'}</button>}</div>
    </article>
    })}</div>
    {data?.incidents.length === 0 && <p>No persisted incidents match these filters.</p>}

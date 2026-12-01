@@ -42,6 +42,7 @@ import type { ScriptApprovalQueued, ScriptAuthoringBaseline, ScriptSaveOptions }
 import { baselineFromSavedScript, reapplyScriptDraft, scriptSaveFailedOnServer, scriptSaveNeedsReconciliation } from '../utils/scriptAuthoringRevision'
 import ScriptRevisionConflict from './ScriptRevisionConflict'
 import TooltipButton from './ux/TooltipButton'
+import { EditorPaneResizer } from './EditorWorkbenchRail'
 import { isSavedBlock } from './savedBlocks'
 import type { SharedAssetsSection } from './sharedAssetsNavigation'
 import ScriptOutlineTree, { OutlineMeasureCard, TransactionMarkerSlaCard, type OutlineMultiSelect } from './ScriptOutlineTree'
@@ -575,13 +576,13 @@ interface AuthorRightSidebarContext {
 
 
 const AUTHORING_COMPONENT_GROUPS = [
-  { kind: 'request_group', label: 'Request Groups' },
-  { kind: 'auth_flow', label: 'Auth Flows' },
-  { kind: 'login_transaction', label: 'Login Transactions' },
+  { kind: 'request_group', label: 'Request groups' },
+  { kind: 'auth_flow', label: 'Auth flows' },
+  { kind: 'login_transaction', label: 'Login transactions' },
   // Label only: 'data_pool' is persisted API surface for saved script blocks and
   // must not collide with the shared Data Pools feature in the UI.
-  { kind: 'data_pool', label: 'Data Blocks' },
-  { kind: 'teardown', label: 'Teardown Blocks' },
+  { kind: 'data_pool', label: 'Data blocks' },
+  { kind: 'teardown', label: 'Teardown blocks' },
 ] as const
 
 
@@ -11624,7 +11625,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                           })}
                           {authoringComponents.some(isSavedBlock) && (
                             <div className="reusable-blocks-group">
-                              <span className="reusable-blocks-group-label">Your Blocks {projectId && <button type="button" className="link-button" onClick={() => setSharedAssetsDialog({ section: 'saved-blocks' })}>Manage saved blocks</button>}</span>
+                              <span className="reusable-blocks-group-label">Your blocks {projectId && <button type="button" className="link-button" onClick={() => setSharedAssetsDialog({ section: 'saved-blocks' })}>Manage saved blocks</button>}</span>
                               {authoringComponents.filter(isSavedBlock).map(component => (
                                 <div key={component.id} className="starter-block-card user-block-card">
                                   <TooltipButton
@@ -15366,16 +15367,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 )}
               </div>
               {!authorOutlineCollapsed && (
-                <div
-                  className={`author-rail-resize ${authorRailResizing ? 'resizing' : ''}`}
-                  role="separator"
-                  tabIndex={0}
-                  aria-orientation="vertical"
-                  aria-controls="script-outline-panel"
-                  aria-valuemin={200}
-                  aria-valuemax={620}
-                  aria-valuenow={clampAuthorRail(authorRailWidth ?? (authorRailRef.current?.offsetWidth || 280))}
-                  aria-label="Resize outline panel (double-click to fit content)"
+                <EditorPaneResizer
+                  className="author-rail-resize"
+                  active={authorRailResizing}
+                  controls="script-outline-panel"
+                  min={200}
+                  max={620}
+                  now={clampAuthorRail(authorRailWidth ?? (authorRailRef.current?.offsetWidth || 280))}
+                  label="Resize outline panel (double-click to fit content)"
                   title="Drag to resize · double-click to fit content"
                   onPointerDown={startAuthorRailDrag}
                   onKeyDownCapture={handleAuthorRailResizeKey}
@@ -15385,20 +15384,21 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
 
               {renderCenterWorkbench('author-code-center', 'Author center workbench', 'author')}
 
-              {!authorRightSidebarCollapsed && <div
-                className={`author-utility-resize ${authorUtilityResizing ? 'resizing' : ''}`}
-                role="separator"
-                tabIndex={0}
-                aria-orientation="vertical"
-                aria-label="Resize right sidebar"
-                aria-controls="script-details-panel"
-                aria-valuemin={220}
-                aria-valuemax={authorUtilityMaxWidth}
-                aria-valuenow={Math.min(authorUtilityMaxWidth, Math.max(220, authorUtilityActualWidth ?? authorUtilityWidth ?? 320))}
-                title="Drag to resize the right sidebar"
-                onPointerDown={startAuthorUtilityDrag}
-                onKeyDownCapture={handleAuthorUtilityResizeKey}
-              />}
+              {!authorRightSidebarCollapsed && (
+                <EditorPaneResizer
+                  className="author-utility-resize"
+                  active={authorUtilityResizing}
+                  controls="script-details-panel"
+                  min={220}
+                  max={authorUtilityMaxWidth}
+                  now={Math.min(authorUtilityMaxWidth, Math.max(220, authorUtilityActualWidth ?? authorUtilityWidth ?? 320))}
+                  label="Resize right sidebar"
+                  title="Drag to resize · double-click to reset default width"
+                  onPointerDown={startAuthorUtilityDrag}
+                  onKeyDownCapture={handleAuthorUtilityResizeKey}
+                  onDoubleClick={() => setAuthorUtilityWidth(null)}
+                />
+              )}
               <aside ref={authorUtilityRef} id="script-details-panel" aria-label="Author companion" className={`editor-utility-sidebar context-${authorRightSidebarContext.kind} ${authorRightSidebarContext.wide ? 'wide' : ''} ${authorRightSidebarCollapsed ? 'collapsed' : ''}`}>
                 {authorRightSidebarCollapsed ? (
                   <PanelToggle className="utility-sidebar-restore ux-panel-rail" side="end" expanded={false} panelName="right sidebar" collapsedLabel={authorRightSidebarContext.railLabel} controls="script-details-panel" onToggle={() => setAuthorRightSidebarCollapsed(false)} />

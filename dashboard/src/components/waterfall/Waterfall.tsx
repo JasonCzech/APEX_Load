@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import PopoverLayer from '../ux/PopoverLayer'
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual'
 import { type WaterfallTimeSink, ancestorIds, criticalPathIds, defaultWaterfallExpanded, isFailureCandidate, flattenAll, flattenVisible, isTimed, topTimeSinks, walk, waterfallRowDomId } from './analysis'
 import { clampViewport, fitViewport, fullViewport, isFullViewport, niceTicks, panViewport, zoomViewport, type WaterfallViewport } from './axis'
@@ -133,6 +133,7 @@ export function Waterfall<T>({
   const [viewport, setViewportState] = useState<WaterfallViewport>(() => fullViewport(total))
   const [tip, setTip] = useState<WaterfallTooltipState | null>(null)
   const [keyboardTip, setKeyboardTip] = useState(false)
+  const [rootElement, setRootElement] = useState<HTMLDivElement | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const axisRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<{ x: number; vp: WaterfallViewport; width: number; moved: boolean } | null>(null)
@@ -681,7 +682,7 @@ export function Waterfall<T>({
   }
 
   return (
-    <div className={`wf-root${className ? ` ${className}` : ''}`}>
+    <div ref={setRootElement} className={`wf-root${className ? ` ${className}` : ''}`}>
       <div className="wf-toolbar">
         {toolbar && <div className="wf-toolbar-group wf-toolbar-caller">{toolbar}</div>}
         <div className="wf-toolbar-group">
@@ -834,7 +835,11 @@ export function Waterfall<T>({
         </div>
       )}
       {/* Portaled: .wf-root's container query makes it the containing block for position: fixed. */}
-      {tipState && tipNode && typeof document !== 'undefined' && createPortal(<WaterfallTooltip id={tooltipId} className={tooltipClassName} node={tipNode} state={tipState} critical={critical.has(tipNode.id)} phaseLabels={phaseLabels} showStart={showStartOffset} />, document.body)}
+      {tipState && tipNode && typeof document !== 'undefined' && (
+        <PopoverLayer anchor={rootElement}>
+          <WaterfallTooltip id={tooltipId} className={tooltipClassName} node={tipNode} state={tipState} critical={critical.has(tipNode.id)} phaseLabels={phaseLabels} showStart={showStartOffset} />
+        </PopoverLayer>
+      )}
     </div>
   )
 }

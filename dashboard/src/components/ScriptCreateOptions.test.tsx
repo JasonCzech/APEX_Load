@@ -184,4 +184,20 @@ describe('ScriptCreateOptions concise row actions', () => {
     })
     expect(callbacks.onComposeComponent).toHaveBeenCalledWith(sampleComponent)
   })
+
+  it('adds right-rail-collapsed on .workspace-companion-layout when the companion rail collapses', async () => {
+    await renderCreateOptions('templates')
+    const layout = container.querySelector('.workspace-companion-layout')!
+    expect(layout.classList.contains('right-rail-collapsed')).toBe(false)
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Collapse script builder contextual help panel"]')!.click()
+    })
+    expect(layout.classList.contains('right-rail-collapsed')).toBe(true)
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Expand script builder contextual help panel"]')!.click()
+    })
+    expect(layout.classList.contains('right-rail-collapsed')).toBe(false)
+  })
 })

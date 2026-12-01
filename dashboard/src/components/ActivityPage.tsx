@@ -3,6 +3,7 @@ import { request } from '../hooks/apiClient'
 import type { ObjectActivityEvent, ObjectActivityResponse } from '../types/objectActivity'
 import { formatDateTime } from '../utils/dateTime'
 import { getErrorMessage } from '../utils/errorUtils'
+import { downloadTextFile } from '../utils/fileUtils'
 import ActivityDetailsPanel from './ActivityDetailsPanel'
 import { ACTIVITY_DEFAULT_HELP_TOPIC, getActivityHelpTopic } from './activityHelpCatalog'
 import type { SortState } from './accessTypes'
@@ -187,6 +188,27 @@ export default function ActivityPage({
     setRefresh(value => value + 1)
   }, [])
 
+  const exportCsv = useCallback(async () => {
+    const escapeCell = (value: string) => {
+      const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
+      return `"${safe.replace(/"/g, '""')}"`
+    }
+    const header = ['Time', 'Object', 'Type', 'Action', 'Actor', 'Outcome', 'Changes']
+    const lines = [
+      header.map(escapeCell).join(','),
+      ...sortedEvents.map(event => [
+        formatDateTime(event.created_at, { seconds: true }),
+        activityObjectDisplayName(event),
+        activityResourceTypeLabel(event.resource_type),
+        activityActionLabel(event.action),
+        activityActorIdLabel(event),
+        event.status,
+        (event.changed_fields || []).join('; ') || '—',
+      ].map(cell => escapeCell(String(cell ?? ''))).join(',')),
+    ]
+    await downloadTextFile(`${lines.join('\n')}\n`, `activity-${projectId || 'project'}.csv`, 'text/csv;charset=utf-8')
+  }, [projectId, sortedEvents])
+
   if (!projectId) {
     return (
       <div className="page object-activity-page">
@@ -308,6 +330,14 @@ export default function ActivityPage({
                     onClick={() => setRefresh(value => value + 1)}
                   >
                     Refresh
+                  </button>
+                  <button
+                    className="btn btn-secondary"
+                    type="button"
+                    disabled={sortedEvents.length === 0}
+                    onClick={() => { void exportCsv() }}
+                  >
+                    Export CSV
                   </button>
                   {showResetFilters && (
                     <button

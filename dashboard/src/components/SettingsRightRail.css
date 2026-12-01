@@ -507,7 +507,7 @@ body :is(.settings-tabbed-layout.has-settings-right-rail, .help-columns.has-help
   }
 
   body .help-columns.has-help-right-rail:not(.right-rail-collapsed) {
-    grid-template-columns: 264px minmax(0, 1fr) 300px;
+    grid-template-columns: 264px minmax(0, 1fr) 320px;
   }
 
   body .help-columns.has-help-right-rail.right-rail-collapsed {

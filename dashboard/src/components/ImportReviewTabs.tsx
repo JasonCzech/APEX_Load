@@ -42,7 +42,7 @@ export function ImportReviewTabList<T extends string = ImportReviewTab>({
   countPluralLabel?: string
 }) {
   const resolvedTabs = (tabs ?? IMPORT_REVIEW_TABS) as readonly { readonly id: T; readonly label: string }[]
-  return <TabList className={className} aria-label={ariaLabel}>
+  return <TabList className={`${className} ux-underline-tabs`.trim()} aria-label={ariaLabel}>
     {resolvedTabs.map(tab => {
       const checking = Boolean(checkingTabs?.[tab.id])
       const count = checking ? 0 : (counts[tab.id] || 0)

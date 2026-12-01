@@ -9,6 +9,7 @@ import { scriptDataUsage, usesTableSteps } from './scriptDataUsageModel'
 import { liveTableSandboxError, parseLiveTableSandboxSeeds } from './liveTableSandboxModel'
 import TooltipButton from './ux/TooltipButton'
 import PanelToggle from './ux/PanelToggle'
+import { EditorPaneResizer } from './EditorWorkbenchRail'
 import { executionLabel, eventLocation, isDebugHttpLikeProtocol, type DebugRunRecord } from './debuggerExperience'
 import { DebugProfiles, DebugVariableWatches, DebugRunHistory, DebugBreakpointControls } from './DebuggerSessionTools'
 
@@ -479,7 +480,10 @@ export function ScriptReplayDebuggerView({
     currentDebugAncestorKeys,
     currentDebugStepKey,
     debugBreakpoints,
+    debuggerRailCollapsed,
     debugDetailCollapsed,
+    setDebuggerRailCollapsed,
+    resetDebuggerPaneSize,
     narrowPane,
     debugEvents,
     debugFilteredLogs,
@@ -1254,18 +1258,39 @@ export function ScriptReplayDebuggerView({
                 </div>
               )}
 
-              <div className="script-pane-switch" role="group" aria-label="Debug panes">{(['outline', 'editor', 'inspector'] as const).map(pane => <button type="button" key={pane} aria-pressed={narrowPane === pane} onClick={() => { setNarrowPane(pane); if (pane === 'inspector') setDebugDetailCollapsed(false) }}>{pane === 'outline' ? 'Outline' : pane === 'editor' ? 'Editor' : 'Inspector'}</button>)}</div>
+              <div className="script-pane-switch" role="group" aria-label="Debug panes">{(['outline', 'editor', 'inspector'] as const).map(pane => <button type="button" key={pane} aria-pressed={narrowPane === pane} onClick={() => { setNarrowPane(pane); if (pane === 'outline') setDebuggerRailCollapsed(false); if (pane === 'inspector') setDebugDetailCollapsed(false) }}>{pane === 'outline' ? 'Outline' : pane === 'editor' ? 'Editor' : 'Inspector'}</button>)}</div>
               <div data-narrow-pane={narrowPane}
-                className={`debugger-shell ${debugDetailCollapsed ? 'debugger-detail-collapsed' : ''} ${isBrowserScript ? 'browser-evidence-workspace' : ''} ${dockCollapsed ? 'debug-dock-collapsed' : ''} ${activeDebuggerResize ? `resizing resizing-${activeDebuggerResize}` : ''}`}
+                className={`debugger-shell ${debuggerRailCollapsed ? 'debugger-rail-collapsed' : ''} ${debugDetailCollapsed ? 'debugger-detail-collapsed' : ''} ${isBrowserScript ? 'browser-evidence-workspace' : ''} ${dockCollapsed ? 'debug-dock-collapsed' : ''} ${activeDebuggerResize ? `resizing resizing-${activeDebuggerResize}` : ''}`}
                 style={{
                   '--rail-w': `${debuggerRailWidth}px`,
                   '--vars-w': `${debuggerVarsWidth}px`,
                   '--bottom-h': `${debuggerBottomHeight}px`,
                 } as React.CSSProperties}
               >
-                <aside className="debugger-rail" aria-label="Actions" ref={debuggerRailRef}>
-                  {/* The Author outline, with breakpoints in its gutter and each step's run status. */}
-                  <input className="script-outline-filter" type="search" autoComplete="off" aria-label="Find action" placeholder="Find action" value={debugRailFilter} onChange={event => setDebugRailFilter(event.target.value)} />
+                <aside id="debugger-outline-panel" className={`debugger-rail${debuggerRailCollapsed ? ' collapsed' : ''}`} aria-label="Actions" ref={debuggerRailRef}>
+                  {debuggerRailCollapsed ? (
+                    <PanelToggle
+                      className="debugger-rail-restore ux-panel-rail"
+                      side="start"
+                      expanded={false}
+                      panelName="outline side panel"
+                      collapsedLabel="Outline"
+                      controls="debugger-outline-panel"
+                      onToggle={() => setDebuggerRailCollapsed(false)}
+                    />
+                  ) : (
+                    <>
+                  <div className="debugger-rail-top">
+                    {/* The Author outline, with breakpoints in its gutter and each step's run status. */}
+                    <input className="script-outline-filter" type="search" autoComplete="off" aria-label="Find action" placeholder="Find action" value={debugRailFilter} onChange={event => setDebugRailFilter(event.target.value)} />
+                    <PanelToggle
+                      expanded={true}
+                      panelName="outline side panel"
+                      collapsedLabel="Outline"
+                      controls="debugger-outline-panel"
+                      onToggle={() => { setDebuggerRailCollapsed(true); setNarrowPane('editor') }}
+                    />
+                  </div>
                   <div className="debug-outline-breakpoints">
                     <small>{breakpointSummary}</small>
                     {debugBreakpoints.length > 0 && (
@@ -1330,19 +1355,21 @@ export function ScriptReplayDebuggerView({
                       )}
                     </details>
                   )}
-                  <div
-                    className={`debugger-resizer debugger-resizer-col ${activeDebuggerResize === 'rail' ? 'active' : ''}`}
+                  <EditorPaneResizer
+                    className="debugger-resizer debugger-resizer-col"
+                    active={activeDebuggerResize === 'rail'}
+                    controls="debugger-outline-panel"
+                    label="Resize actions panel"
+                    title="Drag to resize · double-click to reset default width"
+                    min={DEBUGGER_LAYOUT_LIMITS.rail.min}
+                    max={DEBUGGER_LAYOUT_LIMITS.rail.max}
+                    now={debuggerRailWidth}
                     onKeyDownCapture={e => handleDebuggerResizeKeyDown('rail', e)}
                     onPointerDown={e => startDebuggerDrag('rail', e)}
-                    role="separator"
-                    tabIndex={0}
-                    title="Resize actions panel"
-                    aria-label="Resize actions panel"
-                    aria-orientation="vertical"
-                    aria-valuemax={DEBUGGER_LAYOUT_LIMITS.rail.max}
-                    aria-valuemin={DEBUGGER_LAYOUT_LIMITS.rail.min}
-                    aria-valuenow={debuggerRailWidth}
+                    onDoubleClick={() => resetDebuggerPaneSize('rail')}
                   />
+                    </>
+                  )}
                 </aside>
 
                 {debuggerWorkbench}
@@ -1360,25 +1387,25 @@ export function ScriptReplayDebuggerView({
                     />
                   ) : (
                     <>
-                  <div
-                    className={`debugger-resizer debugger-resizer-col debugger-resizer-vars ${activeDebuggerResize === 'vars' ? 'active' : ''}`}
+                  <EditorPaneResizer
+                    className="debugger-resizer debugger-resizer-col debugger-resizer-vars"
+                    active={activeDebuggerResize === 'vars'}
+                    controls="debug-detail-panel"
+                    label="Resize debug panel"
+                    title="Drag to resize · double-click to reset default width"
+                    min={DEBUGGER_LAYOUT_LIMITS.vars.min}
+                    max={debuggerVarsMaximumWidth}
+                    now={Math.min(debuggerVarsMaximumWidth, Math.max(DEBUGGER_LAYOUT_LIMITS.vars.min, debuggerVarsActualWidth ?? debuggerVarsWidth))}
                     onKeyDownCapture={e => handleDebuggerResizeKeyDown('vars', e)}
                     onPointerDown={e => startDebuggerDrag('vars', e)}
-                    role="separator"
-                    tabIndex={0}
-                    title="Resize debug panel"
-                    aria-label="Resize debug panel"
-                    aria-orientation="vertical"
-                    aria-valuemax={debuggerVarsMaximumWidth}
-                    aria-valuemin={DEBUGGER_LAYOUT_LIMITS.vars.min}
-                    aria-valuenow={Math.min(debuggerVarsMaximumWidth, Math.max(DEBUGGER_LAYOUT_LIMITS.vars.min, debuggerVarsActualWidth ?? debuggerVarsWidth))}
+                    onDoubleClick={() => resetDebuggerPaneSize('vars')}
                   />
                   <div className="debugger-center-tabs">
                     {(() => {
                       const variablesActive = debuggerTab !== 'help' && debuggerTab !== 'agent' && (hideRightRunConfigTab || debuggerTab !== 'run-config')
                       return (
                         <TabList className="debugger-center-tablist ux-underline-tabs" role="tablist" aria-label="Debug detail views">
-                          <button ref={el => { debugTabButtonRefs.current.variables = el }} id="debug-companion-tab-variables" type="button" role="tab" aria-selected={variablesActive} aria-controls={variablesActive ? 'debug-companion-panel-variables' : undefined} className={variablesActive ? 'active' : ''} onClick={() => setDebuggerTab('variables')} tabIndex={variablesActive ? 0 : -1}>{replaying && !multiVUser ? 'Live Variables' : 'Variables'}</button>
+                          <button ref={el => { debugTabButtonRefs.current.variables = el }} id="debug-companion-tab-variables" type="button" role="tab" aria-selected={variablesActive} aria-controls={variablesActive ? 'debug-companion-panel-variables' : undefined} className={variablesActive ? 'active' : ''} onClick={() => setDebuggerTab('variables')} tabIndex={variablesActive ? 0 : -1}>{replaying && !multiVUser ? 'Live variables' : 'Variables'}</button>
                           {!hideRightRunConfigTab && (
                             <button ref={el => { debugTabButtonRefs.current['run-config'] = el }} id="debug-companion-tab-run-config" type="button" role="tab" aria-selected={debuggerTab === 'run-config'} aria-controls={debuggerTab === 'run-config' ? 'debug-companion-panel-run-config' : undefined} className={debuggerTab === 'run-config' ? 'active' : ''} onClick={() => setDebuggerTab('run-config')} tabIndex={debuggerTab === 'run-config' ? 0 : -1}>Run configuration</button>
                           )}
@@ -1758,18 +1785,18 @@ export function ScriptReplayDebuggerView({
                 )}
 
                 <section className="debugger-bottom" aria-label="Debug dock">
-                  <div
-                    className={`debugger-resizer debugger-resizer-row ${activeDebuggerResize === 'bottom' ? 'active' : ''}`}
+                  <EditorPaneResizer
+                    orientation="horizontal"
+                    className="debugger-resizer debugger-resizer-row"
+                    active={activeDebuggerResize === 'bottom'}
+                    label="Resize bottom panel"
+                    title="Drag to resize · double-click to reset default height"
+                    min={DEBUGGER_LAYOUT_LIMITS.bottom.min}
+                    max={debuggerBottomMaximumHeight}
+                    now={Math.min(debuggerBottomMaximumHeight, Math.max(DEBUGGER_LAYOUT_LIMITS.bottom.min, debuggerBottomHeight))}
                     onKeyDownCapture={e => handleDebuggerResizeKeyDown('bottom', e)}
                     onPointerDown={e => startDebuggerDrag('bottom', e)}
-                    role="separator"
-                    tabIndex={0}
-                    title="Resize bottom panel"
-                    aria-label="Resize bottom panel"
-                    aria-orientation="horizontal"
-                    aria-valuemax={debuggerBottomMaximumHeight}
-                    aria-valuemin={DEBUGGER_LAYOUT_LIMITS.bottom.min}
-                    aria-valuenow={Math.min(debuggerBottomMaximumHeight, Math.max(DEBUGGER_LAYOUT_LIMITS.bottom.min, debuggerBottomHeight))}
+                    onDoubleClick={() => resetDebuggerPaneSize('bottom')}
                   />
                   <h3 className="sr-only">Debug logs and problems</h3>
                   <div className="debugger-bottom-tabs">

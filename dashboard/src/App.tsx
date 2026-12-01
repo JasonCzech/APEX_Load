@@ -2,6 +2,7 @@ import TooltipButton from './components/ux/TooltipButton'
 import TopbarActionButton from './components/TopbarActionButton'
 import { takeMonitoringTabFocus } from './components/monitoringWorkspaceModel';
 import { contextualHelpHash } from './contextualHelp';
+import { preserveWorkspaceScopeHref } from './workspaceScopeHref';
 import { scenarioRouteForAuthoringState, scriptsPageStep, scriptsPageStepDepth, scriptsRouteForAuthoringState, terminalRunReportView, type ScenarioAuthoringRouteState, type ScriptsBuilderCategory, type ScriptsBuilderWorkflow, type ScriptsRecordMethod } from './appRouting';
 import PageHeader from './components/ux/PageHeader'
 import { settingsOwner, sharedAssetsKindForSetting, sharedAssetsSectionForSetting } from "./components/settingsNavigation";
@@ -313,12 +314,12 @@ function monitorCategoryForView(view: AppView): MonitorCategoryId {
   return "overview";
 }
 
-function viewForMonitorCategory(categoryId: MonitorCategoryId): AppView {
+function viewForMonitorCategory(categoryId: MonitorCategoryId, returnTo?: string): AppView {
   if (categoryId === "fleet") return { page: "fleet" };
   if (categoryId === "schedules") return { page: "schedules" };
   if (categoryId === "telemetry" || categoryId === "alerts")
-    return { page: "monitoring", category: categoryId };
-  return { page: "monitoring" };
+    return { page: "monitoring", category: categoryId, ...(returnTo ? { returnTo } : {}) };
+  return { page: "monitoring", ...(returnTo ? { returnTo } : {}) };
 }
 
 function projectScope(projectID?: string) {
@@ -2539,11 +2540,13 @@ function AppShell({
     scenarioView: "builder" | "inspect",
     scenarioId?: string,
     projectID = activeProject?.id,
+    returnTo?: string,
   ) =>
     setGuardedView({
       page: "tests",
       scenarioView,
       ...(scenarioId ? { scenarioId } : {}),
+      ...(returnTo ? { returnTo } : {}),
       ...projectScope(projectID),
     });
   const navigateToScenarioInspect = (scenarioId: string, projectID?: string) =>
@@ -2569,7 +2572,8 @@ function AppShell({
   const navigateToMonitorCategory = useCallback(
     (categoryId: MonitorCategoryId) => {
       const categoryChanged = monitorCategoryForView(viewRef.current) !== categoryId;
-      setGuardedView(viewForMonitorCategory(categoryId), () => {
+      const currentReturnTo = viewRef.current.page === "monitoring" ? viewRef.current.returnTo : undefined;
+      setGuardedView(viewForMonitorCategory(categoryId, currentReturnTo), () => {
         if (categoryChanged) suppressNextMonitorRouteFocusRef.current = true;
       });
     },
@@ -2840,7 +2844,14 @@ function AppShell({
         needsProjectScope && effectiveProjectId && !scope.projectId
           ? { ...scope, projectId: effectiveProjectId }
           : scope;
-      const expectedNext = scenarioRouteForAuthoringState(route, resolvedScope);
+      const expectedReturnTo =
+        route.view === "builder" || route.view === "inspect"
+          ? baseView.returnTo
+          : undefined;
+      const expectedNext = {
+        ...scenarioRouteForAuthoringState(route, resolvedScope),
+        ...(expectedReturnTo ? { returnTo: expectedReturnTo } : {}),
+      };
       const expectedNextHash = viewToLocationHash(expectedNext);
       const baseHash = viewToLocationHash(baseView);
       const nextScenarioId =
@@ -2886,7 +2897,14 @@ function AppShell({
           needsProjectScope && effectiveProjectId && !currentScope.projectId
             ? { ...currentScope, projectId: effectiveProjectId }
             : currentScope;
-        const next = scenarioRouteForAuthoringState(route, currentResolvedScope);
+        const nextReturnTo =
+          route.view === "builder" || route.view === "inspect"
+            ? current.returnTo
+            : undefined;
+        const next = {
+          ...scenarioRouteForAuthoringState(route, currentResolvedScope),
+          ...(nextReturnTo ? { returnTo: nextReturnTo } : {}),
+        };
         return viewToLocationHash(current) === viewToLocationHash(next)
           ? current
           : next;
@@ -3654,7 +3672,8 @@ function AppShell({
     && ((view.page === "scripts" && (scriptsTopbarState?.subView === "edit" || scriptsTopbarState?.subView === "create")) || (view.page === "tests" && scenarioScriptWorkflow))
     ? activeTopbarContribution.titleNode
     : undefined;
-  const taskHelpHash = view.page === "tests" && scenarioScriptWorkflow ? "#/docs?guide=user-guide&article=authoring" : contextualHelpHash(view, view.page === "scripts" ? scriptsTopbarState?.subView : undefined);
+  const rawTaskHelpHash = view.page === "tests" && scenarioScriptWorkflow ? "#/docs?guide=user-guide&article=authoring" : contextualHelpHash(view, view.page === "scripts" ? scriptsTopbarState?.subView : undefined);
+  const taskHelpHash = rawTaskHelpHash ? preserveWorkspaceScopeHref(rawTaskHelpHash, currentRouteHash) : undefined;
   const showTopbarClientDownloads = shouldShowTopbarClientDownloads(view);
   const mainContentClassName = `main-content topbar-title-mode page-${view.page}`;
   // Adding the active projectId onto an unscoped #/tests boundary (on Edit,
@@ -3759,6 +3778,7 @@ function AppShell({
           ...(view.page === "results" ? { resultsQuery: undefined } : {}),
           // Command Center analysis views switch in place.
           ...(view.page === "command-center" ? { ccView: undefined } : {}),
+          ...("returnTo" in view ? { returnTo: undefined } : {}),
           applicationId: undefined,
           releaseId: undefined,
         };
@@ -4252,6 +4272,7 @@ function AppShell({
                   initialScenarioId={view.scenarioId}
                   initialScenarioStep={view.scenarioStep}
                   initialScenarioDraftId={view.scenarioDraftId}
+                  returnTo={view.returnTo}
                   effectiveAccessResources={visibleEffectiveAccessResources}
                   effectiveAccessLoaded={!effectiveAccessChecking}
                   effectiveAccessError={effectiveAccessError}
@@ -4284,7 +4305,7 @@ function AppShell({
                   onSelectTest={openRun}
                   onOpenCommandCenter={navigateToCommandCenter}
                   onCreateRelease={createAndSelectRelease}
-                  onOpenScenarioBuilder={() => navigateToScenario("builder")}
+                  onOpenScenarioBuilder={(sid, ret) => navigateToScenario("builder", sid, activeProject?.id, ret)}
                 />
               )}
               {view.page === "test" && !routeAssetScopeBlocked && (
@@ -4416,6 +4437,7 @@ function AppShell({
                   onScheduleForDate={navigateToScheduleForDate}
                   activeCategoryId={monitorCategoryForView(view)}
                   onCategoryChange={navigateToMonitorCategory}
+                  returnTo={view.page === "monitoring" ? view.returnTo : undefined}
                   currentHash={currentViewHash}
                   fleetEventSignal={fleetEventSignal}
                 />
@@ -4493,6 +4515,7 @@ function AppShell({
                   canViewAudit={canViewAudit}
                   canManageProjects={canManageProjects}
                   effectiveAccessLoading={effectiveAccessChecking}
+                  returnTo={viewReturnTo}
                   currentHash={currentViewHash}
                   summaryCounts={accessSummaryCounts}
                   onCountsChange={handleAccessCountsChange}
@@ -4542,7 +4565,7 @@ function AppShell({
                   onDomainsRefresh={refreshDomains}
                   onProjectUpdate={updateOuterProject}
                 /> : view.page === "settings"
-                  ? <UserSettingsPage destinationId={view.setting} onDestinationChange={setting => setGuardedView({ page: "settings", setting })} theme={theme} onThemeChange={setTheme} authStatus={authStatus} />
+                  ? <UserSettingsPage destinationId={view.setting} returnTo={view.returnTo} onDestinationChange={setting => setGuardedView({ page: "settings", setting, returnTo: view.returnTo })} theme={theme} onThemeChange={setTheme} authStatus={authStatus} />
                   : <p className="page" role="status">Checking access…</p>
               )}
             </Suspense>

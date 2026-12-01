@@ -17,6 +17,7 @@ import {
 import { PlanEntryOverridesBadge } from './PlanEntryOverridesBadge'
 import { planEntryLegacyIgnoredMessage, planEntryLegacyIgnoredPaths } from './executionPlanRuntimeSecrets'
 import { overrideCount } from './inputsModel'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 
 export interface ExecutionPlanInspectionContext {
   plan: ExecutionPlanListItem
@@ -136,7 +137,13 @@ export default function ExecutionPlanDetailsPanel({ inspection }: { inspection: 
               return (
                 <li key={entry.order} className="workspace-details-list-item">
                   <div className="workspace-details-list-main">
-                    <strong>{idx + 1}. {entryScenarioName(entry)}</strong>
+                    {entry.scenario_id ? (
+                      <a href={preserveWorkspaceScopeHref(`#/tests?view=inspect&scenarioId=${encodeURIComponent(entry.scenario_id)}`, typeof window !== 'undefined' ? window.location.hash : '')}>
+                        <strong>{idx + 1}. {entryScenarioName(entry)}</strong>
+                      </a>
+                    ) : (
+                      <strong>{idx + 1}. {entryScenarioName(entry)}</strong>
+                    )}
                     <span>{failureLabel}</span>
                     {hasPlanEntryRuntimeOverrides(entry.runtime_overrides) && (
                       <PlanEntryOverridesBadge overrides={entry.runtime_overrides} testId={`detail-plan-entry-${entry.order}-runtime-overrides`} />

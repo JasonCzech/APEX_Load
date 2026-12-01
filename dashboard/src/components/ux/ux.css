@@ -78,8 +78,8 @@
 .ux-dialog-layer :is(.editor-dialog-backdrop, .generate-report-backdrop, .runtime-adjustment-backdrop, .snapshot-full-dialog-backdrop, .command-palette-backdrop) { position: fixed; inset: 0; padding: calc(20px * var(--dashboard-zoom-inverse, 1)); background: var(--modal-backdrop); backdrop-filter: blur(8px); z-index: auto; }
 .ux-dialog-layer :is(.editor-dialog, .generate-report-modal, .runtime-adjustment-dialog, .snapshot-full-dialog) { max-width: calc((100vw - 40px) * var(--dashboard-zoom-inverse, 1)); max-height: calc((100dvh - 40px) * var(--dashboard-zoom-inverse, 1)); border-radius: 12px; }
 .ux-dialog-layer :is(.editor-dialog-header, .generate-report-header) h3 { font-size: 18px; line-height: 1.4; }
-.main-topbar .topbar-page-section-toggle, .main-topbar .dashboard-section-tabs { border-radius: 8px; }
-.main-topbar .topbar-page-section-toggle button, .main-topbar .dashboard-section-tabs button { border-radius: 6px; }
+.main-topbar .dashboard-section-tabs { border-radius: var(--radius-control); }
+.main-topbar .dashboard-section-tabs button { border-radius: var(--radius-chip); }
 .library-source-toolbar { flex-wrap: wrap; gap: 12px; }
 .library-source-toolbar > label:has(input[type="search"]) { order: -1; }
 .repository-filter-row { flex-wrap: wrap; gap: 12px; }
@@ -123,7 +123,7 @@
 .ux-dialog-layer .btn:disabled, .main-topbar .btn:disabled { box-shadow: none; background: var(--bg-secondary); color: var(--text-muted); border: 1px solid var(--border); }
 .settings-card .settings-group > .setting-row { border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; box-shadow: none; }
 .ux-save-status { font-size: 12px; color: var(--text-secondary); }
-.main-topbar .topbar-page-section-toggle { flex-wrap: wrap; overflow: visible; }
+.ux-return-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; }
 .main-topbar .monitoring-topbar-controls { flex-wrap: wrap; min-width: 0; }
 .main-topbar .monitoring-topbar-controls > .topbar-page-section-toggle { flex: 1 1 100%; }
 .run-calendar-day-header .btn-icon { min-width: 28px; min-height: 28px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-secondary); color: var(--text-primary); cursor: pointer; }
@@ -375,4 +375,163 @@
 .scenario-data-table-help {
   margin-bottom: 4px;
   font-size: 12px;
+}
+
+.ux-segmented-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--subtle-fill-strong);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+/* Native <dialog> modal tiers inside DialogLayer (immune to legacy .modal width clamp). */
+.ux-dialog-layer .ux-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  padding: calc(20px * var(--dashboard-zoom-inverse, 1));
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--modal-backdrop, rgb(0 0 0 / 55%));
+  backdrop-filter: blur(8px);
+}
+.ux-dialog-layer .ux-slide-over-backdrop {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  background: var(--modal-backdrop, rgb(0 0 0 / 55%));
+  backdrop-filter: blur(8px);
+}
+.ux-dialog-layer .ux-modal-dialog {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(var(--ux-modal-width, 640px), calc((100vw - 40px) * var(--dashboard-zoom-inverse, 1)));
+  max-width: calc((100vw - 40px) * var(--dashboard-zoom-inverse, 1));
+  max-height: calc((100dvh - 40px) * var(--dashboard-zoom-inverse, 1));
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.ux-dialog-layer .ux-modal-dialog--sm { --ux-modal-width: 480px; }
+.ux-dialog-layer .ux-modal-dialog--md { --ux-modal-width: 640px; }
+.ux-dialog-layer .ux-modal-dialog--lg { --ux-modal-width: 760px; }
+.ux-dialog-layer .ux-modal-dialog--xl { --ux-modal-width: 1000px; }
+
+.ux-modal-header,
+.ux-slide-over-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-secondary);
+}
+.ux-modal-heading {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ux-modal-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+.ux-modal-subtitle {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.ux-modal-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.ux-modal-body,
+.ux-slide-over-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px;
+}
+.ux-modal-footer,
+.ux-slide-over-footer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-secondary);
+}
+
+/* Right-docked native slide-over drawer inside DialogLayer. */
+.ux-dialog-layer .ux-slide-over-drawer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-inline-start: 1px solid var(--border);
+  border-radius: 12px 0 0 12px;
+  width: min(var(--drawer-width, 520px), calc(94vw * var(--dashboard-zoom-inverse, 1)));
+  max-width: calc(94vw * var(--dashboard-zoom-inverse, 1));
+  height: 100%;
+  max-height: 100%;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.ux-dialog-layer .report-composer-overlay {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+@media (max-width: 700px) {
+  .ux-dialog-layer .ux-modal-backdrop {
+    padding: calc(12px * var(--dashboard-zoom-inverse, 1));
+  }
+  .ux-dialog-layer .ux-modal-dialog {
+    width: min(var(--ux-modal-width, 640px), calc((100vw - 24px) * var(--dashboard-zoom-inverse, 1)));
+    max-width: calc((100vw - 24px) * var(--dashboard-zoom-inverse, 1));
+    max-height: calc((100dvh - 24px) * var(--dashboard-zoom-inverse, 1));
+  }
+  .ux-dialog-layer .ux-slide-over-drawer {
+    width: 100%;
+    max-width: 100%;
+    border-radius: 0;
+    border-inline-start: 0;
+  }
 }

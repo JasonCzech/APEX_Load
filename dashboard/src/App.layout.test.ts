@@ -23,13 +23,14 @@ describe('app shell layout', () => {
     expect(appCss).not.toContain('padding: 10px 0;')
   })
 
-  it('adds extra topbar spacing on primary navigation pages', async () => {
+  it('keeps uniform topbar bottom spacing across app pages', async () => {
     // @ts-expect-error Vitest runs in Node, but the dashboard app tsconfig intentionally omits Node types.
     const { readFileSync } = await import('node:fs')
     const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
     const appCss = readFileSync(`${cwd}/src/App.css`, 'utf8') as string
 
-    expect(cssRule(appCss, '.main-content.page-dashboard > .main-topbar,\n.main-content.page-new-test > .main-topbar,\n.main-content.page-command-center > .main-topbar,\n.main-content.page-monitoring > .main-topbar,\n.main-content.page-fleet > .main-topbar,\n.main-content.page-docs > .main-topbar,\n.main-content.page-access > .main-topbar,\n.main-content.page-settings > .main-topbar')).toContain('margin-bottom: 30px;')
+    expect(cssRule(appCss, '.main-topbar')).toContain('margin: -20px -36px 24px;')
+    expect(appCss).not.toContain('margin-bottom: 30px;')
   })
 })
 
@@ -54,7 +55,9 @@ describe('printing', () => {
 
     const composerPrint = composerCss.slice(composerCss.indexOf('@media print {'))
     expect(composerPrint).not.toMatch(/^\s*body \* \{/m)
-    expect(composerPrint).toContain('body:has(> .report-composer-overlay) > :not(.report-composer-overlay) {')
+    expect(composerPrint).toContain('body:has(> .report-composer-dialog-layer) > :not(.report-composer-dialog-layer) {')
+    expect(composerPrint).toContain('.ux-dialog-layer.report-composer-dialog-layer {')
+    expect(composerPrint).toContain('.ux-dialog-layer.report-composer-dialog-layer .report-composer-overlay,')
   })
 })
 
@@ -84,6 +87,24 @@ describe('workspace companion rail and data table layout', () => {
     const rightRailCss = read('src/components/SettingsRightRail.css')
     expect(cssRule(rightRailCss, '.settings-companion-card-heading')).not.toContain('flex: 1 1 160px;')
     expect(cssRule(rightRailCss, '.settings-companion-card-header > .settings-companion-card-heading')).toContain('flex: 1 1 160px;')
+    const settingsHelpOver1320 = atRuleBlocks(rightRailCss, '@media (width > 1320px)')
+    expect(cssRule(settingsHelpOver1320, 'body .help-columns.has-help-right-rail:not(.right-rail-collapsed)')).toContain('grid-template-columns: 264px minmax(0, 1fr) 320px;')
+
+    const scriptEditorTsx = read('src/components/ScriptEditor.tsx')
+    const scriptDebuggerTsx = read('src/components/ScriptReplayDebuggerView.tsx')
+    expect(scriptEditorTsx).toContain("import { EditorPaneResizer } from './EditorWorkbenchRail'")
+    expect(scriptEditorTsx).toContain('<EditorPaneResizer')
+    expect(scriptDebuggerTsx).toContain("import { EditorPaneResizer } from './EditorWorkbenchRail'")
+    expect(scriptDebuggerTsx).toContain('<EditorPaneResizer')
+    expect(read('src/components/ScriptCreateOptions.tsx')).toContain('right-rail-collapsed')
+    const testHubTsx = read('src/components/TestHub.tsx')
+    expect(testHubTsx).not.toContain('<div className="workspace-companion-layout">')
+    expect(testHubTsx).toContain('plansRailState.collapsed ? \' right-rail-collapsed\' : \'\'')
+    expect(read('src/components/RunReportPage.css')).not.toMatch(/\.run-report-areas\s*\{[^}]*position:\s*sticky/)
+    const editorCss = read('src/components/ScriptEditor.css')
+    expect(editorCss).toContain('.debugger-shell.browser-evidence-workspace.debugger-detail-collapsed:not(.debugger-rail-collapsed)')
+    expect(editorCss).toContain('.debugger-shell.browser-evidence-workspace.debugger-rail-collapsed.debugger-detail-collapsed')
+    expect(atRuleBlocks(editorCss, '@container script-editor (width <= 960px)')).toContain('.debugger-shell.debugger-rail-collapsed')
 
     expect(read('src/components/ResultsPage.tsx')).toContain("import './ux/WorkspaceDataTable.css'")
     expect(read('src/components/ApplicationRepositoryPage.tsx')).toContain("import './ux/WorkspaceDataTable.css'")
@@ -180,31 +201,31 @@ describe('standalone layout fixes', () => {
     }
 
     const importRailCss = read('src/components/ImportRightRail.css')
-    expect(importRailCss).toContain('@media (width > 1199px)')
-    expect(importRailCss).toContain('@media (width <= 1199px)')
-    expect(importRailCss).not.toMatch(/@media\s*\([^)]*(?:min-width:\s*1200px|max-width:\s*1199px)\)/)
+    expect(importRailCss).toContain('@media (width > 1320px)')
+    expect(importRailCss).toContain('@media (width <= 1320px)')
+    expect(importRailCss).not.toMatch(/@media\s*\([^)]*(?:min-width:\s*1200px|max-width:\s*1199px|1321px)\)/)
     expect(importRailCss).not.toContain('aspect-ratio')
-    const importOver1199 = atRuleBlocks(importRailCss, '@media (width > 1199px)')
+    const importOver1320 = atRuleBlocks(importRailCss, '@media (width > 1320px)')
     for (const selector of [
       '.scripts-import-layout > .import-right-rail',
       '.scripts-import-layout > .import-right-rail-restore',
     ]) {
-      const rule = cssRule(importOver1199, selector)
+      const rule = cssRule(importOver1320, selector)
       expect(rule).toContain('var(--settings-right-rail-max-height, calc(100vh / var(--dashboard-zoom, 1) - 92px))')
       expect(rule).toContain('var(--settings-right-rail-max-height, calc(100dvh / var(--dashboard-zoom, 1) - 92px))')
     }
 
     const testHubCss = read('src/components/TestHub.css')
-    expect(testHubCss).toContain('@media (width > 1120px)')
-    expect(testHubCss).toContain('@media (width <= 1120px)')
-    expect(testHubCss).not.toMatch(/@media\s*\([^)]*1121px\)/)
+    expect(testHubCss).toContain('@media (width > 1320px)')
+    expect(testHubCss).toContain('@media (width <= 1320px)')
+    expect(testHubCss).not.toMatch(/@media\s*\([^)]*1321px\)/)
     expect(testHubCss).not.toContain('aspect-ratio')
-    const testHubOver1120 = atRuleBlocks(testHubCss, '@media (width > 1120px)')
+    const testHubOver1320 = atRuleBlocks(testHubCss, '@media (width > 1320px)')
     for (const selector of [
       'body .scenario-builder-workspace.has-scenario-right-rail > .scenario-right-rail',
       'body .scenario-builder-workspace.has-scenario-right-rail > .settings-right-rail-restore',
     ]) {
-      const rule = cssRule(testHubOver1120, selector)
+      const rule = cssRule(testHubOver1320, selector)
       expect(rule).toContain('var(--settings-right-rail-max-height, calc(100vh / var(--dashboard-zoom, 1) - 92px))')
       expect(rule).toContain('var(--settings-right-rail-max-height, calc(100dvh / var(--dashboard-zoom, 1) - 92px))')
     }
@@ -539,6 +560,7 @@ describe('standalone layout fixes', () => {
     const popoverLayerIdx = uxCss.lastIndexOf('.ux-popover-layer {')
     expect(uxCss.slice(popoverLayerIdx, uxCss.indexOf('}', popoverLayerIdx) + 1)).toContain('z-index: var(--z-popover, 120);')
     expect(cssRule(uxCss, ':is(.ux-dialog-layer, [aria-modal="true"]) > :is(.ux-info-popover-panel, .ux-row-actions-menu)')).toContain('z-index: var(--z-modal-nested, 240);')
+    expect(uxCss).toContain('.ux-slide-over-drawer')
     const rowActionsMenuRule = cssRule(uxCss, '.ux-row-actions-menu')
     expect(rowActionsMenuRule).toContain('z-index: var(--z-popover, 120);')
     expect(rowActionsMenuRule).toContain('box-sizing: border-box;')

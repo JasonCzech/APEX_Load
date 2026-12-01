@@ -17,6 +17,10 @@ import { isTestWorkspaceTab, type TestWorkspaceTabID } from '../appRouting'
 import { isCompletedTestStatus } from '../utils/testStatusUtils'
 import { topbarRunStatusLabel } from '../appTopbar'
 import { useTopbarContribution, type TopbarContribution, type TopbarMetaTone } from '../hooks/TopbarContributionProvider'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
+import { getCommandCenterDefaultHelpTopic } from './commandCenterHelpCatalog'
+import WorkspaceCompanionRail from './ux/WorkspaceCompanionRail'
+import { useWorkspaceCompanionRailState } from './ux/workspaceCompanionRailState'
 import { formatRunClock, isValidDurationInput, parseDurationToSeconds } from '../utils/timeUtils'
 import { runActiveSeconds } from './runReport/executionPresentation'
 import { useExecutionActionBridge } from './useExecutionActionBridge'
@@ -212,6 +216,7 @@ export default function TestExecution({
     isTestWorkspaceTab(initialWorkspaceTabId ?? null) ? (initialWorkspaceTabId as TestWorkspaceTabID) : 'overview',
   )
   const liveTablesSectionRef = useRef<HTMLElement | null>(null)
+  const railState = useWorkspaceCompanionRailState('apexload.testExecution')
   useEffect(() => {
     setActiveWorkspaceTab(isTestWorkspaceTab(initialWorkspaceTabId ?? null) ? (initialWorkspaceTabId as TestWorkspaceTabID) : 'overview')
   }, [initialWorkspaceTabId, testId])
@@ -434,7 +439,6 @@ export default function TestExecution({
     title: 'Advanced run details',
     meta: [
       { id: 'status', label: test.status === 'COMPLETE' && test.stopped_by_subject ? 'Stopped by operator' : topbarRunStatusLabel(test.status), tone: executionStatusTone },
-      { id: 'name', label: test.name || 'Untitled test', tone: 'accent' },
       { id: 'duration', label: test.termination_mode === 'iterations' ? 'Iteration completion' : test.duration || 'No duration', tone: 'default' },
       { id: 'groups', label: `${groupCount} ${groupCount === 1 ? 'group' : 'groups'}`, tone: isMultiGroup ? 'accent' : 'default' },
       { id: 'started', label: `Started ${formatRunStartTime(test.started_at || test.start_time)}`, tone: 'default', hidden: !showLiveControls },
@@ -893,52 +897,106 @@ export default function TestExecution({
           </Suspense>
         </LazyLoadBoundary>
       )}
-      <DashboardWorkspace
-        key={testId}
-        ariaLabel="Test execution workspace"
-        storageKey="apexload.execution.workspaceProfiles.v1"
-        activeStorageKey="apexload.execution.activeWorkspaceProfile.v1"
-        cardLibraryStorageKey="apexload.execution.cardLibraryCollapsed.v1"
-        defaultProfile={EXECUTION_WORKSPACE_DEFAULT_PROFILE}
-        allowCustomization={false}
-        defaultCardInsertions={EXECUTION_WORKSPACE_CARD_INSERTIONS}
-        cards={allExecutionWorkspaceCards}
-        projectProfiles={projectDashboardProfiles}
-        onSaveToProject={canManageTests ? saveWorkspaceToProject : undefined}
-        context={executionWorkspaceContext}
-        initialActiveTabId={initialWorkspaceTabId}
-        onActiveTabChange={handleWorkspaceActiveTabChange}
-      />
-      {/* The selected tab's own content leads; tab-relevant evidence follows
-          and run timeline annotations remain accessible across tabs. */}
-      {activeWorkspaceTab === 'overview' && (
-        <TransactionResponseTimeSLATable rows={transactionSlaRows} />
-      )}
-      {activeWorkspaceTab === 'diagnostics' && (
-        <NativeProjectPanels testId={testId} key={`project-panels-${testId}`} definitions={projectDashboardDefinitions} history={filteredData} />
-      )}
-      {(activeWorkspaceTab === 'overview' || activeWorkspaceTab === 'configuration') && test.data_pools?.some(binding => binding.access_mode === 'live') && (
-        <section id="live-tables" ref={liveTablesSectionRef} tabIndex={-1} aria-label="Live tables">
-          <LazyLoadBoundary title="Live tables could not be loaded.">
-            <Suspense fallback={<LoadingState what="live tables" />}>
-              <LiveTablesPanel key={`live-${testId}`} testId={testId} projectId={test.project_id} returnTo={currentHash} />
-            </Suspense>
-          </LazyLoadBoundary>
-        </section>
-      )}
-      {activeWorkspaceTab === 'diagnostics' && (
-        <>
-          <RunMonitorTimeline key={`monitor-${testId}`} projectId={test.project_id} testId={testId} history={filteredData} />
-          <JavaHTTPDiagnostics evidence={archiveReport ? javaHTTPActionsFromArchive(archiveReport.by_action) : test.live_metrics?.java_http} archived={!!archiveReport} />
-          <MessagingProgressDiagnostics snapshot={test.live_metrics?.messaging_progress} />
-          <MessagingDiagnostics series={Object.entries(test.live_metrics?.messaging || {}).map(([name, messaging]) => ({ name, messaging }))} />
-        </>
-      )}
-      <RunAnnotations key={`annotations-${testId}`} testId={testId} startedAt={test.started_at} canEdit={canManageTests} />
-      {activeWorkspaceTab === 'diagnostics' && canManageTests && api && test.project_id && <NativePanelAuthoring runId={testId} properties={[...new Set([...Object.keys(archiveReport?.by_property || {}), ...Object.keys(test.live_metrics?.properties || {})])].sort()} key={`panels-${testId}`} onSave={async definition => {
-        const created = await api.createDashboardDefinition({ ...definition, project_id: test.project_id!, visibility: 'project' })
-        setProjectDashboardDefinitions(current => [...current, created])
-      }} />}
+      <div className={`workspace-companion-layout${railState.collapsed ? ' right-rail-collapsed' : ''}`}>
+        <div className="workspace-companion-main">
+          <DashboardWorkspace
+            key={testId}
+            ariaLabel="Test execution workspace"
+            storageKey="apexload.execution.workspaceProfiles.v1"
+            activeStorageKey="apexload.execution.activeWorkspaceProfile.v1"
+            cardLibraryStorageKey="apexload.execution.cardLibraryCollapsed.v1"
+            defaultProfile={EXECUTION_WORKSPACE_DEFAULT_PROFILE}
+            allowCustomization={false}
+            defaultCardInsertions={EXECUTION_WORKSPACE_CARD_INSERTIONS}
+            cards={allExecutionWorkspaceCards}
+            projectProfiles={projectDashboardProfiles}
+            onSaveToProject={canManageTests ? saveWorkspaceToProject : undefined}
+            context={executionWorkspaceContext}
+            initialActiveTabId={initialWorkspaceTabId}
+            onActiveTabChange={handleWorkspaceActiveTabChange}
+          />
+          {/* The selected tab's own content leads; tab-relevant evidence follows cleanly inside that tab. */}
+          {activeWorkspaceTab === 'overview' && (
+            <TransactionResponseTimeSLATable rows={transactionSlaRows} />
+          )}
+          {activeWorkspaceTab === 'diagnostics' && (
+            <NativeProjectPanels testId={testId} key={`project-panels-${testId}`} definitions={projectDashboardDefinitions} history={filteredData} />
+          )}
+          {(activeWorkspaceTab === 'overview' || activeWorkspaceTab === 'configuration') && test.data_pools?.some(binding => binding.access_mode === 'live') && (
+            <section id="live-tables" ref={liveTablesSectionRef} tabIndex={-1} aria-label="Live tables">
+              <LazyLoadBoundary title="Live tables could not be loaded.">
+                <Suspense fallback={<LoadingState what="live tables" />}>
+                  <LiveTablesPanel key={`live-${testId}`} testId={testId} projectId={test.project_id} returnTo={currentHash} />
+                </Suspense>
+              </LazyLoadBoundary>
+            </section>
+          )}
+          {activeWorkspaceTab === 'diagnostics' && (
+            <>
+              <RunMonitorTimeline key={`monitor-${testId}`} projectId={test.project_id} testId={testId} history={filteredData} />
+              <JavaHTTPDiagnostics evidence={archiveReport ? javaHTTPActionsFromArchive(archiveReport.by_action) : test.live_metrics?.java_http} archived={!!archiveReport} />
+              <MessagingProgressDiagnostics snapshot={test.live_metrics?.messaging_progress} />
+              <MessagingDiagnostics series={Object.entries(test.live_metrics?.messaging || {}).map(([name, messaging]) => ({ name, messaging }))} />
+            </>
+          )}
+          <RunAnnotations key={`annotations-${testId}`} testId={testId} startedAt={test.started_at} canEdit={canManageTests} />
+          {activeWorkspaceTab === 'diagnostics' && canManageTests && api && test.project_id && <NativePanelAuthoring runId={testId} properties={[...new Set([...Object.keys(archiveReport?.by_property || {}), ...Object.keys(test.live_metrics?.properties || {})])].sort()} key={`panels-${testId}`} onSave={async definition => {
+            const created = await api.createDashboardDefinition({ ...definition, project_id: test.project_id!, visibility: 'project' })
+            setProjectDashboardDefinitions(current => [...current, created])
+          }} />}
+        </div>
+        <WorkspaceCompanionRail
+          storagePrefix="apexload.testExecution"
+          ariaLabel="Run execution details and help"
+          collapsed={railState.collapsed}
+          onToggleCollapsed={railState.toggleCollapsed}
+          detailsFocusTrigger={railState.detailsFocusTrigger}
+          helpFocusTrigger={railState.helpFocusTrigger}
+          currentHash={currentHash}
+          defaultHelpTopic={getCommandCenterDefaultHelpTopic({
+            variant: 'ops',
+            activeTableTab: activeWorkspaceTab === 'diagnostics' ? 'errors' : activeWorkspaceTab === 'infrastructure' ? 'infrastructure' : 'groups',
+            targetMode: 'vusers',
+          })}
+          detailsSlot={
+            <div className="settings-companion-card">
+              <div className="settings-companion-card-heading">
+                <h3 className="settings-companion-eyebrow">Run summary</h3>
+              </div>
+              <dl className="settings-help-kv">
+                <div><dt>Run</dt><dd>{test.name}</dd></div>
+                <div><dt>Reference</dt><dd><code>{test.ref_key || test.id}</code></dd></div>
+                <div><dt>Status</dt><dd>{topbarRunStatusLabel(test.status) || test.status}</dd></div>
+                <div><dt>Planned VUsers</dt><dd>{test.total_vusers}</dd></div>
+                <div><dt>Configured duration</dt><dd>{test.duration || '—'}</dd></div>
+              </dl>
+              <div className="workspace-details-actions">
+                {onOpenCommandCenter && (
+                  <a
+                    className="btn btn-sm btn-primary"
+                    href={preserveWorkspaceScopeHref(`#/command-center/${encodeURIComponent(test.id)}`, currentHash || '')}
+                    onClick={event => {
+                      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                      event.preventDefault()
+                      onOpenCommandCenter(test.id)
+                    }}
+                  >
+                    Open Command Center
+                  </a>
+                )}
+                {test.scenario_id && (
+                  <a
+                    className="btn btn-sm btn-secondary"
+                    href={preserveWorkspaceScopeHref(`#/tests?view=inspect&scenarioId=${encodeURIComponent(test.scenario_id)}`, currentHash || '')}
+                  >
+                    Inspect scenario
+                  </a>
+                )}
+              </div>
+            </div>
+          }
+        />
+      </div>
     </div>
   )
 }

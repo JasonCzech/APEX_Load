@@ -317,9 +317,17 @@ export default function ResultsDetailsPanel({
 
         <div className="settings-inline-actions">
           {onOpenReport && (
-            <button type="button" className="btn btn-sm btn-primary" onClick={() => onOpenReport(test.id)}>
+            <a
+              className="btn btn-sm btn-primary"
+              href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'report', testId: test.id }, resolvedScope))}
+              onClick={event => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                event.preventDefault()
+                onOpenReport(test.id)
+              }}
+            >
               View results
-            </button>
+            </a>
           )}
           {test.archive && onExportDataset && (
             <button
@@ -332,9 +340,17 @@ export default function ResultsDetailsPanel({
             </button>
           )}
           {onOpenCommandCenter && !isCompletedTestStatus(displayStatus) && (
-            <button type="button" className="btn btn-sm btn-secondary" onClick={() => onOpenCommandCenter(test.id)}>
+            <a
+              className="btn btn-sm btn-secondary"
+              href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'command-center', testId: test.id }, resolvedScope))}
+              onClick={event => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                event.preventDefault()
+                onOpenCommandCenter(test.id)
+              }}
+            >
               Open in Command Center
-            </button>
+            </a>
           )}
           {onToggleCompare && (
             <button
@@ -398,13 +414,16 @@ export default function ResultsDetailsPanel({
             <div>
               <dt>Scenario</dt>
               <dd>
-                {onOpenScenario ? (
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => onOpenScenario(test.scenario_id!, resolvedScope.projectId)}>
-                    Open scenario
-                  </button>
-                ) : (
-                  <code>{test.scenario_id}</code>
-                )}
+                <a
+                  href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'tests', scenarioView: 'inspect', scenarioId: test.scenario_id, projectId: resolvedScope.projectId }, resolvedScope))}
+                  onClick={event => {
+                    if (!onOpenScenario || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                    event.preventDefault()
+                    onOpenScenario(test.scenario_id!, resolvedScope.projectId)
+                  }}
+                >
+                  Open scenario
+                </a>
               </dd>
             </div>
           )}
@@ -482,10 +501,18 @@ export default function ResultsDetailsPanel({
                       {[group.script_name && group.script_name !== title ? group.script_name : '', `${group.vusers} VUsers`, group.protocol || ''].filter(Boolean).join(' · ')}
                     </span>
                   </div>
-                  {onEditScript && group.script_id && (
-                    <button type="button" className="btn btn-sm btn-ghost" onClick={() => onEditScript(group.script_id, resolvedScope.projectId)}>
+                  {group.script_id && (
+                    <a
+                      className="btn btn-sm btn-ghost"
+                      href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'scripts', mode: 'edit', scriptId: group.script_id, projectId: resolvedScope.projectId }, resolvedScope))}
+                      onClick={event => {
+                        if (!onEditScript || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                        event.preventDefault()
+                        onEditScript(group.script_id, resolvedScope.projectId)
+                      }}
+                    >
                       Edit script
-                    </button>
+                    </a>
                   )}
                 </li>
               )

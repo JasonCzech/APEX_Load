@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 
+import { formatDateTime } from '../utils/dateTime'
 import JsonViewer from './JsonViewer'
 import DataRowGrid from './ux/DataRowGrid'
 import {
@@ -29,6 +30,10 @@ interface DatabaseBrowserPageProps {
   initialTable?: string
   /** Called when the person opens another table, so the address can follow. */
   onTableChange?: (table: string) => void
+  /** Optional host slot callback (used by SettingsPage to display Row details in SettingsRightRail). */
+  onDetailSlotChange?: (slot: ReactNode | null) => void
+  /** Fired once when a row detail opens so SettingsPage can reveal the Details rail tab without re-hijacking on slot updates. */
+  onDetailOpen?: () => void
 }
 
 interface LoadedPage {
@@ -47,11 +52,12 @@ interface AppliedView {
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-export default function DatabaseBrowserPage({ canManage, initialTable, onTableChange }: DatabaseBrowserPageProps) {
+export default function DatabaseBrowserPage({ canManage, initialTable, onTableChange, onDetailSlotChange, onDetailOpen }: DatabaseBrowserPageProps) {
   const [caps, setCaps] = useState<DatabaseBrowserCapabilities | null>(null)
   const [catalog, setCatalog] = useState<DatabaseCatalog | null>(null)
   const [loadError, setLoadError] = useState('')
   const [search, setSearch] = useState('')
+  const [pickerOpen, setPickerOpen] = useState(() => !initialTable)
   const [view, setView] = useState<AppliedView | null>(null)
   const [filterColumnDraft, setFilterColumnDraft] = useState('')
   const [filterValueDraft, setFilterValueDraft] = useState('')
@@ -112,6 +118,7 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
   useEffect(() => {
     if (exporting || !initialTable || followedAddress.current === initialTable || !tables.some(table => table.name === initialTable)) return
     followedAddress.current = initialTable
+    setPickerOpen(false)
     if (viewTable.current !== initialTable) showView({ table: initialTable, filterColumn: '', filterValue: '', descending: false })
   }, [initialTable, tables, showView, exporting])
 
@@ -148,11 +155,31 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
     void loadRows(view)
   }, [view, loadRows])
 
+  const onDetailOpenRef = useRef(onDetailOpen)
+  onDetailOpenRef.current = onDetailOpen
+
   useEffect(() => {
-    if (detail) detailHeading.current?.focus()
-  }, [detail])
+    if (!detail) return undefined
+    onDetailOpenRef.current?.()
+    if (!onDetailSlotChange) {
+      detailHeading.current?.focus()
+      return undefined
+    }
+    const focusWhenVisible = () => {
+      const heading = detailHeading.current
+      if (!heading || heading.closest('[hidden]')) return false
+      heading.focus()
+      return document.activeElement === heading
+    }
+    if (focusWhenVisible()) return undefined
+    const frame = requestAnimationFrame(() => {
+      focusWhenVisible()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [detail, onDetailSlotChange])
 
   const openTable = (table: string, filterColumn = '', filterValue = '') => {
+    setPickerOpen(false)
     showView({ table, filterColumn, filterValue, descending: false })
     if (table !== view?.table) onTableChange?.(table)
   }
@@ -208,6 +235,52 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
     tableHeading.current?.focus()
   }
 
+  const openRow = canManage && !loadError && caps?.enabled && detail && detail.view === view ? detail.detail : null
+  const openDetailNode = useMemo(() => {
+    if (!selected || !openRow) return null
+    return (
+      <section className="database-browser-detail" aria-label="Row details">
+        <div className="database-browser-detail-header">
+          <h4 ref={detailHeading} tabIndex={-1}>Row details</h4>
+          <button className="btn btn-sm btn-ghost" type="button" onClick={closeDetail}>Close</button>
+        </div>
+        <dl>
+          {openRow.columns.map((column, index) => {
+            const cell = openRow.row.cells[index]
+            const meta = selected.columns.find(item => item.name === column)
+            const json = cell?.redacted || cell?.binary || cell?.truncated ? undefined : parseJsonValue(cell?.value)
+            const target = referenceTarget(selected, column, cell, tables)
+            return (
+              <div key={column} className="database-browser-detail-row">
+                <dt>{column}<small>{meta?.type}</small></dt>
+                <dd>
+                  {cell?.null ? <span className="database-browser-null">NULL</span>
+                    : json !== undefined ? <JsonViewer data={json} defaultExpandedDepth={1} />
+                      : <pre>{cellText(cell)}</pre>}
+                  {cell?.truncated && <small>Cut short at {(cell.value ?? '').length.toLocaleString()} of {formatBytes(cell.bytes ?? 0)}.</small>}
+                  {target && (
+                    <button className="btn btn-sm btn-secondary" type="button" disabled={exporting} onClick={() => openTable(target.table, target.filterColumn, target.filterValue)}>
+                      Open in {target.table}
+                    </button>
+                  )}
+                </dd>
+              </div>
+            )
+          })}
+        </dl>
+      </section>
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exporting, openRow, selected, tables])
+
+  useEffect(() => {
+    if (!onDetailSlotChange) return
+    onDetailSlotChange(openDetailNode)
+    return () => {
+      onDetailSlotChange(null)
+    }
+  }, [onDetailSlotChange, openDetailNode])
+
   if (!canManage) {
     return <p className="settings-notice" role="status">Only system administrators can browse the database.</p>
   }
@@ -232,7 +305,6 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
   const gridRows = toGridRows({ columns: current?.columns ?? [], rows })
   const rowByKey = new Map(rows.map(row => [row.key, row]))
   const nextCursor = current?.nextCursor
-  const openRow = detail && detail.view === view ? detail.detail : null
 
   return (
     <section className="database-browser" aria-label="Database browser">
@@ -252,33 +324,40 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
         </div>
       </header>
       <div className="database-browser-layout">
-        <nav className="database-browser-tables" aria-label="Tables">
-          <label>
-            Find a table
-            <input className="settings-input" type="search" autoComplete="off" value={search} onChange={event => setSearch(event.target.value)} placeholder="Table or domain" />
-          </label>
-          {groups.map(group => (
-            <div key={group.domain} className="database-browser-domain">
-              <h4>{group.domain}</h4>
-              <ul>
-                {group.tables.map(table => (
-                  <li key={table.name}>
-                    <button
-                      type="button"
-                      aria-current={view?.table === table.name ? 'page' : undefined}
-                      disabled={exporting}
-                      onClick={() => openTable(table.name)}
-                    >
-                      {table.name}
-                      {table.estimated_rows !== undefined && <small> ~{table.estimated_rows.toLocaleString()}</small>}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-          {groups.length === 0 && <p role="status">No tables match.</p>}
-        </nav>
+        <details
+          className="database-browser-picker"
+          open={pickerOpen}
+          onToggle={event => setPickerOpen(event.currentTarget.open)}
+        >
+          <summary>Tables ({tables.length}){selected ? ` · ${selected.name}` : ''}</summary>
+          <nav className="database-browser-tables" aria-label="Tables">
+            <label>
+              Find a table
+              <input className="settings-input" type="search" autoComplete="off" value={search} onChange={event => setSearch(event.target.value)} placeholder="Table or domain" />
+            </label>
+            {groups.map(group => (
+              <div key={group.domain} className="database-browser-domain">
+                <h4>{group.domain}</h4>
+                <ul>
+                  {group.tables.map(table => (
+                    <li key={table.name}>
+                      <button
+                        type="button"
+                        aria-current={view?.table === table.name ? 'page' : undefined}
+                        disabled={exporting}
+                        onClick={() => openTable(table.name)}
+                      >
+                        {table.name}
+                        {table.estimated_rows !== undefined && <small> ~{table.estimated_rows.toLocaleString()}</small>}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+            {groups.length === 0 && <p role="status">No tables match.</p>}
+          </nav>
+        </details>
         <div className="database-browser-main">
           {!selected ? (
             <p className="settings-notice" role="status">Choose a table to see its rows.</p>
@@ -351,38 +430,7 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
                 )}
               </div>
               {detailError && <p className="settings-error-inline" role="alert">{detailError}</p>}
-              {openRow && (
-                <section className="database-browser-detail" aria-label="Row details">
-                  <div className="database-browser-detail-header">
-                    <h4 ref={detailHeading} tabIndex={-1}>Row details</h4>
-                    <button className="btn btn-sm btn-ghost" type="button" onClick={closeDetail}>Close</button>
-                  </div>
-                  <dl>
-                    {openRow.columns.map((column, index) => {
-                      const cell = openRow.row.cells[index]
-                      const meta = selected.columns.find(item => item.name === column)
-                      const json = cell?.redacted || cell?.binary || cell?.truncated ? undefined : parseJsonValue(cell?.value)
-                      const target = referenceTarget(selected, column, cell, tables)
-                      return (
-                        <div key={column} className="database-browser-detail-row">
-                          <dt>{column}<small>{meta?.type}</small></dt>
-                          <dd>
-                            {cell?.null ? <span className="database-browser-null">NULL</span>
-                              : json !== undefined ? <JsonViewer data={json} defaultExpandedDepth={1} />
-                                : <pre>{cellText(cell)}</pre>}
-                            {cell?.truncated && <small>Cut short at {(cell.value ?? '').length.toLocaleString()} of {formatBytes(cell.bytes ?? 0)}.</small>}
-                            {target && (
-                              <button className="btn btn-sm btn-secondary" type="button" disabled={exporting} onClick={() => openTable(target.table, target.filterColumn, target.filterValue)}>
-                                Open in {target.table}
-                              </button>
-                            )}
-                          </dd>
-                        </div>
-                      )
-                    })}
-                  </dl>
-                </section>
-              )}
+              {!onDetailSlotChange && openDetailNode}
             </>
           )}
         </div>
@@ -402,7 +450,7 @@ function SchemaDriftStatus({ caps }: { caps: DatabaseBrowserCapabilities }) {
   if (drift.length === 0) return null
   const checked = caps.drift_checked_at ? new Date(caps.drift_checked_at) : undefined
   const asOf = checked && !Number.isNaN(checked.getTime())
-    ? ` Checked when this controller started (${checked.toLocaleString()}); other replicas check for themselves.`
+    ? ` Checked when this controller started (${formatDateTime(caps.drift_checked_at)}); other replicas check for themselves.`
     : ''
   // A comparison that could not run is not a difference to fix: it is said
   // on its own, whenever there is one, so the list below is not read as

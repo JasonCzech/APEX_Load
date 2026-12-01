@@ -61,16 +61,7 @@
   }
 }
 
-.main-content.page-dashboard > .main-topbar,
-.main-content.page-new-test > .main-topbar,
-.main-content.page-command-center > .main-topbar,
-.main-content.page-monitoring > .main-topbar,
-.main-content.page-fleet > .main-topbar,
-.main-content.page-docs > .main-topbar,
-.main-content.page-access > .main-topbar,
-.main-content.page-settings > .main-topbar {
-  margin-bottom: 30px;
-}
+/* All top-level routes share the consistent 24px margin-bottom defined on .main-topbar. */
 
 .main-topbar.contextual {
   flex-wrap: wrap;
@@ -503,16 +494,22 @@
   max-width: 100%;
 }
 
-.topbar-title-mode :is(.page, .section-layout-main) > .page-header:has(> div:first-child:last-child) {
+.topbar-title-mode :is(.page, .section-layout-main, .recording-studio-main, .workspace-companion-main) > .page-header:has(> div:first-child:last-child) {
   display: none;
 }
 
-.topbar-title-mode :is(.page, .section-layout-main) > .page-header:has(> div:first-child + *) {
+.topbar-title-mode :is(.page, .section-layout-main, .recording-studio-main, .workspace-companion-main) > .page-header:has(> div:first-child + *) {
   margin-top: 4px;
 }
 
-.topbar-title-mode :is(.page, .section-layout-main) > .page-header:has(> div:first-child + *) > div:first-child {
+.topbar-title-mode :is(.page, .section-layout-main, .recording-studio-main, .workspace-companion-main) > .page-header:has(> div:first-child + *) > div:first-child {
   display: none;
+}
+
+.topbar-title-mode :is(.lr-import-header, .bruno-import-header, .sample-import-header) h2 {
+  font-size: 16px;
+  line-height: 1.35;
+  margin-bottom: 4px;
 }
 
 .desktop-status-menu {

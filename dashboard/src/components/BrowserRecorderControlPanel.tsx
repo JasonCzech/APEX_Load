@@ -1,5 +1,6 @@
 import { confirmAction } from './ux/confirmAction'
-import { type ReactNode, useState, useEffect, useCallback, useId, useLayoutEffect, useMemo, useRef } from 'react'
+import LazyLoadBoundary from './LazyLoadBoundary'
+import { lazy, type ReactNode, Suspense, useState, useEffect, useCallback, useId, useLayoutEffect, useMemo, useRef } from 'react'
 
 import { useRecordingApi } from '../hooks/useApi'
 import { useNavigationGuardRunner, useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
@@ -65,9 +66,12 @@ import { replayBlockedIssues, summarizeReplayBlockers, type ReplayBlockerGroup }
 import { summarizeRecordingIssues } from './recordingIssues'
 import { HTTPVersionModeField } from './HTTPVersionModeField'
 import type { HTTPVersionImportMode } from './httpVersionModel'
+import './recordingSharedControls.css'
 import './RecordingStudio.css'
 import { importWarningsText } from './importSaveWarnings'
 import RecordingHelpPopover, { type RecordingHelpFieldId } from './RecordingHelpPopover'
+
+const SharedAssetsDialog = lazy(() => import('./SharedAssetsDialog'))
 
 const SECTIONS: { value: string; label: string }[] = [
   { value: 'init', label: 'Init' },
@@ -558,6 +562,7 @@ export default function BrowserRecorderControlPanel({
   const salesforceBatchSaveRef = useRef<RetainedBatchSaveOperation | null>(null)
   const [pendingBridgeBatchSave, setPendingBridgeBatchSave] = useState(false)
   const [pendingSalesforceBatchSave, setPendingSalesforceBatchSave] = useState(false)
+  const [secretsOpen, setSecretsOpen] = useState(false)
   const panelActiveRef = useRef(true)
   useEffect(() => {
     panelActiveRef.current = true
@@ -4391,6 +4396,13 @@ export default function BrowserRecorderControlPanel({
               {' '}If script saving fails, retrying this save reuses those configured values. Any atomic-save promise on this page applies to scripts, not external secret-store writes.
             </div>
           )}
+          {session.project_id && (
+            <div className="settings-inline-actions" style={{ marginTop: 8 }}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSecretsOpen(true)}>
+                Open secrets
+              </button>
+            </div>
+          )}
         </div>
       ),
     },
@@ -4866,6 +4878,13 @@ export default function BrowserRecorderControlPanel({
           onSaveWithoutApplying={handleSaveWithoutApplyingParam}
           onCancel={() => setUnappliedParamPrompt(null)}
         />
+      )}
+      {secretsOpen && session?.project_id && (
+        <LazyLoadBoundary dialog title="The shared assets dialog could not be loaded." onDismiss={() => setSecretsOpen(false)}>
+          <Suspense fallback={null}>
+            <SharedAssetsDialog projectId={session.project_id} section="secrets" onClose={() => setSecretsOpen(false)} />
+          </Suspense>
+        </LazyLoadBoundary>
       )}
     </div>
   )

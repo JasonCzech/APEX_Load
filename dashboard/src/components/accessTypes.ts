@@ -38,6 +38,7 @@ export type AccessPageProps = {
   canViewAudit?: boolean
   canManageProjects?: boolean
   effectiveAccessLoading?: boolean
+  returnTo?: string
   currentHash?: string
   summaryCounts?: AccessNavigationCounts
   onCountsChange?: (counts: AccessNavigationCounts) => void

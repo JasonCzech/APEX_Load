@@ -1029,9 +1029,9 @@ describe('Sidebar', () => {
 
     await openMenu('[aria-controls="sidebar-release-options"]')
     await act(async () => {
-      menuButton('sidebar-release-options', 'New Release')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      menuButton('sidebar-release-options', 'New release')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    expect(container.textContent).toContain('New Release')
+    expect(container.textContent).toContain('New release')
 
     const input = container.querySelector<HTMLInputElement>('.project-modal input')
     expect(input).not.toBeNull()
@@ -1070,7 +1070,7 @@ describe('Sidebar', () => {
     })
 
     await openMenu('[aria-controls="sidebar-release-options"]')
-    expect(menuButton('sidebar-release-options', 'New Release')).toBeUndefined()
+    expect(menuButton('sidebar-release-options', 'New release')).toBeUndefined()
   })
 
   it('explains an empty domain instead of offering only Open Repository', async () => {
@@ -1092,11 +1092,11 @@ describe('Sidebar', () => {
 
     await openMenu('[aria-controls="sidebar-project-options"]')
     expect(container.querySelector('#sidebar-project-options')?.textContent).toContain('No projects in Mobility')
-    expect(menuButton('sidebar-project-options', 'New Project')).toBeDefined()
+    expect(menuButton('sidebar-project-options', 'New project')).toBeDefined()
 
     await openMenu('[aria-controls="sidebar-application-options"]')
     expect(container.querySelector('#sidebar-application-options')?.textContent).toContain('Select a project first')
-    expect(menuButton('sidebar-application-options', 'New Application')).toBeUndefined()
+    expect(menuButton('sidebar-application-options', 'New application')).toBeUndefined()
   })
 
   it('creates a project from the sidebar menu', async () => {
@@ -1118,7 +1118,7 @@ describe('Sidebar', () => {
 
     await openMenu('[aria-controls="sidebar-project-options"]')
     await act(async () => {
-      menuButton('sidebar-project-options', 'New Project')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      menuButton('sidebar-project-options', 'New project')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
     const nameInput = container.querySelector<HTMLInputElement>('.project-modal-field input')
@@ -1152,7 +1152,7 @@ describe('Sidebar', () => {
     })
 
     await openMenu('[aria-controls="sidebar-project-options"]')
-    expect(menuButton('sidebar-project-options', 'New Project')).toBeUndefined()
+    expect(menuButton('sidebar-project-options', 'New project')).toBeUndefined()
     expect(container.querySelector<HTMLButtonElement>('.sidebar-nav [aria-label="Repository"]')).not.toBeNull()
   })
 
@@ -1177,7 +1177,7 @@ describe('Sidebar', () => {
     expect(container.querySelector('#sidebar-application-options')?.textContent).toContain('No applications in Mobility Web')
     // Application creation is a wider server-side permission than project
     // management, so it is not gated on canCreateProjects.
-    expect(menuButton('sidebar-application-options', 'New Application')).toBeDefined()
+    expect(menuButton('sidebar-application-options', 'New application')).toBeDefined()
   })
 
   it('reveals context controls after expanding the rail', async () => {
@@ -1240,15 +1240,15 @@ describe('Sidebar', () => {
 
     await openMenu('[aria-controls="sidebar-project-options"]')
     expect(menuButton('sidebar-project-options', 'Open Repository')).toBeUndefined()
-    expect(menuButton('sidebar-project-options', 'New Project')).toBeUndefined()
+    expect(menuButton('sidebar-project-options', 'New project')).toBeUndefined()
 
     await openMenu('[aria-controls="sidebar-application-options"]')
     expect(menuButton('sidebar-application-options', 'Open Repository')).toBeUndefined()
-    expect(menuButton('sidebar-application-options', 'New Application')).toBeUndefined()
+    expect(menuButton('sidebar-application-options', 'New application')).toBeUndefined()
 
     await openMenu('[aria-controls="sidebar-release-options"]')
     expect(menuButton('sidebar-release-options', 'Open Repository')).toBeUndefined()
-    expect(menuButton('sidebar-release-options', 'New Release')).toBeDefined()
+    expect(menuButton('sidebar-release-options', 'New release')).toBeDefined()
   })
   const navButton = (label: string) => container.querySelector<HTMLButtonElement>(`.sidebar-nav button[aria-label="${label}"]`)
   const tooltipText = () => document.querySelector('[role="tooltip"]')?.textContent ?? null
@@ -1484,7 +1484,10 @@ describe('Sidebar', () => {
 
     await act(async () => navButton('Scripts')?.focus())
     expect(tooltipText()).toBe('Scripts')
-    expect(container.querySelector<HTMLButtonElement>('.workspace-summary')?.disabled).toBe(true)
+    const workspaceButton = container.querySelector<HTMLButtonElement>('.workspace-summary')
+    expect(workspaceButton?.disabled).toBe(false)
+    await act(async () => workspaceButton?.focus())
+    expect(tooltipText()).toBe('Mobility / Mobility Web / Application / Release')
     await act(async () => container.querySelector<HTMLButtonElement>('.collapse-btn')?.focus())
     expect(tooltipText()).toBe('Expand sidebar')
 
@@ -1560,5 +1563,112 @@ describe('Sidebar', () => {
     expect(avatar?.textContent).toBe('AA')
     expect(avatar?.classList.contains('session-warning')).toBe(false)
     expect(avatar?.querySelector('.sidebar-rail-avatar-alert')).toBeNull()
+  })
+
+  it('expands the sidebar and opens workspace context when clicking the collapsed Domain/Project/App icon', async () => {
+    await act(async () => {
+      root.render(
+        <Sidebar
+          active="dashboard"
+          onNavigate={vi.fn()}
+          connectionState="connected"
+          domains={[mobilityDomain]}
+          activeDomain={mobilityDomain}
+          projects={[mobilityProject]}
+          activeProject={mobilityProject}
+        />,
+      )
+    })
+
+    expect(container.querySelector('.sidebar.collapsed')).not.toBeNull()
+    const workspaceButton = container.querySelector<HTMLButtonElement>('.workspace-summary')
+    expect(workspaceButton?.disabled).toBe(false)
+
+    await act(async () => {
+      workspaceButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    expect(container.querySelector('.sidebar.collapsed')).toBeNull()
+    expect(container.querySelector('.sidebar-workspace.open')).not.toBeNull()
+    expect(container.querySelector('#sidebar-workspace-context')?.getAttribute('aria-hidden')).toBe('false')
+  })
+
+  it('supports Keep visible / Hide persistence across navigation and reloads', async () => {
+    const onNavigate = vi.fn()
+    await act(async () => {
+      root.render(<Sidebar active="dashboard" onNavigate={onNavigate} connectionState="connected" />)
+    })
+
+    expect(container.querySelector('.sidebar.collapsed')).not.toBeNull()
+    const pinButton = container.querySelector<HTMLButtonElement>('.sidebar-keep-visible-btn')
+    expect(pinButton).not.toBeNull()
+    expect(pinButton?.getAttribute('aria-pressed')).toBe('false')
+
+    await act(async () => {
+      pinButton?.click()
+    })
+
+    expect(container.querySelector('.sidebar.collapsed')).toBeNull()
+    expect(window.localStorage.getItem('apexload.sidebarKeepVisible')).toBe('true')
+    const hideButton = container.querySelector<HTMLButtonElement>('.sidebar-keep-visible-btn')
+    expect(hideButton?.textContent).toContain('Hide')
+    expect(hideButton?.getAttribute('aria-pressed')).toBe('true')
+
+    // Navigating while pinned keeps the sidebar visible.
+    await act(async () => {
+      navButton('Scripts')?.click()
+    })
+    expect(onNavigate).toHaveBeenCalledWith('scripts')
+    expect(container.querySelector('.sidebar.collapsed')).toBeNull()
+
+    // A fresh mount restores the pinned open state.
+    await act(async () => {
+      root.unmount()
+      root = createRoot(container)
+      root.render(<Sidebar active="scripts" onNavigate={onNavigate} connectionState="connected" />)
+    })
+    expect(container.querySelector('.sidebar.collapsed')).toBeNull()
+    expect(container.querySelector<HTMLButtonElement>('.sidebar-keep-visible-btn')?.textContent).toContain('Hide')
+
+    // Clicking Hide unpins and collapses back to the icon rail.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('.sidebar-keep-visible-btn')?.click()
+    })
+    expect(window.localStorage.getItem('apexload.sidebarKeepVisible')).toBeNull()
+    expect(container.querySelector('.sidebar.collapsed')).not.toBeNull()
+  })
+
+  it('closes the workspace context panel on Escape and returns focus to .workspace-summary', async () => {
+    const mobilityDomain = { id: 'domain-1', name: 'Mobility', created_at: '', updated_at: '' }
+    const mobilityProject = { id: 'project-1', domain_id: 'domain-1', name: 'Checkout', created_at: '', updated_at: '' }
+    await act(async () => {
+      root.render(
+        <Sidebar
+          active="dashboard"
+          onNavigate={vi.fn()}
+          connectionState="connected"
+          domains={[mobilityDomain]}
+          activeDomain={mobilityDomain}
+          projects={[mobilityProject]}
+          activeProject={mobilityProject}
+        />,
+      )
+    })
+
+    const workspaceButton = container.querySelector<HTMLButtonElement>('.workspace-summary')!
+    await act(async () => {
+      workspaceButton.click()
+    })
+    const contextSelect = container.querySelector<HTMLElement>('#sidebar-workspace-context button, #sidebar-workspace-context select')!
+    await act(async () => {
+      contextSelect.focus()
+    })
+    expect(container.querySelector('.sidebar-workspace.open')).not.toBeNull()
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(container.querySelector('.sidebar-workspace.open')).toBeNull()
+    expect(document.activeElement).toBe(workspaceButton)
   })
 })

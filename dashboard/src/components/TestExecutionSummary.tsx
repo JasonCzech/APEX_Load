@@ -119,7 +119,7 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
         <div className="tx-section server-telemetry-section">
           <div className="server-telemetry-header">
             <div>
-              <h3 className="chart-title">Live Server Telemetry</h3>
+              <h3 className="chart-title">Live server telemetry</h3>
               <p className="server-telemetry-subtitle">
                 Server-processing and transfer hotspots from the current run.
                 {baseline?.source_test_name ? ` Baseline: ${baseline.source_test_name}${baseline.policy ? ` (${formatBaselinePolicy(baseline.policy)})` : ''}` : ' No previous run baseline available.'}
@@ -496,8 +496,8 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
               <tr>
                 <th>Action</th>
                 <th>Count</th>
-                <th>Avg Request</th>
-                <th>Avg Response</th>
+                <th>Avg request</th>
+                <th>Avg response</th>
                 <th>Combined</th>
                 <th>Transfer (ms)</th>
                 <th>Target</th>
@@ -948,8 +948,8 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
             <thead>
               <tr>
                 <th>Time</th>
-                <th>Avg Lag</th>
-                <th>Peak Lag</th>
+                <th>Avg lag</th>
+                <th>Peak lag</th>
               </tr>
             </thead>
             <tbody>
@@ -982,7 +982,7 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
                 <th>P95 (ms)</th>
                 <th>P99 (ms)</th>
                 <th>SLA</th>
-                <th>Server Telemetry</th>
+                <th>Server telemetry</th>
               </tr>
             </thead>
             <tbody>

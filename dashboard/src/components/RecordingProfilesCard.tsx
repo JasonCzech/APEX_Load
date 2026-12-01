@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import './parityPanels.css'
+import './recordingSharedControls.css'
+import './RecordingProfilesCard.css'
 import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import { useModalDialog } from '../hooks/useModalDialog'
 import { useApi } from '../hooks/useApi'
@@ -26,6 +28,8 @@ type Props = {
   selectedId: string
   onSelect: (id: string, profile?: RecordingProfile) => void
   disabled?: boolean
+  canManage?: boolean
+  showProfileList?: boolean
   hidden?: boolean
   onSelectHelpField?: (fieldId: RecordingHelpFieldId) => void
 }
@@ -337,7 +341,7 @@ function ProfileEditor({ profile, rules, onChange, disabled, onSelectHelpField }
   )
 }
 
-export default function RecordingProfilesCard({ projectId, selectedId, onSelect, disabled, hidden = false, onSelectHelpField }: Props) {
+export default function RecordingProfilesCard({ projectId, selectedId, onSelect, disabled, canManage = true, showProfileList = false, hidden = false, onSelectHelpField }: Props) {
   const api = useApi()
   const modalRef = useRef<HTMLDivElement>(null)
   const modalTitleId = useId()
@@ -376,6 +380,7 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
     saveInFlightRef.current = null
     setProfiles([])
     setLoadedProjectId('')
+    setUpdatedAt('')
     setDraft(null)
     setError('')
     setSaving(false)
@@ -416,12 +421,14 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
     onSelect('', undefined)
   }, [loadedProjectId, onSelect, profiles, projectId, selectedId])
 
+  const loaded = Boolean(projectId) && loadedProjectId === projectId
   const editing = useMemo(() => draft?.find(profile => profile.id === editingId) || null, [draft, editingId])
 
-  const openEditor = () => {
+  const openEditor = (targetId?: string) => {
+    if (disabled || !canManage || !loaded) return
     const copy = profiles.map(profile => structuredClone(profile))
     setDraft(copy)
-    setEditingId(selectedId || copy[0]?.id || '')
+    setEditingId(targetId || selectedId || copy[0]?.id || '')
     setError('')
   }
 
@@ -563,12 +570,38 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
             ))}
           </select>
         </label>
-        <button type="button" className="rec-inline-action" disabled={disabled} onClick={openEditor}>Manage profiles</button>
+        <button type="button" className="rec-inline-action" disabled={disabled || !canManage || !loaded} onClick={() => openEditor()}>Manage profiles</button>
       </div>
       {selectedProfile && (
         <p className="rec-hint rec-profile-summary" data-testid="recording-profile-summary">
           {summarizeProfile(selectedProfile)}
         </p>
+      )}
+      {showProfileList && loadedProjectId === projectId && (
+        profiles.length === 0 ? (
+          <p className="rec-hint" data-testid="recording-profiles-empty">This project has no saved recording profiles yet.</p>
+        ) : (
+          <ul className="rec-profile-list" aria-label="Saved recording profiles">
+            {profiles.map(profile => (
+              <li key={profile.id} className={`rec-profile-list-item${profile.id === selectedId ? ' selected' : ''}`}>
+                <div className="rec-profile-list-copy">
+                  <strong>{profile.name}</strong>
+                  <span>{summarizeProfile(profile)}</span>
+                </div>
+                <div className="rec-profile-list-actions">
+                  <button type="button" className="btn btn-sm btn-ghost" aria-pressed={profile.id === selectedId} onClick={() => onSelect(profile.id, profile)}>
+                    {profile.id === selectedId ? 'Selected' : 'Inspect'}
+                  </button>
+                  {canManage && (
+                    <button type="button" className="btn btn-sm btn-secondary" disabled={disabled} onClick={() => openEditor(profile.id)}>
+                      Edit
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )
       )}
       {!draft && error && <div className="rec-feedback error" role="alert">{error}</div>}
       {draft && !hidden && (
@@ -646,8 +679,8 @@ export default function RecordingProfilesCard({ projectId, selectedId, onSelect,
                 </div>
               </div>
               <div className="pp-modal-actions pp-modal-actions-sticky">
-                <button type="button" className="btn btn-primary" disabled={saving} onClick={() => { void save() }}>{saving ? 'Saving…' : 'Save profiles'}</button>
                 <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => { void requestCloseEditor() }}>Cancel</button>
+                <button type="button" className="btn btn-primary" disabled={saving} onClick={() => { void save() }}>{saving ? 'Saving…' : 'Save profiles'}</button>
               </div>
             </div>
           </div>

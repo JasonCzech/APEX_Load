@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import { readStoredString, writeStoredString } from '../utils/browserStorage'
+import { preserveWorkspaceScopeHref } from './helpRouteKey'
 import {
   buildMonitoringConfiguredSummary,
   filterMonitoringConfiguredGroups,
@@ -386,7 +387,7 @@ export default function MonitoringRightRail({
 
               {categoryHelp.docsHref && (
                 <div>
-                  <a className="related-link" href={categoryHelp.docsHref}>
+                  <a className="related-link" href={preserveWorkspaceScopeHref(categoryHelp.docsHref, currentHash || (typeof window !== 'undefined' ? window.location.hash : ''))}>
                     Open documentation
                   </a>
                 </div>

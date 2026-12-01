@@ -3009,8 +3009,8 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
               </label>
               {salesforceReview?.detected ? (
                 <div className="har-stage2-profile" role="group" aria-label="Conversion profile">
-                  <button type="button" className="btn btn-sm" aria-pressed={harSalesforceNative} disabled={harSalesforceNative || operationBusy || !file || Boolean(savedResult)} onClick={() => switchHARProfile(true)}>Salesforce-aware HTTP (Recommended)</button>
-                  <button type="button" className="btn btn-sm" aria-pressed={!harSalesforceNative} disabled={!harSalesforceNative || operationBusy || !file || Boolean(savedResult)} onClick={() => switchHARProfile(false)}>Generic HAR</button>
+                  <button type="button" className="btn btn-secondary btn-sm" aria-pressed={harSalesforceNative} disabled={harSalesforceNative || operationBusy || !file || Boolean(savedResult)} onClick={() => switchHARProfile(true)}>Salesforce-aware HTTP (Recommended)</button>
+                  <button type="button" className="btn btn-secondary btn-sm" aria-pressed={!harSalesforceNative} disabled={!harSalesforceNative || operationBusy || !file || Boolean(savedResult)} onClick={() => switchHARProfile(false)}>Generic HAR</button>
                 </div>
               ) : (
                 <span className="tag-chip">Profile: Standard HTTP HAR</span>

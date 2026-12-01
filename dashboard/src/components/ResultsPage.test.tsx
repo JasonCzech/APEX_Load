@@ -1082,7 +1082,7 @@ describe('ResultsPage', () => {
     expect(container.textContent).toContain('Avg INP')
     expect(container.textContent).toContain('56.0 ms')
     expect(container.textContent).toContain('64.0 ms')
-    expect(container.textContent).not.toContain('Platform Rollup')
+    expect(container.textContent).not.toContain('Platform rollup')
     expect(container.textContent).toContain('Devices')
     expect(container.textContent).toContain('iPhone 14 Pro')
     expect(container.textContent).toContain('iPhone SE')
@@ -1104,7 +1104,7 @@ describe('ResultsPage', () => {
     })
 
     expect(container.textContent).toContain('Browser Platform Comparison (LCP / INP)')
-    expect(container.textContent).toContain('Platform Rollup')
+    expect(container.textContent).toContain('Platform rollup')
     expect(container.textContent).toContain('iOS')
     expect(container.textContent).toContain('WebKit · 4 samples')
     expect(container.textContent).toContain('250.0 ms')
@@ -1116,7 +1116,7 @@ describe('ResultsPage', () => {
     })
 
     expect(container.textContent).toContain('Browser Engine Comparison (LCP / INP)')
-    expect(container.textContent).toContain('Engine Rollup')
+    expect(container.textContent).toContain('Engine rollup')
     expect(container.textContent).toContain('Chromium')
     expect(container.textContent).toContain('190.0 ms')
     expect(container.textContent).toContain('WebKit')
@@ -1147,7 +1147,7 @@ describe('ResultsPage', () => {
     })
 
     expect(container.textContent).toContain('Browser Overview Comparison (LCP / INP)')
-    expect(container.textContent).not.toContain('Platform Rollup')
+    expect(container.textContent).not.toContain('Platform rollup')
     expect(container.textContent).not.toContain('Devices')
     expect(container.textContent).not.toContain('iPhone 14 Pro')
 
@@ -2885,7 +2885,7 @@ function buttonInRow(row: HTMLTableRowElement, label: string) {
 }
 
 function buttonByText(container: HTMLElement, label: string) {
-  return Array.from(container.querySelectorAll('button')).find(button => button.textContent?.trim() === label) as HTMLButtonElement | undefined
+  return Array.from(container.querySelectorAll('button, a')).find(button => button.textContent?.trim() === label) as HTMLButtonElement | undefined
 }
 
 function inputByPlaceholder(container: HTMLElement, placeholder: string) {

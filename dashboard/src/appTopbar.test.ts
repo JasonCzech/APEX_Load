@@ -49,6 +49,7 @@ describe('app topbar helpers', () => {
     expect(pageTitleForScriptSubView('import')).toBe('Import LoadRunner Script Archive')
     expect(pageTitleForScriptSubView('jmeter-import')).toBe('Import JMeter Test Plan')
     expect(pageTitleForScriptSubView('protocol-import')).toBe('Import from source')
+    expect(pageTitleForScriptSubView('protocol-import', 'yaml_chooser')).toBe('Choose YAML importer')
     // A protocol importer is titled for its source, not the generic surface.
     expect(pageTitleForScriptSubView('protocol-import', 'k6')).toBe('Import k6 Script')
     expect(pageTitleForScriptSubView('protocol-import', 'traffic_har')).toBe('Import HAR Traffic')

@@ -281,7 +281,7 @@ function BrowserComparisonBreakdownCards({ breakdown, report }: { breakdown: Exc
   if (entries.length === 0) return null
   return (
     <>
-      <span className="results-compare-label">{breakdown === 'platform' ? 'Platform Rollup' : breakdown === 'engine' ? 'Engine Rollup' : 'Devices'}</span>
+      <span className="results-compare-label">{breakdown === 'platform' ? 'Platform rollup' : breakdown === 'engine' ? 'Engine rollup' : 'Devices'}</span>
       <div className="browser-device-grid archive-browser-device-grid">
         {entries.map(({ row, metrics, derived, malformed }) => (
           <div key={row.cohortKey} data-cohort-key={row.cohortKey} className="browser-device-card">

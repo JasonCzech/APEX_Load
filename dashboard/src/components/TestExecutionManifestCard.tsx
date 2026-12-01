@@ -109,10 +109,10 @@ function configurationEntries(config: TestRunManifestConfiguration): Array<[stri
     ['Total VUsers', config.total_vusers],
     ['Active VUsers', config.active_vusers],
     ['Start delay', config.start_delay],
-    ['Scenario Mode', config.scenario_mode],
+    ['Scenario mode', config.scenario_mode],
     ['Script shakeout', formatBoolean(config.script_shakeout)],
     ['Resource baseline', formatBoolean(config.resource_baseline)],
-    ['Baseline Pinned', formatBoolean(config.baseline_pinned)],
+    ['Baseline pinned', formatBoolean(config.baseline_pinned)],
   ]
 }
 
@@ -245,7 +245,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
       <section className="manifest-card" aria-label="Test manifest">
         <div className="manifest-header">
           <div>
-            <h3>Test Manifest</h3>
+            <h3>Test manifest</h3>
             <p>{error}</p>
           </div>
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => void onReload()}>Retry</button>
@@ -271,7 +271,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
     <section className="manifest-card" aria-label="Test manifest">
       <div className="manifest-header">
         <div>
-          <h3>Test Manifest</h3>
+          <h3>Test manifest</h3>
           <p>{manifest.test_name} · {manifest.status} · {manifest.source}</p>
         </div>
         <div className="manifest-actions">
@@ -295,11 +295,11 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
           <strong>{manifest.ref_key || manifest.test_id}</strong>
         </div>
         <div>
-          <span>Initial Load</span>
+          <span>Initial load</span>
           <strong>{manifest.initial_configuration.total_vusers || 0} VUsers / {manifest.initial_configuration.duration || 'Not set'}</strong>
         </div>
         <div>
-          <span>Current Load</span>
+          <span>Current load</span>
           <strong>{manifest.current_configuration.total_vusers || 0} VUsers / {manifest.current_configuration.duration || 'Not set'}</strong>
         </div>
         <div>
@@ -377,7 +377,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
         </details>
       </> : <>
       <div className="manifest-section">
-        <h4>Run Identity</h4>
+        <h4>Run identity</h4>
         {renderDefinitions([
           ['Application', manifest.identity.application_id],
           ['Release', manifest.identity.release_id],
@@ -398,13 +398,13 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
 
       <div className="manifest-two-column">
         <div className="manifest-section">
-          <h4>Initial Configuration</h4>
+          <h4>Initial configuration</h4>
           {renderDefinitions(configurationEntries(manifest.initial_configuration))}
           {renderJSONDetails('Initial runtime settings', manifest.initial_configuration.runtime_settings)}
           {renderJSONDetails('Initial goal config', manifest.initial_configuration.goal_config)}
         </div>
         <div className="manifest-section">
-          <h4>Current Configuration</h4>
+          <h4>Current configuration</h4>
           {renderDefinitions(configurationEntries(manifest.current_configuration))}
           {renderJSONDetails('Active VUser ramps', manifest.current_configuration.vuser_ramps)}
           {renderJSONDetails('Current runtime settings', manifest.current_configuration.runtime_settings)}
@@ -465,10 +465,10 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
       <div className="manifest-section">
         <h4>Load generators</h4>
         {renderDefinitions([
-          ['Assignment Mode', manifest.load_generators.assignment?.mode],
-          ['Selected Targets', manifest.load_generators.assignment?.selected_targets?.join(', ')],
-          ['Shard Strategy', manifest.load_generators.assignment?.shard_strategy],
-          ['Generator Inventory', manifest.load_generators.generator_inventory?.length],
+          ['Assignment mode', manifest.load_generators.assignment?.mode],
+          ['Selected targets', manifest.load_generators.assignment?.selected_targets?.join(', ')],
+          ['Shard strategy', manifest.load_generators.assignment?.shard_strategy],
+          ['Generator inventory', manifest.load_generators.generator_inventory?.length],
         ])}
         <div className="manifest-table-wrap">
           <table className="manifest-table">
@@ -503,7 +503,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
       </div>
 
       <div className="manifest-section">
-        <h4>Runtime Changes</h4>
+        <h4>Runtime changes</h4>
         <div className="manifest-timeline">
           {(manifest.runtime_changes || []).map(change => (
             <div className="manifest-timeline-entry" key={change.id || `${change.action}-${change.created_at}`}>
@@ -558,7 +558,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
 
       {manifest.warnings && manifest.warnings.length > 0 && (
         <div className="manifest-section">
-          <h4>Data Quality</h4>
+          <h4>Data quality</h4>
           <ul className="manifest-warning-list">
             {manifest.warnings.map(warning => <li key={warning}>{warning}</li>)}
           </ul>
@@ -566,7 +566,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
       )}
 
       <div className="manifest-section">
-        <h4>Raw Manifest</h4>
+        <h4>Raw manifest</h4>
         <pre className="manifest-raw">{jsonText}</pre>
       </div>
       </>}

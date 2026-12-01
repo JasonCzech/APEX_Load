@@ -113,4 +113,70 @@ describe('WorkspaceCompanionRail', () => {
     await act(async () => { clearBtn.click() })
     expect(host.querySelector('[data-testid="workspace-companion-rail-help"]')?.textContent).toContain('Reusable scripts')
   })
+
+  it('notifies controlled onTabChange from focus triggers in an effect without render-phase setState warnings', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    function ControlledHarness() {
+      const rail = useWorkspaceCompanionRailState('apexload.testControlled')
+      const [tab, setTab] = useState<'details' | 'help'>('help')
+      return (
+        <div>
+          <button type="button" onClick={rail.openDetails}>Focus details</button>
+          <button type="button" onClick={rail.openHelp}>Focus help</button>
+          <WorkspaceCompanionRail
+            storagePrefix="apexload.testControlled"
+            ariaLabel="Controlled companion"
+            activeTab={tab}
+            onTabChange={next => setTab(next as 'details' | 'help')}
+            detailsSlot={<div>Row detail</div>}
+            detailsFocusTrigger={rail.detailsFocusTrigger}
+            helpFocusTrigger={rail.helpFocusTrigger}
+            collapsed={rail.collapsed}
+            onToggleCollapsed={rail.toggleCollapsed}
+            defaultHelpTopic={DEFAULT_TOPIC}
+          />
+        </div>
+      )
+    }
+
+    await act(async () => { root.render(<ControlledHarness />) })
+    const detailsTab = () => Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(t => t.textContent === 'Details')!
+    const helpTab = () => Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(t => t.textContent === 'Contextual help')!
+    expect(helpTab().getAttribute('aria-selected')).toBe('true')
+
+    await act(async () => { Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Focus details')!.click() })
+    expect(detailsTab().getAttribute('aria-selected')).toBe('true')
+
+    await act(async () => { Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Focus help')!.click() })
+    expect(helpTab().getAttribute('aria-selected')).toBe('true')
+    expect(errorSpy).not.toHaveBeenCalled()
+
+    // Uncontrolled rail with an onTabChange spy also receives post-commit notifications.
+    const uncontrolledSpy = vi.fn()
+    function UncontrolledSpyHarness() {
+      const rail = useWorkspaceCompanionRailState('apexload.testUncontrolledSpy')
+      return (
+        <div>
+          <button type="button" onClick={rail.openDetails}>Open details</button>
+          <WorkspaceCompanionRail
+            storagePrefix="apexload.testUncontrolledSpy"
+            ariaLabel="Uncontrolled spy companion"
+            defaultTab="help"
+            onTabChange={uncontrolledSpy}
+            detailsSlot={<div>Detail item</div>}
+            detailsFocusTrigger={rail.detailsFocusTrigger}
+            helpFocusTrigger={rail.helpFocusTrigger}
+            collapsed={rail.collapsed}
+            onToggleCollapsed={rail.toggleCollapsed}
+            defaultHelpTopic={DEFAULT_TOPIC}
+          />
+        </div>
+      )
+    }
+
+    await act(async () => { root.render(<UncontrolledSpyHarness />) })
+    await act(async () => { Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Open details')!.click() })
+    expect(uncontrolledSpy).toHaveBeenCalledWith('details')
+    expect(errorSpy).not.toHaveBeenCalled()
+  })
 })

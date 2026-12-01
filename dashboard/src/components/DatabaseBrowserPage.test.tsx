@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DatabaseBrowserPage from './DatabaseBrowserPage'
@@ -404,5 +404,55 @@ describe('DatabaseBrowserPage', () => {
     expect(container.querySelector('[role="alert"]')).toBeNull()
     await clickTable('alpha')
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('The native save bridge is unavailable in the desktop application.')
+  })
+
+  it('calls onDetailOpen once per row open without re-triggering on export and focuses Row details when revealed', async () => {
+    request.mockImplementation(async (path: string) => {
+      if (path === '/system/database/capabilities') return enabledCaps
+      if (path === '/system/database/tables') return alphaBeta
+      if (path.startsWith('/system/database/tables/alpha/rows/')) return { table: 'alpha', columns: ['id', 'v'], row: pageOf('alpha').rows[0] }
+      if (path.startsWith('/system/database/tables/alpha/rows')) return pageOf('alpha')
+      throw new Error(`unexpected ${path}`)
+    })
+    const pendingExport = deferred<Response>()
+    apiFetch.mockReturnValueOnce(pendingExport.promise)
+
+    const onDetailOpen = vi.fn()
+    let latestSlot: React.ReactNode = null
+    let revealPanel!: () => void
+    function Host() {
+      const [slot, setSlot] = React.useState<React.ReactNode>(null)
+      const [hidden, setHidden] = React.useState(true)
+      latestSlot = slot
+      revealPanel = () => setHidden(false)
+      return (
+        <div>
+          <DatabaseBrowserPage
+            canManage
+            initialTable="alpha"
+            onDetailSlotChange={setSlot}
+            onDetailOpen={() => {
+              onDetailOpen()
+              revealPanel()
+            }}
+          />
+          <div data-testid="detail-host" hidden={hidden}>{slot}</div>
+        </div>
+      )
+    }
+
+    await act(async () => root.render(<Host />))
+    await act(async () => (container.querySelector('button[aria-label="Show row 1"]') as HTMLButtonElement).click())
+    expect(onDetailOpen).toHaveBeenCalledTimes(1)
+    expect(latestSlot).not.toBeNull()
+
+    await act(async () => new Promise<void>(resolve => { requestAnimationFrame(() => resolve()) }))
+    expect(document.activeElement).toBe(container.querySelector('[data-testid="detail-host"] h4'))
+
+    // Export toggles exporting and re-renders openDetailNode, but must NOT re-trigger onDetailOpen.
+    await act(async () => button('Export CSV')!.click())
+    expect(onDetailOpen).toHaveBeenCalledTimes(1)
+    await act(async () => pendingExport.resolve(new Response('id\n', { status: 200 })))
+    expect(onDetailOpen).toHaveBeenCalledTimes(1)
   })
 })

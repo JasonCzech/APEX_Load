@@ -3369,4 +3369,25 @@ describe('MonitoringPage', () => {
       'Open pool default (us-west) in Settings',
     ])
   })
+
+  it('renders a contextual return banner when opened from a workflow origin', async () => {
+    apiMock.getSystemInventory.mockResolvedValue({
+      execution_mode: 'local',
+      controller: { id: 'controller-1', status: 'healthy', address: ':8080', version: 'dev', execution_mode: 'local' },
+      generators: [],
+    })
+    await act(async () => {
+      root.render(
+        <MonitoringPage
+          connectionState="connected"
+          telemetryDiagnostics={[]}
+          returnTo="#/tests?view=builder&scenarioId=s1&projectId=p1"
+        />,
+      )
+    })
+    await flushAsyncWork()
+    const returnLink = container.querySelector<HTMLAnchorElement>('.ux-return-banner a')
+    expect(returnLink?.getAttribute('href')).toBe('#/tests?view=builder&scenarioId=s1&projectId=p1')
+    expect(returnLink?.textContent).toBe('Return to Scenarios')
+  })
 })

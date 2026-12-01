@@ -1,12 +1,11 @@
 import ExportableChart from "./ExportableChart"
 import TabList from './ux/TabList'
-import DialogLayer from './ux/DialogLayer'
+import SlideOverDrawer from './ux/SlideOverDrawer'
 import { handleTabKey } from './tabKeyboard'
-import { forwardRef, lazy, Suspense, type CSSProperties, type MouseEventHandler, useMemo, useRef, useState } from 'react'
+import { forwardRef, lazy, Suspense, type CSSProperties, type MouseEventHandler, useMemo, useState } from 'react'
 import LazyLoadBoundary from './LazyLoadBoundary'
 
 import type { MetricsHistoryPoint } from '../types'
-import { useModalDialog } from '../hooks/useModalDialog'
 import {
   LOAD_IMPACT_METRICS,
   buildLoadImpactModel,
@@ -106,8 +105,6 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
   const [sortState, setSortState] = useState<LoadImpactSortState | null>(null)
   const [detailSortState, setDetailSortState] = useState<LoadImpactSortState | null>(null)
   const [highlightedAxis, setHighlightedAxis] = useState<{ metricId: string; bucketId: string } | null>(null)
-  const drawerRef = useRef<HTMLElement | null>(null)
-  const drawerCloseButtonRef = useRef<HTMLButtonElement | null>(null)
   const model = useMemo(() => buildLoadImpactModel(points), [points])
   const availableMetricIds = useMemo(() => model.rows.map(row => row.metric.id), [model.rows])
   const availableBucketIds = useMemo(() => model.buckets.map(bucket => bucket.id), [model.buckets])
@@ -136,13 +133,6 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
   )
   const availableMetricIdSet = useMemo(() => new Set(availableMetricIds), [availableMetricIds])
   const unavailableMetricCount = LOAD_IMPACT_METRICS.filter(metric => !availableMetricIdSet.has(metric.id)).length
-
-  useModalDialog({
-    dialogRef: drawerRef,
-    enabled: drawerOpen,
-    initialFocusRef: drawerCloseButtonRef,
-    onClose: () => setDrawerOpen(false),
-  })
 
   const resetConfiguration = () => {
     setSelectedMetricIds(null)
@@ -291,7 +281,7 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
             disabled={loading || model.rows.length === 0 || model.buckets.length === 0}
             aria-expanded={drawerOpen}
           >
-            Configure Map
+            Configure map
           </button>
           {!loading && model.rows.length > 0 && model.buckets.length > 0 && (
             <TabList className="load-impact-view-toggle" role="tablist" aria-label="Load Impact view mode" onKeyDown={handleTabKey}>
@@ -354,7 +344,7 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
         </div>
       ) : displayModel.rows.length === 0 || displayModel.buckets.length === 0 ? (
         <div className="load-impact-state">
-          No heatmap cells selected. Open Configure Map to add metrics and VUser load points.
+          No heatmap cells selected. Open Configure map to add metrics and VUser load points.
         </div>
       ) : (
         <>
@@ -549,55 +539,46 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
         </>
       )}
 
-      {drawerOpen && (
-        <DialogLayer><div className="load-impact-graph-drawer-layer">
-          <button
-            type="button"
-            className="load-impact-graph-backdrop"
-            aria-label="Close heatmap configuration"
-            onClick={() => setDrawerOpen(false)}
-          />
-          <aside ref={drawerRef} className="load-impact-graph-drawer" role="dialog" aria-modal="true" aria-label="Load impact heatmap configuration">
-            <div className="load-impact-graph-drawer-header">
-              <div>
-                <h3>Heatmap Configuration</h3>
-                <p>Choose which metrics and VUser load points are displayed in this heatmap.</p>
-              </div>
-              <button ref={drawerCloseButtonRef} type="button" className="btn btn-secondary btn-sm" onClick={() => setDrawerOpen(false)}>Close</button>
-            </div>
-            <div className="load-impact-graph-drawer-actions">
-              <button type="button" className="btn btn-secondary btn-sm" onClick={resetConfiguration}>
-                Restore defaults
-              </button>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={useOperatorMetrics}>
-                Key operator metrics
-              </button>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={selectAllConfiguration}>
-                Select all
-              </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={clearConfiguration}>
-                Clear selection
-              </button>
-            </div>
-            <div className="load-impact-graph-option-list">
-              <p className="load-impact-graph-drawer-note">
-                Showing {displayModel.rows.length} of {model.rows.length} metrics across {displayModel.buckets.length} of {model.buckets.length} VUser load points.
-              </p>
-              <span className="results-compare-label">Performance Metrics</span>
-              {model.rows.filter(row => row.metric.category === 'performance').map(renderMetricOption)}
-              <span className="results-compare-label">Resource Metrics</span>
-              {model.rows.filter(row => row.metric.category === 'resource').map(renderMetricOption)}
-              <span className="results-compare-label">VUser Load Points</span>
-              {model.buckets.map(renderBucketOption)}
-              {unavailableMetricCount > 0 && (
-                <p className="load-impact-graph-drawer-note">
-                  {unavailableMetricCount} metric{unavailableMetricCount === 1 ? '' : 's'} without samples are hidden from this selector.
-                </p>
-              )}
-            </div>
-          </aside>
-        </div></DialogLayer>
-      )}
+      <SlideOverDrawer
+        open={drawerOpen}
+        headerTag="h3"
+        widthPx={440}
+        className="load-impact-graph-drawer"
+        title="Heatmap configuration"
+        subtitle="Choose which metrics and VUser load points are displayed in this heatmap."
+        onClose={() => setDrawerOpen(false)}
+      >
+        <div className="load-impact-graph-drawer-actions">
+          <button type="button" className="btn btn-secondary btn-sm" onClick={resetConfiguration}>
+            Restore defaults
+          </button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={useOperatorMetrics}>
+            Key operator metrics
+          </button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={selectAllConfiguration}>
+            Select all
+          </button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={clearConfiguration}>
+            Clear selection
+          </button>
+        </div>
+        <div className="load-impact-graph-option-list">
+          <p className="load-impact-graph-drawer-note">
+            Showing {displayModel.rows.length} of {model.rows.length} metrics across {displayModel.buckets.length} of {model.buckets.length} VUser load points.
+          </p>
+          <span className="results-compare-label">Performance metrics</span>
+          {model.rows.filter(row => row.metric.category === 'performance').map(renderMetricOption)}
+          <span className="results-compare-label">Resource metrics</span>
+          {model.rows.filter(row => row.metric.category === 'resource').map(renderMetricOption)}
+          <span className="results-compare-label">VUser load points</span>
+          {model.buckets.map(renderBucketOption)}
+          {unavailableMetricCount > 0 && (
+            <p className="load-impact-graph-drawer-note">
+              {unavailableMetricCount} metric{unavailableMetricCount === 1 ? '' : 's'} without samples are hidden from this selector.
+            </p>
+          )}
+        </div>
+      </SlideOverDrawer>
     </section>
   )
 })

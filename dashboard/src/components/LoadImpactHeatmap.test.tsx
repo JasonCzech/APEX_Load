@@ -92,12 +92,12 @@ describe('LoadImpactHeatmap', () => {
     expect(rowLabels()).toContain('TPS')
     expect(bucketLabels()).toContain('10 VUsers')
 
-    const configureButton = buttonByText('Configure Map')
+    const configureButton = buttonByText('Configure map')
     await act(async () => {
       configureButton?.click()
     })
 
-    expect(container.textContent).toContain('Heatmap Configuration')
+    expect(container.textContent).toContain('Heatmap configuration')
 
     const tpsCheckbox = container.querySelector<HTMLInputElement>('input[value="tps"]')
     const tenVusersCheckbox = container.querySelector<HTMLInputElement>('input[value="vusers-10"]')
@@ -115,7 +115,7 @@ describe('LoadImpactHeatmap', () => {
     expect(container.textContent).toContain('2/3 loads')
   })
 
-  it('traps drawer focus, closes on Escape, and restores the Configure Map trigger', async () => {
+  it('traps drawer focus, closes on Escape, and restores the Configure map trigger', async () => {
     await act(async () => {
       root.render(
         <LoadImpactHeatmap
@@ -127,13 +127,13 @@ describe('LoadImpactHeatmap', () => {
       )
     })
 
-    const configureButton = buttonByText('Configure Map')
+    const configureButton = buttonByText('Configure map')
     configureButton?.focus()
     await act(async () => configureButton?.click())
     await flushFocus()
 
     const drawer = container.querySelector<HTMLElement>('.load-impact-graph-drawer')
-    const closeButton = drawer?.querySelector<HTMLButtonElement>('.load-impact-graph-drawer-header button')
+    const closeButton = drawer?.querySelector<HTMLButtonElement>('button[aria-label="Close"]')
     expect(drawer?.getAttribute('aria-modal')).toBe('true')
     expect(document.activeElement).toBe(closeButton)
 
@@ -331,7 +331,7 @@ describe('LoadImpactHeatmap', () => {
       )
     })
 
-    await act(async () => buttonByText('Configure Map')?.click())
+    await act(async () => buttonByText('Configure map')?.click())
     await act(async () => buttonByText('Key operator metrics')?.click())
 
     expect(container.querySelector<HTMLInputElement>('input[value="p50"]')?.checked).toBe(false)

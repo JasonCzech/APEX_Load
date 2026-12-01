@@ -5,7 +5,6 @@ import { apiFetch, initializeDesktopApiOrigin } from './hooks/apiClient'
 import { ApiProvider } from './hooks/ApiProvider'
 import { getDesktopBridge } from './desktop/desktopBridge'
 import { installDesktopDropHandling } from './desktop/useDesktopFileDrop'
-import DesktopStartupFailure from './components/DesktopStartupFailure'
 import { applyInitialTheme } from './hooks/useDashboardTheme'
 import { CLIENT_ERRORS_PATH, installClientErrorReporting } from './utils/clientErrorReporting'
 import { frontendBuildMetadata } from './buildMetadata'
@@ -37,6 +36,7 @@ async function bootstrap() {
     const bridge = getDesktopBridge()
     const startupError = await bridge?.GetStartupError?.().catch(() => '')
     const message = startupError || (error instanceof Error ? error.message : String(error || ''))
+    const { default: DesktopStartupFailure } = await import('./components/DesktopStartupFailure')
     root.render(<DesktopStartupFailure message={message} />)
     return
   }

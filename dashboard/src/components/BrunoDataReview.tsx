@@ -26,11 +26,12 @@ interface Props {
   environments?: Array<{ name: string; path: string; values?: Record<string, string> }>
   onInspect: (id: string) => void
   onCredentials: () => void
+  onOpenSharedAssets?: (section: 'secrets' | 'test-data') => void
   disabled: boolean
 }
 
 
-export default function BrunoDataReview({ candidates, shared, values, onChange, bindings = {}, onBindingsChange, previous = {}, loadDataPools, projectSecrets = [], environments = [], onInspect, onCredentials, disabled }: Props) {
+export default function BrunoDataReview({ candidates, shared, values, onChange, bindings = {}, onBindingsChange, previous = {}, loadDataPools, projectSecrets = [], environments = [], onInspect, onCredentials, onOpenSharedAssets, disabled }: Props) {
   const [search, setSearch] = useState('')
   const [unresolvedOnly, setUnresolvedOnly] = useState(false)
   const [pools, setPools] = useState<SharedDataPool[]>([])
@@ -141,7 +142,9 @@ export default function BrunoDataReview({ candidates, shared, values, onChange, 
           <strong>{variable}</strong><span>{affected.length} selected API{affected.length === 1 ? '' : 's'}</span>
           {item ? <ImportInputSupply variable={variable} credential={Boolean(item.credential_shaped)} projectSecrets={projectSecrets} value={values[item.id] || ''} binding={bindings[item.id]} previous={previous[item.id]}
             pools={pools} canBind={Boolean(onBindingsChange)} disabled={disabled}
-            onValue={value => update(item.id, value)} onMode={mode => setMode(item.id, variable, mode)} onBinding={binding => setBinding(item.id, binding)} />
+            onValue={value => update(item.id, value)} onMode={mode => setMode(item.id, variable, mode)} onBinding={binding => setBinding(item.id, binding)}
+            onOpenSecrets={onOpenSharedAssets ? () => onOpenSharedAssets('secrets') : undefined}
+            onOpenDataPools={onOpenSharedAssets ? () => onOpenSharedAssets('test-data') : undefined} />
             : <p role="note">This source expression cannot be supplied through the literal-value editor. Inspect the affected source, then replace it with a verified supported APEX parameter or action in the saved draft. Replay remains blocked until the requirement is resolved. Dynamic expressions must not be replaced with an invented static value.</p>}
           <details><summary>View affected APIs</summary>{affected.map(candidate => <button className="btn btn-secondary" type="button" key={candidate.candidate_id} onClick={() => onInspect(candidate.candidate_id)}>{candidate.script.name}</button>)}</details>
         </li>

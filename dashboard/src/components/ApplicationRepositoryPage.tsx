@@ -1,5 +1,8 @@
 import { countLabel as plural } from '../utils/numberFormat'
+import { formatDateTime } from '../utils/dateTime'
+import BulkActions from './ux/BulkActions'
 import LibraryToolbar from './ux/LibraryToolbar'
+import SelectAllCheckbox from './SelectAllCheckbox'
 import { DEFAULT_REPOSITORY_FILTERS, readRepositoryViewState, writeRepositoryViewState, type RepositoryViewState } from './repositoryViewState'
 import './RepositoryWorkspace.css'
 import './ux/WorkspaceDataTable.css'
@@ -38,7 +41,7 @@ import { useTestApi } from '../hooks/api/useTestApi'
 import { useNavigationGuard, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import { readStoredString, writeStoredString } from '../utils/browserStorage'
 import StatusBadge from './StatusBadge'
-import { sharedAssetsHref } from './sharedAssetsNavigation'
+import { sharedAssetsHrefWithReturn } from './sharedAssetsNavigation'
 import { useTopbarContribution } from '../hooks/TopbarContributionProvider'
 import { SortHeader } from './SortHeader'
 import {
@@ -216,14 +219,14 @@ function formatDate(value?: string) {
   if (!value) return 'Never'
   const parsed = new Date(value)
   if (Number.isNaN(parsed.getTime())) return 'Never'
-  return parsed.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+  return formatDateTime(value)
 }
 
 function formatCompactDate(value?: string) {
   if (!value) return 'Never'
   const parsed = new Date(value)
   if (Number.isNaN(parsed.getTime())) return 'Never'
-  return parsed.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+  return formatDateTime(value)
 }
 
 function statusTone(status?: string) {
@@ -692,7 +695,6 @@ export default function ApplicationRepositoryPage({
   )
 
   const allVisibleRowsSelected = selectableVisibleRows.length > 0 && selectedVisibleRows.length === selectableVisibleRows.length
-  const hasPartialVisibleSelection = selectedVisibleRows.length > 0 && !allVisibleRowsSelected
 
   const customRangeErrorId = useId()
   const customRangeError = filters.timeframe === 'custom' && customRangeInverted(filters)
@@ -705,6 +707,13 @@ export default function ApplicationRepositoryPage({
     || filters.timeframe !== 'all'
     || filters.customStartDate
     || filters.customEndDate
+  const activeFilterCount = [
+    filters.projectId !== 'all',
+    filters.releaseId !== 'all',
+    filters.status !== 'all',
+    filters.protocol !== 'all',
+    filters.timeframe !== 'all',
+  ].filter(Boolean).length
 
   const updateReconciliationWarning = useCallback((target: ReconciliationTarget, message?: string) => {
     setReconciliationWarnings(previous => {
@@ -1241,6 +1250,33 @@ export default function ApplicationRepositoryPage({
 
   const handleDeleteSingleRow = useCallback(async (row: RepositoryAssetRow) => {
     if (bulkBusy || !canDeleteRow(row)) return
+    if (row.kind === 'data_pool') {
+      setBulkBusy(true)
+      setError('')
+      setStatus('Checking which scenarios or scripts use this data pool…')
+      try {
+        const usage = await projectApi.getSharedAssetUsage(row.projectId, ['data_pools'], { signal: archiveUsageAbortRef.current.signal })
+        if (archiveUsageAbortRef.current.signal.aborted) return
+        const scenarioUses = usage?.data_pools?.[row.id] || []
+        const scriptUses = usage?.data_pool_scripts?.[row.id] || []
+        if (scenarioUses.length > 0 || scriptUses.length > 0) {
+          const blockers = [
+            scenarioUses.length > 0 ? `scenarios: ${scenarioUses.map(item => item.name).join(', ')}` : '',
+            scriptUses.length > 0 ? `scripts: ${scriptUses.map(item => item.name).join(', ')}` : '',
+          ].filter(Boolean).join('; ')
+          setStatus('')
+          setError(`Cannot delete data pool “${row.name}” while it is still used by ${blockers}. Remove those bindings or open Test data to inspect usage first.`)
+          return
+        }
+      } catch {
+        // Fall through to server-side validation on delete if usage pre-flight is unavailable.
+      } finally {
+        if (!archiveUsageAbortRef.current.signal.aborted) {
+          setBulkBusy(false)
+          setStatus('')
+        }
+      }
+    }
     if (!(await confirmAction(`Delete ${repositoryKindLabel(row.kind).toLowerCase()} “${row.name}”? This cannot be undone.`, { title: `Delete ${repositoryKindLabel(row.kind).toLowerCase()}`, confirmLabel: 'Delete', destructive: true }))) return
     setBulkBusy(true)
     setError('')
@@ -1262,7 +1298,7 @@ export default function ApplicationRepositoryPage({
     } finally {
       setBulkBusy(false)
     }
-  }, [bulkBusy, canDeleteRow, deleteRepositoryRow, inspectedKey, refreshAfterBulkChange])
+  }, [bulkBusy, canDeleteRow, deleteRepositoryRow, inspectedKey, projectApi, refreshAfterBulkChange])
 
   const handleArchiveSingleRow = useCallback(async (row: RepositoryAssetRow) => {
     if (bulkBusy || !canArchiveRow(row)) return
@@ -1337,7 +1373,7 @@ export default function ApplicationRepositoryPage({
 
   return (
     <div className="page repository-page" ref={pageRef}>
-      <nav className="related-links" aria-label="Related administration"><a className="related-link" href={settingsHref('projects')}>Manage workspaces in Settings</a><a className="related-link" href={sharedAssetsHref('test-data')}>Test data, live tables and secrets are in Shared assets</a></nav>
+      <nav className="related-links" aria-label="Related administration"><a className="related-link" href={settingsHref('projects', repositoryOrigin)}>Manage workspaces in Settings</a><a className="related-link" href={sharedAssetsHrefWithReturn('test-data', repositoryOrigin)}>Test data, live tables and secrets are in Shared assets</a></nav>
       <div className="page-header">
         <div>
           <p className="page-kicker">Repository</p>
@@ -1387,98 +1423,6 @@ export default function ApplicationRepositoryPage({
               </div>
               <span>Catalog: {activeDomain?.name || 'Selected domain'} · {filters.projectId === 'all' ? 'All accessible projects' : scopedProjects.find(project => project.id === filters.projectId)?.name || filters.projectId} · {activeApplication ? `Application ${activeApplication.name} for releases, scripts, scenarios and runs; projects, data pools and unassigned scripts and scenarios are project-wide.` : 'All applications'}</span>
             </div>
-            <LibraryToolbar filtersActive={Boolean(filterActive)} label="Repository controls" search={<label className="library-search repository-search" data-help-topic="repo-search">
-                <span>Search repository</span>
-                <input
-                  value={filters.query}
-                  onChange={event => setFilters(prev => ({ ...prev, query: event.target.value }))}
-                  placeholder="Find by name, ID, project, release, protocol, status…"
-                />
-              </label>} actions={<button className="btn btn-secondary" type="button" onClick={refreshCatalogAssets} disabled={catalogLoading}>Refresh</button>} filters={<><div className="repository-filter-row" aria-label="Repository filters">
-              <label data-help-topic="repo-project">
-                <span>Project</span>
-                <select value={filters.projectId} onChange={event => setFilters(prev => ({ ...prev, projectId: event.target.value, releaseId: 'all' }))}>
-                  <option value="all">All projects</option>
-                  {scopedProjects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-                </select>
-              </label>
-              <label data-help-topic="repo-release">
-                <span>Release</span>
-                <select value={filters.releaseId} onChange={event => setFilters(prev => ({ ...prev, releaseId: event.target.value }))}>
-                  <option value="all">All releases</option>
-                  {releaseOptions.map(option => (
-                    <option key={option.id} value={option.id}>
-                      {option.name}{filters.projectId === 'all' && option.projectName ? ` · ${option.projectName}` : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label data-help-topic="repo-status">
-                <span>Status</span>
-                <select value={filters.status} onChange={event => setFilters(prev => ({ ...prev, status: event.target.value }))}>
-                  <option value="all">All statuses</option>
-                  {statusOptions.map(option => <option key={option} value={option}>{formatCatalogStatus(option)}</option>)}
-                </select>
-              </label>
-              <label data-help-topic="repo-protocol">
-                <span>Protocol</span>
-                <select value={filters.protocol} onChange={event => setFilters(prev => ({ ...prev, protocol: event.target.value }))}>
-                  <option value="all">All protocols</option>
-                  {protocolOptions.map(option => <option key={option} value={option}>{option}</option>)}
-                </select>
-              </label>
-              <label data-help-topic="repo-activity">
-                <span>Activity</span>
-                <select
-                  value={filters.timeframe}
-                  onChange={event => setFilters(prev => ({
-                    ...prev,
-                    timeframe: event.target.value,
-                    customStartDate: event.target.value === 'custom' ? prev.customStartDate : '',
-                    customEndDate: event.target.value === 'custom' ? prev.customEndDate : '',
-                  }))}
-                >
-                  {TIMEFRAME_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </select>
-              </label>
-              <button
-                type="button"
-                className="repository-reset-filter"
-                onClick={() => setFilters(DEFAULT_FILTERS)}
-                disabled={!filterActive}
-              >
-                Reset filters
-              </button>
-            </div>
-            {filters.timeframe === 'custom' && (
-              <div className="repository-custom-time-row" role="group" aria-label="Custom activity range">
-                <label data-help-topic="repo-activity">
-                  <span>Activity from</span>
-                  <input
-                    type="date"
-                    value={filters.customStartDate}
-                    max={filters.customEndDate || undefined}
-                    aria-invalid={customRangeError || undefined}
-                    aria-describedby={customRangeError ? customRangeErrorId : undefined}
-                    onChange={event => setFilters(prev => ({ ...prev, customStartDate: event.target.value }))}
-                  />
-                </label>
-                <label data-help-topic="repo-activity">
-                  <span>Activity to</span>
-                  <input
-                    type="date"
-                    value={filters.customEndDate}
-                    min={filters.customStartDate || undefined}
-                    aria-invalid={customRangeError || undefined}
-                    aria-describedby={customRangeError ? customRangeErrorId : undefined}
-                    onChange={event => setFilters(prev => ({ ...prev, customEndDate: event.target.value }))}
-                  />
-                </label>
-                {customRangeError && <p id={customRangeErrorId} className="settings-error-inline" role="alert">Activity from must be on or before Activity to. The date range is not applied until it is corrected.</p>}
-              </div>
-            )}
-
-            </>} />
             <p className="setting-desc" role="status">{catalogLoading ? 'Loading assets…' : catalogLoadedAt ? `Updated ${formatDate(catalogLoadedAt)}` : 'Not loaded yet'}</p>
             <TabList className="repository-tab-row" role="tablist" aria-label="Repository asset types" data-help-topic="repo-tabs" onKeyDown={handleTabKey}>
               {CATALOG_TABS.map(tab => {
@@ -1505,6 +1449,101 @@ export default function ApplicationRepositoryPage({
               })}
             </TabList>
 
+            {activeTab !== 'structure' && (
+              <LibraryToolbar filterCount={activeFilterCount} label="Repository controls" search={<label className="library-search repository-search" data-help-topic="repo-search">
+                  <span>Search repository</span>
+                  <input
+                    value={filters.query}
+                    onChange={event => setFilters(prev => ({ ...prev, query: event.target.value }))}
+                    placeholder="Find by name, ID, project, release, protocol, status…"
+                  />
+                </label>} actions={<button className="btn btn-secondary" type="button" onClick={refreshCatalogAssets} disabled={catalogLoading}>Refresh</button>} filters={<><div className="repository-filter-row" aria-label="Repository filters">
+                <label data-help-topic="repo-project">
+                  <span>Project</span>
+                  <select value={filters.projectId} onChange={event => setFilters(prev => ({ ...prev, projectId: event.target.value, releaseId: 'all' }))}>
+                    <option value="all">All projects</option>
+                    {scopedProjects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+                  </select>
+                </label>
+                <label data-help-topic="repo-release">
+                  <span>Release</span>
+                  <select value={filters.releaseId} onChange={event => setFilters(prev => ({ ...prev, releaseId: event.target.value }))}>
+                    <option value="all">All releases</option>
+                    {releaseOptions.map(option => (
+                      <option key={option.id} value={option.id}>
+                        {option.name}{filters.projectId === 'all' && option.projectName ? ` · ${option.projectName}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label data-help-topic="repo-status">
+                  <span>Status</span>
+                  <select value={filters.status} onChange={event => setFilters(prev => ({ ...prev, status: event.target.value }))}>
+                    <option value="all">All statuses</option>
+                    {statusOptions.map(option => <option key={option} value={option}>{formatCatalogStatus(option)}</option>)}
+                  </select>
+                </label>
+                <label data-help-topic="repo-protocol">
+                  <span>Protocol</span>
+                  <select value={filters.protocol} onChange={event => setFilters(prev => ({ ...prev, protocol: event.target.value }))}>
+                    <option value="all">All protocols</option>
+                    {protocolOptions.map(option => <option key={option} value={option}>{option}</option>)}
+                  </select>
+                </label>
+                <label data-help-topic="repo-activity">
+                  <span>Activity</span>
+                  <select
+                    value={filters.timeframe}
+                    onChange={event => setFilters(prev => ({
+                      ...prev,
+                      timeframe: event.target.value,
+                      customStartDate: event.target.value === 'custom' ? prev.customStartDate : '',
+                      customEndDate: event.target.value === 'custom' ? prev.customEndDate : '',
+                    }))}
+                  >
+                    {TIMEFRAME_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary repository-reset-filter"
+                  onClick={() => setFilters(DEFAULT_FILTERS)}
+                  disabled={!filterActive}
+                >
+                  Reset filters
+                </button>
+              </div>
+              {filters.timeframe === 'custom' && (
+                <div className="repository-custom-time-row" role="group" aria-label="Custom activity range">
+                  <label data-help-topic="repo-activity">
+                    <span>Activity from</span>
+                    <input
+                      type="date"
+                      value={filters.customStartDate}
+                      max={filters.customEndDate || undefined}
+                      aria-invalid={customRangeError || undefined}
+                      aria-describedby={customRangeError ? customRangeErrorId : undefined}
+                      onChange={event => setFilters(prev => ({ ...prev, customStartDate: event.target.value }))}
+                    />
+                  </label>
+                  <label data-help-topic="repo-activity">
+                    <span>Activity to</span>
+                    <input
+                      type="date"
+                      value={filters.customEndDate}
+                      min={filters.customStartDate || undefined}
+                      aria-invalid={customRangeError || undefined}
+                      aria-describedby={customRangeError ? customRangeErrorId : undefined}
+                      onChange={event => setFilters(prev => ({ ...prev, customEndDate: event.target.value }))}
+                    />
+                  </label>
+                  {customRangeError && <p id={customRangeErrorId} className="settings-error-inline" role="alert">Activity from must be on or before Activity to. The date range is not applied until it is corrected.</p>}
+                </div>
+              )}
+
+              </>} />
+            )}
+
             {Object.values(catalogWarnings).length > 0 && (
               <div className="repository-warning-list" role="status">
                 {Object.entries(catalogWarnings).map(([key, message]) => <span key={key}>{message}</span>)}
@@ -1517,34 +1556,35 @@ export default function ApplicationRepositoryPage({
               aria-labelledby={`repository-tab-${activeTab}`}
             >
               {activeTab !== 'structure' && selectedVisibleRows.length > 0 && (
-                <div className="repository-bulk-bar" role="region" aria-label="Bulk repository actions">
-                  <div className="repository-bulk-summary">
+                <BulkActions
+                  count={selectedVisibleRows.length}
+                  className="repository-bulk-bar"
+                  summary={<div className="repository-bulk-summary">
                     <strong>{plural(selectedVisibleRows.length, 'item')} selected</strong>
                     <span>{archiveableSelectedRows.length > 0 ? plural(archiveableSelectedRows.length, 'archiveable item') : 'No archiveable items'}</span>
-                  </div>
-                  <div className="repository-bulk-actions">
-                    {selectedVisibleRows.length < selectableVisibleRows.length && <button type="button" className="btn btn-sm btn-secondary" disabled={bulkBusy} onClick={() => setSelectedRowKeys(new Set(selectableVisibleRows.map(repositoryRowKey)))}>Select all {selectableVisibleRows.length} matching items</button>}
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-secondary"
-                      onClick={handleBulkArchive}
-                      disabled={bulkBusy || archiveableSelectedRows.length === 0}
-                    >
-                      Archive selected ({archiveableSelectedRows.length})
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-danger-outline"
-                      onClick={handleBulkDelete}
-                      disabled={bulkBusy || deletableSelectedRows.length === 0}
-                    >
-                      Delete selected ({deletableSelectedRows.length})
-                    </button>
-                    <button type="button" className="btn btn-sm btn-secondary" onClick={clearSelectedRows} disabled={bulkBusy}>
-                      Clear
-                    </button>
-                  </div>
-                </div>
+                  </div>}
+                >
+                  {selectedVisibleRows.length < selectableVisibleRows.length && <button type="button" className="btn btn-sm btn-secondary" disabled={bulkBusy} onClick={() => setSelectedRowKeys(new Set(selectableVisibleRows.map(repositoryRowKey)))}>Select all {selectableVisibleRows.length} matching items</button>}
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-secondary"
+                    onClick={handleBulkArchive}
+                    disabled={bulkBusy || archiveableSelectedRows.length === 0}
+                  >
+                    Archive selected ({archiveableSelectedRows.length})
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger-outline"
+                    onClick={handleBulkDelete}
+                    disabled={bulkBusy || deletableSelectedRows.length === 0}
+                  >
+                    Delete selected ({deletableSelectedRows.length})
+                  </button>
+                  <button type="button" className="btn btn-sm btn-secondary" onClick={clearSelectedRows} disabled={bulkBusy}>
+                    Clear
+                  </button>
+                </BulkActions>
               )}
 
               {activeTab === 'structure' ? (
@@ -1713,13 +1753,10 @@ export default function ApplicationRepositoryPage({
                       <tr>
                         {showSelectionColumn && (
                           <th className="workspace-col-select repository-select-cell">
-                            <input
-                              type="checkbox"
-                              className="repository-select-checkbox"
-                              aria-label="Select all matching repository items"
-                              title="Select all matching repository items"
-                              aria-checked={allVisibleRowsSelected ? 'true' : hasPartialVisibleSelection ? 'mixed' : 'false'}
-                              checked={allVisibleRowsSelected}
+                            <SelectAllCheckbox
+                              selectedCount={selectedVisibleRows.length}
+                              visibleCount={selectableVisibleRows.length}
+                              ariaLabel="Select all matching repository items"
                               disabled={selectableVisibleRows.length === 0 || bulkBusy}
                               onChange={toggleVisibleRowsSelection}
                             />

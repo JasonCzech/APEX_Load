@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { API_ORIGIN, ApiError } from '../hooks/apiClient'
 import { useNavigationGuardRunner, useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
@@ -16,6 +16,7 @@ import { copyTextToClipboard } from '../utils/clipboardUtils'
 import { getErrorMessage } from '../utils/errorUtils'
 import { downloadBlob } from '../utils/fileUtils'
 import { HTTPVersionModeField } from './HTTPVersionModeField'
+import LazyLoadBoundary from './LazyLoadBoundary'
 import type { HTTPVersionImportMode } from './httpVersionModel'
 import RecordingMarkerControls from './RecordingMarkerControls'
 import RecordingReviewWorkspace, { type RecordingReviewTabItem } from './RecordingReviewWorkspace'
@@ -29,6 +30,8 @@ import { createReplaySessionId } from './scriptEditorUtils'
 import { requirementsPreserveDestinationValues } from './secretBindingUtils'
 import { importWarningsText } from './importSaveWarnings'
 import type { ImportedSaveResult } from './useScriptsAuthoringState'
+
+const SharedAssetsDialog = lazy(() => import('./SharedAssetsDialog'))
 
 // How often a running capture's counts refresh.
 export const DEVICE_CAPTURE_POLL_MS = 2000
@@ -108,6 +111,7 @@ export default function DeviceCapturePanel({
   const api = useMemo(() => deviceCaptureApi(connection), [connection])
   const navigationGuardRunner = useNavigationGuardRunner()
   const [interfaces, setInterfaces] = useState<DeviceCaptureInterface[]>([])
+  const [secretsOpen, setSecretsOpen] = useState(false)
   const [capture, setCapture] = useState<DeviceCapture | null>(null)
   const [address, setAddress] = useState('')
   const [name, setName] = useState('Device capture')
@@ -543,13 +547,20 @@ export default function DeviceCapturePanel({
             const credentialLabels = Array.from(new Set(credentials.map(requirement => requirement.label))).join(', ')
             const scrubbedCount = credentials.filter(requirement => requirement.destination_value_preserved !== true).length
             return (
-              <p className="rec-hint" data-testid="device-capture-credentials">
-                {requirementsPreserveDestinationValues(credentials)
-                  ? `The script keeps ${credentials.length === 1 ? 'a recorded credential' : `${credentials.length} recorded credentials`} as recorded (${credentialLabels}). To keep them in project secrets instead, change them in the script editor after saving.`
-                  : scrubbedCount === credentials.length
-                    ? `The script replaced ${scrubbedCount === 1 ? 'a recorded credential' : `${scrubbedCount} recorded credentials`} with project secret placeholders (${credentialLabels}). Configure those secrets under Project secrets or edit the script after saving.`
-                    : `The script replaced ${scrubbedCount === 1 ? 'a recorded credential' : `${scrubbedCount} recorded credentials`} with project secret placeholders and kept ${credentials.length - scrubbedCount} as recorded (${credentialLabels}). Configure the referenced secrets under Project secrets or edit the script after saving.`}
-              </p>
+              <div className="rec-credentials-copy" data-testid="device-capture-credentials">
+                <p className="rec-hint">
+                  {requirementsPreserveDestinationValues(credentials)
+                    ? `The script keeps ${credentials.length === 1 ? 'a recorded credential' : `${credentials.length} recorded credentials`} as recorded (${credentialLabels}). To keep them in Shared assets → Secrets instead, change them in the script editor after saving.`
+                    : scrubbedCount === credentials.length
+                      ? `The script replaced ${scrubbedCount === 1 ? 'a recorded credential' : `${scrubbedCount} recorded credentials`} with project secret placeholders (${credentialLabels}). Configure those secrets under Shared assets → Secrets or edit the script after saving.`
+                      : `The script replaced ${scrubbedCount === 1 ? 'a recorded credential' : `${scrubbedCount} recorded credentials`} with project secret placeholders and kept ${credentials.length - scrubbedCount} as recorded (${credentialLabels}). Configure the referenced secrets under Shared assets → Secrets or edit the script after saving.`}
+                </p>
+                {projectId && (
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSecretsOpen(true)}>
+                    Open secrets
+                  </button>
+                )}
+              </div>
             )
           })() : (
             <p className="import-review-empty">
@@ -920,6 +931,13 @@ export default function DeviceCapturePanel({
             ) : undefined}
           />
         </div>
+      )}
+      {secretsOpen && projectId && (
+        <LazyLoadBoundary dialog title="The shared assets dialog could not be loaded." onDismiss={() => setSecretsOpen(false)}>
+          <Suspense fallback={null}>
+            <SharedAssetsDialog projectId={projectId} section="secrets" onClose={() => setSecretsOpen(false)} />
+          </Suspense>
+        </LazyLoadBoundary>
       )}
     </div>
   )

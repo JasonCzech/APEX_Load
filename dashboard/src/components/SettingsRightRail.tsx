@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import { isDesktopSurface } from '../desktop/desktopBridge'
 import { type DashboardThemePreference } from '../hooks/useDashboardTheme'
 import {
@@ -14,6 +14,7 @@ import type {
 } from '../types'
 import type { FleetPool } from '../types/fleet'
 import { readStoredString, writeStoredString } from '../utils/browserStorage'
+import { preserveWorkspaceScopeHref } from './helpRouteKey'
 import { useCodeLineWrapPreference } from './codeLineWrapPreference'
 import {
   buildConfiguredSettingsSummary,
@@ -36,7 +37,7 @@ import TabList from './ux/TabList'
 import { useViewportMaxHeight } from './ux/useSectionListKeys'
 import './SettingsRightRail.css'
 
-export type SettingsRightRailTab = 'help' | 'configured'
+export type SettingsRightRailTab = 'details' | 'help' | 'configured'
 
 const RIGHT_RAIL_TAB_STORAGE_KEY = 'apexload.settings.rightRailTab'
 
@@ -45,6 +46,11 @@ function readStoredRightRailTab(): SettingsRightRailTab {
 }
 
 export interface SettingsRightRailProps {
+  hasDetailsTab?: boolean
+  detailsSlot?: ReactNode
+  detailsEmptyTitle?: string
+  detailsEmptyHint?: string
+  detailsFocusTrigger?: number
   mode: 'workspace' | 'personal'
   destinationId: string
   scopeLabel: string
@@ -95,6 +101,11 @@ export interface SettingsRightRailProps {
 }
 
 export default function SettingsRightRail({
+  hasDetailsTab = false,
+  detailsSlot,
+  detailsEmptyTitle = 'No item selected',
+  detailsEmptyHint = 'Select an item to inspect its details here.',
+  detailsFocusTrigger = 0,
   mode,
   destinationId,
   scopeLabel,
@@ -144,6 +155,7 @@ export default function SettingsRightRail({
   projectDraftGitHubChecks,
 }: SettingsRightRailProps) {
   const [activeTab, setActiveTab] = useState<SettingsRightRailTab>(readStoredRightRailTab)
+  const [lastDetailsTrigger, setLastDetailsTrigger] = useState(detailsFocusTrigger)
   const [configuredQuery, setConfiguredQuery] = useState('')
   const [configuredFilter, setConfiguredFilter] = useState<ConfiguredFilterMode>('all')
   const [personalPreferences] = usePersonalPreferences()
@@ -167,8 +179,18 @@ export default function SettingsRightRail({
   }, [desktopSurface])
   const desktopNotificationsEnabled = desktopSurface ? isDesktopNotificationsEnabled() : false
 
+  if (detailsFocusTrigger !== lastDetailsTrigger) {
+    setLastDetailsTrigger(detailsFocusTrigger)
+    if (detailsFocusTrigger > 0 && hasDetailsTab && activeTab !== 'details') {
+      setActiveTab('details')
+    }
+  }
+
+  const effectiveTab: SettingsRightRailTab = !hasDetailsTab && activeTab === 'details' ? 'help' : activeTab
+
   const baseId = useId()
   const railId = `${baseId}-settings-right-rail`
+  const detailsTabId = `${baseId}-tab-details`
   const helpTabId = `${baseId}-tab-help`
   const configuredTabId = `${baseId}-tab-configured`
 
@@ -179,7 +201,7 @@ export default function SettingsRightRail({
 
   const selectTab = (tab: SettingsRightRailTab) => {
     setActiveTab(tab)
-    writeStoredString(RIGHT_RAIL_TAB_STORAGE_KEY, tab)
+    if (tab !== 'details') writeStoredString(RIGHT_RAIL_TAB_STORAGE_KEY, tab)
   }
 
   const deploymentRestricted = !canManageSystem && !loading && !loadFailed && !settings
@@ -394,7 +416,7 @@ export default function SettingsRightRail({
         side="end"
         expanded={false}
         panelName="right sidebar"
-        collapsedLabel="Help & configured"
+        collapsedLabel={hasDetailsTab ? 'Details, help & configured' : 'Help & configured'}
         controls={railId}
         onToggle={onToggleCollapsed}
       />
@@ -414,12 +436,25 @@ export default function SettingsRightRail({
           className="settings-right-rail-tabs"
           aria-label="Settings companion views"
         >
+          {hasDetailsTab && (
+            <button
+              id={detailsTabId}
+              type="button"
+              role="tab"
+              aria-selected={effectiveTab === 'details'}
+              tabIndex={effectiveTab === 'details' ? 0 : -1}
+              className="settings-right-rail-tab"
+              onClick={() => selectTab('details')}
+            >
+              Details
+            </button>
+          )}
           <button
             id={helpTabId}
             type="button"
             role="tab"
-            aria-selected={activeTab === 'help'}
-            tabIndex={activeTab === 'help' ? 0 : -1}
+            aria-selected={effectiveTab === 'help'}
+            tabIndex={effectiveTab === 'help' ? 0 : -1}
             className="settings-right-rail-tab"
             onClick={() => selectTab('help')}
           >
@@ -429,8 +464,8 @@ export default function SettingsRightRail({
             id={configuredTabId}
             type="button"
             role="tab"
-            aria-selected={activeTab === 'configured'}
-            tabIndex={activeTab === 'configured' ? 0 : -1}
+            aria-selected={effectiveTab === 'configured'}
+            tabIndex={effectiveTab === 'configured' ? 0 : -1}
             className="settings-right-rail-tab"
             onClick={() => selectTab('configured')}
           >
@@ -447,10 +482,28 @@ export default function SettingsRightRail({
         />
       </div>
 
+      {hasDetailsTab && (
+        <section
+          role="tabpanel"
+          aria-labelledby={detailsTabId}
+          hidden={effectiveTab !== 'details'}
+        >
+          <div className="settings-right-rail-panel-body" data-testid="settings-panel-details">
+            {detailsSlot || (
+              <EmptyState
+                compact
+                title={detailsEmptyTitle}
+                hint={detailsEmptyHint}
+              />
+            )}
+          </div>
+        </section>
+      )}
+
       <section
         role="tabpanel"
         aria-labelledby={helpTabId}
-        hidden={activeTab !== 'help'}
+        hidden={effectiveTab !== 'help'}
       >
         <div className="settings-right-rail-panel-body">
           {selectedField && selectedFieldHelp && selectedFieldValues ? (
@@ -599,7 +652,7 @@ export default function SettingsRightRail({
 
               {destinationHelp.docsHref && (
                 <div>
-                  <a className="related-link" href={destinationHelp.docsHref}>
+                  <a className="related-link" href={preserveWorkspaceScopeHref(destinationHelp.docsHref, typeof window !== 'undefined' ? window.location.hash : '')}>
                     Open documentation
                   </a>
                 </div>
@@ -618,7 +671,7 @@ export default function SettingsRightRail({
       <section
         role="tabpanel"
         aria-labelledby={configuredTabId}
-        hidden={activeTab !== 'configured'}
+        hidden={effectiveTab !== 'configured'}
       >
         <div className="settings-right-rail-panel-body" data-testid="settings-configured-panel">
           {mode === 'workspace' && (

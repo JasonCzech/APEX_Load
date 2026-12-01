@@ -1,6 +1,6 @@
 import { buildChartSVG } from "./exportableChartUtils"
 import TabList from './ux/TabList'
-import DialogLayer from './ux/DialogLayer'
+import SlideOverDrawer from './ux/SlideOverDrawer'
 import { handleTabKey } from './tabKeyboard'
 import { settingsHref } from './settingsNavigation'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from 'react'
@@ -26,7 +26,6 @@ import { ImportedDashboardResult, LatencyTarget, LiveMetrics, MetricsHistoryPoin
 import { formatFixed } from '../utils/numberFormat'
 import { copyTextToClipboard } from '../utils/clipboardUtils'
 import { downloadTextFile } from '../utils/fileUtils'
-import { useModalDialog } from '../hooks/useModalDialog'
 import { buildGeneratorImpactView, type GeneratorImpactVerdict } from './generatorImpact'
 import LoadImpactHeatmap from './LoadImpactHeatmap'
 import { exemplarBucketRange, exemplarSelectionForSeries, liveExemplarsReceived, liveExemplarsRetained, type ExemplarTimeRange, type LiveWindowRetention } from './liveWindowRetention'
@@ -708,8 +707,6 @@ export default function TestExecutionCharts({
   const chartMenuRef = useRef<HTMLDivElement | null>(null)
   const chartMenuFirstItemRef = useRef<HTMLButtonElement | null>(null)
   const chartMenuTriggerRef = useRef<HTMLElement | null>(null)
-  const chartDrawerRef = useRef<HTMLElement | null>(null)
-  const chartDrawerCloseButtonRef = useRef<HTMLButtonElement | null>(null)
   const axisLabelPopoverRef = useRef<HTMLDivElement | null>(null)
   const sharedCursorRef = useRef<GraphCursorState | null>(activeCursor ?? null)
   const pendingMouseMoveRef = useRef<{ zoomAnchor?: ExecutionChartZoomAnchor; cursor: GraphCursorState | null } | null>(null)
@@ -1062,13 +1059,6 @@ export default function TestExecutionCharts({
       window.removeEventListener('keydown', closeAxisLabelPopoverOnEscape)
     }
   }, [axisLabelPopover])
-
-  useModalDialog({
-    dialogRef: chartDrawerRef,
-    enabled: chartDrawerOpen,
-    initialFocusRef: chartDrawerCloseButtonRef,
-    onClose: () => setChartDrawerOpen(false),
-  })
 
   const orderedCharts = useMemo(() => {
     const byId = new Map(allChartConfigs.map(chart => [chart.id, chart]))
@@ -4228,10 +4218,10 @@ export default function TestExecutionCharts({
                 <Legend itemSorter={preserveChartItemOrder} />
                 {renderChartGradientDefs(chart, metricRows, visibleMetricKeys)}
                 {showGradientUnderlays && renderGradientUnderlays(chart, metricRows, visibleMetricKeys, displayMetricKey, metricAxisIdForChart)}
-                {showMetric('netSent') && <Line yAxisId={metricAxisIdForChart} type="monotone" dataKey={displayMetricKey('netSent')} name="Net Egress" stroke="var(--chart-1)" dot={false} strokeWidth={2} connectNulls isAnimationActive={false} />}
-                {showMetric('netRecv') && <Line yAxisId={metricAxisIdForChart} type="monotone" dataKey={displayMetricKey('netRecv')} name="Net Ingress" stroke="var(--chart-2)" dot={false} strokeWidth={2} connectNulls isAnimationActive={false} />}
-                {showMetric('diskRead') && <Line yAxisId={metricAxisIdForChart} type="monotone" dataKey={displayMetricKey('diskRead')} name="Disk Read" stroke="var(--chart-3)" dot={false} strokeWidth={1} strokeDasharray="3 3" connectNulls isAnimationActive={false} />}
-                {showMetric('diskWrite') && <Line yAxisId={metricAxisIdForChart} type="monotone" dataKey={displayMetricKey('diskWrite')} name="Disk Write" stroke="var(--chart-6)" dot={false} strokeWidth={1} strokeDasharray="3 3" connectNulls isAnimationActive={false} />}
+                {showMetric('netSent') && <Line yAxisId={metricAxisIdForChart} type="monotone" dataKey={displayMetricKey('netSent')} name="Net egress" stroke="var(--chart-1)" dot={false} strokeWidth={2} connectNulls isAnimationActive={false} />}
+                {showMetric('netRecv') && <Line yAxisId={metricAxisIdForChart} type="monotone" dataKey={displayMetricKey('netRecv')} name="Net ingress" stroke="var(--chart-2)" dot={false} strokeWidth={2} connectNulls isAnimationActive={false} />}
+                {showMetric('diskRead') && <Line yAxisId={metricAxisIdForChart} type="monotone" dataKey={displayMetricKey('diskRead')} name="Disk read" stroke="var(--chart-3)" dot={false} strokeWidth={1} strokeDasharray="3 3" connectNulls isAnimationActive={false} />}
+                {showMetric('diskWrite') && <Line yAxisId={metricAxisIdForChart} type="monotone" dataKey={displayMetricKey('diskWrite')} name="Disk write" stroke="var(--chart-6)" dot={false} strokeWidth={1} strokeDasharray="3 3" connectNulls isAnimationActive={false} />}
                 {renderOverlayLines(chart, visibleMetricKeys, displayMetricKey)}
                 {renderSelectedSeriesEmphasis(chart, metricRows, visibleMetricKeys, displayMetricKey, metricAxisIdForChart)}
                 {showRefArea && (
@@ -4255,26 +4245,17 @@ export default function TestExecutionCharts({
           })}
         </div>
       )}
-      {chartDrawerOpen && (
-        <DialogLayer><div className="charts-config-drawer-layer">
-          <button
-            type="button"
-            className="charts-config-backdrop"
-            aria-label="Close graph configuration"
-            onClick={() => setChartDrawerOpen(false)}
-          />
-          <aside ref={chartDrawerRef} className="charts-config-drawer" role="dialog" aria-modal="true" aria-label="Graph configuration">
-            <div className="charts-config-drawer-header">
-              <div>
-                <h3>Graph Configuration</h3>
-                <p>{externalControlsTarget ? 'Choose graph cards for runtime graphs.' : 'Choose graph cards, presets, density, and time display for runtime graphs.'}</p>
-              </div>
-              <button ref={chartDrawerCloseButtonRef} type="button" className="btn btn-secondary btn-sm" onClick={() => setChartDrawerOpen(false)}>Close</button>
-            </div>
-            {renderChartConfigurationPanel()}
-          </aside>
-        </div></DialogLayer>
-      )}
+      <SlideOverDrawer
+        open={chartDrawerOpen}
+        headerTag="h3"
+        widthPx={460}
+        className="charts-config-drawer"
+        title="Graph configuration"
+        subtitle={externalControlsTarget ? 'Choose graph cards for runtime graphs.' : 'Choose graph cards, presets, density, and time display for runtime graphs.'}
+        onClose={() => setChartDrawerOpen(false)}
+      >
+        {renderChartConfigurationPanel()}
+      </SlideOverDrawer>
       {contextChart && chartMenu && (
         <div
           ref={chartMenuRef}

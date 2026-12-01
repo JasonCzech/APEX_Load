@@ -30,7 +30,7 @@ it('persists acknowledgement, preserves active severity and opens the test', asy
  const health=vi.fn(); const open=vi.fn()
  await act(async()=>root.render(<Panel projectId="p" canManage onHealth={health} onSelectTest={open} />))
  expect(container.textContent).toContain('Auto-stop requested')
- const button=(name:string)=>Array.from(container.querySelectorAll('button')).find(b=>b.textContent===name)!
+ const button=(name:string)=>Array.from(container.querySelectorAll<HTMLElement>('button, a')).find(b=>b.textContent===name)!
  expect(button('Open test').getAttribute('aria-label')).toContain('Open test for Checkout ')
  expect(button('Acknowledge').getAttribute('aria-label')).toContain('Acknowledge Checkout ')
  await act(async()=>button('Acknowledge').click())
@@ -51,7 +51,7 @@ it('disambiguates duplicate incident rows with incident IDs and falls back when 
   active_count: 3,
  })
  await act(async () => root.render(<Panel projectId="p" canManage onHealth={vi.fn()} onSelectTest={vi.fn()} />))
- const openLabels = Array.from(container.querySelectorAll('button')).filter(b => b.textContent === 'Open test').map(b => b.getAttribute('aria-label') || '')
+ const openLabels = Array.from(container.querySelectorAll<HTMLElement>('button, a')).filter(b => b.textContent === 'Open test').map(b => b.getAttribute('aria-label') || '')
  expect(openLabels).toHaveLength(3)
  expect(new Set(openLabels).size).toBe(3)
  expect(openLabels[0]).toContain('(one)')

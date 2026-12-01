@@ -14,18 +14,6 @@
   display: none;
 }
 
-.import-right-rail .settings-right-rail-tab[aria-selected='true'] {
-  background: var(--accent-soft);
-  color: var(--text-primary);
-}
-
-.import-right-rail .settings-right-rail-tab[aria-selected='true']::after {
-  content: '';
-  position: absolute;
-  inset: auto 6px 0;
-  border-block-end: 2px solid var(--brand-highlight, var(--accent));
-}
-
 .import-right-rail-list {
   margin: 0;
   padding-left: 1.1rem;
@@ -58,9 +46,9 @@
   overflow-wrap: anywhere;
 }
 
-@media (width > 1199px) {
+@media (width > 1320px) {
   .scripts-import-layout:not(.right-rail-collapsed) {
-    grid-template-columns: minmax(0, 1fr) 252px;
+    grid-template-columns: minmax(0, 1fr) 320px;
   }
 
   .scripts-import-layout.right-rail-collapsed {
@@ -86,7 +74,7 @@
   }
 }
 
-@media (width <= 1199px) {
+@media (width <= 1320px) {
   .scripts-import-layout > .import-right-rail-restore.ux-panel-toggle.ux-panel-rail {
     flex-direction: row;
     justify-content: center;

@@ -5,6 +5,7 @@ import {
   type ApiGuideContentPageID,
   type HelpAreaID,
 } from './apiGuideRouteIds'
+import { preserveWorkspaceScopeHref } from './workspaceScopeHref'
 
 export {
   API_GUIDE_CONTENT_PAGE_IDS,
@@ -29,8 +30,10 @@ export function apiGuideToggleOptions({ includeAdminGuide }: { includeAdminGuide
 export function helpAreaForPage(page: ApiGuideToggleID): HelpAreaID {
   return ['swagger', 'repo-guide', 'mcp', 'authentication', 'quick-start'].includes(page) ? 'general' : page as HelpAreaID
 }
-export function apiGuideHashForToggle(value: ApiGuideToggleID): string {
-  if (value === 'swagger') return '#/swagger'
-  if (value === 'repo-guide') return '#/docs?article=api-workflows'
-  return value === API_GUIDE_DEFAULT_PAGE ? '#/docs' : `#/docs?guide=${value}`
+
+export function apiGuideHashForToggle(value: ApiGuideToggleID, currentHash = typeof window === 'undefined' ? '' : window.location.hash): string {
+  if (value === 'swagger') return preserveWorkspaceScopeHref('#/swagger', currentHash)
+  if (value === 'repo-guide') return preserveWorkspaceScopeHref('#/docs?article=api-workflows', currentHash)
+  const target = value === API_GUIDE_DEFAULT_PAGE ? '#/docs' : `#/docs?guide=${value}`
+  return preserveWorkspaceScopeHref(target, currentHash)
 }

@@ -1,6 +1,6 @@
 import DialogLayer from './ux/DialogLayer'
+import { dialogBackdropProps } from './dialogBackdropProps'
 import { useId, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 
 import { useTestApi } from '../hooks/api/useTestApi'
 import { ApiError } from '../hooks/apiClient'
@@ -203,8 +203,8 @@ export default function RuntimeAdjustmentDialog({ test, onClose, onApplied, retu
     }
   }
 
-  return createPortal(
-    <DialogLayer><div className="runtime-adjustment-backdrop" role="presentation">
+  return (
+    <DialogLayer><div className="runtime-adjustment-backdrop" {...dialogBackdropProps(() => { if (!loading) onClose() })}>
       <div ref={dialogRef} className="runtime-adjustment-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <header>
           <div><h2 id={titleId}>Adjust run</h2><p>Change the duration and load of this running scenario without changing its saved definition. Stage changes, review their impact, then apply.</p></div>
@@ -268,6 +268,6 @@ export default function RuntimeAdjustmentDialog({ test, onClose, onApplied, retu
           <button type="button" className="btn btn-sm btn-primary" onClick={() => void apply()} disabled={loading || preview?.decision !== 'allowed'}>Apply changes</button>
         </footer>
       </div>
-    </div></DialogLayer>, document.body,
+    </div></DialogLayer>
   )
 }

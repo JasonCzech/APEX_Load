@@ -1,36 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 
-import { dashboardZoom } from './floatingPlacement'
+import { dashboardZoom, fixedOrigin } from './floatingPlacement'
 
 const MARGIN = 8
 const GAP = 4
 const MIN_MAX_HEIGHT = 80
-const isSet = (value: string) => Boolean(value) && value !== 'none'
 
 function samePosition(a: CSSProperties | null, b: CSSProperties | null): boolean {
   if (a === b) return true
   if (!a || !b) return false
   return a.left === b.left && a.right === b.right && a.top === b.top && a.bottom === b.bottom && a.maxHeight === b.maxHeight
-}
-
-/**
- * The box a fixed-position panel is placed in: the nearest ancestor that
- * creates a containing block for fixed descendants (a transformed dialog, or a
- * glass panel or modal backdrop with a backdrop filter), or the viewport.
- */
-function fixedOrigin(element: HTMLElement, zoom: number) {
-  for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
-    const style = getComputedStyle(node)
-    const backdrop = style.backdropFilter || style.getPropertyValue('-webkit-backdrop-filter')
-    if (isSet(style.transform) || isSet(style.filter) || isSet(backdrop) || isSet(style.perspective)
-      || /paint|layout|strict|content/.test(style.contain || '') || /transform|filter|perspective/.test(style.willChange || '')) {
-      const rect = node.getBoundingClientRect()
-      const left = rect.left + (node.clientLeft - node.scrollLeft) * zoom
-      const top = rect.top + (node.clientTop - node.scrollTop) * zoom
-      return { left, top, right: left + node.clientWidth * zoom, bottom: top + node.clientHeight * zoom }
-    }
-  }
-  return { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
 }
 
 /**
@@ -63,7 +42,7 @@ export function useAnchoredPopover<Trigger extends HTMLElement = HTMLButtonEleme
       setPortalTarget(null)
       return
     }
-    const modalHost = triggerRef.current?.closest('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], .ux-dialog-layer')
+    const modalHost = triggerRef.current?.closest('dialog[open][aria-modal="true"], [role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], .ux-dialog-layer')
     if (modalHost) {
       setPortalTarget(modalHost)
       return

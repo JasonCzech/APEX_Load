@@ -1,11 +1,13 @@
 import './Access.css'
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { ApiError, request } from '../hooks/apiClient'
+import { useNavigationGuard, useNavigationGuardRunner, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import EntraGrantEditor from './EntraGrantEditor'
 import EntraDirectorySearch from './EntraDirectorySearch'
 import type { ApplicationRepository, Domain, Project } from '../types'
 import type { DirectoryGrantInput, DirectoryMapping } from '../types/auth'
 import { emptyEntraGrant, maxEntraGrantOperations, roleOptionsForScope } from './accessUtils'
+import { confirmAction } from './ux/confirmAction'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
 
@@ -32,6 +34,43 @@ export default function DirectoryMappingsWorkspace({ projects, domains, reposito
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const loadGeneration = useRef(0)
+  const { runGuarded } = useNavigationGuardRunner()
+
+  const isDirty = useMemo(() => {
+    if (!editing) return false
+    if (editing === 'new') {
+      return Boolean(
+        externalID.trim()
+        || displayName.trim()
+        || description.trim()
+        || grants.length !== 1
+        || grantKey(grants[0]) !== grantKey(emptyEntraGrant),
+      )
+    }
+    const baseGrants = editing.grants.map(grantKey).sort().join('|')
+    const draftGrants = grants.map(grantKey).sort().join('|')
+    return (
+      displayName !== editing.display_name
+      || description !== (editing.description || '')
+      || draftGrants !== baseGrants
+    )
+  }, [description, displayName, editing, externalID, grants])
+
+  const saveMappingRef = useRef<() => Promise<boolean>>(async () => false)
+  const canSaveMapping = Boolean(
+    editing
+    && !(grants.length === 0 && (editing === 'new' || !editing.hidden_grant_count))
+    && (editing !== 'new' || externalID.trim()),
+  )
+  const mappingGuard = useMemo<NavigationGuard>(() => ({
+    id: 'directory-mapping-draft',
+    label: 'Directory mapping draft',
+    isDirty: () => isDirty,
+    save: () => saveMappingRef.current(),
+    discard: () => setEditing(null),
+    canSave: canSaveMapping,
+  }), [canSaveMapping, isDirty])
+  useNavigationGuard(mappingGuard, isDirty)
 
   const load = useCallback(async (after = '') => {
     const generation = ++loadGeneration.current
@@ -65,9 +104,8 @@ export default function DirectoryMappingsWorkspace({ projects, domains, reposito
     setGrants(mapping === 'new' ? [{ ...emptyEntraGrant }] : mapping.grants)
   }
 
-  const save = async (event: FormEvent) => {
-    event.preventDefault()
-    if (!editing || busy) return
+  const submitSave = async (): Promise<boolean> => {
+    if (!editing || busy) return false
     setBusy(true)
     setError('')
     try {
@@ -97,6 +135,7 @@ export default function DirectoryMappingsWorkspace({ projects, domains, reposito
       }
       setEditing(null)
       await load()
+      return true
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 412 && editing !== 'new') {
         try {
@@ -110,12 +149,25 @@ export default function DirectoryMappingsWorkspace({ projects, domains, reposito
       } else {
         setError(cause instanceof Error ? cause.message : 'Unable to save mapping.')
       }
+      return false
     } finally {
       setBusy(false)
     }
   }
 
+  saveMappingRef.current = submitSave
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault()
+    await submitSave()
+  }
+
   const remove = async (mapping: DirectoryMapping) => {
+    const accepted = await confirmAction(
+      `Delete directory mapping "${mapping.display_name || mapping.external_id}"? Role grants provided by this mapping will be revoked.`,
+      { title: 'Delete directory mapping?', confirmLabel: 'Delete mapping', destructive: true },
+    )
+    if (!accepted) return
     setBusy(true)
     setError('')
     try {
@@ -143,12 +195,12 @@ export default function DirectoryMappingsWorkspace({ projects, domains, reposito
       <article className="access-panel">
         <div className="access-panel-header">
           <h3 data-access-section-heading="directory-mappings" tabIndex={-1}>Directory mappings</h3>
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => start('new')}>Create mapping</button>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => runGuarded(() => start('new'))}>Create mapping</button>
         </div>
         {error && <p role="alert">{error}</p>}
         {editing && (
-          <form className="access-form-grid" onSubmit={event => { void save(event) }}>
-            <fieldset disabled={busy}>
+          <form onSubmit={event => { void save(event) }}>
+            <fieldset className="access-form-grid" disabled={busy}>
               <legend>{editing === 'new' ? 'Create mapping' : 'Edit mapping'}</legend>
               <label>Source <select value={source} disabled={editing !== 'new'} onChange={event => setSource(event.target.value as DirectoryMapping['source_type'])}>
                 <option value="group">Entra security group</option><option value="app_role">Entra app role</option>
@@ -166,8 +218,10 @@ export default function DirectoryMappingsWorkspace({ projects, domains, reposito
               </>}
               {editing !== 'new' && Boolean(editing.hidden_grant_count) && <p>{hiddenGrantMessage(editing.hidden_grant_count || 0)}</p>}
               <EntraGrantEditor grants={grants} onChange={setGrants} projects={projects} domains={domains} repository={repository} allowGlobal={allowGlobal} limitRows={editing === 'new'} />
-              <button type="submit" className="btn btn-primary" disabled={grants.length === 0 && (editing === 'new' || !editing.hidden_grant_count)}>{editing === 'new' ? 'Create' : 'Save'}</button>
-              <button type="button" className="btn btn-secondary" onClick={() => setEditing(null)}>Cancel</button>
+              <div className="access-account-actions">
+                <button type="button" className="btn btn-secondary" onClick={() => setEditing(null)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={grants.length === 0 && (editing === 'new' || !editing.hidden_grant_count)}>{editing === 'new' ? 'Create' : 'Save'}</button>
+              </div>
             </fieldset>
           </form>
         )}
@@ -181,8 +235,8 @@ export default function DirectoryMappingsWorkspace({ projects, domains, reposito
               <ul>{mapping.grants.map(grant => <li key={grant.id}>{scopeName(grant)} · {roleOptionsForScope(grant.scope_type).find(role => role.id === grant.role)?.label || grant.role}</li>)}</ul>
               {Boolean(mapping.hidden_grant_count) && <p>{hiddenGrantMessage(mapping.hidden_grant_count || 0)}</p>}
             </div>
-            <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => start(mapping)}>Edit</button>
-            {!mapping.hidden_grant_count && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => { void remove(mapping) }}>Delete mapping</button>}
+            <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => runGuarded(() => start(mapping))}>Edit</button>
+            {!mapping.hidden_grant_count && <button type="button" className="btn btn-danger-outline" disabled={busy} onClick={() => { void remove(mapping) }}>Delete mapping</button>}
           </div>
         ))}
         {cursor && <button type="button" className="btn btn-secondary" disabled={loading || busy} onClick={() => { void load(cursor) }}>Load more mappings</button>}

@@ -1056,7 +1056,7 @@ const FIELD_HELP_ENTRIES: readonly SettingsFieldHelp[] = [
   },
   {
     key: 'github.client_id',
-    label: 'OAuth Client ID',
+    label: 'OAuth client ID',
     destinationId: 'github',
     scopeLabel: 'Entire deployment',
     whatItDoes: 'Identifies the OAuth application registered on github.com or your GitHub Enterprise Server.',
@@ -1141,7 +1141,7 @@ const FIELD_HELP_ENTRIES: readonly SettingsFieldHelp[] = [
   },
   {
     key: 'github.api_base_url',
-    label: 'API Base URL',
+    label: 'API base URL',
     destinationId: 'github',
     scopeLabel: 'Entire deployment',
     whatItDoes: 'Targets the GitHub REST API base URL (github.com or your GitHub Enterprise Server /api/v3 endpoint).',
