@@ -55,7 +55,7 @@ func checkWrongKeyWalksEveryStoreBeforeTheFirstCanary(t *testing.T, newStore fun
 	}()
 	waitFor(t, "readiness to report the walk", func() bool {
 		check := right.metadataStoreReadiness(ctx)
-		return check.Status == readinessStatusDegraded && check.Details["reason"] == "wrapping_key_checking_sealed_data"
+		return check.Status == readinessStatusNotReady && check.Details["reason"] == "wrapping_key_checking_sealed_data"
 	})
 	if canaryRecorded(store) {
 		t.Fatal("a canary was recorded before the walk reached sealed data")
@@ -127,7 +127,7 @@ func TestKeylessWalkIsPacedAndReported(t *testing.T) {
 	defer stop()
 	waitFor(t, "readiness to report the keyless walk", func() bool {
 		check := server.metadataStoreReadiness(ctx)
-		return check.Status == readinessStatusDegraded && check.Details["reason"] == "wrapping_key_requirement_checking"
+		return check.Status == readinessStatusNotReady && check.Details["reason"] == "wrapping_key_requirement_checking"
 	})
 	leadership.tick()
 	if leadership.IsLeader() {

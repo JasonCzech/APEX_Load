@@ -42,7 +42,10 @@ import (
 //     that walks the store, starting further on at every recheck, so a
 //     correct key whose recent data lies elsewhere in a large store is
 //     accepted once a recheck reaches it, while a key that opens nothing is
-//     refused at every one. A key that opens nothing records the first
+//     refused at every one. Once sealed data none of which opens is first
+//     found, the rest of the walk in progress follows sealedDataWalkPause
+//     apart instead of every recheck interval (evidenceWalkPending); after it,
+//     the recheck interval applies. A key that opens nothing records the first
 //     canary only once this process's walk has read every store to its end
 //     with nothing sealed found (errInstallationWrappingKeyWalking until
 //     then: the controller does not contend, and the walk's steps follow one
@@ -553,7 +556,10 @@ func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywra
 	ctx, cancel := context.WithTimeout(ctx, sealedDataProbeTimeout)
 	defer cancel()
 	s.wrappingKey.mu.Lock()
-	walking := s.wrappingKey.probeWalking
+	// The walk that goes on at the walk's pace after evidence was first found
+	// (evidenceWalkPending) skips them likewise: they were tried at the first
+	// step of the walk, and are tried again at the step that completes it.
+	walking := s.wrappingKey.probeWalking || s.wrappingKey.evidenceWalkPending
 	// The windows are those of the failed probes before (a failed probe leaves
 	// them where they were): at the last allowed failure in a row, the items
 	// that fail are skipped instead.
@@ -570,6 +576,12 @@ func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywra
 		// (the walking sample changes on every recheck). Only a walk that reads
 		// every store to its end with no evidence clears it.
 		if found.sealedEvidence() > 0 || found.activeRefused > 0 {
+			if !s.wrappingKey.sealedEvidenceSeen && found.activeRefused == 0 && found.opened == 0 {
+				// Newly seen: the rest of the walk follows at the walk's pace
+				// (evidenceWalkPending). An active run's refused token refuses
+				// the key on its own, and is rechecked at the recheck interval.
+				s.wrappingKey.evidenceWalkPending = true
+			}
 			s.wrappingKey.sealedEvidenceSeen = true
 			s.wrappingKey.probeCycleEvidence = true
 		}
@@ -735,8 +747,9 @@ func (c *wrappingKeyCheck) probeWalkCompletes(sample storedSealedSample) bool {
 // sampler there is nothing to walk. When a walk completes, the next starts
 // over from the beginning of every store, the probe walk counts as complete
 // for the rest of the process (probeWalkComplete), what it skipped is
-// remembered (probeLastUnchecked), and evidence seen earlier is forgotten if
-// this walk found none (the unreadable items were removed).
+// remembered (probeLastUnchecked), the fast pace after evidence ends
+// (evidenceWalkPending), and evidence seen earlier is forgotten if this walk
+// found none (the unreadable items were removed).
 func (c *wrappingKeyCheck) advanceProbeWalk(sample storedSealedSample, skipped int) {
 	c.sampleCursors = sample.next
 	c.probeCycleUnchecked += skipped
@@ -750,6 +763,7 @@ func (c *wrappingKeyCheck) advanceProbeWalk(sample storedSealedSample, skipped i
 		return
 	}
 	c.probeWalkComplete = true
+	c.evidenceWalkPending = false
 	c.probeLastUnchecked = c.probeCycleUnchecked
 	if !c.probeCycleEvidence {
 		c.sealedEvidenceSeen = false
@@ -1020,6 +1034,21 @@ type wrappingKeyCheck struct {
 	// evidence (sealedDataProbeResult.evidenceSeen), until a later walk of
 	// every store finds none.
 	sealedEvidenceSeen bool
+	// evidenceWalkPending is set when a probe finds sealed evidence that was
+	// not seen before (and no active run's token refused the keys), until the
+	// walk in progress completes (advanceProbeWalk): meanwhile a refused key's
+	// rechecks follow one another sealedDataWalkPause apart, not every recheck
+	// interval, so a correct key whose data lies deep in a large store is
+	// accepted once the walk reaches it, not hours later (evidenceWalking).
+	evidenceWalkPending bool
+}
+
+// evidenceWalking reports whether the walk in progress when sealed evidence
+// was first found has not completed yet (evidenceWalkPending).
+func (c *wrappingKeyCheck) evidenceWalking() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.evidenceWalkPending
 }
 
 func (c *wrappingKeyCheck) walkRows() int {
@@ -1337,6 +1366,13 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 				reported = condition
 			}
 			wait = s.wrappingKey.mismatchRetry()
+			if errors.Is(err, errInstallationWrappingKeyUnverified) && s.wrappingKey.evidenceWalking() {
+				// Sealed data none of which opened was just found: the rest of
+				// the walk follows at the walk's pace, so a key whose data lies
+				// further on in a large store is accepted once the walk reaches
+				// it; after that walk, the recheck interval applies.
+				wait = s.wrappingKey.walkStepPause()
+			}
 			if refused {
 				// A refusal may last (a key pending deletion); back off.
 				refusedWait = min(max(2*refusedWait, wait), wrappingKeyRecheckMaxWait*wait)
@@ -1502,9 +1538,12 @@ func markInstallationKeyless(store installationKeyCanaryStore) (bool, error) {
 // that finds it does not: one whose walk of every store to its end found
 // nothing sealed. The walk's steps follow one another sealedDataWalkPause
 // apart (each a bounded read of each store), so an installation with large
-// stores takes longer to conclude; readiness is degraded meanwhile
-// (wrappingKeyCheckStatus.walking). A requirement found is rechecked every
-// recheck interval, the walk starting over. A check that cannot be made is
+// stores takes longer to conclude; readiness is not ready meanwhile
+// (wrappingKeyCheckStatus.walking), so a rolling update waits for it. Nothing
+// persists the conclusion: every start walks again (a persisted keyless
+// conclusion would have to be invalidated by every writer of sealed data). A
+// requirement found is rechecked every recheck interval, the walk starting
+// over. A check that cannot be made is
 // retried and never
 // lets the controller contend (fail closed); after
 // wrappingKeyCheckTransientGrace of failures with no requirement seen,
@@ -1720,8 +1759,14 @@ func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store insta
 				wait = s.wrappingKey.walkStepPause()
 				continue
 			}
-			backoff = min(2*backoff, wrappingKeyRecheckMaxWait*interval)
-			wait = backoff
+			if errors.Is(err, errInstallationWrappingKeyUnverified) && s.wrappingKey.evidenceWalking() {
+				// As at start-up: the walk after sealed evidence was first found
+				// goes on at the walk's pace, without backing off.
+				wait = s.wrappingKey.walkStepPause()
+			} else {
+				backoff = min(2*backoff, wrappingKeyRecheckMaxWait*interval)
+				wait = backoff
+			}
 			if rebind && (err == nil || (errors.Is(err, errInstallationWrappingKeyMismatch) && !errors.Is(err, errInstallationWrappingKeyRefused))) {
 				// The check completed: the rebind has had its one chance.
 				rebind = false
