@@ -42,7 +42,7 @@ const (
 	// executionLeaseRenewAttemptLatencyFactor scales the slowest recent
 	// renewal, or the time a renewal attempt given up at its bound ran, into
 	// the next attempt's bound, so a slow but working database link (whose
-	// retry also opens a connection) is not cut again.
+	// retry may also have to open a connection) is not cut again.
 	executionLeaseRenewAttemptLatencyFactor = 4
 	// executionLeaseCallLatencySamples is how many recent completed renewals
 	// of the current leadership renewAttemptTimeoutLocked considers.
@@ -237,10 +237,15 @@ type executionLeadership struct {
 	// are never recorded (a takeover's probe, eviction and re-upsert are not
 	// link latency), and installLeaseTermLocked clears all of them when a
 	// leadership begins. They raise a renewal attempt's bound
-	// (renewAttemptTimeoutLocked). Guarded by mu.
+	// (renewAttemptTimeoutLocked). renewalDialFailed is set when a renewal
+	// attempt since the last completed renewal failed opening a connection
+	// (storage.ErrSchedulerLeaseNotConnected), which keeps renewalCutElapsed
+	// from raising the connect timeout (leaseConnectTimeoutLocked). Guarded by
+	// mu.
 	renewalLatencies   [executionLeaseCallLatencySamples]time.Duration
 	renewalLatencyNext int
 	renewalCutElapsed  time.Duration
+	renewalDialFailed  bool
 	tickMu             sync.Mutex
 }
 
@@ -764,6 +769,9 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 		// retry dials again.
 		cut := err != nil && (callTimedOut || errors.Is(err, context.DeadlineExceeded))
 		l.recordRenewalAttemptLocked(callElapsed, err == nil, cut, lockWait)
+		if errors.Is(err, storage.ErrSchedulerLeaseNotConnected) {
+			l.renewalDialFailed = true
+		}
 	}
 	refusalBlocked := false
 	if !wasLeader {
@@ -1042,6 +1050,7 @@ func (l *executionLeadership) installLeaseTermLocked(leaseOwnerID string, leaseT
 	l.renewalLatencies = [executionLeaseCallLatencySamples]time.Duration{}
 	l.renewalLatencyNext = 0
 	l.renewalCutElapsed = 0
+	l.renewalDialFailed = false
 	onAcquire := l.onAcquire
 	if l.operationCancel != nil {
 		l.operationCancel()
@@ -1366,9 +1375,11 @@ func (l *executionLeadership) ownLeaseAttemptLocked(ownerID string) (uint64, boo
 // bounded by renewAttemptTimeoutLocked instead of the whole remaining term.
 // A renewal that hangs (a pooled connection left dead by a database failover
 // that black-holes the old address) is then given up while the term goes on,
-// the driver discards its connection (and the store the lease pool's other
-// idle ones, which may be as dead), and Run retries a failed renewal on a
-// short timer, on a fresh connection. Before this bound such a renewal took
+// the driver discards its connection, and Run retries a failed renewal on a
+// short timer: on a fresh connection, or on another pooled one that answers
+// a check first (the store checks a pooled connection that may have died
+// with the attempt given up within the connect timeout before it is used,
+// storage leaseConnector.checkPooled). Before this bound such a renewal took
 // the whole term: it returned at the local deadline and the leader lost the
 // lease although the database answered a fresh connection all along.
 //
@@ -1381,15 +1392,24 @@ func (l *executionLeadership) ownLeaseAttemptLocked(ownerID string) (uint64, boo
 // term. A hung connection's retry runs on a fresh connection and is answered
 // at once; that answer clears the lower bound, so the next renewal is bounded
 // again and a later dead connection is cut too. A slow link's retry has the
-// rest of the term (13 s with the defaults), so a renewal that suddenly
-// takes up to about that long keeps the term, where cutting it again would
-// lose it. Once a slow renewal completes, its latency keeps the bound at four
-// times it, so a link slower than about 4 s gives every later renewal all of
-// the term it has left, as the single unbounded renewal did. The cost: two
-// hung attempts in a row lose the term unless it has room for a third
-// attempt (with the defaults it has none); the store's discarding of the
-// lease pool's idle connections keeps a second dead pooled connection from
-// being the retry's.
+// rest of the term (13 s with the defaults), but the connection the attempt
+// given up ran on is gone (the driver closes a connection whose statement
+// its context interrupted): the retry runs on the lease pool's other
+// connection when the pool has one open and it answers the store's check,
+// and otherwise has to open one, within the connect timeout (below). So a
+// renewal that suddenly takes up to about 13 s keeps the term when the retry
+// finds a pooled connection, or when a new connection opens within the
+// connect timeout and the renewal still fits in what is left; a link on
+// which opening a connection takes longer than that loses the term after a
+// renewal is given up. (The pool's second connection is open only while
+// lease calls have recently overlapped, so a leader usually has to dial.)
+// Once a slow renewal completes, its latency keeps the bound at four times
+// it, so a link slower than about 4 s gives every later renewal all of the
+// term it has left, as the single unbounded renewal did. The cost: two hung
+// attempts in a row lose the term unless it has room for a third attempt
+// (with the defaults it has none); the store's check of the pooled
+// connections keeps a second dead pooled connection from hanging the retry,
+// at the cost of up to one connect timeout.
 //
 // The retry opens a connection, and after a failover that dial can hang too:
 // a DNS answer still cached with the old address, or a virtual IP or Service
@@ -1410,11 +1430,11 @@ func (l *executionLeadership) ownLeaseAttemptLocked(ownerID string) (uint64, boo
 // address hangs. Each dial tries the addresses in order, so while the first
 // black-holes the next is reached only a bound into each dial: with two
 // addresses, at about 22 s, again at about 27 s only if that try failed at
-// once, and not by the retry at 29 s. The connect
-// timeout is not raised by an attempt given up (which may have hung rather
-// than been slow), only by completed renewals' latency, so on a link that
-// suddenly became so slow that opening a connection takes longer than the
-// base attempt bound the retry fails too.
+// once, and not by the retry at 29 s. The connect timeout is raised by
+// completed renewals' latency, and after an attempt given up to at least how
+// long it ran until a dial fails, never to four times it: an attempt given
+// up may have hung rather than been slow, and the term's last attempt must
+// keep time to dial again.
 //
 // The attempt bound never costs a renewal that legitimately waits for the
 // lease row's lock (HA-19). A fenced transaction that can hold that lock is
@@ -1487,13 +1507,19 @@ func (l *executionLeadership) completedRenewalBoundLocked(ttl, floor time.Durati
 
 // leaseConnectTimeoutLocked bounds each address a connection the store opens
 // for one lease call tries (storage.WithSchedulerLeaseConnectTimeout),
-// whatever the call's own bound. A leader's renewal gets the base renewal
-// attempt bound, raised by completed renewals' latency (a slow link known to
-// work, where opening a connection takes longer too) but not by attempts
-// given up, which may have hung on a dead connection
-// (leaseCallTimeoutLocked): its retries have to dial again within the term.
-// The samples are those of the current or last leadership (a new one starts
-// without any). An acquisition (leading false) has no term to keep and gets
+// whatever the call's own bound; the store also gives a pooled connection
+// that may have died with an attempt given up that long to answer before
+// the call uses it. A leader's renewal gets the base renewal attempt bound,
+// raised by completed renewals' latency (a slow link known to work, where
+// opening a connection takes longer too), and after an attempt given up to
+// at least how long that attempt ran (a lower bound on one renewal's
+// latency, and so on a dial's, which takes more round trips), unless a
+// renewal attempt since the last completed one failed opening a connection
+// (renewalDialFailed: dials hang, and the retries have to dial again within
+// the term). It is never raised to four times an attempt given up, as the
+// attempt bound is (leaseCallTimeoutLocked), which would leave the term's
+// last attempt no time for a second dial. The samples are those of the
+// current or last leadership (a new one starts without any). An acquisition (leading false) has no term to keep and gets
 // the store's default, which leaves room for a DNS lookup's second try; its
 // call (tick) asks the store to lower that per address so every address fits
 // within the call (storage.WithSchedulerLeaseConnectWithinDeadline). The
@@ -1507,7 +1533,11 @@ func (l *executionLeadership) leaseConnectTimeoutLocked(leading bool) time.Durat
 	if ttl <= 0 {
 		ttl = defaultExecutionLeaseTTL
 	}
-	return l.completedRenewalBoundLocked(ttl, min(ttl, minExecutionLeaseCallTimeout))
+	bound := l.completedRenewalBoundLocked(ttl, min(ttl, minExecutionLeaseCallTimeout))
+	if !l.renewalDialFailed {
+		bound = max(bound, l.renewalCutElapsed)
+	}
+	return bound
 }
 
 // recordRenewalAttemptLocked records one renewal attempt of the current
@@ -1525,6 +1555,7 @@ func (l *executionLeadership) recordRenewalAttemptLocked(elapsed time.Duration, 
 		l.renewalLatencies[l.renewalLatencyNext] = max(elapsed-max(lockWait, 0), 0)
 		l.renewalLatencyNext = (l.renewalLatencyNext + 1) % len(l.renewalLatencies)
 		l.renewalCutElapsed = 0
+		l.renewalDialFailed = false
 	case cut:
 		l.renewalCutElapsed = max(l.renewalCutElapsed, elapsed)
 	}

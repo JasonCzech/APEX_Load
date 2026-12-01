@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 // The execution leader bounds each renewal attempt and retries one that
@@ -27,9 +29,10 @@ import (
 // context ends must leave the lease pool without its connection. pgx's
 // default context watcher sets a past deadline on the socket, the read fails,
 // and pgconn closes the connection, which database/sql then discards. The
-// other pooled lease connection, idle and just as dead, is closed too
-// (discardIdleLeaseConnections), so the single retry opens a fresh one. This
-// test pins that on the real lease pool, through a proxy that stops
+// other pooled lease connection, idle and just as dead, is checked within the
+// retry's connect bound before the retry uses it (leaseConnector.checkPooled):
+// it does not answer, so it is closed and the single retry opens a fresh
+// connection. This test pins that on the real lease pool, through a proxy that stops
 // forwarding the connections open when a "failover" happens and forwards new
 // ones normally. It also pins that pgconn, closing the interrupted
 // connection, sends a best-effort cancel request on a new connection: a
@@ -107,24 +110,36 @@ func TestSchedulerLeaseRenewalGivenUpOnAHungConnectionRetriesOnAFreshOne(t *test
 	}
 	failed := 0
 	for {
-		attemptCtx, cancelAttempt := context.WithTimeout(context.Background(), 2*time.Second)
+		// The first attempt is given up at 2 s; the retry, like the leader's
+		// last attempt, has more time than its connect bound (500ms).
+		attemptTimeout := 2 * time.Second
+		if failed > 0 {
+			attemptTimeout = 10 * time.Second
+		}
+		attemptCtx, cancelAttempt := context.WithTimeout(WithSchedulerLeaseConnectTimeout(context.Background(), 500*time.Millisecond), attemptTimeout)
 		started := time.Now()
 		renewed, renewedTerm, err := store.TryAcquireSchedulerLeaseTermContext(attemptCtx, ExecutionLeaseName, owner, time.Now(), 30*time.Second)
 		cancelAttempt()
+		elapsed := time.Since(started)
 		if err == nil {
 			if !renewed || renewedTerm == nil || renewedTerm.Generation != term.Generation || renewedTerm.OwnerID != owner {
 				t.Fatalf("renewal after %d given-up attempts = (%v, %+v), want the same term renewed", failed, renewed, renewedTerm)
 			}
+			// The other pooled connection, frozen too, was checked for its
+			// 500ms before the retry opened a fresh one.
+			if elapsed < 500*time.Millisecond || elapsed > 5*time.Second {
+				t.Fatalf("retry renewed after %v, want about the 500ms check of the dead pooled connection", elapsed)
+			}
 			break
 		}
 		failed++
-		t.Logf("renewal attempt %d gave up after %v: %v", failed, time.Since(started).Round(time.Millisecond), err)
-		if elapsed := time.Since(started); elapsed > 10*time.Second {
-			t.Fatalf("renewal attempt %d took %v, past its 2s context", failed, elapsed)
+		t.Logf("renewal attempt %d gave up after %v: %v", failed, elapsed.Round(time.Millisecond), err)
+		if elapsed > attemptTimeout+8*time.Second {
+			t.Fatalf("renewal attempt %d took %v, past its %v context", failed, elapsed, attemptTimeout)
 		}
 		// Only the first attempt may hang: its connection is discarded, and
-		// so is the other pooled connection, idle and frozen too. Were either
-		// handed to the retry, it would hang again.
+		// the other pooled connection, idle and frozen too, is given up at
+		// the check. Were either handed to the retry, it would hang again.
 		if failed > 1 {
 			t.Fatalf("renewal still hanging after %d attempts: the retry was given a pooled dead connection", failed)
 		}
@@ -132,12 +147,10 @@ func TestSchedulerLeaseRenewalGivenUpOnAHungConnectionRetriesOnAFreshOne(t *test
 	if failed == 0 {
 		t.Fatal("test precondition: no renewal attempt hung on a frozen connection")
 	}
-	if closed := store.db.leaseDB.db.Stats().MaxIdleClosed; closed < 1 {
-		t.Fatalf("idle lease connections closed after the given-up attempt = %d, want the other pooled one", closed)
-	}
 	// Both frozen lease connections were closed by the client: the given-up
-	// attempt's (pgconn's asynchronous close, which waits up to 15 s for the
-	// server) and the idle one. (The main pool's frozen connections stay.)
+	// attempt's and the one the check gave up (pgconn's asynchronous close,
+	// which waits up to 15 s for the server). (The main pool's frozen
+	// connections stay.)
 	deadline := time.Now().Add(25 * time.Second)
 	for proxy.frozenClosedByClient() < postgresLeasePoolConns {
 		if time.Now().After(deadline) {
@@ -378,6 +391,110 @@ func TestSchedulerLeaseDialTriesTheNextHostAfterABlackHoledOne(t *testing.T) {
 	}
 }
 
+// A renewal given up on one pooled connection while the database is only slow
+// (or at max_connections, refusing new connections) must not cost the lease
+// pool its other, healthy connection: the retry checks it, finds it
+// answering and renews on it, without opening a connection. Before, the
+// store closed every idle lease connection with the one given up, so the
+// retry had to dial: on a database slow to open connections it failed, and
+// at max_connections the freed slots went to other clients. Here only the
+// connection the first attempt takes is frozen (that attempt stands for one
+// slow past its bound); the other stays healthy.
+func TestSchedulerLeaseRenewalGivenUpKeepsTheHealthyPooledConnection(t *testing.T) {
+	databaseURL := strings.TrimSpace(os.Getenv("APEXLOAD_TEST_POSTGRES_URL"))
+	if databaseURL == "" {
+		t.Skip("APEXLOAD_TEST_POSTGRES_URL is not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	admin, err := sql.Open("pgx", databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { admin.Close() })
+	schema := fmt.Sprintf("apexload_kept_lease_%d", time.Now().UnixNano())
+	if _, err := admin.ExecContext(ctx, "CREATE SCHEMA "+quotePostgresIdentifier(schema)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.ExecContext(context.Background(), "DROP SCHEMA "+quotePostgresIdentifier(schema)+" CASCADE"); err != nil {
+			t.Error(err)
+		}
+	})
+	scoped, err := url.Parse(postgresIntegrationURLWithSearchPath(t, databaseURL, schema))
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := scoped.Host
+	if scoped.Port() == "" {
+		upstream = net.JoinHostPort(scoped.Hostname(), "5432")
+	}
+	proxy := startBlackholeProxy(t, upstream)
+	scoped.Host = proxy.addr()
+	store, err := NewPostgresStore(scoped.String(), StoreConnectionOptions{MaxOpenConns: 4}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	t.Cleanup(proxy.closeConns)
+
+	owner := "controller-kept/0123456789abcdef/1"
+	acquired, term, err := store.TryAcquireSchedulerLeaseTermContext(ctx, ExecutionLeaseName, owner, time.Now(), 30*time.Second)
+	if err != nil || !acquired || term == nil {
+		t.Fatalf("acquisition = (%v, %+v, %v), want acquired", acquired, term, err)
+	}
+	// Fill the lease pool. The connection returned last is the one the next
+	// lease call takes (database/sql reuses the most recently returned).
+	var held []*sql.Conn
+	for range postgresLeasePoolConns {
+		conn, err := store.db.leaseDB.db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.PingContext(ctx); err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, conn)
+	}
+	var next string
+	if err := held[len(held)-1].Raw(func(driverConn any) error {
+		next = driverConn.(*stdlib.Conn).Conn().PgConn().Conn().LocalAddr().String()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, conn := range held {
+		_ = conn.Close()
+	}
+	if idle := store.db.leaseDB.db.Stats().Idle; idle != postgresLeasePoolConns {
+		t.Fatalf("test precondition: idle lease connections = %d, want %d", idle, postgresLeasePoolConns)
+	}
+	if !proxy.freezeClient(next) {
+		t.Fatalf("test precondition: no proxied connection from %s", next)
+	}
+
+	attemptCtx, cancelAttempt := context.WithTimeout(WithSchedulerLeaseConnectTimeout(context.Background(), 2*time.Second), time.Second)
+	_, _, err = store.TryAcquireSchedulerLeaseTermContext(attemptCtx, ExecutionLeaseName, owner, time.Now(), 30*time.Second)
+	cancelAttempt()
+	if err == nil {
+		t.Fatal("test precondition: the renewal on the frozen pooled connection was answered")
+	}
+	dials := proxy.startupDials()
+
+	retryCtx, cancelRetry := context.WithTimeout(WithSchedulerLeaseConnectTimeout(context.Background(), 2*time.Second), 10*time.Second)
+	defer cancelRetry()
+	renewed, renewedTerm, err := store.TryAcquireSchedulerLeaseTermContext(retryCtx, ExecutionLeaseName, owner, time.Now(), 30*time.Second)
+	if err != nil || !renewed || renewedTerm == nil || renewedTerm.Generation != term.Generation || renewedTerm.OwnerID != owner {
+		t.Fatalf("retry = (%v, %+v, %v), want the same term renewed", renewed, renewedTerm, err)
+	}
+	if opened := proxy.startupDials() - dials; opened != 0 {
+		t.Fatalf("the retry opened %d connections, want it to renew on the healthy pooled one", opened)
+	}
+	if open := store.db.leaseDB.db.Stats().OpenConnections; open != 1 {
+		t.Fatalf("open lease connections after the retry = %d, want the healthy one", open)
+	}
+}
+
 // blackholeProxy forwards TCP connections to upstream until they are frozen:
 // a frozen connection's bytes are read and dropped in both directions, as on
 // a network path that black-holes them, so neither end sees an error.
@@ -391,6 +508,9 @@ type blackholeProxy struct {
 	// message is a startup (or SSL) request: dials, not pgconn's cancel
 	// requests.
 	hungStartup atomic.Int32
+	// startups counts every connection whose first message is a startup (or
+	// SSL) request.
+	startups atomic.Int32
 
 	mu    sync.Mutex
 	conns []*blackholeConn
@@ -442,7 +562,10 @@ func startBlackholeProxy(t *testing.T, upstream string) *blackholeProxy {
 				conn.pipe(client, server, func(first []byte) {
 					if isPostgresCancelRequest(first) {
 						p.cancelRequests.Add(1)
-					} else if conn.hungAtOpen {
+						return
+					}
+					p.startups.Add(1)
+					if conn.hungAtOpen {
 						p.hungStartup.Add(1)
 					}
 				})
@@ -489,6 +612,24 @@ func (p *blackholeProxy) freezeAll() int {
 	}
 	return n
 }
+
+// freezeClient freezes the connection from the client address addr and
+// reports whether there is one.
+func (p *blackholeProxy) freezeClient(addr string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, conn := range p.conns {
+		if conn.client.RemoteAddr().String() == addr {
+			conn.frozen.Store(true)
+			return true
+		}
+	}
+	return false
+}
+
+// startupDials reports how many connections opened with a startup (or SSL)
+// request: dials, not cancel requests.
+func (p *blackholeProxy) startupDials() int { return int(p.startups.Load()) }
 
 // hangNewConnsUntil freezes every connection accepted before until from its
 // first byte: the client's connection attempt hangs, as one to an address

@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 // ErrSchedulerLeaseConnectTimeout reports that the reserved PostgreSQL lease
@@ -157,17 +158,87 @@ type leaseConnector struct {
 	// bound of a dial whose context names none, such as database/sql's
 	// background opener's.
 	current atomic.Int64
+	// givenUpAt is when a lease call on this pool last ran out of time
+	// (markGivenUp), as leaseClockNow, 0 before any.
+	givenUpAt atomic.Int64
 }
 
 // postgresLeaseConnector is the reserved lease pool's connector: the main
 // pool's (postgresConnector), each connection opened within its connect
-// timeout.
-func postgresLeaseConnector(databaseURL string, options StoreConnectionOptions) (driver.Connector, error) {
-	connector, err := postgresConnectorContext(databaseURL, options, leaseConnConfig)
+// timeout, each pooled connection checked before reuse by checkPooled.
+func postgresLeaseConnector(databaseURL string, options StoreConnectionOptions) (*leaseConnector, error) {
+	lease := &leaseConnector{}
+	connector, err := postgresConnectorContext(databaseURL, options, leaseConnConfig, stdlib.OptionShouldPing(lease.shouldPing))
 	if err != nil {
 		return nil, err
 	}
-	return &leaseConnector{Connector: connector}, nil
+	lease.Connector = connector
+	return lease, nil
+}
+
+// leaseClockBase anchors leaseClockNow on the monotonic clock.
+var leaseClockBase = time.Now()
+
+// leaseClockNow is the time since leaseClockBase, on the monotonic clock, at
+// least 1 (0 stands for "never").
+func leaseClockNow() time.Duration { return max(time.Since(leaseClockBase), 1) }
+
+// markGivenUp records that a lease call on this pool ran out of time
+// (TryAcquireSchedulerLeaseTermContext). That call's own connection is
+// already discarded (pgx closes a connection whose statement its context
+// interrupted, and database/sql drops it). Another connection idle in the
+// pool meanwhile may be just as dead (a failover that black-holes the old
+// address leaves every connection to it hanging) or perfectly healthy (the
+// call was given up on a slow but working database); checkPooled tells them
+// apart before a later call uses one.
+func (c *leaseConnector) markGivenUp() { c.givenUpAt.Store(int64(leaseClockNow())) }
+
+// shouldPing is the pool's OptionShouldPing: pgx's stdlib asks it, when
+// database/sql hands a pooled connection to a lease call (ResetSession),
+// whether to ping the connection first with the call's context.
+func (c *leaseConnector) shouldPing(ctx context.Context, params stdlib.ShouldPingParams) bool {
+	return c.checkPooled(ctx, params.IdleDuration, params.Conn.PgConn())
+}
+
+// leasePooledConn is what checkPooled uses of a pooled connection
+// (*pgconn.PgConn).
+type leasePooledConn interface {
+	Ping(ctx context.Context) error
+	Close(ctx context.Context) error
+}
+
+// checkPooled decides whether pgx's stdlib pings a pooled lease connection
+// before a lease call uses it; idle is how long since a call last took it
+// (pgx's IdleDuration). A connection last taken before a lease call on this
+// pool ran out of time (markGivenUp) may be dead: it is pinged here, within
+// the connect bound the call carries (leaseConnector.addressBound, also
+// within the call's own deadline), the time a new connection would be given.
+// One that answers is handed to the call (false: no second ping), so a call
+// given up on a slow but working database, or one at max_connections, does
+// not cost the pool its healthy connection; the execution leader's retry
+// then renews on it with the rest of its term. One that does not answer is
+// closed and the call is told to ping (true): that ping fails at once,
+// database/sql discards the connection and the call opens a new one with the
+// time left, so a connection left dead by a failover costs the retry at most
+// the connect bound. Any other connection gets pgx's own rule (a ping when
+// idle for more than a second).
+func (c *leaseConnector) checkPooled(ctx context.Context, idle time.Duration, conn leasePooledConn) bool {
+	givenUp := time.Duration(c.givenUpAt.Load())
+	if givenUp == 0 || idle < leaseClockNow()-givenUp {
+		return idle > time.Second
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, c.addressBound(ctx))
+	err := conn.Ping(probeCtx)
+	cancel()
+	if err == nil {
+		return false
+	}
+	// pgx has closed a connection whose ping the bound interrupted; close
+	// any other at once too (a canceled context sends nothing that can wait).
+	closed, cancelClosed := context.WithCancel(context.Background())
+	cancelClosed()
+	_ = conn.Close(closed)
+	return true
 }
 
 // addressBound is the per-address connect bound of a dial made with ctx: the
