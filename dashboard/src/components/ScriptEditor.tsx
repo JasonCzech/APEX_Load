@@ -263,7 +263,7 @@ import {
   type ScriptActionPhase,
   type ScriptPhaseActionRow,
 } from './scriptEditorWorkbench'
-import { actionRequestCount, actionExtractorCount, isControlAction, isSourceFunctionAction, isReviewGatedJavaScriptAction, actionExecutionBlockers, actionRequiresReview, actionSelectorFallbackCount, actionTypeSummary, actionRowLabel, headerListToCompatibilityMap } from './scriptActionHelpers'
+import { actionRequestCount, actionExtractorCount, isControlAction, isSourceFunctionAction, isReviewGatedJavaScriptAction, actionExecutionBlockers, actionRequiresReview, actionSelectorFallbackCount, actionTypeSummary, actionRowLabel, headerListToCompatibilityMap, setActionContentTypeHeader } from './scriptActionHelpers'
 import { ActionEditor, ValidationEvidencePanel } from './ScriptEditorActionEditor'
 import { setHTTPActionVersion } from './httpActionVersionModel'
 import type { HTTP3UpgradeScope } from './HTTPVersionReplayEvidence'
@@ -552,7 +552,7 @@ interface CenterWorkbenchTabDescriptor {
   indicator?: boolean
 }
 
-const DEBUG_HIDDEN_CENTER_TABS = new Set<CenterWorkbenchTabId>(['imported-metadata', 'request-body'])
+const DEBUG_HIDDEN_CENTER_TABS = new Set<CenterWorkbenchTabId>(['imported-metadata'])
 
 type AuthorRightSidebarKind =
   | 'auto-parameterization'
@@ -642,6 +642,13 @@ function formatHelpFocusCueLabel(raw: string): string {
     .replace(/_ms$/i, ' (ms)')
     .replace(/[._]+/g, ' ')
     .trim()
+}
+
+function cancelAnimationFrameRef(ref: { current: number }) {
+  if (ref.current && typeof window !== 'undefined') {
+    window.cancelAnimationFrame(ref.current)
+    ref.current = 0
+  }
 }
 
 interface CenterTabbedPaneProps {
@@ -1159,9 +1166,7 @@ const REPAIR_APPLIED = 'Repair applied and saved to the script.'
 
 const activateCenterTabInState = (state: CenterTabsState, tabId: CenterWorkbenchTabId | null | undefined): CenterTabsState => {
   if (!tabId) return state
-  const shouldStoreTab = tabId === 'request-body'
-  const tabs = !shouldStoreTab || state.tabs.includes(tabId) ? state.tabs : [...state.tabs, tabId]
-  return tabs === state.tabs && state.activeTabId === tabId ? state : { tabs, activeTabId: tabId }
+  return state.activeTabId === tabId ? state : { tabs: state.tabs, activeTabId: tabId }
 }
 
 const readHashRouteParam = (name: string): string | null => {
@@ -1912,11 +1917,104 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // Author outline to reveal their nested sub-requests / steps.
   const editorElementRef = useRef<HTMLDivElement>(null)
   const { updateOwner: updateInspectorFocusOwner, requestFocus: requestDeferredInspectorFocus } = useDeferredScriptInspectorFocus(editorElementRef)
+  const bodyFocusFrameRef = useRef<number>(0)
+  const bodyFocusAttemptRef = useRef<number>(0)
+  const thinkTimeFocusFrameRef = useRef<number>(0)
+  const thinkTimeFocusAttemptRef = useRef<number>(0)
+  const [pendingBodyFocus, setPendingBodyFocus] = useState<{ scopePath: string; nonce: number } | null>(null)
+  const cancelPendingThinkTimeFocus = useCallback(() => {
+    thinkTimeFocusAttemptRef.current += 1
+    cancelAnimationFrameRef(thinkTimeFocusFrameRef)
+  }, [])
+  const cancelBodyFocusOnly = useCallback(() => {
+    bodyFocusAttemptRef.current += 1
+    cancelAnimationFrameRef(bodyFocusFrameRef)
+    setPendingBodyFocus(previous => (previous ? null : previous))
+  }, [])
+  const cancelPendingBodyFocus = useCallback(() => {
+    cancelPendingThinkTimeFocus()
+    cancelBodyFocusOnly()
+  }, [cancelBodyFocusOnly, cancelPendingThinkTimeFocus])
   const requestInspectorFocus = useCallback((focus: AuthorCodeFocus, locate: (panel: HTMLElement) => HTMLElement | null = panel => panel.querySelector('[data-inspector-focus]'), document: ScriptDefinition = script, scroll = false) => {
+    cancelPendingBodyFocus()
     const scope = resolveAuthorJsonScope(document, focus)
     if (scope) requestDeferredInspectorFocus({ scriptId, projectId, folderId, initialScript, path: scope.path, action: scope.action }, locate, scroll)
-  }, [folderId, initialScript, projectId, requestDeferredInspectorFocus, script, scriptId])
+  }, [cancelPendingBodyFocus, folderId, initialScript, projectId, requestDeferredInspectorFocus, script, scriptId])
   const [inspectorFocusSection, setInspectorFocusSection] = useState('request')
+  const [inspectorSectionRequest, setInspectorSectionRequest] = useState<{ section: string; seq: number }>({ section: 'request', seq: 0 })
+  const requestInspectorSection = useCallback((section: string) => {
+    if (section !== 'request') cancelPendingBodyFocus()
+    setInspectorFocusSection(section)
+    setInspectorSectionRequest(prev => ({ section, seq: prev.seq + 1 }))
+  }, [cancelPendingBodyFocus])
+  useEffect(() => () => {
+    bodyFocusAttemptRef.current += 1
+    cancelAnimationFrameRef(bodyFocusFrameRef)
+    thinkTimeFocusAttemptRef.current += 1
+    cancelAnimationFrameRef(thinkTimeFocusFrameRef)
+  }, [])
+  useEffect(() => {
+    if (!pendingBodyFocus || typeof window === 'undefined') return
+    let cancelled = false
+    const attempt = ++bodyFocusAttemptRef.current
+    let remaining = 24
+    const isStale = () => cancelled || attempt !== bodyFocusAttemptRef.current
+    const tryFocus = () => {
+      const scopeText = editorElementRef.current?.querySelector('.inspector-selection-path small')?.textContent
+      if (scopeText && scopeText !== pendingBodyFocus.scopePath) return 'mismatch'
+      const bodyRegion = editorElementRef.current?.querySelector<HTMLElement>('.action-editor-panel [aria-label="Request body editor"]')
+      const isVisible = Boolean(bodyRegion && !bodyRegion.closest('[hidden]'))
+      const focusTarget = isVisible
+        ? (bodyRegion?.querySelector<HTMLElement>(
+            '.cm-content, textarea[data-testid="codemirror-mock"], .aura-envelope-editor textarea, .multipart-parts-editor input, .body-empty-bar button',
+          ) ?? bodyRegion?.querySelector<HTMLElement>('textarea, input, select'))
+        : null
+      if (isVisible && focusTarget) {
+        bodyRegion?.scrollIntoView?.({ block: 'nearest' })
+        focusTarget.focus()
+        return 'focused'
+      }
+      return 'pending'
+    }
+    const scheduleAttempt = () => {
+      if (isStale()) return
+      if (remaining <= 0) {
+        setPendingBodyFocus(null)
+        return
+      }
+      remaining -= 1
+      bodyFocusFrameRef.current = window.requestAnimationFrame(() => {
+        bodyFocusFrameRef.current = 0
+        if (isStale()) return
+        const result = tryFocus()
+        if (result === 'focused' || result === 'mismatch') {
+          setPendingBodyFocus(null)
+          return
+        }
+        scheduleAttempt()
+      })
+    }
+    const initial = tryFocus()
+    if (initial === 'focused' || initial === 'mismatch') {
+      setPendingBodyFocus(null)
+      return
+    }
+    void loadJsonAuthoringView().then(() => {
+      if (isStale()) return
+      const loaded = tryFocus()
+      if (loaded === 'focused' || loaded === 'mismatch') {
+        setPendingBodyFocus(null)
+        return
+      }
+      scheduleAttempt()
+    }).catch(() => {
+      if (!isStale()) setPendingBodyFocus(null)
+    })
+    return () => {
+      cancelled = true
+      cancelAnimationFrameRef(bodyFocusFrameRef)
+    }
+  }, [pendingBodyFocus])
   const [sourceMappingSubView, setSourceMappingSubView] = useState<'mapping' | 'runtime-archive'>('mapping')
   const [narrowAuthorPane, setNarrowAuthorPane] = useState<'outline' | 'editor' | 'inspector'>('editor')
   useEffect(() => {
@@ -2099,8 +2197,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       ...(importMetadata ? [{ id: 'imported-metadata' as const, label: 'Source Mapping', title: 'Source Mapping', closeable: false }] : []),
       ...(objectDescriptorReview.rows.length > 0 ? [{ id: 'object-descriptors' as const, label: 'Object Descriptors', title: 'Object Descriptors', closeable: false }] : []),
       ...(isBrowserScript ? [{ id: 'http-conversion' as const, label: 'HTTP conversion', title: 'Browser To HTTP Conversion Review', closeable: false }] : []),
-      // Opened from an action's "Request body" and closed when done.
-      { id: 'request-body', label: 'Request body', title: 'Request body', closeable: true },
     ]
     return descriptors
   }, [activeSavedRun, importMetadata, isBrowserScript, objectDescriptorReview.rows.length, savedDebugRuns.length, scriptId])
@@ -2166,6 +2262,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
   const selectCenterTab = useCallback((tabId: CenterWorkbenchTabId) => {
     if (!availableCenterTabIds.has(tabId)) return
+    if (tabId !== ACTION_LIST_TAB_ID) cancelBodyFocusOnly()
+    if (tabId !== 'runtime-settings') cancelPendingThinkTimeFocus()
     setNarrowAuthorPane('editor')
     if (workspaceTabRef.current === 'debug') {
       setDebugNarrowPane('editor')
@@ -2181,7 +2279,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setSavedRunsFocusRequest(null)
     }
     setCenterTabsState(prev => (prev.activeTabId === tabId ? prev : { ...prev, activeTabId: tabId }))
-  }, [availableCenterTabIds, effectiveActiveCenterTabId, setDebugDetailCollapsed, setDebugNarrowPane])
+  }, [availableCenterTabIds, cancelBodyFocusOnly, cancelPendingThinkTimeFocus, effectiveActiveCenterTabId, setDebugDetailCollapsed, setDebugNarrowPane])
 
   useLayoutEffect(() => {
     if (summaryHeadingFocusRequestId === consumedSummaryFocusRequestIdRef.current) return
@@ -2207,6 +2305,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const openCenterTab = useCallback((tabId: CenterWorkbenchTabId) => {
     const descriptor = centerTabDescriptorById.get(tabId)
     if (!descriptor) return
+    if (tabId !== ACTION_LIST_TAB_ID) cancelBodyFocusOnly()
+    if (tabId !== 'runtime-settings') cancelPendingThinkTimeFocus()
     if (tabId !== SAVED_RUNS_TAB_ID) {
       setSavedRunsFocusRequest(null)
     }
@@ -2215,7 +2315,32 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       if (tabs === prev.tabs && prev.activeTabId === tabId) return prev
       return { tabs, activeTabId: tabId }
     })
-  }, [centerTabDescriptorById])
+  }, [cancelBodyFocusOnly, cancelPendingThinkTimeFocus, centerTabDescriptorById])
+  const requestThinkTimeSectionFocus = useCallback(() => {
+    if (typeof window === 'undefined') return
+    cancelPendingThinkTimeFocus()
+    const attempt = thinkTimeFocusAttemptRef.current
+    const step = (remaining: number) => {
+      thinkTimeFocusFrameRef.current = 0
+      if (attempt !== thinkTimeFocusAttemptRef.current || workspaceTabRef.current !== 'author') return
+      const host = getPortalHost('runtime-settings:author')
+      if (host && host.isConnected && !host.closest('[hidden]')) {
+        if (focusRuntimeSettingControl(host, ['think_time'])) return
+        const panel = host.querySelector<HTMLElement>('.config-panel')
+        const fallback = panel?.querySelector<HTMLElement>('input, select, button')
+        if (fallback && !fallback.closest('[hidden]')) {
+          fallback.focus()
+          return
+        }
+      }
+      if (remaining > 0) {
+        thinkTimeFocusFrameRef.current = window.requestAnimationFrame(() => step(remaining - 1))
+        return
+      }
+      editorElementRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus?.()
+    }
+    thinkTimeFocusFrameRef.current = window.requestAnimationFrame(() => step(30))
+  }, [cancelPendingThinkTimeFocus, getPortalHost])
   const selectDebugParameter = useCallback((parameterName: string) => {
     setSelectedOutlineParameterName(parameterName)
     setDebugDetailCollapsed(false)
@@ -3800,6 +3925,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }, [initialScriptDocumentKey, editorOwnsSavedEcho, initialRetainedDraft, initialRetainedJsonText, setJsonDirty, setJsonText, markBaseline, baselineJsonRef, hydrateEditorState, initialFocusedActionName, initialFocusedDataSourceName, initialFocusedRuntimeArea, initialFocusedSection, initialScript, openCenterTab, openImportedRuntimeSettings, scriptId, setActiveAction, setAuthorCodeFocus, setAuthorCompanionMode, setDataWorkspaceSection, setOpenDataEditor, setOpenSections, setScriptJsonSidebarTab, setShowFullScriptJson])
 
   const selectAuthorPhaseIndex = (phase: ScriptActionPhase, index: number | null) => {
+    cancelPendingBodyFocus()
     setActiveAction(phase === 'action' ? index : null)
     setAuthorCodeFocus(index === null ? null : { phase, actionIndex: index })
     setShowFullScriptJson(false)
@@ -3850,7 +3976,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   ) => {
     setAuthorOverview(false)
     if (!keepCenterTab) openCenterTab(ACTION_LIST_TAB_ID)
-    setInspectorFocusSection(section)
+    cancelPendingBodyFocus()
+    requestInspectorSection(section)
     // From the row menu, a narrow layout keeps showing the outline.
     if (focusInspector) {
       setNarrowAuthorPane('editor')
@@ -3871,7 +3998,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const focusNestedStep = (phase: ScriptActionPhase, actionIndex: number, stepPath: string[], key: string, label: string, { keepCenterTab = false, focusInspector = true } = {}) => {
     setAuthorOverview(false)
     if (!keepCenterTab) openCenterTab(ACTION_LIST_TAB_ID)
-    setInspectorFocusSection('request')
+    cancelPendingBodyFocus()
+    requestInspectorSection('request')
     if (focusInspector) {
       setNarrowAuthorPane('editor')
       requestInspectorFocus({ phase, actionIndex, stepPath })
@@ -4725,6 +4853,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       assertions: template.assertions || [],
     })) as Action
     setInsertPhase(phase)
+    restoreInsertDialogFocusRef.current = true
     // A template's closing step takes the user's steps before it; an empty
     // loop or if block selected is where the new step belongs.
     const liveFocus = authorCodeFocusRef.current
@@ -4742,6 +4871,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setInsertSeed(a)
   }
 
+  const restoreInsertDialogFocusRef = useRef(true)
+
   const insertPreparedAction = (action: Action) => {
     if (structuralEditBlocked()) return
     try {
@@ -4750,13 +4881,15 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       remapStepLocations(previous => remapInsertedBreakpoints(previous, result.focus, result.script))
       setAuthorCodeFocus(result.focus)
       setActiveAction(result.focus.phase === 'action' && !result.focus.stepPath?.length ? result.focus.actionIndex : null)
+      restoreInsertDialogFocusRef.current = false
       setInsertSeed(null)
       setAuthorOverview(false)
       setNarrowAuthorPane('editor')
+      requestInspectorSection('request')
       openCenterTab(ACTION_LIST_TAB_ID)
       setSuccess(`Inserted ${action.name}. Changes are not saved yet.`)
       setError('')
-      requestInspectorFocus(result.focus, panel => panel.querySelector('input'), result.script)
+      requestInspectorFocus(result.focus, panel => panel.querySelector('.action-editor-panel input[data-author-field="name"], .action-editor-panel input'), result.script)
     } catch (error) { setError(getErrorMessage(error, 'Could not insert action.')) }
   }
 
@@ -4793,12 +4926,17 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       }
       const spotAction = spot && spotFocus ? resolveAuthorJsonScopeByKey(next, authorFocusKey(spotFocus))?.action : undefined
       setTemplateSpot(spotAction ? { action: spotAction, position: spot!.position } : null)
+      restoreInsertDialogFocusRef.current = !selected
       setInsertSeed(null)
       setAuthorOverview(false)
       setNarrowAuthorPane('editor')
+      requestInspectorSection('request')
       openCenterTab(ACTION_LIST_TAB_ID)
       setSuccess(`Inserted ${label}: ${templateStepNames(actions).join(', ')}.${spot ? ` Your own steps go ${spot.position} “${spot.name}”, which is selected: + Add Action puts them there.` : ''} Changes are not saved yet.`)
       setError('')
+      if (selected) {
+        requestInspectorFocus(selected, panel => panel.querySelector('.action-editor-panel input[data-author-field="name"], .action-editor-panel [data-inspector-focus], .action-editor-panel input'), next)
+      }
     } catch (error) { setError(getErrorMessage(error, 'Could not insert the steps.')) }
   }
 
@@ -4818,6 +4956,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     updatePhaseActionList('action', actions => [...actions, nextAction])
     setSuccess(`${labels[type]} action added at the end of the action phase.`)
     setError('')
+    requestInspectorSection('request')
     selectAuthorAction(currentActions.length)
   }
 
@@ -5857,6 +5996,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const activateWorkspaceTab = useCallback((nextTab: WorkbenchMode, options?: { skipDefaultTab?: boolean }) => {
     const currentTab = workspaceTabRef.current
     if (nextTab === currentTab) return
+    if (nextTab !== 'author') cancelPendingBodyFocus()
     workspaceTabRef.current = nextTab
     workspaceDocuments.current[currentTab] = effectiveActiveCenterTabId
     const nextDocument = workspaceDocuments.current[nextTab]
@@ -5879,7 +6019,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setDebuggerSettingsOpen(false)
       setDebuggerReadinessOpen(false)
     }
-  }, [effectiveActiveCenterTabId, isBrowserScript, onWorkspaceChange, openCenterTab, setDebugNarrowPane, setDebuggerReadinessOpen, setDebuggerSettingsOpen, setDebuggerTab])
+  }, [cancelPendingBodyFocus, effectiveActiveCenterTabId, isBrowserScript, onWorkspaceChange, openCenterTab, setDebugNarrowPane, setDebuggerReadinessOpen, setDebuggerSettingsOpen, setDebuggerTab])
   useEffect(() => {
     if (workspaceTab !== 'debug') {
       setSavedRunsFocusRequest(null)
@@ -9679,6 +9819,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       return
     }
     updateAction(row.actionIndex, 'selector', candidate.value)
+    requestInspectorSection('request')
     selectAuthorAction(row.actionIndex)
     setSuccess(`Applied ${candidate.kind} selector to ${row.label}.`)
     setError('')
@@ -9728,7 +9869,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       openCenterTab(ACTION_LIST_TAB_ID)
       setNarrowAuthorPane('editor')
       const index = sourceScript.actions.findIndex(action => action.type.startsWith('browser_') && isUnstableSelector(action.selector || action.target))
-      if (index >= 0) selectAuthorAction(index)
+      if (index >= 0) {
+        requestInspectorSection('request')
+        selectAuthorAction(index)
+      }
       setSuccess('Review the effective selector against the captured DOM. No selectors changed.')
       return
     }
@@ -9771,13 +9915,18 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setDebugBreakpoints(breakpoints)
       auraEnvelopeDrafts.follow(locations => insertedAt.reduce((moved, at) => remapInsertedBreakpoints(moved, at), locations))
       if (focus) { setAuthorCodeFocus(focus); setActiveAction(focus.phase === 'action' && !focus.stepPath?.length ? focus.actionIndex : null) }
+      restoreInsertDialogFocusRef.current = !focus
       setInsertSeed(null)
       setAuthorOverview(false)
       setNarrowAuthorPane('editor')
+      requestInspectorSection('request')
       openCenterTab(ACTION_LIST_TAB_ID)
       recordAssistantChange(`Inserted ${component.name}`, result.summary)
       setSuccess(`Inserted ${component.name}. Its data prerequisites and lifecycle phases were preserved.`)
       setError('')
+      if (focus) {
+        requestInspectorFocus(focus, panel => panel.querySelector('.action-editor-panel input[data-author-field="name"], .action-editor-panel [data-inspector-focus], .action-editor-panel input'), next)
+      }
     } catch (error) { setError(getErrorMessage(error, 'Could not insert block.')) }
   }
 
@@ -11354,7 +11503,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       const candidate = actions[index]
       if (!candidate || isSourceFunctionAction(candidate) || isControlAction(candidate) || NO_RESPONSE_ACTION_TYPES.has(candidate.type) || HTTP_RUNTIME_ACTION_TYPES.has(candidate.type) || candidate.type === 'native_javascript' || candidate.type.startsWith('browser_')) continue
       updatePhaseActionList(phase, list => list.map((action, at) => at === index ? { ...action, extractors: [...(action.extractors || []), { ...defaultExtractorForProtocol(liveScript.protocol), name }] } : action))
-      setInspectorFocusSection('checks')
+      requestInspectorSection('checks')
       selectAuthorPhaseIndex(phase, index)
       setSuccess(`Added extractor ${name} to ${candidate.name || `step ${index + 1}`}; set what it captures.`)
       setError('')
@@ -11392,6 +11541,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // around it valid (removeNestedAction) and the breakpoints on their steps.
   const removeStepAt = (phase: ScriptActionPhase, actionIndex: number, stepPath?: string[]) => {
     if (structuralEditBlocked()) return false
+    cancelPendingBodyFocus()
     const currentRoot = phaseActionsForScript(latestCommittedScriptRef.current, phase)[actionIndex]
     if (!currentRoot) return false
     const removal = stepPath?.length ? removeNestedAction(currentRoot, stepPath) : null
@@ -11490,14 +11640,63 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setNarrowAuthorPane('editor')
   }
 
+  const focusInlineRequestBody = () => {
+    if (!activeInspectorScope) return
+    cancelAnimationFrameRef(bodyFocusFrameRef)
+    requestInspectorSection('request')
+    setAuthorOverview(false)
+    openCenterTab(ACTION_LIST_TAB_ID)
+    setNarrowAuthorPane('editor')
+    const current = activeInspectorScope.action
+    if (!isSourceDraftPending() && !saving && !(savedScriptOpening && !scriptId) && current.body === undefined && !current.body_multipart && !current.body_file) {
+      updatePhaseAction(activeInspectorScope.phase, activeInspectorScope.actionIndex, 'body', '')
+    }
+    setPendingBodyFocus(previous => ({ scopePath: activeInspectorScope.path, nonce: (previous?.nonce ?? 0) + 1 }))
+  }
+
   const renderActionInspectorContent = (): ReactNode => (
     activeInspectorScope ? (
       <ForEachSourceContext.Provider value={forEachSources}>
       <ReferenceFieldContext.Provider value={referenceFieldContext}>
         <CatalogFieldDraftContext.Provider value={catalogFieldDrafts.forAction(activeInspectorScope.key, activeInspectorScope.action, { disabled: saving || (savedScriptOpening && !scriptId) || jsonDirty, sourcePending: jsonDirty })}>
         <p className="inspector-selection-path" title={`${actionBreadcrumb(script, authorCodeFocus || activeInspectorScope)} (${activeInspectorScope.path})`}>{actionBreadcrumb(script, authorCodeFocus || activeInspectorScope)}<small>{activeInspectorScope.path}</small></p>
-        <ActionEditor inspector initialSection={inspectorFocusSection} key={`${activeInspectorScope.path}:${inspectorFocusSection}`}
-          onOpenBody={() => { openCenterTab('request-body'); setNarrowAuthorPane('editor') }}
+        <ActionEditor
+          inspector
+          initialSection={inspectorFocusSection}
+          sectionRequest={inspectorSectionRequest}
+          onSectionChange={nextSection => {
+            if (nextSection !== 'request') cancelPendingBodyFocus()
+            setInspectorFocusSection(nextSection)
+          }}
+          key={activeInspectorScope.path}
+          bodyEditor={
+            <AuraEnvelopeDraftContext.Provider value={auraEnvelopeDrafts.forAction(activeInspectorScope.key, activeInspectorScope.action)}>
+              <LazyLoadBoundary title="The request body editor could not be loaded.">
+                <Suspense fallback={<LoadingState what="request body editor" />}>
+                  <ActionBodyWorkspace
+                    key={activeInspectorScope.path}
+                    action={activeInspectorScope.action}
+                    index={activeInspectorScope.actionIndex}
+                    path={activeInspectorScope.path}
+                    parameters={script.parameters || []}
+                    script={script}
+                    onTemplateTokenChange={setBodyTemplateToken}
+                    onInspectReference={reference => {
+                      if (reference.startsWith('param.') || reference.startsWith('data.')) {
+                        openReferenceInDataWorkspace(reference)
+                      } else {
+                        setShowFullScriptJson(true)
+                        openCenterTab(SCRIPT_JSON_TAB_ID)
+                      }
+                    }}
+                    onUpdate={(field, value) => updatePhaseAction(activeInspectorScope.phase, activeInspectorScope.actionIndex, field, value)}
+                    onSetContentType={mime => updatePhaseActionObject(activeInspectorScope.phase, activeInspectorScope.actionIndex, current => setActionContentTypeHeader(current, mime))}
+                    onParameterize={draft => openParameterizeChoice({ ...draft, phase: activeInspectorScope.phase, stepPath: authorCodeFocus?.stepPath })}
+                  />
+                </Suspense>
+              </LazyLoadBoundary>
+            </AuraEnvelopeDraftContext.Provider>
+          }
           action={activeInspectorScope.action}
           index={activeInspectorScope.actionIndex}
           parameters={script.parameters || []}
@@ -11532,7 +11731,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
             dirty={scriptEditorDirty} sourcePending={Boolean(jsonDirty || jsonParseMessage)} saving={saving} onSaveFirst={() => { void saveScript({ keepAuthoringOpen: true }) }}
             onApplied={response => scriptRepairAppliedRef.current(response)} onReconcile={handleScriptRepairReconcile}
             onDeleteStep={deleteBlockedInspectorStep}
-            onOpenBody={() => { openCenterTab('request-body'); setNarrowAuthorPane('editor') }}
+            onOpenBody={focusInlineRequestBody}
             onClearUnexportedHarBodyBlocker={clearBlockedInspectorUnexportedHarBody} /></Suspense></LazyLoadBoundary>}
         />
         </CatalogFieldDraftContext.Provider>
@@ -12046,7 +12245,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     const phase = event.phase as ScriptActionPhase
     const path = replayEventStepPath(event)
     setAuthorOverview(false)
-    setInspectorFocusSection(scope.action.assertions?.length ? 'checks' : 'request')
+    requestInspectorSection(scope.action.assertions?.length ? 'checks' : 'request')
     setNarrowAuthorPane('editor')
     setSelectedOutlineParameterName(null)
     activateWorkspaceTab('author')
@@ -12080,7 +12279,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     if (!scope) return
     changeFollowExecution(false)
     setAuthorOverview(false)
-    setInspectorFocusSection('request')
+    requestInspectorSection('request')
     setNarrowAuthorPane('editor')
     setSelectedOutlineParameterName(null)
     activateWorkspaceTab('author')
@@ -12871,7 +13070,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         </LazyLoadBoundary>
       )
     }
-    if (tabId === 'request-body') return renderStructuredCenterDocument('Request body', activeInspectorScope ? <ReferenceFieldContext.Provider value={referenceFieldContext}><AuraEnvelopeDraftContext.Provider value={auraEnvelopeDrafts.forAction(activeInspectorScope.key, activeInspectorScope.action)}><LazyLoadBoundary title="The request body editor could not be loaded."><Suspense fallback={<LoadingState what="request body editor" />}><ActionBodyWorkspace key={activeInspectorScope.path} action={activeInspectorScope.action} index={activeInspectorScope.actionIndex} path={activeInspectorScope.path} parameters={script.parameters || []} script={script} onTemplateTokenChange={setBodyTemplateToken} onInspectReference={reference => { if (reference.startsWith('param.') || reference.startsWith('data.')) openReferenceInDataWorkspace(reference); else { setShowFullScriptJson(true); openCenterTab(SCRIPT_JSON_TAB_ID) } }} onUpdate={(field, value) => updatePhaseAction(activeInspectorScope.phase, activeInspectorScope.actionIndex, field, value)} onParameterize={draft => openParameterizeChoice({ ...draft, phase: activeInspectorScope.phase, stepPath: authorCodeFocus?.stepPath })} /></Suspense></LazyLoadBoundary></AuraEnvelopeDraftContext.Provider></ReferenceFieldContext.Provider> : <p>Select an action to edit its request body.</p>)
     if (tabId === ACTION_LIST_TAB_ID) return workspaceTab === 'debug' ? null : renderActionListCenterDocument()
     return null
   }
@@ -13036,7 +13234,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }, [authorCompanionMode, effectiveActiveCenterTabId, scriptJsonSidebarTab, setScriptJsonSidebarTab])
   const authorPrimaryTabLabel = (() => {
     switch (effectiveActiveCenterTabId) {
-      case 'request-body':
       case ACTION_LIST_TAB_ID:
         return activeInspectorScope ? 'Context' : 'Insights'
       case 'parameter-data':
@@ -13059,8 +13256,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   })()
   const authorHelpSurface: ContextualHelpSurface = (() => {
     switch (effectiveActiveCenterTabId) {
-      case 'request-body':
-        return 'request-body'
       case SCRIPT_JSON_TAB_ID:
         return 'source'
       case 'parameter-data':
@@ -13228,7 +13423,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       case 'imported-metadata':
         return Boolean(selectedSourceMapping)
       case 'action-list':
-      case 'request-body':
         return Boolean(focusedActionField || bodyTemplateToken)
       default:
         return false
@@ -13330,8 +13524,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       if (dslCursorContext?.propertyKey) return `${dslCursorContext.scope}.${dslCursorContext.propertyKey}`
       return undefined
     }
-    if (workspaceMode === 'author' && (tabId === ACTION_LIST_TAB_ID || tabId === 'request-body')) {
-      if (tabId === 'request-body' && bodyTemplateToken) return sanitizeTemplateToken(bodyTemplateToken)
+    if (workspaceMode === 'author' && tabId === ACTION_LIST_TAB_ID) {
+      if (bodyTemplateToken) return sanitizeTemplateToken(bodyTemplateToken)
       return focusedActionField ? toAgentActionPath(focusedActionField.path, 'action') : undefined
     }
     if (tabId === 'parameter-data' && focusedDataField) {
@@ -13525,7 +13719,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       return { kind: 'companion-agent', title: 'Agent', railLabel: 'Agent' }
     }
     switch (effectiveActiveCenterTabId) {
-      case 'request-body':
       case ACTION_LIST_TAB_ID:
         if (activeInspectorScope) {
           return { kind: 'inspector', title: 'Action context', railLabel: 'Context' }
@@ -13893,7 +14086,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           <ObjectDescriptorUtilityPanel
             controller={importReviewController}
             onApplyCandidate={applyObjectDescriptorCandidate}
-            onSelectAction={index => { selectAuthorAction(index); setNarrowAuthorPane('editor') }}
+            onSelectAction={index => { requestInspectorSection('request'); selectAuthorAction(index); setNarrowAuthorPane('editor') }}
           />
           </Suspense>
           </LazyLoadBoundary>
@@ -14162,7 +14355,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           />
         )
       })()}
-      {insertSeed && <LazyLoadBoundary dialog title="The step insertion dialog could not be loaded." onDismiss={() => setInsertSeed(null)}><Suspense fallback={null}><AuthorInsertDialog protocol={script.protocol} seed={insertSeed} phase={insertPhase} position={insertPosition} anchorLabel={authorCodeFocus?.phase === insertPhase ? actionBreadcrumb(script, authorCodeFocus) : undefined} canInsertInside={Boolean(activeInspectorScope && ['control_loop', 'control_if'].includes(activeInspectorScope.action.type))} onPlan={(phase, position) => { setInsertPhase(phase); setInsertPosition(position) }} onInsert={insertPreparedAction} onInsertMany={insertPreparedActions} sharedData={insertSharedData} onClose={() => setInsertSeed(null)} onOpenThinkTime={() => { setInsertSeed(null); openCenterTab('runtime-settings'); selectRuntimeSettingsSection('think'); setNarrowAuthorPane('editor') }} library={renderActionLibrary()} /></Suspense></LazyLoadBoundary>}
+      {insertSeed && <LazyLoadBoundary dialog title="The step insertion dialog could not be loaded." onDismiss={() => setInsertSeed(null)}><Suspense fallback={null}><AuthorInsertDialog protocol={script.protocol} seed={insertSeed} phase={insertPhase} position={insertPosition} anchorLabel={authorCodeFocus?.phase === insertPhase ? actionBreadcrumb(script, authorCodeFocus) : undefined} canInsertInside={Boolean(activeInspectorScope && ['control_loop', 'control_if'].includes(activeInspectorScope.action.type))} onPlan={(phase, position) => { setInsertPhase(phase); setInsertPosition(position) }} onInsert={insertPreparedAction} onInsertMany={insertPreparedActions} sharedData={insertSharedData} shouldRestoreFocus={() => restoreInsertDialogFocusRef.current} onClose={() => { restoreInsertDialogFocusRef.current = true; setInsertSeed(null) }} onOpenThinkTime={() => { restoreInsertDialogFocusRef.current = false; setInsertSeed(null); openCenterTab('runtime-settings'); selectRuntimeSettingsSection('think'); setNarrowAuthorPane('editor'); requestThinkTimeSectionFocus() }} library={renderActionLibrary()} /></Suspense></LazyLoadBoundary>}
       {correlationReview && (
         <CorrelationReviewDialog
           value={correlationReview.value}
@@ -14844,7 +15037,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                     <ScriptContextualHelpPanel
                       {...commonContextualHelpProps}
                       surface={
-                        authorHelpSurface === 'action-list' || authorHelpSurface === 'request-body'
+                        authorHelpSurface === 'action-list'
                           ? 'debug-replay'
                           : authorHelpSurface
                       }
@@ -14995,7 +15188,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                 <ObjectDescriptorReviewDocument
                   controller={importReviewController}
                   onApplyCandidate={applyObjectDescriptorCandidate}
-                  onSelectAction={selectAuthorAction}
+                  onSelectAction={index => { requestInspectorSection('request'); selectAuthorAction(index) }}
                 />
                 </Suspense>
                 </LazyLoadBoundary>
@@ -15223,7 +15416,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   }
                   setAuthorOverview(false)
                   openCenterTab(ACTION_LIST_TAB_ID)
-                  setInspectorFocusSection('timing')
+                  requestInspectorSection('timing')
                   setNarrowAuthorPane('editor')
                   setAuthorRightSidebarCollapsed(false)
                   setSelectedOutlineParameterName(null)
@@ -15468,7 +15661,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                           editorHistoryPastCount={editorHistory.past.length}
                           migrationSuggestions={migrationSuggestions}
                           onApplyMigrationSuggestion={applyMigrationSuggestion}
-                          onSelectAction={index => { selectAuthorAction(index); setNarrowAuthorPane('editor') }}
+                          onSelectAction={index => { requestInspectorSection('request'); selectAuthorAction(index); setNarrowAuthorPane('editor') }}
                           script={script}
                         />
                         </Suspense>
@@ -15494,7 +15687,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                         }
                         setAuthorOverview(false)
                         openCenterTab(ACTION_LIST_TAB_ID)
-                        setInspectorFocusSection('checks')
+                        requestInspectorSection('checks')
                         setNarrowAuthorPane('editor')
                         setAuthorRightSidebarCollapsed(false)
                         setSelectedOutlineParameterName(null)
@@ -15599,6 +15792,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                       if (action) {
                         setAuthorOverview(false)
                         openCenterTab(ACTION_LIST_TAB_ID)
+                        requestInspectorSection('request')
                         selectAuthorPhaseIndex(action[1] === 'actions' ? 'action' : action[1] as 'init' | 'teardown', Number(action[2]))
                         setNarrowAuthorPane('editor')
                       } else if (path.startsWith('config.')) {
@@ -15610,7 +15804,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                         openCenterTab(SCRIPT_JSON_TAB_ID)
                       }
                     }}
-                    onSelectAction={index => { selectAuthorAction(index); setNarrowAuthorPane('editor') }}
+                    onSelectAction={index => { requestInspectorSection('request'); selectAuthorAction(index); setNarrowAuthorPane('editor') }}
                     script={script}
                   />
                   </Suspense>

@@ -87,4 +87,41 @@ describe('AuthorInsertDialog shared data', () => {
     expect(actions[0].params.alias).toBe('jobs')
     expect(actions[1].control.steps[0].params.alias).toBe('jobs')
   })
+
+  it('delegates focus restoration strictly to shouldRestoreFocus without latching on failed submit', async () => {
+    const restoreSpy = vi.fn(() => true)
+    const onClose = vi.fn()
+    const opener = document.createElement('button')
+    opener.textContent = 'Opener'
+    document.body.appendChild(opener)
+    opener.focus()
+    try {
+      await act(async () => {
+        root.render(
+          <AuthorInsertDialog
+            protocol="http"
+            seed={{ name: 'Step', type: 'GET', target: '/' }}
+            phase="action"
+            position="end"
+            canInsertInside={false}
+            onPlan={vi.fn()}
+            onInsert={vi.fn()}
+            onInsertMany={vi.fn()}
+            onClose={onClose}
+            shouldRestoreFocus={restoreSpy}
+            library={null}
+          />,
+        )
+      })
+      await type(field('Action name'), 'Warm')
+      await click('Insert action')
+      await click('Cancel')
+      expect(onClose).toHaveBeenCalledTimes(1)
+      act(() => root.render(<div />))
+      expect(restoreSpy).toHaveBeenCalled()
+      expect(document.activeElement).toBe(opener)
+    } finally {
+      opener.remove()
+    }
+  })
 })

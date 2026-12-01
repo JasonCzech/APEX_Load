@@ -1,10 +1,11 @@
 import { humanActionType } from './authorExperience'
 import NativeScriptActionFields from './NativeScriptActionFields'
 import { useActionParameterMenu } from './useActionParameterMenu'
-import { OpenActionBody } from './actionInspectorContext'
+import { ActionBodyEditorSlot } from './actionInspectorContext'
 import type { HTTP3ScriptContext } from './httpQUICModel'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, createContext, useContext, useId, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, createContext, useContext, useId, type ReactNode } from 'react'
 import { dashboardZoom, placeAtPoint } from './ux/floatingPlacement'
+import FieldHelpTip from './ux/FieldHelpTip'
 import { useForEachSources } from './forEachSourceContext'
 import TabList from './ux/TabList'
 import type { ScriptActionDefinition, ScriptAssertionDefinition, ScriptParameterDefinition, ScriptValidationResponse } from '../types/scripts'
@@ -13,7 +14,8 @@ import type { ActionEditorSelectionState } from './scriptEditorJsonModel'
 import { asString, httpSequenceRequests, isControlAction, isSourceFunctionAction, isReviewGatedJavaScriptAction, actionExecutionBlockers, actionRequiresReview, actionSelectorFallbackCount } from './scriptActionHelpers'
 import { appendActionStep, moveActionStep, removeActionStep, updateActionStepField, actionTransactionName, setActionTransactionName } from './scriptEditorWorkbench'
 import { dslActionTypesForProtocol, dslActionUsesSelector, dslActionUsesValue } from './dslActionCatalog'
-import { BrowserActionFields, DatabaseActionFields, GrpcActionFields, HttpActionFields, JmsActionFields, NetworkActionFields, WebSocketActionFields } from './scriptActionFields'
+import { BrowserActionFields, DatabaseActionFields, GrpcActionFields, HttpActionFields, JmsActionFields, NetworkActionFields, QueryParamsSection, WebSocketActionFields } from './scriptActionFields'
+import { parseTargetQueryParams } from './urlQueryParamsModel'
 import { type AuthoringIssue } from './scriptAuthoringAssist'
 import { httpSequenceExecutionSettings, setHTTPSequenceExecutionMode, setHTTPSequenceMaxConcurrency, type HTTPSequenceExecutionMode } from './httpSequenceExecutionModel'
 import { describeHTMLStep, htmlStepOf } from './htmlSteps'
@@ -57,10 +59,12 @@ function SourceFunctionSummary({ action }: { action: Action }) {
   </div>
 }
 
-export function ActionEditor({ inspector = false, initialSection = 'request', onOpenBody, action, index, parameters, onUpdate, onAddExtractor, onUpdateExtractor, onRemoveExtractor, onAddAssertion, onUpdateAssertion, onRemoveAssertion, onUpdateHeader, onRemoveHeader, onUpdateMetadata, onRemoveMetadata, onBeginParameterEdit, methodColor, protocol, scriptHTTPVersion, scriptHTTPContext, isBrowserScript, isJmsScript, isSoapScript, issues, catalogContext, onOpenSource, onOpenThinkTimeSettings, checksReplay, checksUnavailable, blockerRepair }: {
+export function ActionEditor({ inspector = false, initialSection = 'request', sectionRequest, onSectionChange, bodyEditor, action, index, parameters, onUpdate, onAddExtractor, onUpdateExtractor, onRemoveExtractor, onAddAssertion, onUpdateAssertion, onRemoveAssertion, onUpdateHeader, onRemoveHeader, onUpdateMetadata, onRemoveMetadata, onBeginParameterEdit, methodColor, protocol, scriptHTTPVersion, scriptHTTPContext, isBrowserScript, isJmsScript, isSoapScript, issues, catalogContext, onOpenSource, onOpenThinkTimeSettings, checksReplay, checksUnavailable, blockerRepair }: {
   inspector?: boolean
   initialSection?: string
-  onOpenBody?: () => void
+  sectionRequest?: { section: string; seq: number }
+  onSectionChange?: (section: string) => void
+  bodyEditor?: ReactNode
   action: Action; index: number
   parameters: ParameterConfig[]
   onUpdate: (i: number, f: keyof Action, v: unknown) => void
@@ -98,6 +102,13 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
   blockerRepair?: ReactNode
 }) {
   const [section, setSection] = useState(initialSection)
+  const [prevSectionSeq, setPrevSectionSeq] = useState(() => sectionRequest?.seq ?? 0)
+  if (sectionRequest && sectionRequest.seq > prevSectionSeq) {
+    setPrevSectionSeq(sectionRequest.seq)
+    if (section !== sectionRequest.section) {
+      setSection(sectionRequest.section)
+    }
+  }
   const sectionIdBase = useId()
   // Only the open action editor has section tabs; elsewhere every section shows.
   const sectionPanel = (value: string) => inspector ? { role: 'tabpanel', id: `${sectionIdBase}-${value}-panel`, 'aria-labelledby': `${sectionIdBase}-${value}-tab` } : {}
@@ -123,11 +134,11 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
       {blockerRepair && actionExecutionBlockers(action).length > 0 && blockerRepair}
 
       {inspector && <TabList className="inspector-section-tabs ux-underline-tabs" aria-label="Action property sections">
-        {['request', 'checks', 'timing', 'metadata'].map(value => <button type="button" role="tab" key={value} id={`${sectionIdBase}-${value}-tab`} aria-controls={`${sectionIdBase}-${value}-panel`} aria-selected={section === value} tabIndex={section === value ? 0 : -1} onClick={() => setSection(value)}>{value === 'checks' ? `Correlation & checks (${(action.extractors?.length || 0) + (action.assertions?.length || 0)})` : value === 'request' ? catalogDriven ? 'Settings' : isControlAction(action) ? 'Control flow' : isHTTPRuntimeControl ? 'State control' : isNativeRendezvous ? 'Rendezvous' : isNativeScript ? 'Host JavaScript' : isSourceFunction ? 'Source call' : 'Request' : value === 'timing' ? 'Timing' : 'Metadata'}</button>)}
+        {['request', 'checks', 'timing', 'metadata'].map(value => <button type="button" role="tab" key={value} id={`${sectionIdBase}-${value}-tab`} aria-controls={`${sectionIdBase}-${value}-panel`} aria-selected={section === value} tabIndex={section === value ? 0 : -1} onClick={() => { setSection(value); onSectionChange?.(value) }}>{value === 'checks' ? `Correlation & checks (${(action.extractors?.length || 0) + (action.assertions?.length || 0)})` : value === 'request' ? catalogDriven ? 'Settings' : isControlAction(action) ? 'Control flow' : isHTTPRuntimeControl ? 'State control' : isNativeRendezvous ? 'Rendezvous' : isNativeScript ? 'Host JavaScript' : isSourceFunction ? 'Source call' : 'Request' : value === 'timing' ? 'Timing' : 'Metadata'}</button>)}
       </TabList>}
-      <div hidden={inspector && section !== 'request'} {...sectionPanel('request')}>
+      <div hidden={inspector && section !== 'request'} className="action-request-section" {...sectionPanel('request')}>
       <h3 className="sr-only">Request</h3>
-      <OpenActionBody.Provider value={inspector ? onOpenBody : undefined}>
+      <ActionBodyEditorSlot.Provider value={inspector ? bodyEditor : undefined}>
       {isHTTPSequence ? (
         <HTTPSequenceFields action={action} index={index} onUpdate={onUpdate} />
       ) : (
@@ -228,7 +239,7 @@ export function ActionEditor({ inspector = false, initialSection = 'request', on
         </>
       )}
 
-      </OpenActionBody.Provider>
+      </ActionBodyEditorSlot.Provider>
       </div>
       {inspector && (isHTTPRuntimeControl || isHTTPSequence || isControlAction(action)) && <div hidden={section !== 'checks'} className="sub-section" {...sectionPanel('checks')}><p>{isHTTPSequence ? 'Select an individual request to configure its correlation and checks.' : isHTTPRuntimeControl ? 'This action changes HTTP state and has no response to extract or check.' : 'Select a request inside this block to configure response extraction and checks.'}</p></div>}
       {inspector && NO_RESPONSE_ACTION_TYPES.has(action.type) && <div hidden={section !== 'checks'} className="sub-section" {...sectionPanel('checks')}><p>This action has no response to extract from or check{action.type === 'live_table' ? '; a live-table step’s results are the variables under its “Save results as” name' : ''}.</p></div>}
@@ -319,10 +330,10 @@ function HTTPSequenceFields({ action, index, onUpdate }: HTTPSequenceFieldsProps
   }, 0)
   return (
     <>
-      <div className="form-grid">
-        <label data-dsl-field="name"><span>Name</span><input data-author-field="name" value={action.name} onChange={e => onUpdate(index, 'name', e.target.value)} /></label>
-        <label data-dsl-field="type"><span>Action type</span><input value="HTTP sequence" readOnly /></label>
-        <label className="full-width"><span>Source transaction</span><input value={sourceTransaction || action.name || ''} readOnly /></label>
+      <div className="action-compact-row">
+        <label className="action-inline-field" data-dsl-field="name"><span>Name</span><input data-author-field="name" value={action.name} onChange={e => onUpdate(index, 'name', e.target.value)} /></label>
+        <label className="action-inline-field action-inline-field-compact" data-dsl-field="type"><span>Action type</span><input className="compact-fit-readonly" value="HTTP sequence" readOnly /></label>
+        <label className="action-inline-field"><span>Source transaction</span><input value={sourceTransaction || action.name || ''} readOnly /></label>
       </div>
       <div className="sub-section http-sequence-section">
         <div className="sub-header">
@@ -337,9 +348,9 @@ function HTTPSequenceFields({ action, index, onUpdate }: HTTPSequenceFieldsProps
           {assertionCount > 0 && <span className="metric-badge">{assertionCount} check</span>}
         </div>
         {execution && <section aria-label="HTTP sequence execution" className="http-sequence-execution">
-          <div className="form-grid">
-            <label data-dsl-field="params.execution_mode"><span>Sequence execution mode</span>
-              <select aria-label="Sequence execution mode" disabled={execution.paramsInvalid} value={execution.mode === null || execution.paramsInvalid ? 'unsupported' : execution.defaultMode ? 'default' : execution.mode} onChange={event => {
+          <div className="action-compact-row">
+            <label className="action-inline-field action-inline-field-compact" data-dsl-field="params.execution_mode"><span>Sequence execution mode</span>
+              <select className="compact-fit-select" aria-label="Sequence execution mode" disabled={execution.paramsInvalid} value={execution.mode === null || execution.paramsInvalid ? 'unsupported' : execution.defaultMode ? 'default' : execution.mode} onChange={event => {
                 const mode = event.target.value === 'default' ? undefined : event.target.value as HTTPSequenceExecutionMode
                 const updated = setHTTPSequenceExecutionMode(action, protocol, mode)
                 if (updated !== action) onUpdate(index, 'params', updated.params)
@@ -350,20 +361,27 @@ function HTTPSequenceFields({ action, index, onUpdate }: HTTPSequenceFieldsProps
                 <option value="concurrent">Concurrent</option>
               </select>
             </label>
-            <label data-dsl-field="params.max_concurrency"><span>Maximum concurrent requests</span>
-              <input aria-label="Maximum concurrent requests" type="number" min={1} max={16} step={1} disabled={execution.paramsInvalid} value={execution.limitInput} placeholder={execution.limitValid ? 'Automatic' : 'Invalid authored limit'} onChange={event => {
-                const updated = setHTTPSequenceMaxConcurrency(action, protocol, event.target.value === '' ? undefined : Number(event.target.value))
-                if (updated !== action) onUpdate(index, 'params', updated.params)
-              }} />
-              <small>Concurrent mode: 1–16. Blank uses the smaller of 8 and the request count. Retained limits must be valid even in sequential mode.</small>
-            </label>
+            <div className="action-inline-field-group" data-dsl-field="params.max_concurrency">
+              <label className="action-inline-field action-inline-field-compact"><span>Maximum concurrent requests</span>
+                <input className="compact-fit-number" aria-label="Maximum concurrent requests" type="number" min={1} max={16} step={1} disabled={execution.paramsInvalid} value={execution.limitInput} placeholder={execution.limitValid ? 'Automatic' : 'Invalid authored limit'} onChange={event => {
+                  const updated = setHTTPSequenceMaxConcurrency(action, protocol, event.target.value === '' ? undefined : Number(event.target.value))
+                  if (updated !== action) onUpdate(index, 'params', updated.params)
+                }} />
+              </label>
+              <FieldHelpTip label="About HTTP sequence execution" title="Sequence execution">
+                <p>Concurrent mode: 1–16. Blank uses the smaller of 8 and the request count. Retained limits must be valid even in sequential mode.</p>
+                {execution.mode === 'concurrent' ? (
+                  <p>Requests share the parent HTTP session. All request values are prepared in source order before dispatch; extracted values become available after the group joins. Sibling requests cannot consume values extracted within this group. Replay debugger pausing and stepping occur at the group boundary. Concurrent groups support at most 256 requests and bounded preparation.</p>
+                ) : (
+                  <p>Requests run in source order. Each request can use values extracted by earlier requests in the sequence.</p>
+                )}
+              </FieldHelpTip>
+            </div>
           </div>
-          <p role="status">{!execution.valid ? 'Execution settings need review.' : execution.mode === 'concurrent' ? `Concurrent group · up to ${execution.effectiveConcurrency} requests in flight.` : execution.defaultMode ? 'Sequential execution (default).' : 'Sequential execution.'}</p>
+          <p className="sequence-summary-note" role="status">{!execution.valid ? 'Execution settings need review.' : execution.mode === 'concurrent' ? `Concurrent group · up to ${execution.effectiveConcurrency} requests in flight.` : execution.defaultMode ? 'Sequential execution (default).' : 'Sequential execution.'}</p>
           {(execution.paramsInvalid || execution.mode === null) && <p role="alert">Authored execution settings are malformed or unsupported. Review the sequence JSON; existing values remain unchanged until explicitly edited.</p>}
           {!execution.limitValid && <p role="alert">Authored concurrency limit is invalid. Use an integer from 1 to 16 or clear the field for automatic concurrency. The saved value has not been clamped.</p>}
           {execution.mode === 'concurrent' && !execution.concurrentChildrenValid && <p role="alert">Concurrent groups require 1–256 child request objects. Review the request list in the sequence JSON.</p>}
-          {execution.mode === 'concurrent' && <p>Requests share the parent HTTP session. All request values are prepared in source order before dispatch; extracted values become available after the group joins. Sibling requests cannot consume values extracted within this group. Replay debugger pausing and stepping occur at the group boundary. Concurrent groups support at most 256 requests and bounded preparation.</p>}
-          {execution.mode === 'sequential' && <p>Requests run in source order. Each request can use values extracted by earlier requests in the sequence.</p>}
         </section>}
         {!execution && <p className="sequence-summary-note">HTTP sequence execution controls are available for HTTP scripts.</p>}
         <p className="sequence-summary-note">
@@ -865,10 +883,15 @@ export function ControlFlowFields({ action, index, onUpdate, depth = 0 }: Contro
         )}
 
         {isLoop && (
-          <label data-dsl-field="control.max_iterations">
-            <span>Max Iterations</span><small>0 uses the runtime limit of 1,000 for condition-driven loops. A positive value sets an explicit safety bound.</small>
-            <input type="number" min="0" value={control.max_iterations ?? 0} onChange={e => updateControl({ max_iterations: Math.max(0, Number(e.target.value) || 0) })} />
-          </label>
+          <div className="action-inline-field-group" data-dsl-field="control.max_iterations">
+            <label className="action-inline-field action-inline-field-compact">
+              <span>Max iterations</span>
+              <input className="compact-fit-number" type="number" min="0" value={control.max_iterations ?? 0} onChange={e => updateControl({ max_iterations: Math.max(0, Number(e.target.value) || 0) })} />
+            </label>
+            <FieldHelpTip label="About max iterations" title="Max iterations">
+              <p>0 uses the runtime limit of 1,000 for condition-driven loops. A positive value sets an explicit safety bound.</p>
+            </FieldHelpTip>
+          </div>
         )}
 
 		{!isSwitch && !isParallel && <ControlBranchEditor label={isLoop ? 'Loop steps' : 'Then steps'} steps={control.steps} onChange={steps => updateControl({ steps })} depth={depth} />}
@@ -967,89 +990,189 @@ function ActionCoreFields({ hideActionType = false, typeOnly = false, action, in
 		}
 	}
 
-  const typeField = (<label data-dsl-field="type"><span>{actionTypeLabel}</span>
-        <select value={action.type} onChange={e => changeActionType(e.target.value)}>
+  const typeField = (<label className="action-inline-field action-inline-field-compact" data-dsl-field="type"><span>{actionTypeLabel}</span>
+        <select className="compact-fit-select" value={action.type} onChange={e => changeActionType(e.target.value)}>
           {selectableActionTypes.map(type => <option key={type}>{type}</option>)}
         </select>
       </label>)
+  const isHttpRequestAction = actionTypes === HTTP_ACTION_TYPES && (action.type === 'request' || ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].includes(action.type))
+  const [queryParamsOpen, setQueryParamsOpen] = useState(false)
+  useEffect(() => {
+    setQueryParamsOpen(false)
+  }, [index, action.type])
+  const parsedQueryCount = useMemo(
+    () => (isHttpRequestAction ? parseTargetQueryParams(action.target || '').params.length : 0),
+    [action.target, isHttpRequestAction],
+  )
+  const htmlStep = htmlStepOf(action.params)
   if (typeOnly) return typeField
   return (
-    <div className="form-grid">
-      <label data-dsl-field="name"><span>Name</span><input data-author-field="name" value={action.name} onChange={e => onUpdate(index, 'name', e.target.value)} /></label>
-      {!hideActionType && typeField}
-      {actionTypes === HTTP_ACTION_TYPES && (action.type === 'request' || ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].includes(action.type)) && <label data-dsl-field="method"><span>HTTP method</span>
-        <select aria-label="HTTP method" value={action.method || (action.type === 'request' ? 'GET' : action.type)} onChange={e => onUpdate(index, 'method', e.target.value)}>
-          {['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map(method => <option key={method}>{method}</option>)}
-        </select>
-      </label>}
-      {/* A transaction marker opens or closes a transaction itself; wrapping it in another is meaningless. */}
-      {action.type !== 'source_transaction' && <label data-dsl-field="metadata"><span id={transactionLabelId}>Transaction</span>
-        <input
-          aria-labelledby={transactionLabelId}
-          aria-describedby={transactionHintId}
-          value={actionTransactionName(action)}
-          placeholder="(none)"
-          title="Wrap this action in a named transaction — timed and aggregated (TPS, percentiles, pass/fail); SLAs attach to it."
-          onChange={e => onUpdate(index, 'metadata', setActionTransactionName(action, e.target.value).metadata)}
-        />
-        <small id={transactionHintId} className="field-hint">Timed and aggregated (TPS, percentiles, pass/fail); transaction and phase SLAs attach to this name.</small>
-      </label>}
-      {isOAuthTokenAction ? (
+    <div className="action-core-fields">
+      <div className="action-compact-row">
+        <label className="action-inline-field" data-dsl-field="name">
+          <span>Name</span>
+          <input data-author-field="name" value={action.name} onChange={e => onUpdate(index, 'name', e.target.value)} />
+        </label>
+        {!hideActionType && typeField}
+        {/* A transaction marker opens or closes a transaction itself; wrapping it in another is meaningless. */}
+        {action.type !== 'source_transaction' && (
+          <div className="action-inline-field-group" data-dsl-field="metadata">
+            <label className="action-inline-field">
+              <span id={transactionLabelId}>Transaction</span>
+              <input
+                aria-labelledby={transactionLabelId}
+                aria-describedby={transactionHintId}
+                value={actionTransactionName(action)}
+                placeholder="(none)"
+                title="Wrap this action in a named transaction — timed and aggregated (TPS, percentiles, pass/fail); SLAs attach to it."
+                onChange={e => onUpdate(index, 'metadata', setActionTransactionName(action, e.target.value).metadata)}
+              />
+              <small id={transactionHintId} className="field-hint sr-only">Timed and aggregated (TPS, percentiles, pass/fail); transaction and phase SLAs attach to this name.</small>
+            </label>
+            <FieldHelpTip label="About transaction wrapping" title="Transaction">
+              <p>Timed and aggregated (TPS, percentiles, pass/fail); transaction and phase SLAs attach to this name.</p>
+            </FieldHelpTip>
+          </div>
+        )}
+      </div>
+
+      {isHttpRequestAction && !htmlStep && (
         <>
-          <label><span>Grant Type</span>
-            <select value={oauthGrant} onChange={e => setOAuthParam('grant_type', e.target.value)}>
+          <div className="action-endpoint-bar">
+            <label className="action-inline-field action-inline-field-compact action-method-field" data-dsl-field="method">
+              <span>HTTP method</span>
+              <select
+                className="compact-fit-select action-method-select"
+                aria-label="HTTP method"
+                value={action.method || (action.type === 'request' ? 'GET' : action.type)}
+                onChange={e => onUpdate(index, 'method', e.target.value)}
+              >
+                {['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map(method => <option key={method}>{method}</option>)}
+              </select>
+            </label>
+            <label className="action-inline-field action-target-field" data-dsl-field="target">
+              <span>{targetLabel}</span>
+              <ReferenceField
+                value={action.target || ''}
+                onChange={value => onUpdate(index, 'target', value)}
+                field={['target']}
+                label={targetLabel}
+                inputProps={{ 'data-author-field': 'target', placeholder: targetPlaceholder }}
+              />
+            </label>
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary action-query-toggle"
+              aria-expanded={queryParamsOpen}
+              onClick={() => setQueryParamsOpen(open => !open)}
+            >
+              Query params ({parsedQueryCount})
+            </button>
+          </div>
+          {queryParamsOpen && (
+            <QueryParamsSection
+              target={action.target || ''}
+              onChangeTarget={nextTarget => onUpdate(index, 'target', nextTarget)}
+            />
+          )}
+        </>
+      )}
+
+      {isHttpRequestAction && htmlStep && (
+        <div className="action-compact-row">
+          <label className="action-inline-field action-inline-field-compact action-method-field" data-dsl-field="method">
+            <span>HTTP method</span>
+            <select
+              className="compact-fit-select action-method-select"
+              aria-label="HTTP method"
+              value={action.method || (action.type === 'request' ? 'GET' : action.type)}
+              onChange={e => onUpdate(index, 'method', e.target.value)}
+            >
+              {['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map(method => <option key={method}>{method}</option>)}
+            </select>
+          </label>
+          <div className="form-hint" aria-label="HTML-mode step">HTML-mode step: {describeHTMLStep(htmlStep)}</div>
+        </div>
+      )}
+
+      {isOAuthTokenAction ? (
+        <div className="form-grid">
+          <label className="action-inline-field action-inline-field-compact"><span>Grant Type</span>
+            <select className="compact-fit-select" value={oauthGrant} onChange={e => setOAuthParam('grant_type', e.target.value)}>
               <option value="client_credentials">client_credentials</option>
               <option value="jwt_bearer">jwt_bearer</option>
               <option value="refresh_token">refresh_token</option>
               <option value="password">password</option>
             </select>
           </label>
-          <label><span>Save As (variable)</span><input value={oauthStr('save_as', 'access_token')} onChange={e => setOAuthParam('save_as', e.target.value)} placeholder="access_token" /></label>
-          <label className="full-width"><span>Token URL</span><input value={oauthStr('token_url')} onChange={e => setOAuthParam('token_url', e.target.value)} placeholder="https://login.salesforce.com/services/oauth2/token" /></label>
-          <label><span>Client ID</span><input value={oauthStr('client_id')} onChange={e => setOAuthParam('client_id', e.target.value)} placeholder="{{env.CLIENT_ID}}" /></label>
-          <label><span>Client Secret</span><input value={oauthStr('client_secret')} onChange={e => setOAuthParam('client_secret', e.target.value)} placeholder="{{secret.CLIENT_SECRET}}" /></label>
-          <label><span>Scope</span><input value={oauthStr('scope')} onChange={e => setOAuthParam('scope', e.target.value)} placeholder="api full" /></label>
-          <label><span>Audience</span><input value={oauthStr('audience')} onChange={e => setOAuthParam('audience', e.target.value)} placeholder="https://login.salesforce.com" /></label>
+          <label className="action-inline-field"><span>Save As (variable)</span><input value={oauthStr('save_as', 'access_token')} onChange={e => setOAuthParam('save_as', e.target.value)} placeholder="access_token" /></label>
+          <label className="action-inline-field full-width"><span>Token URL</span><input value={oauthStr('token_url')} onChange={e => setOAuthParam('token_url', e.target.value)} placeholder="https://login.salesforce.com/services/oauth2/token" /></label>
+          <label className="action-inline-field"><span>Client ID</span><input value={oauthStr('client_id')} onChange={e => setOAuthParam('client_id', e.target.value)} placeholder="{{env.CLIENT_ID}}" /></label>
+          <label className="action-inline-field"><span>Client Secret</span><input value={oauthStr('client_secret')} onChange={e => setOAuthParam('client_secret', e.target.value)} placeholder="{{secret.CLIENT_SECRET}}" /></label>
+          <label className="action-inline-field"><span>Scope</span><input value={oauthStr('scope')} onChange={e => setOAuthParam('scope', e.target.value)} placeholder="api full" /></label>
+          <label className="action-inline-field"><span>Audience</span><input value={oauthStr('audience')} onChange={e => setOAuthParam('audience', e.target.value)} placeholder="https://login.salesforce.com" /></label>
           {oauthGrant === 'jwt_bearer' && (
             <>
-              <label><span>Issuer (iss)</span><input value={oauthStr('issuer')} onChange={e => setOAuthParam('issuer', e.target.value)} placeholder="{{env.CLIENT_ID}}" /></label>
-              <label><span>Subject (sub)</span><input value={oauthStr('subject')} onChange={e => setOAuthParam('subject', e.target.value)} placeholder="user@example.com" /></label>
-              <label className="full-width"><span>Private Key (PEM)</span><input value={oauthStr('private_key')} onChange={e => setOAuthParam('private_key', e.target.value)} placeholder="{{secret.JWT_PRIVATE_KEY}}" /></label>
+              <label className="action-inline-field"><span>Issuer (iss)</span><input value={oauthStr('issuer')} onChange={e => setOAuthParam('issuer', e.target.value)} placeholder="{{env.CLIENT_ID}}" /></label>
+              <label className="action-inline-field"><span>Subject (sub)</span><input value={oauthStr('subject')} onChange={e => setOAuthParam('subject', e.target.value)} placeholder="user@example.com" /></label>
+              <label className="action-inline-field full-width"><span>Private Key (PEM)</span><input value={oauthStr('private_key')} onChange={e => setOAuthParam('private_key', e.target.value)} placeholder="{{secret.JWT_PRIVATE_KEY}}" /></label>
             </>
           )}
           {oauthGrant === 'refresh_token' && (
-            <label className="full-width"><span>Refresh Token</span><input value={oauthStr('refresh_token')} onChange={e => setOAuthParam('refresh_token', e.target.value)} placeholder="{{secret.REFRESH_TOKEN}}" /></label>
+            <label className="action-inline-field full-width"><span>Refresh Token</span><input value={oauthStr('refresh_token')} onChange={e => setOAuthParam('refresh_token', e.target.value)} placeholder="{{secret.REFRESH_TOKEN}}" /></label>
           )}
           {oauthGrant === 'password' && (
             <>
-              <label><span>Username</span><input value={oauthStr('username')} onChange={e => setOAuthParam('username', e.target.value)} placeholder="{{env.USERNAME}}" /></label>
-              <label><span>Password</span><input value={oauthStr('password')} onChange={e => setOAuthParam('password', e.target.value)} placeholder="{{secret.PASSWORD}}" /></label>
+              <label className="action-inline-field"><span>Username</span><input value={oauthStr('username')} onChange={e => setOAuthParam('username', e.target.value)} placeholder="{{env.USERNAME}}" /></label>
+              <label className="action-inline-field"><span>Password</span><input value={oauthStr('password')} onChange={e => setOAuthParam('password', e.target.value)} placeholder="{{secret.PASSWORD}}" /></label>
             </>
           )}
-        </>
-      ) : catalogDriven ? null : action.type === 'native_javascript' || (action.type === 'rendezvous' && !action.params?.function && !Array.isArray(action.params?.args)) ? (
+        </div>
+      ) : isHttpRequestAction ? null : catalogDriven ? null : action.type === 'native_javascript' || (action.type === 'rendezvous' && !action.params?.function && !Array.isArray(action.params?.args)) ? (
         <div className="form-hint full-width">This native action runs on the load generator and has no request target.</div>
       ) : isSourceFunctionAction(action) ? (
         <SourceFunctionSummary action={action} />
       ) : isRuntimeStateAction || isControlAction(action) ? (
         <div className="form-hint full-width">This action controls execution and has no request target.</div>
-      ) : htmlStepOf(action.params) ? (
-        <div className="form-hint full-width" aria-label="HTML-mode step">HTML-mode step: {describeHTMLStep(htmlStepOf(action.params)!)}</div>
+      ) : htmlStep ? (
+        <div className="form-hint full-width" aria-label="HTML-mode step">HTML-mode step: {describeHTMLStep(htmlStep)}</div>
       ) : (
-        <label className="full-width" data-dsl-field="target"><span>{targetLabel}</span><ReferenceField value={action.target || ''} onChange={value => onUpdate(index, 'target', value)} field={['target']} label={targetLabel} inputProps={{ 'data-author-field': 'target', placeholder: targetPlaceholder }} /></label>
+        <div className="action-compact-row">
+          <label className="action-inline-field action-target-field" data-dsl-field="target">
+            <span>{targetLabel}</span>
+            <ReferenceField value={action.target || ''} onChange={value => onUpdate(index, 'target', value)} field={['target']} label={targetLabel} inputProps={{ 'data-author-field': 'target', placeholder: targetPlaceholder }} />
+          </label>
+        </div>
       )}
       {showSelector && (
-        <label className="full-width" data-dsl-field="selector"><span>Selector Override</span><small>Overrides Target Selector for element lookup. An Object Repository Ref takes precedence when it resolves.</small><input data-author-field="selector" value={action.selector || ''} onChange={e => onUpdate(index, 'selector', e.target.value)} placeholder="#submit, input[name=email], [data-testid=save]" /></label>
-      )}
-      {showSelector && (
-        <label className="full-width" data-dsl-field="object_ref">
-          <span>Object Repository Ref</span>
-          <input list="object-ref-suggestions" value={action.object_ref || ''} onChange={e => onUpdate(index, 'object_ref', e.target.value)} placeholder="login or object-repo-…:login — resolves to a repository object" />
-          <small>Binds to a project object repository by logical name; resolved to a selector + fallbacks at run time (takes precedence over the inline selector when it resolves).</small>
-        </label>
+        <div className="action-compact-row">
+          <div className="action-inline-field-group" data-dsl-field="selector">
+            <label className="action-inline-field">
+              <span>Selector override</span>
+              <input data-author-field="selector" value={action.selector || ''} onChange={e => onUpdate(index, 'selector', e.target.value)} placeholder="#submit, input[name=email], [data-testid=save]" />
+            </label>
+            <FieldHelpTip label="About selector override" title="Selector override">
+              <p>Overrides Target Selector for element lookup. An Object Repository Ref takes precedence when it resolves.</p>
+            </FieldHelpTip>
+          </div>
+          <div className="action-inline-field-group" data-dsl-field="object_ref">
+            <label className="action-inline-field">
+              <span>Object repository ref</span>
+              <input list="object-ref-suggestions" value={action.object_ref || ''} onChange={e => onUpdate(index, 'object_ref', e.target.value)} placeholder="login or object-repo-…:login" />
+            </label>
+            <FieldHelpTip label="About object repository reference" title="Object repository ref">
+              <p>Binds to a project object repository by logical name; resolved to a selector and fallbacks at run time (takes precedence over the inline selector when it resolves).</p>
+            </FieldHelpTip>
+          </div>
+        </div>
       )}
       {showValue && (
-        <label className="full-width" data-dsl-field="value"><span>{action.type === 'browser_set_files' ? 'File Path(s)' : action.type === 'browser_press_key' ? 'Key' : 'Value'}</span><ReferenceField value={action.value || ''} onChange={value => onUpdate(index, 'value', value)} field={['value']} label={action.type === 'browser_set_files' ? 'File Path(s)' : action.type === 'browser_press_key' ? 'Key' : 'Value'} inputProps={{ placeholder: action.type === 'browser_set_files' ? 'governed asset path or {{data.files.path}}' : action.type === 'browser_press_key' ? 'Enter' : '{{data.users.email}}' }} /></label>
+        <div className="action-compact-row">
+          <label className="action-inline-field action-target-field" data-dsl-field="value">
+            <span>{action.type === 'browser_set_files' ? 'File Path(s)' : action.type === 'browser_press_key' ? 'Key' : 'Value'}</span>
+            <ReferenceField value={action.value || ''} onChange={value => onUpdate(index, 'value', value)} field={['value']} label={action.type === 'browser_set_files' ? 'File Path(s)' : action.type === 'browser_press_key' ? 'Key' : 'Value'} inputProps={{ placeholder: action.type === 'browser_set_files' ? 'governed asset path or {{data.files.path}}' : action.type === 'browser_press_key' ? 'Enter' : '{{data.users.email}}' }} />
+          </label>
+        </div>
       )}
     </div>
   )

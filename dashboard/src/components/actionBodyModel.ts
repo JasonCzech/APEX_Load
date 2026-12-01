@@ -1,9 +1,10 @@
 import type { ScriptActionDefinition, ScriptDataSource, ScriptDefinition } from '../types/scripts'
 import { referenceColumns, type LinkedColumns } from './referenceScopeModel'
+import { actionContentTypeHeader } from './scriptActionHelpers'
 
 export function bodyLanguage(action: ScriptActionDefinition): 'json' | 'xml' | 'text' {
   if (action.body_encoding) return 'text'
-  const contentType = [...Object.entries(action.headers || {}), ...(action.header_list || []).map(h => [h.name, h.value])].find(([name]) => name.toLowerCase() === 'content-type')?.[1] || ''
+  const contentType = actionContentTypeHeader(action)
   if (/json/i.test(contentType) || /^\s*(?:\[|{)/.test(action.body || '')) return 'json'
   if (/xml/i.test(contentType) || /^\s*</.test(action.body || '')) return 'xml'
   return 'text'

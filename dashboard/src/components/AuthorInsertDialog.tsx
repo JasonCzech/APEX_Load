@@ -42,7 +42,7 @@ function entryKind(entry: string): LiveTableKind | undefined {
   return operations.map(operation => LIVE_TABLE_OPERATIONS[operation]?.kind).find(Boolean)
 }
 
-export function AuthorInsertDialog({ protocol, seed, phase, position, anchorLabel, canInsertInside, onPlan, onInsert, onInsertMany, onClose, onOpenThinkTime, library, sharedData }: {
+export function AuthorInsertDialog({ protocol, seed, phase, position, anchorLabel, canInsertInside, onPlan, onInsert, onInsertMany, onClose, onOpenThinkTime, shouldRestoreFocus, library, sharedData }: {
   protocol: string; seed: Action; phase: 'init' | 'action' | 'teardown'; position: InsertPosition
   anchorLabel?: string; canInsertInside: boolean
   onPlan: (phase: 'init' | 'action' | 'teardown', position: InsertPosition) => void
@@ -52,13 +52,15 @@ export function AuthorInsertDialog({ protocol, seed, phase, position, anchorLabe
   onClose: () => void
   /** VuGen users look for lr_think_time here; this takes them to where it is set. */
   onOpenThinkTime?: () => void
+  /** Suppresses opener focus restoration when the parent hands focus to the inserted step. */
+  shouldRestoreFocus?: () => boolean
   library: ReactNode
   sharedData?: InsertSharedData
 }) {
   // What to add comes first, then its name, then where it goes.
   const id = useId()
   const dialogRef = useRef<HTMLDivElement | null>(null), firstRef = useRef<HTMLInputElement | null>(null), nameRef = useRef<HTMLInputElement | null>(null), aliasRef = useRef<HTMLInputElement | null>(null), prefixRef = useRef<HTMLInputElement | null>(null)
-  useModalDialog({ dialogRef, initialFocusRef: firstRef, onClose })
+  useModalDialog({ dialogRef, initialFocusRef: firstRef, onClose, shouldRestoreFocus })
   const [draft, setDraft] = useState<Action>({ ...seed, name: '' })
   const [entry, setEntry] = useState(seed.type)
   const [filter, setFilter] = useState('')

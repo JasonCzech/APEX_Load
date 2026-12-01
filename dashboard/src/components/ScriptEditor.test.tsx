@@ -2174,8 +2174,10 @@ describe('ScriptEditor', () => {
     const version = region.querySelector<HTMLSelectElement>('select')!
     expect(version.value).toBe('1.1')
     expect(version.options[0].textContent).toContain('HTTP/2 required')
-    expect(region.textContent).toContain('Captured request HTTP versionHTTP/2')
-    expect(region.textContent).toContain('Captured response HTTP versionHTTP/1.1')
+    expect(region.querySelector('.http-captured-pill')?.textContent).toBe('Captured: HTTP/2 / HTTP/1.1')
+    await act(async () => { region.querySelector<HTMLButtonElement>('button[aria-label="About request HTTP version"]')?.click() })
+    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain('Captured request HTTP versionHTTP/2')
+    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain('Captured response HTTP versionHTTP/1.1')
     await act(async () => { version.value = 'auto'; version.dispatchEvent(new Event('change', { bubbles: true })) })
     await act(async () => { findCenterTab(container, 'DSL')?.click() })
     expect(JSON.parse(container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!.value).http_version).toBe('auto')
@@ -2187,7 +2189,9 @@ describe('ScriptEditor', () => {
     expect(selected).not.toHaveProperty('http_version')
     expect(selected.vendor_extension).toEqual({ keep: true })
     await act(async () => { findCenterTab(container, 'Action editor')?.click() })
-    expect(container.querySelector('[aria-label="Request HTTP version policy"]')?.textContent).toContain('Authored policy: Inherit script setting (HTTP/2 required')
+    const regionAfter = container.querySelector('[aria-label="Request HTTP version policy"]')!
+    await act(async () => { regionAfter.querySelector<HTMLButtonElement>('button[aria-label="About request HTTP version"]')?.click() })
+    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain('Authored policy: Inherit script setting (HTTP/2 required')
     await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')!.click(); await Promise.resolve() })
     expect(apiMock.createScript).toHaveBeenCalledTimes(1)
     const payload = apiMock.createScript.mock.calls[0][0] as ScriptDefinition
@@ -3136,11 +3140,25 @@ describe('ScriptEditor', () => {
       // step that later lands where the acknowledgment was never takes the user's steps before it by mistake.
       await cancel()
       await act(async () => { container.querySelector<HTMLElement>('[role="treeitem"][data-tooltip="Login"]')!.click() })
+      const sectionTabs = container.querySelector('[role="tablist"][aria-label="Action property sections"]')!
+      await act(async () => { sectionTabs.querySelectorAll<HTMLButtonElement>('[role="tab"]')[2].click() })
+      expect(sectionTabs.querySelectorAll<HTMLButtonElement>('[role="tab"]')[2].getAttribute('aria-selected')).toBe('true')
       await addAction()
       await act(async () => { placement().value = 'before'; placement().dispatchEvent(new Event('change', { bubbles: true })) })
       await act(async () => { changeInputValue(Array.from(document.querySelectorAll<HTMLLabelElement>('[role="dialog"] label')).find(label => label.textContent?.startsWith('Action name'))!.querySelector('input')!, 'Warm up') })
       await act(async () => { changeInputValue(document.querySelector<HTMLInputElement>('[role="dialog"] input[name="target"]')!, '/warm') })
-      await act(async () => { Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(button => button.textContent === 'Insert action')!.click() })
+      const frames: FrameRequestCallback[] = []
+      const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => { frames.push(cb); return frames.length })
+      try {
+        await act(async () => { Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(button => button.textContent === 'Insert action')!.click() })
+        expect(container.querySelector('.action-request-section')?.hasAttribute('hidden')).toBe(false)
+        await act(async () => { while (frames.length) frames.shift()!(0) })
+        const updatedTabs = container.querySelector('[role="tablist"][aria-label="Action property sections"]')!
+        expect(updatedTabs.querySelectorAll<HTMLButtonElement>('[role="tab"]')[0].getAttribute('aria-selected')).toBe('true')
+        expect(document.activeElement).toBe(container.querySelector('.action-editor-panel input[data-author-field="name"]'))
+      } finally {
+        raf.mockRestore()
+      }
       const guard = container.querySelector<HTMLElement>('[role="treeitem"][data-tooltip="When a row was leased"]')!
       await act(async () => { guard.click() })
       await act(async () => { guard.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })) })
@@ -3162,6 +3180,25 @@ describe('ScriptEditor', () => {
       expect(steps.find(step => step.name === 'Acknowledge the leased row')?.params).toMatchObject({ operation: 'ack', lease_ref: 'leased' })
       expect(steps.find(step => step.name === 'Take_a_job')?.params).toMatchObject({ result_prefix: 'leased_2' })
       expect(steps.find(step => step.name === 'Run_the_job')?.target).toBe('/jobs/{{var.leased_2.values.id}}')
+
+      // Starter block insertion from AuthorInsertDialog also resets to Request and hands focus to Name (not back to + Add Action).
+      await act(async () => { findCenterTab(container, 'Action editor')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      const starterFrames: FrameRequestCallback[] = []
+      const starterRaf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => { starterFrames.push(cb); return starterFrames.length })
+      try {
+        const tabs = container.querySelector('[role="tablist"][aria-label="Action property sections"]')!
+        await act(async () => { tabs.querySelectorAll<HTMLButtonElement>('[role="tab"]')[2].click() })
+        const addBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === '+ Add Action')!
+        addBtn.focus()
+        await addAction()
+        const starterCard = document.querySelector<HTMLButtonElement>('[role="dialog"] .starter-block-card')!
+        await act(async () => { starterCard.click() })
+        await act(async () => { while (starterFrames.length) starterFrames.shift()!(0) })
+        expect(container.querySelector('.action-request-section')?.hasAttribute('hidden')).toBe(false)
+        expect(document.activeElement).toBe(container.querySelector('.action-editor-panel input[data-author-field="name"]'))
+      } finally {
+        starterRaf.mockRestore()
+      }
     } finally {
       setCachedDslActionCatalog(null)
       apiMock.listAuthoringComponents.mockReset()
@@ -4574,7 +4611,7 @@ describe('ScriptEditor', () => {
     expect(container.querySelector('.json-source-map-line')).toBeNull()
   })
 
-  it('restores the active tab and an open request body after the fixed tabs, and drops unavailable ones', async () => {
+  it('restores the active tab, migrates legacy request-body storage to Action editor, and drops unavailable tabs', async () => {
     window.localStorage.setItem('scriptEditorCenterTabs:draft', JSON.stringify({
       tabs: ['script-json', 'request-body', 'parameter-data', 'configuration'],
       activeTabId: 'parameter-data',
@@ -4590,8 +4627,8 @@ describe('ScriptEditor', () => {
       'DSL',
       'Runtime settings',
       'Data and parameters',
-      'Request body',
     ])
+    expect(findCenterTab(container, 'Request body')).toBeUndefined()
     expect(findCenterTab(container, 'Configuration')).toBeUndefined()
 
     await act(async () => {
@@ -4676,7 +4713,7 @@ describe('ScriptEditor', () => {
     expect(container.textContent).toContain('Script validation passed.')
 
     // Stage another valid unapplied Aura edit + dirty JSON and click Save script directly: laterEdits must remain absent.
-    await act(async () => { findCenterTab(container, 'Request body')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await act(async () => { findCenterTab(container, 'Action editor')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
     const paramsAgain = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Parameters (JSON) for RecordUiController.getRecord"]')!
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(paramsAgain, '{"recordId":"002SAVE"}')
@@ -5697,7 +5734,7 @@ describe('ScriptEditor', () => {
 
     expect(container.textContent).toContain('Applied auto-parameterization for 1 candidate.')
     expect(container.textContent).toContain('auto_params')
-    expect((container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null)?.value).toContain('{{data.auto_params.login_user}}')
+    expect((container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null)?.value).toContain('{{data.auto_params.login_user}}')
   })
 
   it('navigates auto parameterization suggestions across target, header, and body locations', async () => {
@@ -11794,7 +11831,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       findButtonByText(container, 'Full Script JSON')?.click()
     })
-    const sourceEditor = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement
+    const sourceEditor = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement
     await act(async () => {
       changeTextareaValue(sourceEditor, sourceEditor.value.replace('/login', '/login?draft=1'))
     })
@@ -12323,7 +12360,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       findButtonByText(container, 'Full Script JSON')?.click()
     })
-    const sourceEditor = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement
+    const sourceEditor = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement
     // Only the configuration changes; the actions the replay ran are the same.
     await act(async () => {
       changeTextareaValue(sourceEditor, sourceEditor.value.replace('https://api.example.com', 'https://api2.example.com'))
@@ -12407,7 +12444,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       findButtonByText(container, 'Full Script JSON')?.click()
     })
-    const sourceEditor = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement
+    const sourceEditor = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement
     expect(sourceEditor.value).toContain('/login')
     await act(async () => {
       changeTextareaValue(sourceEditor, sourceEditor.value.replace('/login', '/login?fresh=1'))
@@ -12433,7 +12470,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       findButtonByText(container, 'Full Script JSON')?.click()
     })
-    const editedAgain = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement
+    const editedAgain = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement
     await act(async () => {
       changeTextareaValue(editedAgain, editedAgain.value.replace('/login?fresh=1', '/login?fresh=2'))
     })
@@ -12819,7 +12856,7 @@ describe('ScriptEditor', () => {
     apiMock.updateScript.mockRejectedValueOnce(new ApiError('stale', 412))
     await act(async () => { root.render(<ScriptEditor scriptId="script-1" initialScript={pair.projection.script} initialAuthoring={pair} projectId="project-1" />) })
     await act(async () => { findCenterTab(container, 'DSL')!.click() })
-    const editor = () => container.querySelector<HTMLTextAreaElement>('[data-testid="codemirror-mock"]')!
+    const editor = () => container.querySelector<HTMLTextAreaElement>('.script-code-pane [data-testid="codemirror-mock"]')!
     await act(async () => { changeTextareaValue(editor(), editor().value.replace('/login', '/login?local=1')) })
     await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')!.click() })
     await flushReact()
@@ -12933,7 +12970,7 @@ describe('ScriptEditor', () => {
       await act(async () => { changeInputValue(container.querySelector<HTMLInputElement>('.side-panel-script-name input')!, 'Late created draft') })
     } else {
       await act(async () => { findCenterTab(container, 'DSL')!.click() })
-      const text = container.querySelector<HTMLTextAreaElement>('[data-testid="codemirror-mock"]')!
+      const text = container.querySelector<HTMLTextAreaElement>('.script-code-pane [data-testid="codemirror-mock"]')!
       await act(async () => { changeTextareaValue(text, '{"name":"Incomplete local draft",') })
     }
     await act(async () => { complete(savedAuthoringFixture(initialScript, 'created-script')) })
@@ -12943,7 +12980,7 @@ describe('ScriptEditor', () => {
       expect(container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')!.disabled).toBe(false)
     } else {
       await act(async () => { findCenterTab(container, 'DSL')!.click() })
-      expect(container.querySelector<HTMLTextAreaElement>('[data-testid="codemirror-mock"]')!.value).toBe('{"name":"Incomplete local draft",')
+      expect(container.querySelector<HTMLTextAreaElement>('.script-code-pane [data-testid="codemirror-mock"]')!.value).toBe('{"name":"Incomplete local draft",')
       expect(container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')!.disabled).toBe(true)
     }
     expect(apiMock.createScript).toHaveBeenCalledTimes(1)
@@ -12958,13 +12995,13 @@ describe('ScriptEditor', () => {
     expect(apiMock.updateScript).not.toHaveBeenCalled()
     expect(container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')!.disabled).toBe(true)
     await act(async () => { findCenterTab(container, 'DSL')!.click() })
-    expect(container.querySelector<HTMLTextAreaElement>('[data-testid="codemirror-mock"]')!.value).toBe('{"name":"Incomplete retained JSON",')
+    expect(container.querySelector<HTMLTextAreaElement>('.script-code-pane [data-testid="codemirror-mock"]')!.value).toBe('{"name":"Incomplete retained JSON",')
     apiMock.getScriptAuthoring.mockResolvedValueOnce(authoringFixture({ ...initialScript, name: 'Current server document' }, 'saved-retained'))
     await act(async () => { findButtonByText(container, 'Load current baseline')!.click() })
     await flushReact()
     expect(apiMock.getScriptAuthoring).toHaveBeenCalledTimes(1)
     await act(async () => { findButtonByText(container, 'Reload script and discard draft')!.click() })
-    expect(container.querySelector<HTMLTextAreaElement>('[data-testid="codemirror-mock"]')!.value).toContain('Current server document')
+    expect(container.querySelector<HTMLTextAreaElement>('.script-code-pane [data-testid="codemirror-mock"]')!.value).toContain('Current server document')
     expect(apiMock.updateScript).not.toHaveBeenCalled()
   })
 
@@ -14089,7 +14126,7 @@ describe('ScriptEditor', () => {
     })
 
     expect(container.textContent).toContain('browser_select')
-    expect(container.textContent).toContain('Selector Override')
+    expect(container.textContent).toContain('Selector override')
     expect(container.textContent).toContain('Value')
   })
 
@@ -14799,7 +14836,6 @@ describe('ScriptEditor', () => {
       actionItem.querySelector<HTMLElement>('.action-row-select-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Edit request body in center')?.click() })
     const textarea = container.querySelector('.author-body-document textarea[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(textarea).toBeTruthy()
     if (!textarea) {
@@ -14896,7 +14932,6 @@ describe('ScriptEditor', () => {
       actionItem.querySelector<HTMLElement>('.action-row-select-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Edit request body in center')?.click() })
     const textarea = container.querySelector('.author-body-document textarea[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(textarea).toBeTruthy()
     if (!textarea) {
@@ -14928,7 +14963,7 @@ describe('ScriptEditor', () => {
     })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
-    const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const textarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(editorWrapper).toBeTruthy()
     expect(textarea).toBeTruthy()
     if (!editorWrapper || !textarea) {
@@ -14992,7 +15027,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       jsonTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    const refreshedTextarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const refreshedTextarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(refreshedTextarea?.value).toContain('{{param.login}}')
   })
 
@@ -15005,7 +15040,7 @@ describe('ScriptEditor', () => {
     })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
-    const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const textarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(editorWrapper).toBeTruthy()
     expect(textarea).toBeTruthy()
     if (!editorWrapper || !textarea) {
@@ -15074,7 +15109,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       jsonTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    const refreshedTextarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const refreshedTextarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(refreshedTextarea?.value).toContain('{{param.login}}')
     expect(refreshedTextarea?.value).toContain('random_number')
     expect(refreshedTextarea?.value).toMatch(/"min":\s*5/)
@@ -15090,7 +15125,7 @@ describe('ScriptEditor', () => {
     })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
-    const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const textarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(editorWrapper).toBeTruthy()
     expect(textarea).toBeTruthy()
     if (!editorWrapper || !textarea) return
@@ -15124,7 +15159,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       jsonTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    const refreshedTextarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const refreshedTextarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     const updatedJson = refreshedTextarea?.value || ''
     expect(updatedJson).toContain('"target": "{{param.session_id}}"')
     expect(updatedJson.match(/"name": "session_id"/g)).toHaveLength(1)
@@ -15162,7 +15197,7 @@ describe('ScriptEditor', () => {
     })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
-    const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const textarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(editorWrapper).toBeTruthy()
     expect(textarea).toBeTruthy()
     if (!editorWrapper || !textarea) {
@@ -15204,7 +15239,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       jsonTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    const refreshedTextarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const refreshedTextarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     const updatedJson = refreshedTextarea?.value || ''
     expect(updatedJson).toContain('"target": "{{param.endpoint_path}}"')
     expect(updatedJson).toContain('"X-Return": "/login"')
@@ -15231,7 +15266,7 @@ describe('ScriptEditor', () => {
     })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
-    const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const textarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(editorWrapper).toBeTruthy()
     expect(textarea).toBeTruthy()
     if (!editorWrapper || !textarea) {
@@ -15276,7 +15311,7 @@ describe('ScriptEditor', () => {
     })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
-    const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const textarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(editorWrapper).toBeTruthy()
     expect(textarea).toBeTruthy()
     if (!editorWrapper || !textarea) {
@@ -15334,7 +15369,7 @@ describe('ScriptEditor', () => {
     await act(async () => {
       jsonTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    const refreshedTextarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const refreshedTextarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(refreshedTextarea?.value).toContain('"type": "date_time"')
     expect(refreshedTextarea?.value).toContain('"format": "2006-01-02T15:04:05Z"')
     expect(refreshedTextarea?.value).toContain('"timezone": "UTC"')
@@ -15366,7 +15401,6 @@ describe('ScriptEditor', () => {
       actionItem.querySelector<HTMLElement>('.action-row-select-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Edit request body in center')?.click() })
     const textarea = container.querySelector('.author-body-document textarea[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(textarea).toBeTruthy()
     if (!textarea) {
@@ -15444,7 +15478,7 @@ describe('ScriptEditor', () => {
     })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
-    const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const textarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(editorWrapper).toBeTruthy()
     expect(textarea).toBeTruthy()
     if (!editorWrapper || !textarea) {
@@ -15477,7 +15511,7 @@ describe('ScriptEditor', () => {
     })
 
     const editorWrapper = container.querySelector('.script-code-editor') as HTMLElement | null
-    const textarea = container.querySelector('[data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
+    const textarea = container.querySelector('.script-code-pane [data-testid="codemirror-mock"]') as HTMLTextAreaElement | null
     expect(editorWrapper).toBeTruthy()
     expect(textarea).toBeTruthy()
     if (!editorWrapper || !textarea) {
@@ -18442,6 +18476,32 @@ describe('ScriptEditor', () => {
       await flushReact()
       expect(codeArea().value).toBe(draftJson)
       expect(container.querySelector('.script-code-status.dirty')?.textContent).toContain('Unsaved JSON edits')
+
+      // Open request body while jsonDirty navigates without triggering a mutation error toast.
+      await act(async () => { findButtonByText(repairPanel(), 'Open request body')?.click() })
+      await flushReact()
+      expect(document.body.textContent).not.toContain('Apply or reset your Source changes first, then change the steps.')
+      await act(async () => { findCenterTab(container, 'DSL')?.click() })
+      await flushReact()
+      expect(codeArea().value).toBe(draftJson)
+
+      // Reset JSON edits and verify Open request body switches ActionEditor back from Metadata to Request and focuses the body editor.
+      await act(async () => { findButtonByText(container, 'Discard JSON edits')?.click() })
+      await act(async () => { findCenterTab(container, 'Action editor')?.click() })
+      const sectionTabs = container.querySelector('[role="tablist"][aria-label="Action property sections"]')!
+      await act(async () => { sectionTabs.querySelectorAll<HTMLButtonElement>('[role="tab"]')[3].click() })
+      expect(sectionTabs.querySelectorAll<HTMLButtonElement>('[role="tab"]')[0].getAttribute('aria-selected')).toBe('false')
+      const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => { cb(0); return 1 })
+      try {
+        await act(async () => { findButtonByText(repairPanel(), 'Open request body')?.click() })
+        await flushReact()
+        expect(sectionTabs.querySelectorAll<HTMLButtonElement>('[role="tab"]')[0].getAttribute('aria-selected')).toBe('true')
+        const bodyInput = container.querySelector('.author-body-document textarea[data-testid="codemirror-mock"]')
+        expect(bodyInput).toBeTruthy()
+        expect(document.activeElement).toBe(bodyInput)
+      } finally {
+        raf.mockRestore()
+      }
     })
 
     it('deletes a blocked step from Debug Problems, keeping its sequence and breakpoints valid', async () => {
@@ -19564,7 +19624,7 @@ describe('ScriptEditor', () => {
       // 2. Valid unapplied Aura draft + rejected Recheck in Debug surfaces error (not dropped by validationRequestIsCurrent)
       await act(async () => { modeChip('Author').click() })
       await flushReact()
-      await act(async () => { findCenterTab(container, 'Request body')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await act(async () => { findCenterTab(container, 'Action editor')?.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
       await flushReact()
       await typeAuraParams('{"recordId":"001THIRD"}')
       apiMock.validateDraftScript.mockRejectedValueOnce(new Error('Aura validation failed'))
@@ -22165,7 +22225,7 @@ describe('ScriptEditor', () => {
       const editFullJsonBtn = findButtonByText(container, 'Edit in Full Script JSON')
       await act(async () => { editFullJsonBtn?.click() })
       await flushReact()
-      const dslTextarea = container.querySelector<HTMLTextAreaElement>('[data-testid="codemirror-mock"]')
+      const dslTextarea = container.querySelector<HTMLTextAreaElement>('.script-code-pane [data-testid="codemirror-mock"]')
       const dslAgentComposer = container.querySelector<HTMLTextAreaElement>('#script-details-panel textarea[aria-label="Ask the AI agent"]')!
       await act(async () => {
         changeTextareaValue(dslAgentComposer, 'Check TLS')
@@ -23242,7 +23302,7 @@ describe('ScriptEditor', () => {
         await Promise.resolve()
       })
 
-      // 1. Focus `target` in Action editor, then switch to Request body -> focus clears (shows Request body overview).
+      // 1. Focus `target` in Action editor, then switch center tab to DSL -> focus clears (shows action overview).
       await act(async () => {
         container.querySelectorAll<HTMLButtonElement>('#script-details-panel [role="tab"]')
           .forEach(tab => { if (tab.textContent?.trim() === 'Help') tab.click() })
@@ -23256,10 +23316,8 @@ describe('ScriptEditor', () => {
       })
       expect(container.querySelector('[data-testid="contextual-help-focused-item"]')?.textContent).toContain('target')
 
-      const editBodyBtn = findButtonByText(container, 'Edit request body in center')!
-      expect(editBodyBtn).toBeTruthy()
       await act(async () => {
-        editBodyBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        findCenterTab(container, 'DSL')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
       })
       await flushReact()
       await act(async () => {
@@ -23468,9 +23526,6 @@ describe('ScriptEditor', () => {
         root.render(<ScriptEditor scriptId="script-draft-cancel" projectId="project-1" initialScript={draftCancelScript} />)
       })
       await flushReact()
-      await act(async () => {
-        Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Edit request body in center')?.click()
-      })
       const bodyArea = container.querySelector('.author-body-document textarea[data-testid="codemirror-mock"]') as HTMLTextAreaElement
       const demoStart = bodyArea.value.indexOf('demo_seed')
       await act(async () => {
@@ -24606,30 +24661,21 @@ describe('ScriptEditor', () => {
     })
     await flushReact()
 
-    // ArrowRight on CenterTabbedPane transfers DOM focus and Delete on closeable Request body tab restores focus.
+    // ArrowRight and ArrowLeft on CenterTabbedPane transfer DOM focus cleanly across tabs.
     const actionListTab = findCenterTab(container, 'Action editor')!
     actionListTab.focus()
     await act(async () => {
       actionListTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
     })
     await flushReact()
-    expect(document.activeElement).toBe(findCenterTab(container, 'DSL'))
-    await act(async () => { findCenterTab(container, 'Action editor')?.click() })
-    await flushReact()
-
-    const openBodyBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === 'Edit request body in center')!
-    expect(openBodyBtn).toBeTruthy()
-    await act(async () => { openBodyBtn.click() })
-    await flushReact()
-    const bodyTab = findCenterTab(container, 'Request body')!
-    expect(bodyTab).toBeTruthy()
-    bodyTab.focus()
+    const dslTab = findCenterTab(container, 'DSL')!
+    expect(document.activeElement).toBe(dslTab)
     await act(async () => {
-      bodyTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }))
+      dslTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }))
     })
     await flushReact()
-    expect(findCenterTab(container, 'Request body')).toBeUndefined()
     expect(document.activeElement).toBe(findCenterTab(container, 'Action editor'))
+    expect(findCenterTab(container, 'Request body')).toBeUndefined()
 
     // Focusing a data-dsl-field while Agent is active sets a humanized cue and clears on tab switch.
     await act(async () => {
@@ -26393,11 +26439,6 @@ describe('ScriptEditor', () => {
     await act(async () => {
       container.querySelector<HTMLElement>('.action-row-select-btn')?.click()
     })
-    await flushLazy()
-    const editBodyBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
-      .find(button => button.textContent === 'Edit request body in center')!
-    expect(editBodyBtn).toBeDefined()
-    await act(async () => { editBodyBtn.click() })
     await flushLazy()
 
     const bodyArea = container.querySelector('.author-body-document textarea[data-testid="codemirror-mock"]') as HTMLTextAreaElement

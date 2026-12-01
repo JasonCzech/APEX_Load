@@ -44,7 +44,6 @@ import './ScriptRuntimeSettingsSidebar.css'
 
 export type ContextualHelpSurface =
   | 'action-list'
-  | 'request-body'
   | 'source'
   | 'parameter-data'
   | 'imported-metadata'
@@ -97,16 +96,9 @@ const SURFACE_GUIDES: Record<ContextualHelpSurface, SurfaceGuideTuple> = {
   'action-list': [
     'Action editor',
     'Actions',
-    'Edit init, main, and teardown steps, extractors, checks, and think time.',
+    'Edit init, main, and teardown steps, request payloads, extractors, checks, and think time.',
     ['Select a step in the outline for its DSL fields, or use {{var.name}} and {{param.name}} templates.'],
     'Summarize this script and flag fragile steps or missing checks.',
-  ],
-  'request-body': [
-    'Request body',
-    'Payload',
-    'Author payloads, multipart fields, or wire encodings with template substitution.',
-    ['Replace dynamic session or CSRF tokens with {{var.name}} captured from earlier responses.'],
-    'Review request bodies in this script for values to parameterize or correlate.',
   ],
   'source': [
     'DSL view',
@@ -958,7 +950,7 @@ export function ScriptContextualHelpPanel({
     if (cursorCard) return cursorCard
   }
 
-  if (surface === 'request-body' && bodyTemplateToken) {
+  if (surface === 'action-list' && bodyTemplateToken) {
     const tplCard = renderTemplateHelpCard(
       bodyTemplateToken,
       helpCatalog,
@@ -969,7 +961,7 @@ export function ScriptContextualHelpPanel({
     if (tplCard) return tplCard
   }
 
-  if ((surface === 'action-list' || surface === 'request-body') && focusedActionField) {
+  if (surface === 'action-list' && focusedActionField) {
     const fieldCard = renderActionFieldHelpCard({
       fieldPath: focusedActionField,
       actionTypeHint: focusedActionNested ? (focusedActionTypeHint ?? undefined) : undefined,
@@ -1116,7 +1108,7 @@ export function ScriptContextualHelpPanel({
     )
   }
 
-  if ((surface === 'action-list' || surface === 'request-body' || surface === 'source' || surface === 'debug-replay' || surface === 'browser-replay') && selectedAction) {
+  if ((surface === 'action-list' || surface === 'source' || surface === 'debug-replay' || surface === 'browser-replay') && selectedAction) {
     const spec = resolveCatalogSpec(catalog, selectedAction.type, selectedAction.method)
     const variant = resolveActiveVariant(spec, selectedAction)
     const keyFields = pickKeyFields(spec, variant)

@@ -20,7 +20,6 @@ test('script sidebars preserve selection, source scope, body editing and Debug o
   const outline = page.getByRole('navigation', { name: 'Script outline', exact: true })
   await outline.getByRole('treeitem', { name: /Create order/ }).click()
   await expect(page.getByRole('tablist', { name: 'Action property sections' })).toBeVisible()
-  await page.getByRole('button', { name: 'Edit request body in center' }).click()
   const body = page.getByRole('region', { name: 'Request body editor' })
   await body.getByRole('textbox', { name: 'Request body' }).fill('{"customer":"{{param.customer}}","edited":true}')
   await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
