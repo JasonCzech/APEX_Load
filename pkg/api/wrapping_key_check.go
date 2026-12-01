@@ -16,6 +16,8 @@ import (
 	"github.com/jasonczech/apexload/pkg/internal/boundedtext"
 	"github.com/jasonczech/apexload/pkg/keywrap"
 	"github.com/jasonczech/apexload/pkg/scrub"
+	"github.com/jasonczech/apexload/pkg/secretstore"
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 // HA-05, at start-up: every controller of an installation must use a wrapping
@@ -30,13 +32,33 @@ import (
 // replaced, except by an explicit REBIND.
 //
 //   - With no canary yet, the controller first tries its keys on data the
-//     installation already sealed (installationSealedDataProbe). It records
-//     nothing and refuses to lead when every configured key refuses an active
-//     run's token, or when something a run sealed refuses them and nothing it
-//     tried opens (errInstallationWrappingKeyUnverified: either the key is
-//     wrong, or the installation's key was replaced on purpose and the old
-//     data is unreadable, which only a REBIND accepts). What a run sealed is
-//     its token, its sealed pinned-secret key, and what an evacuation journal
+//     installation already sealed (installationSealedDataProbe): what stored
+//     runs sealed, a bounded sample of the wrapped data keys of the
+//     other stores the same wrapper seals (project and application secrets,
+//     protected-source sessions, business keys, live tables, cluster and
+//     cloud connection credentials), and the authoring receipt key. The
+//     store sample is the newest keys of two index windows of each store (see
+//     storage.SampleSealedKeys): the last rows by primary key, and a window
+//     that walks the store, starting further on at every recheck, so a
+//     correct key whose recent data lies elsewhere in a large store is
+//     accepted once a recheck reaches it, while a key that opens nothing is
+//     refused at every one. Once sealed data none of which opens is first
+//     found, the rest of the walk in progress follows sealedDataWalkPause
+//     apart instead of every recheck interval (evidenceWalkPending); after it,
+//     the recheck interval applies. A key that opens nothing records the first
+//     canary only once this process's walk has read every store to its end
+//     with nothing sealed found (errInstallationWrappingKeyWalking until
+//     then: the controller does not contend, and the walk's steps follow one
+//     another sealedDataWalkPause apart). It
+//     records nothing and refuses to lead when every configured key refuses
+//     an active run's token, or when something a run or a store sealed
+//     refuses them and nothing it tried opens
+//     (errInstallationWrappingKeyUnverified: either the key is wrong, or the
+//     data was sealed under a key the installation no longer configures, such
+//     as long-lived items sealed before a rotation whose old key was dropped;
+//     that data is unreadable already, and only a REBIND, which opens nothing,
+//     accepts the key). What a run sealed is its
+//     token, its sealed pinned-secret key, and what an evacuation journal
 //     nests; a terminal run keeps only the pinned-secret keys (HA-16), so an
 //     ended run's token is found only in rows written before that. When some
 //     of it opens, an ended run's token or any other item that refuses the key
@@ -45,6 +67,13 @@ import (
 //     key, it only warns: it is sealed once and never again, so it predates
 //     any key change made since. With no sealed data at all any key is as
 //     good as another, and the first recorded defines the installation.
+//   - A controller with no wrapping key opens nothing sealed: it does not
+//     contend while the installation has a canary or, with none, sealed data
+//     (errInstallationWrappingKeyMissing), unless a REBIND made without a key
+//     marked the installation keyless. It contends only once it has walked
+//     every store to its end (the same windows, advanced step by step) and
+//     found nothing sealed. Once it contends, a background check
+//     keeps it from contending again when a canary appears.
 //   - A configured PREVIOUS key (keywrap.NewConfiguredKeyWrapper builds a ring)
 //     that opens no canary gets one sealed under it. This is how a rotation
 //     registers the next key: phase 1 rolls out with the new key as previous,
@@ -85,11 +114,33 @@ const (
 	wrappingKeyCheckTransientGrace       = 30 * time.Second
 	wrappingKeyCheckMismatchRetry        = 30 * time.Second
 	wrappingKeyCanaryBytes               = 32
-	// maxSealedDataProbes bounds the key-service calls of the probe.
-	maxSealedDataProbes = 16
+	// maxSealedDataProbes bounds the key-service calls of the probe for what
+	// stored runs sealed, and maxStoredSealedProbes for the other stores,
+	// sampled at most storedSealedSamplesPerSource per store; the whole probe
+	// ends after sealedDataProbeTimeout (a failure, retried like an outage).
+	maxSealedDataProbes          = 16
+	maxStoredSealedProbes        = 16
+	storedSealedSamplesPerSource = 2
+	sealedDataProbeTimeout       = time.Minute
+	// wrappingKeyRequirementTimeout bounds one check of whether the
+	// installation requires a wrapping key (installationRequiresWrappingKey):
+	// the canary reads, then the store sample, whose queries are each bounded
+	// on their own (storage.SealedKeySampleTimeout in all), so a slow but
+	// working database completes the check.
+	wrappingKeyRequirementTimeout = storage.SealedKeySampleTimeout + 5*time.Second
 	// maxInstallationKeyCanaries bounds the set: each start may add one for
 	// a previous key, and a mistyped one adds a useless canary.
 	maxInstallationKeyCanaries = 32
+	// sealedDataWalkWindow is the walking window the probe and the keyless
+	// requirement check ask each store for (storage.SealedKeySampleRequest.
+	// WalkWindow), and sealedDataWalkPause the pause between two steps of a
+	// walk that has not concluded yet.
+	sealedDataWalkWindow = 1024
+	sealedDataWalkPause  = 50 * time.Millisecond
+	// sealedDataWindowFailureLimit is how many probes in a row may fail on the
+	// same windows while opening a stored item before the next one skips the
+	// items that fail (sealedDataProbeResult.unchecked).
+	sealedDataWindowFailureLimit = 3
 )
 
 var installationWrappingKeyCanaryAAD = []byte("apexload/installation-wrapping-key-canary/v1")
@@ -138,11 +189,40 @@ const wrappingKeyRefusedGuidance = "the key service refuses this controller's ac
 var errInstallationWrappingKeyUnverified = errors.New("none of the installation's sealed data opens with the configured keys")
 
 // wrappingKeyUnverifiedGuidance is logged beside errInstallationWrappingKeyUnverified.
-const wrappingKeyUnverifiedGuidance = "either this controller has the wrong wrapping key (configure the installation's key), or the installation's key was replaced on purpose and what the old key sealed can no longer be opened: to accept that, stop the other controllers and start one once with " + wrappingKeyRebindEnvVar + "=1"
+// The data tried may also be only long-lived items (business keys, connection
+// credentials, secrets not edited since) sealed under a key the installation
+// dropped after a rotation: those are unreadable with the configured keys
+// already, and a REBIND only records the configured key. Each recheck samples
+// further rows of each store, so a correct key is accepted once one reaches
+// data sealed under it.
+const wrappingKeyUnverifiedGuidance = "either this controller has the wrong wrapping key: configure the installation's key; or the data tried was sealed under a key the installation no longer configures (one replaced, or dropped after a rotation): every recheck samples further rows of each store and accepts the key once it opens one, so if data sealed under this key exists the controller contends once a recheck reaches it; if that older key still exists, configure it as APEXLOAD_WRAPPING_PREVIOUS_MASTER_KEY, APEXLOAD_WRAPPING_PREVIOUS_KEY_VAULT_KEY_ID or APEXLOAD_WRAPPING_PREVIOUS_KMS_KEY_ID and the data opens again; if it is gone, that data is already unreadable with the configured keys, and starting one controller once with " + wrappingKeyRebindEnvVar + "=1 (the other controllers stopped) records the configured key as the installation's key: a rebind opens, re-seals and deletes nothing, so that data stays unreadable until it is re-entered or recreated"
+
+// errInstallationWrappingKeyWalking is the result of a first check whose key
+// opened nothing and found nothing sealed before this process's walk of the
+// stores has reached the end of every one: not a mismatch, and not a
+// completed check. The controller does not contend; the next step follows
+// sealedDataWalkPause later.
+var errInstallationWrappingKeyWalking = errors.New("checking the installation's sealed data before recording the first wrapping key canary")
+
+// errInstallationWrappingKeyRequirementUnknown is recorded for a controller
+// with no wrapping key whose check of whether the installation requires one
+// (installationRequiresWrappingKey) has failed for wrappingKeyCheckTransientGrace:
+// it does not contend until a check completes (fail closed: a controller
+// without the key leading an installation that uses one could open nothing
+// the others sealed).
+var errInstallationWrappingKeyRequirementUnknown = errors.New("could not check whether this installation uses a wrapping key, and this controller has none")
+
+// errInstallationWrappingKeyMissing is the mismatch of a controller with no
+// wrapping key in an installation that uses one: it has key canaries, or,
+// with none, sealed data.
+var errInstallationWrappingKeyMissing = errors.New("this controller has no wrapping key, but this installation uses one")
+
+// wrappingKeyMissingGuidance is logged beside errInstallationWrappingKeyMissing.
+const wrappingKeyMissingGuidance = "configure the installation's wrapping key in APEXLOAD_WRAPPING_MASTER_KEY, APEXLOAD_WRAPPING_KEY_VAULT_KEY_ID or APEXLOAD_WRAPPING_KMS_KEY_ID; or, to run the installation without a wrapping key, stop the other controllers and start one without a key once with " + wrappingKeyRebindEnvVar + "=1: controllers without a key may then contend, and none of them can open what the key sealed (a rebind opens, re-seals and deletes nothing)"
 
 // wrappingKeyMismatchGuidance is logged beside a mismatch, outside any
 // scrubbed field, so the variable names stay readable.
-const wrappingKeyMismatchGuidance = "configure an active key the installation knows in APEXLOAD_WRAPPING_MASTER_KEY, APEXLOAD_WRAPPING_KEY_VAULT_KEY_ID or APEXLOAD_WRAPPING_KMS_KEY_ID; to rotate, first roll out the new key as APEXLOAD_WRAPPING_PREVIOUS_MASTER_KEY, APEXLOAD_WRAPPING_PREVIOUS_KEY_VAULT_KEY_ID or APEXLOAD_WRAPPING_PREVIOUS_KMS_KEY_ID, then make it active with the old key as previous; or, to adopt this key and lose what the old one sealed, stop the other controllers and start one once with " + wrappingKeyRebindEnvVar + "=1"
+const wrappingKeyMismatchGuidance = "configure an active key the installation knows in APEXLOAD_WRAPPING_MASTER_KEY, APEXLOAD_WRAPPING_KEY_VAULT_KEY_ID or APEXLOAD_WRAPPING_KMS_KEY_ID; to rotate, first roll out the new key as APEXLOAD_WRAPPING_PREVIOUS_MASTER_KEY, APEXLOAD_WRAPPING_PREVIOUS_KEY_VAULT_KEY_ID or APEXLOAD_WRAPPING_PREVIOUS_KMS_KEY_ID, then make it active with the old key as previous; only if the installation's key is gone (what it sealed is then already unreadable with this key), stop the other controllers and start one once with " + wrappingKeyRebindEnvVar + "=1 to record this key as the installation's key: a rebind opens, re-seals and deletes nothing"
 
 // installationKeyCanaryStore is the app_settings access the check needs.
 type installationKeyCanaryStore interface {
@@ -150,9 +230,12 @@ type installationKeyCanaryStore interface {
 	CompareAndSwapSetting(key, expected, value string) (bool, error)
 }
 
-// installationKeyCanaries is the stored set.
+// installationKeyCanaries is the stored set. Keyless, with no canary, is a
+// REBIND made by a controller with no wrapping key: controllers without one
+// may then contend over sealed data, and the first keyed check replaces it.
 type installationKeyCanaries struct {
 	Canaries []keywrap.WrappedKey `json:"canaries"`
+	Keyless  bool                 `json:"keyless,omitempty"`
 }
 
 // sealedDataProbe tries wrapper on data the installation already sealed; err
@@ -173,22 +256,44 @@ type sealedDataProbeResult struct {
 	// pinned-secret keys an evacuation journal nests. Like an ended run's
 	// token, they are evidence only when nothing opens.
 	retainedRefused int
-	receiptRefused  bool
+	// storedRefused counts the sampled wrapped data keys of the other stores
+	// (secrets, sessions, business keys, live tables, connection credentials)
+	// every configured key refused; evidence only when nothing opens.
+	storedRefused  int
+	receiptRefused bool
+	// evidenceSeen reports that an earlier probe of this process found
+	// sealed evidence (refused items) for the installation. The probe samples
+	// further rows of each store on every recheck, so a later check may
+	// happen to find no sealed item at all; once evidence was seen, only a
+	// key that opens something may record the first canary.
+	evidenceSeen bool
 	// activeUnusable counts active runs' tokens no configured key can open
 	// for a reason of the envelope (keywrap.ErrEnvelopeUnusable, as when the
 	// key that sealed them is refused): evidence against the keys when
 	// nothing opened. An ended run's is skipped.
 	activeUnusable int
+	// walkIncomplete reports that this process's walk of the stores has not
+	// yet read every store to its end: a key that opened nothing does not
+	// record the first canary until it has.
+	walkIncomplete bool
+	// unchecked counts the stored items the last complete walk skipped because
+	// opening them failed the same way sealedDataWindowFailureLimit times in a
+	// row (not an authentication failure, not a refusal): they are neither
+	// evidence nor opened, so a key that opened nothing is not verified.
+	unchecked int
 }
 
 // wrappingKeyCheckStatus is what a check that accepted the active key could
 // not do: previous keys whose canary is not recorded, and whether the set was
 // full. unverified is set while the controller contends without a completed
-// check (the transient grace).
+// check (the transient grace); walking while it does not contend because its
+// walk of the stores has not concluded (errInstallationWrappingKeyWalking, or
+// the keyless requirement check's walk).
 type wrappingKeyCheckStatus struct {
 	previousUnrecorded int
 	canarySetFull      bool
 	unverified         bool
+	walking            bool
 }
 
 // verifyInstallationWrappingKey is verifyInstallationWrappingKeyWithProbe
@@ -258,13 +363,26 @@ func verifyInstallationWrappingKeyStatus(ctx context.Context, store installation
 				if found.activeRefused > 0 {
 					return status, fmt.Errorf("%w: no configured key opens the sealed token of %d active run(s)", errInstallationWrappingKeyMismatch, found.activeRefused)
 				}
-				if runEvidence := found.staleRefused + found.retainedRefused + found.activeUnusable; found.opened == 0 && runEvidence > 0 {
-					// What a run sealed is evidence; the receipt key alone is not.
-					return status, fmt.Errorf("%w: %w (%d sealed item(s) of stored runs tried)", errInstallationWrappingKeyMismatch, errInstallationWrappingKeyUnverified, runEvidence)
+				if evidence := found.sealedEvidence(); found.opened == 0 && (evidence > 0 || found.evidenceSeen) {
+					// What a run or a store sealed is evidence; the receipt key
+					// alone is not.
+					if evidence == 0 {
+						return status, fmt.Errorf("%w: %w (this check sampled no sealed item, but an earlier check of this controller found sealed data none of which opened)", errInstallationWrappingKeyMismatch, errInstallationWrappingKeyUnverified)
+					}
+					return status, fmt.Errorf("%w: %w (%d sealed item(s) of stored runs and stores refused the configured keys, none opened)", errInstallationWrappingKeyMismatch, errInstallationWrappingKeyUnverified, evidence)
 				}
-				if found.staleRefused > 0 || found.retainedRefused > 0 || found.receiptRefused {
-					slog.Warn("the configured wrapping key cannot open some older sealed data of this installation (ended runs, runs' sealed secrets or evacuation journals, or the authoring receipt key); recording its canary",
-						"ended_run_tokens", found.staleRefused, "run_sealed_items", found.retainedRefused, "authoring_receipt_key", found.receiptRefused, "opened", found.opened)
+				// A key that opened nothing defines the installation only once
+				// every store was read to its end with nothing sealed found: a
+				// sample that happens to hold no sealed item proves nothing.
+				if found.opened == 0 && found.walkIncomplete {
+					return status, errInstallationWrappingKeyWalking
+				}
+				if found.opened == 0 && found.unchecked > 0 {
+					return status, fmt.Errorf("could not verify the wrapping key: %d sealed item(s) failed to open the same way at %d checks in a row and were skipped, and nothing else sealed was found", found.unchecked, sealedDataWindowFailureLimit)
+				}
+				if found.staleRefused > 0 || found.retainedRefused > 0 || found.storedRefused > 0 || found.receiptRefused {
+					slog.Warn("the configured wrapping key cannot open some older sealed data of this installation (ended runs, runs' sealed secrets or evacuation journals, stored secrets, sessions, business keys, live tables or connection credentials, or the authoring receipt key); recording its canary",
+						"ended_run_tokens", found.staleRefused, "run_sealed_items", found.retainedRefused, "stored_sealed_items", found.storedRefused, "authoring_receipt_key", found.receiptRefused, "opened", found.opened)
 				}
 			}
 			// Whether this swap or a concurrent writer's won, the next pass
@@ -322,13 +440,28 @@ func verifyInstallationWrappingKeyStatus(ctx context.Context, store installation
 // loadInstallationKeyCanaries reads the set, migrating a single canary of the
 // earlier format into it.
 func loadInstallationKeyCanaries(store installationKeyCanaryStore) (string, installationKeyCanaries, error) {
+	return loadInstallationKeyCanariesContext(context.Background(), store)
+}
+
+// contextSettingReader is a store whose settings reads end with a context.
+type contextSettingReader interface {
+	GetSettingContext(ctx context.Context, key string) (string, error)
+}
+
+// loadInstallationKeyCanariesContext is loadInstallationKeyCanaries whose
+// reads end with ctx when the store supports it.
+func loadInstallationKeyCanariesContext(ctx context.Context, store installationKeyCanaryStore) (string, installationKeyCanaries, error) {
+	getSetting := store.GetSetting
+	if reader, ok := store.(contextSettingReader); ok {
+		getSetting = func(key string) (string, error) { return reader.GetSettingContext(ctx, key) }
+	}
 	var set installationKeyCanaries
-	raw, err := store.GetSetting(installationWrappingKeyCanariesSetting)
+	raw, err := getSetting(installationWrappingKeyCanariesSetting)
 	if err != nil {
 		return "", set, fmt.Errorf("read the installation's key canaries: %w", err)
 	}
 	if strings.TrimSpace(raw) == "" {
-		legacy, err := store.GetSetting(installationWrappingKeyCanarySetting)
+		legacy, err := getSetting(installationWrappingKeyCanarySetting)
 		if err != nil {
 			return "", set, fmt.Errorf("read the installation key canary: %w", err)
 		}
@@ -347,7 +480,7 @@ func loadInstallationKeyCanaries(store installationKeyCanaryStore) (string, inst
 		if _, err := store.CompareAndSwapSetting(installationWrappingKeyCanariesSetting, "", string(encoded)); err != nil {
 			return "", set, fmt.Errorf("migrate the installation key canary: %w", err)
 		}
-		if raw, err = store.GetSetting(installationWrappingKeyCanariesSetting); err != nil {
+		if raw, err = getSetting(installationWrappingKeyCanariesSetting); err != nil {
 			return "", set, fmt.Errorf("read the installation's key canaries: %w", err)
 		}
 	}
@@ -405,11 +538,73 @@ func keyOpensACanary(ctx context.Context, key keywrap.KeyWrapper, canaries []key
 // installationSealedDataProbe tries wrapper (every configured key) on what
 // this installation already sealed: what stored continue-policy runs sealed
 // (storedRunSealedItems), active runs' tokens first, then every other item
-// newest run first, at most maxSealedDataProbes items, and the authoring
-// receipt credential key. A terminal run's token is retired with the run
-// (HA-16), so an ended run is evidence through its token only in rows written
-// before that, and otherwise through the sealed pinned secrets it keeps.
+// newest run first, at most maxSealedDataProbes items; a bounded sample of the
+// wrapped data keys of the other stores (storedSealedKeyEnvelopes), at most
+// maxStoredSealedProbes; and the authoring receipt credential key. A terminal
+// run's token is retired with the run (HA-16), so an ended run is evidence
+// through its token only in rows written before that, and otherwise through
+// the sealed pinned secrets it keeps. Only data keys are opened, never the
+// values they seal, and what opens is cleared at once.
+//
+// The store sample walks every store across probes (see advanceProbeWalk).
+// While a walk goes on with nothing opened and nothing sealed found (the
+// previous probe's result was walking), the runs' items and the receipt key
+// are tried only at the step that completes the walk: they do not change from
+// one step to the next, and decoding every stored run's record at each step
+// would cost the runner's lock for nothing.
 func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywrap.KeyWrapper) (found sealedDataProbeResult, err error) {
+	ctx, cancel := context.WithTimeout(ctx, sealedDataProbeTimeout)
+	defer cancel()
+	s.wrappingKey.mu.Lock()
+	// The walk that goes on at the walk's pace after evidence was first found
+	// (evidenceWalkPending) skips them likewise: they were tried at the first
+	// step of the walk, and are tried again at the step that completes it.
+	walking := s.wrappingKey.probeWalking || s.wrappingKey.evidenceWalkPending
+	// The windows are those of the failed probes before (a failed probe leaves
+	// them where they were): at the last allowed failure in a row, the items
+	// that fail are skipped instead.
+	skipFailing := s.wrappingKey.storedFailures >= sealedDataWindowFailureLimit-1
+	s.wrappingKey.mu.Unlock()
+	var sample storedSealedSample
+	sampled, storedFailed, skipped := false, false, 0
+	defer func() {
+		s.wrappingKey.mu.Lock()
+		defer s.wrappingKey.mu.Unlock()
+		// Evidence found by any probe of this process stays evidence, even when
+		// the probe then failed: a later window that happens to hold no sealed
+		// item must not let a key that opened nothing record the first canary
+		// (the walking sample changes on every recheck). Only a walk that reads
+		// every store to its end with no evidence clears it.
+		if found.sealedEvidence() > 0 || found.activeRefused > 0 {
+			if !s.wrappingKey.sealedEvidenceSeen && found.activeRefused == 0 && found.opened == 0 {
+				// Newly seen: the rest of the walk follows at the walk's pace
+				// (evidenceWalkPending). An active run's refused token refuses
+				// the key on its own, and is rechecked at the recheck interval.
+				s.wrappingKey.evidenceWalkPending = true
+			}
+			s.wrappingKey.sealedEvidenceSeen = true
+			s.wrappingKey.probeCycleEvidence = true
+		}
+		switch {
+		case err == nil:
+			s.wrappingKey.storedFailures = 0
+		case storedFailed:
+			s.wrappingKey.storedFailures++
+		}
+		// The walking windows move on only after a probe that completed: one
+		// that fails (a key service outage while opening the sample, a
+		// timeout) leaves them where they were, so the next probe samples the
+		// same windows instead of skipping them for a whole cycle.
+		if err == nil && sampled {
+			s.wrappingKey.advanceProbeWalk(sample, skipped)
+		}
+		found.evidenceSeen = s.wrappingKey.sealedEvidenceSeen
+		found.walkIncomplete = !s.wrappingKey.probeWalkComplete
+		found.unchecked = s.wrappingKey.probeLastUnchecked
+		if err == nil {
+			s.wrappingKey.probeWalking = found.opened == 0 && found.sealedEvidence() == 0 && !found.evidenceSeen && found.walkIncomplete
+		}
+	}()
 	// try reports whether every configured key refused the item, or whether
 	// it cannot be opened for a reason of its own (unusable: the key that
 	// sealed it is refused, or it lacks a binding).
@@ -428,13 +623,14 @@ func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywra
 			return false, false, err
 		}
 	}
-	if s.runner != nil {
-		s.runner.mu.RLock()
-		var items []runSealedItem
-		for _, test := range s.runner.tests {
-			items = append(items, storedRunSealedItems(test)...)
-		}
-		s.runner.mu.RUnlock()
+	stored, sample, err := s.storedSealedKeyEnvelopes(ctx, storedSealedSamplesPerSource)
+	if err != nil {
+		return found, err
+	}
+	sampled = true
+	settled := !walking || s.wrappingKey.probeWalkCompletes(sample)
+	if settled && s.runner != nil {
+		items := s.storedRunsSealedItems()
 		slices.SortFunc(items, func(a, b runSealedItem) int {
 			// Active runs' tokens first: only they refuse a key on their own.
 			if aActive, bActive := a.kind == runSealedActiveToken, b.kind == runSealedActiveToken; aActive != bActive {
@@ -471,7 +667,30 @@ func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywra
 			}
 		}
 	}
-	if s.store != nil {
+	for i, sealed := range stored {
+		if i >= maxStoredSealedProbes {
+			break
+		}
+		// An envelope unusable for a reason of its own is skipped, like a
+		// run's item other than an active token.
+		refused, _, err := try(sealed.wrapped, sealed.aad)
+		if err != nil {
+			if skipFailing {
+				// It failed this way at every probe of these windows: it is
+				// skipped, so the walk moves on, and counted as unchecked.
+				skipped++
+				slog.Warn("skipping a sealed item of the installation that failed to open at several checks in a row; it is neither opened nor evidence against the key",
+					"store", string(sealed.source), "checks", sealedDataWindowFailureLimit, "error", err)
+				continue
+			}
+			storedFailed = true
+			return found, err
+		}
+		if refused {
+			found.storedRefused++
+		}
+	}
+	if settled && s.store != nil {
 		raw, err := s.store.GetSetting(authoringReceiptCredentialKeySetting)
 		if err != nil {
 			return found, fmt.Errorf("read the authoring receipt credential key: %w", err)
@@ -486,6 +705,70 @@ func (s *Server) installationSealedDataProbe(ctx context.Context, wrapper keywra
 		}
 	}
 	return found, nil
+}
+
+// storedRunsSealedItems lists what every stored run sealed
+// (storedRunSealedItems), under the runner's read lock.
+func (s *Server) storedRunsSealedItems() []runSealedItem {
+	if s.runner == nil {
+		return nil
+	}
+	s.runner.mu.RLock()
+	defer s.runner.mu.RUnlock()
+	var items []runSealedItem
+	for _, test := range s.runner.tests {
+		items = append(items, storedRunSealedItems(test)...)
+	}
+	return items
+}
+
+// probeWalkCompletes reports whether a probe that completes with sample
+// completes the current walk (advanceProbeWalk).
+func (c *wrappingKeyCheck) probeWalkCompletes(sample storedSealedSample) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !sample.walkable {
+		return true
+	}
+	ended := len(c.probeEnded)
+	for _, source := range sample.ended {
+		if !c.probeEnded[source] {
+			ended++
+		}
+	}
+	return ended >= storage.SealedKeySampleStores
+}
+
+// advanceProbeWalk records a completed probe's step of the walk (the caller
+// holds c.mu): its cursors, the stores whose end it reached, and the items it
+// skipped. A walk starts with no cursors (at the beginning of every store) and
+// is complete once every store has reached its end since it started (a store
+// that ends early starts over and is read again meanwhile); with no store
+// sampler there is nothing to walk. When a walk completes, the next starts
+// over from the beginning of every store, the probe walk counts as complete
+// for the rest of the process (probeWalkComplete), what it skipped is
+// remembered (probeLastUnchecked), the fast pace after evidence ends
+// (evidenceWalkPending), and evidence seen earlier is forgotten if this walk
+// found none (the unreadable items were removed).
+func (c *wrappingKeyCheck) advanceProbeWalk(sample storedSealedSample, skipped int) {
+	c.sampleCursors = sample.next
+	c.probeCycleUnchecked += skipped
+	if c.probeEnded == nil {
+		c.probeEnded = map[storage.SealedKeySource]bool{}
+	}
+	for _, source := range sample.ended {
+		c.probeEnded[source] = true
+	}
+	if sample.walkable && len(c.probeEnded) < storage.SealedKeySampleStores {
+		return
+	}
+	c.probeWalkComplete = true
+	c.evidenceWalkPending = false
+	c.probeLastUnchecked = c.probeCycleUnchecked
+	if !c.probeCycleEvidence {
+		c.sealedEvidenceSeen = false
+	}
+	c.sampleCursors, c.probeEnded, c.probeCycleEvidence, c.probeCycleUnchecked = nil, nil, false, 0
 }
 
 // runSealedItemKind is how the probe counts an item of a stored run.
@@ -583,6 +866,108 @@ func storedRunSealedItems(test *ManagedTest) []runSealedItem {
 	return items
 }
 
+// installationSealedKeySampler is the read the probe makes of the stores
+// that keep data keys wrapped by the installation's key.
+type installationSealedKeySampler interface {
+	SampleSealedKeys(ctx context.Context, request storage.SealedKeySampleRequest) (storage.SealedKeySampleSet, error)
+}
+
+// storedSealedEnvelope is one wrapped data key of a store and its binding.
+type storedSealedEnvelope struct {
+	source  storage.SealedKeySource
+	wrapped keywrap.WrappedKey
+	aad     []byte
+}
+
+// storedSealedSample is where a store sample leaves the probe's walk: the
+// cursors the next sample resumes at, the stores whose end it reached, and
+// whether there is a store sampler at all (with none there is nothing to
+// walk).
+type storedSealedSample struct {
+	next     storage.SealedKeySampleCursors
+	ended    []storage.SealedKeySource
+	walkable bool
+}
+
+// storedSealedKeyEnvelopes reads at most perSource wrapped data keys of each
+// store the installation's key wrapper seals besides runs, from bounded
+// windows of the store's rows (see storage.SampleSealedKeys; the walking
+// windows are sealedDataWalkWindow rows), each with the binding its store
+// seals it with. Each call resumes walking the stores where this controller's
+// previous completed probe stopped, and returns where the next one resumes,
+// which the probe records only once it has tried every envelope (a probe that
+// fails, as on a key service outage, samples the same windows again), so
+// successive checks see every row. A sample that cannot be decoded, or whose
+// store this build does not know, is left out. Nothing is opened here.
+func (s *Server) storedSealedKeyEnvelopes(ctx context.Context, perSource int) (envelopes []storedSealedEnvelope, walk storedSealedSample, err error) {
+	sampler, ok := s.store.(installationSealedKeySampler)
+	if !ok || sampler == nil {
+		return nil, walk, nil
+	}
+	s.wrappingKey.mu.Lock()
+	cursors := s.wrappingKey.sampleCursors
+	s.wrappingKey.mu.Unlock()
+	sampled, err := sampler.SampleSealedKeys(ctx, storage.SealedKeySampleRequest{PerSource: perSource, Cursors: cursors, WalkWindow: s.wrappingKey.walkRows()})
+	if err != nil {
+		return nil, walk, fmt.Errorf("read the installation's sealed stores: %w", err)
+	}
+	envelopes = make([]storedSealedEnvelope, 0, len(sampled.Samples))
+	for _, sample := range sampled.Samples {
+		if envelope, ok := storedSealedKeyEnvelope(sample); ok {
+			envelopes = append(envelopes, envelope)
+		}
+	}
+	return envelopes, storedSealedSample{next: sampled.Cursors, ended: sampled.Ended, walkable: true}, nil
+}
+
+// storedSealedKeyEnvelope is sample's wrapped key and the binding its store
+// seals it with: the same as each store's own open uses.
+func storedSealedKeyEnvelope(sample storage.SealedKeySample) (storedSealedEnvelope, bool) {
+	envelope := storedSealedEnvelope{source: sample.Source}
+	wrappedJSON := sample.Wrapped
+	switch sample.Source {
+	case storage.SealedKeyProjectSecret:
+		envelope.aad = secretstore.SecretKeyAAD(sample.ID, sample.Name)
+	case storage.SealedKeyApplicationSecret:
+		envelope.aad = secretstore.SecretKeyAAD(storage.ApplicationSecretScopeID(sample.ID), sample.Name)
+	case storage.SealedKeyProtectedSourceSession:
+		envelope.aad = secretstore.ProtectedSourceSessionKeyAAD(sample.ID, sample.ProjectID, sample.Actor, sample.ExpiresAt)
+	case storage.SealedKeyBusinessKey:
+		envelope.aad = businessKeyAAD(sample.ID)
+	case storage.SealedKeyRunLiveTable, storage.SealedKeyProjectLiveTable:
+		// The sample is the "key" member of the table's seed metadata
+		// (liveTablePrivateMetadata.Key).
+		envelope.aad = liveTableKeyAAD(sample.ID)
+	case storage.SealedKeyClusterConnection:
+		kind, ok := map[string]clusterCredentialKind{
+			storage.SealedKeyClientSecret:  clusterCredentialAADClientSecret,
+			storage.SealedKeyStaticToken:   clusterCredentialStaticToken,
+			storage.SealedKeyAWSSecretKey:  clusterCredentialAWSSecretKey,
+			storage.SealedKeyAWSExternalID: clusterCredentialAWSExternalID,
+		}[sample.Name]
+		if !ok {
+			return envelope, false
+		}
+		envelope.aad = clusterCredentialAAD(sample.ID, kind)
+	case storage.SealedKeyCloudConnection:
+		kind, ok := map[string]cloudCredentialKind{
+			storage.SealedKeyClientSecret:  cloudCredentialAzureClientSecret,
+			storage.SealedKeyAWSSecretKey:  cloudCredentialAWSSecretKey,
+			storage.SealedKeyAWSExternalID: cloudCredentialAWSExternalID,
+		}[sample.Name]
+		if !ok {
+			return envelope, false
+		}
+		envelope.aad = cloudCredentialAAD(sample.ID, kind)
+	default:
+		return envelope, false
+	}
+	if json.Unmarshal([]byte(wrappedJSON), &envelope.wrapped) != nil || strings.TrimSpace(envelope.wrapped.Ciphertext) == "" {
+		return envelope, false
+	}
+	return envelope, true
+}
+
 // wrappingKeyCheck is this controller's verification state, read by
 // readiness.
 type wrappingKeyCheck struct {
@@ -595,10 +980,12 @@ type wrappingKeyCheck struct {
 	// one rebinds.
 	rebindSet  bool
 	rebindUsed bool
-	// recheck, when set, replaces wrappingKeyCheckMismatchRetry, and grace
-	// wrappingKeyCheckTransientGrace (tests only).
-	recheck time.Duration
-	grace   time.Duration
+	// recheck, when set, replaces wrappingKeyCheckMismatchRetry, grace
+	// wrappingKeyCheckTransientGrace, and requirement
+	// wrappingKeyRequirementTimeout (tests only).
+	recheck     time.Duration
+	grace       time.Duration
+	requirement time.Duration
 	// status is what the latest accepting check could not record, or that
 	// the controller contends unverified; retrying is set while the
 	// background recheck of it runs.
@@ -614,6 +1001,87 @@ type wrappingKeyCheck struct {
 	// recheck saw while this controller led: like the periodic check, it
 	// degrades readiness and leaves leadership alone.
 	refusedWhileLeading error
+	// keylessWatching is set while watchKeylessInstallation runs.
+	keylessWatching bool
+	// sampleCursors is where the next store sample of the sealed-data probe
+	// resumes walking each store (storage.SampleSealedKeys). probeEnded lists
+	// the stores the current walk has read to their end, probeCycleEvidence
+	// and probeCycleUnchecked what it found and skipped; probeWalkComplete is
+	// set once a walk of this process completed, and probeLastUnchecked is
+	// what the last complete walk skipped (advanceProbeWalk). probeWalking is
+	// set while the previous probe's result was a walk going on with nothing
+	// found; storedFailures counts the probes in a row that failed opening a
+	// stored item of the same windows.
+	sampleCursors       storage.SealedKeySampleCursors
+	probeEnded          map[storage.SealedKeySource]bool
+	probeCycleEvidence  bool
+	probeCycleUnchecked int
+	probeWalkComplete   bool
+	probeLastUnchecked  int
+	probeWalking        bool
+	storedFailures      int
+	// walkWindow and walkPause, when set, replace sealedDataWalkWindow and
+	// sealedDataWalkPause (tests only).
+	walkWindow int
+	walkPause  time.Duration
+	// keylessCursors and keylessEnded are the walk of a controller with no
+	// wrapping key (installationRequiresWrappingKey): where its next store
+	// sample resumes, and the stores it has walked to the end since the walk
+	// began.
+	keylessCursors storage.SealedKeySampleCursors
+	keylessEnded   map[storage.SealedKeySource]bool
+	// sealedEvidenceSeen is set once a probe of this process found sealed
+	// evidence (sealedDataProbeResult.evidenceSeen), until a later walk of
+	// every store finds none.
+	sealedEvidenceSeen bool
+	// evidenceWalkPending is set when a probe finds sealed evidence that was
+	// not seen before (and no active run's token refused the keys), until the
+	// walk in progress completes (advanceProbeWalk): meanwhile a refused key's
+	// rechecks follow one another sealedDataWalkPause apart, not every recheck
+	// interval, so a correct key whose data lies deep in a large store is
+	// accepted once the walk reaches it, not hours later (evidenceWalking).
+	evidenceWalkPending bool
+}
+
+// evidenceWalking reports whether the walk in progress when sealed evidence
+// was first found has not completed yet (evidenceWalkPending).
+func (c *wrappingKeyCheck) evidenceWalking() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.evidenceWalkPending
+}
+
+func (c *wrappingKeyCheck) walkRows() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.walkWindow > 0 {
+		return c.walkWindow
+	}
+	return sealedDataWalkWindow
+}
+
+func (c *wrappingKeyCheck) walkStepPause() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.walkPause > 0 {
+		return c.walkPause
+	}
+	return sealedDataWalkPause
+}
+
+// setWalking records whether the controller does not contend because its walk
+// of the stores goes on (wrappingKeyCheckStatus.walking).
+func (c *wrappingKeyCheck) setWalking(walking bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.status.walking = walking
+}
+
+// sealedEvidence counts the probe's refused sealed items that are evidence
+// against the configured keys when nothing opens (the receipt key alone is
+// not).
+func (r sealedDataProbeResult) sealedEvidence() int {
+	return r.staleRefused + r.retainedRefused + r.activeUnusable + r.storedRefused
 }
 
 // leadingRefusal is the refusal the background recheck saw while leading,
@@ -681,6 +1149,8 @@ func (c *wrappingKeyCheck) accept() {
 // kind once.
 func wrappingKeyCondition(err error) string {
 	switch {
+	case errors.Is(err, errInstallationWrappingKeyMissing):
+		return "missing"
 	case errors.Is(err, errInstallationWrappingKeyRefused):
 		return "refused"
 	case errors.Is(err, errInstallationWrappingKeyUnverified):
@@ -755,6 +1225,15 @@ func (c *wrappingKeyCheck) mismatchRetry() time.Duration {
 	return wrappingKeyCheckMismatchRetry
 }
 
+func (c *wrappingKeyCheck) requirementTimeout() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.requirement > 0 {
+		return c.requirement
+	}
+	return wrappingKeyRequirementTimeout
+}
+
 func (c *wrappingKeyCheck) transientGrace() time.Duration {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -773,6 +1252,8 @@ func (c *wrappingKeyCheck) transientGrace() time.Duration {
 // wrappingKeyCheckTransientGrace of such failures in a row, with no mismatch
 // seen, the controller goes on unverified. A rebind requested with
 // APEXLOAD_WRAPPING_KEY_REBIND applies until a check of the process completes.
+// A controller with no wrapping key is judged by
+// awaitInstallationWithoutWrappingKey.
 func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 	if s == nil {
 		return true
@@ -784,9 +1265,10 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 		<-ctx.Done()
 		return false
 	}
-	if s.runner == nil || s.runner.continuityKeyWrapper == nil {
+	if s.runner == nil {
 		return true
 	}
+	keyless := s.runner.continuityKeyWrapper == nil
 	// Once the installation refuses this controller's key (a background
 	// recheck), the controller does not contend again until a check passes.
 	// The gate has no side effect: the leader consults it too (recovery,
@@ -798,7 +1280,11 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 	// a rotation that stepped down, a renewal outage, a recovery failure) with
 	// no other controller after it is not one. (The periodic check never
 	// blocks contention.)
-	s.leadership.setContendGate(func() bool { return s.wrappingKey.mismatchError() == nil })
+	// A walk of the stores that has not concluded keeps the controller from
+	// contending too (it is set only while this wait goes on).
+	s.leadership.setContendGate(func() bool {
+		return s.wrappingKey.mismatchError() == nil && !s.wrappingKey.checkStatus().walking
+	})
 	s.leadership.setLeadingRefusalHooks(
 		func() bool { return s.wrappingKey.leadingRefusal() != nil },
 		s.wrappingKey.promoteLeadingRefusal)
@@ -811,11 +1297,14 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 	s.wrappingKey.rebindSet = requested
 	rebind := requested && !s.wrappingKey.rebindUsed
 	s.wrappingKey.mu.Unlock()
+	if keyless {
+		return s.awaitInstallationWithoutWrappingKey(ctx, store, rebind)
+	}
 	if requested {
 		slog.Warn("the installation's wrapping key canaries will be replaced by one for this controller's key; stop the other controllers first, and unset the variable once this controller has started", "env", wrappingKeyRebindEnvVar)
 	}
 	var transientSince time.Time
-	mismatchSeen := false
+	mismatchSeen, walkReported := false, false
 	delay := time.Second
 	reported := ""
 	var refusedWait time.Duration
@@ -845,8 +1334,21 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 			return true
 		}
 		wait := delay
-		if errors.Is(err, errInstallationWrappingKeyMismatch) {
+		switch {
+		case errors.Is(err, errInstallationWrappingKeyWalking):
+			// The first canary waits for the walk of every store: the
+			// controller does not contend meanwhile (readiness says so), and
+			// the next step follows shortly. Each step is a completed read.
+			transientSince = time.Time{}
+			s.wrappingKey.setWalking(true)
+			if !walkReported {
+				slog.Info("the configured wrapping key opened none of the sealed data sampled so far, and none was found: reading every store of the installation before recording the first wrapping key canary and contending for execution leadership")
+				walkReported = true
+			}
+			wait = s.wrappingKey.walkStepPause()
+		case errors.Is(err, errInstallationWrappingKeyMismatch):
 			mismatchSeen, transientSince = true, time.Time{}
+			s.wrappingKey.setWalking(false)
 			s.wrappingKey.record(err)
 			refused := errors.Is(err, errInstallationWrappingKeyRefused)
 			if condition := wrappingKeyCondition(err); condition != reported {
@@ -864,12 +1366,19 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 				reported = condition
 			}
 			wait = s.wrappingKey.mismatchRetry()
+			if errors.Is(err, errInstallationWrappingKeyUnverified) && s.wrappingKey.evidenceWalking() {
+				// Sealed data none of which opened was just found: the rest of
+				// the walk follows at the walk's pace, so a key whose data lies
+				// further on in a large store is accepted once the walk reaches
+				// it; after that walk, the recheck interval applies.
+				wait = s.wrappingKey.walkStepPause()
+			}
 			if refused {
 				// A refusal may last (a key pending deletion); back off.
 				refusedWait = min(max(2*refusedWait, wait), wrappingKeyRecheckMaxWait*wait)
 				wait = refusedWait
 			}
-		} else {
+		default:
 			if transientSince.IsZero() {
 				transientSince = time.Now()
 			}
@@ -901,6 +1410,293 @@ func (s *Server) awaitInstallationWrappingKey(ctx context.Context) bool {
 			return false
 		case <-timer.C:
 		}
+	}
+}
+
+// keylessInstallationCanaries is the set a rebind made without a wrapping key
+// stores: no canary, and controllers without a key may contend.
+const keylessInstallationCanaries = `{"canaries":[],"keyless":true}`
+
+// installationRequiresWrappingKey reports why a controller with no wrapping
+// key must not contend ("" when it may): the installation has key canaries,
+// or, with none and not marked keyless, holds sealed data (what stored runs
+// sealed, or a wrapped data key of another store). One sealed item is enough,
+// so each store sample stops at the first store holding one. The stores are
+// walked across calls like the keyed probe's sample (storage.SampleSealedKeys):
+// each call reads the next windows of each store, resuming where the previous
+// call stopped, and "no requirement" is concluded only once every store has
+// been walked to its end with nothing sealed found; until then walking is
+// set (and the reason is ""), and the caller checks again. The walking
+// windows are sealedDataWalkWindow rows. What stored runs sealed is counted
+// at the first step of a walk and at the step that completes it, not at the
+// steps between (decoding every stored run's record takes the runner's lock).
+// A call that finds a requirement starts the walk over, and a failed call
+// leaves it where it was. With canariesOnly it reads only the canaries, and
+// never walks. Each
+// call ends after the requirement timeout (wrappingKeyRequirementTimeout), an
+// error the callers retry like any other failed read.
+func (s *Server) installationRequiresWrappingKey(ctx context.Context, store installationKeyCanaryStore, canariesOnly bool) (reason string, walking bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, s.wrappingKey.requirementTimeout())
+	defer cancel()
+	_, set, err := loadInstallationKeyCanariesContext(ctx, store)
+	if err != nil {
+		return "", false, err
+	}
+	if len(set.Canaries) > 0 {
+		return fmt.Sprintf("the installation has %d wrapping key canaries", len(set.Canaries)), false, nil
+	}
+	if set.Keyless || canariesOnly {
+		return "", false, nil
+	}
+	runsSealed := func() string {
+		if items := len(s.storedRunsSealedItems()); items > 0 {
+			s.wrappingKey.restartKeylessWalk()
+			return fmt.Sprintf("stored runs hold %d sealed item(s)", items)
+		}
+		return ""
+	}
+	s.wrappingKey.mu.Lock()
+	cursors := s.wrappingKey.keylessCursors
+	inProgress := s.wrappingKey.keylessEnded != nil
+	s.wrappingKey.mu.Unlock()
+	if !inProgress {
+		if reason := runsSealed(); reason != "" {
+			return reason, false, nil
+		}
+	}
+	sampler, ok := s.store.(installationSealedKeySampler)
+	if !ok || sampler == nil {
+		return "", false, nil
+	}
+	sampled, err := sampler.SampleSealedKeys(ctx, storage.SealedKeySampleRequest{PerSource: 1, First: true, Cursors: cursors, WalkWindow: s.wrappingKey.walkRows()})
+	if err != nil {
+		return "", false, fmt.Errorf("read the installation's sealed stores: %w", err)
+	}
+	if len(sampled.Samples) > 0 {
+		// Any wrapped key counts, even one this build could not decode: the
+		// row was sealed under a key.
+		s.wrappingKey.restartKeylessWalk()
+		return fmt.Sprintf("the %s store holds sealed data", strings.ReplaceAll(string(sampled.Samples[0].Source), "_", " ")), false, nil
+	}
+	s.wrappingKey.mu.Lock()
+	s.wrappingKey.keylessCursors = sampled.Cursors
+	if s.wrappingKey.keylessEnded == nil {
+		s.wrappingKey.keylessEnded = map[storage.SealedKeySource]bool{}
+	}
+	for _, source := range sampled.Ended {
+		s.wrappingKey.keylessEnded[source] = true
+	}
+	complete := len(s.wrappingKey.keylessEnded) >= storage.SealedKeySampleStores
+	if complete {
+		// Every store was walked to its end: the walk is complete, and a later
+		// call starts it over.
+		s.wrappingKey.keylessCursors, s.wrappingKey.keylessEnded = nil, nil
+	}
+	s.wrappingKey.mu.Unlock()
+	if !complete {
+		return "", true, nil
+	}
+	if inProgress {
+		// A run may have sealed something since the walk's first step.
+		if reason := runsSealed(); reason != "" {
+			return reason, false, nil
+		}
+	}
+	return "", false, nil
+}
+
+// restartKeylessWalk starts the walk of installationRequiresWrappingKey over
+// from the beginning of every store.
+func (c *wrappingKeyCheck) restartKeylessWalk() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.keylessCursors, c.keylessEnded = nil, nil
+}
+
+// markInstallationKeyless applies a rebind requested by a controller with no
+// wrapping key: the canaries are replaced by keylessInstallationCanaries. It
+// reports whether the set is keyless now.
+func markInstallationKeyless(store installationKeyCanaryStore) (bool, error) {
+	raw, set, err := loadInstallationKeyCanaries(store)
+	if err != nil {
+		return false, err
+	}
+	if set.Keyless && len(set.Canaries) == 0 {
+		return true, nil
+	}
+	swapped, err := store.CompareAndSwapSetting(installationWrappingKeyCanariesSetting, raw, keylessInstallationCanaries)
+	if err != nil {
+		return false, fmt.Errorf("record the installation as keyless: %w", err)
+	}
+	return swapped, nil
+}
+
+// awaitInstallationWithoutWrappingKey is awaitInstallationWrappingKey for a
+// controller with no wrapping key: it waits, reporting the mismatch
+// (errInstallationWrappingKeyMissing), while the installation requires a key
+// (installationRequiresWrappingKey), and returns true once a check completes
+// that finds it does not: one whose walk of every store to its end found
+// nothing sealed. The walk's steps follow one another sealedDataWalkPause
+// apart (each a bounded read of each store), so an installation with large
+// stores takes longer to conclude; readiness is not ready meanwhile
+// (wrappingKeyCheckStatus.walking), so a rolling update waits for it. Nothing
+// persists the conclusion: every start walks again (a persisted keyless
+// conclusion would have to be invalidated by every writer of sealed data). A
+// requirement found is rechecked every recheck interval, the walk starting
+// over. A check that cannot be made is
+// retried and never
+// lets the controller contend (fail closed); after
+// wrappingKeyCheckTransientGrace of failures with no requirement seen,
+// readiness reports errInstallationWrappingKeyRequirementUnknown. rebind (a
+// rebind requested for this start) marks the installation keyless first.
+// Once contending, watchKeylessInstallation keeps checking.
+func (s *Server) awaitInstallationWithoutWrappingKey(ctx context.Context, store installationKeyCanaryStore, rebind bool) bool {
+	if rebind {
+		slog.Warn("this controller has no wrapping key: the installation's wrapping key canaries will be removed and controllers without a key allowed to contend; what the installation's key sealed cannot be opened by them. Stop the other controllers first, and unset the variable once this controller has started", "env", wrappingKeyRebindEnvVar)
+	}
+	var transientSince time.Time
+	requirementSeen, unknownReported, walkReported := false, false, false
+	delay := time.Second
+	for {
+		wait := delay
+		var err error
+		if rebind {
+			var marked bool
+			if marked, err = markInstallationKeyless(store); err == nil && marked {
+				rebind = false
+				s.wrappingKey.mu.Lock()
+				s.wrappingKey.rebindUsed = true
+				s.wrappingKey.mu.Unlock()
+				slog.Warn("marked the installation keyless: controllers without a wrapping key may contend", "env", wrappingKeyRebindEnvVar)
+			}
+		}
+		reason, walking := "", false
+		if err == nil && !rebind {
+			reason, walking, err = s.installationRequiresWrappingKey(ctx, store, false)
+		}
+		switch {
+		case err == nil && walking:
+			// The walk goes on after a short pause: each step is a bounded
+			// read, and the controller does not contend until it ends. A
+			// recorded unknown requirement stays until the walk concludes.
+			transientSince = time.Time{}
+			s.wrappingKey.setWalking(true)
+			if !walkReported {
+				slog.Info("this controller has no wrapping key: checking every store of the installation for sealed data before contending for execution leadership")
+				walkReported = true
+			}
+			wait = s.wrappingKey.walkStepPause()
+		case err != nil || rebind:
+			if transientSince.IsZero() {
+				transientSince = time.Now()
+			}
+			switch {
+			case err != nil && !requirementSeen && !rebind && time.Since(transientSince) >= s.wrappingKey.transientGrace():
+				// Fail closed: without the key this controller could open
+				// nothing an installation that uses one sealed, and it cannot
+				// tell. It keeps checking and contends once a check completes.
+				s.wrappingKey.record(fmt.Errorf("%w: %w", errInstallationWrappingKeyRequirementUnknown, err))
+				if !unknownReported {
+					slog.Error("refusing execution leadership: this controller has no wrapping key and could not check whether this installation uses one; it contends once a check completes",
+						"error", err, "remediation", "restore the database's responsiveness, or configure the installation's wrapping key on this controller")
+					unknownReported = true
+				}
+			case err != nil:
+				slog.Warn("could not check whether this installation uses a wrapping key yet", "error", err)
+			}
+			delay = min(2*delay, 10*time.Second)
+		case reason == "":
+			if requirementSeen || unknownReported {
+				slog.Info("this installation does not require a wrapping key; contending for execution leadership")
+			}
+			s.wrappingKey.setWalking(false)
+			s.wrappingKey.accept()
+			s.watchKeylessInstallation(ctx, store)
+			return true
+		default:
+			transientSince = time.Time{}
+			mismatch := fmt.Errorf("%w: %w (%s)", errInstallationWrappingKeyMismatch, errInstallationWrappingKeyMissing, reason)
+			s.wrappingKey.setWalking(false)
+			s.wrappingKey.recordMismatch(mismatch)
+			if !requirementSeen {
+				slog.Error("refusing execution leadership: this controller has no wrapping key",
+					"error", boundedtext.TruncateUTF8(scrub.Value(mismatch.Error(), scrub.Policy{}), 2048),
+					"remediation", wrappingKeyMissingGuidance)
+			}
+			requirementSeen = true
+			wait = s.wrappingKey.mismatchRetry()
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return false
+		case <-timer.C:
+		}
+	}
+}
+
+// watchKeylessInstallation checks, in the background while ctx lasts, every
+// recheck interval, whether a controller with no wrapping key that contends
+// may still: once the installation records a canary (a keyed controller's
+// first check), the mismatch is recorded, so the controller does not contend
+// again, and a leading controller steps down. A rebind without a key that
+// marks the installation keyless again lets it contend. Read failures are
+// retried at the next interval.
+func (s *Server) watchKeylessInstallation(ctx context.Context, store installationKeyCanaryStore) {
+	s.wrappingKey.mu.Lock()
+	if s.wrappingKey.keylessWatching {
+		s.wrappingKey.mu.Unlock()
+		return
+	}
+	s.wrappingKey.keylessWatching = true
+	s.wrappingKey.mu.Unlock()
+	done := func() {
+		s.wrappingKey.mu.Lock()
+		s.wrappingKey.keylessWatching = false
+		s.wrappingKey.mu.Unlock()
+	}
+	started := s.launchBackground(func() {
+		defer done()
+		interval := s.wrappingKey.mismatchRetry()
+		for {
+			timer := time.NewTimer(interval)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			reason, _, err := s.installationRequiresWrappingKey(ctx, store, true)
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				slog.Warn("could not recheck whether this installation uses a wrapping key; it is retried", "error", err)
+				continue
+			}
+			blocked := errors.Is(s.wrappingKey.mismatchError(), errInstallationWrappingKeyMissing)
+			if reason == "" {
+				if blocked {
+					slog.Info("this installation no longer requires a wrapping key; contending for execution leadership again")
+					s.wrappingKey.accept()
+				}
+				continue
+			}
+			if !blocked {
+				mismatch := fmt.Errorf("%w: %w (%s)", errInstallationWrappingKeyMismatch, errInstallationWrappingKeyMissing, reason)
+				s.wrappingKey.recordMismatch(mismatch)
+				slog.Error("the installation now uses a wrapping key, and this controller has none; it does not contend for execution leadership",
+					"error", boundedtext.TruncateUTF8(scrub.Value(mismatch.Error(), scrub.Policy{}), 2048),
+					"remediation", wrappingKeyMissingGuidance)
+			}
+			// On every check, not only the first: a term acquired while the
+			// mismatch was being recorded is given up at the next one.
+			s.stepDownForWrappingKeyMismatch()
+		}
+	})
+	if !started {
+		done()
 	}
 }
 
@@ -942,7 +1738,7 @@ func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store insta
 	started := s.launchBackground(func() {
 		defer done()
 		interval := s.wrappingKey.mismatchRetry()
-		wait := interval
+		wait, backoff := interval, interval
 		for {
 			timer := time.NewTimer(wait)
 			select {
@@ -951,13 +1747,26 @@ func (s *Server) recheckInstallationWrappingKey(ctx context.Context, store insta
 				return
 			case <-timer.C:
 			}
-			wait = min(2*wait, wrappingKeyRecheckMaxWait*interval)
 			unverified := s.wrappingKey.checkStatus().unverified
 			var probe sealedDataProbe
 			if unverified {
 				probe = s.installationSealedDataProbe
 			}
 			status, err := verifyInstallationWrappingKeyStatus(ctx, store, s.runner.continuityKeyWrapper, rebind, probe)
+			if errors.Is(err, errInstallationWrappingKeyWalking) {
+				// The probe's walk goes on (the controller contends unverified
+				// meanwhile): its next step follows shortly, without backing off.
+				wait = s.wrappingKey.walkStepPause()
+				continue
+			}
+			if errors.Is(err, errInstallationWrappingKeyUnverified) && s.wrappingKey.evidenceWalking() {
+				// As at start-up: the walk after sealed evidence was first found
+				// goes on at the walk's pace, without backing off.
+				wait = s.wrappingKey.walkStepPause()
+			} else {
+				backoff = min(2*backoff, wrappingKeyRecheckMaxWait*interval)
+				wait = backoff
+			}
 			if rebind && (err == nil || (errors.Is(err, errInstallationWrappingKeyMismatch) && !errors.Is(err, errInstallationWrappingKeyRefused))) {
 				// The check completed: the rebind has had its one chance.
 				rebind = false

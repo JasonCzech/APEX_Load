@@ -73,6 +73,10 @@ type liveTableSeedManifest struct {
 	Columns  []string                         `json:"columns"`
 	Rows     []livetable.Row                  `json:"rows"`
 }
+
+// liveTablePrivateMetadata is a live table's stored seed metadata. Key must
+// stay ahead of Seed: the wrapping-key probe reads only a prefix of the stored
+// value (storage.SampleSealedKeys).
 type liveTablePrivateMetadata struct {
 	Version int                 `json:"version"`
 	Key     *keywrap.WrappedKey `json:"key,omitempty"`

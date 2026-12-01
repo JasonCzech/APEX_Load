@@ -91,6 +91,11 @@ func exerciseExecutionPlanTimestampPrecisionAPI(t *testing.T, server *Server, st
 			t.Fatalf("CAS calls = %d, want %d", len(writes.writes), wantWrites)
 		}
 		for _, intended := range writes.writes {
+			if intended.Status == "running" {
+				// The abandonment marker a rollback writes first is not a
+				// terminal transition.
+				continue
+			}
 			if intended.CompletedAt == nil || intended.CompletedAt.Location() != time.UTC {
 				t.Fatalf("terminal completed_at = %v, want a UTC timestamp", intended.CompletedAt)
 			}
@@ -192,7 +197,9 @@ func exerciseExecutionPlanTimestampPrecisionAPI(t *testing.T, server *Server, st
 				if !errors.Is(err, errExecutionPlanRunConflict) || errors.Is(err, errExecutionPlanRunCommitUnknown) {
 					t.Fatalf("rollback should retain the initial conflict and reconcile its lost terminal reply: %v", err)
 				}
-				requireWrites(t, writes, "failed", 2)
+				// The rejected final transition, the abandonment marker, and
+				// the rollback.
+				requireWrites(t, writes, "failed", 3)
 			} else {
 				if err != nil {
 					t.Fatalf("recover parallel completion after its reply was lost: %v", err)

@@ -933,6 +933,29 @@ func (s *Server) metadataStoreReadiness(ctx context.Context) SystemReadinessChec
 			Details: details,
 		}
 	}
+	if errors.Is(s.wrappingKey.mismatchError(), errInstallationWrappingKeyMissing) {
+		// This controller has no wrapping key, and the installation uses one
+		// (key canaries, or sealed data): it could open nothing sealed, and
+		// refuses execution leadership.
+		details["reason"] = "wrapping_key_missing"
+		return SystemReadinessCheck{
+			Name:    "metadata_store",
+			Status:  readinessStatusNotReady,
+			Message: "this controller has no wrapping key, but this installation uses one; see the controller log" + rebindNote,
+			Details: details,
+		}
+	}
+	if errors.Is(s.wrappingKey.mismatchError(), errInstallationWrappingKeyRequirementUnknown) {
+		// This controller has no wrapping key and could not check whether the
+		// installation uses one: it does not contend until a check completes.
+		details["reason"] = "wrapping_key_requirement_unknown"
+		return SystemReadinessCheck{
+			Name:    "metadata_store",
+			Status:  readinessStatusNotReady,
+			Message: "this controller has no wrapping key and could not check whether this installation uses one; it does not contend until a check completes; see the controller log" + rebindNote,
+			Details: details,
+		}
+	}
 	if s.wrappingKey.mismatchError() != nil {
 		// Encrypted records sealed by the other controllers cannot be opened
 		// here, and this controller refuses execution leadership.
@@ -944,9 +967,28 @@ func (s *Server) metadataStoreReadiness(ctx context.Context) SystemReadinessChec
 			Details: details,
 		}
 	}
+	status := s.wrappingKey.checkStatus()
+	if status.walking {
+		// The controller does not contend until its walk of every store
+		// concludes: a check in progress, not a refusal. Not ready, so a
+		// rolling update waits for it instead of terminating the controllers
+		// that lead (or may) while the new ones cannot. Liveness
+		// (/api/v1/system/health) is unaffected.
+		details["reason"] = "wrapping_key_checking_sealed_data"
+		message := "this controller's wrapping key opened none of the installation's sealed data sampled so far, and is reading every store before it records the first wrapping key canary; it does not contend for execution leadership until that completes"
+		if s.runner != nil && s.runner.continuityKeyWrapper == nil {
+			details["reason"] = "wrapping_key_requirement_checking"
+			message = "this controller has no wrapping key and is reading every store for sealed data; it does not contend for execution leadership until that completes"
+		}
+		return SystemReadinessCheck{
+			Name:    "metadata_store",
+			Status:  readinessStatusNotReady,
+			Message: message + rebindNote,
+			Details: details,
+		}
+	}
 	// Degraded conditions, most urgent first; the reason is the first that
 	// applies, and its message names the others.
-	status := s.wrappingKey.checkStatus()
 	type degradation struct{ reason, message string }
 	var degraded []degradation
 	if s.wrappingKey.rebindRequested() {

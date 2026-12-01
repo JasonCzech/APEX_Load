@@ -1,0 +1,52 @@
+{
+ "expect": {
+  "convergence_bound": 90,
+  "leader_loss": false,
+  "load": "any",
+  "skip": [
+   "I6",
+   "I7"
+  ],
+  "terminal": [
+   "COMPLETE",
+   "COMPLETED",
+   "FAILED"
+  ]
+ },
+ "extra_tests": [],
+ "finished_utc": "2026-12-01T03:51:56.251+00:00",
+ "images_under_test": {
+  "controller": {
+   "created": "2026-12-01T03:43:06.664923346Z",
+   "id": "sha256:2263c3eee277a84bdc0c6ed177fda038475fb6ed72cafb49f8e50163bbfff2d0",
+   "tag": "apexload-halab-controller:68daa63d6"
+  },
+  "generator": {
+   "created": "2026-12-01T03:45:03.938423595Z",
+   "id": "sha256:e74afe868383116692ac5a0ec8a758b75f2e3a3a9ca9faa1f472a9f80278edbf",
+   "tag": "apexload-halab-generator:68daa63d6"
+  }
+ },
+ "instance": 1,
+ "load": {
+  "duration": 120,
+  "fault_at": 30,
+  "groups": 4,
+  "quiet": 45,
+  "vusers": 5
+ },
+ "notes": {},
+ "policy": "continue",
+ "profile": "reduced",
+ "rep": 2,
+ "runner_error": "",
+ "scenario": "E7-50",
+ "seed": 20261127,
+ "started_utc": "2026-12-01T03:48:43.926+00:00",
+ "t0": 1796096937.445826,
+ "test_id": "be3f8dda-97ab-42e2-a436-93c9456229f9",
+ "title": "50% packet loss on the leader's PostgreSQL/Redis/generator interface",
+ "tooling_commit": "68daa63d6",
+ "tooling_dirty": true,
+ "tooling_sha256": "cef0ee38cfb67aaf"
+}

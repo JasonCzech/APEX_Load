@@ -5,7 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/internal/boundedtext"
+	"github.com/jasonczech/apexload/pkg/scrub"
 )
 
 // runAdoptionHoldRetry is a Phase A hold whose first write failed, retried in
@@ -49,12 +53,36 @@ func (r *runAdoptionHoldRetry) detailLocked() string {
 // was pending, decided as the ordinary stop path decides it: an operator stop
 // keeps the run's own reason (a run already stopping keeps its decided
 // outcome, a fail-closed FAILED included; a running run becomes an operator
-// stop, ABORTED), and a CI abort records "ci abort reason: <reason>".
+// stop, ABORTED), and a CI abort records "ci abort reason: <reason>". A
+// FAILED outcome a successor already decided (the reason is in pending-proof
+// or interrupted-hold form, as holdUnboundRunAdoption registers a failed
+// adoption's hold) survives a CI abort as it survives an operator stop: the
+// run's reason is kept and the CI reason follows it as extra detail, so an
+// adoption failure is not reported to CI as an abort. A reason not yet
+// decided (a fail-closed stopping reason the deferred hold registers as the
+// run recorded it) is replaced by the CI abort's, as the ordinary stop path
+// replaces it.
 func runAdoptionHoldStopDetail(reason, abortReason string, cause error) string {
-	if abortReason != "" {
-		reason = "ci abort reason: " + abortReason
+	if abortReason == "" {
+		return keyMismatchHoldReason(true, reason, cause)
 	}
-	return keyMismatchHoldReason(true, reason, cause)
+	ciReason := "ci abort reason: " + abortReason
+	decided := hasInterruptedDistributedStopReason(reason) || strings.Contains(reason, strings.TrimSpace(adoptedRunPendingFailedProofPrefix))
+	if outcome, _ := interruptedRunDecidedOutcome("STOPPING", reason); decided && outcome == "FAILED" {
+		ciDetail := boundedtext.TruncateUTF8(scrub.Value(ciReason, scrub.Policy{}), maxAdoptedRunStopErrorBytes)
+		kept := keyMismatchHoldReason(true, reason, cause)
+		if strings.Contains(kept, strings.TrimSpace(adoptedRunPendingFailedProofPrefix)) {
+			return kept + "; " + ciDetail
+		}
+		// A held row with no recorded outcome (it ends FAILED on every path):
+		// the outcome is written out, so the CI reason that now follows
+		// cannot be read as the run's own.
+		if kept == "" {
+			return adoptedRunPendingFailedProofPrefix + ciDetail
+		}
+		return adoptedRunPendingFailedProofPrefix + kept + "; " + ciDetail
+	}
+	return keyMismatchHoldReason(true, ciReason, cause)
 }
 
 // startRunAdoptionHoldRetry registers a hold retry for test under term unless

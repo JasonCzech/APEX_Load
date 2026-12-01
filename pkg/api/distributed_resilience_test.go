@@ -1401,6 +1401,15 @@ func TestLiveTableEvacuationChannelFailureReleasesRunnerLock(t *testing.T) {
 	runEvacuationProvisionScenarioWithFault(t, false, "live-channel")
 }
 
+// A live-table channel that fails to open after the source fence rolls the
+// staged replacement back before any CommitWork. The journal stays at
+// source_fenced (its version 3 record cannot itself prove no CommitWork was
+// sent), yet the rollback's proof was made under it, so the replacement
+// still leaves the run's archive collection sources.
+func TestLiveTableEvacuationChannelFailureRetractsTheReplacementArchiveSource(t *testing.T) {
+	runEvacuationProvisionScenarioWithFault(t, true, "live-channel")
+}
+
 // evacuationProvisionBackendTimeout bounds each generator RPC of the
 // evacuation provision scenario. It covers AssignWork, CommitWork and the
 // replacement's 200 ms metrics-stream setup window over an in-memory
@@ -1577,7 +1586,7 @@ func runEvacuationProvisionScenarioWithOptions(t *testing.T, continuity bool, ch
 	// With a durable collection intent, the evacuation records the fenced
 	// source as a replaced archive source (HA-17), so a collection retry
 	// after a crash does not require it.
-	collectionIntent := continuity && checkpointFailure == ""
+	collectionIntent := continuity && (checkpointFailure == "" || checkpointFailure == "live-channel")
 	if collectionIntent {
 		if err := runner.prepareRunArchiveSources(test, []string{"gen-a"}, generation, token); err != nil {
 			t.Fatal(err)
@@ -1704,6 +1713,28 @@ func runEvacuationProvisionScenarioWithOptions(t *testing.T, continuity bool, ch
 			t.Fatal("channel-open failure leaked the runner read lock")
 		}
 		runner.mu.Unlock()
+		if collectionIntent {
+			if replacementClient == nil || replacementClient.commitCalls.Load() != 0 || service.ActiveVUsers() != 0 {
+				t.Fatal("the channel-open rollback did not stop an uncommitted replacement")
+			}
+			record, err := store.GetTest(test.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var guard runEvacuationCheckpoint
+			if err := json.Unmarshal([]byte(record.ContinuityCheckpoint), &guard); err != nil || guard.Phase != runEvacuationPhaseSourceFenced || !runEvacuationNextMayHaveRun(guard) {
+				t.Fatalf("journal after the channel-open rollback = %+v, %v; want it kept at source_fenced", guard, err)
+			}
+			if got := collectionSources(t, store, test.ID); !slices.Equal(got, []string{"gen-a"}) {
+				t.Fatalf("archive sources after the channel-open rollback = %v, want gen-b retracted", got)
+			}
+			runner.mu.RLock()
+			pending := len(test.rolledBackArchiveSources)
+			runner.mu.RUnlock()
+			if pending != 0 {
+				t.Fatalf("retraction still pending: %v", test.rolledBackArchiveSources)
+			}
+		}
 		cancel()
 		backend.closeRemoteResources(runner, test)
 		return

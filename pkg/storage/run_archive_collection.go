@@ -136,6 +136,102 @@ func (s *SQLiteStore) RecordRunArchiveCollectionReplacedSources(testID, token st
 	return count == 1, nil
 }
 
+// RetractRunArchiveCollectionSources removes targets from the intent's
+// expected sources and adds restore to its replaced sources, in one
+// transaction under the intent row's lock, so neither change is lost to a
+// concurrent read-modify-write of the row. Each target is an evacuation
+// replacement the run added before staging work on it whose staging was
+// positively rolled back before any CommitWork, so it never ran any of the
+// run's load and holds no archive the collection needs. Each restore target
+// is such a candidate that the run had fenced and replaced earlier and then
+// reused (HA-17): it goes back to the replaced set. A target or restore
+// target that is no expected source is skipped. Retracting a replaced source
+// (it ran earlier and was fenced) or one with a cached archive, restoring a
+// target that is also retracted, or a retraction that would leave no source
+// is refused with an error. The write is fenced like the cache writes: the
+// intent token, an open collection with nothing published or pending, and
+// the execution lease. A false result means one of those fences refused it.
+//
+// The lease fence checks the owner token, not the lease generation, like
+// every other collection intent write: an owner token names one acquisition,
+// so only a controller identity reused across acquisitions could slip past
+// it, and the generation check would have to be added to all of them alike.
+func (s *SQLiteStore) RetractRunArchiveCollectionSources(testID, token string, targets, restore []string, leaseName, owner string) (bool, error) {
+	if len(targets)+len(restore) == 0 || len(targets) > MaxRunArchiveCollectionSources || len(restore) > MaxRunArchiveCollectionSources {
+		return false, errors.New("invalid archive collection source retraction")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	job, err := s.lockCollectionCacheIntent(tx, testID, token, leaseName, owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	changed := false
+	for _, target := range targets {
+		if _, expected := job.Sources[target]; !expected {
+			continue
+		}
+		if slices.Contains(job.ReplacedSources, target) {
+			return false, errors.New("a replaced archive collection source cannot be retracted")
+		}
+		if _, cached := job.CachedSources[target]; cached {
+			return false, errors.New("a cached archive collection source cannot be retracted")
+		}
+		delete(job.Sources, target)
+		changed = true
+	}
+	replaced := slices.Clone(job.ReplacedSources)
+	for _, target := range restore {
+		if slices.Contains(targets, target) {
+			return false, errors.New("an archive collection source cannot be both retracted and restored as replaced")
+		}
+		if _, expected := job.Sources[target]; !expected || slices.Contains(replaced, target) {
+			continue
+		}
+		replaced = append(replaced, target)
+		changed = true
+	}
+	if !changed {
+		return true, nil
+	}
+	if len(job.Sources) == 0 {
+		return false, errors.New("archive collection retraction would leave no source")
+	}
+	slices.Sort(replaced)
+	if err := validateArchiveCollectionReplacedSources(job.Sources, replaced); err != nil {
+		return false, err
+	}
+	if replaced == nil {
+		replaced = []string{}
+	}
+	sourcesData, err := json.Marshal(job.Sources)
+	if err != nil {
+		return false, err
+	}
+	replacedData, err := json.Marshal(replaced)
+	if err != nil {
+		return false, err
+	}
+	result, err := tx.Exec(`UPDATE run_archive_collection_intents SET sources_json = ?, replaced_sources_json = ?, updated_at = ? WHERE test_id = ? AND intent_token = ? AND resolved = 0 AND exhausted = 0`, string(sourcesData), string(replacedData), time.Now().UTC(), testID, token)
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return count == 1, nil
+}
+
 // PrepareRunArchiveCollection merges expected sources before dispatch. Existing
 // target identities are immutable; token rotation must not rebind earlier files.
 // A false result means the incarnation, status or execution lease is stale.
@@ -184,7 +280,15 @@ func (s *SQLiteStore) PrepareRunArchiveCollection(testID, projectID string, star
 	}
 	now := time.Now().UTC()
 	job := &RunArchiveCollectionIntent{TestID: testID, ProjectID: normalizeProjectID(storedProject), StartTime: storedStart, IntentToken: uuid.NewString(), Sources: make(map[string]string), CreatedAt: now, UpdatedAt: now}
-	prior, err := scanRunArchiveCollection(tx.QueryRow(`SELECT `+archiveCollectionColumns+` FROM run_archive_collection_intents c WHERE c.test_id = ? AND c.project_id = ? AND c.test_start_time = ?`, testID, job.ProjectID, storedStart))
+	// The upsert below writes the whole merged source map, so the intent row
+	// is locked while it is read: a retraction (or any other write of the
+	// row) committed between this read and the upsert would otherwise be
+	// overwritten. SQLite transactions begin immediate, so they are serialized.
+	priorQuery := `SELECT ` + archiveCollectionColumns + ` FROM run_archive_collection_intents c WHERE c.test_id = ? AND c.project_id = ? AND c.test_start_time = ?`
+	if s.db.dialect == storeDialectPostgres {
+		priorQuery += ` FOR UPDATE`
+	}
+	prior, err := scanRunArchiveCollection(tx.QueryRow(priorQuery, testID, job.ProjectID, storedStart))
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, false, err
 	}

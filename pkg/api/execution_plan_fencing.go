@@ -46,22 +46,42 @@ func (tr *TestRunner) captureExecutionLeaseTerm() (executionLeaseTerm, error) {
 }
 
 func (tr *TestRunner) executionLeaseTermCurrent(term executionLeaseTerm) bool {
+	current, _ := tr.executionLeaseTermState(term)
+	return current
+}
+
+// executionLeaseTermState is executionLeaseTermCurrent that also says whether
+// the answer is known. known is false only when the durable lease could not be
+// read while this process still holds term locally: the term may well be
+// current, and a caller that must not lose work on a transient read error
+// (executionLeaseTermEnded) treats it as not ended.
+func (tr *TestRunner) executionLeaseTermState(term executionLeaseTerm) (current, known bool) {
 	if tr == nil || !tr.durableExecutionFence {
-		return true
+		return true, true
 	}
 	if !term.valid() || tr.currentExecutionFenceToken() != term.ownerID {
-		return false
+		return false, true
 	}
 	reader, ok := tr.scenarioStore.(executionLeaseTermReader)
 	if !ok || reader == nil {
-		return false
+		return false, true
 	}
 	lease, err := reader.GetSchedulerLease(executionLeaseName)
+	if err != nil {
+		return false, !tr.executionLeaseTermLocallyCurrent(term)
+	}
 	// executionLeaseTerm() already enforces the request-anchored local deadline.
 	// Database lease timestamps are authored in the database clock domain and
 	// must not be compared with this process's wall clock; the transactional
 	// storage methods below perform the authoritative expiry check using DB time.
-	return err == nil && lease != nil && lease.OwnerID == term.ownerID && lease.Generation == term.generation
+	return lease != nil && lease.OwnerID == term.ownerID && lease.Generation == term.generation, true
+}
+
+// executionLeaseTermEnded reports whether term is known to have ended: not
+// merely unconfirmed because the lease read failed.
+func (tr *TestRunner) executionLeaseTermEnded(term executionLeaseTerm) bool {
+	current, known := tr.executionLeaseTermState(term)
+	return known && !current
 }
 
 // executionLeaseTermLocallyCurrent is the non-blocking half of the term check.

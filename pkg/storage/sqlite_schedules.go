@@ -1625,9 +1625,31 @@ func (s *SQLiteStore) TryAcquireSchedulerLeaseTermContext(ctx context.Context, n
 		ctx = context.Background()
 	}
 	if s.db.dialect == storeDialectPostgres {
-		return s.tryAcquireSchedulerLeaseTermPostgres(ctx, name, ownerID, ttl)
+		acquired, lease, err := s.tryAcquireSchedulerLeaseTermPostgres(ctx, name, ownerID, ttl)
+		if err != nil && ctx.Err() != nil {
+			s.db.markLeaseCallGivenUp(name)
+		}
+		return acquired, lease, err
 	}
 	return s.tryAcquireSchedulerLeaseTermSQLite(ctx, name, ownerID, ttl)
+}
+
+// markLeaseCallGivenUp records, for the reserved execution lease pool, a
+// lease call that ran out of time. That call's own connection is already
+// discarded (pgx closes a connection whose statement its context
+// interrupted, and database/sql drops it). The pool's other connections are
+// kept: each one taken by a later call is first checked within that call's
+// connect bound (leaseConnector.checkPooled), so a connection left dead by a
+// failover is discarded before the caller's retry (the execution leader
+// retries a renewal attempt given up at its bound once, with the rest of its
+// term) can hang on it, while a healthy one, on a database that is only slow
+// or refuses new connections (max_connections), stays the retry's. Other
+// pools and SQLite are left alone.
+func (db *storeDB) markLeaseCallGivenUp(name string) {
+	if db == nil || db.leaseDB == nil || db.leaseDB.leaseConnector == nil || name != ExecutionLeaseName {
+		return
+	}
+	db.leaseDB.leaseConnector.markGivenUp()
 }
 
 // postgresSchedulerLeaseUpsert acquires or renews the lease in one autocommit
@@ -1643,7 +1665,10 @@ func (s *SQLiteStore) TryAcquireSchedulerLeaseTermContext(ctx context.Context, n
 // plain read found: an existing row is updated only while it still names that
 // owner, so the owner the row named before a successful acquisition is known
 // exactly (SchedulerLease.PreviousOwnerID). A row that changed hands since the
-// read is not acquired; the next attempt reads it again.
+// read is not acquired; the next attempt reads it again. The last column
+// returned, statement_timestamp(), is when the server received the statement:
+// updated_at less it is how long the statement waited, mostly for the row
+// lock (SchedulerLease.LockWait).
 const postgresSchedulerLeaseUpsert = `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at)
 SELECT ?, ?, 1, lease_clock.now, lease_clock.now + CAST(? AS BIGINT) * INTERVAL '1 microsecond', lease_clock.now
 FROM (SELECT clock_timestamp() AS now) AS lease_clock
@@ -1664,7 +1689,7 @@ WHERE (scheduler_leases.expires_at <= clock_timestamp() OR scheduler_leases.owne
 	AND scheduler_leases.generation > 0
 	AND (scheduler_leases.owner_id = EXCLUDED.owner_id OR scheduler_leases.generation < ?)
 	AND scheduler_leases.owner_id = ?
-RETURNING name, owner_id, generation, acquired_at, expires_at, updated_at`
+RETURNING name, owner_id, generation, acquired_at, expires_at, updated_at, statement_timestamp()`
 
 // postgresSchedulerLeaseRead reads the lease row and the database clock
 // without locking: a plain read never waits for a row lock.
@@ -1697,12 +1722,13 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermPostgres(ctx context.Context, 
 	}
 	var lease SchedulerLease
 	var storedGeneration int64
+	var statementReceivedAt time.Time
 	upsert := func(lockTimeoutMillis int64) error {
 		return s.db.leasePoolFor(name).QueryRowContext(ctx, postgresSchedulerLeaseUpsert,
 			name, ownerID, ttlMicros,
 			lockTimeoutMillis, lockTimeoutMillis, strconv.FormatInt(lockTimeoutMillis, 10),
 			ttlMicros, maxLeaseGeneration, previousOwner).
-			Scan(&lease.Name, &lease.OwnerID, &storedGeneration, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt)
+			Scan(&lease.Name, &lease.OwnerID, &storedGeneration, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt, &statementReceivedAt)
 	}
 	// A takeover of an expired lease first waits only briefly for the row
 	// lock: an expired fenced writer that keeps it (frozen or partitioned) is
@@ -1747,6 +1773,9 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermPostgres(ctx context.Context, 
 	}
 	lease.Generation = uint64(storedGeneration)
 	lease.PreviousOwnerID, lease.PreviousOwnerKnown = previousOwner, true
+	// Both instants are the server's clock: the wait between the statement's
+	// receipt and the row update, network time excluded.
+	lease.LockWait = max(lease.UpdatedAt.Sub(statementReceivedAt), 0)
 	return true, &lease, nil
 }
 

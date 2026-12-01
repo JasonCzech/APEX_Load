@@ -197,6 +197,25 @@ func (tr *TestRunner) completeRunEvacuationRollback(ctx context.Context, candida
 	if err != nil {
 		return nil, []string{"evacuation capacity rollback: " + err.Error()}
 	}
+	// The lost leader added each replacement to the run's archive collection
+	// intent before staging work there. The journal never recorded a
+	// CommitWork (runEvacuationRollbackPlan admits only a prepared, staged or
+	// rolling_back one), and each replacement's accepted epoch claim above
+	// drained its staged assignment, so none ran any of the run's load and
+	// none stays a required archive source. Retracting them before the journal
+	// is replaced lets a crash in between repeat this rollback, and the
+	// retraction with it. A failed write is retried by the archive stage and
+	// never fails the rollback. A replacement that reports a completed run
+	// proves nothing of the kind and stays a source.
+	rolledBack := make([]string, 0, len(rollback.replacements))
+	for _, target := range rollback.replacements {
+		if _, done := completed[target]; !done {
+			rolledBack = append(rolledBack, target)
+		}
+	}
+	if err := tr.retractRolledBackArchiveSources(candidate.test, rolledBack, owner); err != nil {
+		slog.Warn("rolled-back evacuation replacements stay archive sources for now", "test_id", candidate.test.ID, "targets", rolledBack, "error", err)
+	}
 	// The plain checkpoint records a participant whose duration ran out, so a
 	// later successor need not ask its generator, which may have pruned the
 	// outcome, again.

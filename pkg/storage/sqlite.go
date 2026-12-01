@@ -125,6 +125,8 @@ type storeDB struct {
 	// work that exhaust the main pool cannot starve a healthy leader's renewal
 	// of a connection (HA-19, R-01). See leasePool.
 	leaseDB *storeDB
+	// leaseConnector is the connector of the lease pool (set on leaseDB only).
+	leaseConnector *leaseConnector
 }
 
 // postgresLeasePoolConns is the size of the PostgreSQL lease pool: one lease
@@ -511,21 +513,29 @@ func NewPostgresStore(databaseURL string, options StoreConnectionOptions, timesc
 	}
 	// Scheduler lease calls get their own small pool, so a main pool held by
 	// fenced writes (or anything else) cannot keep a renewal from a connection.
-	leaseConns, err := openPostgresDB(databaseURL, options)
+	// Its connections are opened within a connect timeout (leaseConnector), so
+	// a dial that hangs after a failover fails while the term leaves time to
+	// dial again; a pooled connection that may have gone dead with a lease
+	// call given up is checked within that timeout before reuse
+	// (leaseConnector.checkPooled). The main pool is left as configured. The startup check
+	// below gets the longer startup bound: a slow lookup here would stop the
+	// controller, not just delay a lease call.
+	leaseConnector, err := postgresLeaseConnector(databaseURL, options)
 	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("failed to open postgres lease pool: %w", err)
 	}
+	leaseConns := sql.OpenDB(leaseConnector)
 	leaseConns.SetMaxOpenConns(postgresLeasePoolConns)
 	leaseConns.SetMaxIdleConns(postgresLeasePoolConns)
 	leaseConns.SetConnMaxLifetime(options.ConnMaxLifetime)
 	leaseConns.SetConnMaxIdleTime(options.ConnMaxIdleTime)
-	if err := leaseConns.Ping(); err != nil {
+	if err := leaseConns.PingContext(withSchedulerLeaseStartupConnect(context.Background())); err != nil {
 		_ = leaseConns.Close()
 		_ = db.Close()
 		return nil, fmt.Errorf("failed to ping postgres lease pool: %w", err)
 	}
-	s.db.leaseDB = &storeDB{db: leaseConns, dialect: storeDialectPostgres, localFences: s.db.localFences}
+	s.db.leaseDB = &storeDB{db: leaseConns, dialect: storeDialectPostgres, localFences: s.db.localFences, leaseConnector: leaseConnector}
 	// After initializePostgres returned: its session and lock are released.
 	s.startOnlineSchemaBuilder()
 	return &PostgresStore{SQLiteStore: s}, nil

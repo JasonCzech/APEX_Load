@@ -742,6 +742,18 @@ func (tr *TestRunner) StopExecutionPlanRun(planID, runID string, actor testCreat
 		}
 		tr.seqMu.Unlock()
 	}
+	if !strings.EqualFold(run.RunMode, "sequential") && strings.EqualFold(run.Status, "running") {
+		// An interrupted parallel run (no materialization of this process
+		// holds the plan's start lock taken above): recovery would create
+		// and start its missing entries' tests. Record the stop on the run
+		// itself first, so recovery closes it as stopped instead.
+		stopped, err := tr.stopInterruptedParallelPlanRun(run, detail)
+		if err != nil {
+			return nil, err
+		}
+		run = stopped
+		pendingSkipped = true
+	}
 	states := tr.executionPlanTestStates([]*storage.ExecutionPlanRun{run})
 	for _, entry := range run.Entries {
 		id := strings.TrimSpace(entry.TestID)
@@ -774,6 +786,86 @@ func (tr *TestRunner) StopExecutionPlanRun(planID, runID string, actor testCreat
 }
 
 var errExecutionPlanRunNotFound = errors.New("execution plan run not found")
+
+// stopInterruptedParallelPlanRun records Stop plan on a parallel run whose
+// anchor is still running: its materialization was interrupted (Stop plan
+// holds the plan's start lock, so no materialization of this process is
+// under way), or a retry of this term is still writing its final record.
+// Recovery would otherwise finish the materialization: create the tests of
+// entries that have none and hand every staged test to the queue, after the
+// plan was stopped. The stop is made durable first (every open entry is marked
+// Stopped with detail, which recovery honours), then the run is closed as
+// stopped (closeStoppedParallelExecutionPlanRun) unless a retry of this term
+// holds it: that retry's write then conflicts, and the recovery pass it asks
+// for closes the run. A run whose rollback is under way is left to it.
+func (tr *TestRunner) stopInterruptedParallelPlanRun(run *storage.ExecutionPlanRun, detail string) (*storage.ExecutionPlanRun, error) {
+	term, err := tr.captureExecutionLeaseTerm()
+	if err != nil {
+		return nil, err
+	}
+	for attempt := 0; ; attempt++ {
+		if run == nil {
+			return nil, errExecutionPlanRunNotFound
+		}
+		if strings.EqualFold(run.RunMode, "sequential") || !strings.EqualFold(run.Status, "running") ||
+			run.TransitionToken == abandonedParallelMaterializationTransitionToken || executionPlanRunStopped(run.Entries) {
+			break
+		}
+		if attempt >= 3 {
+			return nil, executionPlanPersistenceError("persist stopped execution-plan run", fmt.Errorf("run %s kept changing", run.ID))
+		}
+		updated := cloneExecutionPlanRunRecord(run)
+		marked := false
+		for i := range updated.Entries {
+			entry := &updated.Entries[i]
+			if entry.Status == "skipped" || entry.Status == "failed" || entry.Status == "complete" {
+				continue
+			}
+			entry.Stopped = true
+			entry.Detail = detail
+			marked = true
+		}
+		if !marked {
+			break
+		}
+		updated.UpdatedAt = time.Now().UTC()
+		updated.TransitionToken = ""
+		expectedRevision := updated.Revision
+		err := tr.persistExecutionPlanRunDurableWithTerm(updated, term)
+		if err == nil {
+			run = updated
+			continue
+		}
+		if errors.Is(err, errExecutionPlanRunCommitUnknown) {
+			if current, loadErr := tr.execPlanRunStore.GetExecutionPlanRun(run.ID); loadErr == nil && executionPlanRunTransitionMatches(current, updated, expectedRevision) {
+				run = current
+				continue
+			}
+		}
+		if !errors.Is(err, errExecutionPlanRunConflict) {
+			return nil, executionPlanPersistenceError("persist stopped execution-plan run", err)
+		}
+		// Another writer won (the rollback of an abandoned materialization, a
+		// final record retry): apply the stop to what it wrote.
+		if run, err = tr.execPlanRunStore.GetExecutionPlanRun(run.ID); err != nil {
+			return nil, executionPlanPersistenceError("reload stopped execution-plan run", err)
+		}
+	}
+	if strings.EqualFold(run.Status, "running") && executionPlanRunStopped(run.Entries) {
+		closeErr := errNotExecutionLeader
+		if !tr.executionPlanRunMaterializationHeld(run.ID, term) {
+			closeErr = tr.closeStoppedParallelExecutionPlanRun(run, term)
+		}
+		if closeErr != nil {
+			// The stop is durable: a recovery pass closes the run.
+			tr.enqueueSequentialExecutionPlanRecoveryRetryWithTerm(term)
+		}
+		if latest, err := tr.execPlanRunStore.GetExecutionPlanRun(run.ID); err == nil && latest != nil {
+			run = latest
+		}
+	}
+	return run, nil
+}
 
 // markParallelPlanRunStopped records Stop plan on the parallel run's entries
 // whose runs it is stopping, as stopSequentialPlanRunLocked does for a

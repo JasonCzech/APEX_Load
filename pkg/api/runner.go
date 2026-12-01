@@ -263,6 +263,7 @@ type TestRunner struct {
 	compatCreateMu           sync.Mutex
 	reservedLaunchCreateMu   sync.Mutex
 	podCapacityMutationMu    sync.Mutex
+	archiveSourceIntentMu    sync.Mutex // serializes a run's archive source read-modify-writes; see extendRunArchiveSources
 	contentRevision          uint64
 	contentReloadMu          sync.Mutex
 	scriptReloadInstalls     uint64 // full script snapshot installs, guarded by mu; see reloadStoredScriptsApplied
@@ -369,6 +370,28 @@ type TestRunner struct {
 	// were asked for another pass while already running; such a worker runs
 	// it before it exits (guarded by seqMu).
 	seqPlanRecoveryRerun map[string]struct{}
+	// planMaterializing counts, per execution-plan run ID and lease term, the
+	// starts and materializations of that run this process has in flight
+	// (holdExecutionPlanRunMaterialization). Plan recovery leaves a run held
+	// under its own term alone: its running row is a live materialization, not
+	// an interrupted one. Guarded by planMaterializeMu, which is never held
+	// while another lock is taken.
+	planMaterializeMu sync.Mutex
+	planMaterializing map[string]map[executionLeaseTerm]int
+	// planAbandoned holds the parallel execution-plan runs whose
+	// materialization this process gave up on and reported as failed to its
+	// caller while their anchor may still be running
+	// (markParallelMaterializationAbandoned). Recovery closes such a run as
+	// rolled back instead of completing it. Guarded by planMaterializeMu.
+	planAbandoned map[string]struct{}
+	// parallelPlanBeforeFinalTransitionHook, when set by a test, runs after a
+	// parallel materialization has created its tests and before it persists
+	// the run's final transition.
+	parallelPlanBeforeFinalTransitionHook func(runID string)
+	// sequentialPlanBeforeRegisterHook, when set by a test, runs after a
+	// sequential start has written its running anchor and before it registers
+	// the run's in-memory state.
+	sequentialPlanBeforeRegisterHook func(runID string)
 	// executionPlanStarts serializes starting runs of one plan, so the overlap
 	// policy's check and the new run's anchor cannot interleave with another
 	// start of the same plan.
@@ -799,6 +822,23 @@ type ManagedTest struct {
 	// follows admission (run_adoption.go).
 	continuityCheckpoint      string
 	continuityArmedGeneration uint64
+	// rolledBackArchiveSources are evacuation replacement candidates whose
+	// staging this process saw positively rolled back before any CommitWork,
+	// still waiting to leave the run's archive collection intent because the
+	// write failed (retractRolledBackArchiveSources). Each maps to the run's
+	// continuity record when the rollback ran (its evacuation journal): no
+	// CommitWork was sent under that journal, so its next topology does not
+	// make the candidate a participant while the record is unchanged. Guarded
+	// by the runner's mutex; never persisted.
+	rolledBackArchiveSources map[string]string
+	// keptEvacuationJournal is a prepared or staged evacuation journal this
+	// process rolled back cleanly but kept in the continuity column because a
+	// rolled-back candidate's retraction did not commit: a successor that
+	// finds it rolls the evacuation back again and retracts the candidate
+	// with it. The next evacuation or continuity re-arm of the run restores
+	// it away once the retraction commits (restoreKeptEvacuationJournal).
+	// Guarded by the runner's mutex.
+	keptEvacuationJournal string
 	// abortOrigin is who first stopped the run in this process, for its
 	// test_aborted notification (testAbortOrigin*, HA-18). It is not
 	// persisted: a stop by a user is also recorded durably as stopped_by.
@@ -813,6 +853,14 @@ type ManagedTest struct {
 	evacuationQuarantineRetries     int
 	evacuationQuarantineNextRetryAt *time.Time
 	adoptedResume                   *adoptedRunResume
+	// runAdoptionPass marks a run the Phase A pass in flight has taken as a
+	// candidate (adoptOrphanedRuns sets and clears it under tr.mu). Until the
+	// pass ends, no reload or durable read replaces or refreshes the object:
+	// the pass writes the run's new execution term and intent to the store
+	// before it records them here, so a row read meanwhile looks like another
+	// identity, and a replacement would leave the pass binding an object no
+	// longer in tr.tests while its generators run the adopted load.
+	runAdoptionPass *runAdoptionPassMark
 	// stageScheduleResume makes stage schedules started after adoption
 	// fast-forward to the run clock instead of replaying from stage 0.
 	stageScheduleResume bool

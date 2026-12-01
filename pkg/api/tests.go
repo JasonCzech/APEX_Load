@@ -140,8 +140,8 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 	if tr.leadership != nil {
 		tr.mu.Lock()
 		current := tr.tests[record.ID]
-		if sameStoredTestIdentity(current, record) {
-			bindingChanged := applyStoredCapacityBindingLocked(current, record)
+		if same := sameStoredTestIdentity(current, record); same || cachedRunOutranksStoredRead(current, record) {
+			bindingChanged := same && applyStoredCapacityBindingLocked(current, record)
 			cloned := tr.cloneTestSnapshotLocked(current, includeHistory)
 			tr.mu.Unlock()
 			if includeHistory {
@@ -180,10 +180,10 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 	current := tr.tests[managed.ID]
 	canonical := managed
 	bindingChanged := false
-	if sameStoredTestIdentity(current, record) {
+	if same := sameStoredTestIdentity(current, record); same || cachedRunOutranksStoredRead(current, record) {
 		canonical = current
-		bindingChanged = applyStoredCapacityBindingLocked(current, record)
-	} else if current == nil || (current.cancel == nil && current.executionCtx == nil) {
+		bindingChanged = same && applyStoredCapacityBindingLocked(current, record)
+	} else if current == nil || (current.cancel == nil && current.executionCtx == nil && !runAdoptionPassInFlightLocked(current)) {
 		if current != nil {
 			tr.removeRefKeyLocked(current.RefKey)
 			tr.forgetRunSnapshotWriteStateLocked(managed.ID)

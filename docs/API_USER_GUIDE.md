@@ -666,7 +666,7 @@ Execution plans group ordered scenario entries with per-entry runtime/data-pool 
 - holds a credential in `java_vuser.additional_vm_parameters`, which neither a typed value nor a reference can carry;
 - names an unknown `override_fields` path or `browser.har_artifact_dir`.
 
-`run_mode` accepts `parallel` or `sequential`. Sequential execution is dependency-gated: each enabled entry starts only after the previous run reaches a terminal state. The entry failure policy determines whether a failure halts the sequence or skips onward. Parallel plans create their enabled entries eagerly. Persisted plan-run state supports recovery after controller restart or HA takeover.
+`run_mode` accepts `parallel` or `sequential`. Sequential execution is dependency-gated: each enabled entry starts only after the previous run reaches a terminal state. The entry failure policy determines whether a failure halts the sequence or skips onward. Parallel plans create their enabled entries eagerly. Persisted plan-run state supports recovery after controller restart or HA takeover. Recovery closes only a run that an earlier controller or leader term left unfinished; a run the current leader is still creating is never treated as interrupted.
 
 - `POST /api/v1/execution-plans` — Create a plan
 - `PUT /api/v1/execution-plans/{id}` — Update a plan

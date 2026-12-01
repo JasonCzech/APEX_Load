@@ -1133,7 +1133,10 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			return nil, fmt.Errorf("execution leadership changed while reloading tests")
 		}
 		current, currentOK := tr.tests[record.ID]
-		if currentOK && current != nil && (liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) || current.passiveOperationToken != "") {
+		if currentOK && current != nil && (liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) || current.passiveOperationToken != "" ||
+			runAdoptionPassInFlightLocked(current) || staleStoredTestRead(current, record)) {
+			// A Phase A pass owns the object, or the row predates a newer term
+			// recorded on it: read it again later, never apply or replace now.
 			tr.mu.Unlock()
 			deferred = append(deferred, record.ID)
 			continue
@@ -1221,9 +1224,10 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 		if scope.limitDeletes && !scope.deleteCandidates[id] {
 			continue
 		}
-		if liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) {
-			// A run gone from the snapshot that still runs here is removed
-			// once its runtime ends: read it again then.
+		if liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) || runAdoptionPassInFlightLocked(current) {
+			// A run gone from the snapshot that still runs here, or that a
+			// Phase A pass is adopting, is removed once its runtime or the pass
+			// ends: read it again then.
 			deferred = append(deferred, id)
 			continue
 		}
@@ -1247,7 +1251,7 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			tr.mu.Unlock()
 			continue
 		}
-		if liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) {
+		if liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) || runAdoptionPassInFlightLocked(current) {
 			tr.mu.Unlock()
 			deferred = append(deferred, id)
 			continue
@@ -1287,7 +1291,11 @@ func (tr *TestRunner) storedTestReloadDecisionLocked(record *storage.TestRecord,
 	sameIdentity := ok && sameStoredTestIdentity(existing, record)
 	pendingStopProof := sameIdentity && tr.pendingStopProofHandleForExecutionEpoch(existing, executionFence)
 	staleRuntimeHandle := sameIdentity && !liveLocally && !pendingStopProof && (existing.cancel != nil || existing.executionCtx != nil)
-	passiveOperationInFlight := sameIdentity && existing.passiveOperationToken != ""
+	// A run a Phase A pass is adopting, and a row older than the term recorded
+	// on the object, are left alone like a passive operation's run: neither
+	// hydrated nor reconciled, and read again by a later refresh.
+	passiveOperationInFlight := (sameIdentity && existing.passiveOperationToken != "") ||
+		runAdoptionPassInFlightLocked(existing) || staleStoredTestRead(existing, record)
 	priorEpochPassiveFence := sameIdentity && passiveExecutionFenceReleasable(existing) && existing.executionFence != "" && existing.executionFence != executionFence
 	lostTermFence := sameIdentity && lostTermExecutionFence(existing, executionFence)
 	reuseReplicaState := sameIdentity && !staleRuntimeHandle && !passiveOperationInFlight && !priorEpochPassiveFence && !lostTermFence
@@ -1370,6 +1378,27 @@ func sameStoredTestIdentity(test *ManagedTest, record *storage.TestRecord) bool 
 	// learned as durable yet.
 	if test.durableExecutionGeneration != record.ExecutionGeneration &&
 		(test.passiveOperationToken == "" || test.executionGeneration == 0 || test.executionGeneration != record.ExecutionGeneration) {
+		return false
+	}
+	return sameStoredTestIncarnation(test, record)
+}
+
+// staleStoredTestRead reports a row of test's own run incarnation read before
+// a newer execution term of the run was recorded here: its execution
+// generation is lower than the one test already knows is durable. A run's
+// generation only grows, so the row is older than test, not another identity;
+// a reload or durable read that finished after the newer write must neither
+// apply it nor replace test with it (an adoption, a hold or a stop of the newer
+// term would be lost, and the run left active with no owner).
+func staleStoredTestRead(test *ManagedTest, record *storage.TestRecord) bool {
+	return test != nil && record != nil && test.ID == record.ID &&
+		record.ExecutionGeneration < test.durableExecutionGeneration && sameStoredTestIncarnation(test, record)
+}
+
+// sameStoredTestIncarnation is sameStoredTestIdentity without the execution
+// term: the same row (id, project and creation time) and run incarnation.
+func sameStoredTestIncarnation(test *ManagedTest, record *storage.TestRecord) bool {
+	if test == nil || record == nil || test.ID != record.ID {
 		return false
 	}
 	// The immutable admission receipt distinguishes replacements even when

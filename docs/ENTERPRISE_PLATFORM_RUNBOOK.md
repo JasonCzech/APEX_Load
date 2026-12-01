@@ -190,12 +190,103 @@ ends too late for the leader to renew its lease before the generators' term
 runs out. (A leader whose renewal fails with an error retries every 2 seconds
 instead of waiting for the next 10-second renewal, so a database outage that
 refuses connections, spans two renewals and ends a few seconds before the
-lease would expire usually leaves the term in place. A renewal that hangs
-instead, for example on a network path that drops packets, waits up to the
-leader's local lease deadline before it is retried, so the term usually
-lapses.) The leader rebinds the term itself, usually within a few seconds.
+lease would expire usually leaves the term in place. A renewal attempt that
+hangs instead, for example on a pooled connection left dead by a PostgreSQL
+failover whose old address now drops packets, is given up after 5 seconds
+(longer on a database link whose recent renewals were slow), its connection
+is closed, and the retry 2 seconds later gets the rest of the lease (13
+seconds). The retry runs on the lease pool's other connection if one is open
+and it answers a check within the connection bound below (5 seconds); one
+that does not answer, because the failover left it dead too, is closed at
+that bound and the retry opens a new connection. So a database that answers
+new connections keeps the lease. A database that suddenly becomes slow keeps
+it too when the retry can run on the pool's other connection and one renewal
+takes less than about 13 seconds; that connection is open only while lease
+calls have recently overlapped, though, so usually the retry has to open a
+new connection, and then it keeps the lease only if the connection opens
+within its bound and the renewal still fits in what is left (see below).
+Once a slow renewal has completed, later renewals are given at least four
+times as long (all the time their lease has left, on a link slower than about
+4 seconds). Two hung attempts in a row lose the lease, since the retry is the
+last attempt; a second dead pooled connection does not cause that, because
+the check gives it up within the bound. Opening a connection for a renewal is bounded on its
+own: the host name lookup, which is made afresh for every connection, by 5
+seconds (or four times the slowest recent completed renewal on a slow link;
+a renewal that was given up does not raise it in practice, since it ran only
+as long as its own bound), and the connection to each address it finds by the
+same again. A leader whose pool holds only one lease connection (the usual
+case) therefore loses the lease after one renewal is given up if the database
+then takes longer than that bound to open a new connection, or refuses one
+because it is at `max_connections`: this is a known limit. So
+a retry whose new connection hangs after a failover, because a DNS answer
+still names the old address (cluster DNS such as CoreDNS can cache it for up
+to 30 seconds) or a virtual IP or Service endpoint has not moved yet, fails
+after 5 seconds instead of holding the rest of the lease, and the renewal is
+tried again on another new connection while the lease lasts (with the
+defaults and a database host name with one address, after a renewal 10
+seconds into a 30-second lease hangs, new connections are tried at about 17,
+22 and 29 seconds). A database that answers new connections at the new address
+within that time keeps the lease; keep the DNS TTL of the database host name
+short. The bound applies to each address a new connection tries: with a
+database URL that lists several hosts (`host=a,b` with
+`target_session_attrs=read-write`) or a host name that resolves to several
+addresses, an address that drops the connection attempt is given up after
+the bound and the next one is tried in the same connection attempt, so a
+standby promoted to primary is reached even while the old primary's address
+black-holes traffic (each address tried adds up to 5 seconds when every one
+hangs). Every new connection tries the addresses in order, though, so while
+the first one black-holes, each reaches the next only 5 seconds in, and the
+times above no longer hold: with the defaults and two addresses of which the
+first hangs, the second is first tried about 22 seconds into the lease, again
+at about 27 seconds only if that try failed at once, and not by the retry at
+29 seconds, whose last second goes to the first address: about one try at
+the new primary per lease. A `connect_timeout` in the database URL longer than the bound is
+lowered to it for the lease connections; a shorter one is kept. A database
+that suddenly becomes so slow that opening a connection takes more than 5
+seconds loses the lease after a renewal is given up unless the retry can run
+on the pool's other connection; so do a database at `max_connections`, which
+refuses every new connection, and a renewal whose new
+connection's host name lookup needs the DNS client's second try (5 seconds
+each), for example after a dropped DNS packet with Kubernetes' `ndots:5`
+search list; the next renewal tries again. A controller that does not lead
+gives the lookup and each address of a lease connection 15 seconds instead,
+which leaves room for that second try, lowered for the addresses when they
+would not otherwise all fit, with one to spare, within its 30-second
+acquisition call (10 seconds each for two addresses), and the controller's
+startup check of the lease
+connections 30 seconds. Lease connections opened outside a renewal or
+acquisition (a release, the holder check, a connection the pool opens in the
+background) use the bound of the controller's last renewal or acquisition. The attempt that cannot be followed by another before the last 3
+seconds of the lease waits for the rest of it, so a renewal queued behind the
+lease row's lock still lands; the time a renewal waited for that lock is not
+counted as link latency. A renewal given up can still reach the database
+later, after the link heals: the driver sends a cancel request when it gives
+up, but that cannot stop statement bytes already on their way. If the leader
+had already lost the lease, such a late renewal keeps the lease row under
+the old leader's ended term for up to one TTL (30 seconds by default), even
+after the old leader released it, and other controllers wait that long to
+take over. The old leader does not lead under it and refuses that term's
+token itself, so no fenced write of the ended term goes through, and the late
+renewal never takes a lease row that names another controller. If the
+database answers no renewal before the leader's local lease deadline, the
+leader loses the lease rather than rotating its term: it stops
+its fail-policy and local runs, leaves armed continue-policy runs to their
+generators, and the next acquisition, by any controller, is one generation
+higher. See [HA Controller Behavior](#ha-controller-behavior).) A leader that kept
+its lease rebinds the generators' term itself, usually within a few seconds.
 
-While it does, a start answers `503` with code `load_generators_unavailable`
+A run held as interrupted (`STOPPING` while it waits for its generators to
+confirm the stop, or for the attestation at
+`POST /api/v1/tests/{id}/interrupted-stop/resolve`), and a run whose hold is
+still being written, do not keep the leader from rebinding the term: the
+leader has no load of theirs to command. They stay held under the new term.
+The new term's settle loop proves the stop under the new generation, and a
+continue-policy run held this way is taken over again as a stopping run and
+ends with the outcome already recorded for it. The attestation works under the
+new term as before. Only a run with load the leader still commands on a
+generator that did not lapse makes the leader wait, as it always has.
+
+Until the term is rebound, a start answers `503` with code `load_generators_unavailable`
 and `Retry-After: 5`. The test is unchanged and can be started again; it is not
 recorded as failed.
 
@@ -209,7 +300,12 @@ Start paths and what each does with that answer:
   background by the queued-CI recovery.
 - An execution plan entry keeps its test `QUEUED` and is started later. A
   sequential plan's entry stays `running`. A parallel plan's entry shows
-  "waiting to be admitted" until it starts.
+  "waiting to be admitted" until it starts. While a sequential entry waits,
+  the leader re-checks its plan runs with backoff. Those checks leave alone a
+  parallel plan the leader is creating at that moment, so a plan started
+  during the outage is created normally. Only a parallel plan run that an
+  earlier leader term or a stopped controller left unfinished is closed by
+  recovery.
 - Preparing a run (`POST /api/v1/tests/{id}/preparation`) returns the 503, as
   it does `start_admission_temporarily_unavailable` (`Retry-After: 1`) for a
   start refused because admission state changed. A
@@ -364,6 +460,90 @@ at `INFO` (`http request` with `status=503` and `code=not_execution_leader`),
 never at `ERROR` or as an internal server error; every other `5xx` is still
 logged at `ERROR`. Reads are served by every replica.
 
+#### Execution-plan runs that lose their lease part-way
+
+Running an execution plan (`POST /api/v1/execution-plans/{id}/runs`, or a plan
+schedule) writes the plan run's record before it creates any test. If the
+leader's term ends, or the controller cannot read the execution lease, after
+that record exists, the answer still says what happens to the run. An error
+means none of the run's tests runs. A run that will execute is answered with
+the run (`200`, status `running` while it is still being finished), never
+with an error, so retrying cannot start the plan twice.
+
+The controller answers with an error only after it has made that answer hold
+durably. Before it answers, it re-reads the execution lease (with a backoff of
+up to about 1.5 s when a read fails) and, with its term confirmed, writes one
+of these:
+
+- a mark on the run record that makes every controller roll the run back;
+- for a sequential run that has not launched an entry, the run closed;
+- if the record's create failed and never landed, a closed record in its place.
+
+If the lease stays unreadable, the term has ended, or that write fails,
+recovery will continue the run. The caller then gets the run, still `running`,
+not an error. That needs a run that may exist: when the record's create failed
+and the record cannot be read, the run goes on only on PostgreSQL, where the
+create may have committed although its reply was lost. On SQLite a create that
+failed (disk full, read-only database, busy timeout) wrote nothing, so the
+caller gets the error, and a scheduled occurrence stays `materializing` and is
+started again, under the same run id, by a later scheduler sweep.
+
+- **Sequential plan.** Once its record exists, the run is answered with:
+  recovery (the same leader's, once the lease can be read again, or the next
+  leader's) launches it. An error answer means the controller failed or
+  closed the run. Only if the term ends before that failure is written can
+  the next leader still resume the run. This includes a record whose create
+  committed although its reply, and the reads that reconcile it, were lost.
+- **Parallel plan, materialization cannot go on** (its last write refused or
+  lost to another write, a staged test that cannot be ended, the lease
+  unreadable for a moment). With the abandonment mark written, the controller
+  rolls the run back. Every test it created ends `FAILED`, no further test
+  is created and nothing is started. Every entry fails with
+  `materialization rolled back: the request that started this run failed`,
+  and the approval is not consumed. The caller gets an error (usually `503`),
+  and a scheduled occurrence is recorded failed. Any controller that recovers
+  the run later finishes the rollback.
+- **Parallel plan, term ended, lease unreadable for the whole backoff, or the
+  reply to its last write lost.** The controller cannot make an error answer
+  hold. The next leader's recovery (or this controller's, once the lease can
+  be read, or its own retry of the lost write) finishes the run and starts its
+  tests. The caller gets the run, not an error. The retry of a lost last write
+  keeps going while the lease cannot be read and stops only once the term is
+  known to have ended: if that write did commit, the run already reads
+  `completed`, recovery passes over it, and only the retry starts its tests.
+  If the term ends before the retry gets through, those tests stay `QUEUED`
+  and must be started or deleted by an operator.
+
+The run a start answers with is the run as it stood when the answer was made.
+A run still being finished reads `running`, with its entries `pending` and
+none counted in `created`. Read the run again
+(`GET /api/v1/execution-plans/{id}/runs/{runId}`) for its entries' outcomes.
+An entry the answer did not report as created may still be created and run.
+
+When the start that a plan approval funded is rolled back, the approval stays
+`approved`, claimed by the rolled-back run, and is not consumed. It cannot fund
+another run, so starting the plan again needs a new approval (the start
+answers `blocked` with a new pending approval).
+
+When recovery finishes an interrupted parallel run, a test a user stopped
+before it started fails its entry with that stop, and the run's other entries
+start; the run ends `failed`, and a scheduled occurrence for it is recorded
+materialized. **Stop plan** on an interrupted parallel run (its record still
+`running`) first records the stop on the run, then closes it: every staged
+test ends `ABORTED`, no test is created or started, every open entry is
+skipped with the stop, and the run ends `halted` (shown as stopped). If the
+close does not complete, any controller that recovers the run later
+finishes it as stopped. A staged test that was deleted, not stopped, cannot
+be told from one that was never created, and recovery creates it again.
+
+**Rolling upgrades.** Controllers older than this release do not know the
+abandonment mark (`parallel-materialization-abandoned`) or the stop recorded on
+a running parallel run. If one of them becomes leader during a rolling
+upgrade, it continues such a run as an interrupted one and starts its tests,
+although the caller got an error or the plan was stopped. Upgrade every
+controller replica before relying on these answers, or stop plan runs while
+replicas of mixed versions run.
+
 The execution owner gates scenario and execution-plan materialization, queued-run
 promotion/reconciliation, provisioning recovery, usage-accounting cadence,
 archive finalization recovery, and retention mutations. Scenario occurrence and
@@ -454,6 +634,25 @@ controller checkpoints, wrapping keys and retained archive sources across
 restarts; never erase a fence to make adoption succeed. A replacement pod cannot
 restore the old goroutines or protocol sessions from a volume.
 
+A generator that is still draining a fenced run of an older term (for example a
+`fail` policy run it had to stop) applies an adoption claim but answers that the
+term is not accepted yet, with `execution generation changed or fencing did not
+complete`. The new leader sends the same claim again, within its 15-second claim
+budget, until the generator accepts it. The repeated claim confirms the adoption
+the generator already made, so the run is not failed for this answer. If the
+generator still has not accepted when the budget ends, the run stays
+`STOPPING` with a `FAILED` outcome until that generator confirms it stopped the
+run.
+
+While the new leader adopts a run, reads of the run and reloads of stored runs
+never replace the leader's in-memory copy of it. Afterwards, a stored row read
+before the new term was recorded never replaces that copy either. If an adopted run still cannot be bound to the new term, the leader
+logs `adopted run changed before its handles were installed` and holds the run
+as interrupted with a `FAILED` outcome. The settle loop then replays that
+adoption, stops whatever the generators still run, and fails the run. An
+administrator's attestation also ends it. Such a run is never left `RUNNING`
+with no owner.
+
 Every controller of an HA installation must use a wrapping key the installation
 knows. The installation keeps a set of key canaries in the metadata store, one
 per accepted key, each a random value sealed under that key; canaries are only
@@ -536,20 +735,109 @@ Fix the key's state or the controller identity's permission to encrypt and
 decrypt with it.
 
 The first controller to start records the first canary, after trying its keys
-on what the installation already sealed (what stored runs sealed, active runs'
-adoption tokens first, at most 16 items, and the authoring receipt key). What a
+on what the installation already sealed: what stored runs sealed (active runs'
+adoption tokens first, at most 16 items), up to two wrapped data keys of each
+other store the same key seals (at most 16 in all: encrypted project and
+application secrets, unexpired protected-source sessions, business keys, run
+and project live tables, and cluster and cloud connection credentials), and the
+authoring receipt key. Each store is sampled from two windows of its rows, each
+read through an index, never from a scan of the whole table, so the cost does
+not grow with the installation: the last 64 rows in primary-key order (for
+project secrets, the 64 most recently updated secrets of the last projects by
+ID), and a walking window of the next 1024 rows in primary-key order, which
+starts at the beginning of the store and, at every recheck by the same
+controller, resumes after the last row the previous check read, starting over
+once it reaches the end. Run live tables read their last 4 rows, and a walking
+window of 256 rows on PostgreSQL or 16 on SQLite (of each row the database
+keeps only the first 4 KiB of the seed metadata; on SQLite that still loads
+each row's whole seed metadata, about 1 MiB at most, one row at a time), and
+sessions only the 64 expiring last. Of the rows read, the newest that hold a
+wrapped key are tried (by when the key was sealed: a secret's or connection's
+last update, a business key's or live table's creation); a store whose windows
+hold no wrapped key contributes nothing to that check. The sample is
+deterministic: the same rows give the same sample at the same recheck, and a
+controller's restart starts each walk over. Each store's read is bounded to 5
+seconds. A check that fails (for example a key service outage while the
+sampled keys are opened) does not move the walking windows on: the next check
+samples the same rows. Only the wrapped data keys
+are opened, never the values they seal, and the whole probe is bounded to a
+minute (a probe that runs out of time is retried like a key service that cannot
+be reached). Import artifacts
+(files under the protected import root) and the AI agent and administrator
+support credentials are not sampled. What a
 run sealed is its adoption token, its sealed pinned secrets' key, and the tokens
 and pinned-secret keys an evacuation journal in its record nests. It records
 nothing and refuses to lead when every configured key refuses an active run's
-token, or when none of the sealed data opens and something a run sealed (active
-or ended) refuses the keys, or an active run's token cannot be opened by any of
-them for a reason of its own (the previous key that sealed it is refused by its
-key service, or it lacks its KMS encryption context)
+token, or when none of the sealed data opens and something a run or a store
+sealed (an active or ended run, a stored secret, session, business key, live
+table or connection credential) refuses the keys, or an active run's token
+cannot be opened by any of them for a reason of its own (the previous key that
+sealed it is refused by its key service, or it lacks its KMS encryption context)
 (`reason: wrapping_key_unverified_sealed_data`); any other item of that kind is
-skipped. Either this controller has the
-wrong key, or the installation's key was replaced on purpose and the old data is
-unreadable, which only a rebind (below) accepts. When some of the data opens, an
-ended run's token or any other item that refuses the key only logs a warning.
+skipped. An installation that upgrades with only fail-policy run history (no
+sealed adoption tokens) is therefore still judged by its stored secrets and
+credentials: a replica with the wrong key that checks first is refused instead
+of defining the installation's key. Either this controller has the
+wrong key, or the data tried was sealed under a key the installation no longer
+configures. The second happens without anything being wrong when an
+installation with no canary yet rotated its key earlier and then dropped the old
+key: items sealed once and never sealed again (a project's business key, a
+cluster or cloud connection credential not edited since, a secret not changed
+since) still need the old key, and if a check's sample holds only such items
+nothing opens. Once a check has first found such data, the controller takes the
+rest of the walk in progress at the walk's pace (the next step 50 milliseconds
+later, each step with the walking windows further on), so when items sealed
+under its key exist anywhere in a sampled store (a secret or connection
+credential written since the rotation, a project, live table or session created
+since), the walk reaches them and the key is accepted in minutes even in a large
+store (1024 rows per store per step; for run live tables 256 on PostgreSQL, 16
+on SQLite). Once that walk has read every store to its end without opening
+anything, the controller rechecks every 30 seconds, one step per recheck (a
+controller contending unverified, below, backs off from every 30 seconds to
+every 4 minutes). A restart starts the walk over.
+
+A key that opens nothing records the first canary only once the controller has
+read every store to its end, since it started, with nothing sealed found: a
+check whose windows happen to hold no sealed item proves nothing. Until then the
+controller does not contend and reports `not_ready` (`reason:
+wrapping_key_checking_sealed_data`; see the rolling-update note below), taking
+the next step of the walk 50
+milliseconds later (each step is one bounded read per store, so a store of N
+rows takes about N/1024 steps; run live tables N/256 on PostgreSQL, N/16 on
+SQLite). An installation with nothing sealed is read in one step, and its first
+controller records its key at once. Once a check of a controller has found
+sealed data, that controller records the first canary only with a key that
+opens some of it: a later recheck whose windows happen to hold no sealed item
+does not let a key that opened nothing through. It forgets that evidence only
+when a later walk of every store finds none (for example after the unreadable
+items were removed); a restart forgets it too, and walks again from the
+beginning. What stored runs sealed and the authoring receipt key are tried at
+the first step of a walk and at the step that completes it, not at the steps
+between. A stored item whose opening fails the same way at three checks in a
+row (an error of the key service other than a refused key or a failed
+authentication, for example an Azure Key Vault `400` for that one envelope) is
+skipped, with a warning, so the walk moves on; it counts as neither opened nor
+evidence, and a walk that skipped one and opened nothing does not record the
+canary: the check reports it as not verified and is treated like a key service
+that cannot be reached (after 30 seconds the controller contends unverified,
+`reason: wrapping_key_unverified`, and keeps checking in the background, without
+recording the canary until a check opens something or a whole walk skips
+nothing). A walk reads each store once in primary-key order, so a row sealed
+while a walk goes on, behind the walk's position in its store, is found only by
+a later walk; that needs a keyed controller sealing data without a canary,
+which only a controller contending unverified does. When everything sealed
+predates the rotation, no recheck opens anything: that data is already
+unreadable with the configured keys; the check only reports it. If the old key
+still exists, configure it as the previous key
+(`APEXLOAD_WRAPPING_PREVIOUS_MASTER_KEY`,
+`APEXLOAD_WRAPPING_PREVIOUS_KEY_VAULT_KEY_ID` or
+`APEXLOAD_WRAPPING_PREVIOUS_KMS_KEY_ID`): the data opens again and the check
+passes. If it is gone, a rebind (below) records the configured key as the
+installation's key; it opens, re-seals and deletes nothing, so the old items stay
+unreadable until they are re-entered (secrets, connection credentials) or
+recreated. When some of the data opens, an
+ended run's token, a stored item or any other item that refuses the key only
+logs a warning.
 Only an active run's own adoption token refuses a key on its own: it is sealed
 again by every arm. Pinned secrets carried from an earlier arm and what an
 evacuation journal nests (copies of an earlier arm's) are not, so they may predate a deliberate
@@ -564,7 +852,59 @@ contended unverified, before a first check completed) counts through its sealed
 pinned secrets, and one that pinned no secrets counts for nothing. The authoring receipt
 key alone never refuses a key, it only logs a warning: it is sealed once and
 never again, so it predates any key change made since. With no sealed data at
-all, the first controller's key defines the installation.
+all, the first controller's key defines the installation. The check proves that
+a controller's key is one the installation accepted, not that it opens every
+sealed item: data sealed under a key no controller has configured any more stays
+unreadable.
+
+A controller of an HA installation with no wrapping key configured opens nothing
+sealed. It does not contend for execution leadership while the installation has
+a key canary or, with none, sealed data (what a stored run sealed, or a wrapped
+data key of a store above): it logs `refusing execution leadership: this
+controller has no wrapping key` with the remediation and reports `not_ready`
+(`reason: wrapping_key_missing`), rechecking every 30 seconds. Configure the
+installation's key on it. With no canary, it walks every store before it
+contends: each step reads the same windows as a keyed controller's check (the
+last 64 rows of each store and the next 1024 in primary-key order; for run live
+tables the last 4 and the next 256 on PostgreSQL or 16 on SQLite; for sessions
+the 64 expiring last), the next step resuming where the previous one stopped,
+and it contends only once every store has been read to its end with nothing
+sealed found. The steps follow one another 50 milliseconds apart, each a
+bounded read through an index, so an installation with large stores takes
+longer to conclude (a store of N rows takes about N/1024 steps; run live tables
+N/256 on PostgreSQL, N/16 on SQLite); meanwhile the controller reports
+`not_ready` (`reason: wrapping_key_requirement_checking`). Nothing records the
+conclusion: every start of a controller without a key walks again (a recorded
+conclusion would hide sealed data written after it). What stored runs
+sealed is counted at the first step and at the step that completes the walk.
+One sealed item is enough, so a step stops at the first store whose windows
+hold one; the controller then refuses, and its next check, 30 seconds later,
+walks from the beginning again. A step that fails leaves the walk where it was.
+A walk reads each store once in primary-key order, so a row sealed while it
+goes on, behind its position in the store that ends last, is not found by it;
+that needs a keyed controller sealing data with no canary recorded, which only
+one contending unverified does, and its canary, once recorded, stops the
+keyless controller (below). Configure the key on every controller of an installation that uses
+one rather than relying on this check. Each step is bounded by the time each
+store's read may take (5 seconds each, 45 seconds with the canary reads), so a
+slow but working database completes it. When a step cannot complete (the database
+does not answer in time) the controller does not contend: it fails closed,
+retrying with a backoff of up to 10 seconds, and after 30 seconds of failures
+logs `refusing execution leadership: this controller has no wrapping key and
+could not check whether this installation uses one` and reports `not_ready`
+(`reason: wrapping_key_requirement_unknown`) until a check completes. An
+installation that never used a key is otherwise unaffected: its controllers
+contend once their walk concludes, which takes one step when the stores are
+small. So is a single-active controller (no `APEXLOAD_CONTROLLER_HA`), which makes no
+wrapping key check at all. A controller without a key that contends keeps
+checking every 30 seconds: once a keyed controller records a canary, it stops
+contending (a leading one steps down). To run an HA installation without a key
+on purpose (no controller without the key can open what the key sealed; the
+rebind changes no sealed data), stop the other controllers and start one
+without a key once with
+`APEXLOAD_WRAPPING_KEY_REBIND=1`: the canaries are replaced by a keyless marker
+that lets controllers without a key contend, until a keyed controller's first
+check records a canary over it.
 
 To rotate the wrapping key, roll out twice, on every controller:
 
@@ -599,8 +939,11 @@ old key configured as the previous key for as long as data it sealed exists.
 
 A rebind replaces the canaries with one for the active key (and one for the
 previous key, if configured): use it to clear a full set, or when the
-installation's key was replaced on purpose, accepting that what the old key
-sealed can no longer be opened. Stop the other controllers and start one with
+installation's key was replaced on purpose and the old key is gone. A rebind
+records keys only: it opens, re-seals and deletes no sealed data. What only a
+key that is no longer configured opens was unreadable before the rebind and
+stays so after it; keep the old key as the previous key instead if you still
+have it. Stop the other controllers and start one with
 `APEXLOAD_WRAPPING_KEY_REBIND=1`: the first check of that process that completes
 applies it (a check that cannot reach the key service does not use it up).
 Unset the variable afterwards; while it is set the controller warns and the
@@ -626,9 +969,13 @@ confirm they stopped.
 
 The `metadata_store` check reports one reason. `not_ready` reasons, in order:
 `wrapping_key_configuration_invalid`, `wrapping_key_unverified_sealed_data`,
-`wrapping_key_refused`, `wrapping_key_mismatch`; while
+`wrapping_key_refused`, `wrapping_key_missing`, `wrapping_key_requirement_unknown`,
+`wrapping_key_mismatch`, then `wrapping_key_checking_sealed_data` or
+`wrapping_key_requirement_checking` (a walk of the stores before contending, by
+a controller with or without a key); while
 `APEXLOAD_WRAPPING_KEY_REBIND` is set their message says so as well. `degraded`
-reasons, in order: `wrapping_key_rebind_set`, `wrapping_key_unverified`,
+reasons, in order: `wrapping_key_rebind_set`,
+`wrapping_key_unverified`,
 `wrapping_key_refused` (a refusal seen while contending or leading) or else
 `wrapping_key_unreachable`, `wrapping_key_canary_set_full`,
 `wrapping_key_previous_unrecorded`; the first that applies is the reason, and the
@@ -636,6 +983,22 @@ message names every one that applies. `wrapping_key_refused` is therefore
 `not_ready` for a controller the start-up check or the background recheck keeps
 from contending, and `degraded` for one that contends or leads (the periodic
 check, or a recheck while leading).
+
+**Rolling updates and the walk.** A `not_ready` answer is HTTP 503 on
+`/api/v1/system/readiness`, the controllers' Kubernetes readiness probe in the
+shipped manifests and Helm chart (liveness and the Helm startup probe use
+`/api/v1/system/health`, which the walk does not affect). A controller that is
+still walking the stores (`wrapping_key_checking_sealed_data` or
+`wrapping_key_requirement_checking`) is therefore not Ready, and a rolling
+update does not terminate the old controllers, the leader among them, until a
+new one has finished its walk and contends. Every start of a controller without
+a key walks again, and so does a keyed controller's first start on an
+installation with no canary (for example when a key is first added to an
+installation that ran without one), so on an installation with large stores a
+rollout step can take minutes: raise the Deployment's `progressDeadlineSeconds`
+(and any `helm --wait` timeout) above the walk's duration if a rollout is
+reported as stalled. If every controller restarts at once, none is Ready, and
+none leads, until the first walk completes.
 
 Once a controller contends, it seals and opens a random value with its active key
 every 5 minutes (two key-service calls). While that fails (the key service
@@ -841,7 +1204,14 @@ controller that ends the run: a lost leader's shutdown stop that a successor
 finishes is reported as `controller_failover`, and a stop recorded with an
 operator (`stopped_by`) as `user` on any controller. A run a plan's Stop
 plan ends before it started is reported as `user` when a user stopped the
-plan, `controller` otherwise.
+plan, `controller` otherwise. When a shutting-down controller closes its
+notification dispatcher, it admits no new deliveries but waits for the ones
+already admitted (such as the `test_aborted` of a run its stop pass ended),
+retries included, for up to 10 seconds of its 30-second shutdown deadline
+(inside the Deployments' 45-second `terminationGracePeriodSeconds`), keeping 2
+seconds for the rest of the teardown. A delivery still in flight then is
+cancelled; the controller logs `notification deliveries cancelled at the
+shutdown deadline` with the number cancelled.
 
 `scripts/ha-failover-harness.sh` waits on `/api/v1/system/health` for each
 controller before it starts the run.
@@ -868,7 +1238,7 @@ Three opt-in controller flags extend successor reconciliation across earlier
 evacuation journal phases (verified in local in-process and fault-harness tests;
 not yet qualified on a multi-node cloud cluster):
 
-- `APEXLOAD_EVACUATION_ROLLBACK_RECOVERY=true`: enables version 4 evacuation journals so a successor controller rolls back an interrupted `prepared` or `staged` evacuation to its prior topology and releases pending replacement capacity.
+- `APEXLOAD_EVACUATION_ROLLBACK_RECOVERY=true`: enables version 4 evacuation journals so a successor controller rolls back an interrupted `prepared` or `staged` evacuation to its prior topology and releases pending replacement capacity. The rolled-back replacement also leaves the run's archive collection sources, so the run's archive does not require it (as for a clean rollback by the evacuating controller; see [rolled-back evacuation candidates](ARCHIVE_SOURCE_RETENTION.md#rolled-back-evacuation-candidates)). If the evacuating controller cannot write that retraction, it keeps the `prepared` or `staged` journal instead of restoring it, so a successor can roll back again; until a later evacuation retries the retraction and restores it, the run starts no new evacuation. A run whose archive stage still could not retract a candidate fails with an error naming rolled-back evacuation candidates that are still required archive sources.
 - `APEXLOAD_EVACUATION_ROLLFORWARD_RECOVERY=true` (with rollback recovery enabled): enables version 5 journals recording the replacement's staged duration and a `replacement_committing` mark before `CommitWork`, allowing a successor to adopt surviving shards plus a committed replacement, commit replacement capacity, and then clear the journal (holding the run `STOPPING` if commit proof is absent).
 - `APEXLOAD_EVACUATION_REPLACEMENT_RESTART=true` (with rollback and roll-forward enabled): enables version 6 journals so that when a source was fenced for an eligible stateless-HTTP workload whose replacement never committed (or was not adopted) and the old replacement's acknowledged epoch claim proves it runs nothing of the run, the successor restarts the moved share on another eligible load generator bounded by its journaled duration.
 

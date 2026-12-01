@@ -703,6 +703,13 @@ systems can tell a load step from an incident:
   `test_resumed` and `test_stopping`/`test_complete`/`test_failed`. Webhooks
   set to *All events* receive `load_phase` too. Delivery fails open:
   bounded retries, never affecting the run.
+- **Shutdown:** a stopping controller admits no new deliveries but lets the
+  ones already admitted, retries included, finish: it waits up to 10 seconds,
+  less when the shutdown deadline is nearer (2 seconds of it are kept for the
+  rest of the teardown). Deliveries still in flight then are cancelled and the
+  controller logs `notification deliveries cancelled at the shutdown deadline`
+  with their number. A `test_aborted` sent for a run the shutdown stopped is
+  therefore delivered to an endpoint that answers within that wait.
 - **Aborted runs:** a run that ends `ABORTED` sends `test_aborted` once. Its
   `aborted_by` condition (`conditions`, the Dynatrace `apexload.conditions`
   property, the Grafana tag `aborted_by:<value>`) is `user` when a user or

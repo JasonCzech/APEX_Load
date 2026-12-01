@@ -259,6 +259,12 @@ func (b *distributedExecutionBackend) evacuateGeneratorFor(tr *TestRunner, test 
 	if claimErr != nil || currentGeneration != executionGeneration {
 		return nil, fmt.Errorf("execution leadership changed before generator evacuation")
 	}
+	if !dryRun && restart == nil {
+		// An earlier clean rollback may have kept its journal because a
+		// rolled-back candidate's retraction did not commit; this evacuation
+		// cannot begin over it. Retry the retraction and restore it away.
+		tr.restoreKeptEvacuationJournal(test, executionGeneration, executionLeaseOwnerID)
+	}
 	standbys, standbyErr := tr.standbyEvacuationReservations(testID, executionGeneration)
 	if standbyErr != nil {
 		return nil, fmt.Errorf("read standby capacity before evacuation: %w", standbyErr)
@@ -493,9 +499,13 @@ func (b *distributedExecutionBackend) evacuateGeneratorFor(tr *TestRunner, test 
 	if evacuationGuard != "" {
 		waitAfterEvacuationGuard(executionCtx)
 	}
-	// restoreGuard runs only after the staging was positively rolled back. The
-	// journal holds the standby pre-images, so it is restored away only once
-	// the evacuation's capacity is back as well.
+	// restoreGuard runs only after the staging was positively rolled back
+	// while the journal is prepared or staged. The journal holds the standby
+	// pre-images, so it is restored away only once the evacuation's capacity
+	// is back as well, and it holds the only durable proof that its staged
+	// replacements ran nothing, so it is kept while a rolled-back candidate's
+	// archive source retraction has not committed
+	// (restoreRolledBackEvacuationJournal).
 	restoreGuard := func() {
 		if evacuationGuard == "" {
 			return
@@ -510,14 +520,14 @@ func (b *distributedExecutionBackend) evacuateGeneratorFor(tr *TestRunner, test 
 				evacuationGuard = tr.markRunEvacuationCheckpointAbandoned(test, evacuationGuard, executionGeneration, executionLeaseOwnerID)
 				finishRestore = func() {
 					if tr.runEvacuationCapacityReturned(testID, podClaims, standbys) {
-						tr.restoreRunEvacuationPriorCheckpoint(test, evacuationGuard, executionGeneration, executionLeaseOwnerID)
+						tr.restoreRolledBackEvacuationJournal(test, evacuationGuard, executionGeneration, executionLeaseOwnerID)
 					}
 				}
 				return
 			}
 			podCommitted = true // returned already; the deferred rollback must not repeat it
 		}
-		tr.restoreRunEvacuationPriorCheckpoint(test, evacuationGuard, executionGeneration, executionLeaseOwnerID)
+		tr.restoreRolledBackEvacuationJournal(test, evacuationGuard, executionGeneration, executionLeaseOwnerID)
 	}
 
 	metricsParent := remoteLifecycleCtx
@@ -838,6 +848,12 @@ sourceFenced:
 	// the active-time budget immediately before commit so a replacement never
 	// receives a stale full remainder and extends load past the fleet deadline.
 	if err := tr.openLiveTableChannels(remoteLifecycleCtx, testID, executionGeneration, runSupervisionToken, nextByGroup, replacementClients); err != nil {
+		// The source already crossed its fence, so the journal stays at
+		// source_fenced (restoreGuard does not apply: the prior topology no
+		// longer runs, and a successor fails the run closed). No CommitWork
+		// was sent under it, so the rollback still retracts the candidates it
+		// stopped: their proof names this journal, whose next topology then
+		// does not count while it is unchanged (retractRolledBackArchiveSources).
 		rollbackErr := rollback()
 		closeDialedClients()
 		return impacts, errors.Join(err, rollbackErr)
@@ -1381,6 +1397,9 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 	openedStreams := make(map[string]*generatorrpc.MetricsStream)
 	newlyAssigned := make(map[string]map[string]struct{})
 	touchedTargets := make(map[string]struct{})
+	// archiveExtended names the candidates this staging added (or may have
+	// added) to the run's archive collection intent.
+	archiveExtended := make(map[string]struct{})
 	rollback := func() error {
 		// A concurrent StopTest cancels the run context before this rollback can
 		// observe that its topology commit lost. Cleanup must still remove an
@@ -1388,10 +1407,12 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 		// keep every exact-generation cleanup RPC bounded by b.timeout.
 		var rollbackErrs []error
 		stoppedTargets := make(map[string]struct{})
+		unproven := make(map[string]struct{})
 		for index := len(changes) - 1; index >= 0; index-- {
 			change := changes[index]
 			client := clients[change.target]
 			if client == nil {
+				unproven[change.target] = struct{}{}
 				continue
 			}
 			if change.newlyAssigned {
@@ -1410,7 +1431,31 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 				rollbackErrs = append(rollbackErrs, fmt.Errorf("rollback %s on %s: %w", change.group, change.target, err))
 			}
 		}
-		return errors.Join(rollbackErrs...)
+		if err := errors.Join(rollbackErrs...); err != nil {
+			return err
+		}
+		// Every rollback runs before CommitWork, the only call that releases a
+		// staged assignment's VUsers, and every candidate it staged work on
+		// acknowledged its exact-generation stop: none ran any of the run's
+		// load, so none stays a required archive source. That holds for the
+		// live-table-channel rollback after the source fence too: the proof
+		// is recorded with the run's journal (then source_fenced), under
+		// which no CommitWork was sent. A failed write leaves the retraction
+		// pending in memory: a prepared or staged journal is then kept rather
+		// than restored (restoreRolledBackEvacuationJournal), and the next
+		// evacuation and the archive stage retry it; the rollback stands.
+		var rolledBack []string
+		for target := range archiveExtended {
+			if _, skipped := unproven[target]; !skipped {
+				rolledBack = append(rolledBack, target)
+			}
+		}
+		if len(rolledBack) > 0 {
+			if err := tr.retractRolledBackArchiveSources(managedTest, rolledBack, ""); err != nil {
+				slog.Warn("rolled-back evacuation candidates stay archive sources for now", "test_id", testID, "targets", rolledBack, "error", err)
+			}
+		}
+		return nil
 	}
 	fail := func(err error) (map[string]*generatorrpc.MetricsStream, map[string]map[string]struct{}, map[string]struct{}, func() error, error) {
 		if rollbackErr := rollback(); rollbackErr != nil {
@@ -1543,6 +1588,9 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 				if err != nil {
 					return fail(fmt.Errorf("distribute evacuation script %q to %s: %w", group.ScriptName, shard.Target, err))
 				}
+				// Recorded before the write: a failure part way through it may
+				// still have added the candidate to the collection intent.
+				archiveExtended[shard.Target] = struct{}{}
 				if err := tr.extendRunArchiveSources(managedTest, []string{shard.Target}, executionGeneration, runSupervisionToken); err != nil {
 					return fail(err)
 				}

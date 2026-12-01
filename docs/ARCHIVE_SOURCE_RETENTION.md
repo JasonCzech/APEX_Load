@@ -329,6 +329,83 @@ holds in memory, so no store read is involved:
   its recorded evacuation. The collection retry worker likewise does not count
   such a replacement as assigned.
 
+### Rolled-back evacuation candidates
+
+An evacuation adds each replacement candidate to the collection intent's
+sources before it stages work there, because the generator binds that
+staged assignment's archive to its durable source identity. Sources only
+grow, so a candidate whose staging was rolled back would otherwise stay an
+expected source with no archive for the run, and a required collection would
+fail an otherwise `COMPLETE` run with `archive not available from targets`.
+
+A candidate that never ran any of the run's load is therefore taken out of
+the intent's sources (`sources_json`), under the execution lease and the
+intent token, like the other intent writes. "Never ran" is proven only when
+`CommitWork`, the one call that releases a staged assignment's VUsers, was
+never sent to it, and either it never received `AssignWork` or its staged
+assignment was positively drained:
+
+- the evacuating controller's clean rollback (any failure before
+  `CommitWork`: a refused or lost `AssignWork`, the replacement lease or
+  supervision claim, a stale control generation, or live-table channels that
+  fail to open after the source was fenced) acknowledged an exact-generation
+  stop on every candidate it staged work on;
+- a successor that rolls back the lost leader's prepared, staged or
+  rolling-back evacuation journal (which never recorded a commit) drained each
+  replacement with an accepted epoch claim, and that replacement reports no
+  completed run.
+
+An unacknowledged stop is no proof: the evacuation fails closed and the
+candidate stays required. Even with the proof, a candidate stays a source
+when anything else says it took part in the run: it holds an assignment or
+shard, it is a retained archive source or has a lifecycle state in memory,
+the telemetry ledger knows it, the run's durable continuity record lists it
+(an armed checkpoint's shards, archive, completed or stopped targets, or an
+evacuation journal's prior topology, and its next topology once the source
+was fenced or the commit may have been sent), it is a stored replaced source,
+or the collection cache holds its archive. One exception covers the
+live-table-channel rollback: its journal stays at `source_fenced` (the source
+crossed its fence, so the prior topology no longer runs and a successor fails
+the run closed), and a version 3 or 4 journal cannot itself show that no
+`CommitWork` followed the fence. The controller records each proof with the
+continuity record it was made under, and while the run's record is still
+exactly that journal and records no commit (`committing_at`,
+`replacement_committed_at`), the journal's next topology does not make the
+candidate a participant. A candidate the run had fenced and replaced earlier,
+then staged again and rolled back, goes back to the replaced set instead, so
+HA-17 applies to it again; the retraction and that restore are one write,
+merged with the row's replaced set under its lock.
+
+The retraction is written before the evacuation journal is restored or
+replaced, so a crash in between repeats the rollback and the retraction with
+it. A failed retraction write never fails the rollback: the controller keeps
+the proof in memory and retries it. The evacuating controller tries once more
+before it restores a prepared or staged journal, and if the retraction still
+has not committed it keeps the journal instead of restoring it, because the
+journal is then the only durable record that the candidate ran nothing: a
+successor that finds it rolls the evacuation back again and retracts the
+candidate with it, whereas a restored checkpoint would leave the collection
+retry worker requiring the candidate, and an otherwise `COMPLETE` run would
+end with a failed archive. While the journal is kept the run cannot begin
+another evacuation; the next one, and any continuity re-arm (a VUser scale,
+say), retries the retraction first and, once it commits, restores the kept
+journal and goes on. A re-arm whose retry fails too marks the journal
+abandoned, as it does any dead journal (a failover then fails the run closed),
+but the journal stays kept: a later evacuation or re-arm still restores it
+once the retraction commits, so the run regains evacuation and adoption. The
+mark changes nothing the retraction reads. The archive stage retries any
+retraction still pending before it collects; if that fails too, a required
+collection fails on the candidate and the run's error says the rolled-back
+candidate is still a required source. A successor's rollback replaces its
+journal even when its retraction write failed, so only that successor retries
+it, in memory.
+Staging a candidate again drops its proof, and an evacuation that stages it
+while a retraction is in flight waits for that retraction, then adds it back
+(on PostgreSQL the intent merge reads the row under its lock, so it never
+writes back a source map that predates a committed retraction). Because the
+retraction removes the source from the intent itself, the live archive stage
+and the collection retry worker agree without further state.
+
 A cached copy of a replaced source is the only cache evidence that can be
 removed before publication confirms it. When a required source does not fit
 the frozen per-run ceiling (`APEXLOAD_ARCHIVE_COLLECTION_MAX_BYTES`), this

@@ -54,10 +54,24 @@ const (
 	ExecutionGenerationFencingMessage              = "previous execution generation is still being fenced"
 )
 
+// ExecutionGenerationFencingIncompleteMessage is the rejection detail of an
+// epoch claim the generator applied (the generation is durable and current,
+// and any adoptions it carried were applied) but cannot acknowledge yet: work
+// of an older generation, such as a fenced fail-policy run, is still being
+// drained, or a higher generation claimed the generator meanwhile. It arrives
+// as an accepted-false acknowledgement. Callers retry the same claim (same
+// generation, same adoptions) until it is accepted; a retry confirms the
+// adoptions rather than repeating them. A claim whose lease lapsed before it
+// could be acknowledged is answered ExecutionGenerationExpiredMessage
+// instead, since a retry of it cannot succeed.
+const ExecutionGenerationFencingIncompleteMessage = "execution generation changed or fencing did not complete"
+
 // ExecutionGenerationExpiredMessage is the rejection detail a generator returns
 // from a *process-scoped* epoch claim whose generation is already current but
 // whose session has lapsed: a lapsed generation is never revived in place, only
-// superseded by a higher one. Unlike a fenced mutation this arrives as an
+// superseded by a higher one. The same detail answers a claim whose own lease
+// lapsed before the generator could acknowledge it (finalizeClaimLocked).
+// Unlike a fenced mutation this arrives as an
 // accepted-false acknowledgement rather than a gRPC status, so the claim path
 // and the assignment path report the very same generator state with two
 // different shapes. Controllers that re-claim the process epoch before renewing
