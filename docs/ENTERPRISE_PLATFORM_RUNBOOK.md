@@ -211,10 +211,13 @@ times as long (all the time their lease has left, on a link slower than about
 last attempt; a second dead pooled connection does not cause that, because
 the check gives it up within the bound. Opening a connection for a renewal is bounded on its
 own: the host name lookup, which is made afresh for every connection, by 5
-seconds (or four times the slowest recent renewal on a slow link; after a
-renewal given up, at least as long as that renewal ran, unless opening a
-connection has failed since), and the connection to each address it finds by
-the same again. So
+seconds (or four times the slowest recent completed renewal on a slow link;
+a renewal that was given up does not raise it in practice, since it ran only
+as long as its own bound), and the connection to each address it finds by the
+same again. A leader whose pool holds only one lease connection (the usual
+case) therefore loses the lease after one renewal is given up if the database
+then takes longer than that bound to open a new connection, or refuses one
+because it is at `max_connections`: this is a known limit. So
 a retry whose new connection hangs after a failover, because a DNS answer
 still names the old address (cluster DNS such as CoreDNS can cache it for up
 to 30 seconds) or a virtual IP or Service endpoint has not moved yet, fails

@@ -1512,11 +1512,14 @@ func (l *executionLeadership) completedRenewalBoundLocked(ttl, floor time.Durati
 // the call uses it. A leader's renewal gets the base renewal attempt bound,
 // raised by completed renewals' latency (a slow link known to work, where
 // opening a connection takes longer too), and after an attempt given up to
-// at least how long that attempt ran (a lower bound on one renewal's
-// latency, and so on a dial's, which takes more round trips), unless a
-// renewal attempt since the last completed one failed opening a connection
-// (renewalDialFailed: dials hang, and the retries have to dial again within
-// the term). It is never raised to four times an attempt given up, as the
+// at least how long that attempt ran, unless a renewal attempt since the last
+// completed one failed opening a connection (renewalDialFailed: dials hang,
+// and the retries have to dial again within the term). In practice an
+// attempt given up ran only as long as its own bound, which is this same
+// base, so that raise rarely changes anything: a leader with one pooled lease
+// connection on a database slower to open a connection than the bound, or at
+// max_connections, loses its term after one cut (a documented limit). It is
+// never raised to four times an attempt given up, as the
 // attempt bound is (leaseCallTimeoutLocked), which would leave the term's
 // last attempt no time for a second dial. The samples are those of the
 // current or last leadership (a new one starts without any). An acquisition (leading false) has no term to keep and gets
