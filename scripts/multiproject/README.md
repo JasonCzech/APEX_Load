@@ -255,3 +255,22 @@ The evidence shows which runs queued and why.
 Everything else matches the production manifests: production posture, two HA
 controllers, `dns://` generator discovery, mutual-TLS gRPC with a token,
 read-only root filesystems, and non-root users.
+
+## Multi-Run Audit Overlay & Tooling (`multirun_audit`)
+
+The multi-run concurrency & fidelity audit extends this stack without modifying production code:
+
+- `compose.audit.yaml`: applies deterministic cgroup CPU/memory limits (7.65 CPUs / ~11.9 GiB ceiling across active services), publishes controller `:9091` Prometheus ports, and runs `audit-tools` for persistent `psql` diagnostics.
+- `audit_sampler.py`: 1 Hz non-blocking observer collecting `docker stats`, timed Docker API latency, PostgreSQL `scheduler_leases` & `pg_stat_activity` lock waits, Redis `INFO`, controller Prometheus metrics, both replicas' run views, and `apexfault-target` `/snapshot` timing/counts; marks any VM-saturated repetition `INVALID`.
+- `audit_viewers.py`: simulates dashboard users (WebSocket + 2 s detail + 5 s list/metrics polling) spread round-robin across both HA controller replicas.
+- `multirun_audit_test.go` (`//go:build multirun_audit`): provisions a domain, 6 projects, 12 applications, human RBAC users, and FleetPools, then runs experiments C0–C9 writing tracked `meta.json` and `verdicts.json` under `docs/qa/multirun-audit/evidence/`.
+
+```bash
+# Build reusable images once, then run the audit suite (or a single -run subtest)
+python3 scripts/multiproject/stack.py build-images --tag audit
+python3 scripts/multiproject/stack.py audit \
+  --controller-image apexload-controller:mp-audit \
+  --generator-image apexload-generator:mp-audit \
+  --target-image apexload-fault-target:mp-audit \
+  --keep-images --run '^TestMultirunAudit/C0_Calibration$'
+```

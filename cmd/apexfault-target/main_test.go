@@ -192,8 +192,15 @@ func TestTargetConcurrentTrafficAndSnapshots(t *testing.T) {
 		t.Error(err)
 	}
 	after := snapshot()
-	if after["target_requests"] != float64(500) || after["run_id"] != c.RunID || after["test_id"] != faultTestID || after["schema_version"] != float64(2) || after["target_instance_id"] != before["target_instance_id"] || after["observed_at_unix"].(float64) <= before["observed_at_unix"].(float64) || after["started_at_unix"] != before["started_at_unix"] || len(after) != 7 {
+	if after["target_requests"] != float64(500) || after["run_id"] != c.RunID || after["test_id"] != faultTestID || after["schema_version"] != float64(2) || after["target_instance_id"] != before["target_instance_id"] || after["observed_at_unix"].(float64) <= before["observed_at_unix"].(float64) || after["started_at_unix"] != before["started_at_unix"] {
 		t.Fatalf("snapshot=%v before=%v", after, before)
+	}
+	if _, ok := after["per_second_requests"].(map[string]any); !ok {
+		t.Fatalf("missing per_second_requests in snapshot: %v", after)
+	}
+	st, ok := after["service_time"].(map[string]any)
+	if !ok || st["count"] != float64(500) {
+		t.Fatalf("unexpected service_time in snapshot: %v", after)
 	}
 	replacement, err := newTarget(c)
 	if err != nil {
@@ -404,5 +411,160 @@ func TestServeTargetLifecycle(t *testing.T) {
 	err = serveTarget(context.Background(), &http.Server{}, listener, "missing-private-cert", "missing-private-key")
 	if err == nil || strings.Contains(err.Error(), "private") {
 		t.Fatalf("unsafe TLS error: %v", err)
+	}
+}
+
+func TestTargetFaultDelaysProfilesBodiesAndTimingTelemetry(t *testing.T) {
+	c := testConfig()
+	target, err := newTarget(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(target)
+	defer server.Close()
+	client := server.Client()
+
+	doLoad := func(ctx context.Context, path string, headers map[string]string) (*http.Response, []byte, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+path, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+c.LoadToken)
+		req.Header.Set("X-Apexload-Fault-Run", c.RunID)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		return resp, body, err
+	}
+
+	// Reject unknown query params, query params on /snapshot, invalid delay/profile/status/bytes.
+	for _, bad := range []struct {
+		path    string
+		headers map[string]string
+	}{
+		{"/load?foo=1", map[string]string{"X-Apexload-Fault-Test": "bad-1"}},
+		{"/load?delay_ms=-1", map[string]string{"X-Apexload-Fault-Test": "bad-1"}},
+		{"/load?delay_ms=5001", map[string]string{"X-Apexload-Fault-Test": "bad-1"}},
+		{"/load?profile=unknown", map[string]string{"X-Apexload-Fault-Test": "bad-1"}},
+		{"/load?resp_bytes=16777217", map[string]string{"X-Apexload-Fault-Test": "bad-1"}},
+		{"/load?status=404", map[string]string{"X-Apexload-Fault-Test": "bad-1"}},
+		{"/load?resp_bytes=8&status=204", map[string]string{"X-Apexload-Fault-Test": "bad-1"}},
+	} {
+		resp, _, err := doLoad(context.Background(), bad.path, bad.headers)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("bad request %s %v returned %d, want 400", bad.path, bad.headers, resp.StatusCode)
+		}
+	}
+
+	// Fixed delay + response body + status overrides.
+	for i := 0; i < 5; i++ {
+		resp, body, err := doLoad(context.Background(), "/load", map[string]string{
+			"X-Apexload-Fault-Test":           "fixed-delay",
+			"X-Apexload-Fault-Delay-MS":       "20",
+			"X-Apexload-Fault-Response-Bytes": "64",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusOK || len(body) != 64 {
+			t.Fatalf("fixed delay resp=%d len=%d", resp.StatusCode, len(body))
+		}
+	}
+	// Query-driven status override (500) on a separate test.
+	resp, body, err := doLoad(context.Background(), "/load?status=500&resp_bytes=16", map[string]string{
+		"X-Apexload-Fault-Test": "err-status",
+	})
+	if err != nil || resp.StatusCode != http.StatusInternalServerError || len(body) != 16 {
+		t.Fatalf("status=500 resp=%v len=%d err=%v", resp, len(body), err)
+	}
+
+	// Bimodal 20ms / 200ms profile across 10 requests.
+	for i := 0; i < 10; i++ {
+		resp, _, err := doLoad(context.Background(), "/load?profile=bimodal_20_200", map[string]string{
+			"X-Apexload-Fault-Test": "bimodal-test",
+		})
+		if err != nil || resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("bimodal req %d failed: resp=%v err=%v", i, resp, err)
+		}
+	}
+
+	// Cancelled request mid-delay increments aborted_requests, not target_requests.
+	abortCtx, cancelAbort := context.WithTimeout(context.Background(), 15*time.Millisecond)
+	defer cancelAbort()
+	_, _, abortErr := doLoad(abortCtx, "/load?delay_ms=300", map[string]string{
+		"X-Apexload-Fault-Test": "fixed-delay",
+	})
+	if abortErr == nil {
+		t.Fatal("expected aborted request to fail on short context")
+	}
+
+	// Give aborted handler a moment to record aborted_requests.
+	deadline := time.Now().Add(time.Second)
+	var fixedSnap targetSnapshot
+	for time.Now().Before(deadline) {
+		snapReq, _ := http.NewRequest(http.MethodGet, server.URL+"/snapshot", nil)
+		snapReq.Header.Set("Authorization", "Bearer "+c.ObserverToken)
+		snapReq.Header.Set("X-Apexload-Fault-Test", "fixed-delay")
+		snapResp, err := client.Do(snapReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(snapResp.Body)
+		snapResp.Body.Close()
+		fixedSnap, err = decodeSnapshot(raw, c.RunID, "fixed-delay", unixNow())
+		if err != nil {
+			t.Fatalf("decode fixed-delay snapshot: %v", err)
+		}
+		if fixedSnap.AbortedRequests == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if fixedSnap.TargetRequests != 5 || fixedSnap.AbortedRequests != 1 || fixedSnap.ServiceTime == nil || fixedSnap.ServiceTime.Count != 5 {
+		t.Fatalf("unexpected fixed-delay snapshot: %+v", fixedSnap)
+	}
+	if fixedSnap.ServiceTime.MinMS < 18 || fixedSnap.ServiceTime.P50MS < 18 || fixedSnap.FirstRequestAt <= 0 || fixedSnap.LastRequestAt < fixedSnap.FirstRequestAt {
+		t.Fatalf("unexpected fixed-delay timing stats: %+v", fixedSnap.ServiceTime)
+	}
+	var perSecSum uint64
+	for _, v := range fixedSnap.PerSecondRequests {
+		perSecSum += v
+	}
+	if perSecSum != 5 {
+		t.Fatalf("per_second_requests sum = %d, want 5", perSecSum)
+	}
+
+	snapReq, _ := http.NewRequest(http.MethodGet, server.URL+"/snapshot", nil)
+	snapReq.Header.Set("Authorization", "Bearer "+c.ObserverToken)
+	snapReq.Header.Set("X-Apexload-Fault-Test", "bimodal-test")
+	snapResp, err := client.Do(snapReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(snapResp.Body)
+	snapResp.Body.Close()
+	biSnap, err := decodeSnapshot(raw, c.RunID, "bimodal-test", unixNow())
+	if err != nil {
+		t.Fatalf("decode bimodal snapshot: %v", err)
+	}
+	if biSnap.TargetRequests != 10 || biSnap.ServiceTime == nil || biSnap.ServiceTime.P50MS > 40 || biSnap.ServiceTime.MaxMS < 190 || biSnap.ServiceTime.P99MS < 180 {
+		t.Fatalf("unexpected bimodal service_time: %+v", biSnap.ServiceTime)
+	}
+
+	// Body-delay streaming holds body write open for response-capture budget tests.
+	resp, body, err = doLoad(context.Background(), "/load?resp_bytes=32&body_delay_ms=25", map[string]string{
+		"X-Apexload-Fault-Test": "body-delay-test",
+	})
+	if err != nil || resp.StatusCode != http.StatusOK || len(body) != 32 {
+		t.Fatalf("body_delay_ms failed: resp=%v len=%d err=%v", resp, len(body), err)
 	}
 }

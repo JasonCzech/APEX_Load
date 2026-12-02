@@ -20,19 +20,36 @@ import (
 	"time"
 )
 
+const maxSnapshotBodyBytes = 262144
+
+type serviceTimeSummary struct {
+	Count  uint64  `json:"count"`
+	MinMS  float64 `json:"min_ms"`
+	MaxMS  float64 `json:"max_ms"`
+	MeanMS float64 `json:"mean_ms"`
+	P50MS  float64 `json:"p50_ms"`
+	P95MS  float64 `json:"p95_ms"`
+	P99MS  float64 `json:"p99_ms"`
+}
+
 // targetSnapshot is a projection, never a copy of an arbitrary remote response.
 // It deliberately has no controller, VUser or execution-ownership claims.
 type targetSnapshot struct {
-	SchemaVersion              int               `json:"schema_version"`
-	RunID                      string            `json:"run_id"`
-	TestID                     string            `json:"test_id"`
-	TargetInstanceID           string            `json:"target_instance_id"`
-	StartedAt                  float64           `json:"started_at_unix"`
-	ObservedAt                 float64           `json:"observed_at_unix"`
-	TargetRequests             uint64            `json:"target_requests"`
-	PerGenerationRequests      map[string]uint64 `json:"per_generation_requests,omitempty"`
-	HighestGeneration          uint64            `json:"highest_generation,omitempty"`
-	DuplicateGenerationOverlap uint64            `json:"duplicate_generation_overlap,omitempty"`
+	SchemaVersion              int                 `json:"schema_version"`
+	RunID                      string              `json:"run_id"`
+	TestID                     string              `json:"test_id"`
+	TargetInstanceID           string              `json:"target_instance_id"`
+	StartedAt                  float64             `json:"started_at_unix"`
+	ObservedAt                 float64             `json:"observed_at_unix"`
+	TargetRequests             uint64              `json:"target_requests"`
+	FirstRequestAt             float64             `json:"first_request_unix,omitempty"`
+	LastRequestAt              float64             `json:"last_request_unix,omitempty"`
+	AbortedRequests            uint64              `json:"aborted_requests,omitempty"`
+	PerSecondRequests          map[string]uint64   `json:"per_second_requests,omitempty"`
+	ServiceTime                *serviceTimeSummary `json:"service_time,omitempty"`
+	PerGenerationRequests      map[string]uint64   `json:"per_generation_requests,omitempty"`
+	HighestGeneration          uint64              `json:"highest_generation,omitempty"`
+	DuplicateGenerationOverlap uint64              `json:"duplicate_generation_overlap,omitempty"`
 }
 
 var instancePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -90,6 +107,11 @@ func decodeSnapshot(body []byte, runID, testID string, now float64) (targetSnaps
 	}
 	expected := []string{"schema_version", "run_id", "test_id", "target_instance_id", "started_at_unix", "observed_at_unix", "target_requests"}
 	allowed := map[string]bool{
+		"first_request_unix":           true,
+		"last_request_unix":            true,
+		"aborted_requests":             true,
+		"per_second_requests":          true,
+		"service_time":                 true,
 		"per_generation_requests":      true,
 		"highest_generation":           true,
 		"duplicate_generation_overlap": true,
@@ -110,10 +132,77 @@ func decodeSnapshot(body []byte, runID, testID string, now float64) (targetSnaps
 		math.IsNaN(result.ObservedAt) || math.IsInf(result.ObservedAt, 0) || result.ObservedAt < now-5 || result.ObservedAt > now {
 		return targetSnapshot{}, invalid
 	}
-	if !validateSnapshotGenerations(fields, result) {
+	if !validateSnapshotGenerations(fields, result) || !validateSnapshotTiming(fields, result) {
 		return targetSnapshot{}, invalid
 	}
 	return result, nil
+}
+
+func validateSnapshotTiming(fields map[string]json.RawMessage, result targetSnapshot) bool {
+	finite := func(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+	if !finite(result.FirstRequestAt) || !finite(result.LastRequestAt) {
+		return false
+	}
+	if result.FirstRequestAt > 0 && result.LastRequestAt < result.FirstRequestAt {
+		return false
+	}
+	if result.LastRequestAt > result.ObservedAt {
+		return false
+	}
+	if rawPerSec, hasPerSec := fields["per_second_requests"]; hasPerSec {
+		if len(result.PerSecondRequests) > maxSecondsPerTest {
+			return false
+		}
+		decoder := json.NewDecoder(bytes.NewReader(rawPerSec))
+		if tok, err := decoder.Token(); err != nil || tok != json.Delim('{') {
+			return false
+		}
+		seen := make(map[string]struct{}, len(result.PerSecondRequests))
+		var sum uint64
+		for decoder.More() {
+			tok, err := decoder.Token()
+			if err != nil {
+				return false
+			}
+			key, ok := tok.(string)
+			if !ok {
+				return false
+			}
+			if _, dup := seen[key]; dup {
+				return false
+			}
+			seen[key] = struct{}{}
+			sec, err := strconv.ParseInt(key, 10, 64)
+			if err != nil || sec <= 0 || strconv.FormatInt(sec, 10) != key {
+				return false
+			}
+			var count uint64
+			if decoder.Decode(&count) != nil || count == 0 || sum > ^uint64(0)-count {
+				return false
+			}
+			sum += count
+		}
+		if tok, err := decoder.Token(); err != nil || tok != json.Delim('}') || len(seen) != len(result.PerSecondRequests) {
+			return false
+		}
+		if sum > result.TargetRequests {
+			return false
+		}
+	}
+	if st := result.ServiceTime; st != nil {
+		if st.Count == 0 || st.Count > result.TargetRequests {
+			return false
+		}
+		for _, v := range []float64{st.MinMS, st.MaxMS, st.MeanMS, st.P50MS, st.P95MS, st.P99MS} {
+			if !finite(v) || v < 0 {
+				return false
+			}
+		}
+		if st.MinMS > st.MeanMS+0.002 || st.MeanMS > st.MaxMS+0.002 || st.P50MS > st.P95MS+0.002 || st.P95MS > st.P99MS+0.002 {
+			return false
+		}
+	}
+	return true
 }
 
 func validateSnapshotGenerations(fields map[string]json.RawMessage, result targetSnapshot) bool {
@@ -216,9 +305,9 @@ func observeTarget(ctx context.Context, c targetConfig, testID, rawURL, caFile s
 	if response.StatusCode != http.StatusOK || err != nil || contentType != "application/json" || response.Header.Get("Content-Encoding") != "" {
 		return empty, errors.New("target snapshot response rejected")
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, 4097))
-	if err != nil || len(body) > 4096 {
-		return empty, errors.New("target snapshot read failed or exceeded 4 KiB")
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxSnapshotBodyBytes+1))
+	if err != nil || len(body) > maxSnapshotBodyBytes {
+		return empty, errors.New("target snapshot read failed or exceeded 256 KiB")
 	}
 	if ctx.Err() != nil {
 		return empty, errors.New("target snapshot deadline exceeded")

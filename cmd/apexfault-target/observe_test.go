@@ -200,7 +200,7 @@ func TestObserveBoundedResponses(t *testing.T) {
 					w.Header().Set("Content-Encoding", "gzip")
 				}
 				if mode == "large" {
-					io.WriteString(w, strings.Repeat("x", 4097))
+					io.WriteString(w, strings.Repeat("x", maxSnapshotBodyBytes+1))
 					return
 				}
 				if mode == "invalid" {
@@ -264,7 +264,7 @@ func TestObserveCommandErrors(t *testing.T) {
 }
 
 func TestObserveResponseSizeBoundary(t *testing.T) {
-	for _, size := range []int{4096, 4097} {
+	for _, size := range []int{maxSnapshotBodyBytes, maxSnapshotBodyBytes + 1} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			data, _ := json.Marshal(validSnapshot(unixNow()))
@@ -272,8 +272,41 @@ func TestObserveResponseSizeBoundary(t *testing.T) {
 		}))
 		_, err := observeTarget(context.Background(), testConfig(), faultTestID, server.URL, "", time.Second)
 		server.Close()
-		if (err != nil) != (size > 4096) {
+		if (err != nil) != (size > maxSnapshotBodyBytes) {
 			t.Fatalf("size=%d error=%v", size, err)
+		}
+	}
+}
+
+func TestDecodeSnapshotTimingValidation(t *testing.T) {
+	now := unixNow()
+	valid := validSnapshot(now)
+	valid.FirstRequestAt = now - 5
+	valid.LastRequestAt = now - 1
+	valid.AbortedRequests = 2
+	valid.PerSecondRequests = map[string]uint64{"1700000000": 20, "1700000001": 22}
+	valid.ServiceTime = &serviceTimeSummary{
+		Count:  42,
+		MinMS:  19.5,
+		MaxMS:  24.0,
+		MeanMS: 20.4,
+		P50MS:  20.1,
+		P95MS:  22.5,
+		P99MS:  23.8,
+	}
+	body, _ := json.Marshal(valid)
+	got, err := decodeSnapshot(body, testConfig().RunID, faultTestID, now)
+	if err != nil || !reflect.DeepEqual(got, valid) {
+		t.Fatalf("timing snapshot=%+v err=%v", got, err)
+	}
+	for _, bad := range []string{
+		strings.Replace(string(body), `"1700000001":22`, `"1700000001":23`, 1), // sum > target_requests
+		strings.Replace(string(body), `"1700000001"`, `"0"`, 1),               // non-positive unix second
+		strings.Replace(string(body), `"p95_ms":22.5`, `"p95_ms":19.0`, 1),    // p95 < p50
+		strings.Replace(string(body), `"count":42`, `"count":43`, 1),          // count > target_requests
+	} {
+		if _, err := decodeSnapshot([]byte(bad), testConfig().RunID, faultTestID, now); err == nil {
+			t.Fatalf("accepted invalid timing snapshot: %s", bad)
 		}
 	}
 }

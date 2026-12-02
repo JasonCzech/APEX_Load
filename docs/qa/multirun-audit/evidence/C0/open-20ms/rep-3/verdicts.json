@@ -1,0 +1,51 @@
+{
+  "env_status": "PASS",
+  "experiment": "C0/open-20ms",
+  "rep": 3,
+  "run": {
+    "test_id": "acd49a86-2ae7-4140-86ee-2fa2c2b32d69",
+    "name": "mp-bee58d-0f45a6-c0-open-20ms-r3",
+    "project_id": "f9c350fe-22a4-4385-8b08-1c4e15a16e5f",
+    "final_status": "COMPLETE",
+    "generators": [
+      "172.24.0.6:9090"
+    ],
+    "target_requests": 1402,
+    "target_aborted": 0,
+    "target_service_time": {
+      "count": 1402,
+      "min_ms": 20.042,
+      "max_ms": 28.457,
+      "mean_ms": 20.615,
+      "p50_ms": 20.589,
+      "p95_ms": 21.771,
+      "p99_ms": 23.229
+    },
+    "target_interior_rps": 40,
+    "archive_transactions": 1402,
+    "archive_errors": 0,
+    "live_transactions": 0,
+    "count_delta": 0,
+    "count_delta_pct": 0,
+    "count_flagged": false,
+    "report_p50_ms": 21.28575,
+    "report_p95_ms": 22.5783848,
+    "report_p99_ms": 24.861346909999998,
+    "report_avg_ms": 21.483625866619107,
+    "rate_gap_pct": 0,
+    "rate_flagged": false,
+    "leader_history_count": 38,
+    "follower_history_count": 38,
+    "history_missing_seconds": 2,
+    "history_duplicate_seconds": 1,
+    "history_gap_max_s": 3.008,
+    "follower_live_requests": 0,
+    "follower_frozen": false,
+    "start_to_running_s": 0.053,
+    "start_to_first_req_s": 2.565,
+    "stop_to_last_req_s": 0,
+    "report_ready_wait_s": 0.854,
+    "telemetry_status": "healthy"
+  },
+  "status": "PASS"
+}

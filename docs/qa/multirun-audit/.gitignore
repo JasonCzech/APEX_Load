@@ -1,0 +1,6 @@
+evidence/**/raw/
+evidence/**/*.invalid-*/
+evidence/*.log
+evidence/**/*.lock
+evidence/**/*.lock.*
+scratch/

@@ -1,0 +1,11 @@
+{
+  "cross_project_read_denied": true,
+  "cross_project_write_denied": true,
+  "domain_viewer_alerts_status": 403,
+  "domain_viewer_inventory_status": 403,
+  "env_status": "PASS",
+  "experiment": "C6/scope-isolation",
+  "h11a_capacity_status_leak": false,
+  "prom_unauth_tenant_leak": false,
+  "rep": 3
+}

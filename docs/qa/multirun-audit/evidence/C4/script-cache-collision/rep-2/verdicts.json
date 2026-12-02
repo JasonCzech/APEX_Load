@@ -1,0 +1,9 @@
+{
+  "env_status": "PASS",
+  "experiment": "C4/script-cache-collision",
+  "h7_cache_collided": true,
+  "rep": 2,
+  "run_a_status": "COMPLETE",
+  "run_b_error": "distribute script \"c4-h7\": rpc error: code = ResourceExhausted desc = script \"e9da3458-4078-4d15-adf6-cfb0b52d5fe0\" is pinned by an active assignment and cannot be replaced",
+  "run_b_status": "FAILED"
+}
