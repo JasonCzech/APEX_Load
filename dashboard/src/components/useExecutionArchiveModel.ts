@@ -161,20 +161,38 @@ export function useExecutionArchiveModel(test: TestSummary | null, includeReleas
     const stats = reportPopulationActions(archiveReport, archivePopulation)
     return Object.entries(stats || {}).sort((a, b) => b[1].transactions - a[1].transactions)
   }, [archiveReport, archivePopulation])
+  const hasArchive = Boolean(test?.archive)
+  const testID = test?.id || ''
+  const defaultActionKey = archiveReport ? `${testID}::${archivePopulation || ''}` : ''
+  const [appliedDefaultActionKey, setAppliedDefaultActionKey] = useState('')
+  const prevDefaultActionKeyRef = useRef('')
   useEffect(() => {
-    setSelectedArchiveAction(current => archiveActionEntries.some(([name]) => name === current) ? current : archiveActionEntries[0]?.[0] || '')
+    if (!defaultActionKey) {
+      prevDefaultActionKeyRef.current = ''
+      setAppliedDefaultActionKey('')
+      setSelectedArchiveAction('')
+      return
+    }
+    const initializingKey = prevDefaultActionKeyRef.current !== defaultActionKey
+    prevDefaultActionKeyRef.current = defaultActionKey
+    setAppliedDefaultActionKey(defaultActionKey)
+    setSelectedArchiveAction(current => {
+      if (initializingKey) {
+        if (current && archiveActionEntries.some(([name]) => name === current)) return current
+        return archiveActionEntries[0]?.[0] || ''
+      }
+      if (current === '' || archiveActionEntries.some(([name]) => name === current)) return current
+      return archiveActionEntries[0]?.[0] || ''
+    })
     setSelectedArchiveSOAPOperation('')
     setArchiveTransactionsOffset(0)
     setExpandedArchiveEvent(null)
-  }, [archiveActionEntries])
-
-  const hasArchive = Boolean(test?.archive)
-  const testID = test?.id || ''
+  }, [archiveActionEntries, defaultActionKey])
   const testStatus = test?.status
   const archiveCompletedAt = test?.archive?.completed_at || ''
   const archiveAnalysisBaselineID = comparisonBaselineId ?? test?.comparison_baseline?.source_test_id ?? ''
   const archiveFilterQueryParams = useMemo(() => ({
-    action: selectedArchiveAction,
+    action: selectedArchiveAction || undefined,
     ...(archiveReport?.metric_populations && archivePopulation ? { population: archivePopulation } : {}),
     soap_operation: selectedArchiveSOAPOperation || undefined,
     group: selectedArchiveGroup || undefined,
@@ -287,7 +305,7 @@ export function useExecutionArchiveModel(test: TestSummary | null, includeReleas
   }, [api, archiveCompletedAt, hasArchive, testID, testStatus, includeReleaseTrend, reportAttempt])
 
   useEffect(() => {
-    if (!hasArchive || !isTerminalStatus(testStatus) || !selectedArchiveAction) {
+    if (!hasArchive || !isTerminalStatus(testStatus) || !archiveReport || appliedDefaultActionKey !== defaultActionKey) {
       setArchiveTransactions([])
       setArchiveTransactionsTotal(0)
       setArchiveTransactionsLoading(false)
@@ -339,10 +357,10 @@ export function useExecutionArchiveModel(test: TestSummary | null, includeReleas
     return () => {
       cancelled = true
     }
-  }, [api, archiveTransactionQueryParams, archiveTransactionsOffset, hasArchive, selectedArchiveAction, testID, testStatus])
+  }, [api, appliedDefaultActionKey, archiveReport, archiveTransactionQueryParams, archiveTransactionsOffset, defaultActionKey, hasArchive, testID, testStatus])
 
   useEffect(() => {
-    if (!hasArchive || !isTerminalStatus(testStatus) || !selectedArchiveAction) {
+    if (!hasArchive || !isTerminalStatus(testStatus) || !archiveReport || appliedDefaultActionKey !== defaultActionKey) {
       setArchiveAnalysis(null)
       setArchiveAnalysisLoading(false)
       setArchiveAnalysisError('')
@@ -392,7 +410,7 @@ export function useExecutionArchiveModel(test: TestSummary | null, includeReleas
     return () => {
       cancelled = true
     }
-  }, [api, archiveAnalysisBaselineID, archiveAnalysisQueryParams, hasArchive, selectedArchiveAction, testID, testStatus])
+  }, [api, appliedDefaultActionKey, archiveAnalysisBaselineID, archiveAnalysisQueryParams, archiveReport, defaultActionKey, hasArchive, testID, testStatus])
 
   const archiveSOAPOperationEntries = useMemo(() => {
     if (!archiveReport) return []

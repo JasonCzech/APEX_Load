@@ -224,17 +224,70 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     summary:
       'Tracks end-to-end sample age, generator processing, transport, controller fan-out, and opt-in browser render receipts against pinned stage budgets.',
   },
+  'business-key-lookup': {
+    id: 'business-key-lookup',
+    eyebrow: 'Lookup & forensics',
+    title: 'Business key correlation',
+    summary:
+      'Queries archived request payloads and approved Elasticsearch or OpenSearch log sources for specific order, account, or session IDs without persisting searched values.',
+    points: [
+      'Approve extractions mapped to Elastic/OpenSearch fields under Approved business keys before searching across up to 20 values per query.',
+      'Use Replay iteration on any matched request row to inspect the complete VUser waterfall around that execution.',
+    ],
+  },
+  'execution-path-analysis': {
+    id: 'execution-path-analysis',
+    eyebrow: 'Execution topology',
+    title: 'Merged execution path graph',
+    summary:
+      'Aggregates transaction, action, group, source transaction, and dependency calls across the archived run so throughput, error concentration, and average latency stand out by path.',
+    points: [
+      'Filter by keyword, node type, or error state, and toggle between Both, Nodes, and Links views.',
+      'Select any node or link row to inspect the un-truncated endpoint URI, tail latency percentiles (P95/P99/Max), and connected links in Details.',
+    ],
+  },
+  'browser-evidence': {
+    id: 'browser-evidence',
+    eyebrow: 'Browser & HAR archive',
+    title: 'Browser evidence and retained HARs',
+    summary:
+      'Reviews browser Core Web Vitals, document lifecycle summaries, retained network resource observations, and synthetic or native HAR downloads.',
+    points: [
+      'Protocol-only SOAP, HTTP, or gRPC runs still retain a synthetic HAR derived from archived network entries when captured.',
+    ],
+  },
 }
 
-export function getRunReportDefaultHelpTopic(area: RunReportAreaKey): WorkspaceHelpTopic {
+const LOOKUP_FORENSICS_DEFAULT_TOPIC: WorkspaceHelpTopic = {
+  id: 'area-diagnostics-lookup',
+  eyebrow: 'Run report · Lookup & forensics',
+  title: 'Business-key correlation, execution path topology, and retained HARs',
+  summary:
+    'Trace individual business identifiers across requests and logs, inspect full merged execution paths, and download retained HAR artifacts.',
+  points: [
+    'Select any row in Graph nodes or Graph links to inspect full un-truncated identifiers, P95/P99 latency, and connected topology in Details.',
+    'Business-key values typed for lookup are sent once and never persisted in the URL or database.',
+    'Expand Browser evidence to download synthetic or native HARs and inspect retained network resource pages.',
+  ],
+  relatedLinks: [
+    { label: 'Monitoring & telemetry', href: '#/monitoring?category=telemetry' },
+    { label: 'Project analysis settings', href: '#/settings?setting=analysis' },
+  ],
+  docsHref: '#/docs?guide=user-guide&article=results',
+  docsLabel: 'Open lookup & forensics guide',
+}
+
+export function getRunReportDefaultHelpTopic(area: RunReportAreaKey, subView?: string): WorkspaceHelpTopic {
+  if (area === 'diagnostics' && subView === 'lookup') return LOOKUP_FORENSICS_DEFAULT_TOPIC
   return AREA_DEFAULT_TOPICS[area] ?? AREA_DEFAULT_TOPICS.summary
 }
 
 export function getRunReportHelpTopic(
   topicId: string | null | undefined,
   area: RunReportAreaKey,
+  subView?: string,
 ): WorkspaceHelpTopic {
-  if (!topicId) return getRunReportDefaultHelpTopic(area)
+  if (!topicId) return getRunReportDefaultHelpTopic(area, subView)
   if (topicId === 'metric-population') return FOCUSED_HELP_TOPICS.population
-  return FOCUSED_HELP_TOPICS[topicId] ?? getRunReportDefaultHelpTopic(area)
+  return FOCUSED_HELP_TOPICS[topicId] ?? getRunReportDefaultHelpTopic(area, subView)
 }

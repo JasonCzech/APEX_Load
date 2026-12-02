@@ -161,4 +161,30 @@ describe('retained browser resource inspector', () => {
       expect(calls[calls.length - 1][2]).not.toHaveProperty('redirect_chain_id')
     } finally { await act(async () => root.unmount()) }
   })
+  it('keeps filter controls editable and exposes Clear filters when a filter query rejects', async () => {
+    const node = document.createElement('div'); const root = createRoot(node)
+    const loader = vi.fn(async (_id, _project, query) => {
+      if (query.origin === 'https://bad.test/path') throw new Error('origin must be an exact origin')
+      return resourcePageFixture()
+    }) as BrowserResourcePageLoader
+    const setInput = (label: string, value: string) => {
+      const input = Array.from(node.querySelectorAll('label')).find(element => element.textContent?.startsWith(label))!.querySelector('input')!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    try {
+      await act(async () => root.render(<BrowserResourceInspector {...props} loadPage={loader} />))
+      expect(button(node, 'Clear filters')).toBeUndefined()
+      await act(async () => { setInput('Exact origin', 'https://bad.test/path') })
+      await act(async () => { node.querySelector('form[aria-label="Archive resource filters"]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+      expect(node.querySelector('.browser-resource-alert')?.textContent).toContain('Unable to load')
+      expect(node.querySelector('form[aria-label="Archive resource filters"]')).not.toBeNull()
+      expect(button(node, 'Clear filters')).toBeDefined()
+      await act(async () => button(node, 'Clear filters').click())
+      expect(node.querySelector('.browser-resource-alert')).toBeNull()
+      expect(node.querySelector('[aria-label="Retained archive resources table"]')).not.toBeNull()
+      expect(vi.mocked(loader).mock.calls[2][2]).toEqual({ limit: 50, sort_by: 'capture_order', sort_dir: 'asc' })
+    } finally { await act(async () => root.unmount()) }
+  })
 })

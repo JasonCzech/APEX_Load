@@ -21,11 +21,64 @@ export function ActivityTable({ events, scrollRef, onScroll }: { events: ObjectA
   })}</tbody></table>{!events.length && <p>No retained activity found. Historical attribution may be unknown.</p>}</div>
 }
 
+export function ActivityRailList({ events, scrollRef, onScroll }: { events: ObjectActivityEvent[]; scrollRef?: Ref<HTMLDivElement>; onScroll?: UIEventHandler<HTMLDivElement> }) {
+  return (
+    <div ref={scrollRef} onScroll={onScroll} className="object-activity-rail-scroll">
+      {events.length > 0 ? (
+        <ul className="object-activity-rail-list" aria-label="Object activity history">
+          {events.map(event => {
+            const actor = event.actor_display_name || event.actor_subject || 'Unknown'
+            return (
+              <li key={event.id} className="object-activity-rail-item">
+                <div className="object-activity-rail-item-top">
+                  <strong>{activityActionLabel(event.action)}</strong>
+                  <span className="object-activity-rail-status">{event.status}</span>
+                </div>
+                <div className="object-activity-rail-meta">
+                  <span>{actor}{event.initiated_by ? ` · Initiated by ${event.initiated_by}` : ''}</span>
+                  <time dateTime={event.created_at}>{formatDateTime(event.created_at, { seconds: true })}</time>
+                </div>
+                {event.changed_fields && event.changed_fields.length > 0 && (
+                  <p className="object-activity-rail-changes">{event.changed_fields.join(', ')}</p>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      ) : (
+        <p className="object-activity-empty">No retained activity found. Historical attribution may be unknown.</p>
+      )}
+    </div>
+  )
+}
+
 /**
  * compact: dense tables show only the History disclosure; who created and changed the object is inside it.
  * expanded: the history shows at once, with no disclosure, as in a dialog opened to show it.
+ * hideAttribution: omit the summary attribution line when surrounding details already show creator/editor fields.
+ * railLayout: render events as a compact vertical list instead of a wide 6-column table.
  */
-export default function ObjectHistory({ projectId, resourceType, resourceId, activity, revision = 0, compact = false, expanded = false }: { projectId?: string; resourceType: ActivityResourceType; resourceId: string; activity?: ObjectActivitySummary; revision?: number; compact?: boolean; expanded?: boolean }) {
+export default function ObjectHistory({
+  projectId,
+  resourceType,
+  resourceId,
+  activity,
+  revision = 0,
+  compact = false,
+  expanded = false,
+  hideAttribution = false,
+  railLayout = false,
+}: {
+  projectId?: string
+  resourceType: ActivityResourceType
+  resourceId: string
+  activity?: ObjectActivitySummary
+  revision?: number
+  compact?: boolean
+  expanded?: boolean
+  hideAttribution?: boolean
+  railLayout?: boolean
+}) {
   const [open, setOpen] = useState(expanded)
   const [events, setEvents] = useState<ObjectActivityEvent[]>([])
   const [activitySummary, setActivitySummary] = useState<ObjectActivitySummary | undefined>(undefined)
@@ -107,6 +160,9 @@ export default function ObjectHistory({ projectId, resourceType, resourceId, act
     contentCount: events.length,
   })
   const countLabel = `${events.length.toLocaleString()} ${events.length === 1 ? 'event' : 'events'}`
-  const body = !projectId ? <p>Select a project to view history.</p> : error ? <Notice tone="error" title="History could not be loaded" details={error} action={<button className="btn btn-secondary" type="button" onClick={() => setRefresh(value => value + 1)}>Retry history</button>} /> : !loaded ? (open ? <p role="status">Loading history…</p> : null) : <><ActivityTable events={events} scrollRef={scrollRef} onScroll={handleScroll} />{olderError && <p role="alert">{olderError}</p>}<p className="object-activity-sort-note" role="status">{loadingMore ? `Showing ${countLabel} · Loading older events…` : hasMore ? `Showing ${countLabel} · scroll for older` : `Showing all ${countLabel}`}</p><button className="btn btn-secondary" type="button" onClick={() => setRefresh(value => value + 1)}>Refresh history</button></>
-  return <section className={`object-history${compact ? ' compact' : ''}`} aria-label="Object history">{!compact && <ActivityAttribution activity={activitySummary || activity} />}{expanded ? body : <details open={open} onToggle={event => setOpen(event.currentTarget.open)}><summary>History</summary>{compact && <ActivityAttribution activity={activitySummary || activity} />}{body}</details>}</section>
+  const historyList = railLayout
+    ? <ActivityRailList events={events} scrollRef={scrollRef} onScroll={handleScroll} />
+    : <ActivityTable events={events} scrollRef={scrollRef} onScroll={handleScroll} />
+  const body = !projectId ? <p>Select a project to view history.</p> : error ? <Notice tone="error" title="History could not be loaded" details={error} action={<button className="btn btn-secondary" type="button" onClick={() => setRefresh(value => value + 1)}>Retry history</button>} /> : !loaded ? (open ? <p role="status">Loading history…</p> : null) : <>{historyList}{olderError && <p role="alert">{olderError}</p>}<p className="object-activity-sort-note" role="status">{loadingMore ? `Showing ${countLabel} · Loading older events…` : hasMore ? `Showing ${countLabel} · scroll for older` : `Showing all ${countLabel}`}</p><button className="btn btn-secondary" type="button" onClick={() => setRefresh(value => value + 1)}>Refresh history</button></>
+  return <section className={`object-history${compact ? ' compact' : ''}${railLayout ? ' rail-layout' : ''}`} aria-label="Object history">{!compact && !hideAttribution && <ActivityAttribution activity={activitySummary || activity} />}{expanded ? body : <details open={open} onToggle={event => setOpen(event.currentTarget.open)}><summary><span>History</span>{loaded && <span className="object-history-count-pill">{countLabel}</span>}</summary>{compact && !hideAttribution && <ActivityAttribution activity={activitySummary || activity} />}{body}</details>}</section>
 }

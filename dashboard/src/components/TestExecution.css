@@ -1013,12 +1013,54 @@
   background: var(--subtle-fill);
 }
 
-.manifest-json-details summary {
+.manifest-details-body {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.manifest-json-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.manifest-json-details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+  list-style: none;
   cursor: pointer;
-  padding: 10px 12px;
+  padding: 8px 12px;
   color: var(--text-secondary);
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
+}
+
+.manifest-json-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.manifest-json-details > summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-right: 2px solid var(--text-secondary);
+  border-bottom: 2px solid var(--text-secondary);
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+}
+
+.manifest-json-details[open] > summary::before {
+  transform: rotate(45deg);
 }
 
 .manifest-json-details pre,
@@ -3056,6 +3098,21 @@
   gap: 18px;
 }
 
+.archive-report-embedded {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.archive-report-embedded > .tx-section,
+.archive-report-embedded .archive-report-layout > .tx-section {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+}
+
 .archive-report-header {
   display: flex;
   justify-content: space-between;
@@ -3278,8 +3335,104 @@
 }
 
 .archive-analysis-table {
-  min-width: 620px;
+  width: 100%;
+  min-width: 720px;
+  table-layout: fixed;
 }
+
+.archive-analysis-table.has-baseline {
+  min-width: 980px;
+}
+
+.archive-analysis-row-select-btn {
+  display: block;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.archive-analysis-row-select-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.archive-analysis-col-kind { width: 148px; }
+.archive-analysis-col-edge-kind { width: 164px; }
+.archive-analysis-col-stats { width: 264px; }
+
+.archive-analysis-stats-cell,
+.tx-table th.archive-analysis-stats-cell,
+.tx-table td.archive-analysis-stats-cell {
+  padding-right: 16px;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.browser-resource-disclosure-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.browser-resource-disclosure-header > :first-child {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.browser-resource-disclosure-header > button {
+  flex-shrink: 0;
+}
+
+.archive-analysis-id {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.archive-analysis-id-primary,
+.archive-analysis-id-secondary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.archive-analysis-id-primary {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.archive-analysis-id-secondary {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-family: var(--font-mono);
+}
+
+.archive-analysis-id-clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+.archive-analysis-row-interactive { cursor: pointer; }
+.archive-analysis-row-interactive:hover td { background: var(--bg-hover, var(--subtle-fill)); }
+.archive-analysis-row-interactive.is-selected td { background: color-mix(in srgb, var(--accent) 10%, var(--bg-card)); }
+.archive-analysis-search { min-width: 190px; }
+.archive-analysis-view-toggle { display: inline-flex; gap: 4px; }
 
 .archive-analysis-kind {
   display: inline-flex;
@@ -3366,7 +3519,7 @@
 
 .archive-waterfall-row {
 	display: grid;
-	grid-template-columns: minmax(72px, 0.8fr) minmax(140px, 3fr) 70px;
+	grid-template-columns: minmax(128px, 1.1fr) minmax(140px, 3fr) 72px;
 	align-items: center;
 	gap: 9px;
 	font-size: 12px;
@@ -3619,8 +3772,12 @@
   gap: 8px;
   padding: 12px 14px;
   border-radius: 10px;
-  background: var(--subtle-fill);
+  background: var(--bg-card);
   border: 1px solid var(--border-subtle);
+}
+
+.archive-event-detail-card .archive-compact-list {
+  margin-top: 2px;
 }
 
 .archive-event-detail-header {

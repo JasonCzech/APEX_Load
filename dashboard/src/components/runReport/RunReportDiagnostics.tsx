@@ -1,4 +1,6 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import JavaHTTPDiagnostics from '../JavaHTTPDiagnostics'
+import FieldHelpTip from '../ux/FieldHelpTip'
 import { javaHTTPActionsFromArchive } from '../../utils/javaHttpDiagnostics'
 import type { HTTP3PreflightResult, RunArchiveAnalysisResponse, RunArchiveReport } from '../../types'
 import { formatMs, formatNumber, formatPct } from './runReportModel'
@@ -15,6 +17,26 @@ function EmptyNote({ children }: { children: string }) {
   return <p className="run-report-muted">{children}</p>
 }
 
+function DiagnosticSubDisclosure({ title, meta, autoOpen, children }: { title: string; meta: ReactNode; autoOpen: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(autoOpen)
+  const autoOpenedRef = useRef(autoOpen)
+  useEffect(() => {
+    if (autoOpen && !autoOpenedRef.current) {
+      autoOpenedRef.current = true
+      setOpen(true)
+    }
+  }, [autoOpen])
+  return (
+    <details className="run-report-subdisclosure" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary>
+        <span className="rr-disclosure-title">{title}</span>
+        <span className="rr-disclosure-meta">{meta}</span>
+      </summary>
+      {children}
+    </details>
+  )
+}
+
 export default function RunReportDiagnostics({ report, loading, error }: Props) {
   const network = report?.network_phases?.overall
   const versions = versionMixView(report?.network_phases)
@@ -24,6 +46,12 @@ export default function RunReportDiagnostics({ report, loading, error }: Props) 
   const preflightResults = preflight?.results ?? []
   const preflightUnchecked = preflight?.unchecked ?? []
   const peaks = report?.resource_peaks
+  const topVersion = versions ? [...versions.rows].sort((a, b) => b.count - a.count)[0] : undefined
+  const udpHasDropsData = hostNetwork.some(item => Boolean(item.udp_drops_delta))
+  const udpHasWarning = hostNetwork.some(item => Boolean(item.warning))
+  const preflightPassed = preflightResults.filter(result => result.ok && !result.skipped).length
+  const preflightFailed = preflightResults.filter(result => !result.ok && !result.skipped).length
+  const preflightSkipped = preflightResults.filter(result => Boolean(result.skipped)).length
   return (
     <section className="run-report-panel run-report-diagnostics">
       <div className="run-report-section-heading">
@@ -35,24 +63,52 @@ export default function RunReportDiagnostics({ report, loading, error }: Props) 
       <JavaHTTPDiagnostics evidence={javaHTTPActionsFromArchive(report?.by_action)} archived />
       {loading && <p role="status">Loading diagnostics…</p>}
       {error && <p className="run-report-error">{error}</p>}
-      <details>
-        <summary>Network phases</summary>
-        {network ? (
-          <div className="run-report-diagnostic-grid">
-            <div><span>DNS</span><strong>{formatMs(network.avg_dns_ms)}</strong></div>
-            <div><span>Connect</span><strong>{formatMs(network.avg_connect_ms)}</strong></div>
-            <div><span>TLS</span><strong>{formatMs(network.avg_tls_ms)}</strong></div>
-            <div><span>TTFB</span><strong>{formatMs(network.avg_ttfb_ms)}</strong></div>
-          </div>
-        ) : <EmptyNote>No network phase evidence was archived.</EmptyNote>}
-      </details>
-      {versions && <details open={versions.mix.finding ? true : undefined}>
-        <summary>HTTP versions</summary>
-        <p className="run-report-muted">Every HTTP action, by the version its response used. Cache hits and requests that got no response are counted separately.</p>
-        <div className="run-archive-coverage-table"><table className="tx-table" data-table-pagination="off" aria-label="HTTP version mix">
-          <thead><tr><th scope="col">Version</th><th scope="col">Actions</th><th scope="col">Share</th></tr></thead>
-          <tbody>{versions.rows.map(row => <tr key={row.key}><th scope="row">{row.label}</th><td>{formatNumber(row.count)}</td><td>{formatPct(row.sharePct, 1)}</td></tr>)}</tbody>
-        </table></div>
+      <div className="run-report-diagnostics-overview">
+        <div className="run-report-diagnostics-block">
+          <h3>Network phases</h3>
+          {network ? (
+            <div className="run-report-diagnostic-grid">
+              <div><span>DNS</span><strong>{formatMs(network.avg_dns_ms)}</strong></div>
+              <div><span>Connect</span><strong>{formatMs(network.avg_connect_ms)}</strong></div>
+              <div><span>TLS</span><strong>{formatMs(network.avg_tls_ms)}</strong></div>
+              <div><span>TTFB</span><strong>{formatMs(network.avg_ttfb_ms)}</strong></div>
+            </div>
+          ) : <EmptyNote>No network phase evidence was archived.</EmptyNote>}
+        </div>
+        <div className="run-report-diagnostics-block">
+          <h3>Resource peaks</h3>
+          {peaks ? (
+            <div className="run-report-diagnostic-grid">
+              <div><span>CPU</span><strong>{formatPct(peaks.cpu_process_pct, 1)}</strong></div>
+              <div><span>Memory</span><strong>{formatNumber(peaks.mem_process_mb, 1)} MB</strong></div>
+              <div><span>Net egress</span><strong>{formatNumber(peaks.net_sent_kbps, 1)} KB/s</strong></div>
+              <div><span>Disk write</span><strong>{formatNumber(peaks.disk_write_kbps, 1)} KB/s</strong></div>
+            </div>
+          ) : <EmptyNote>No resource peak summary was archived.</EmptyNote>}
+        </div>
+      </div>
+      {versions && (
+        <DiagnosticSubDisclosure
+          title="HTTP versions"
+          autoOpen={Boolean(versions.mix.finding)}
+          meta={(
+            <>
+              {topVersion && <span className="rr-disclosure-pill">{formatPct(topVersion.sharePct, 1)} {topVersion.short}</span>}
+              {versions.mix.finding && <span className="rr-disclosure-pill warning">Finding</span>}
+            </>
+          )}
+        >
+          <p className="run-report-muted">Every HTTP action, by the version its response used. Cache hits and requests that got no response are counted separately.</p>
+        <div className="run-report-diagnostics-versions">
+          <div className="run-archive-coverage-table"><table className="tx-table" data-table-pagination="off" aria-label="HTTP version mix">
+            <thead><tr><th scope="col">Version</th><th scope="col">Actions</th><th scope="col">Share</th></tr></thead>
+            <tbody>{versions.rows.map(row => <tr key={row.key}><th scope="row">{row.label}</th><td>{formatNumber(row.count)}</td><td>{formatPct(row.sharePct, 1)}</td></tr>)}</tbody>
+          </table></div>
+          {versionPhases.length > 0 && <div className="run-archive-coverage-table"><table className="tx-table" data-table-pagination="off" aria-label="Network phases by HTTP version">
+            <thead><tr><th scope="col">Version</th><th scope="col">Samples</th><th scope="col">DNS</th><th scope="col">Connect</th><th scope="col">TLS</th><th scope="col">TTFB</th></tr></thead>
+            <tbody>{versionPhases.map(row => <tr key={row.key}><th scope="row">{row.label}</th><td>{formatNumber(row.phases.count)}</td><td>{formatMs(row.phases.avg_dns_ms)}</td><td>{formatMs(row.phases.avg_connect_ms)}</td><td>{formatMs(row.phases.avg_tls_ms)}</td><td>{formatMs(row.phases.avg_ttfb_ms)}</td></tr>)}</tbody>
+          </table></div>}
+        </div>
         {versions.usedHTTP3 && <div className="run-report-diagnostic-grid">
           <div><span>Fell back to TCP</span><strong>{versions.fallback}</strong></div>
           <div><span>QUIC failures</span><strong>{versions.quicFailure}</strong></div>
@@ -60,15 +116,27 @@ export default function RunReportDiagnostics({ report, loading, error }: Props) 
         </div>}
         {versions.routing && <p>Routing: {versions.routing}</p>}
         {versions.mix.finding && <p role="note" className="run-report-error">Protocol mix: {versions.mix.finding.summary}</p>}
-        {versionPhases.length > 0 && <div className="run-archive-coverage-table"><table className="tx-table" data-table-pagination="off" aria-label="Network phases by HTTP version">
-          <thead><tr><th scope="col">Version</th><th scope="col">Samples</th><th scope="col">DNS</th><th scope="col">Connect</th><th scope="col">TLS</th><th scope="col">TTFB</th></tr></thead>
-          <tbody>{versionPhases.map(row => <tr key={row.key}><th scope="row">{row.label}</th><td>{formatNumber(row.phases.count)}</td><td>{formatMs(row.phases.avg_dns_ms)}</td><td>{formatMs(row.phases.avg_connect_ms)}</td><td>{formatMs(row.phases.avg_tls_ms)}</td><td>{formatMs(row.phases.avg_ttfb_ms)}</td></tr>)}</tbody>
-        </table></div>}
         {versionPhases.some(row => row.key === '3') && <p className="run-report-muted">HTTP/3 connect time includes the QUIC handshake, which carries TLS, so HTTP/3 has no separate TLS time.</p>}
-      </details>}
-      {hostNetwork.length > 0 && <details open={hostNetwork.some(item => item.warning) ? true : undefined}>
-        <summary>Load generator UDP</summary>
-        <p className="run-report-muted">Each execution process's open-file limit and UDP buffer maxima, and how much its network namespace's UDP error counters grew during the run. Counters of a shared namespace are shown but not attributed to the run.</p>
+        </DiagnosticSubDisclosure>
+      )}
+      {hostNetwork.length > 0 && (
+        <DiagnosticSubDisclosure
+          title="Load generator UDP"
+          autoOpen={udpHasWarning}
+          meta={(
+            <>
+              <span className="rr-disclosure-pill">{hostNetwork.length} {hostNetwork.length === 1 ? 'source' : 'sources'}</span>
+              {udpHasWarning && <span className="rr-disclosure-pill warning">Drops warning</span>}
+              {!udpHasDropsData && <span className="rr-disclosure-pill muted">Unavailable</span>}
+            </>
+          )}
+        >
+          <p className="run-report-muted">
+          Open-file limits, UDP buffer maxima, and UDP error deltas per execution process.{' '}
+          <FieldHelpTip label="About UDP namespace counters">
+            Each execution process's open-file limit and UDP buffer maxima, and how much its network namespace's UDP error counters grew during the run. Counters of a shared namespace are shown but not attributed to the run.
+          </FieldHelpTip>
+        </p>
         <div className="run-archive-coverage-table"><table className="tx-table" data-table-pagination="off" aria-label="Load generator UDP">
           <thead><tr><th scope="col">Process</th><th scope="col">Open files</th><th scope="col">UDP buffer max (receive / send)</th><th scope="col">UDP drops during the run</th></tr></thead>
           <tbody>{hostNetwork.map((item, index) => <tr key={`${item.source ?? 'process'}-${index}`}>
@@ -79,10 +147,24 @@ export default function RunReportDiagnostics({ report, loading, error }: Props) 
           </tr>)}</tbody>
         </table></div>
         {hostNetwork.filter(item => item.warning).map((item, index) => <p key={index} role="note" className="run-report-error">{item.warning}</p>)}
-      </details>}
-      {preflight && (preflightResults.length > 0 || preflightUnchecked.length > 0) && <details open={preflightResults.some(result => !result.ok && !result.skipped) ? true : undefined}>
-        <summary>HTTP/3 preflight</summary>
-        <p className="run-report-muted">One QUIC handshake, without a request, to each https origin an HTTP/3 policy reaches, from each load source that runs the group, before the run started. Policy: {preflight.policy}.{preflight.blocked ? ' An exact HTTP/3 origin failed, so the run was not started.' : ''}</p>
+        </DiagnosticSubDisclosure>
+      )}
+      {preflight && (preflightResults.length > 0 || preflightUnchecked.length > 0) && (
+        <DiagnosticSubDisclosure
+          title="HTTP/3 preflight"
+          autoOpen={preflightFailed > 0}
+          meta={(
+            <span className={`rr-disclosure-pill${preflightFailed > 0 ? ' danger' : preflightPassed > 0 ? ' success' : ' muted'}`}>
+              {preflightPassed} passed · {preflightFailed} failed{preflightSkipped > 0 ? ` · ${preflightSkipped} skipped` : ''}
+            </span>
+          )}
+        >
+          <p className="run-report-muted">
+          Policy: {preflight.policy}.{preflight.blocked ? ' An exact HTTP/3 origin failed, so the run was not started.' : ''}{' '}
+          <FieldHelpTip label="About HTTP/3 preflight checks">
+            One QUIC handshake, without a request, to each https origin an HTTP/3 policy reaches, from each load source that runs the group, before the run started.
+          </FieldHelpTip>
+        </p>
         <div className="run-archive-coverage-table"><table className="tx-table" data-table-pagination="off" aria-label="HTTP/3 preflight">
           <thead><tr><th scope="col">Load source</th><th scope="col">Group</th><th scope="col">Origin</th><th scope="col">Policy</th><th scope="col">Result</th></tr></thead>
           <tbody>
@@ -101,18 +183,8 @@ export default function RunReportDiagnostics({ report, loading, error }: Props) 
           </tbody>
         </table></div>
         {(preflight.omitted ?? 0) > 0 && <p className="run-report-muted">{formatNumber(preflight.omitted)} more checks are not listed; failures are listed first.</p>}
-      </details>}
-      <details>
-        <summary>Resource peaks</summary>
-        {peaks ? (
-          <div className="run-report-diagnostic-grid">
-            <div><span>CPU</span><strong>{formatPct(peaks.cpu_process_pct, 1)}</strong></div>
-            <div><span>Memory</span><strong>{formatNumber(peaks.mem_process_mb, 1)} MB</strong></div>
-            <div><span>Net egress</span><strong>{formatNumber(peaks.net_sent_kbps, 1)} KB/s</strong></div>
-            <div><span>Disk write</span><strong>{formatNumber(peaks.disk_write_kbps, 1)} KB/s</strong></div>
-          </div>
-        ) : <EmptyNote>No resource peak summary was archived.</EmptyNote>}
-      </details>
+        </DiagnosticSubDisclosure>
+      )}
     </section>
   )
 }

@@ -402,14 +402,11 @@ export default function RootCausePanel({ testId, model, report, history, history
           </ul>
         </details>}
         {(assessment.capacity?.length ?? 0) > 0 && <details>
-          <summary>Capacity</summary>
+          <summary>Capacity ({assessment.capacity!.length})</summary>
           <ul>{assessment.capacity!.map((c, i) => <li key={i}>{rcaSeriesLabel(c.series)}: {c.knee !== undefined ? `latency bends at about ${formatNumber(c.knee, 1)} ${c.load_unit}` : c.reason || 'no knee found'}</li>)}</ul>
         </details>}
         {response?.analysis_id && <RcaCritiques testId={testId} analysisId={response.analysis_id} />}
-        <details className="rca-provenance">
-          <summary>Engine and inputs</summary>
-          <p className="run-report-muted">Engine {assessment.inputs.engine} · evidence revision {assessment.inputs.evidence_revision}{assessment.inputs.baseline ? ' · with baseline' : ''}{assessment.inputs.browser_selection ? ` · browser selection receipt …${assessment.inputs.browser_selection.slice(-8)}` : ''}</p>
-        </details>
+        <p className="rca-provenance run-report-muted">Engine {assessment.inputs.engine} · evidence revision {assessment.inputs.evidence_revision}{assessment.inputs.baseline ? ' · with baseline' : ''}{assessment.inputs.browser_selection ? ` · browser selection receipt …${assessment.inputs.browser_selection.slice(-8)}` : ''}</p>
       </>}
     </section>
   )

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { TELEMETRY_ADMISSION_BOUNDARY, TELEMETRY_ANY_BOUNDARY, telemetryPolicyChosen, telemetryPolicyView, telemetryStageLabels, type TelemetryPolicyView } from './telemetryPolicyModel'
 import { formatDateTime as formatDisplayDateTime } from '../utils/dateTime'
+import './RunReportDisclosures.css'
 
 interface Props {
   evidence?: unknown
@@ -10,9 +11,11 @@ interface Props {
   segmentSequence?: number
   /** Collapses verbose stage-budget matrices and 64-char SHA-256 digests behind a disclosure in dense reports. */
   compact?: boolean
+  /** Omits outer .run-report-panel card chrome when rendered inside an existing disclosure or manifest card. */
+  embedded?: boolean
 }
 
-export default function TelemetryPolicy({ evidence, acceptSegments = false, segmentSequence, compact = false }: Props) {
+export default function TelemetryPolicy({ evidence, acceptSegments = false, segmentSequence, compact = false, embedded = false }: Props) {
   const [verified, setVerified] = useState<{ evidence: unknown; view: TelemetryPolicyView }>()
   useEffect(() => {
     let active = true
@@ -22,7 +25,7 @@ export default function TelemetryPolicy({ evidence, acceptSegments = false, segm
   // A changed response cannot display the previous receipt while its digest is
   // pending. Cleanup fences delayed completions after replacement or unmount.
   const { policy, reason } = verified && verified.evidence === evidence ? verified.view : { reason: 'Verifying the retained policy digest…' }
-  return <section className="goal-status-card telemetry-policy-card run-report-panel" aria-label="Telemetry budget policy">
+  return <section className={embedded ? 'telemetry-policy-card telemetry-policy-embedded' : 'run-report-panel telemetry-policy-card'} aria-label="Telemetry budget policy">
     <h3>Telemetry budget policy</h3>
     {policy ? <>
       {policy.capture_boundary === 'in-run-policy-segment'

@@ -5,6 +5,7 @@ import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
 import { sharedAssetsHrefWithReturn } from './sharedAssetsNavigation'
 import './parityPanels.css'
+import './RunReportDisclosures.css'
 
 /** What this view reads of the "Effective inputs" contract. Kept structural so the manifest's own type is assignable. */
 export interface RunInputsDataNeed {
@@ -119,9 +120,9 @@ export default function RunInputsSummary({ inputs, loading = false, headingLevel
                 <div key={`${group.group_index ?? index}-${group.name}`}>
                   <GroupHeading>{group.name}</GroupHeading>
                   {!!group.data?.length && (
-                    <div className="data-table">
-                      <table data-table-pagination="off">
-                        <caption>Data for {group.name}</caption>
+                    <div className="run-report-table-wrap">
+                      <table className="run-report-table" data-table-pagination="off">
+                        <caption className="sr-only">Data for {group.name}</caption>
                         <thead>
                           <tr>
                             <th scope="col">Alias</th>
@@ -156,9 +157,9 @@ export default function RunInputsSummary({ inputs, loading = false, headingLevel
                     </div>
                   )}
                   {!!group.parameters?.length && (
-                    <div className="data-table">
-                      <table data-table-pagination="off">
-                        <caption>Parameters for {group.name}</caption>
+                    <div className="run-report-table-wrap">
+                      <table className="run-report-table" data-table-pagination="off">
+                        <caption className="sr-only">Parameters for {group.name}</caption>
                         <thead>
                           <tr>
                             <th scope="col">Parameter</th>

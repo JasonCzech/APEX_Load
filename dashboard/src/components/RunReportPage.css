@@ -9,8 +9,7 @@
 }
 
 .run-report-toolbar,
-.run-report-verdict,
-.run-report-panel {
+.run-report-verdict {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-card);
@@ -73,7 +72,6 @@
   line-height: 1.45;
 }
 
-.run-report-toolbar-actions,
 .run-report-export-actions,
 .run-report-compare-controls,
 .run-report-table-controls {
@@ -409,10 +407,6 @@
   color: var(--chart-5, var(--accent));
 }
 
-.run-report-panel {
-  padding: 14px 16px;
-}
-
 .run-report-section-heading {
   display: flex;
   align-items: flex-start;
@@ -426,8 +420,7 @@
   font-size: 16px;
 }
 
-.run-report-section-heading p,
-.run-report-muted {
+.run-report-section-heading p {
   margin: 3px 0 0;
   color: var(--text-muted);
   font-size: 12.5px;
@@ -733,59 +726,6 @@
   padding: 2px 0;
 }
 
-.run-report-table-wrap {
-  max-height: var(--table-viewport-max-height, 440px);
-  overflow: auto;
-  overscroll-behavior-y: contain;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-}
-
-.run-report-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-
-.run-report-table th,
-.run-report-table td {
-  padding: 9px 11px;
-  border-bottom: 1px solid var(--border);
-  text-align: left;
-  white-space: nowrap;
-}
-
-.run-report-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: linear-gradient(var(--bg-secondary), var(--bg-secondary)), var(--bg-primary);
-  box-shadow: inset 0 -1px 0 var(--border);
-}
-
-.run-report-table tbody th {
-  position: static;
-  background: transparent;
-  box-shadow: none;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.run-report-table tr.selected,
-.run-report-table tbody tr:hover {
-  background: var(--subtle-fill);
-}
-
-.run-report-table-sort {
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: var(--text-primary);
-  font: inherit;
-  font-weight: 700;
-  cursor: pointer;
-}
-
 .transaction-sla-select,
 .run-report-row-link-btn {
   border: 0;
@@ -842,19 +782,42 @@
   font-style: normal;
 }
 
-.run-report-diagnostics details {
-  border-top: 1px solid var(--border);
-  padding: 12px 0;
+.run-report-diagnostics-overview,
+.run-report-diagnostics-versions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
 }
 
-.run-report-diagnostics details:first-of-type {
-  border-top: 0;
+.run-report-diagnostics-overview {
+  margin-bottom: 12px;
 }
 
-.run-report-diagnostics summary {
-  cursor: pointer;
+.run-report-diagnostics-versions {
+  align-items: start;
+}
+
+.run-report-diagnostics-block {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  background: var(--bg-secondary);
+  min-width: 0;
+}
+
+.run-report-diagnostics-block h3 {
+  margin: 0 0 8px;
+  font-size: 13.5px;
   color: var(--text-primary);
-  font-weight: 700;
+}
+
+.run-report-diagnostics-block .run-report-diagnostic-grid,
+.run-report-diagnostics-versions .run-archive-coverage-table {
+  margin-top: 0;
+}
+
+.run-report-diagnostics-block .run-report-diagnostic-grid > div {
+  background: var(--bg-card);
 }
 
 .run-report-diagnostic-grid,
@@ -986,6 +949,61 @@
   font-size: 12.5px;
 }
 
+.run-report-baseline-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.run-report-baseline-qual-details {
+  padding: 6px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--bg-card);
+  font-size: 12px;
+}
+
+.run-report-baseline-qual-details > summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 0;
+}
+
+.run-report-baseline-qual-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.run-report-baseline-qual-details > summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-right: 2px solid var(--text-secondary);
+  border-bottom: 2px solid var(--text-secondary);
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+}
+
+.run-report-baseline-qual-details[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.run-report-baseline-qual-details[open] > summary {
+  margin-bottom: 6px;
+}
+
+.run-report-baseline-qual-details p {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+}
+
 .run-report-subview-bar {
   display: flex;
   align-items: center;
@@ -1020,36 +1038,33 @@
   min-width: 0;
 }
 
-.run-report-area-content > *,
-.run-report-panel {
+.run-report-area-content > * {
   min-width: 0;
 }
 
-.run-report-disclosure,
-.run-report-area-content > details,
-.run-report-panel > details {
-  padding: 10px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-card);
-}
-
-.run-report-page summary {
+:where(.run-report-page) summary {
   cursor: pointer;
   font-weight: 600;
   padding: 4px 0;
 }
 
-.run-report-page details[open] > summary {
-  margin-bottom: 10px;
+.llm-diagnostics-panel[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
-.run-execution-group-details {
-  margin-top: 10px;
-  padding: 8px 12px;
+.rr-iteration-form input,
+.journey-risk form input,
+.business-key-mapping-form input,
+.business-key-form textarea {
+  min-height: 32px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
+  border-radius: var(--radius-control);
+  padding: 5px 9px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
 }
 
 .run-execution-code {
@@ -1064,6 +1079,26 @@
   font-weight: 500;
   overflow-wrap: break-word;
   word-break: normal;
+}
+
+.run-report-rail-link-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.run-report-rail-link-btn {
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  min-height: 28px;
+  padding: 5px 8px;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 .run-report-compare-controls label {
@@ -1457,71 +1492,6 @@
   overflow-wrap: anywhere;
 }
 
-/* Structured Telemetry budget policy & segments */
-.telemetry-policy-card h3,
-.telemetry-policy-segments-card h3 {
-  margin: 0 0 8px;
-  font-size: 16px;
-}
-
-.telemetry-policy-lead {
-  margin: 0 0 12px;
-  color: var(--text-secondary);
-  font-size: 13px;
-}
-
-.telemetry-policy-group + .telemetry-policy-group {
-  margin-top: 14px;
-}
-
-.telemetry-policy-group-title {
-  margin: 0 0 8px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: var(--label-case, uppercase);
-}
-
-.telemetry-policy-meta-grid {
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-}
-
-.telemetry-policy-digest-cell {
-  grid-column: 1 / -1;
-}
-
-.telemetry-policy-digest code {
-  display: inline-block;
-  max-width: 100%;
-  padding: 3px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  background: var(--bg-primary);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-  word-break: break-all;
-}
-
-.telemetry-policy-budgets-grid {
-  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
-}
-
-.telemetry-budget-cell dd {
-  font-weight: 700;
-}
-
-.telemetry-budget-disabled dd {
-  color: var(--text-muted);
-  font-weight: 500;
-}
-
-.telemetry-policy-disclaimer {
-  margin: 12px 0 0;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
 /* Structured RunOutcomeSummary & RunMetricPopulations cards */
 .run-outcome-summary h2,
 .run-outcome-summary h3 {
@@ -1579,12 +1549,6 @@
   font-weight: 400;
 }
 
-/* Structured Run timeline annotations & messaging diagnostics panels */
-.run-annotations-panel,
-.messaging-diagnostics-panel {
-  padding: 12px 14px;
-}
-
 .run-annotations-header {
   display: flex;
   flex-wrap: wrap;
@@ -1592,6 +1556,14 @@
   justify-content: space-between;
   gap: 10px;
   margin-bottom: 10px;
+}
+
+.run-annotations-revision {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
 }
 
 .run-annotations-header p {

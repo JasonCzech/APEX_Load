@@ -2018,12 +2018,146 @@ describe('TestExecutionArchive', () => {
     expect(onLoadMoreTransactions).toHaveBeenCalledTimes(1)
   })
 
+  it('supports embedded chrome, omitting duplicate primary action summary, and grouping bundle downloads', async () => {
+    const onDownloadBundle = vi.fn()
+    const reportWithRegion: RunArchiveReport = {
+      ...archiveReport,
+      by_region: {
+        'us-east': { transactions: 5, errors: 0, error_pct: 0, min_response_ms: 15, avg_response_ms: 42, max_response_ms: 70 },
+      },
+    }
+    await renderArchiveView('action-summary', reportWithRegion, test, vi.fn(), undefined, {
+      embedded: true,
+      omitPrimaryActionTable: true,
+    })
+    expect(container.querySelector('.archive-report-embedded')).not.toBeNull()
+    expect(container.querySelector('.archive-report-card')).toBeNull()
+    expect(container.textContent).not.toContain('Action summary')
+    expect(container.textContent).toContain('Region summary')
+
+    await renderArchiveView('report-assets', reportWithRegion, test, vi.fn(), undefined, {
+      embedded: true,
+      hideReportExports: true,
+      onDownloadBundle,
+    })
+    const groups = Array.from(container.querySelectorAll('.archive-artifact-group'))
+    const bundleGroup = groups.find(group => group.textContent?.includes('Bundle & report JSON'))
+    const jsonlGroup = groups.find(group => group.textContent?.includes('JSONL'))
+    expect(bundleGroup?.textContent).toContain('Download evidence bundle')
+    expect(bundleGroup?.textContent).toContain('Download report data JSON')
+    expect(jsonlGroup?.textContent).not.toContain('Download report data JSON')
+    const bundleBtn = Array.from(bundleGroup?.querySelectorAll('button') || []).find(btn => btn.textContent === 'Download evidence bundle')
+    expect(bundleBtn).toBeTruthy()
+    await act(async () => {
+      bundleBtn?.click()
+    })
+    expect(onDownloadBundle).toHaveBeenCalledTimes(1)
+  })
+
+  it('filters execution path nodes/links, splits long # identifiers cleanly, and supports row selection', async () => {
+    const onSelectNode = vi.fn()
+    const onSelectEdge = vi.fn()
+    const richAnalysis: NonNullable<Parameters<typeof TestExecutionArchive>[0]['archiveAnalysis']> = {
+      schema_version: '1',
+      test_id: 'run-1',
+      baseline_id: '',
+      graph: {
+        nodes: [
+          {
+            id: 'dep-1',
+            kind: 'dependency',
+            label: 'soap:host.test:38443#CreateOrder_POST',
+            runs: [{ run_id: 'run-1', transactions: 12, errors: 1, error_pct: 8.33, avg_response_ms: 140 }],
+          },
+          {
+            id: 'grp-1',
+            kind: 'group',
+            label: 'checkout_group',
+            runs: [{ run_id: 'run-1', transactions: 12, errors: 0, error_pct: 0, avg_response_ms: 90 }],
+          },
+        ],
+        edges: [
+          {
+            id: 'edge-1',
+            kind: 'group_action',
+            from: 'grp-1',
+            to: 'dep-1',
+            runs: [{ run_id: 'run-1', transactions: 12, errors: 1, error_pct: 8.33, avg_response_ms: 140 }],
+          },
+        ],
+      },
+      transactions: [],
+      count: 0,
+      total: 0,
+      limit: 50,
+      offset: 0,
+    }
+    await renderArchiveView('report-analysis', archiveReport, test, vi.fn(), undefined, {
+      embedded: true,
+      archiveAnalysis: richAnalysis,
+      onSelectAnalysisNode: onSelectNode,
+      onSelectAnalysisEdge: onSelectEdge,
+    })
+
+    const nodesTable = container.querySelector('[data-testid="archive-analysis-nodes"]')!
+    expect(nodesTable.querySelector('thead th')?.getAttribute('scope')).toBe('col')
+    expect(nodesTable.textContent).toContain('soap:host.test:38443#CreateOrder_POST')
+    expect(nodesTable.querySelector('.archive-analysis-id-primary')?.textContent).toBe('soap:host.test:38443')
+    expect(nodesTable.querySelector('.archive-analysis-id-secondary')?.textContent).toBe('CreateOrder_POST')
+
+    const nodeSelectBtn = nodesTable.querySelector<HTMLButtonElement>('.archive-analysis-row-select-btn')!
+    expect(nodeSelectBtn.getAttribute('aria-pressed')).toBe('false')
+    await act(async () => {
+      nodeSelectBtn.click()
+    })
+    expect(onSelectNode).toHaveBeenCalledWith(richAnalysis.graph.nodes[0])
+
+    const edgesTable = container.querySelector('[data-testid="archive-analysis-edges"]')!
+    expect(edgesTable.querySelector('thead th')?.getAttribute('scope')).toBe('col')
+    const edgeSelectBtn = edgesTable.querySelector<HTMLButtonElement>('.archive-analysis-row-select-btn')!
+    await act(async () => {
+      edgeSelectBtn.click()
+    })
+    expect(onSelectEdge).toHaveBeenCalledWith(richAnalysis.graph.edges[0])
+
+    // Action selector includes "All actions" option so group-filtered drilldown stays valid.
+    await renderArchiveView('transactions', {
+      ...archiveReport,
+      by_action: {
+        CreateOrder_POST: { transactions: 12, errors: 1, error_pct: 8.33, avg_response_ms: 140, min_response_ms: 80, max_response_ms: 240 },
+      },
+    }, test, vi.fn())
+    const actionSelect = container.querySelector<HTMLSelectElement>('select.archive-action-select')!
+    expect(Array.from(actionSelect.options).some(opt => opt.value === '' && opt.textContent === 'All actions')).toBe(true)
+    await renderArchiveView('report-analysis', archiveReport, test, vi.fn(), undefined, {
+      embedded: true,
+      archiveAnalysis: richAnalysis,
+      onSelectAnalysisNode: onSelectNode,
+      onSelectAnalysisEdge: onSelectEdge,
+    })
+
+    const searchInput = container.querySelector<HTMLInputElement>('input[aria-label="Filter execution path nodes and links"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(searchInput, 'checkout_group')
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+      searchInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelectorAll('[data-testid="archive-analysis-nodes"] tbody tr')).toHaveLength(1)
+
+    const linksToggle = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.startsWith('Links ('))!
+    await act(async () => { linksToggle.click() })
+    expect(container.querySelector('[data-testid="archive-analysis-nodes"]')).toBeNull()
+    expect(container.querySelector('[data-testid="archive-analysis-edges"]')).not.toBeNull()
+  })
+
   async function renderArchiveView(
     view: Parameters<typeof TestExecutionArchive>[0]['view'],
     report: RunArchiveReport = archiveReport,
     testRecord: TestSummary = test,
     onSelectAction: (action: string) => void = vi.fn(),
     manifest?: TestRunManifest | null,
+    extraProps?: Partial<Parameters<typeof TestExecutionArchive>[0]>,
   ) {
     await act(async () => {
       root.render(
@@ -2063,6 +2197,7 @@ describe('TestExecutionArchive', () => {
           archiveTransactions={[]}
           expandedArchiveEvent={null}
           onExpandedArchiveEventChange={vi.fn()}
+          {...extraProps}
         />,
       )
     })

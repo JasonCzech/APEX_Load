@@ -7868,7 +7868,7 @@ col.results-actions-col {
 @media (max-width: 760px) { .run-outcome-summary dl { grid-template-columns: 1fr; } }
 
 .script-evidence-states { display: flex; flex-wrap: wrap; gap: .5rem 1rem; padding: .6rem 1rem; font-size: 13px; border-bottom: 1px solid var(--border); }
-.advanced-action-tools > summary, .archive-report-card details > summary { cursor: pointer; padding: .6rem; }
+.advanced-action-tools > summary, :where(.archive-report-card details:not(.run-report-disclosure, .run-report-subdisclosure) > summary) { cursor: pointer; padding: .6rem; }
 @media (max-width: 760px) {
  .run-outcome-summary dl { grid-template-columns: 1fr; }
  .scenario-existing-script-library { max-width: 100%; overflow-x: auto; }

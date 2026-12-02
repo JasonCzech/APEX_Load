@@ -12,7 +12,7 @@ export default function LLMLatencyBreakdown({ decomposition }: { decomposition?:
 
   return (
     <section aria-label="LLM latency decomposition">
-      <h4>End-to-end latency decomposition</h4>
+      <h3>End-to-end latency decomposition</h3>
       <p className="run-report-muted">
         Decomposition source: {decomposition.source} across {sampleCount} streamed request(s).
         {est

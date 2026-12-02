@@ -4,7 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 
-import type { RunArchiveReport, TestSummary } from '../types'
+import type { RunArchiveAnalysisResponse, RunArchiveReport, TestSummary } from '../types'
 import RunReportPage from './RunReportPage'
 import { NavigationGuardProvider } from '../hooks/NavigationGuardRoot'
 import { rcaTestReportView, rcaTestResponse, rcaTestSummary } from './rca/rcaTestFixture'
@@ -55,7 +55,7 @@ const mocks = vi.hoisted(() => ({
     retryArchiveReport: vi.fn(),
     archiveLoading: false,
     archiveReport: null as RunArchiveReport | null,
-    archiveAnalysis: null,
+    archiveAnalysis: null as RunArchiveAnalysisResponse | null,
     archiveAnalysisLoading: false,
     archiveAnalysisError: '',
     archiveActionEntries: [],
@@ -153,7 +153,7 @@ vi.mock('./RunOutcomeSummary', () => ({
 vi.mock('./runReport/RunReportKpiScorecard', () => ({ default: () => <section data-testid="kpis" /> }))
 vi.mock('./runReport/SynchronizedTimeline', () => ({ default: () => <section data-testid="timeline" /> }))
 vi.mock('./runReport/TransactionSlaScoreboard', () => ({ default: ({ onSelectAction, reportFocus }: { onSelectAction: (name: string) => void; reportFocus?: string }) => <section data-testid="scoreboard" data-report-focus={reportFocus}><button onClick={() => onSelectAction('Checkout')}>Inspect Checkout SLA</button></section> }))
-vi.mock('./runReport/RunReportDiagnostics', () => ({ default: () => <section data-testid="diagnostics" /> }))
+vi.mock('./runReport/RunReportDiagnostics', () => ({ default: ({ error }: { error?: string }) => <section data-testid="diagnostics">{error || ''}</section> }))
 vi.mock('./runReport/BusinessKeyLookup', () => ({
   default: ({ onReplayIteration, onResultsReset }: { onReplayIteration?: (target: Record<string, unknown>) => void; onResultsReset?: () => void }) => <section data-testid="business-key-lookup">
     <input aria-label="Business key values" defaultValue="" />
@@ -1120,6 +1120,198 @@ describe('RunReportPage', () => {
       // A commentary retry must not adopt a verdict revision the analyst never saw.
       expected_verdict_updated_at: 'verdict-rev-1',
     })
+  })
+
+  it('avoids double-nested timeline annotation disclosures on Summary and keeps Raw evidence downloads always open on Setup', async () => {
+    const prevHasArchive = mocks.archiveModel.hasArchive
+    mocks.archiveModel.hasArchive = true
+    try {
+      mocks.polling.test = buildTest('COMPLETE')
+      mocks.archiveModel.archiveReport = {
+        manifest: {},
+        overview: { peak_active_vusers: 10 },
+        summary_timeline: [{ timestamp: '2026-10-01T00:00:00Z', active_vusers: 10, tps: 5, p95_ms: 20, error_pct: 0, total_transactions: 5, total_errors: 0 }],
+      } as RunArchiveReport
+
+      await act(async () => {
+        root.render(
+          <RunReportPage
+            testId="run-1"
+            initialSection="summary"
+            onOpenCommandCenter={onOpenCommandCenter}
+            onNavigateReport={onNavigateReport}
+          />,
+        )
+      })
+      await flush()
+
+      const annotationDetails = Array.from(container.querySelectorAll('details.run-report-disclosure')).filter(node =>
+        node.textContent?.includes('Run timeline annotations'),
+      )
+      expect(annotationDetails).toHaveLength(1)
+      expect(annotationDetails[0].querySelector('details')).toBeNull()
+
+      await act(async () => {
+        root.render(
+          <RunReportPage
+            testId="run-1"
+            initialSection="evidence"
+            onOpenCommandCenter={onOpenCommandCenter}
+            onNavigateReport={onNavigateReport}
+          />,
+        )
+      })
+      await flush()
+
+      const rawDownloadsHeading = Array.from(container.querySelectorAll('h2')).find(h => h.textContent === 'Raw evidence downloads')
+      expect(rawDownloadsHeading).toBeTruthy()
+      expect(rawDownloadsHeading?.closest('details')).toBeNull()
+      expect(container.textContent).toContain('Download evidence bundle')
+      const archivedIntervalsSummary = Array.from(container.querySelectorAll('details.run-report-disclosure > summary')).find(s =>
+        s.textContent?.includes('Archived intervals'),
+      )
+      expect(archivedIntervalsSummary?.textContent).toContain('1 intervals')
+    } finally {
+      mocks.archiveModel.hasArchive = prevHasArchive
+    }
+  })
+
+  it('orders Execution path analysis above Browser evidence on non-browser runs, omits browser CWV disclaimers, and inspects clicked graph nodes in Details', async () => {
+    const prevHasArchive = mocks.archiveModel.hasArchive
+    const prevAnalysis = mocks.archiveModel.archiveAnalysis
+    const prevAnalysisError = mocks.archiveModel.archiveAnalysisError
+    const prevOnGroup = mocks.archiveModel.onSelectedArchiveGroupChange
+    const prevOnAction = mocks.archiveModel.onSelectedArchiveActionChange
+    const onGroupSpy = vi.fn()
+    const onActionSpy = vi.fn()
+    mocks.archiveModel.onSelectedArchiveGroupChange = onGroupSpy
+    mocks.archiveModel.onSelectedArchiveActionChange = onActionSpy
+    mocks.archiveModel.hasArchive = true
+    mocks.archiveModel.archiveAnalysisError = 'analysis endpoint unavailable'
+    mocks.polling.test = buildTest('COMPLETE')
+    mocks.archiveModel.archiveReport = {
+      manifest: {},
+      overview: { peak_active_vusers: 10 },
+      metric_populations: {
+        transaction: { transactions: 12, errors: 1, error_pct: 8.33, avg_response_ms: 140 },
+        action: { transactions: 0, errors: 0, error_pct: 0, avg_response_ms: 0 },
+      },
+      by_action: {},
+      iterations: { schema: 'apexload.iteration_index.v1', iterations_total: 1, identities: 1, identity_quality: { lifetime: 1, legacy: 0, none_rows: 0 }, span: { samples: 1, p50_ms: 1, p95_ms: 1, max_ms: 1 }, truncated: false, representatives: [] },
+    } as unknown as RunArchiveReport
+    mocks.archiveModel.archiveAnalysis = {
+      schema_version: '1',
+      test_id: 'run-1',
+      baseline_id: '',
+      filters: { population: 'transaction' },
+      graph: {
+        nodes: [
+          { id: 'act-1', kind: 'action', label: 'CreateOrder_POST', runs: [{ run_id: 'run-1', transactions: 12, errors: 1, error_pct: 8.33, avg_response_ms: 140, p95_ms: 210 }] },
+          { id: 'dep-1', kind: 'dependency', label: 'soap:orders.example:443#CreateOrder_POST', runs: [{ run_id: 'run-1', transactions: 12, errors: 1, error_pct: 8.33, avg_response_ms: 140, p95_ms: 210 }] },
+          { id: 'grp-1', kind: 'group', label: 'CheckoutGroup', runs: [{ run_id: 'run-1', transactions: 12, errors: 1, error_pct: 8.33, avg_response_ms: 140, p95_ms: 210 }] },
+          { id: 'src-1', kind: 'source_transaction', label: 'CreateOrder', runs: [{ run_id: 'run-1', transactions: 12, errors: 1, error_pct: 8.33, avg_response_ms: 140, p95_ms: 210 }] },
+        ],
+        edges: [
+          { id: 'edge-1', kind: 'action_dependency', from: 'act-1', to: 'dep-1', runs: [{ run_id: 'run-1', transactions: 12, errors: 1, error_pct: 8.33, avg_response_ms: 140, p95_ms: 210 }] },
+          { id: 'edge-src', kind: 'source_transaction_action', from: 'src-1', to: 'act-1', runs: [{ run_id: 'run-1', transactions: 12, errors: 1, error_pct: 8.33, avg_response_ms: 140, p95_ms: 210 }] },
+          { id: 'edge-grp', kind: 'group_action', from: 'grp-1', to: 'act-1', runs: [{ run_id: 'run-1', transactions: 12, errors: 1, error_pct: 8.33, avg_response_ms: 140, p95_ms: 210 }] },
+        ],
+      },
+      transactions: [],
+      count: 0,
+      total: 0,
+      limit: 50,
+      offset: 0,
+    }
+    try {
+      await act(async () => {
+        root.render(
+          <RunReportPage
+            testId="run-1"
+            initialSection="diagnostics"
+            onOpenCommandCenter={onOpenCommandCenter}
+            onNavigateReport={onNavigateReport}
+          />,
+        )
+      })
+      await flush()
+
+      expect(container.querySelector('[data-testid="diagnostics"]')?.textContent).not.toContain('analysis endpoint unavailable')
+
+      const lookupButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Lookup & forensics')
+      expect(lookupButton).toBeTruthy()
+      await act(async () => { lookupButton?.click() })
+      await flush()
+
+      expect(container.textContent).toContain('No browser VUsers')
+      expect(container.textContent).not.toContain('Browser document lifecycle evidence')
+
+      const pathHeading = Array.from(container.querySelectorAll('h2')).find(h => h.textContent === 'Execution path analysis')
+      const browserSummary = Array.from(container.querySelectorAll('details.run-report-disclosure > summary')).find(s => s.textContent?.includes('Browser evidence'))
+      expect(pathHeading && browserSummary).toBeTruthy()
+      expect(pathHeading!.compareDocumentPosition(browserSummary!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+      // Clicking an SVG element inside [data-help-topic] updates the help topic cleanly.
+      const pathHost = container.querySelector('[data-help-topic="execution-path-analysis"]')!
+      const svgChild = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      pathHost.appendChild(svgChild)
+      await act(async () => { svgChild.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      const helpTab = Array.from(container.querySelectorAll<HTMLButtonElement>('aside button[role="tab"]')).find(b => b.textContent?.includes('Contextual help'))
+      await act(async () => { helpTab?.click() })
+      expect(container.querySelector('aside')?.textContent).toContain('Execution topology')
+
+      const nodeButtons = container.querySelectorAll<HTMLButtonElement>('[data-testid="archive-analysis-nodes"] tbody .archive-analysis-row-select-btn')
+      await act(async () => { nodeButtons[0]?.click() })
+      const railCard = container.querySelector('[data-testid="run-report-rail-analysis"]')
+      expect(railCard?.textContent).toContain('Execution path node')
+      expect(railCard?.textContent).toContain('CreateOrder_POST')
+      expect(railCard?.textContent).toContain('210 ms')
+      expect(railCard?.textContent).toContain('3 links')
+      expect(railCard?.querySelector('.run-report-rail-link-btn')).toBeTruthy()
+
+      await act(async () => { nodeButtons[1]?.click() })
+      const depRailCard = container.querySelector('[data-testid="run-report-rail-analysis"]')
+      expect(depRailCard?.textContent).toContain('soap:orders.example:443#CreateOrder_POST')
+      expect(depRailCard?.textContent).toContain('1 link')
+      expect(depRailCard?.querySelector('.run-report-rail-link-btn')?.textContent).toContain('From: CreateOrder_POST')
+      expect(buttonByText(depRailCard as HTMLElement, 'Filter exemplars')).toBeTruthy()
+      const inspectDepEventsBtn = buttonByText(depRailCard as HTMLElement, 'Inspect events')!
+      expect(inspectDepEventsBtn).toBeTruthy()
+
+      // Transaction-population node preserves 'transaction' population and does not switch into an empty action population.
+      onNavigateReport.mockClear()
+      await act(async () => { inspectDepEventsBtn.click() })
+      expect(onActionSpy).toHaveBeenCalledWith('CreateOrder_POST')
+      expect(onNavigateReport).toHaveBeenCalledWith(expect.objectContaining({ section: 'diagnostics', population: 'transaction' }))
+
+      const lookupButtonAgain = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Lookup & forensics')
+      await act(async () => { lookupButtonAgain?.click() })
+      const edgeButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="archive-analysis-edges"] tbody .archive-analysis-row-select-btn'))
+      const groupEdgeBtn = edgeButtons.find(btn => btn.getAttribute('aria-label')?.startsWith('Group to action:'))!
+      await act(async () => { groupEdgeBtn.click() })
+      const edgeRailCard = container.querySelector('[data-testid="run-report-rail-analysis"]')!
+      const inspectEdgeEventsBtn = buttonByText(edgeRailCard as HTMLElement, 'Inspect events')!
+      await act(async () => { inspectEdgeEventsBtn.click() })
+      expect(onGroupSpy).toHaveBeenCalledWith('CheckoutGroup')
+      expect(onActionSpy).toHaveBeenCalledWith('CreateOrder_POST')
+
+      const lookupThird = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Lookup & forensics')
+      await act(async () => { lookupThird?.click() })
+      const refreshedNodes = container.querySelectorAll<HTMLButtonElement>('[data-testid="archive-analysis-nodes"] tbody .archive-analysis-row-select-btn')
+      await act(async () => { refreshedNodes[2]?.click() })
+      const grpRailCard = container.querySelector('[data-testid="run-report-rail-analysis"]')!
+      const inspectGroupBtn = buttonByText(grpRailCard as HTMLElement, 'Inspect group events')!
+      expect(inspectGroupBtn).toBeTruthy()
+      await act(async () => { inspectGroupBtn.click() })
+      expect(onGroupSpy).toHaveBeenCalledWith('CheckoutGroup')
+      expect(onActionSpy).toHaveBeenCalledWith('')
+    } finally {
+      mocks.archiveModel.hasArchive = prevHasArchive
+      mocks.archiveModel.archiveAnalysis = prevAnalysis
+      mocks.archiveModel.archiveAnalysisError = prevAnalysisError
+      mocks.archiveModel.onSelectedArchiveGroupChange = prevOnGroup
+      mocks.archiveModel.onSelectedArchiveActionChange = prevOnAction
+    }
   })
 })
 

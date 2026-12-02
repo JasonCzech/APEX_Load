@@ -102,13 +102,18 @@ export default function JourneyRiskPanel({ testId, collapsibleWhenUnconfigured =
   if (isUnconfigured) {
     return (
       <details className="run-report-disclosure journey-risk" aria-label="Journey risk">
-        <summary>Journey risk · no pinned policy</summary>
-        <form className="run-report-toolbar-actions" onSubmit={apply} aria-label="Journey policy">
-          <label>Journey policy <input value={policyDraft} onChange={event => setPolicyDraft(event.target.value)} placeholder="Run's pinned policy" maxLength={128} /></label>
-          <label>Revision <input value={revisionDraft} onChange={event => setRevisionDraft(event.target.value)} placeholder="Latest" inputMode="numeric" size={6} /></label>
-          <button type="submit" className="btn btn-secondary" disabled={loading}>Apply</button>
-        </form>
-        <p>{journeyUnavailableText(report.reason)}</p>
+        <summary>
+          <span className="rr-disclosure-title">Journey risk</span>
+          <span className="rr-disclosure-meta"><span className="rr-disclosure-pill muted">No pinned policy</span></span>
+        </summary>
+        <div className="rr-disclosure-body">
+          <form className="run-report-toolbar-actions" onSubmit={apply} aria-label="Journey policy">
+            <label>Journey policy <input value={policyDraft} onChange={event => setPolicyDraft(event.target.value)} placeholder="Run's pinned policy" maxLength={128} /></label>
+            <label>Revision <input value={revisionDraft} onChange={event => setRevisionDraft(event.target.value)} placeholder="Latest" inputMode="numeric" size={6} /></label>
+            <button type="submit" className="btn btn-secondary" disabled={loading}>Apply</button>
+          </form>
+          <p className="run-report-muted">{journeyUnavailableText(report.reason)}</p>
+        </div>
       </details>
     )
   }
@@ -146,12 +151,18 @@ export default function JourneyRiskPanel({ testId, collapsibleWhenUnconfigured =
           <td>{journey.step_failures} of {journey.steps}</td>
         </tr>)}</tbody>
       </table></div>
-      {report.journeys.some(journey => journey.examples?.length) && <details>
-        <summary>Example attempts</summary>
-        <ul>{report.journeys.flatMap(journey => (journey.examples || []).map((example, index) => <li key={`${journey.id}-${index}`}>
-          {journey.name}: {example.outcome} — group {example.group}, VUser {example.vuser_id}, iteration {example.iteration}{example.failed_step ? `, first failed step ${example.failed_step}` : ''}
-        </li>))}</ul>
-      </details>}
+      {(() => {
+        const exampleCount = report.journeys.reduce((sum, journey) => sum + (journey.examples?.length || 0), 0)
+        return exampleCount > 0 && <details className="run-report-subdisclosure">
+          <summary>
+            <span className="rr-disclosure-title">Example attempts</span>
+            <span className="rr-disclosure-meta"><span className="rr-disclosure-pill muted">{exampleCount}</span></span>
+          </summary>
+          <ul>{report.journeys.flatMap(journey => (journey.examples || []).map((example, index) => <li key={`${journey.id}-${index}`}>
+            {journey.name}: {example.outcome} — group {example.group}, VUser {example.vuser_id}, iteration {example.iteration}{example.failed_step ? `, first failed step ${example.failed_step}` : ''}
+          </li>))}</ul>
+        </details>
+      })()}
       <ul className="journey-risk-notes">{report.notes.map(note => <li key={note}>{note}</li>)}</ul>
     </>}
   </section>

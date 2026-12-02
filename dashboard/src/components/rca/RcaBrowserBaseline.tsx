@@ -1,6 +1,7 @@
 import type { RcaBrowserBaseline, RcaBrowserBaselineResult, RcaBrowserBaselineSelection } from '../../types/rca'
 import { parseAppViewFromHash, scopeAppViewToWorkspace, viewToLocationHash, workspaceScopeForAppView } from '../../appRouting'
 import { formatNumber } from '../runReport/runReportModel'
+import FieldHelpTip from '../ux/FieldHelpTip'
 import { formatRcaTime, rcaStatusLabel } from './rcaModel'
 
 function formatValue(value: number | undefined, unit: string): string {
@@ -35,10 +36,12 @@ export default function RcaBrowserBaselineSection({
   baseline,
   selection,
   receiptDigest,
+  embedded = false,
 }: {
   baseline?: RcaBrowserBaseline
   selection?: RcaBrowserBaselineSelection
   receiptDigest?: string
+  embedded?: boolean
 }) {
   if (!baseline && !selection) return null
   const results = baseline?.results || []
@@ -46,18 +49,14 @@ export default function RcaBrowserBaselineSection({
   const excluded = Object.entries(baseline?.excluded || {}).filter(([, count]) => count > 0)
   const rejected = selection?.rejected || []
   const selectionReasons = selection?.reasons || []
-  return (
-    <details className="rca-browser-baseline">
-      <summary>
-        {baseline
-          ? `Browser baseline (${anomalies} ${anomalies === 1 ? 'anomaly' : 'anomalies'})`
-          : `Browser baseline (selection: ${rcaStatusLabel(selection?.status || 'unknown').toLowerCase()})`}
-      </summary>
+  const content = (
+    <>
       {baseline && <>
         <p className="run-report-muted">
-          {baseline.version} compares each browser document cohort (metric, engine, profile and the actual runtime cohort) with the same cohort of
-          {baseline.baseline?.test_id ? ` baseline run ${baseline.baseline.test_id}` : ' a baseline run'}{baseline.baseline?.qualification ? ` (${baseline.baseline.qualification}${baseline.baseline.reasons?.length ? `: ${baseline.baseline.reasons.map(rcaStatusLabel).join(', ')}` : ''})` : ''} at the same load: at least {baseline.params.min_baseline_buckets} baseline buckets,
-          |z| ≥ {baseline.params.sigma} and an effect of at least max({baseline.params.timing_floor_ms} ms, {Math.round(baseline.params.timing_floor_fraction * 100)}% of the baseline) for timings or {baseline.params.cls_floor} for layout shift{baseline.policy ? ` (floors and baseline mode from the run's browser policy ${baseline.policy})` : ''}. Advisory only.
+          Compared against {baseline.baseline?.test_id ? `baseline run ${baseline.baseline.test_id}` : 'a baseline run'}{baseline.baseline?.qualification ? ` (${baseline.baseline.qualification}${baseline.baseline.reasons?.length ? `: ${baseline.baseline.reasons.map(rcaStatusLabel).join(', ')}` : ''})` : ''}{baseline.policy ? ` using floors and baseline mode from the run's browser policy ${baseline.policy}` : ''}. Advisory only.{' '}
+          <FieldHelpTip label="Browser baseline qualification rules">
+            {baseline.version} compares each browser document cohort (metric, engine, profile and the actual runtime cohort) at the same load: at least {baseline.params.min_baseline_buckets} baseline buckets, |z| ≥ {baseline.params.sigma} and an effect of at least max({baseline.params.timing_floor_ms} ms, {Math.round(baseline.params.timing_floor_fraction * 100)}% of the baseline) for timings or {baseline.params.cls_floor} for layout shift.
+          </FieldHelpTip>
         </p>
         {(baseline.limitations || []).map((limitation, i) => <p key={i} className="run-report-muted" role="note">{rcaStatusLabel(limitation.code)}{limitation.detail ? `: ${limitation.detail}` : ''}</p>)}
         {results.length > 0 && <div className="table-viewport-wrap"><table className="rca-table" data-table-pagination="off" aria-label="Browser baseline results">
@@ -89,6 +88,19 @@ export default function RcaBrowserBaselineSection({
           </li>
         ))}</ul>}
       </div>}
+    </>
+  )
+  if (embedded) {
+    return <div className="rca-browser-baseline">{content}</div>
+  }
+  return (
+    <details className="rca-browser-baseline">
+      <summary>
+        {baseline
+          ? `Browser baseline (${anomalies} ${anomalies === 1 ? 'anomaly' : 'anomalies'})`
+          : `Browser baseline (selection: ${rcaStatusLabel(selection?.status || 'unknown').toLowerCase()})`}
+      </summary>
+      {content}
     </details>
   )
 }
