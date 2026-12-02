@@ -349,6 +349,217 @@ describe('LoadImpactHeatmap', () => {
     expect(document.body.querySelector<HTMLInputElement>('input[value="memProcess"]')?.checked).toBe(true)
   })
 
+  it('renders the cell distribution graph, cross-filters intervals on bin click, and steps across loads', async () => {
+    const onCellInspect = vi.fn()
+    await act(async () => {
+      root.render(
+        <LoadImpactHeatmap
+          variant="graph-card"
+          runId="run-42"
+          onCellInspect={onCellInspect}
+          points={[
+            point('10:00:00', 5, { avgMs: 90, tps: 4 }),
+            point('10:00:01', 5, { avgMs: 95, tps: 4 }),
+            point('10:00:02', 5, { avgMs: 100, tps: 4 }),
+            point('10:00:03', 5, { avgMs: 105, tps: 4 }),
+            point('10:00:04', 5, { avgMs: 110, tps: 4 }),
+            point('10:00:05', 5, { avgMs: 140, tps: 4 }),
+            point('10:00:06', 10, { avgMs: 180, tps: 6 }),
+            point('10:00:07', 10, { avgMs: 195, tps: 6 }),
+            point('10:00:08', 10, { avgMs: 210, tps: 6 }),
+          ]}
+        />,
+      )
+    })
+
+    const artFive = container.querySelector<HTMLButtonElement>('button[aria-label^="ART at 5 VUsers"]')!
+    await act(async () => {
+      artFive.click()
+    })
+    await flushFocus()
+
+    expect(artFive.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector('.load-impact-dist')).not.toBeNull()
+    expect(container.querySelectorAll('.load-impact-detail-table tbody tr')).toHaveLength(6)
+
+    const lastBinHit = Array.from(container.querySelectorAll<HTMLButtonElement>('.load-impact-dist-bin-hit')).pop()!
+    await act(async () => {
+      lastBinHit.click()
+    })
+
+    expect(container.querySelector('.load-impact-bin-filter-banner')).not.toBeNull()
+    expect(container.querySelectorAll('.load-impact-detail-table tbody tr')).toHaveLength(1)
+    expect(container.querySelector('.load-impact-detail-table tbody')?.textContent).toContain('140 ms')
+
+    await act(async () => {
+      buttonByText('Clear bin filter')?.click()
+    })
+    expect(container.querySelector('.load-impact-bin-filter-banner')).toBeNull()
+    expect(container.querySelectorAll('.load-impact-detail-table tbody tr')).toHaveLength(6)
+
+    await act(async () => {
+      lastBinHit.click()
+    })
+    expect(container.querySelector('.load-impact-bin-filter-banner')).not.toBeNull()
+
+    const nextLoad = container.querySelector<HTMLButtonElement>('button[aria-label="Next load"]')!
+    expect(nextLoad.disabled).toBe(false)
+    await act(async () => {
+      nextLoad.click()
+    })
+
+    expect(container.querySelector('.load-impact-detail')?.textContent).toContain('ART at 10 VUsers')
+    expect(container.querySelector('.load-impact-bin-filter-banner')).toBeNull()
+
+    const closeDetail = container.querySelector<HTMLButtonElement>('button[aria-label="Close cell detail"]')!
+    await act(async () => {
+      closeDetail.click()
+    })
+
+    expect(container.querySelector('.load-impact-detail')).toBeNull()
+    expect(onCellInspect).toHaveBeenLastCalledWith(null)
+  })
+
+  it('keeps filtered telemetry table rows exactly equal to each bin count on IEEE-754 decimal boundaries', async () => {
+    const decimalValues = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
+    await act(async () => {
+      root.render(
+        <LoadImpactHeatmap
+          points={decimalValues.map((val, idx) => point(`10:00:0${idx}`, 5, { errorPct: val }))}
+        />,
+      )
+    })
+
+    const errorCell = container.querySelector<HTMLButtonElement>('button[aria-label^="Error rate at 5 VUsers"]')!
+    await act(async () => {
+      errorCell.click()
+    })
+    await flushFocus()
+
+    const binButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.load-impact-dist-bin-hit'))
+    let sumFilteredRows = 0
+    for (const button of binButtons) {
+      await act(async () => {
+        button.click()
+      })
+      const rows = container.querySelectorAll('.load-impact-detail-table tbody tr').length
+      const expectedMatch = button.getAttribute('aria-label')?.match(/:\s*(\d+)\s+telemetry interval/)
+      expect(expectedMatch).not.toBeNull()
+      expect(rows).toBe(Number(expectedMatch![1]))
+      sumFilteredRows += rows
+    }
+    expect(sumFilteredRows).toBe(decimalValues.length)
+  })
+
+  it('clears active bin filter on live constant transitions, clears selection on bucket eviction, and resets compare load across steps', async () => {
+    const onCellInspect = vi.fn()
+    const initialPoints = [
+      point('10:00:00', 5, { avgMs: 90 }),
+      point('10:00:01', 5, { avgMs: 100 }),
+      point('10:00:02', 5, { avgMs: 110 }),
+      point('10:00:03', 5, { avgMs: 120 }),
+      point('10:00:04', 10, { avgMs: 140 }),
+      point('10:00:05', 10, { avgMs: 150 }),
+      point('10:00:06', 10, { avgMs: 160 }),
+      point('10:00:07', 15, { avgMs: 200 }),
+      point('10:00:08', 15, { avgMs: 215 }),
+      point('10:00:09', 15, { avgMs: 230 }),
+    ]
+    await act(async () => {
+      root.render(<LoadImpactHeatmap points={initialPoints} onCellInspect={onCellInspect} />)
+    })
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label^="ART at 5 VUsers"]')?.click()
+    })
+    await flushFocus()
+
+    const compareSelect = container.querySelector<HTMLSelectElement>('.load-impact-dist-compare select')!
+    await act(async () => {
+      compareSelect.value = 'vusers-10'
+      compareSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelector('.load-impact-dist-comparison-curve')).not.toBeNull()
+
+    // Step 5 -> 10 -> 15 VUsers: compareBucketId should stay cleared rather than reviving at 15 VUsers.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Next load"]')?.click()
+    })
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Next load"]')?.click()
+    })
+    expect(container.querySelector<HTMLSelectElement>('.load-impact-dist-compare select')?.value).toBe('')
+    expect(container.querySelector('.load-impact-dist-comparison-curve')).toBeNull()
+
+    // Select first bin on 15 VUsers, then stream constant values so status turns 'constant'
+    const firstBin = container.querySelector<HTMLButtonElement>('.load-impact-dist-bin-hit')!
+    await act(async () => {
+      firstBin.click()
+    })
+    expect(container.querySelector('.load-impact-bin-filter-banner')).not.toBeNull()
+
+    await act(async () => {
+      root.render(
+        <LoadImpactHeatmap
+          onCellInspect={onCellInspect}
+          points={[
+            point('10:00:10', 15, { avgMs: 200 }),
+            point('10:00:11', 15, { avgMs: 200 }),
+            point('10:00:12', 15, { avgMs: 200 }),
+          ]}
+        />,
+      )
+    })
+    await flushFocus()
+    expect(container.querySelector('.load-impact-bin-filter-banner')).toBeNull()
+
+    // Evict the 15 VUsers bucket completely and verify it does not silently resurrect when 15 VUsers returns
+    await act(async () => {
+      root.render(
+        <LoadImpactHeatmap
+          onCellInspect={onCellInspect}
+          points={[point('10:00:13', 20, { avgMs: 250 })]}
+        />,
+      )
+    })
+    expect(container.querySelector('.load-impact-detail')).toBeNull()
+    expect(onCellInspect).toHaveBeenLastCalledWith(null)
+
+    await act(async () => {
+      root.render(
+        <LoadImpactHeatmap
+          onCellInspect={onCellInspect}
+          points={[
+            point('10:00:14', 15, { avgMs: 205 }),
+            point('10:00:15', 20, { avgMs: 250 }),
+          ]}
+        />,
+      )
+    })
+    expect(container.querySelector('.load-impact-detail')).toBeNull()
+
+    // Select 15 VUsers, then drop its sampleCount to 0 via resourceSampleOnly while row/bucket remain populated
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label^="ART at 15 VUsers"]')?.click()
+    })
+    expect(container.querySelector('.load-impact-detail')).not.toBeNull()
+
+    await act(async () => {
+      root.render(
+        <LoadImpactHeatmap
+          onCellInspect={onCellInspect}
+          points={[
+            point('10:00:16', 15, { resourceSampleOnly: 1, cpuProcess: 25 }),
+            point('10:00:17', 20, { avgMs: 250 }),
+          ]}
+        />,
+      )
+    })
+    expect(container.querySelector('.load-impact-detail')).toBeNull()
+    expect(container.querySelector('.load-impact-cell.selected')).toBeNull()
+    expect(onCellInspect).toHaveBeenLastCalledWith(null)
+  })
+
   function rowLabels() {
     return Array.from(container.querySelectorAll('.load-impact-table tbody th')).map(node => node.textContent)
   }
