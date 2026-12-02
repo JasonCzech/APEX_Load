@@ -7795,6 +7795,15 @@ func (o *sqliteStoreOverlay) SaveHistory(a0 string, a1 time.Time, a2 any) error 
 	return o.base().SaveHistory(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) SaveHistoryBatch(a0 []storage.HistoryBatchItem) error {
+	if fake, ok := o.fake.(interface {
+		SaveHistoryBatch([]storage.HistoryBatchItem) error
+	}); ok {
+		return fake.SaveHistoryBatch(a0)
+	}
+	return o.base().SaveHistoryBatch(a0)
+}
+
 func (o *sqliteStoreOverlay) SaveLegacySignInAudit(a0 context.Context, a1 int64, a2 *storage.AuditEvent) error {
 	if fake, ok := o.fake.(interface {
 		SaveLegacySignInAudit(context.Context, int64, *storage.AuditEvent) error
