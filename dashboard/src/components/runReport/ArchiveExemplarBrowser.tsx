@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useApi } from '../../hooks/useApi'
 import type { RunArchiveReport } from '../../types'
-import type { ExemplarPage, LinkedExemplar } from '../../types/rca'
+import type { LinkedExemplar } from '../../types/rca'
 import { formatDateTime } from '../../utils/dateTime'
 import { getErrorMessage } from '../../utils/errorUtils'
 import EmptyState from '../ux/EmptyState'
 import FieldHelpTip from '../ux/FieldHelpTip'
 import LoadingState from '../ux/LoadingState'
+import { useInfiniteScrollTrigger } from '../ux/useInfiniteScrollTrigger'
 import { MISSING_VALUE, type MetricPopulation } from './reportPresentation'
 import { formatMs } from './runReportModel'
 
@@ -32,15 +33,12 @@ export default function ArchiveExemplarBrowser({
   const { getTestArchiveExemplars } = useApi()
   const [nameFilter, setNameFilter] = useState(initialName)
   const [reasonFilter, setReasonFilter] = useState<string>('all')
-  const [offset, setOffset] = useState(0)
-  const [page, setPage] = useState<ExemplarPage | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [copiedTrace, setCopiedTrace] = useState('')
 
   useEffect(() => {
     setNameFilter(initialName)
-    setOffset(0)
   }, [initialName, testId])
 
   const availableNames = useMemo(() => {
@@ -53,6 +51,17 @@ export default function ArchiveExemplarBrowser({
   }, [report])
 
   const queryPopulation = population === 'unknown' ? undefined : population
+  const scopeKey = `${testId}\u0000${nameFilter}\u0000${queryPopulation ?? ''}`
+
+  const [offsetState, setOffsetState] = useState<{ scopeKey: string; value: number }>({ scopeKey, value: 0 })
+  const offset = offsetState.scopeKey === scopeKey ? offsetState.value : 0
+
+  const [itemsState, setItemsState] = useState<{
+    scopeKey: string
+    items: LinkedExemplar[]
+    total: number | null
+    captureTruncated: boolean
+  }>({ scopeKey, items: [], total: null, captureTruncated: false })
 
   useEffect(() => {
     const controller = new AbortController()
@@ -69,11 +78,31 @@ export default function ArchiveExemplarBrowser({
         { signal: controller.signal },
       )
       .then(result => {
-        if (!controller.signal.aborted) setPage(result)
+        if (controller.signal.aborted) return
+        const incoming = result.exemplars ?? []
+        setItemsState(prev => {
+          const base = prev.scopeKey === scopeKey && offset > 0 ? prev.items : []
+          const seen = new Set(base.map(item => `${item.trace_id}:${item.span_id || ''}:${item.timestamp}:${item.name}`))
+          const merged = [...base]
+          for (const item of incoming) {
+            const key = `${item.trace_id}:${item.span_id || ''}:${item.timestamp}:${item.name}`
+            if (seen.has(key)) continue
+            seen.add(key)
+            merged.push(item)
+          }
+          return {
+            scopeKey,
+            items: merged,
+            total: result.total,
+            captureTruncated: Boolean(result.capture_truncated),
+          }
+        })
       })
       .catch(cause => {
         if (!controller.signal.aborted) {
-          setPage(null)
+          if (offset === 0) {
+            setItemsState({ scopeKey, items: [], total: null, captureTruncated: false })
+          }
           setError(getErrorMessage(cause, 'Unable to load captured exemplars.'))
         }
       })
@@ -81,19 +110,33 @@ export default function ArchiveExemplarBrowser({
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [getTestArchiveExemplars, nameFilter, offset, queryPopulation, testId])
+  }, [getTestArchiveExemplars, nameFilter, offset, queryPopulation, scopeKey, testId])
 
-  const allItems = useMemo(() => page?.exemplars ?? [], [page])
+  const items = useMemo(() => (itemsState.scopeKey === scopeKey ? itemsState.items : []), [itemsState, scopeKey])
   const reasons = useMemo(
-    () => Array.from(new Set(allItems.map(item => item.reason).filter(Boolean))).sort(),
-    [allItems],
+    () => Array.from(new Set(items.map(item => item.reason).filter(Boolean))).sort(),
+    [items],
   )
   const filtered = useMemo(
-    () => (reasonFilter === 'all' ? allItems : allItems.filter(item => item.reason === reasonFilter)),
-    [allItems, reasonFilter],
+    () => (reasonFilter === 'all' ? items : items.filter(item => item.reason === reasonFilter)),
+    [items, reasonFilter],
   )
 
-  const totalCount = page?.total ?? report?.manifest?.exemplar_count ?? 0
+  const totalCount = (itemsState.scopeKey === scopeKey ? itemsState.total : null) ?? report?.manifest?.exemplar_count ?? 0
+  const captureTruncated = (itemsState.scopeKey === scopeKey ? itemsState.captureTruncated : false) || Boolean(report?.manifest?.exemplars_truncated)
+  const hasMore = items.length < totalCount
+
+  const handleLoadMore = useCallback(() => {
+    if (!hasMore || loading) return
+    setOffsetState({ scopeKey, value: items.length })
+  }, [hasMore, items.length, loading, scopeKey])
+
+  const { scrollRef, handleScroll } = useInfiniteScrollTrigger<HTMLDivElement>({
+    hasMore,
+    loading,
+    onLoadMore: handleLoadMore,
+    contentCount: items.length,
+  })
 
   const copyTrace = async (traceId: string) => {
     try {
@@ -120,8 +163,10 @@ export default function ArchiveExemplarBrowser({
             </FieldHelpTip>
           </div>
           <p className="run-report-muted">
-            {totalCount.toLocaleString()} {totalCount === 1 ? 'exemplar' : 'exemplars'} retained
-            {(page?.capture_truncated || report?.manifest?.exemplars_truncated) ? ' (bounded archive cap reached)' : ''}
+            {items.length < totalCount
+              ? `${items.length.toLocaleString()} of ${totalCount.toLocaleString()} exemplars loaded`
+              : `${totalCount.toLocaleString()} ${totalCount === 1 ? 'exemplar' : 'exemplars'} retained`}
+            {captureTruncated ? ' (bounded archive cap reached)' : ''}
           </p>
         </div>
         <div className="run-report-table-controls">
@@ -129,8 +174,10 @@ export default function ArchiveExemplarBrowser({
             aria-label="Filter exemplars by transaction or action"
             value={nameFilter}
             onChange={event => {
-              setNameFilter(event.currentTarget.value)
-              setOffset(0)
+              const nextName = event.currentTarget.value
+              const nextScopeKey = `${testId}\u0000${nextName}\u0000${queryPopulation ?? ''}`
+              setNameFilter(nextName)
+              setOffsetState({ scopeKey: nextScopeKey, value: 0 })
             }}
           >
             <option value="">All transactions / actions</option>
@@ -153,10 +200,10 @@ export default function ArchiveExemplarBrowser({
         </div>
       </div>
 
-      {loading && <LoadingState what="captured exemplars" inline />}
+      {loading && items.length === 0 && <LoadingState what="captured exemplars" inline />}
       {error && <p className="run-report-error" role="alert">{error}</p>}
 
-      {!loading && !error && filtered.length === 0 && (
+      {!loading && !error && filtered.length === 0 && !hasMore && (
         <EmptyState
           compact
           title="No trace exemplars matched this filter."
@@ -164,9 +211,9 @@ export default function ArchiveExemplarBrowser({
         />
       )}
 
-      {!loading && !error && filtered.length > 0 && (
+      {!error && (filtered.length > 0 || (items.length > 0 && hasMore)) && (
         <>
-          <div className="run-report-table-wrap">
+          <div ref={scrollRef} onScroll={handleScroll} className="run-report-table-wrap">
             <table data-table-pagination="off" className="run-report-table">
               <thead>
                 <tr>
@@ -180,88 +227,72 @@ export default function ArchiveExemplarBrowser({
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((item, idx) => {
-                  const isSelected = Boolean(selectedTraceId && selectedTraceId === item.trace_id)
-                  return (
-                    <tr
-                      key={`${item.trace_id}:${item.span_id || ''}:${item.timestamp}:${idx}`}
-                      className={isSelected ? 'selected' : ''}
-                    >
-                      <td>{formatDateTime(item.timestamp, { seconds: true })}</td>
-                      <td className="tx-name">
-                        {onInspectExemplar ? (
+                {filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="run-report-muted">
+                      No loaded exemplars match "{reasonFilter.replace(/_/g, ' ')}" yet ({items.length.toLocaleString()} of {totalCount.toLocaleString()} loaded). Scroll to load more.
+                    </td>
+                  </tr>
+                ) : (
+                  filtered.map((item, idx) => {
+                    const isSelected = Boolean(selectedTraceId && selectedTraceId === item.trace_id)
+                    return (
+                      <tr
+                        key={`${item.trace_id}:${item.span_id || ''}:${item.timestamp}:${idx}`}
+                        className={isSelected ? 'selected' : ''}
+                      >
+                        <td>{formatDateTime(item.timestamp, { seconds: true })}</td>
+                        <td className="tx-name">
+                          {onInspectExemplar ? (
+                            <button
+                              type="button"
+                              className="transaction-sla-select"
+                              aria-pressed={isSelected}
+                              onClick={() => onInspectExemplar(item)}
+                            >
+                              {item.name}
+                            </button>
+                          ) : (
+                            item.name
+                          )}
+                        </td>
+                        <td>{item.group || MISSING_VALUE}</td>
+                        <td>{formatMs(item.duration_ms)}</td>
+                        <td>
+                          <span className={`run-report-sla-pill run-report-sla-${item.success ? 'pass' : 'fail'}`}>
+                            {item.success ? (item.status_code ? `${item.status_code}` : 'OK') : (item.error_class || item.status_code || 'Error')}
+                          </span>
+                        </td>
+                        <td><span className="ux-type-chip">{item.reason.replace(/_/g, ' ')}</span></td>
+                        <td>
+                          <code>{item.trace_id.slice(0, 12)}…</code>{' '}
                           <button
                             type="button"
-                            className="transaction-sla-select"
-                            aria-pressed={isSelected}
-                            onClick={() => onInspectExemplar(item)}
-                          >
-                            {item.name}
-                          </button>
-                        ) : (
-                          item.name
-                        )}
-                      </td>
-                      <td>{item.group || MISSING_VALUE}</td>
-                      <td>{formatMs(item.duration_ms)}</td>
-                      <td>
-                        <span className={`run-report-sla-pill run-report-sla-${item.success ? 'pass' : 'fail'}`}>
-                          {item.success ? (item.status_code ? `${item.status_code}` : 'OK') : (item.error_class || item.status_code || 'Error')}
-                        </span>
-                      </td>
-                      <td><span className="ux-type-chip">{item.reason.replace(/_/g, ' ')}</span></td>
-                      <td>
-                        <code>{item.trace_id.slice(0, 12)}…</code>{' '}
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-ghost"
-                          onClick={() => { void copyTrace(item.trace_id) }}
-                        >
-                          {copiedTrace === item.trace_id ? 'Copied' : 'Copy'}
-                        </button>
-                        {item.links?.map(link => (
-                          <a
-                            key={`${link.connection_id}:${link.provider}`}
                             className="btn btn-sm btn-ghost"
-                            href={link.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                            onClick={() => { void copyTrace(item.trace_id) }}
                           >
-                            {link.provider}
-                          </a>
-                        ))}
-                      </td>
-                    </tr>
-                  )
-                })}
+                            {copiedTrace === item.trace_id ? 'Copied' : 'Copy'}
+                          </button>
+                          {item.links?.map(link => (
+                            <a
+                              key={`${link.connection_id}:${link.provider}`}
+                              className="btn btn-sm btn-ghost"
+                              href={link.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              {link.provider}
+                            </a>
+                          ))}
+                        </td>
+                      </tr>
+                    )
+                  })
+                )}
               </tbody>
             </table>
           </div>
-          {totalCount > PAGE_LIMIT && (
-            <div className="run-report-pagination-row">
-              <span className="run-report-muted">
-                Showing {offset + 1}–{Math.min(offset + allItems.length, totalCount)} of {totalCount.toLocaleString()}
-              </span>
-              <div className="run-report-toolbar-actions">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-secondary"
-                  disabled={offset === 0 || loading}
-                  onClick={() => setOffset(current => Math.max(0, current - PAGE_LIMIT))}
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-secondary"
-                  disabled={offset + PAGE_LIMIT >= totalCount || loading}
-                  onClick={() => setOffset(current => current + PAGE_LIMIT)}
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-          )}
+          {loading && <LoadingState what="captured exemplars" inline />}
         </>
       )}
     </section>

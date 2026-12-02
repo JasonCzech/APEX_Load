@@ -21,21 +21,23 @@ export default function BrowserVersionSkewTable({ rows }: BrowserVersionSkewTabl
       <p className="scenario-script-status">
         Behavior and timings can differ between browser major versions.
       </p>
-      <table className="data-table">
-        <thead>
-          <tr><th>Compared with</th><th>Launched</th><th>Expected</th><th className="num">Sessions</th></tr>
-        </thead>
-        <tbody>
-          {rows.map(row => (
-            <tr key={`${row.source}\u0000${row.actual}\u0000${row.expected}`}>
-              <td>{sourceLabel(row.source)}</td>
-              <td className="cell-mono">{row.actual}</td>
-              <td className="cell-mono">{row.expected}</td>
-              <td className="num">{row.sessions}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="table-viewport-wrap">
+        <table className="data-table" data-table-pagination="off">
+          <thead>
+            <tr><th>Compared with</th><th>Launched</th><th>Expected</th><th className="num">Sessions</th></tr>
+          </thead>
+          <tbody>
+            {rows.map(row => (
+              <tr key={`${row.source}\u0000${row.actual}\u0000${row.expected}`}>
+                <td>{sourceLabel(row.source)}</td>
+                <td className="cell-mono">{row.actual}</td>
+                <td className="cell-mono">{row.expected}</td>
+                <td className="num">{row.sessions}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

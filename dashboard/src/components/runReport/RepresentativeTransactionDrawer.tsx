@@ -185,13 +185,15 @@ export default function RepresentativeTransactionDrawer({ testId, transactionNam
             {selectedRow.retried && <><dt>Retries</dt><dd>Retried</dd></>}
             {selectedRow.trace_id && <><dt>Trace</dt><dd><code>{selectedRow.trace_id}</code> <TraceLinks row={selectedRow} /></dd></>}
           </dl>
-          <table className="tx-table">
-            <thead><tr><th scope="col">Phase</th><th scope="col">Time</th></tr></thead>
-            <tbody>{PHASE_ROWS.map(([field, name, definition]) => <tr key={field}>
-              <th scope="row" title={definition}>{name}</th>
-              <td>{formatAnatomyMs(selectedRow.phases?.[field] ?? 0)}{field === 'server_ms' && <TraceLinks row={selectedRow} className="rr-anatomy-trace-links rr-anatomy-trace-links-inline" />}</td>
-            </tr>)}</tbody>
-          </table>
+          <div className="table-viewport-wrap">
+            <table className="tx-table" data-table-pagination="off">
+              <thead><tr><th scope="col">Phase</th><th scope="col">Time</th></tr></thead>
+              <tbody>{PHASE_ROWS.map(([field, name, definition]) => <tr key={field}>
+                <th scope="row" title={definition}>{name}</th>
+                <td>{formatAnatomyMs(selectedRow.phases?.[field] ?? 0)}{field === 'server_ms' && <TraceLinks row={selectedRow} className="rr-anatomy-trace-links rr-anatomy-trace-links-inline" />}</td>
+              </tr>)}</tbody>
+            </table>
+          </div>
         </section>}
       </>}
     </SlideOverDrawer>

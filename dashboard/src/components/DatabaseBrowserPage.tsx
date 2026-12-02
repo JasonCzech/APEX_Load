@@ -412,6 +412,11 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
                 columnLabels={columnLabels(selected)}
                 virtualizeAbove={200}
                 noRowsMessage={rowsLoading ? 'Loading rows…' : 'No rows.'}
+                onScrollNearBottom={() => {
+                  if (current && nextCursor && !rowsLoading && !exporting) {
+                    void loadRows(current.view, nextCursor)
+                  }
+                }}
                 rowActions={(gridRow, rowNumber) => {
                   const row = rowByKey.get(gridRow.id)
                   return row && current ? (
@@ -422,12 +427,10 @@ export default function DatabaseBrowserPage({ canManage, initialTable, onTableCh
                 }}
               />
               <div className="database-browser-paging">
-                <span role="status" aria-live="polite">{rows.length.toLocaleString()} row{rows.length === 1 ? '' : 's'} loaded</span>
-                {nextCursor && current && (
-                  <button className="btn btn-secondary" type="button" disabled={rowsLoading || exporting} onClick={() => void loadRows(current.view, nextCursor)}>
-                    {rowsLoading ? 'Loading…' : 'Load more'}
-                  </button>
-                )}
+                <span role="status" aria-live="polite">
+                  {rows.length.toLocaleString()} row{rows.length === 1 ? '' : 's'} loaded
+                  {nextCursor && current ? (rowsLoading ? ' · Loading more…' : ' · scroll for more') : ''}
+                </span>
               </div>
               {detailError && <p className="settings-error-inline" role="alert">{detailError}</p>}
               {!onDetailSlotChange && openDetailNode}

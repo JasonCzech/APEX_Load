@@ -32,15 +32,16 @@ it('rejects insecure links and bounded artifact previews', async () => {
   expect(await readBoundedMonitorArchive(new Response(`${JSON.stringify(elastic)}\n${JSON.stringify(point)}\n`), ['elasticsearch', 'opensearch'])).toEqual([elastic])
 })
 
-it('renders archive diagnostics in bounded pages', async () => {
+it('renders all archive diagnostics inside a scrollable table without pagination', async () => {
   const container = document.createElement('div'); document.body.appendChild(container); const root = createRoot(container)
   const report = { manifest: {}, monitor_diagnostics: Array.from({ length: 101 }, (_, index) => ({ source_id: 'apm', diagnostic: { id: String(index), kind: 'event', summary: `Diagnostic ${index}` } })) } as unknown as RunArchiveReport
   try {
     await act(async () => root.render(<MonitorArchiveEvidence report={report} testId="run" />))
-    expect(container.querySelectorAll('tbody tr')).toHaveLength(100)
-    await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Next archived evidence page')!.click())
-    expect(container.querySelectorAll('tbody tr')).toHaveLength(1); expect(container.textContent).toContain('Diagnostic 100')
-    await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Previous archived evidence page')!.click())
-    expect(container.querySelectorAll('tbody tr')).toHaveLength(100)
+    expect(container.querySelector('table[data-table-pagination="off"]')).not.toBeNull()
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(101)
+    expect(container.textContent).toContain('Diagnostic 0')
+    expect(container.textContent).toContain('Diagnostic 100')
+    expect(container.textContent).not.toContain('Next archived evidence page')
+    expect(container.textContent).not.toContain('Previous archived evidence page')
   } finally { act(() => root.unmount()); container.remove() }
 })

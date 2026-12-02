@@ -108,7 +108,7 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
 
   return (
     <>
-      {Object.keys(metrics?.properties || {}).length > 0 && <section aria-label="Response property analytics"><h3>Response property analytics</h3><p>Approved categories only. Each observation can contribute to multiple properties.</p><table><thead><tr><th>Property category</th><th>Count</th><th>Errors</th><th>Mean ms</th><th>P95 ms</th></tr></thead><tbody>{Object.entries(metrics?.properties || {}).slice(0, 128).map(([name, stat]) => <tr key={name}><td>{name}</td><td>{stat.count}</td><td>{stat.errors}</td><td>{stat.avg_ms.toFixed(2)}</td><td>{stat.p95_ms?.toFixed(2) ?? 'Unavailable'}</td></tr>)}</tbody></table></section>}
+      {Object.keys(metrics?.properties || {}).length > 0 && <section aria-label="Response property analytics"><h3>Response property analytics</h3><p>Approved categories only. Each observation can contribute to multiple properties.</p><div className="table-viewport-wrap"><table data-table-pagination="off"><thead><tr><th>Property category</th><th>Count</th><th>Errors</th><th>Mean ms</th><th>P95 ms</th></tr></thead><tbody>{Object.entries(metrics?.properties || {}).slice(0, 128).map(([name, stat]) => <tr key={name}><td>{name}</td><td>{stat.count}</td><td>{stat.errors}</td><td>{stat.avg_ms.toFixed(2)}</td><td>{stat.p95_ms?.toFixed(2) ?? 'Unavailable'}</td></tr>)}</tbody></table></div></section>}
       {(metrics?.statistical_findings?.length ?? 0) > 0 && <section className="tx-section" aria-label="Statistical findings">
         <h3>Statistical findings</h3><p>Advisory deviations from comparable load windows, judged live. These findings do not stop the run or establish a cause; root-cause v2 onsets are judged separately from the archive.</p>
         {metrics?.statistical_findings?.map(finding => <article key={finding.metric_name}><h4>{finding.metric_name} <span className="statistical-finding-badge">advisory (live)</span></h4><p>{finding.current.toFixed(2)} observed · {finding.z_score.toFixed(2)} standard deviations from {finding.baseline_buckets} comparable buckets (mean {finding.baseline_mean.toFixed(2)}, standard deviation {finding.baseline_stddev.toFixed(2)}).</p><p>Baseline: {new Date(finding.baseline_start).toLocaleTimeString()}–{new Date(finding.baseline_end).toLocaleTimeString()}</p></article>)}
@@ -215,32 +215,34 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
               ))}
             </div>
           )}
-          <table className="tx-table">
-            <thead>
-              <tr>
-                <th>Operation</th>
-                <th>Count</th>
-                <th>Errors</th>
-                <th>Avg (ms)</th>
-                <th>Server (ms)</th>
-                <th>Transfer (ms)</th>
-                <th>Target</th>
-              </tr>
-            </thead>
-            <tbody>
-              {topSOAPOperations.map((operation) => (
-                <tr key={operation.name}>
-                  <td className="tx-name">{operation.name}</td>
-                  <td>{operation.count}</td>
-                  <td className={operation.errors > 0 ? 'error-cell' : ''}>{operation.errors}</td>
-                  <td>{operation.avg_ms?.toFixed(1)}</td>
-                  <td>{formatTelemetryValue(operation.server_telemetry?.avg_server_processing_ms, ' ms')}</td>
-                  <td>{formatTelemetryValue(operation.server_telemetry?.avg_transfer_ms, ' ms')}</td>
-                  <td>{operation.dependency_target || operation.dependency_type || 'soap'}</td>
+          <div className="table-viewport-wrap">
+            <table className="tx-table" data-table-pagination="off">
+              <thead>
+                <tr>
+                  <th>Operation</th>
+                  <th>Count</th>
+                  <th>Errors</th>
+                  <th>Avg (ms)</th>
+                  <th>Server (ms)</th>
+                  <th>Transfer (ms)</th>
+                  <th>Target</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {topSOAPOperations.map((operation) => (
+                  <tr key={operation.name}>
+                    <td className="tx-name">{operation.name}</td>
+                    <td>{operation.count}</td>
+                    <td className={operation.errors > 0 ? 'error-cell' : ''}>{operation.errors}</td>
+                    <td>{operation.avg_ms?.toFixed(1)}</td>
+                    <td>{formatTelemetryValue(operation.server_telemetry?.avg_server_processing_ms, ' ms')}</td>
+                    <td>{formatTelemetryValue(operation.server_telemetry?.avg_transfer_ms, ' ms')}</td>
+                    <td>{operation.dependency_target || operation.dependency_type || 'soap'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -293,36 +295,38 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
               )
             })}
           </div>
-          <table className="tx-table">
-            <thead>
-              <tr>
-                <th>Action</th>
-                <th>DNS</th>
-                <th>TCP</th>
-                <th>TLS</th>
-                <th>Server</th>
-                <th>Transfer</th>
-                <th>TTFB</th>
-                <th>Total</th>
-                <th>Target</th>
-              </tr>
-            </thead>
-            <tbody>
-              {topHTTPDecomposition.map((tx) => (
-                <tr key={tx.name}>
-                  <td className="tx-name">{tx.name}</td>
-                  <td>{formatTelemetryValue(tx.avg_dns_ms, ' ms')}</td>
-                  <td>{formatTelemetryValue(tx.avg_connect_ms, ' ms')}</td>
-                  <td>{formatTelemetryValue(tx.avg_tls_ms, ' ms')}</td>
-                  <td>{formatTelemetryValue(tx.server_telemetry?.avg_server_processing_ms, ' ms')}</td>
-                  <td>{formatTelemetryValue(tx.server_telemetry?.avg_transfer_ms, ' ms')}</td>
-                  <td>{formatTelemetryValue(tx.avg_ttfb_ms, ' ms')}</td>
-                  <td>{formatTelemetryValue(totalHTTPDecompositionMs(tx), ' ms')}</td>
-                  <td>{tx.dependency_target || tx.dependency_type || 'http'}</td>
+          <div className="table-viewport-wrap">
+            <table className="tx-table" data-table-pagination="off">
+              <thead>
+                <tr>
+                  <th>Action</th>
+                  <th>DNS</th>
+                  <th>TCP</th>
+                  <th>TLS</th>
+                  <th>Server</th>
+                  <th>Transfer</th>
+                  <th>TTFB</th>
+                  <th>Total</th>
+                  <th>Target</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {topHTTPDecomposition.map((tx) => (
+                  <tr key={tx.name}>
+                    <td className="tx-name">{tx.name}</td>
+                    <td>{formatTelemetryValue(tx.avg_dns_ms, ' ms')}</td>
+                    <td>{formatTelemetryValue(tx.avg_connect_ms, ' ms')}</td>
+                    <td>{formatTelemetryValue(tx.avg_tls_ms, ' ms')}</td>
+                    <td>{formatTelemetryValue(tx.server_telemetry?.avg_server_processing_ms, ' ms')}</td>
+                    <td>{formatTelemetryValue(tx.server_telemetry?.avg_transfer_ms, ' ms')}</td>
+                    <td>{formatTelemetryValue(tx.avg_ttfb_ms, ' ms')}</td>
+                    <td>{formatTelemetryValue(totalHTTPDecompositionMs(tx), ' ms')}</td>
+                    <td>{tx.dependency_target || tx.dependency_type || 'http'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -422,38 +426,40 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
               </div>
             ))}
           </div>
-          <table className="tx-table">
-            <thead>
-              <tr>
-                <th>Target</th>
-                <th>Count</th>
-                <th>Error Rate</th>
-                <th>P95</th>
-                <th>P99</th>
-                <th>SLA</th>
-                <th>Server</th>
-                <th>Transfer</th>
-              </tr>
-            </thead>
-            <tbody>
-              {topHTTPDependencyHealth.map((tx) => {
-                const previous = previousDependencyHealth[tx.name] || previousDependencyHealth[tx.dependency_target || '']
-                const sla = evaluateSLAScore(tx, goalConfig)
-                return (
-                <tr key={tx.name}>
-                  <td className="tx-name">{tx.dependency_target || tx.name}</td>
-                  <td>{tx.count}</td>
-                  <td className={tx.errors > 0 ? 'error-cell' : ''}>{formatPercentage(transactionErrorPct(tx))}{formatTelemetryDelta(transactionErrorPct(tx), transactionErrorPct(previous), '%')}</td>
-                  <td>{formatTelemetryValue(tx.p95_ms, ' ms')}{formatTelemetryDelta(tx.p95_ms, previous?.p95_ms, ' ms')}</td>
-                  <td>{formatTelemetryValue(tx.p99_ms, ' ms')}{formatTelemetryDelta(tx.p99_ms, previous?.p99_ms, ' ms')}</td>
-                  <td className={sla?.breached ? 'error-cell' : ''}>{formatSLALabel(sla)}</td>
-                  <td>{formatTelemetryValue(tx.server_telemetry?.avg_server_processing_ms, ' ms')}{formatTelemetryDelta(tx.server_telemetry?.avg_server_processing_ms, previous?.server_telemetry?.avg_server_processing_ms, ' ms')}</td>
-                  <td>{formatTelemetryValue(tx.server_telemetry?.avg_transfer_ms, ' ms')}{formatTelemetryDelta(tx.server_telemetry?.avg_transfer_ms, previous?.server_telemetry?.avg_transfer_ms, ' ms')}</td>
+          <div className="table-viewport-wrap">
+            <table className="tx-table" data-table-pagination="off">
+              <thead>
+                <tr>
+                  <th>Target</th>
+                  <th>Count</th>
+                  <th>Error Rate</th>
+                  <th>P95</th>
+                  <th>P99</th>
+                  <th>SLA</th>
+                  <th>Server</th>
+                  <th>Transfer</th>
                 </tr>
-                )
-              })}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {topHTTPDependencyHealth.map((tx) => {
+                  const previous = previousDependencyHealth[tx.name] || previousDependencyHealth[tx.dependency_target || '']
+                  const sla = evaluateSLAScore(tx, goalConfig)
+                  return (
+                  <tr key={tx.name}>
+                    <td className="tx-name">{tx.dependency_target || tx.name}</td>
+                    <td>{tx.count}</td>
+                    <td className={tx.errors > 0 ? 'error-cell' : ''}>{formatPercentage(transactionErrorPct(tx))}{formatTelemetryDelta(transactionErrorPct(tx), transactionErrorPct(previous), '%')}</td>
+                    <td>{formatTelemetryValue(tx.p95_ms, ' ms')}{formatTelemetryDelta(tx.p95_ms, previous?.p95_ms, ' ms')}</td>
+                    <td>{formatTelemetryValue(tx.p99_ms, ' ms')}{formatTelemetryDelta(tx.p99_ms, previous?.p99_ms, ' ms')}</td>
+                    <td className={sla?.breached ? 'error-cell' : ''}>{formatSLALabel(sla)}</td>
+                    <td>{formatTelemetryValue(tx.server_telemetry?.avg_server_processing_ms, ' ms')}{formatTelemetryDelta(tx.server_telemetry?.avg_server_processing_ms, previous?.server_telemetry?.avg_server_processing_ms, ' ms')}</td>
+                    <td>{formatTelemetryValue(tx.server_telemetry?.avg_transfer_ms, ' ms')}{formatTelemetryDelta(tx.server_telemetry?.avg_transfer_ms, previous?.server_telemetry?.avg_transfer_ms, ' ms')}</td>
+                  </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -491,32 +497,34 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
               ))}
             </div>
           )}
-          <table className="tx-table">
-            <thead>
-              <tr>
-                <th>Action</th>
-                <th>Count</th>
-                <th>Avg request</th>
-                <th>Avg response</th>
-                <th>Combined</th>
-                <th>Transfer (ms)</th>
-                <th>Target</th>
-              </tr>
-            </thead>
-            <tbody>
-              {topJMSPayloads.map((tx) => (
-                <tr key={tx.name}>
-                  <td className="tx-name">{tx.name}</td>
-                  <td>{tx.count}</td>
-                  <td>{formatTelemetryValue(tx.server_telemetry?.avg_request_payload_kb, ' KB', 2)}</td>
-                  <td>{formatTelemetryValue(tx.server_telemetry?.avg_response_payload_kb, ' KB', 2)}</td>
-                  <td>{formatTelemetryValue(combinedPayloadKB(tx), ' KB', 2)}</td>
-                  <td>{formatTelemetryValue(tx.server_telemetry?.avg_transfer_ms, ' ms')}</td>
-                  <td>{tx.dependency_target || tx.dependency_type || 'jms'}</td>
+          <div className="table-viewport-wrap">
+            <table className="tx-table" data-table-pagination="off">
+              <thead>
+                <tr>
+                  <th>Action</th>
+                  <th>Count</th>
+                  <th>Avg request</th>
+                  <th>Avg response</th>
+                  <th>Combined</th>
+                  <th>Transfer (ms)</th>
+                  <th>Target</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {topJMSPayloads.map((tx) => (
+                  <tr key={tx.name}>
+                    <td className="tx-name">{tx.name}</td>
+                    <td>{tx.count}</td>
+                    <td>{formatTelemetryValue(tx.server_telemetry?.avg_request_payload_kb, ' KB', 2)}</td>
+                    <td>{formatTelemetryValue(tx.server_telemetry?.avg_response_payload_kb, ' KB', 2)}</td>
+                    <td>{formatTelemetryValue(combinedPayloadKB(tx), ' KB', 2)}</td>
+                    <td>{formatTelemetryValue(tx.server_telemetry?.avg_transfer_ms, ' ms')}</td>
+                    <td>{tx.dependency_target || tx.dependency_type || 'jms'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -524,24 +532,26 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
         <div className="tx-section">
           <h3 className="chart-title">Live Messaging Payload Distribution</h3>
           <p className="server-telemetry-subtitle">Request and response size classes aggregated from live messaging telemetry (JMS, Kafka, Event Hubs).</p>
-          <table className="tx-table">
-            <thead>
-              <tr>
-                <th>Size Class</th>
-                <th>Request Messages</th>
-                <th>Response Messages</th>
-              </tr>
-            </thead>
-            <tbody>
-              {jmsPayloadDistribution.map((bucket) => (
-                <tr key={bucket.label}>
-                  <td className="tx-name">{bucket.label}</td>
-                  <td>{bucket.requestCount}</td>
-                  <td>{bucket.responseCount}</td>
+          <div className="table-viewport-wrap">
+            <table className="tx-table" data-table-pagination="off">
+              <thead>
+                <tr>
+                  <th>Size Class</th>
+                  <th>Request Messages</th>
+                  <th>Response Messages</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {jmsPayloadDistribution.map((bucket) => (
+                  <tr key={bucket.label}>
+                    <td className="tx-name">{bucket.label}</td>
+                    <td>{bucket.requestCount}</td>
+                    <td>{bucket.responseCount}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -549,24 +559,26 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
     <div className="tx-section">
       <h3 className="chart-title">Live Messaging Payload Histogram</h3>
       <p className="server-telemetry-subtitle">Finer payload bands aggregated from exact live messaging request and response sizes (JMS, Kafka, Event Hubs).</p>
-      <table className="tx-table">
-        <thead>
-          <tr>
-            <th>Payload Band</th>
-            <th>Request Messages</th>
-            <th>Response Messages</th>
-          </tr>
-        </thead>
-        <tbody>
-          {jmsPayloadHistogram.map((bucket) => (
-            <tr key={bucket.label}>
-              <td className="tx-name">{bucket.label}</td>
-              <td>{bucket.requestCount}</td>
-              <td>{bucket.responseCount}</td>
+      <div className="table-viewport-wrap">
+        <table className="tx-table" data-table-pagination="off">
+          <thead>
+            <tr>
+              <th>Payload Band</th>
+              <th>Request Messages</th>
+              <th>Response Messages</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {jmsPayloadHistogram.map((bucket) => (
+              <tr key={bucket.label}>
+                <td className="tx-name">{bucket.label}</td>
+                <td>{bucket.requestCount}</td>
+                <td>{bucket.responseCount}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
     )}
 
@@ -604,32 +616,34 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
               ))}
             </div>
           )}
-          <table className="tx-table">
-            <thead>
-              <tr>
-                <th>Destination</th>
-                <th>Messages</th>
-                <th>Errors</th>
-                <th>Error Rate</th>
-                <th>Actions</th>
-                <th>Avg (ms)</th>
-                <th>Peak P99 (ms)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {jmsDeadLetterActivity.map((bucket) => (
-                <tr key={bucket.target}>
-                  <td className="tx-name">{bucket.target}</td>
-                  <td>{bucket.messageCount}</td>
-                  <td className={bucket.errorCount > 0 ? 'error-cell' : ''}>{bucket.errorCount}</td>
-                  <td>{formatJMSDeadLetterErrorRate(bucket)}</td>
-                  <td>{bucket.actionCount}</td>
-                  <td>{formatTelemetryValue(bucket.avgMs, ' ms')}</td>
-                  <td>{formatTelemetryValue(bucket.peakP99Ms, ' ms')}</td>
+          <div className="table-viewport-wrap">
+            <table className="tx-table" data-table-pagination="off">
+              <thead>
+                <tr>
+                  <th>Destination</th>
+                  <th>Messages</th>
+                  <th>Errors</th>
+                  <th>Error Rate</th>
+                  <th>Actions</th>
+                  <th>Avg (ms)</th>
+                  <th>Peak P99 (ms)</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {jmsDeadLetterActivity.map((bucket) => (
+                  <tr key={bucket.target}>
+                    <td className="tx-name">{bucket.target}</td>
+                    <td>{bucket.messageCount}</td>
+                    <td className={bucket.errorCount > 0 ? 'error-cell' : ''}>{bucket.errorCount}</td>
+                    <td>{formatJMSDeadLetterErrorRate(bucket)}</td>
+                    <td>{bucket.actionCount}</td>
+                    <td>{formatTelemetryValue(bucket.avgMs, ' ms')}</td>
+                    <td>{formatTelemetryValue(bucket.peakP99Ms, ' ms')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -667,28 +681,30 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
               ))}
             </div>
           )}
-          <table className="tx-table">
-            <thead>
-              <tr>
-                <th>Topic</th>
-                <th>Published</th>
-                <th>Delivered</th>
-                <th>Observed Fan-Out</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {jmsTopicFanOut.map((topic) => (
-                <tr key={topic.target}>
-                  <td className="tx-name">{topic.target}</td>
-                  <td>{topic.sentCount}</td>
-                  <td>{topic.receivedCount}</td>
-                  <td>{formatJMSTopicFanOut(topic)}</td>
-                  <td>{topic.actionCount}</td>
+          <div className="table-viewport-wrap">
+            <table className="tx-table" data-table-pagination="off">
+              <thead>
+                <tr>
+                  <th>Topic</th>
+                  <th>Published</th>
+                  <th>Delivered</th>
+                  <th>Observed Fan-Out</th>
+                  <th>Actions</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {jmsTopicFanOut.map((topic) => (
+                  <tr key={topic.target}>
+                    <td className="tx-name">{topic.target}</td>
+                    <td>{topic.sentCount}</td>
+                    <td>{topic.receivedCount}</td>
+                    <td>{formatJMSTopicFanOut(topic)}</td>
+                    <td>{topic.actionCount}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -696,34 +712,36 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
         <div className="tx-section">
           <h3 className="chart-title">Event Hubs (Producer)</h3>
           <p className="server-telemetry-subtitle">Ingestion-pressure signals from live Event Hubs producer telemetry: throttle / ServerBusy / quota responses, producer→observed-consume end-to-end latency, and per-partition produce skew (coefficient of variation).</p>
-          <table className="tx-table">
-            <thead>
-              <tr>
-                <th>Event Hub</th>
-                <th>Throttled</th>
-                <th>Too Large</th>
-                <th>E2E Latency (avg / max)</th>
-                <th>Partition Skew</th>
-                <th>Top Partitions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {eventHubsProducers.map((tx) => {
-                const st = tx.server_telemetry
-                const partitions = topEventHubsPartitions(tx)
-                return (
-                  <tr key={tx.name}>
-                    <td className="tx-name">{tx.dependency_target || tx.name}</td>
-                    <td>{eventHubsThrottleTotal(tx)}</td>
-                    <td>{st?.total_event_too_large_count ?? 0}</td>
-                    <td>{formatTelemetryValue(st?.avg_end_to_end_latency_ms, ' ms')} / {formatTelemetryValue(st?.max_end_to_end_latency_ms, ' ms')}</td>
-                    <td>{st?.messaging ? 'See qualified messaging evidence' : `${formatTelemetryValue(st?.partition_skew_pct, '%', 1)} (legacy, unqualified)`}</td>
-                    <td>{partitions.length > 0 ? partitions.map((p) => `${p.partition}:${p.events}`).join('  ') : '—'}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+          <div className="table-viewport-wrap">
+            <table className="tx-table" data-table-pagination="off">
+              <thead>
+                <tr>
+                  <th>Event Hub</th>
+                  <th>Throttled</th>
+                  <th>Too Large</th>
+                  <th>E2E Latency (avg / max)</th>
+                  <th>Partition Skew</th>
+                  <th>Top Partitions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {eventHubsProducers.map((tx) => {
+                  const st = tx.server_telemetry
+                  const partitions = topEventHubsPartitions(tx)
+                  return (
+                    <tr key={tx.name}>
+                      <td className="tx-name">{tx.dependency_target || tx.name}</td>
+                      <td>{eventHubsThrottleTotal(tx)}</td>
+                      <td>{st?.total_event_too_large_count ?? 0}</td>
+                      <td>{formatTelemetryValue(st?.avg_end_to_end_latency_ms, ' ms')} / {formatTelemetryValue(st?.max_end_to_end_latency_ms, ' ms')}</td>
+                      <td>{st?.messaging ? 'See qualified messaging evidence' : `${formatTelemetryValue(st?.partition_skew_pct, '%', 1)} (legacy, unqualified)`}</td>
+                      <td>{partitions.length > 0 ? partitions.map((p) => `${p.partition}:${p.events}`).join('  ') : '—'}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -731,37 +749,39 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
         <div className="tx-section">
           <h3 className="chart-title">Messaging Reliability</h3>
           <p className="server-telemetry-subtitle">Per-dependency reliability signals across JMS, Kafka, and Event Hubs: redelivery, dead-letter, duplicate, out-of-order, and transaction commit/abort counts, with rates as a percent of received messages.</p>
-          <table className="tx-table">
-            <thead>
-              <tr>
-                <th>Dependency</th>
-                <th>Protocol</th>
-                <th>Redelivered</th>
-                <th>Dead-Lettered</th>
-                <th>Duplicate</th>
-                <th>Out-of-Order</th>
-                <th>Commit / Abort</th>
-              </tr>
-            </thead>
-            <tbody>
-              {messagingReliability.map((tx) => {
-                const st = tx.server_telemetry
-                const withRate = (count?: number, rate?: number) =>
-                  (count ?? 0) > 0 ? `${count ?? 0}${(rate ?? 0) > 0 ? ` (${(rate ?? 0).toFixed(1)}%)` : ''}` : '—'
-                return (
-                  <tr key={tx.name}>
-                    <td className="tx-name">{tx.dependency_target || tx.name}</td>
-                    <td>{formatProtocolLabel(tx.dependency_type)}</td>
-                    <td>{withRate(st?.redelivery_count, st?.redelivery_rate_pct)}</td>
-                    <td>{withRate(st?.dead_lettered_count, st?.dead_letter_rate_pct)}</td>
-                    <td>{withRate(st?.duplicate_count, st?.duplicate_rate_pct)}</td>
-                    <td>{(st?.out_of_order_count ?? 0) > 0 ? st?.out_of_order_count : '—'}</td>
-                    <td>{st?.commit_count ?? 0} / {st?.abort_count ?? 0}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+          <div className="table-viewport-wrap">
+            <table className="tx-table" data-table-pagination="off">
+              <thead>
+                <tr>
+                  <th>Dependency</th>
+                  <th>Protocol</th>
+                  <th>Redelivered</th>
+                  <th>Dead-Lettered</th>
+                  <th>Duplicate</th>
+                  <th>Out-of-Order</th>
+                  <th>Commit / Abort</th>
+                </tr>
+              </thead>
+              <tbody>
+                {messagingReliability.map((tx) => {
+                  const st = tx.server_telemetry
+                  const withRate = (count?: number, rate?: number) =>
+                    (count ?? 0) > 0 ? `${count ?? 0}${(rate ?? 0) > 0 ? ` (${(rate ?? 0).toFixed(1)}%)` : ''}` : '—'
+                  return (
+                    <tr key={tx.name}>
+                      <td className="tx-name">{tx.dependency_target || tx.name}</td>
+                      <td>{formatProtocolLabel(tx.dependency_type)}</td>
+                      <td>{withRate(st?.redelivery_count, st?.redelivery_rate_pct)}</td>
+                      <td>{withRate(st?.dead_lettered_count, st?.dead_letter_rate_pct)}</td>
+                      <td>{withRate(st?.duplicate_count, st?.duplicate_rate_pct)}</td>
+                      <td>{(st?.out_of_order_count ?? 0) > 0 ? st?.out_of_order_count : '—'}</td>
+                      <td>{st?.commit_count ?? 0} / {st?.abort_count ?? 0}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -799,36 +819,38 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
               ))}
             </div>
           )}
-          <table className="tx-table">
-            <thead>
-              <tr>
-                <th>Action</th>
-                <th>Sent</th>
-                <th>Received</th>
-                <th>Avg Send Rate</th>
-                <th>Avg Receive Rate</th>
-                <th>Msg Latency</th>
-                <th>Lag</th>
-                <th>Offset Lag</th>
-                <th>Target</th>
-              </tr>
-            </thead>
-            <tbody>
-              {topJMSMessaging.map((tx) => (
-                <tr key={tx.name}>
-                  <td className="tx-name">{tx.name}</td>
-                  <td>{tx.server_telemetry?.messages_sent ?? 0}</td>
-                  <td>{tx.server_telemetry?.messages_received ?? 0}</td>
-                  <td>{formatTelemetryValue(tx.server_telemetry?.avg_messages_sent_per_sec, ' msg/s')}</td>
-                  <td>{formatTelemetryValue(tx.server_telemetry?.avg_messages_received_per_sec, ' msg/s')}</td>
-                  <td>{formatTelemetryValue(tx.server_telemetry?.avg_message_latency_ms, ' ms')}</td>
-                  <td>{formatTelemetryValue(tx.server_telemetry?.avg_consumer_lag_ms, ' ms')}</td>
-                  <td>{formatTelemetryValue(tx.server_telemetry?.avg_consumer_offset_lag, ' msgs')}</td>
-                  <td>{tx.dependency_target || tx.dependency_type || 'jms'}</td>
+          <div className="table-viewport-wrap">
+            <table className="tx-table" data-table-pagination="off">
+              <thead>
+                <tr>
+                  <th>Action</th>
+                  <th>Sent</th>
+                  <th>Received</th>
+                  <th>Avg Send Rate</th>
+                  <th>Avg Receive Rate</th>
+                  <th>Msg Latency</th>
+                  <th>Lag</th>
+                  <th>Offset Lag</th>
+                  <th>Target</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {topJMSMessaging.map((tx) => (
+                  <tr key={tx.name}>
+                    <td className="tx-name">{tx.name}</td>
+                    <td>{tx.server_telemetry?.messages_sent ?? 0}</td>
+                    <td>{tx.server_telemetry?.messages_received ?? 0}</td>
+                    <td>{formatTelemetryValue(tx.server_telemetry?.avg_messages_sent_per_sec, ' msg/s')}</td>
+                    <td>{formatTelemetryValue(tx.server_telemetry?.avg_messages_received_per_sec, ' msg/s')}</td>
+                    <td>{formatTelemetryValue(tx.server_telemetry?.avg_message_latency_ms, ' ms')}</td>
+                    <td>{formatTelemetryValue(tx.server_telemetry?.avg_consumer_lag_ms, ' ms')}</td>
+                    <td>{formatTelemetryValue(tx.server_telemetry?.avg_consumer_offset_lag, ' msgs')}</td>
+                    <td>{tx.dependency_target || tx.dependency_type || 'jms'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -866,36 +888,38 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
               ))}
             </div>
           )}
-          <table className="tx-table">
-            <thead>
-              <tr>
-                <th>Action</th>
-                <th>Protocol</th>
-                <th>Sent</th>
-                <th>Received</th>
-                <th>Avg Send Rate</th>
-                <th>Avg Receive Rate</th>
-                <th>Latency</th>
-                <th>Status / Error</th>
-                <th>Target</th>
-              </tr>
-            </thead>
-            <tbody>
-              {topProtocolStreams.map((tx) => (
-                <tr key={tx.name}>
-                  <td className="tx-name">{tx.name}</td>
-                  <td>{formatProtocolLabel(tx.dependency_type)}</td>
-                  <td>{tx.server_telemetry?.messages_sent ?? 0}</td>
-                  <td>{tx.server_telemetry?.messages_received ?? 0}</td>
-                  <td>{formatTelemetryValue(tx.server_telemetry?.avg_messages_sent_per_sec, ' msg/s')}</td>
-                  <td>{formatTelemetryValue(tx.server_telemetry?.avg_messages_received_per_sec, ' msg/s')}</td>
-                  <td>{formatTelemetryValue(tx.server_telemetry?.avg_message_latency_ms ?? tx.avg_ms, ' ms')}</td>
-                  <td>{formatProtocolStatus(tx)}</td>
-                  <td>{tx.dependency_target || tx.dependency_type || 'protocol stream'}</td>
+          <div className="table-viewport-wrap">
+            <table className="tx-table" data-table-pagination="off">
+              <thead>
+                <tr>
+                  <th>Action</th>
+                  <th>Protocol</th>
+                  <th>Sent</th>
+                  <th>Received</th>
+                  <th>Avg Send Rate</th>
+                  <th>Avg Receive Rate</th>
+                  <th>Latency</th>
+                  <th>Status / Error</th>
+                  <th>Target</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {topProtocolStreams.map((tx) => (
+                  <tr key={tx.name}>
+                    <td className="tx-name">{tx.name}</td>
+                    <td>{formatProtocolLabel(tx.dependency_type)}</td>
+                    <td>{tx.server_telemetry?.messages_sent ?? 0}</td>
+                    <td>{tx.server_telemetry?.messages_received ?? 0}</td>
+                    <td>{formatTelemetryValue(tx.server_telemetry?.avg_messages_sent_per_sec, ' msg/s')}</td>
+                    <td>{formatTelemetryValue(tx.server_telemetry?.avg_messages_received_per_sec, ' msg/s')}</td>
+                    <td>{formatTelemetryValue(tx.server_telemetry?.avg_message_latency_ms ?? tx.avg_ms, ' ms')}</td>
+                    <td>{formatProtocolStatus(tx)}</td>
+                    <td>{tx.dependency_target || tx.dependency_type || 'protocol stream'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -944,24 +968,26 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
               </div>
             </div>
           </div>
-          <table className="tx-table">
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th>Avg lag</th>
-                <th>Peak lag</th>
-              </tr>
-            </thead>
-            <tbody>
-              {jmsLagTrend.points.map((point) => (
-                <tr key={`${point.time}-${point.avgLag}-${point.peakLag}`}>
-                  <td className="tx-name">{point.time}</td>
-                  <td>{formatTelemetryValue(point.avgLag, ' ms')}</td>
-                  <td>{formatTelemetryValue(point.peakLag, ' ms')}</td>
+          <div className="table-viewport-wrap">
+            <table className="tx-table" data-table-pagination="off">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Avg lag</th>
+                  <th>Peak lag</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {jmsLagTrend.points.map((point) => (
+                  <tr key={`${point.time}-${point.avgLag}-${point.peakLag}`}>
+                    <td className="tx-name">{point.time}</td>
+                    <td>{formatTelemetryValue(point.avgLag, ' ms')}</td>
+                    <td>{formatTelemetryValue(point.peakLag, ' ms')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -970,42 +996,44 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
       {transactions.length > 0 && (
         <div className="tx-section">
           <h3 className="chart-title">Transaction Breakdown</h3>
-          <table className="tx-table">
-            <thead>
-              <tr>
-                <th>Transaction</th>
-                <th>Count</th>
-                <th>Errors</th>
-                <th>Avg (ms)</th>
-                <th>P50 (ms)</th>
-                <th>P90 (ms)</th>
-                <th>P95 (ms)</th>
-                <th>P99 (ms)</th>
-                <th>SLA</th>
-                <th>Server telemetry</th>
-              </tr>
-            </thead>
-            <tbody>
-              {transactions.map((tx) => {
-                const previous = previousTransactions[tx.name]
-                const sla = evaluateSLAScore(tx, goalConfig)
-                return (
-                <tr key={tx.name}>
-                  <td className="tx-name">{tx.name}</td>
-                  <td>{tx.count}</td>
-                  <td className={tx.errors > 0 ? 'error-cell' : ''}>{tx.errors}</td>
-                  <td>{formatTelemetryValue(tx.avg_ms, ' ms')}{formatTelemetryDelta(tx.avg_ms, previous?.avg_ms, ' ms')}</td>
-                  <td>{tx.p50_ms?.toFixed(1)}</td>
-                  <td>{tx.p90_ms?.toFixed(1)}</td>
-                  <td>{formatTelemetryValue(tx.p95_ms, ' ms')}{formatTelemetryDelta(tx.p95_ms, previous?.p95_ms, ' ms')}</td>
-                  <td>{formatTelemetryValue(tx.p99_ms, ' ms')}{formatTelemetryDelta(tx.p99_ms, previous?.p99_ms, ' ms')}</td>
-                  <td className={sla?.breached ? 'error-cell' : ''}>{formatSLALabel(sla)}</td>
-                  <td>{renderServerTelemetry(tx, previous)}</td>
+          <div className="table-viewport-wrap">
+            <table className="tx-table" data-table-pagination="off">
+              <thead>
+                <tr>
+                  <th>Transaction</th>
+                  <th>Count</th>
+                  <th>Errors</th>
+                  <th>Avg (ms)</th>
+                  <th>P50 (ms)</th>
+                  <th>P90 (ms)</th>
+                  <th>P95 (ms)</th>
+                  <th>P99 (ms)</th>
+                  <th>SLA</th>
+                  <th>Server telemetry</th>
                 </tr>
-                )
-              })}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {transactions.map((tx) => {
+                  const previous = previousTransactions[tx.name]
+                  const sla = evaluateSLAScore(tx, goalConfig)
+                  return (
+                  <tr key={tx.name}>
+                    <td className="tx-name">{tx.name}</td>
+                    <td>{tx.count}</td>
+                    <td className={tx.errors > 0 ? 'error-cell' : ''}>{tx.errors}</td>
+                    <td>{formatTelemetryValue(tx.avg_ms, ' ms')}{formatTelemetryDelta(tx.avg_ms, previous?.avg_ms, ' ms')}</td>
+                    <td>{tx.p50_ms?.toFixed(1)}</td>
+                    <td>{tx.p90_ms?.toFixed(1)}</td>
+                    <td>{formatTelemetryValue(tx.p95_ms, ' ms')}{formatTelemetryDelta(tx.p95_ms, previous?.p95_ms, ' ms')}</td>
+                    <td>{formatTelemetryValue(tx.p99_ms, ' ms')}{formatTelemetryDelta(tx.p99_ms, previous?.p99_ms, ' ms')}</td>
+                    <td className={sla?.breached ? 'error-cell' : ''}>{formatSLALabel(sla)}</td>
+                    <td>{renderServerTelemetry(tx, previous)}</td>
+                  </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

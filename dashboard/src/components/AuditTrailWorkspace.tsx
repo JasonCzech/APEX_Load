@@ -645,13 +645,16 @@ export default function AuditTrailWorkspace({
         onSelect={onSelectEvent ? event => onSelectEvent(event, { userInitiated: true }) : undefined}
         scopeLabel={event => eventScopeLabel(event, projects, domains)}
         emptyMessage={permissionsLoading ? 'Checking permissions…' : loading ? 'Loading activity…' : emptyMessage}
+        hasMore={hasMore && !loadFailed}
+        olderLoading={loading || olderLoading}
+        totalCount={events.length}
+        onScrollNearBottom={() => { void loadOlder() }}
         footer={(
           <LoadOlderEvents
             loaded={events.length}
             hasMore={hasMore && !loadFailed}
             loading={loading || olderLoading}
             error={olderError}
-            onLoad={() => { void loadOlder() }}
           />
         )}
         header={(

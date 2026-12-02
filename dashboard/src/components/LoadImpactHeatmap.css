@@ -249,9 +249,17 @@
 
 .load-impact-table-wrap {
   margin-top: 16px;
-  overflow-x: auto;
+  max-height: var(--table-viewport-max-height, 440px);
+  overflow: auto;
+  overscroll-behavior-y: contain;
   border: 1px solid var(--border);
   border-radius: 8px;
+}
+
+.load-impact-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
 }
 
 .load-impact-table {

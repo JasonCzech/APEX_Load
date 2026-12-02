@@ -89,7 +89,9 @@
   font-weight: 600;
 }
 .har-studio-table-region {
-  overflow-x: auto;
+  max-height: var(--table-viewport-max-height, 440px);
+  overflow: auto;
+  overscroll-behavior-y: contain;
   max-width: 100%;
   border: 1px solid var(--border);
   border-radius: var(--radius);

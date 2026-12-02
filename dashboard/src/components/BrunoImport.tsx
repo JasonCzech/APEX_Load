@@ -5,6 +5,7 @@ import ImportWorkflowGuide from './ImportWorkflowGuide';
 import ImportSaveConfirmation from './ImportSaveConfirmation';
 import ImportReviewTabs, { type ImportReviewTab } from './ImportReviewTabs';
 import DialogLayer from './ux/DialogLayer';
+import { useInfiniteScrollTrigger } from './ux/useInfiniteScrollTrigger';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider';
 import { dialogBackdropProps } from './dialogBackdropProps';
@@ -596,7 +597,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
     const [creatingFolder, setCreatingFolder] = useState(false);
     const [folderCreationAccess, setFolderCreationAccess] = useState<FolderCreationAccess>(projectId ? 'checking' : 'denied');
     const [selectedCandidateIds, setSelectedCandidateIds] = useState<string[]>([]);
-    const [nativeCandidatePage, setNativeCandidatePage] = useState(0);
+    const [nativeCandidateLimit, setNativeCandidateLimit] = useState(NATIVE_CANDIDATE_PAGE_SIZE);
     const [nativeCandidateSort, setNativeCandidateSort] = useState<{
         key: NativeCandidateSortKey;
         direction: 'asc' | 'desc';
@@ -686,7 +687,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
         setSourceDropError('');
         setNativeReviewCandidateId(null);
         setCredentialDestinationState({});
-        setNativeCandidatePage(0);
+        setNativeCandidateLimit(NATIVE_CANDIDATE_PAGE_SIZE);
         setNativeFindingPage(0);
         return next;
     }, []);
@@ -896,10 +897,17 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
         });
     }, [nativeCandidateSort, nativeCandidates, apiSearch, apiFilter, inspection?.shared_values, sharedValueSelections, inputBindings, selectedCandidateIds, credentialDestinationState]);
     const selectedCandidateIdSet = useMemo(() => new Set(selectedCandidateIds), [selectedCandidateIds]);
-    const nativeCandidatePageCount = Math.max(1, Math.ceil(sortedNativeCandidates.length / NATIVE_CANDIDATE_PAGE_SIZE));
-    const safeNativeCandidatePage = Math.min(nativeCandidatePage, nativeCandidatePageCount - 1);
-    const nativeCandidatePageStart = safeNativeCandidatePage * NATIVE_CANDIDATE_PAGE_SIZE;
-    const visibleNativeCandidates = useMemo(() => sortedNativeCandidates.slice(nativeCandidatePageStart, nativeCandidatePageStart + NATIVE_CANDIDATE_PAGE_SIZE), [nativeCandidatePageStart, sortedNativeCandidates]);
+    const visibleNativeCandidates = useMemo(() => sortedNativeCandidates.slice(0, nativeCandidateLimit), [nativeCandidateLimit, sortedNativeCandidates]);
+    const hasMoreNativeCandidates = visibleNativeCandidates.length < sortedNativeCandidates.length;
+    const loadMoreNativeCandidates = useCallback(() => {
+        setNativeCandidateLimit(current => Math.min(sortedNativeCandidates.length, current + NATIVE_CANDIDATE_PAGE_SIZE));
+    }, [sortedNativeCandidates.length]);
+    const { scrollRef: nativeTableWrapRef, handleScroll: handleNativeTableScroll } = useInfiniteScrollTrigger<HTMLDivElement>({
+        hasMore: hasMoreNativeCandidates,
+        loading: false,
+        onLoadMore: loadMoreNativeCandidates,
+        contentCount: visibleNativeCandidates.length,
+    });
     const nativeReviewCandidate = useMemo(() => nativeCandidates.find(candidate => candidate.candidate_id === nativeReviewCandidateId) || null, [nativeCandidates, nativeReviewCandidateId]);
     const nativeSourceCandidate = useMemo(() => nativeCandidates.find(candidate => candidate.candidate_id === nativeSourceCandidateId) || null, [nativeCandidates, nativeSourceCandidateId]);
     const destinationFolderOptions = useMemo(() => brunoDestinationFolderOptions(folders), [folders]);
@@ -1448,6 +1456,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
             setSetupOpen(false);
             setApiSearch('');
             setApiFilter('all');
+            setNativeCandidateLimit(NATIVE_CANDIDATE_PAGE_SIZE);
             // The protected Bruno session already contains the operator-authored
             // runtime values. A suggested logical name is review information, not an
             // implicit instruction to replace that value with an unconfigured secret
@@ -1645,7 +1654,7 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
         onClose?.();
     };
     const sortNativeCandidates = (key: NativeCandidateSortKey) => {
-        setNativeCandidatePage(0);
+        setNativeCandidateLimit(NATIVE_CANDIDATE_PAGE_SIZE);
         setNativeCandidateSort(previous => previous.key === key
             ? { key, direction: previous.direction === 'asc' ? 'desc' : 'asc' }
             : { key, direction: 'asc' });
@@ -1838,11 +1847,11 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                         Select all
                       </label>
                     </div>
-                    <div className="bruno-review-toolbar"><label>Find API<input type="search" autoComplete="off" value={apiSearch} onChange={event => { setApiSearch(event.target.value); setNativeCandidatePage(0); }}/></label><label>Readiness<select value={apiFilter} onChange={event => { setApiFilter(event.target.value); setNativeCandidatePage(0); }}><option value="all">All APIs</option><option value="review">Conversion review</option><option value="blocked">Needs configuration</option><option value="ready">No detected requirements</option></select></label><button type="button" className="btn btn-secondary" onClick={() => setNativeCandidateSort({ key: 'sequence', direction: 'asc' })}>Sort by Bruno sequence</button><span>{sortedNativeCandidates.length} matching · {selectedNativeCandidates.length} selected across all pages</span></div>
+                    <div className="bruno-review-toolbar"><label>Find API<input type="search" autoComplete="off" value={apiSearch} onChange={event => { setApiSearch(event.target.value); setNativeCandidateLimit(NATIVE_CANDIDATE_PAGE_SIZE); }}/></label><label>Readiness<select value={apiFilter} onChange={event => { setApiFilter(event.target.value); setNativeCandidateLimit(NATIVE_CANDIDATE_PAGE_SIZE); }}><option value="all">All APIs</option><option value="review">Conversion review</option><option value="blocked">Needs configuration</option><option value="ready">No detected requirements</option></select></label><button type="button" className="btn btn-secondary" onClick={() => { setNativeCandidateLimit(NATIVE_CANDIDATE_PAGE_SIZE); setNativeCandidateSort({ key: 'sequence', direction: 'asc' }); }}>Sort by Bruno sequence</button><span>{sortedNativeCandidates.length} matching · {selectedNativeCandidates.length} selected across all pages</span></div>
                     <p>Selection covers the entire collection, including filtered-out APIs. Display sorting does not change saved Bruno sequence.</p>
                     {sortedNativeCandidates.length === 0 && <p role="status">No APIs match these filters.</p>}
-                    <div className="bruno-native-table-wrap" role="region" aria-label="API selection table; scroll horizontally for details" tabIndex={0}>
-                      <table className="bruno-native-table">
+                    <div ref={nativeTableWrapRef} onScroll={handleNativeTableScroll} className="bruno-native-table-wrap" role="region" aria-label="API selection table; scroll horizontally for details" tabIndex={0}>
+                      <table className="bruno-native-table" data-table-pagination="off">
                         <thead>
                           <tr>
                             <th><span className="sr-only">Selected</span></th>
@@ -1927,19 +1936,9 @@ export default function BrunoImport({ initialFiles, initialOutputMode, projectId
                         </tbody>
                       </table>
                     </div>
-                    {nativeCandidatePageCount > 1 && (<nav className="bruno-native-table-pagination" aria-label="Native scripts table pages">
-                        <span aria-live="polite">
-                          Showing {nativeCandidatePageStart + 1}–{Math.min(sortedNativeCandidates.length, nativeCandidatePageStart + visibleNativeCandidates.length)} of {sortedNativeCandidates.length} matching scripts. Page {safeNativeCandidatePage + 1} of {nativeCandidatePageCount}.
-                        </span>
-                        <div role="group" aria-label="Native scripts page controls">
-                          <button type="button" className="btn btn-secondary btn-sm" disabled={safeNativeCandidatePage === 0} onClick={() => setNativeCandidatePage(Math.max(0, safeNativeCandidatePage - 1))}>
-                            Previous {NATIVE_CANDIDATE_PAGE_SIZE}
-                          </button>
-                          <button type="button" className="btn btn-secondary btn-sm" disabled={safeNativeCandidatePage >= nativeCandidatePageCount - 1} onClick={() => setNativeCandidatePage(Math.min(nativeCandidatePageCount - 1, safeNativeCandidatePage + 1))}>
-                            Next {NATIVE_CANDIDATE_PAGE_SIZE}
-                          </button>
-                        </div>
-                      </nav>)}
+                    {sortedNativeCandidates.length > NATIVE_CANDIDATE_PAGE_SIZE && (<p className="bruno-native-table-pagination" role="status" aria-live="polite">
+                        Showing {visibleNativeCandidates.length} of {sortedNativeCandidates.length} matching scripts
+                      </p>)}
                   </article>
               </section>
 

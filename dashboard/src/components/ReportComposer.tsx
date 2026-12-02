@@ -512,7 +512,8 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
 			{(manifest?.transaction_rule_results?.length ?? 0) > 0 && (
 			  <section className="report-section">
 				<h2>Transaction SLA rules</h2>
-				<table className="report-table">
+				<div className="report-table-viewport">
+				<table className="report-table" data-table-pagination="off">
 				  <thead><tr><th>Transaction</th><th>Metric</th><th>Expectation</th><th>Observed</th><th>Severity</th><th>Result</th></tr></thead>
 				  <tbody>
 					{manifest?.transaction_rule_results?.map((result, index) => (
@@ -527,13 +528,15 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
 					))}
 				  </tbody>
 				</table>
+				</div>
 			  </section>
 			)}
 
             {has('actions', isEngineer) && topActions.length > 0 && (
               <section className="report-section">
                 <h2>Action summary</h2>
-                <table className="report-table">
+                <div className="report-table-viewport">
+                <table className="report-table" data-table-pagination="off">
                   <thead>
                     <tr>
                       <th>Action</th>
@@ -557,6 +560,7 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
                     ))}
                   </tbody>
                 </table>
+                </div>
               </section>
             )}
 
@@ -575,7 +579,8 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
             {has('errors', isEngineer) && (report.error_patterns?.length ?? 0) > 0 && (
               <section className="report-section">
                 <h2>Error patterns</h2>
-                <table className="report-table">
+                <div className="report-table-viewport">
+                <table className="report-table" data-table-pagination="off">
                   <thead>
                     <tr>
                       <th>Pattern</th>
@@ -595,6 +600,7 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
                     ))}
                   </tbody>
                 </table>
+                </div>
               </section>
             )}
 
@@ -614,7 +620,8 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
             {has('evidence_tiers', isAudit) && (
               <section className="report-section">
                 <h2>Audit evidence</h2>
-                <table className="report-table">
+                <div className="report-table-viewport">
+                <table className="report-table" data-table-pagination="off">
                   <tbody>
                     <tr><th>Manifest schema</th><td>{report.manifest.schema_version}</td></tr>
                     <tr><th>Report schema</th><td>{report.schema_version || '—'}</td></tr>
@@ -627,6 +634,7 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
                     <tr><th>Runtime overrides</th><td>{report.change_attribution?.runtime_overrides ? (report.change_attribution.runtime_override_fields || []).join(', ') || 'Yes' : 'No'}</td></tr>
                   </tbody>
                 </table>
+                </div>
                 <h3>Artifact integrity</h3>
                 {integrity && (
                   <div
@@ -643,7 +651,8 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
                     <span className="report-integrity-summary">{integrity.summary}</span>
                   </div>
                 )}
-                <table className="report-table">
+                <div className="report-table-viewport">
+                <table className="report-table" data-table-pagination="off">
                   <thead>
                     <tr><th>Artifact</th><th>Status</th><th>Records</th><th>Bytes</th><th>SHA-256</th></tr>
                   </thead>
@@ -662,6 +671,7 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
                     })}
                   </tbody>
                 </table>
+                </div>
               </section>
             )}
 
@@ -859,7 +869,8 @@ function ReleaseTrendSummaryView({ trend }: { trend: RunArchiveReleaseTrendSumma
         {baseline.completed_at ? `, completed ${formatTime(baseline.completed_at)}` : ''}; {trend.run_count} archived run
         {trend.run_count === 1 ? '' : 's'}).
       </p>
-      <table className="report-table">
+      <div className="report-table-viewport">
+      <table className="report-table" data-table-pagination="off">
         <thead>
           <tr><th>Metric</th><th>Prior run</th><th>This run</th><th>Change</th></tr>
         </thead>
@@ -870,6 +881,7 @@ function ReleaseTrendSummaryView({ trend }: { trend: RunArchiveReleaseTrendSumma
           <tr><td>Completeness</td><td>{formatNum(baseline.completeness_pct)}%</td><td>{formatNum(current.completeness_pct)}%</td><td>{signedDelta(deltas.completeness_delta)} pts</td></tr>
         </tbody>
       </table>
+      </div>
       {trend.regressed ? (
         <p className="report-hint report-error">Regressions vs prior run: {(trend.regressions || []).join(', ')}</p>
       ) : (

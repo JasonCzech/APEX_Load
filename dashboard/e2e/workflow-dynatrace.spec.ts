@@ -12,12 +12,18 @@ test('Dynatrace native connection verification, collector assignment and discove
   const connection = { id: 'fixture-dt', project_id: workspace.projectId, name: 'Fixture SaaS', description: '', enabled: false, status: 'disabled', revision: 1, verified_revision: 0, collection_mode: 'collector', collector_agent_id: 'approved-collector', environment_url: 'https://fixture.live.dynatrace.com', platform_url: '', metrics_enabled: false, problems_enabled: true, logs_enabled: false, events_enabled: false, spans_enabled: false, grail_metrics_enabled: false, topology_mode: '', has_environment_token: true, has_platform_token: false, has_oauth_client_id: false, has_oauth_client_secret: false, platform_auth_type: '', oauth_resource: '', oauth_scopes: [], metric_queries: [], problem_selector: '', problem_entity_selector: '', log_base_filter: '', log_test_id_field: 'apex.test_id', log_timestamp_field: 'timestamp', log_status_field: 'status', log_message_field: 'content', log_trace_id_field: 'trace_id', poll_interval_seconds: 15, requests_per_minute: 60, platform_requests_per_minute: 60, max_scan_bytes: 1000000000, max_run_scan_bytes: 10000000000, drain_reserve_bytes: 2000000000, created_at: '', updated_at: '' }
   const path = `/api/v1/projects/${workspace.projectId}/monitoring/dynatrace-connections`
   await page.route(`**${path}`, route => route.fulfill({ json: { connections: [connection, { ...connection, id: 'second-dt', name: 'Other SaaS' }] } }))
+  let discoverCursor: string | undefined
   await page.route(`**${path}/fixture-dt/operations`, route => {
     const body = route.request().postDataJSON()
+    if (body.kind === 'discover') discoverCursor = body.options?.cursor
     return route.fulfill({ status: 202, json: { id: body.kind, kind: body.kind, status: 'pending' } })
   })
   await page.route(`**${path}/fixture-dt/operations/verify`, route => { connection.verified_revision = 1; return route.fulfill({ json: { id: 'verify', kind: 'verify', status: 'complete', result: { capabilities: { status: { problems: 'available_no_data', logs: 'unlicensed' } } } } }) })
-  await page.route(`**${path}/fixture-dt/operations/discover`, route => route.fulfill({ json: { id: 'discover', kind: 'discover', status: 'complete', result: { items: [{ id: 'SERVICE-0123456789ABCDEF', name: 'Checkout', type: 'SERVICE' }], next_cursor: 'next', truncated: true } } }))
+  await page.route(`**${path}/fixture-dt/operations/discover`, route => route.fulfill({
+    json: discoverCursor === 'next'
+      ? { id: 'discover', kind: 'discover', status: 'complete', result: { items: [{ id: 'SERVICE-PAGE2', name: 'Checkout Page 2', type: 'SERVICE' }] } }
+      : { id: 'discover', kind: 'discover', status: 'complete', result: { items: [{ id: 'SERVICE-0123456789ABCDEF', name: 'Checkout', type: 'SERVICE' }], next_cursor: 'next', truncated: true } },
+  }))
   await page.route(`**${path}/second-dt/operations`, route => {
     expect(route.request().postDataJSON()).toMatchObject({ kind: 'discover' })
     expect(route.request().postDataJSON().options.cursor).toBeUndefined()
@@ -53,13 +59,20 @@ test('Dynatrace native connection verification, collector assignment and discove
   expect((await operation).postDataJSON()).toMatchObject({ kind: 'discover', options: { kind: 'entities', selector: 'type(SERVICE)', limit: 100 } })
   await expect(card.getByLabel('Dynatrace operation')).toContainText('Checkout')
   await expect(card.getByLabel('Dynatrace operation')).toContainText('Discovery results are truncated')
-  await expect(card.getByRole('button', { name: 'Next discovery page' })).toBeVisible()
+  await expect(card.getByRole('button', { name: 'Next discovery page' })).toHaveCount(0)
+  await card.getByRole('region', { name: 'Dynatrace discovery results', exact: true }).evaluate(el => {
+    el.scrollTop = el.scrollHeight
+    el.dispatchEvent(new Event('scroll'))
+  })
+  await expect(card.getByLabel('Dynatrace operation')).toContainText('Checkout Page 2')
+  await expect(card.getByLabel('Dynatrace operation')).toContainText('Checkout')
   await card.getByRole('button', { name: 'Discover metrics and entities' }).last().click()
   await expect(card.getByRole('button', { name: 'Next discovery page' })).toHaveCount(0)
   await expect(card.getByLabel('Dynatrace operation')).toHaveCount(0)
   await discovery.getByRole('button', { name: 'Discover', exact: true }).click()
   await expect(card.getByLabel('Dynatrace operation')).toContainText('Other service')
   await expect(card.getByLabel('Dynatrace operation')).not.toContainText('Checkout')
+  await expect(card.getByLabel('Dynatrace operation')).not.toContainText('Checkout Page 2')
   await card.getByRole('button', { name: 'Edit', exact: true }).first().click()
   await form.getByRole('checkbox', { name: 'Enable for new tests', exact: true }).uncheck()
   await form.getByRole('combobox', { name: 'Collection mode', exact: true }).selectOption('direct')

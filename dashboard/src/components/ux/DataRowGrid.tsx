@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useRoomToPaneBottom } from '../useRoomToPaneBottom'
+import { isScrolledNearBottom } from './useInfiniteScrollTrigger'
 import EmptyState from './EmptyState'
 import {
   gridView,
@@ -106,6 +107,8 @@ interface DataRowGridProps {
   shouldCommitOnUnmount?: () => boolean
   /** Optional cell drafts (`rowId\u0000column` -> value) preserved across a parent remount or dataset shift. */
   initialDrafts?: Record<string, string>
+  /** Called when the scroll container nears the bottom or fits within its viewport. */
+  onScrollNearBottom?: () => void
 }
 
 const draftKey = (rowId: string, column: string) => `${rowId}\u0000${column}`
@@ -127,7 +130,7 @@ export default function DataRowGrid({
   maxColumns, onCellCommit, onAddRows, onAddColumn, onRemoveColumn, rowActions,
   virtualizeAbove, hideUnfilteredRowCount = false, scrollRequest, searchable = false, sortable = false, labels,
   onPasteCells, parsePaste, onRenameColumn, maskedColumns,
-  columnLabels, highlightedColumns, columnActions, onCellDraftChange, noRowsMessage, fillPane = false, resetToken, shouldCommitOnUnmount, initialDrafts,
+  columnLabels, highlightedColumns, columnActions, onCellDraftChange, noRowsMessage, fillPane = false, resetToken, shouldCommitOnUnmount, initialDrafts, onScrollNearBottom,
 }: DataRowGridProps) {
   const tableId = useId()
   const [drafts, setDrafts] = useState<Record<string, string>>(() => (initialDrafts ? { ...initialDrafts } : {}))
@@ -164,6 +167,17 @@ export default function DataRowGrid({
   }, [columns, rows])
   const scrollRef = useRef<HTMLDivElement>(null)
   useRoomToPaneBottom(scrollRef, fillPane)
+  const onScrollNearBottomRef = useRef(onScrollNearBottom)
+  onScrollNearBottomRef.current = onScrollNearBottom
+  const hasScrollNearBottom = Boolean(onScrollNearBottom)
+  useEffect(() => {
+    if (!hasScrollNearBottom) return
+    const el = scrollRef.current
+    if (!el) return
+    if (el.clientHeight > 0 && el.scrollHeight > 0 && el.scrollHeight <= el.clientHeight) {
+      onScrollNearBottomRef.current?.()
+    }
+  }, [rows.length, columns.length, hasScrollNearBottom])
   const failedRef = useRef(failed)
   failedRef.current = failed
   const onCellCommitRef = useRef(onCellCommit)
@@ -836,7 +850,18 @@ export default function DataRowGrid({
         </button>
       )}
     </div>}
-    {columns.length === 0 && rows.length === 0 ? <div className="data-grid-empty">{noRowsMessage ?? emptyMessage ?? 'No rows yet.'}</div> : <div ref={scrollRef} tabIndex={0} role="region" aria-label={label} className={`data-grid-scroll${fillPane ? ' data-grid-scroll-fill' : ''}`}>
+    {columns.length === 0 && rows.length === 0 ? <div className="data-grid-empty">{noRowsMessage ?? emptyMessage ?? 'No rows yet.'}</div> : <div
+      ref={scrollRef}
+      tabIndex={0}
+      role="region"
+      aria-label={label}
+      className={`data-grid-scroll${fillPane ? ' data-grid-scroll-fill' : ''}`}
+      onScroll={onScrollNearBottom ? event => {
+        if (isScrolledNearBottom(event.currentTarget, 120)) {
+          onScrollNearBottom()
+        }
+      } : undefined}
+    >
       <table
         ref={tableRef}
         className="data-grid-table"

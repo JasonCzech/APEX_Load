@@ -107,11 +107,11 @@ function NodeDrawer({ node, data, thinkGapMs }: { node: IterationWaterfallNode; 
             {row.retried && <><dt>Retries</dt><dd>Retried</dd></>}
             {source && <><dt>Timing</dt><dd title={source.description}>{source.label}</dd></>}
           </dl>
-          {row.population !== 'transaction' && <table className="tx-table">
+          {row.population !== 'transaction' && <div className="table-viewport-wrap"><table className="tx-table" data-table-pagination="off">
             <caption className="sr-only">Phases of {row.action_name}</caption>
             <thead><tr><th scope="col">Phase</th><th scope="col">Time</th></tr></thead>
             <tbody>{PHASE_ROWS.map(([field, name, definition]) => <tr key={field}><th scope="row" title={definition}>{name}</th><td>{formatAnatomyMs(row.phases?.[field] ?? 0)}</td></tr>)}</tbody>
-          </table>}
+          </table></div>}
         </>}
       </div>
     </div>

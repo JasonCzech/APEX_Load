@@ -290,7 +290,7 @@
 .bc-matrix th:first-child {
   position: sticky;
   left: 0;
-  background: var(--bg-card);
+  background: linear-gradient(var(--bg-card), var(--bg-card)), var(--bg-primary);
   z-index: 1;
   min-width: 220px;
   max-width: 320px;
@@ -328,7 +328,19 @@
 }
 
 .bc-table-scroll {
+  max-height: var(--table-viewport-max-height, 440px);
   overflow: auto;
+  overscroll-behavior-y: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.bc-table-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: linear-gradient(var(--bg-secondary), var(--bg-secondary)), var(--bg-primary);
+  box-shadow: inset 0 -1px 0 var(--border);
 }
 
 .bc-chart {

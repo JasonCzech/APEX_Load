@@ -886,7 +886,7 @@ describe('BrunoImport', () => {
     expect(dialog?.textContent).not.toContain('Current destination:')
   })
 
-  it('paginates 10,000 native candidates while keeping the table DOM bounded and selection global', async () => {
+  it('progressively reveals 10,000 native candidates on scroll while keeping the table DOM bounded and selection global', async () => {
     const candidateCount = 10_000
     const file = new File(['version: 1'], 'opencollection.yml', { type: 'application/yaml' })
     const inspection = nativeInspectionFixture()
@@ -926,34 +926,40 @@ describe('BrunoImport', () => {
       await Promise.resolve()
     })
 
-    const firstPageRows = Array.from(container.querySelectorAll<HTMLTableRowElement>('.bruno-native-table tbody tr'))
-    expect(firstPageRows).toHaveLength(100)
-    expect(firstPageRows[0].textContent).toContain('CTA/request-00000.yml')
-    expect(firstPageRows[99].textContent).toContain('CTA/request-00099.yml')
-    const pagination = container.querySelector<HTMLElement>('.bruno-native-table-pagination')!
-    expect(pagination.getAttribute('aria-label')).toBe('Native scripts table pages')
-    expect(pagination.textContent).toContain('Showing 1–100 of 10000 matching scripts. Page 1 of 100.')
-    expect(pagination.querySelector('[role="group"]')?.getAttribute('aria-label'))
-      .toBe('Native scripts page controls')
-    const nextButton = Array.from(pagination.querySelectorAll<HTMLButtonElement>('button'))
-      .find(button => button.textContent?.includes('Next'))!
-    await act(async () => nextButton.click())
+    const table = container.querySelector<HTMLTableElement>('table.bruno-native-table')!
+    expect(table.getAttribute('data-table-pagination')).toBe('off')
+    const firstWindowRows = Array.from(container.querySelectorAll<HTMLTableRowElement>('.bruno-native-table tbody tr'))
+    expect(firstWindowRows).toHaveLength(100)
+    expect(firstWindowRows[0].textContent).toContain('CTA/request-00000.yml')
+    expect(firstWindowRows[99].textContent).toContain('CTA/request-00099.yml')
+    expect(container.querySelector('nav[aria-label="Native scripts table pages"]')).toBeNull()
+    const status = container.querySelector<HTMLElement>('.bruno-native-table-pagination')!
+    expect(status.textContent).toContain('Showing 100 of 10000 matching scripts')
 
-    const secondPageRows = Array.from(container.querySelectorAll<HTMLTableRowElement>('.bruno-native-table tbody tr'))
-    expect(secondPageRows).toHaveLength(100)
-    expect(secondPageRows[0].textContent).toContain('CTA/request-00100.yml')
-    expect(secondPageRows[99].textContent).toContain('CTA/request-00199.yml')
-    expect(pagination.textContent).toContain('Showing 101–200 of 10000 matching scripts. Page 2 of 100.')
+    const wrap = container.querySelector<HTMLElement>('.bruno-native-table-wrap')!
+    Object.defineProperty(wrap, 'clientHeight', { value: 400, configurable: true })
+    Object.defineProperty(wrap, 'scrollHeight', { value: 1200, configurable: true })
+    Object.defineProperty(wrap, 'scrollTop', { value: 750, configurable: true })
     await act(async () => {
-      secondPageRows[0].querySelector<HTMLInputElement>('input[type="checkbox"]')?.click()
+      wrap.dispatchEvent(new Event('scroll', { bubbles: true }))
       await Promise.resolve()
     })
-    expect(container.querySelectorAll('.bruno-native-table tbody tr')).toHaveLength(100)
+
+    const expandedRows = Array.from(container.querySelectorAll<HTMLTableRowElement>('.bruno-native-table tbody tr'))
+    expect(expandedRows).toHaveLength(200)
+    expect(expandedRows[100].textContent).toContain('CTA/request-00100.yml')
+    expect(expandedRows[199].textContent).toContain('CTA/request-00199.yml')
+    expect(status.textContent).toContain('Showing 200 of 10000 matching scripts')
+    await act(async () => {
+      expandedRows[100].querySelector<HTMLInputElement>('input[type="checkbox"]')?.click()
+      await Promise.resolve()
+    })
+    expect(container.querySelectorAll('.bruno-native-table tbody tr')).toHaveLength(200)
     expect(container.querySelector('.bruno-select-all input')?.getAttribute('aria-checked')).toBe('mixed')
-    expect(Array.from(container.querySelectorAll('.bruno-native-table tbody tr'))[0]
+    expect(Array.from(container.querySelectorAll('.bruno-native-table tbody tr'))[100]
       .querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(false)
     expect(container.querySelectorAll<HTMLInputElement>('.bruno-native-table tbody input[type="checkbox"]:checked'))
-      .toHaveLength(99)
+      .toHaveLength(199)
   })
 
   it('paginates 10,000 review findings and bounds both cards and save-blocker details', async () => {

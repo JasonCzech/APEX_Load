@@ -180,8 +180,7 @@ export function ProjectTableDetail({ projectId, tableId, uses, archived = false,
   const api = useApi()
   const [table, setTable] = useState<ProjectLiveTableView | null>(null)
   const [rows, setRows] = useState<ProjectLiveTableRows | null>(null)
-  const [offset, setOffset] = useState(0)
-  const [pageOffsets, setPageOffsets] = useState<number[]>([0])
+  const [rowsExhausted, setRowsExhausted] = useState(false)
   const [error, setError] = useState('')
   const [metadataError, setMetadataError] = useState('')
   const [notice, setNotice] = useState('')
@@ -286,6 +285,11 @@ export function ProjectTableDetail({ projectId, tableId, uses, archived = false,
   archivedRef.current = archived
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; currentTable.current = null } }, [])
   useEffect(() => {
+    previewEpoch.current++
+    setRows(null)
+    setRowsExhausted(false)
+  }, [projectId, tableId])
+  useEffect(() => {
     const abort = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     let gone = false
@@ -322,14 +326,26 @@ export function ProjectTableDetail({ projectId, tableId, uses, archived = false,
     void read()
     return () => { abort.abort(); clearTimeout(timer) }
   }, [api, projectId, tableId, refresh])
-  const loadRows = async (nextOffset = 0, direction?: 'next' | 'previous') => {
+  const loadRows = async (append = false) => {
     if (!table?.stats?.revision || busy) return
+    if (append && (!rows || rowsExhausted || rows.revision !== table.stats.revision || rows.rows.length >= rows.total)) return
+    const nextOffset = append && rows ? rows.rows.length : 0
     setBusy(true); setError(''); setReconciliationReviewed(false)
+    if (!append) setRowsExhausted(false)
     const epoch = ++previewEpoch.current
     try {
       const result = await api.getProjectLiveTableRows(projectId, tableId, table.instance_id, table.stats.revision, nextOffset)
-      if (mounted.current && previewEpoch.current === epoch && currentTable.current?.instance_id === table.instance_id && currentTable.current?.stats?.revision === result.revision && currentTable.current?.permissions.can_view) { setReconciliationReviewed(false); setRows(result); setOffset(nextOffset); setPageOffsets(previous => direction === 'next' ? [...previous, nextOffset] : direction === 'previous' ? previous.slice(0, -1) : [nextOffset]) }
-    } catch (cause) { if (mounted.current) { setRows(null); setError(getErrorMessage(cause, 'Unable to preview rows. Refresh the table and try again.')); setRefresh(value => value + 1) } }
+      if (mounted.current && previewEpoch.current === epoch && currentTable.current?.instance_id === table.instance_id && currentTable.current?.stats?.revision === result.revision && currentTable.current?.permissions.can_view) {
+        setReconciliationReviewed(false)
+        if (append && result.rows.length === 0) setRowsExhausted(true)
+        setRows(previous => {
+          if (!append || !previous || previous.revision !== result.revision) return result
+          const seen = new Set(previous.rows.map(row => row.id).filter(Boolean))
+          const fresh = result.rows.filter(row => !row.id || !seen.has(row.id))
+          return { ...result, rows: [...previous.rows, ...fresh] }
+        })
+      }
+    } catch (cause) { if (mounted.current) { setRows(null); setRowsExhausted(false); setError(getErrorMessage(cause, 'Unable to preview rows. Refresh the table and try again.')); setRefresh(value => value + 1) } }
     finally { if (mounted.current) setBusy(false) }
   }
   const mutate = async (retry?: ProjectLiveTableMutation) => {
@@ -383,7 +399,7 @@ export function ProjectTableDetail({ projectId, tableId, uses, archived = false,
     finally { if (mounted.current) setBusy(false) }
   }
   const lifecycleBlock = table && (lifecycle === 'reset' || lifecycle === 'archive') ? projectTableLifecycleBlock(table, lifecycle) : null
-  const reviewedRow = edit && rows && rows.revision === table?.stats?.revision ? table?.profile === 'native_queue' ? rows.rows.find(row => row.id === edit.id) : rows.rows[edit.position - offset - 1] : undefined
+  const reviewedRow = edit && rows && rows.revision === table?.stats?.revision ? table?.profile === 'native_queue' ? rows.rows.find(row => row.id === edit.id) : rows.rows[edit.position - 1] : undefined
   return <section className="settings-subsection" aria-label="Project live table details">
     {error && <p role="alert">{error}</p>}{metadataError && <p role="alert">{metadataError}</p>}{notice && <p role="status">{notice}</p>}
     {!table && metadataError && <button type="button" className="btn btn-ghost" onClick={() => setRefresh(value => value + 1)}>Try again</button>}
@@ -396,11 +412,11 @@ export function ProjectTableDetail({ projectId, tableId, uses, archived = false,
       <p>Preview and export reveal test data and are audited. Each preview is bound to the instance and revision shown above.</p>
       <div className="project-live-table-actions"><button type="button" className="btn btn-secondary" disabled={busy || !table.permissions.can_view || !table.stats?.revision} onClick={() => void loadRows()}>Preview up to 100 rows</button><button type="button" className="btn btn-secondary" disabled={busy || !table.permissions.can_view || !table.stats?.revision} onClick={() => void exportRows()}>Export table</button><button type="button" className="btn btn-ghost" onClick={() => { previewEpoch.current++; setRows(null); setReconciliationReviewed(false); setEdit(null); setValues({}); setOperation('append') }}>Hide row values</button><button type="button" className="btn btn-ghost" onClick={() => setRefresh(value => value + 1)}>Refresh table</button></div>
       {table.permissions.can_mutate && table.permissions.can_view && <SaveTableAsPool table={table} pending={pendingSave} busy={saveBusy} error={saveError} saved={saveResult} onSave={name => void saveAsPool(table, name)} onDiscardPending={discardPendingSave} onOpenPool={onOpenPool} />}
-      {rows && <><p>Preview revision {rows.revision} · {rows.total ? offset + 1 : 0}–{Math.min(offset + rows.rows.length, rows.total)} of {rows.total} rows.</p><DataRowGrid label="Project live table rows" columns={rows.columns} firstRowNumber={offset + 1} markEmpty rows={rows.rows.map((row, index) => ({ id: row.id || `position-${offset + index + 1}`, values: row.values, status: row.state && row.state !== 'available' ? row.state : undefined }))} rowActions={(_gridRow, rowNumber) => {
-        const index = rowNumber - offset - 1
+      {rows && <><p>Preview revision {rows.revision} · {rows.total ? `Showing 1–${Math.min(rows.rows.length, rows.total)} of ${rows.total} rows` : '0 of 0 rows'}{busy ? ' · Loading…' : !rowsExhausted && rows.rows.length < rows.total ? ' · scroll for more' : ''}.</p><DataRowGrid label="Project live table rows" columns={rows.columns} firstRowNumber={1} markEmpty rows={rows.rows.map((row, index) => ({ id: row.id || `position-${index + 1}`, values: row.values, status: row.state && row.state !== 'available' ? row.state : undefined }))} onScrollNearBottom={() => { if (!busy && !rowsExhausted && rows.rows.length < rows.total) void loadRows(true) }} rowActions={(_gridRow, rowNumber) => {
+        const index = rowNumber - 1
         const row = rows.rows[index]
-        return <button type="button" className="btn btn-ghost" aria-label={`Edit row ${rowNumber}`} disabled={!table.permissions.can_mutate || table.state !== 'active' || row.state === 'leased' || busy || !!pending} onClick={() => { setEdit({ ...row, position: offset + index + 1, revision: rows.revision, instance: table.instance_id }); setValues({ ...row.values }); setOperation('update'); setColumns([]) }}>Edit row</button>
-      }} /><button type="button" className="btn btn-secondary btn-sm" disabled={busy || offset === 0} onClick={() => void loadRows(pageOffsets[pageOffsets.length - 2] ?? 0, 'previous')}>Previous rows</button><button type="button" className="btn btn-secondary btn-sm" disabled={busy || offset + rows.rows.length >= rows.total} onClick={() => void loadRows(offset + rows.rows.length, 'next')}>Next rows</button></>}
+        return <button type="button" className="btn btn-ghost" aria-label={`Edit row ${rowNumber}`} disabled={!table.permissions.can_mutate || table.state !== 'active' || row.state === 'leased' || busy || !!pending} onClick={() => { setEdit({ ...row, position: index + 1, revision: rows.revision, instance: table.instance_id }); setValues({ ...row.values }); setOperation('update'); setColumns([]) }}>Edit row</button>
+      }} /></>}
       {table.permissions.can_mutate && table.state === 'quiesced' && <p role="status">This table is quiesced. Resume it before applying new row changes.</p>}
       {table.permissions.can_mutate && table.state !== 'archived' && <fieldset disabled={busy || !!pending || table.state !== 'active'}><legend>{edit ? `Edit row ${edit.id} at version ${edit.version}` : 'Append a row'}</legend>
         <p>{edit ? 'Edits require the row version to match and reject leased rows. A conflict keeps your draft for review.' : 'Select the cells to include. An unchecked cell remains absent; a checked empty field is an empty string.'}</p>

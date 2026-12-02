@@ -23,8 +23,8 @@ describe('browser resource evidence', () => {
  expect(node.textContent).toContain('503 · http')
  } finally {await act(async()=>root.unmount())}
  })
- it('caps visible evidence and does not imply a complete census', async()=>{
+ it('renders retained evidence inside a fixed-viewport scroll wrapper without implying a complete census', async()=>{
  const node=document.createElement('div');const root=createRoot(node)
- try{await act(async()=>root.render(<BrowserResourceEvidence resources={Array.from({length:60},(_,i)=>({timestamp:'now',url:`/${i}`}))}/>));expect(node.querySelectorAll('tbody tr')).toHaveLength(50);expect(node.textContent).toContain('individual request start times');}finally{await act(async()=>root.unmount())}
+ try{await act(async()=>root.render(<BrowserResourceEvidence resources={Array.from({length:60},(_,i)=>({timestamp:'now',url:`/${i}`}))}/>));expect(node.querySelector('.table-viewport-wrap')).not.toBeNull();expect(node.querySelectorAll('tbody tr')).toHaveLength(60);expect(node.textContent).toContain('individual request start times');}finally{await act(async()=>root.unmount())}
  })
 })

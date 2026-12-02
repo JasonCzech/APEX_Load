@@ -6,7 +6,22 @@
 .command-overview-filters { margin: 20px 0 12px; align-items: end; }
 .command-overview label, .command-run-switcher label { display: grid; gap: 6px; font-size: 13px; }
 .command-overview input, .command-overview select, .command-run-switcher select { min-height: 36px; max-width: 100%; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-input, var(--bg-primary)); color: var(--text-primary); padding: 7px 10px; }
-.command-overview-table { overflow-x: auto; }
+.command-overview-table {
+  max-height: var(--table-viewport-max-height, 440px);
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+@media (min-width: 1101px) {
+  .command-overview-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: linear-gradient(var(--bg-secondary), var(--bg-secondary)), var(--bg-primary);
+    box-shadow: inset 0 -1px 0 var(--border);
+  }
+}
 .command-overview table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .command-overview caption { text-align: left; color: var(--text-secondary); padding: 12px 0; line-height: 1.5; }
 .command-overview th, .command-overview td { padding: 12px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }

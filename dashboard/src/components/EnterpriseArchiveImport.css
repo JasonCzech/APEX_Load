@@ -659,11 +659,20 @@
   line-height: 1.4;
 }
 
-.lr-table-wrap {
-  overflow-x: auto;
+.lr-table-wrap:not(.import-runtime-content .lr-table-wrap) {
+  max-height: var(--table-viewport-max-height, 440px);
+  overflow: auto;
+  overscroll-behavior-y: contain;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg-card);
+}
+.lr-table-wrap:not(.import-runtime-content .lr-table-wrap) thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: linear-gradient(var(--bg-secondary), var(--bg-secondary)), var(--bg-primary);
+  box-shadow: inset 0 -1px 0 var(--border);
 }
 .lr-parameter-table {
   width: 100%;

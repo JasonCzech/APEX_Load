@@ -44,14 +44,29 @@ it('binds pending polls to their connection and discards a result after discover
   expect(api.getDynatraceOperation).toHaveBeenCalledTimes(1)
 })
 
-it('drops completed discovery cursors when the connection or query scope changes', async () => {
-  api.createDynatraceOperation.mockResolvedValue({ id: 'operation-a', kind: 'discover', status: 'complete', result: { next_cursor: 'cursor-a', items: [{ id: 'old', name: 'Old connection result' }] } })
+it('appends discovery results on scroll and drops cursors when the connection or query scope changes', async () => {
+  api.createDynatraceOperation
+    .mockResolvedValueOnce({ id: 'operation-a', kind: 'discover', status: 'complete', result: { next_cursor: 'cursor-a', items: [{ id: 'old', name: 'Old connection result', type: 'SERVICE' }] } })
+    .mockResolvedValueOnce({ id: 'operation-a2', kind: 'discover', status: 'complete', result: { items: [{ id: 'page-2', name: 'Page 2 result', type: 'SERVICE' }] } })
+    .mockResolvedValueOnce({ id: 'operation-b', kind: 'discover', status: 'complete', result: { items: [{ id: 'new', name: 'New connection result', type: 'SERVICE' }] } })
   await render(); await click('Discover metrics and entities'); await click('Discover')
-  expect(container.textContent).toContain('Next discovery page')
-  await click('Discover metrics and entities', 1)
   expect(container.textContent).not.toContain('Next discovery page')
+  const firstRegion = container.querySelector<HTMLElement>('.advanced-group-table-wrap[role="region"][aria-label="Dynatrace discovery results"]')!
+  expect(firstRegion.querySelector('table[data-table-pagination="off"]')).not.toBeNull()
+  Object.defineProperty(firstRegion, 'clientHeight', { value: 400, configurable: true })
+  Object.defineProperty(firstRegion, 'scrollHeight', { value: 900, configurable: true })
+  Object.defineProperty(firstRegion, 'scrollTop', { value: 450, configurable: true })
+  await act(async () => { firstRegion.dispatchEvent(new Event('scroll', { bubbles: true })) })
+  expect(api.createDynatraceOperation).toHaveBeenNthCalledWith(2, 'p', 'a', expect.objectContaining({ kind: 'discover', options: expect.objectContaining({ cursor: 'cursor-a' }) }))
+  expect(container.textContent).toContain('Old connection result')
+  expect(container.textContent).toContain('Page 2 result')
+  await click('Discover metrics and entities', 1)
+  expect(container.textContent).not.toContain('Old connection result')
+  expect(container.textContent).not.toContain('Page 2 result')
   await click('Discover')
   expect(api.createDynatraceOperation).toHaveBeenLastCalledWith('p', 'b', expect.objectContaining({ options: expect.objectContaining({ cursor: undefined }) }))
+  expect(container.textContent).toContain('New connection result')
+  expect(container.textContent).not.toContain('Old connection result')
   const region = container.querySelector<HTMLElement>('.advanced-group-table-wrap[role="region"]')
   expect(region?.getAttribute('tabindex')).toBe('0')
   expect(region?.getAttribute('aria-label')).toBe('Dynatrace discovery results')

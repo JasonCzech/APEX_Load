@@ -734,8 +734,9 @@
 }
 
 .run-report-table-wrap {
-  max-height: 440px;
+  max-height: var(--table-viewport-max-height, 440px);
   overflow: auto;
+  overscroll-behavior-y: contain;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }
@@ -754,12 +755,20 @@
   white-space: nowrap;
 }
 
-.run-report-table th {
+.run-report-table thead th {
   position: sticky;
   top: 0;
-  z-index: 1;
-  background: var(--bg-secondary);
+  z-index: 2;
+  background: linear-gradient(var(--bg-secondary), var(--bg-secondary)), var(--bg-primary);
   box-shadow: inset 0 -1px 0 var(--border);
+}
+
+.run-report-table tbody th {
+  position: static;
+  background: transparent;
+  box-shadow: none;
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 .run-report-table tr.selected,
@@ -957,8 +966,8 @@
 
 .run-report-page .run-report-population-inline select {
   min-height: 30px;
-  max-width: 200px;
-  padding: 4px 7px;
+  max-width: 260px;
+  padding: 4px 28px 4px 8px;
   font-size: 12px;
 }
 
@@ -1379,13 +1388,23 @@
   font-size: 16px;
 }
 .run-archive-coverage-table {
-  max-height: 320px;
+  max-height: var(--table-viewport-max-height, 440px);
   overflow: auto;
+  overscroll-behavior-y: contain;
   margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
 }
 .run-archive-coverage-table table {
   width: 100%;
   table-layout: fixed;
+}
+.run-archive-coverage-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: linear-gradient(var(--bg-secondary), var(--bg-secondary)), var(--bg-primary);
+  box-shadow: inset 0 -1px 0 var(--border);
 }
 .run-archive-coverage-table :is(td, th) {
   white-space: normal;

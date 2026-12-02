@@ -23,7 +23,8 @@ import TabList from './ux/TabList'
 import CaptureArchiveSummary from './CaptureArchiveSummary'
 import { handleTabKey } from './tabKeyboard'
 import './TestExecution.css'
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useCallback, useMemo, useState } from 'react'
+import { useInfiniteScrollTrigger } from './ux/useInfiniteScrollTrigger'
 
 import { BrowserDeviceLiveMetrics, BrowserEngineLiveMetrics, BrowserLiveMetrics, BrowserPlatformLiveMetrics, MetricsHistoryPoint, RunArchiveAnalysisEdge, RunArchiveAnalysisNode, RunArchiveAnalysisResponse, RunArchiveAnalysisStats, RunArchiveActionStats, RunArchiveErrorPattern, RunArchiveReport, RunArchiveSOAPFaultTimelineBucket, RunArchiveSOAPPayloadTimelineBucket, RunArchiveTransactionDrilldown, TestRunManifest, TestSummary, TransactionEvent } from '../types'
 import BrowserBreakdownChart from './BrowserBreakdownChart'
@@ -62,7 +63,6 @@ import { RUN_DEFAULT_LABEL } from './runtime-settings/runtimeValueProvenance'
 import { effectiveRuntimeGroupSources, withManifestScriptConfigs } from './runtime-settings/effectiveRuntimeSources'
 import { formatTimeCompact } from '../utils/timeUtils'
 import {
-  ARCHIVE_PAGE_SIZE_OPTIONS,
   DEFAULT_ARCHIVE_TRANSACTION_FILTERS,
   type ArchiveTransactionFilterField,
   type ArchiveTransactionFilters,
@@ -140,13 +140,15 @@ interface Props {
   onArchiveTransactionFiltersReset?: () => void
   archiveTransactionsLoading: boolean
   archiveTransactionsTotal: number
-  archivePageStart: number
-  archivePageEnd: number
+  hasMoreArchiveTransactions?: boolean
+  onLoadMoreTransactions?: () => void
+  archivePageStart?: number
+  archivePageEnd?: number
   archiveTransactionsOffset: number
-  archivePageSize: number
-  onPageSizeChange: (size: number) => void
-  onPreviousPage: () => void
-  onNextPage: () => void
+  archivePageSize?: number
+  onPageSizeChange?: (size: number) => void
+  onPreviousPage?: () => void
+  onNextPage?: () => void
   archiveTransactions: TransactionEvent[]
   expandedArchiveEvent: string | null
   onExpandedArchiveEventChange: (value: string | null) => void
@@ -914,13 +916,8 @@ export default function TestExecutionArchive({
   onArchiveTransactionFiltersReset = () => {},
   archiveTransactionsLoading,
   archiveTransactionsTotal,
-  archivePageStart,
-  archivePageEnd,
-  archiveTransactionsOffset,
-  archivePageSize,
-  onPageSizeChange,
-  onPreviousPage,
-  onNextPage,
+  hasMoreArchiveTransactions = false,
+  onLoadMoreTransactions,
   archiveTransactions,
   expandedArchiveEvent,
   onExpandedArchiveEventChange,
@@ -931,12 +928,19 @@ export default function TestExecutionArchive({
   const [manualCopySection, setManualCopySection] = useState<{ key: string; title: string; value: string } | null>(null)
   const [expandedSnapshotSections, setExpandedSnapshotSections] = useState<Record<string, boolean>>({})
   const [browserBreakdown, setBrowserBreakdown] = useState<BrowserBreakdown>('device')
-  const [summaryTimelineExpanded, setSummaryTimelineExpanded] = useState(false)
-  const [summaryTimelinePage, setSummaryTimelinePage] = useState(0)
   const [dimensionFiltersOpen, setDimensionFiltersOpen] = useState(false)
   // Runs with hundreds of transactions need a search in front of the picker.
   const [archiveActionQuery, setArchiveActionQuery] = useState('')
   const [summaryTimelineErrorsOnly, setSummaryTimelineErrorsOnly] = useState(false)
+  const handleLoadMoreTransactions = useCallback(() => {
+    onLoadMoreTransactions?.()
+  }, [onLoadMoreTransactions])
+  const { scrollRef: eventsScrollRef, handleScroll: handleEventsScroll } = useInfiniteScrollTrigger<HTMLDivElement>({
+    hasMore: hasMoreArchiveTransactions,
+    loading: archiveTransactionsLoading,
+    onLoadMore: handleLoadMoreTransactions,
+    contentCount: archiveTransactions.length,
+  })
   const archiveDerived = useMemo(() => ({
     soapOperationEntries: buildArchiveStatsEntries(archiveReport?.by_soap_operation),
     regionEntries: buildArchiveStatsEntries(archiveReport?.by_region),
@@ -969,19 +973,6 @@ export default function TestExecutionArchive({
     () => summaryTimelineErrorsOnly ? summaryTimelineEntriesAll.filter(p => p.total_errors > 0) : summaryTimelineEntriesAll,
     [summaryTimelineEntriesAll, summaryTimelineErrorsOnly],
   )
-  const SUMMARY_TIMELINE_COLLAPSED_LIMIT = 12
-  const SUMMARY_TIMELINE_PAGE_SIZE = 100
-  const summaryTimelineNeedsCollapse = summaryTimelineFiltered.length > SUMMARY_TIMELINE_COLLAPSED_LIMIT
-  const summaryTimelinePageCount = Math.max(1, Math.ceil(summaryTimelineFiltered.length / SUMMARY_TIMELINE_PAGE_SIZE))
-  const safeSummaryTimelinePage = Math.min(summaryTimelinePage, summaryTimelinePageCount - 1)
-  const summaryTimelineEntries = !summaryTimelineNeedsCollapse
-    ? summaryTimelineFiltered
-    : summaryTimelineExpanded
-      ? summaryTimelineFiltered.slice(
-        safeSummaryTimelinePage * SUMMARY_TIMELINE_PAGE_SIZE,
-        (safeSummaryTimelinePage + 1) * SUMMARY_TIMELINE_PAGE_SIZE,
-      )
-      : summaryTimelineFiltered.slice(0, SUMMARY_TIMELINE_COLLAPSED_LIMIT)
   const hasActiveDimensionFilters = Boolean(
     archiveTransactionFilters.region ||
     archiveTransactionFilters.networkProfile ||
@@ -1355,35 +1346,37 @@ export default function TestExecutionArchive({
                         <p className="archive-section-copy">Whole-run failures across all populations, independent of the selected metric population. The first retained snapshot is preserved for each cluster.</p>
                       </div>
                     </div>
-                    <table className="tx-table">
-                      <thead>
-                        <tr>
-                          <th>Pattern</th>
-                          <th>Occurrences</th>
-                          <th>First seen</th>
-                          <th>Latest seen</th>
-                          <th>Actions</th>
-                          <th>Snapshot</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {archiveReport.error_patterns.map(pattern => {
-                          const explained = errorPatternHypotheses?.(pattern) || []
-                          return (
-                          <tr key={`${pattern.signature}-${pattern.first_seen}`} id={rcaErrorPatternAnchor(pattern.signature)}>
-                            <td className="tx-name">{pattern.sample}{explained.length > 0 && <span className="rca-pattern-explained">{explained.map(h => onOpenHypothesis
-                              ? <button key={h.id} type="button" className="btn btn-sm btn-ghost" onClick={() => onOpenHypothesis(h.id)}>Explained by #{h.rank} {h.title}</button>
-                              : <span key={h.id}>Explained by #{h.rank} {h.title}</span>)}</span>}</td>
-                            <td>{pattern.count}</td>
-                            <td>{formatArchiveTimestamp(pattern.first_seen)}</td>
-                            <td>{formatArchiveTimestamp(pattern.latest_seen)}</td>
-                            <td>{pattern.actions && pattern.actions.length > 0 ? pattern.actions.join(', ') : MISSING_VALUE}</td>
-                            <td>{pattern.snapshot ? 'retained' : MISSING_VALUE}</td>
+                    <div className="table-viewport-wrap">
+                      <table className="tx-table" data-table-pagination="off">
+                        <thead>
+                          <tr>
+                            <th>Pattern</th>
+                            <th>Occurrences</th>
+                            <th>First seen</th>
+                            <th>Latest seen</th>
+                            <th>Actions</th>
+                            <th>Snapshot</th>
                           </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {archiveReport.error_patterns.map(pattern => {
+                            const explained = errorPatternHypotheses?.(pattern) || []
+                            return (
+                            <tr key={`${pattern.signature}-${pattern.first_seen}`} id={rcaErrorPatternAnchor(pattern.signature)}>
+                              <td className="tx-name">{pattern.sample}{explained.length > 0 && <span className="rca-pattern-explained">{explained.map(h => onOpenHypothesis
+                                ? <button key={h.id} type="button" className="btn btn-sm btn-ghost" onClick={() => onOpenHypothesis(h.id)}>Explained by #{h.rank} {h.title}</button>
+                                : <span key={h.id}>Explained by #{h.rank} {h.title}</span>)}</span>}</td>
+                              <td>{pattern.count}</td>
+                              <td>{formatArchiveTimestamp(pattern.first_seen)}</td>
+                              <td>{formatArchiveTimestamp(pattern.latest_seen)}</td>
+                              <td>{pattern.actions && pattern.actions.length > 0 ? pattern.actions.join(', ') : MISSING_VALUE}</td>
+                              <td>{pattern.snapshot ? 'retained' : MISSING_VALUE}</td>
+                            </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 ) : showStandaloneReportSection ? (
                   <p className="scenario-script-status">No grouped error patterns were captured for this archive.</p>
@@ -1515,7 +1508,7 @@ export default function TestExecutionArchive({
                         <input
                           type="checkbox"
                           checked={summaryTimelineErrorsOnly}
-                          onChange={(event) => { setSummaryTimelineErrorsOnly(event.target.checked); setSummaryTimelineExpanded(false) }}
+                          onChange={(event) => { setSummaryTimelineErrorsOnly(event.target.checked) }}
                         />
                         Errors only ({summaryTimelineErrorCount})
                       </label>
@@ -1525,7 +1518,7 @@ export default function TestExecutionArchive({
                 {summaryTimelineFiltered.length === 0 ? (
                   <p className="scenario-script-status">No intervals with errors.</p>
                 ) : (
-                  <>
+                  <div className="table-viewport-wrap">
                     <table className="tx-table" data-table-pagination="off">
                       <thead>
                         <tr>
@@ -1539,7 +1532,7 @@ export default function TestExecutionArchive({
                         </tr>
                       </thead>
                       <tbody>
-                        {summaryTimelineEntries.map((point) => (
+                        {summaryTimelineFiltered.map((point) => (
                           <tr key={point.timestamp} className={point.total_errors > 0 ? 'archive-error-row' : ''}>
                             <td className="tx-name">{formatArchiveBucketTimestamp(point.timestamp)}</td>
                             <td>{point.active_vusers}</td>
@@ -1552,43 +1545,7 @@ export default function TestExecutionArchive({
                         ))}
                       </tbody>
                     </table>
-                    {summaryTimelineNeedsCollapse && (
-                      <div className="archive-pagination-bar">
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-ghost archive-timeline-toggle"
-                          onClick={() => { setSummaryTimelineExpanded(prev => !prev); setSummaryTimelinePage(0) }}
-                        >
-                          {summaryTimelineExpanded
-                            ? 'Show first 12 intervals'
-                            : `Browse all ${summaryTimelineFiltered.length} intervals`}
-                        </button>
-                        {summaryTimelineExpanded && summaryTimelinePageCount > 1 && (
-                          <div className="archive-pagination-actions">
-                            <span className="archive-pagination-copy">
-                              Page {safeSummaryTimelinePage + 1} of {summaryTimelinePageCount} ({SUMMARY_TIMELINE_PAGE_SIZE} / page)
-                            </span>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-secondary"
-                              disabled={safeSummaryTimelinePage === 0}
-                              onClick={() => setSummaryTimelinePage(prev => Math.max(0, prev - 1))}
-                            >
-                              Previous
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-secondary"
-                              disabled={safeSummaryTimelinePage + 1 >= summaryTimelinePageCount}
-                              onClick={() => setSummaryTimelinePage(prev => Math.min(summaryTimelinePageCount - 1, prev + 1))}
-                            >
-                              Next
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </>
+                  </div>
                 )}
               </div>
             ) : showStandaloneReportSection ? (
@@ -1629,30 +1586,32 @@ export default function TestExecutionArchive({
                             <h3 className="chart-title">Graph nodes</h3>
                           </div>
                         </div>
-                        <table className="tx-table archive-analysis-table" data-testid="archive-analysis-nodes">
-                          <thead>
-                            <tr>
-                              <th>Type</th>
-                              <th>Node</th>
-                              <th>Current</th>
-                              {archiveAnalysisHasBaseline && <th>Baseline</th>}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {archiveAnalysisNodes.slice(0, 10).map(node => {
-                              const currentStats = archiveAnalysisCurrentStats(node.runs, test.id)
-                              const baselineStats = archiveAnalysisBaselineStats(node.runs, test.id)
-                              return (
-                                <tr key={node.id}>
-                                  <td><span className="archive-analysis-kind">{formatArchiveAnalysisKind(node.kind)}</span></td>
-                                  <td className="tx-name">{node.label}</td>
-                                  <td>{formatArchiveAnalysisStats(currentStats)}</td>
-                                  {archiveAnalysisHasBaseline && <td>{formatArchiveAnalysisStats(baselineStats)}</td>}
-                                </tr>
-                              )
-                            })}
-                          </tbody>
-                        </table>
+                        <div className="table-viewport-wrap">
+                          <table className="tx-table archive-analysis-table" data-testid="archive-analysis-nodes" data-table-pagination="off">
+                            <thead>
+                              <tr>
+                                <th>Type</th>
+                                <th>Node</th>
+                                <th>Current</th>
+                                {archiveAnalysisHasBaseline && <th>Baseline</th>}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {archiveAnalysisNodes.map(node => {
+                                const currentStats = archiveAnalysisCurrentStats(node.runs, test.id)
+                                const baselineStats = archiveAnalysisBaselineStats(node.runs, test.id)
+                                return (
+                                  <tr key={node.id}>
+                                    <td><span className="archive-analysis-kind">{formatArchiveAnalysisKind(node.kind)}</span></td>
+                                    <td className="tx-name">{node.label}</td>
+                                    <td>{formatArchiveAnalysisStats(currentStats)}</td>
+                                    {archiveAnalysisHasBaseline && <td>{formatArchiveAnalysisStats(baselineStats)}</td>}
+                                  </tr>
+                                )
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
                       </div>
 
                       <div className="archive-analysis-panel">
@@ -1661,34 +1620,36 @@ export default function TestExecutionArchive({
                             <h3 className="chart-title">Graph links</h3>
                           </div>
                         </div>
-                        <table className="tx-table archive-analysis-table" data-testid="archive-analysis-edges">
-                          <thead>
-                            <tr>
-                              <th>Link</th>
-                              <th>From</th>
-                              <th>To</th>
-                              <th>Current</th>
-                              {archiveAnalysisHasBaseline && <th>Baseline</th>}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {archiveAnalysisEdges.slice(0, 10).map(edge => {
-                              const currentStats = archiveAnalysisCurrentStats(edge.runs, test.id)
-                              const baselineStats = archiveAnalysisBaselineStats(edge.runs, test.id)
-                              const fromNode = archiveAnalysisNodeByID.get(edge.from)
-                              const toNode = archiveAnalysisNodeByID.get(edge.to)
-                              return (
-                                <tr key={edge.id}>
-                                  <td><span className="archive-analysis-kind">{formatArchiveAnalysisKind(edge.kind)}</span></td>
-                                  <td className="tx-name">{fromNode?.label || edge.from}</td>
-                                  <td className="tx-name">{toNode?.label || edge.to}</td>
-                                  <td>{formatArchiveAnalysisStats(currentStats)}</td>
-                                  {archiveAnalysisHasBaseline && <td>{formatArchiveAnalysisStats(baselineStats)}</td>}
-                                </tr>
-                              )
-                            })}
-                          </tbody>
-                        </table>
+                        <div className="table-viewport-wrap">
+                          <table className="tx-table archive-analysis-table" data-testid="archive-analysis-edges" data-table-pagination="off">
+                            <thead>
+                              <tr>
+                                <th>Link</th>
+                                <th>From</th>
+                                <th>To</th>
+                                <th>Current</th>
+                                {archiveAnalysisHasBaseline && <th>Baseline</th>}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {archiveAnalysisEdges.map(edge => {
+                                const currentStats = archiveAnalysisCurrentStats(edge.runs, test.id)
+                                const baselineStats = archiveAnalysisBaselineStats(edge.runs, test.id)
+                                const fromNode = archiveAnalysisNodeByID.get(edge.from)
+                                const toNode = archiveAnalysisNodeByID.get(edge.to)
+                                return (
+                                  <tr key={edge.id}>
+                                    <td><span className="archive-analysis-kind">{formatArchiveAnalysisKind(edge.kind)}</span></td>
+                                    <td className="tx-name">{fromNode?.label || edge.from}</td>
+                                    <td className="tx-name">{toNode?.label || edge.to}</td>
+                                    <td>{formatArchiveAnalysisStats(currentStats)}</td>
+                                    {archiveAnalysisHasBaseline && <td>{formatArchiveAnalysisStats(baselineStats)}</td>}
+                                  </tr>
+                                )
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
                       </div>
                     </div>
                   )}
@@ -1704,7 +1665,7 @@ export default function TestExecutionArchive({
                         </span>
                       </div>
                       <div className="archive-events-table-wrap">
-                        <table className="tx-table archive-analysis-table" data-testid="archive-analysis-drilldown">
+                        <table className="tx-table archive-analysis-table" data-testid="archive-analysis-drilldown" data-table-pagination="off">
                           <thead>
                             <tr>
                               <th>Time</th>
@@ -1749,38 +1710,40 @@ export default function TestExecutionArchive({
                   <p className="archive-section-copy">Archived {archivePopulation === 'transaction' ? 'named transaction' : archivePopulation === 'unknown' ? 'unclassified record' : 'request / action'} totals · {archiveActionEntries.length.toLocaleString()} {archivePopulation === 'transaction' ? (archiveActionEntries.length === 1 ? 'transaction' : 'transactions') : archivePopulation === 'unknown' ? (archiveActionEntries.length === 1 ? 'record name' : 'record names') : (archiveActionEntries.length === 1 ? 'action' : 'actions')}.</p>
                 </div>
               </div>
-              <table className="tx-table">
-                <thead>
-                  <tr>
-                    <th>Action</th>
-                    <th>Count</th>
-                    <th>Error count</th>
-                    <th>Error rate</th>
-                    <th>Avg (ms)</th>
-                    <th>P50 (ms)</th>
-                    <th>P90 (ms)</th>
-                    <th>P95 (ms)</th>
-                    <th>P99 (ms)</th>
-                    <th>Max (ms)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {archiveActionEntries.map(([name, stats]) => (
-                    <tr key={name}>
-                      <td className="tx-name">{name}</td>
-                      <td>{formatArchiveCount(stats.transactions)}</td>
-                      <td className={(stats.errors || 0) > 0 ? 'error-cell' : ''}>{formatArchiveCount(stats.errors)}</td>
-                      <td>{formatArchivePercent(stats.error_pct)}</td>
-                      <td>{formatMsValue(stats.avg_response_ms)}</td>
-                      <td><PercentileQualityMark quality={stats.percentile_quality} value={stats.p50_ms} />{formatMsValue(stats.p50_ms)}</td>
-                      <td><PercentileQualityMark quality={stats.percentile_quality} value={stats.p90_ms} />{formatMsValue(stats.p90_ms)}</td>
-                      <td><PercentileQualityMark quality={stats.percentile_quality} value={stats.p95_ms} />{formatMsValue(stats.p95_ms)}</td>
-                      <td><PercentileQualityMark quality={stats.percentile_quality} value={stats.p99_ms} />{formatMsValue(stats.p99_ms)}</td>
-                      <td>{formatMsValue(stats.max_response_ms)}</td>
+              <div className="table-viewport-wrap">
+                <table className="tx-table" data-table-pagination="off">
+                  <thead>
+                    <tr>
+                      <th>Action</th>
+                      <th>Count</th>
+                      <th>Error count</th>
+                      <th>Error rate</th>
+                      <th>Avg (ms)</th>
+                      <th>P50 (ms)</th>
+                      <th>P90 (ms)</th>
+                      <th>P95 (ms)</th>
+                      <th>P99 (ms)</th>
+                      <th>Max (ms)</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {archiveActionEntries.map(([name, stats]) => (
+                      <tr key={name}>
+                        <td className="tx-name">{name}</td>
+                        <td>{formatArchiveCount(stats.transactions)}</td>
+                        <td className={(stats.errors || 0) > 0 ? 'error-cell' : ''}>{formatArchiveCount(stats.errors)}</td>
+                        <td>{formatArchivePercent(stats.error_pct)}</td>
+                        <td>{formatMsValue(stats.avg_response_ms)}</td>
+                        <td><PercentileQualityMark quality={stats.percentile_quality} value={stats.p50_ms} />{formatMsValue(stats.p50_ms)}</td>
+                        <td><PercentileQualityMark quality={stats.percentile_quality} value={stats.p90_ms} />{formatMsValue(stats.p90_ms)}</td>
+                        <td><PercentileQualityMark quality={stats.percentile_quality} value={stats.p95_ms} />{formatMsValue(stats.p95_ms)}</td>
+                        <td><PercentileQualityMark quality={stats.percentile_quality} value={stats.p99_ms} />{formatMsValue(stats.p99_ms)}</td>
+                        <td>{formatMsValue(stats.max_response_ms)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
 
               {archivePopulation !== 'transaction' && soapOperationEntries.length > 0 && (
                 <>
@@ -1790,30 +1753,32 @@ export default function TestExecutionArchive({
                       <p className="archive-section-copy">Archived totals grouped by extracted SOAP operation tags.</p>
                     </div>
                   </div>
-                  <table className="tx-table" data-table-pagination="off">
-                    <thead>
-                      <tr>
-                        <th scope="col">Operation</th>
-                        <th scope="col">Count</th>
-                        <th scope="col">Errors</th>
-                        <th scope="col">Error rate</th>
-                        <th scope="col">Avg (ms)</th>
-                        <th scope="col">Max (ms)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {soapOperationEntries.slice(0, 8).map(([name, stats]) => (
-                        <tr key={name}>
-                          <td className="tx-name">{name}</td>
-                          <td>{formatArchiveCount(stats.transactions)}</td>
-                          <td className={(stats.errors || 0) > 0 ? 'error-cell' : ''}>{formatArchiveCount(stats.errors)}</td>
-                          <td>{formatArchivePercent(stats.error_pct)}</td>
-                          <td>{formatArchiveNumber(stats.avg_response_ms)}</td>
-                          <td>{formatArchiveNumber(stats.max_response_ms)}</td>
+                  <div className="table-viewport-wrap">
+                    <table className="tx-table" data-table-pagination="off">
+                      <thead>
+                        <tr>
+                          <th scope="col">Operation</th>
+                          <th scope="col">Count</th>
+                          <th scope="col">Errors</th>
+                          <th scope="col">Error rate</th>
+                          <th scope="col">Avg (ms)</th>
+                          <th scope="col">Max (ms)</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {soapOperationEntries.map(([name, stats]) => (
+                          <tr key={name}>
+                            <td className="tx-name">{name}</td>
+                            <td>{formatArchiveCount(stats.transactions)}</td>
+                            <td className={(stats.errors || 0) > 0 ? 'error-cell' : ''}>{formatArchiveCount(stats.errors)}</td>
+                            <td>{formatArchivePercent(stats.error_pct)}</td>
+                            <td>{formatArchiveNumber(stats.avg_response_ms)}</td>
+                            <td>{formatArchiveNumber(stats.max_response_ms)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </>
               )}
 
@@ -1825,30 +1790,32 @@ export default function TestExecutionArchive({
                       <p className="archive-section-copy">Archived response time and errors grouped by the generator region that produced each transaction.</p>
                     </div>
                   </div>
-                  <table className="tx-table" data-testid="archive-by-region" data-table-pagination="off">
-                    <thead>
-                      <tr>
-                        <th scope="col">Region</th>
-                        <th scope="col">Count</th>
-                        <th scope="col">Errors</th>
-                        <th scope="col">Error rate</th>
-                        <th scope="col">Avg (ms)</th>
-                        <th scope="col">Max (ms)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {regionEntries.map(([name, stats]) => (
-                        <tr key={name}>
-                          <td className="tx-name">{name}</td>
-                          <td>{formatArchiveCount(stats.transactions)}</td>
-                          <td className={(stats.errors || 0) > 0 ? 'error-cell' : ''}>{formatArchiveCount(stats.errors)}</td>
-                          <td>{formatArchivePercent(stats.error_pct)}</td>
-                          <td>{formatArchiveNumber(stats.avg_response_ms)}</td>
-                          <td>{formatArchiveNumber(stats.max_response_ms)}</td>
+                  <div className="table-viewport-wrap">
+                    <table className="tx-table" data-testid="archive-by-region" data-table-pagination="off">
+                      <thead>
+                        <tr>
+                          <th scope="col">Region</th>
+                          <th scope="col">Count</th>
+                          <th scope="col">Errors</th>
+                          <th scope="col">Error rate</th>
+                          <th scope="col">Avg (ms)</th>
+                          <th scope="col">Max (ms)</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {regionEntries.map(([name, stats]) => (
+                          <tr key={name}>
+                            <td className="tx-name">{name}</td>
+                            <td>{formatArchiveCount(stats.transactions)}</td>
+                            <td className={(stats.errors || 0) > 0 ? 'error-cell' : ''}>{formatArchiveCount(stats.errors)}</td>
+                            <td>{formatArchivePercent(stats.error_pct)}</td>
+                            <td>{formatArchiveNumber(stats.avg_response_ms)}</td>
+                            <td>{formatArchiveNumber(stats.max_response_ms)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </>
               )}
 
@@ -1860,30 +1827,32 @@ export default function TestExecutionArchive({
                       <p className="archive-section-copy">Archived response time and errors grouped by the assigned network condition (population mix).</p>
                     </div>
                   </div>
-                  <table className="tx-table" data-testid="archive-by-network-profile" data-table-pagination="off">
-                    <thead>
-                      <tr>
-                        <th scope="col">Profile</th>
-                        <th scope="col">Count</th>
-                        <th scope="col">Errors</th>
-                        <th scope="col">Error rate</th>
-                        <th scope="col">Avg (ms)</th>
-                        <th scope="col">Max (ms)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {networkProfileEntries.map(([name, stats]) => (
-                        <tr key={name}>
-                          <td className="tx-name">{name}</td>
-                          <td>{formatArchiveCount(stats.transactions)}</td>
-                          <td className={(stats.errors || 0) > 0 ? 'error-cell' : ''}>{formatArchiveCount(stats.errors)}</td>
-                          <td>{formatArchivePercent(stats.error_pct)}</td>
-                          <td>{formatArchiveNumber(stats.avg_response_ms)}</td>
-                          <td>{formatArchiveNumber(stats.max_response_ms)}</td>
+                  <div className="table-viewport-wrap">
+                    <table className="tx-table" data-testid="archive-by-network-profile" data-table-pagination="off">
+                      <thead>
+                        <tr>
+                          <th scope="col">Profile</th>
+                          <th scope="col">Count</th>
+                          <th scope="col">Errors</th>
+                          <th scope="col">Error rate</th>
+                          <th scope="col">Avg (ms)</th>
+                          <th scope="col">Max (ms)</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {networkProfileEntries.map(([name, stats]) => (
+                          <tr key={name}>
+                            <td className="tx-name">{name}</td>
+                            <td>{formatArchiveCount(stats.transactions)}</td>
+                            <td className={(stats.errors || 0) > 0 ? 'error-cell' : ''}>{formatArchiveCount(stats.errors)}</td>
+                            <td>{formatArchivePercent(stats.error_pct)}</td>
+                            <td>{formatArchiveNumber(stats.avg_response_ms)}</td>
+                            <td>{formatArchiveNumber(stats.max_response_ms)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </>
               )}
 
@@ -1899,43 +1868,47 @@ export default function TestExecutionArchive({
                     {soapFaultCodeEntries.length > 0 && (
                       <div>
                         <span className="results-compare-label">Fault codes</span>
-                        <table className="tx-table" data-table-pagination="off">
-                          <thead>
-                            <tr>
-                              <th scope="col">Code</th>
-                              <th scope="col">Count</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {soapFaultCodeEntries.slice(0, 8).map(([name, count]) => (
-                              <tr key={name}>
-                                <td className="tx-name">{name}</td>
-                                <td>{count}</td>
+                        <div className="table-viewport-wrap">
+                          <table className="tx-table" data-table-pagination="off">
+                            <thead>
+                              <tr>
+                                <th scope="col">Code</th>
+                                <th scope="col">Count</th>
                               </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                            </thead>
+                            <tbody>
+                              {soapFaultCodeEntries.map(([name, count]) => (
+                                <tr key={name}>
+                                  <td className="tx-name">{name}</td>
+                                  <td>{count}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
                       </div>
                     )}
                     {soapFaultCategoryEntries.length > 0 && (
                       <div>
                         <span className="results-compare-label">Fault categories</span>
-                        <table className="tx-table" data-table-pagination="off">
-                          <thead>
-                            <tr>
-                              <th scope="col">Category</th>
-                              <th scope="col">Count</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {soapFaultCategoryEntries.slice(0, 8).map(([name, count]) => (
-                              <tr key={name}>
-                                <td className="tx-name">{name}</td>
-                                <td>{count}</td>
+                        <div className="table-viewport-wrap">
+                          <table className="tx-table" data-table-pagination="off">
+                            <thead>
+                              <tr>
+                                <th scope="col">Category</th>
+                                <th scope="col">Count</th>
                               </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                            </thead>
+                            <tbody>
+                              {soapFaultCategoryEntries.map(([name, count]) => (
+                                <tr key={name}>
+                                  <td className="tx-name">{name}</td>
+                                  <td>{count}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1950,26 +1923,28 @@ export default function TestExecutionArchive({
                       <p className="archive-section-copy">Minute buckets of archived SOAP faults, including the fault-code and category mix seen in each bucket.</p>
                     </div>
                   </div>
-                  <table className="tx-table">
-                    <thead>
-                      <tr>
-                        <th>Bucket</th>
-                        <th>Total faults</th>
-                        <th>Codes</th>
-                        <th>Categories</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {soapFaultTimelineEntries.map((bucket) => (
-                        <tr key={bucket.timestamp}>
-                          <td className="tx-name">{formatArchiveBucketTimestamp(bucket.timestamp)}</td>
-                          <td>{bucket.total}</td>
-                          <td>{formatArchiveCountSummary(bucket.by_code)}</td>
-                          <td>{formatArchiveCountSummary(bucket.by_category)}</td>
+                  <div className="table-viewport-wrap">
+                    <table className="tx-table" data-table-pagination="off">
+                      <thead>
+                        <tr>
+                          <th>Bucket</th>
+                          <th>Total faults</th>
+                          <th>Codes</th>
+                          <th>Categories</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {soapFaultTimelineEntries.map((bucket) => (
+                          <tr key={bucket.timestamp}>
+                            <td className="tx-name">{formatArchiveBucketTimestamp(bucket.timestamp)}</td>
+                            <td>{bucket.total}</td>
+                            <td>{formatArchiveCountSummary(bucket.by_code)}</td>
+                            <td>{formatArchiveCountSummary(bucket.by_category)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </>
               )}
 
@@ -1981,30 +1956,32 @@ export default function TestExecutionArchive({
                       <p className="archive-section-copy">Minute buckets of archived SOAP payload sizes, highlighting average wire sizes and XML envelope overhead to spot bloat.</p>
                     </div>
                   </div>
-                  <table className="tx-table">
-                    <thead>
-                      <tr>
-                        <th>Bucket</th>
-                        <th>Samples</th>
-                        <th>Avg request</th>
-                        <th>Avg response</th>
-                        <th>Avg XML overhead</th>
-                        <th>Max XML overhead</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {soapPayloadTimelineEntries.map((bucket) => (
-                        <tr key={bucket.timestamp}>
-                          <td className="tx-name">{formatArchiveBucketTimestamp(bucket.timestamp)}</td>
-                          <td>{bucket.samples}</td>
-                          <td>{formatBrowserMetric(bucket.avg_request_payload_kb, ' KB', 2)}</td>
-                          <td>{formatBrowserMetric(bucket.avg_response_payload_kb, ' KB', 2)}</td>
-                          <td>{formatBrowserMetric(bucket.avg_envelope_overhead_kb, ' KB', 2)}</td>
-                          <td>{formatBrowserMetric(bucket.max_envelope_overhead_kb, ' KB', 2)}</td>
+                  <div className="table-viewport-wrap">
+                    <table className="tx-table" data-table-pagination="off">
+                      <thead>
+                        <tr>
+                          <th>Bucket</th>
+                          <th>Samples</th>
+                          <th>Avg request</th>
+                          <th>Avg response</th>
+                          <th>Avg XML overhead</th>
+                          <th>Max XML overhead</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {soapPayloadTimelineEntries.map((bucket) => (
+                          <tr key={bucket.timestamp}>
+                            <td className="tx-name">{formatArchiveBucketTimestamp(bucket.timestamp)}</td>
+                            <td>{bucket.samples}</td>
+                            <td>{formatBrowserMetric(bucket.avg_request_payload_kb, ' KB', 2)}</td>
+                            <td>{formatBrowserMetric(bucket.avg_response_payload_kb, ' KB', 2)}</td>
+                            <td>{formatBrowserMetric(bucket.avg_envelope_overhead_kb, ' KB', 2)}</td>
+                            <td>{formatBrowserMetric(bucket.max_envelope_overhead_kb, ' KB', 2)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </>
               )}
                 </div>
@@ -2120,39 +2097,17 @@ export default function TestExecutionArchive({
 
               <div className="archive-pagination-bar">
                 <span className="archive-pagination-copy">
-                  {archiveTransactionsLoading ? 'Loading events…' : archiveTransactionsTotal > 0 ? `${archivePageStart}-${archivePageEnd} of ${archiveTransactionsTotal}` : 'No archived events'}
+                  {archiveTransactionsLoading && archiveTransactions.length === 0
+                    ? 'Loading events…'
+                    : archiveTransactionsTotal > 0
+                      ? `${archiveTransactions.length.toLocaleString()} of ${archiveTransactionsTotal.toLocaleString()} archived events${archiveTransactionsLoading ? ' · Loading more…' : ''}`
+                      : 'No archived events'}
                 </span>
-                <div className="archive-pagination-actions">
-                  <select
-                    className="archive-page-size-select"
-                    aria-label="Archived event rows per page"
-                    value={archivePageSize}
-                    onChange={(event) => onPageSizeChange(Number(event.target.value))}
-                  >
-                    {ARCHIVE_PAGE_SIZE_OPTIONS.map(size => (
-                      <option key={size} value={size}>{size} / page</option>
-                    ))}
-                  </select>
-                  <button
-                    className="btn btn-sm btn-secondary"
-                    disabled={archiveTransactionsOffset === 0 || archiveTransactionsLoading}
-                    onClick={onPreviousPage}
-                  >
-                    Prev
-                  </button>
-                  <button
-                    className="btn btn-sm btn-secondary"
-                    disabled={archiveTransactionsOffset + archivePageSize >= archiveTransactionsTotal || archiveTransactionsLoading}
-                    onClick={onNextPage}
-                  >
-                    Next
-                  </button>
-                </div>
               </div>
               {!archiveTransactionsLoading && archiveTransactions.length === 0 ? (
                 <p className="scenario-script-status">No archived transactions loaded for this action.</p>
               ) : (
-                <div className="archive-events-table-wrap">
+                <div ref={eventsScrollRef} onScroll={handleEventsScroll} className="archive-events-table-wrap">
                   <table className="tx-table archive-events-table" data-table-pagination="off">
                     <thead>
                       <tr>

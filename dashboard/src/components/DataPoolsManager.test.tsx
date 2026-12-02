@@ -543,13 +543,16 @@ describe('DataPoolsManager', () => {
 
     const section = container.querySelector('#settings-section-data-pools')
     expect(section?.textContent).toContain('Showing 100 of 101 rows')
-    const loadMore = Array.from(section?.querySelectorAll('button') || [])
-      .find(button => button.textContent?.includes('Load more rows (1 remaining)'))
-    expect(loadMore).toBeTruthy()
-    if (!loadMore) return
+    expect(Array.from(section?.querySelectorAll('button') || []).find(button => button.textContent?.includes('Load more rows'))).toBeUndefined()
+    const scrollEl = section?.querySelector('.data-grid-scroll') as HTMLDivElement | null
+    expect(scrollEl).toBeTruthy()
+    if (!scrollEl) return
 
+    Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 200 })
+    scrollEl.scrollTop = 900
     await act(async () => {
-      loadMore.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }))
     })
     await flushPromises()
 
@@ -610,13 +613,15 @@ describe('DataPoolsManager', () => {
     await flushPromises()
 
     const section = container.querySelector('#settings-section-data-pools')
-    const loadMore = Array.from(section?.querySelectorAll('button') || [])
-      .find(button => button.textContent?.includes('Load more rows'))
-    expect(loadMore).toBeTruthy()
-    if (!loadMore) return
+    const scrollEl = section?.querySelector('.data-grid-scroll') as HTMLDivElement | null
+    expect(scrollEl).toBeTruthy()
+    if (!scrollEl) return
 
+    Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 200 })
+    scrollEl.scrollTop = 900
     await act(async () => {
-      loadMore.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }))
     })
     await flushPromises()
     await flushPromises()
@@ -1484,8 +1489,11 @@ describe('DataPoolsManager', () => {
     await flushPromises()
     await flushPromises()
     const section = container.querySelector('#settings-section-data-pools')
-    const loadMore = Array.from(section?.querySelectorAll('button') || []).find(button => button.textContent?.includes('Load more rows'))!
-    await act(async () => loadMore.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    const scrollEl = section?.querySelector('.data-grid-scroll') as HTMLDivElement
+    Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 200 })
+    scrollEl.scrollTop = 900
+    await act(async () => scrollEl.dispatchEvent(new Event('scroll', { bubbles: true })))
     await flushPromises()
     const cell = dataPoolCell(section, 'customer_id, row 101')!
     await setFieldValue(cell, 'C-mine')

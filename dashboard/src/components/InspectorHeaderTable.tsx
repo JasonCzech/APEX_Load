@@ -97,7 +97,8 @@ export function InspectorHeaderTable({ direction, headers, sources, label, copyK
           </button>
         )}
       </div>
-      <table id={tableId} className={`inspector-table${withSource ? ' has-source' : ''}`} aria-label={label}>
+      <div className="table-viewport-wrap">
+      <table id={tableId} className={`inspector-table${withSource ? ' has-source' : ''}`} data-table-pagination="off" aria-label={label}>
         <thead>
           <tr>
             <th scope="col">Header</th>
@@ -121,6 +122,7 @@ export function InspectorHeaderTable({ direction, headers, sources, label, copyK
           })}
         </tbody>
       </table>
+      </div>
     </div>
   )
 }
@@ -157,7 +159,8 @@ export function InspectorFormFieldTable({ body, form, sources, label, copyKeyPre
         <span className="inspector-table-title">Form fields <span className="inspector-table-count">{rows.length}</span></span>
         {maskedCount > 0 && <span className="inspector-table-note">{maskedFieldNote(maskedCount, unmaskedCopies)}</span>}
       </div>
-      <table className={`inspector-table${withSource ? ' has-source' : ''}`} aria-label={label}>
+      <div className="table-viewport-wrap">
+      <table className={`inspector-table${withSource ? ' has-source' : ''}`} data-table-pagination="off" aria-label={label}>
         <thead>
           <tr>
             <th scope="col">Field</th>
@@ -180,6 +183,7 @@ export function InspectorFormFieldTable({ body, form, sources, label, copyKeyPre
           })}
         </tbody>
       </table>
+      </div>
     </div>
   )
 }

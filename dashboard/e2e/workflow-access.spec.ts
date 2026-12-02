@@ -119,16 +119,20 @@ test('Access history loads older events beyond 50 into the same table and downlo
   await expect(page).toHaveURL(/accessView=events/)
   await page.getByPlaceholder('auth.user.create').fill('auth.user.binding.create')
   await page.getByRole('button', { name: 'Apply filters', exact: true }).click()
-  const loadOlder = page.getByRole('button', { name: 'Load older events', exact: true })
-  await expect(loadOlder).toBeEnabled()
+  const tableWrap = page.locator('.access-table-wrap')
+  await expect(page.locator('.access-load-older')).toContainText(/Showing \d+ matching events? · scroll for older/)
   const rows = page.getByRole('table', { name: 'Audit events', exact: true }).locator('tbody tr')
   const firstIds = await rows.count()
   // Older batches append to the same scrolling table; there is no page pager.
   await expect(page.getByRole('button', { name: 'Next events', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Load older events', exact: true })).toHaveCount(0)
   const allLoaded = page.locator('.access-load-older').getByText(/^All \d+ matching events loaded$/)
   for (let batch = 0; batch < 5 && (await allLoaded.count()) === 0; batch++) {
     const before = await rows.count()
-    await loadOlder.click()
+    await tableWrap.evaluate((el) => {
+      el.scrollTop = el.scrollHeight
+      el.dispatchEvent(new Event('scroll'))
+    })
     await expect.poll(() => rows.count()).toBeGreaterThan(before)
   }
   await expect(allLoaded).toBeVisible()
