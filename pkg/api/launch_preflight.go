@@ -867,6 +867,10 @@ func (tr *TestRunner) loadPoolReadinessEvidence(test *ManagedTest) poolReadiness
 	if evidence.err != nil || evidence.pool == nil {
 		return evidence
 	}
+	if err := tr.validateFleetPoolForProject(evidence.pool, test.ProjectID); err != nil {
+		evidence.err = err
+		return evidence
+	}
 	seen := make(map[string]struct{})
 	add := func(raw string) {
 		target := strings.TrimSpace(raw)
@@ -921,7 +925,11 @@ func poolReadinessLaunchConflicts(test *ManagedTest, evidence poolReadinessEvide
 		return nil, nil
 	}
 	if evidence.poolID != poolID || evidence.err != nil || evidence.pool == nil {
-		return []LaunchConflict{poolReadinessConflict(poolID, fmt.Sprintf("Assigned generator pool %q was not found.", poolID))}, nil
+		msg := fmt.Sprintf("Assigned generator pool %q was not found.", poolID)
+		if evidence.err != nil && evidence.pool != nil {
+			msg = evidence.err.Error()
+		}
+		return []LaunchConflict{poolReadinessConflict(poolID, msg)}, nil
 	}
 	pool := evidence.pool
 	poolLabel := firstNonEmpty(pool.Name, poolID)

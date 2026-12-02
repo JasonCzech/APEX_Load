@@ -231,11 +231,6 @@ run_suite "multirun_audit (multi-domain HA concurrency & fidelity audit suite C0
   '[[ ${run_all} == 1 && "${APEXLOAD_RUN_MULTIRUN_AUDIT:-0}" == "1" ]]' \
   python3 scripts/multiproject/stack.py audit
 
-run_suite "multirun_audit_regression (2026-12-01 audit defect regression pins; fail until fixed)" \
-  "APEXLOAD_RUN_MULTIRUN_AUDIT_REGRESSIONS=1" \
-  '[[ "${APEXLOAD_RUN_MULTIRUN_AUDIT_REGRESSIONS:-0}" == "1" ]]' \
-  go test -tags multirun_audit_regression -run '^TestMultirunAudit_' -count=1 ./pkg/api ./pkg/distributed/generatorrpc ./pkg/protocol/http ./pkg/engine
-
 run_suite "performance smoke (perf evidence probes)" \
   "--all" "[[ ${run_all} == 1 ]]" \
   env APEXLOAD_RUN_PERFORMANCE_SMOKE=1 go test -count=1 ./pkg/perfevidence

@@ -1,5 +1,3 @@
-//go:build multirun_audit_regression
-
 package engine
 
 import "testing"

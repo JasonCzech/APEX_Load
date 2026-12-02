@@ -24,6 +24,7 @@ func TestBuildHTTPProtocolEvidencePopulatesTimings(t *testing.T) {
 		HTTPVersionSource:     "wire",
 		Duration:              125500 * time.Microsecond,
 		WorkerDuration:        120000 * time.Microsecond,
+		ConnectionWaitTime:    3500 * time.Microsecond,
 		DNSTime:               6400 * time.Microsecond,
 		ConnectTime:           19800 * time.Microsecond,
 		TLSTime:               14200 * time.Microsecond,
@@ -40,6 +41,7 @@ func TestBuildHTTPProtocolEvidencePopulatesTimings(t *testing.T) {
 	want := map[string]float64{
 		"duration_ms":        125.5,
 		"worker_duration_ms": 120.0,
+		"connection_wait_ms": 3.5,
 		"dns_ms":             6.4,
 		"connect_ms":         19.8,
 		"tls_ms":             14.2,

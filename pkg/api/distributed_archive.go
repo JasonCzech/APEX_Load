@@ -1082,7 +1082,7 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 	if cache != nil {
 		limit = cache.intent.CacheLimitBytes
 	}
-	lease, err := reserveArchiveTransfer(ctx, limit)
+	lease, err := reserveArchiveTransferWithWait(ctx, limit)
 	if err != nil {
 		return nil, nil, err
 	}

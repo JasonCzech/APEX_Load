@@ -318,6 +318,8 @@ type distributedExecutionBackend struct {
 	identityMu              sync.RWMutex
 	targetIDs               map[string]string
 	idTargets               map[string]string
+	placementMu             sync.Mutex
+	pendingTargetVUsers     map[string]int
 	evacuationMu            sync.Mutex
 	inventoryProbeOnce      sync.Once
 	inventoryProbeGate      chan struct{}
@@ -344,6 +346,84 @@ type distributedExecutionBackend struct {
 }
 
 func (*distributedExecutionBackend) requiresInitialRampReadinessProbe() {}
+
+func stagePeakGroupsForPlacement(groups []TestGroup, scenarioMode string) []TestGroup {
+	if normalizeScenarioMode(scenarioMode) == "goal_oriented" {
+		return groups
+	}
+	out := append([]TestGroup(nil), groups...)
+	for i := range out {
+		for _, stage := range out[i].Stages {
+			if stage.TargetVUsers > out[i].VUsers {
+				out[i].VUsers = stage.TargetVUsers
+			}
+		}
+	}
+	return out
+}
+
+// reserveInitialPlacement accounts for concurrently launching runs that have
+// already selected generator targets before their AssignWork RPCs commit,
+// preventing simultaneous starts with PodReservationsEnabled=false from
+// piling onto the same generator and exhausting its cap.
+func (b *distributedExecutionBackend) reserveInitialPlacement(
+	groups []TestGroup,
+	loadByTarget map[string]generatorLoadSnapshot,
+	allowedTargets []string,
+	allTargets []string,
+	assignment *GeneratorAssignmentSettings,
+	targetSpecs []generatorTargetSpec,
+) (map[string][]GeneratorShardSummary, map[string]generatorLoadSnapshot, func()) {
+	adjusted := make(map[string]generatorLoadSnapshot, len(loadByTarget))
+	b.placementMu.Lock()
+	for target, snapshot := range loadByTarget {
+		snapshot.RuntimeCapacities = cloneProtocolRuntimeCapacities(snapshot.RuntimeCapacities)
+		if pending := b.pendingTargetVUsers[target]; pending > 0 {
+			snapshot.AvailableCapacity = max(int32(0), snapshot.AvailableCapacity-int32(pending))
+			snapshot.Stats.ActiveVUsers += int32(pending)
+		}
+		adjusted[target] = snapshot
+	}
+	defaultLoad := loadSnapshotsForTargets(adjusted, allowedTargets)
+	shards := planDistributedGroupShardsForCandidates(groups, adjusted, defaultLoad, allTargets, allowedTargets, assignment, targetSpecs)
+	reservedByTarget := make(map[string]int)
+	for _, groupShards := range shards {
+		for _, shard := range groupShards {
+			if shard.Target != "" && shard.VUsers > 0 {
+				reservedByTarget[shard.Target] += shard.VUsers
+			}
+		}
+	}
+	if len(reservedByTarget) > 0 {
+		if b.pendingTargetVUsers == nil {
+			b.pendingTargetVUsers = make(map[string]int, len(reservedByTarget))
+		}
+		for target, count := range reservedByTarget {
+			b.pendingTargetVUsers[target] += count
+		}
+	}
+	b.placementMu.Unlock()
+
+	var releaseOnce sync.Once
+	release := func() {
+		if len(reservedByTarget) == 0 {
+			return
+		}
+		releaseOnce.Do(func() {
+			b.placementMu.Lock()
+			for target, count := range reservedByTarget {
+				remaining := b.pendingTargetVUsers[target] - count
+				if remaining <= 0 {
+					delete(b.pendingTargetVUsers, target)
+				} else {
+					b.pendingTargetVUsers[target] = remaining
+				}
+			}
+			b.placementMu.Unlock()
+		})
+	}
+	return shards, adjusted, release
+}
 
 // setOnIdentityRecorded registers a hook fired when a generator (re)connects.
 func (b *distributedExecutionBackend) setOnIdentityRecorded(hook func(generatorID string)) {
@@ -1001,6 +1081,19 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		tr.failTestBeforeRunAndLog(test, err.Error())
 		return
 	}
+	if assignment != nil && strings.TrimSpace(assignment.PoolID) != "" && tr.fleetStore != nil {
+		pool, poolErr := tr.fleetStore.GetFleetPool(strings.TrimSpace(assignment.PoolID))
+		if poolErr != nil {
+			tr.mu.Unlock()
+			tr.failTestBeforeRunAndLog(test, fmt.Sprintf("fleet pool %q not found", strings.TrimSpace(assignment.PoolID)))
+			return
+		}
+		if domainErr := tr.validateFleetPoolForProject(pool, test.ProjectID); domainErr != nil {
+			tr.mu.Unlock()
+			tr.failTestBeforeRunAndLog(test, domainErr.Error())
+			return
+		}
+	}
 	test.Assignment = assignment
 	requireTestExecutionLease := assignmentToleratesGeneratorLoss(assignment)
 	// Only a supervised continue-policy run may outlive this controller.
@@ -1295,20 +1388,21 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		return
 	}
 	configurePodLoads(podSettings, loadByTarget)
-	defaultLoadByTarget := loadSnapshotsForTargets(loadByTarget, allowedTargets)
 	reservationGroups, err := runtimeReservationGroups(test, podSettings.CapacityPlanning.PodReservationsEnabled)
 	if err != nil {
 		cleanup(false)
 		tr.failTestBeforeRunAndLog(test, err.Error())
 		return
 	}
-	peakGroupShards := planDistributedGroupShardsForCandidates(reservationGroups, loadByTarget, defaultLoadByTarget, allTargets, allowedTargets, assignment, targetSpecs)
+	placementGroups := stagePeakGroupsForPlacement(reservationGroups, test.ScenarioMode)
+	peakGroupShards, adjustedLoadByTarget, releasePendingPlacement := b.reserveInitialPlacement(placementGroups, loadByTarget, allowedTargets, allTargets, assignment, targetSpecs)
+	defer releasePendingPlacement()
 	// Validate the complete discovered placement before staging any group. A
 	// later unplaceable group must not start earlier groups and then abort them.
 	if !podSettings.CapacityPlanning.PodReservationsEnabled {
-		for _, group := range reservationGroups {
+		for _, group := range placementGroups {
 			if len(peakGroupShards[group.Name]) == 0 {
-				failStartup("insufficient compatible generator capacity for complete placement: " + generatorPlacementRejectionMessage(group, loadByTarget, targetSpecs, assignment))
+				failStartup("insufficient compatible generator capacity for complete placement: " + generatorPlacementRejectionMessage(group, adjustedLoadByTarget, targetSpecs, assignment))
 				return
 			}
 		}
@@ -1358,8 +1452,8 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		}
 	}()
 	activeGroupShards := make(map[string][]GeneratorShardSummary, len(peakGroupShards))
-	initialLoadByTarget := make(map[string]generatorLoadSnapshot, len(loadByTarget))
-	for target, snapshot := range loadByTarget {
+	initialLoadByTarget := make(map[string]generatorLoadSnapshot, len(adjustedLoadByTarget))
+	for target, snapshot := range adjustedLoadByTarget {
 		snapshot.RuntimeCapacities = cloneProtocolRuntimeCapacities(snapshot.RuntimeCapacities)
 		initialLoadByTarget[target] = snapshot
 	}
@@ -1673,6 +1767,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		}
 	}
 	tr.recordScriptSourcedRedactionDropped(test, redactionDroppedGroups...)
+	releasePendingPlacement()
 
 	assignedClients := make(map[string]generatorClient, len(startedTargets))
 	for target, client := range clientsByTarget {
@@ -2037,6 +2132,15 @@ func (b *distributedExecutionBackend) assignDistributedGroupTargets(ctx context.
 			rpcCtx, rpcCancel := context.WithTimeout(ctx, assignmentTimeout)
 			result, assignErr := plan.client.AssignWork(rpcCtx, assignment)
 			rpcCancel()
+			if assignErr == nil && !result.Accepted && len(assignment.ScriptContent) == 0 && len(script.Content) > 0 &&
+				strings.Contains(strings.ToLower(result.ErrorMessage), "script") {
+				// Retry once with inline script content if a concurrent run replaced or
+				// evicted the unpinned cache entry between DistributeScript and AssignWork.
+				assignment.ScriptContent = script.Content
+				retryCtx, retryCancel := context.WithTimeout(ctx, assignmentTimeout)
+				result, assignErr = plan.client.AssignWork(retryCtx, assignment)
+				retryCancel()
+			}
 			if assignErr != nil {
 				outcome.err = fmt.Errorf("assign work for group %q on %q: %v", template.GroupName, plan.target, assignErr)
 				return

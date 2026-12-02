@@ -24,6 +24,7 @@ type ResourceCollector struct {
 	cgroupRoot  string
 	procRoot    string
 	lastCPU     cpu.TimesStat
+	lastCPUFree float64
 	lastProcCPU cpu.TimesStat
 	lastProcAt  time.Time
 	hasProcCPU  bool
@@ -86,10 +87,9 @@ func (rc *ResourceCollector) collect() *SystemResources {
 		dt = now.Sub(rc.lastTime).Seconds()
 	}
 
-	// CPU
-	if percentages, err := cpu.Percent(0, false); err == nil && len(percentages) > 0 {
-		res.CPUFreePct = 100.0 - percentages[0]
-	}
+	// CPU: initialized collectors derive idle% from their own cpu.TimesStat delta
+	// so concurrent collectors in the same process never corrupt gopsutil's global
+	// cpu.Percent baseline.
 	if times, err := cpu.Times(false); err == nil && len(times) > 0 {
 		current := times[0]
 		if rc.initialized {
@@ -98,8 +98,21 @@ func (rc *ResourceCollector) collect() *SystemResources {
 			res.CPUSystemPct = system
 			res.CPUIOWaitPct = iowait
 			res.CPUStealPct = steal
+			if totalDelta := cpuTimesTotal(current) - cpuTimesTotal(rc.lastCPU); totalDelta > 0 {
+				res.CPUFreePct = pctDelta(current.Idle, rc.lastCPU.Idle, totalDelta)
+				rc.lastCPUFree = res.CPUFreePct
+			} else {
+				res.CPUFreePct = rc.lastCPUFree
+			}
+		} else {
+			if percentages, err := cpu.Percent(0, false); err == nil && len(percentages) > 0 {
+				res.CPUFreePct = 100.0 - percentages[0]
+				rc.lastCPUFree = res.CPUFreePct
+			}
 		}
 		rc.lastCPU = current
+	} else if percentages, err := cpu.Percent(0, false); err == nil && len(percentages) > 0 {
+		res.CPUFreePct = 100.0 - percentages[0]
 	}
 	if avg, err := load.Avg(); err == nil && avg != nil {
 		res.Load1 = avg.Load1

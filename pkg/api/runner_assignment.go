@@ -12,6 +12,10 @@ import (
 // member targets (as specific_hosts). The PoolID is retained so placement can
 // enforce it leniently (skipping members not live on this controller).
 func (tr *TestRunner) resolvePoolAssignmentLocked(assignment *GeneratorAssignmentSettings) (*GeneratorAssignmentSettings, error) {
+	return tr.resolvePoolAssignmentForProjectLocked(storage.DefaultProjectID, assignment)
+}
+
+func (tr *TestRunner) resolvePoolAssignmentForProjectLocked(projectID string, assignment *GeneratorAssignmentSettings) (*GeneratorAssignmentSettings, error) {
 	if assignment == nil || strings.TrimSpace(assignment.PoolID) == "" {
 		return assignment, nil
 	}
@@ -22,6 +26,9 @@ func (tr *TestRunner) resolvePoolAssignmentLocked(assignment *GeneratorAssignmen
 	pool, err := tr.fleetStore.GetFleetPool(poolID)
 	if err != nil {
 		return nil, fmt.Errorf("fleet pool %q not found", poolID)
+	}
+	if err := tr.validateFleetPoolForProject(pool, projectID); err != nil {
+		return nil, err
 	}
 	targets := tr.poolMemberTargets(poolID)
 	if len(targets) == 0 {
@@ -46,6 +53,31 @@ func (tr *TestRunner) resolvePoolAssignmentLocked(assignment *GeneratorAssignmen
 	out.SelectedTargets = targets
 	out.PoolID = poolID
 	return &out, nil
+}
+
+// validateFleetPoolForProject enforces domain isolation on domain-scoped fleet pools.
+// Global pools (DomainID == "") remain accessible to any project; a pool bound to
+// a specific domain may only be selected by projects inside that same domain.
+func (tr *TestRunner) validateFleetPoolForProject(pool *storage.FleetPool, projectID string) error {
+	if pool == nil {
+		return fmt.Errorf("fleet pool not found")
+	}
+	poolDomain := strings.TrimSpace(pool.DomainID)
+	if poolDomain == "" {
+		return nil
+	}
+	projectKey := normalizeProjectID(projectID)
+	if tr == nil || tr.projectStore == nil {
+		return fmt.Errorf("fleet pool %q is restricted to domain %q and project store is unavailable", pool.ID, poolDomain)
+	}
+	project, err := tr.projectStore.GetProject(projectKey)
+	if err != nil || project == nil {
+		return fmt.Errorf("fleet pool %q belongs to domain %q and is not accessible to project %q", pool.ID, poolDomain, projectKey)
+	}
+	if strings.TrimSpace(project.DomainID) != poolDomain {
+		return fmt.Errorf("fleet pool %q belongs to domain %q and cannot be used by project %q in domain %q", pool.ID, poolDomain, projectKey, strings.TrimSpace(project.DomainID))
+	}
+	return nil
 }
 
 // poolMemberTargets returns the deduplicated member targets of a fleet pool,

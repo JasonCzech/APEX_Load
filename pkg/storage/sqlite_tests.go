@@ -2287,36 +2287,44 @@ func (s *SQLiteStore) MoveTest(id string, folderID *string) error {
 	return err
 }
 
-func (s *SQLiteStore) SaveHistory(testID string, timestamp time.Time, metrics any) error {
+// HistoryBatchItem is a single run interval history write queued for atomic
+// multi-run batch insertion via SQLiteStore.SaveHistoryBatch.
+type HistoryBatchItem struct {
+	TestID    string
+	Timestamp time.Time
+	Metrics   any
+}
+
+func insertHistoryWithExecutor(executor testSaveExecutor, testID string, timestamp time.Time, metrics any) (string, error) {
 	record, err := intervalSummaryRecordFromMetrics(timestamp, metrics)
 	if err == nil {
 		nativeJSON, err := marshalNullableJSON(record.NativeEvidence)
 		if err != nil {
-			return err
+			return "", err
 		}
 		transactionsJSON, err := marshalNullableJSON(record.Transactions)
 		if err != nil {
-			return err
+			return "", err
 		}
 		byRegionJSON, err := marshalNullableJSON(record.ByRegion)
 		if err != nil {
-			return err
+			return "", err
 		}
 		browserJSON, err := marshalNullableJSON(record.Browser)
 		if err != nil {
-			return err
+			return "", err
 		}
 		browserByDeviceJSON, err := marshalNullableJSON(record.BrowserByDevice)
 		if err != nil {
-			return err
+			return "", err
 		}
 		latencyJSON, err := marshalNullableJSON(record.Latency)
 		if err != nil {
-			return err
+			return "", err
 		}
 		networkPhasesJSON, err := marshalIntervalNetworkPhasesAndSLA(record.NetworkPhases, record.SLAEligible, record.SLAMissed)
 		if err != nil {
-			return err
+			return "", err
 		}
 		var collectedAt any
 		if !record.CollectedAt.IsZero() {
@@ -2338,7 +2346,7 @@ func (s *SQLiteStore) SaveHistory(testID string, timestamp time.Time, metrics an
 		if trimmed := strings.TrimSpace(string(record.LLM)); trimmed != "" && trimmed != "null" {
 			llmJSON = trimmed
 		}
-		_, err = s.db.Exec(`INSERT INTO test_interval_summaries (
+		_, err = executor.Exec(`INSERT INTO test_interval_summaries (
 			test_id, schema_version, timestamp, active_vusers, tps, avg_response_ms, error_pct,
 			total_transactions, total_errors, p50_ms, p90_ms, p95_ms, p99_ms,
 			native_evidence_json, llm_json, java_http_json, messaging_json, messaging_progress_json, transactions_json, by_region_json, browser_json, browser_by_device_json, latency_json, network_phases_json,
@@ -2385,20 +2393,72 @@ func (s *SQLiteStore) SaveHistory(testID string, timestamp time.Time, metrics an
 			record.SampleAgeMs,
 		)
 		if err != nil {
-			return err
+			return "", err
 		}
-		return s.trimHistoryAfterInsert("test_interval_summaries", testID)
+		return "test_interval_summaries", nil
 	}
 
 	metricsJSON, err := json.Marshal(metrics)
 	if err != nil {
-		return fmt.Errorf("marshal test history metrics for %s: %w", testID, err)
+		return "", fmt.Errorf("marshal test history metrics for %s: %w", testID, err)
 	}
-	_, err = s.db.Exec(`INSERT INTO test_history (test_id, timestamp, metrics_json) VALUES (?, ?, ?)`, testID, timestamp, string(metricsJSON))
+	_, err = executor.Exec(`INSERT INTO test_history (test_id, timestamp, metrics_json) VALUES (?, ?, ?)`, testID, timestamp, string(metricsJSON))
+	if err != nil {
+		return "", err
+	}
+	return "test_history", nil
+}
+
+func (s *SQLiteStore) SaveHistory(testID string, timestamp time.Time, metrics any) error {
+	table, err := insertHistoryWithExecutor(s.db, testID, timestamp, metrics)
 	if err != nil {
 		return err
 	}
-	return s.trimHistoryAfterInsert("test_history", testID)
+	return s.trimHistoryAfterInsert(table, testID)
+}
+
+// SaveHistoryBatch persists multiple run history entries in a single database
+// transaction so concurrent runs do not pay one commit round-trip each on the
+// live publish hot path.
+func (s *SQLiteStore) SaveHistoryBatch(items []HistoryBatchItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	if len(items) == 1 {
+		return s.SaveHistory(items[0].TestID, items[0].Timestamp, items[0].Metrics)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	type trimKey struct {
+		table  string
+		testID string
+	}
+	seenTrim := make(map[trimKey]struct{}, len(items))
+	trimList := make([]trimKey, 0, len(items))
+	for _, item := range items {
+		table, err := insertHistoryWithExecutor(tx, item.TestID, item.Timestamp, item.Metrics)
+		if err != nil {
+			return err
+		}
+		key := trimKey{table: table, testID: item.TestID}
+		if _, ok := seenTrim[key]; !ok {
+			seenTrim[key] = struct{}{}
+			trimList = append(trimList, key)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, key := range trimList {
+		if err := s.trimHistoryAfterInsert(key.table, key.testID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 const maxPersistedTestHistoryPoints = 3600

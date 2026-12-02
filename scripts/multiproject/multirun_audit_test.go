@@ -800,21 +800,24 @@ func (h *auditHarness) runC5AdmissionStorms(t *testing.T) {
 			_ = h.putProjectMaxVUsers(pStarve.ID, pStarve.Name, h.env.PrimaryDomainID, 0)
 
 			// (d) H11b cross-domain pool selection
-			crossPoolRun := h.createRunWithPayload(h.env.Projects[0], nil, 0, map[string]any{
+			crossPoolRun, crossCreateErr := h.tryCreateRunWithPayload(h.env.Projects[0], nil, 0, map[string]any{
 				"name":       fmt.Sprintf("%s-c5-crossdomain-r%d", h.prefix, rep),
 				"script_id":  h.env.Projects[0].ScriptIDs["c5"],
 				"vusers":     2,
 				"duration":   "15s",
 				"assignment": map[string]any{"mode": "pool", "pool_id": foreignPool},
 			})
-			allRuns = append(allRuns, crossPoolRun)
-			crossErr := h.startRun(crossPoolRun)
+			var crossErr error
 			var crossStatus string
-			if crossErr == nil {
-				trCross, _ := h.waitTerminal(crossPoolRun, 2*time.Minute)
-				crossStatus = trCross.Status
+			if crossCreateErr == nil && crossPoolRun != nil {
+				allRuns = append(allRuns, crossPoolRun)
+				crossErr = h.startRun(crossPoolRun)
+				if crossErr == nil {
+					trCross, _ := h.waitTerminal(crossPoolRun, 2*time.Minute)
+					crossStatus = trCross.Status
+				}
 			}
-			h11CrossDomainAllowed := crossErr == nil && crossStatus == "COMPLETE"
+			h11CrossDomainAllowed := crossCreateErr == nil && crossErr == nil && crossStatus == "COMPLETE"
 
 			// (e) Unequal project demand + multi-project user flood under tight global concurrency cap (3)
 			h.setGlobalMaxConcurrentTests(3)
@@ -1349,7 +1352,7 @@ func (h *auditHarness) runC9Failover(t *testing.T) {
 					contFids = append(contFids, h.evaluateRunFidelity(r, 20.0, repDoc, rw))
 				}
 				for _, r := range failRuns {
-					if r.FinalStatus == "FAILED" {
+					if r.FinalStatus == "FAILED" || (mode == "sigterm-graceful" && r.FinalStatus == "ABORTED") {
 						failStopped++
 					}
 				}

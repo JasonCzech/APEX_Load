@@ -844,7 +844,7 @@ func buildLiveMetricsFromDistributedBatch(test *ManagedTest, batch generatorrpc.
 		live.Telemetry.DroppedResults = batch.Telemetry.DroppedResults
 		live.Telemetry.DroppedResultsAvailable = !batch.Telemetry.DroppedResultsUnavailable && batch.Telemetry.DroppedResults >= 0
 		live.Telemetry.SheddedArrivals = batch.Telemetry.SheddedArrivals
-		live.Telemetry.DroppedSubscriberBatches = batch.Telemetry.DroppedSubscriberBatches
+		live.Telemetry.DroppedSubscriberBatches = effectiveDroppedSubscriberBatches(batch.Telemetry)
 		live.Telemetry.MissingMetricWindows = batch.Telemetry.MissingMetricWindows
 	}
 	applyDistributedTelemetryTiming(live, batch)

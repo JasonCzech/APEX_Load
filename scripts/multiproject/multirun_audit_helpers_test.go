@@ -497,8 +497,7 @@ type auditRun struct {
 	Shards        []string
 }
 
-func (h *auditHarness) createRunWithPayload(proj *auditProject, client *apiClient, appIdx int, payload map[string]any) *auditRun {
-	h.t.Helper()
+func (h *auditHarness) tryCreateRunWithPayload(proj *auditProject, client *apiClient, appIdx int, payload map[string]any) (*auditRun, error) {
 	if client == nil {
 		client = proj.Editor.Client
 	}
@@ -512,8 +511,11 @@ func (h *auditHarness) createRunWithPayload(proj *auditProject, client *apiClien
 		body[k] = v
 	}
 	var created testRun
-	if err := client.post(h.ctx, "/api/v1/tests", body, &created); err != nil || created.ID == "" {
-		h.t.Fatalf("create run in %s: err=%v", proj.Name, err)
+	if err := client.post(h.ctx, "/api/v1/tests", body, &created); err != nil {
+		return nil, err
+	}
+	if created.ID == "" {
+		return nil, fmt.Errorf("create run in %s returned empty id", proj.Name)
 	}
 	name, _ := body["name"].(string)
 	return &auditRun{
@@ -522,7 +524,16 @@ func (h *auditHarness) createRunWithPayload(proj *auditProject, client *apiClien
 		Project: proj,
 		AppID:   app.ID,
 		Client:  client,
+	}, nil
+}
+
+func (h *auditHarness) createRunWithPayload(proj *auditProject, client *apiClient, appIdx int, payload map[string]any) *auditRun {
+	h.t.Helper()
+	run, err := h.tryCreateRunWithPayload(proj, client, appIdx, payload)
+	if err != nil {
+		h.t.Fatalf("create run in %s: err=%v", proj.Name, err)
 	}
+	return run
 }
 
 func (h *auditHarness) startRun(r *auditRun) error {

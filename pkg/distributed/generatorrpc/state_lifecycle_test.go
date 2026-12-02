@@ -149,6 +149,45 @@ func TestAssignWorkRejectsInlineReplacementWhenPinnedCacheWouldLeaveStaleID(t *t
 	}
 }
 
+func TestAssignWorkSupportsConcurrentRunsSharingScriptIDWithDifferentContent(t *testing.T) {
+	service := NewService("concurrent-same-script", 20, WithGeneratorStateLimits(16, 10, 0))
+	ctx := context.Background()
+	docA := []byte(`{"name":"shared","protocol":"http","config":{"pacing":{"type":"fixed_interval","interval_ms":250}}}`)
+	docB := []byte(`{"name":"shared","protocol":"http","config":{"pacing":{"type":"fixed_interval","interval_ms":500}}}`)
+	hashA := scriptContentHash(docA)
+	hashB := scriptContentHash(docB)
+
+	if _, err := service.DistributeScript(ctx, &pb.ScriptPayload{ScriptId: "shared", Content: docA, ContentHash: hashA}); err != nil {
+		t.Fatalf("DistributeScript A: %v", err)
+	}
+	if ack, err := service.AssignWork(ctx, &pb.WorkAssignment{TestId: "run-a", GroupName: "g1", ScriptId: "shared", ExpectedScriptHash: hashA, VuserCount: 1}); err != nil || !ack.GetAccepted() {
+		t.Fatalf("AssignWork A: ack=%+v err=%v", ack, err)
+	}
+	if _, err := service.DistributeScript(ctx, &pb.ScriptPayload{ScriptId: "shared", Content: docB, ContentHash: hashB}); err != nil {
+		t.Fatalf("DistributeScript B while A active: %v", err)
+	}
+	if ack, err := service.AssignWork(ctx, &pb.WorkAssignment{TestId: "run-b", GroupName: "g1", ScriptId: "shared", ExpectedScriptHash: hashB, VuserCount: 1}); err != nil || !ack.GetAccepted() {
+		t.Fatalf("AssignWork B: ack=%+v err=%v", ack, err)
+	}
+	service.mu.RLock()
+	keyA := service.assignments["run-a"].groupScripts["g1"]
+	keyB := service.assignments["run-b"].groupScripts["g1"]
+	cacheEntries, _ := service.scriptCache.snapshot()
+	service.mu.RUnlock()
+	if keyA == "" || keyB == "" || keyA == keyB {
+		t.Fatalf("expected distinct cache keys for run-a and run-b, got keyA=%q keyB=%q", keyA, keyB)
+	}
+	if _, ok := cacheEntries[keyB]; !ok {
+		t.Fatalf("expected archived version key %q in cache", keyB)
+	}
+	if _, err := service.StopTest(ctx, &pb.StopRequest{TestId: "run-b"}); err != nil {
+		t.Fatalf("StopTest run-b: %v", err)
+	}
+	if _, err := service.StopTest(ctx, &pb.StopRequest{TestId: "run-a"}); err != nil {
+		t.Fatalf("StopTest run-a: %v", err)
+	}
+}
+
 func TestGeneratorArchiveRecordsAndDirectoriesAreCapped(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("APEXLOAD_ARCHIVE_DIR", root)

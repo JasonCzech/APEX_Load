@@ -28,6 +28,9 @@ func (tr *TestRunner) beginShutdown() {
 	tr.stopRuntimeOverrideSecretAttemptReconciliation()
 	tr.mu.Lock()
 	tr.shuttingDown = true
+	for _, test := range tr.tests {
+		stopTelemetryCheckpointTimerLocked(test)
+	}
 	tr.mu.Unlock()
 	tr.stopRunAdoptionHoldRetries()
 	tr.stopProjectLiveTableLeadership()

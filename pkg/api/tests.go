@@ -93,6 +93,34 @@ func (tr *TestRunner) GetTestMetricsWindowContext(ctx context.Context, id string
 			return nil, true, err
 		}
 		test.History = selectLiveMetricsHistory(test.History, since, 0)
+	} else if !isTerminalTestStatus(test.Status) && (!canonicalMatches || (!tr.isExecutionLeader() && len(test.History) == 0)) {
+		tr.mu.RLock()
+		liveStore := tr.liveState
+		tr.mu.RUnlock()
+		if test.LiveMetrics == nil && liveStore != nil {
+			if snap, snapErr := liveStore.GetRunSnapshot(ctx, test.ID); snapErr == nil && snap != nil && snap.LiveMetrics != nil {
+				test.LiveMetrics = cloneLiveMetrics(snap.LiveMetrics)
+			}
+		}
+		if tr.historyStore != nil {
+			loaded := &ManagedTest{ID: test.ID}
+			var loadErr error
+			if limit > 0 {
+				loadErr = tr.loadStoredTestHistoryLimitContext(ctx, loaded, limit)
+			} else {
+				tr.loadStoredTestHistory(loaded)
+			}
+			if errors.Is(loadErr, errIntervalHistoryUnavailable) {
+				return nil, true, loadErr
+			}
+			if loadErr == nil {
+				if test.LiveMetrics == nil && loaded.LiveMetrics != nil {
+					test.LiveMetrics = cloneLiveMetrics(loaded.LiveMetrics)
+				}
+				merged := mergeStoredHistoryWithCanonicalTail(loaded.History, test.LiveMetrics)
+				test.History = cloneLiveMetricsHistory(selectLiveMetricsHistory(merged, since, limit))
+			}
+		}
 	}
 	tr.attachTerminalArchiveCatalog(test)
 	tr.attachRunArchiveFailure(test)
@@ -167,6 +195,18 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 		tr.loadStoredTerminalTestSummary(managed)
 	} else if includeHistory {
 		tr.loadStoredTestHistory(managed)
+	} else if !tr.isExecutionLeader() {
+		tr.mu.RLock()
+		liveStore := tr.liveState
+		tr.mu.RUnlock()
+		if managed.LiveMetrics == nil && liveStore != nil {
+			if snap, snapErr := liveStore.GetRunSnapshot(context.Background(), managed.ID); snapErr == nil && snap != nil && snap.LiveMetrics != nil {
+				managed.LiveMetrics = cloneLiveMetrics(snap.LiveMetrics)
+			}
+		}
+		if managed.LiveMetrics == nil && tr.historyStore != nil {
+			_ = tr.loadStoredTestHistoryLimitContext(context.Background(), managed, 1)
+		}
 	}
 	// Do not publish an archive pointer until the durable identity has won the
 	// final cache race below. loadStoredTestArchive writes tr.archives eagerly and
@@ -748,6 +788,32 @@ func (tr *TestRunner) listOperationalTestSnapshots() []*ManagedTest {
 		out = append(out, cloneOperationalTestProjectionLocked(test))
 	}
 	return out
+}
+
+// prometheusOperationalSnapshot returns projections only for active/non-terminal
+// tests along with exact tracked totals by status so /metrics scrapes remain
+// O(active_runs) rather than O(total_historical_runs).
+func (tr *TestRunner) prometheusOperationalSnapshot() (active []*ManagedTest, totalCount int, statusCounts map[string]int) {
+	tr.refreshTestsForHARead()
+	tr.refreshReadMetadataForTestList()
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	statusCounts = make(map[string]int)
+	active = make([]*ManagedTest, 0, 16)
+	for _, test := range tr.tests {
+		if test == nil {
+			continue
+		}
+		totalCount++
+		if status := strings.TrimSpace(test.Status); status != "" {
+			statusCounts[status]++
+		}
+		if prometheusTerminalTestStatus(test.Status) {
+			continue
+		}
+		active = append(active, cloneOperationalTestProjectionLocked(test))
+	}
+	return active, totalCount, statusCounts
 }
 
 func cloneOperationalTestProjectionLocked(test *ManagedTest) *ManagedTest {

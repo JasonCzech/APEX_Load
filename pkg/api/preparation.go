@@ -254,6 +254,10 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 422, "capacity pool unavailable")
 			return
 		}
+		if domainErr := s.runner.validateFleetPoolForProject(pool, test.ProjectID); domainErr != nil {
+			writeError(w, 403, domainErr.Error())
+			return
+		}
 		backend, _, backendErr := s.capacityBackends.BackendForPool(r.Context(), pool)
 		if backendErr != nil {
 			writeError(w, 422, "target cannot provision preparation-owned ephemeral capacity")

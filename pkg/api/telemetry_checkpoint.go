@@ -692,19 +692,70 @@ type telemetryCheckpointStore interface {
 	LoadTelemetryCheckpoint(string, string, string, time.Time) (string, int64, error)
 }
 
+const telemetryCheckpointMinInterval = 2 * time.Second
+
+func stopTelemetryCheckpointTimerLocked(test *ManagedTest) {
+	if test != nil && test.telemetryCheckpointTimer != nil {
+		test.telemetryCheckpointTimer.Stop()
+		test.telemetryCheckpointTimer = nil
+	}
+}
+
 func (tr *TestRunner) persistTelemetryCheckpoint(test *ManagedTest) {
-	store, ok := tr.historyStore.(telemetryCheckpointStore)
-	if !ok {
+	if tr == nil || test == nil {
+		return
+	}
+	if _, ok := tr.historyStore.(telemetryCheckpointStore); !ok {
 		return
 	}
 	tr.mu.Lock()
 	// Only a continue-policy run arms continuity and can be adopted, which is
 	// the sole reader of this snapshot. Other runs skip the per-batch copy and write.
+	if tr.shuttingDown || managedTestRunIncarnation(test) == "" || tr.tests[test.ID] != test || !tr.holdsExecutionLeadership() || !test.runTotals.initialized || test.telemetryCheckpointReadOnly ||
+		effectiveFailoverPolicy(test.Assignment) != failoverPolicyContinue || isTerminalTestStatus(test.Status) {
+		tr.mu.Unlock()
+		return
+	}
+	if !test.lastTelemetryCheckpointAt.IsZero() {
+		elapsed := time.Since(test.lastTelemetryCheckpointAt)
+		if elapsed < telemetryCheckpointMinInterval {
+			if test.telemetryCheckpointTimer == nil {
+				test.telemetryCheckpointTimer = time.AfterFunc(telemetryCheckpointMinInterval-elapsed, func() {
+					tr.persistTelemetryCheckpointImmediate(test)
+				})
+			}
+			tr.mu.Unlock()
+			return
+		}
+	}
+	tr.persistTelemetryCheckpointLocked(test)
+}
+
+func (tr *TestRunner) persistTelemetryCheckpointImmediate(test *ManagedTest) {
+	if tr == nil || test == nil {
+		return
+	}
+	if _, ok := tr.historyStore.(telemetryCheckpointStore); !ok {
+		return
+	}
+	tr.mu.Lock()
+	stopTelemetryCheckpointTimerLocked(test)
 	if managedTestRunIncarnation(test) == "" || tr.tests[test.ID] != test || !tr.holdsExecutionLeadership() || !test.runTotals.initialized || test.telemetryCheckpointReadOnly ||
 		effectiveFailoverPolicy(test.Assignment) != failoverPolicyContinue {
 		tr.mu.Unlock()
 		return
 	}
+	tr.persistTelemetryCheckpointLocked(test)
+}
+
+func (tr *TestRunner) persistTelemetryCheckpointLocked(test *ManagedTest) {
+	store, ok := tr.historyStore.(telemetryCheckpointStore)
+	if !ok {
+		tr.mu.Unlock()
+		return
+	}
+	stopTelemetryCheckpointTimerLocked(test)
+	test.lastTelemetryCheckpointAt = time.Now()
 	cp := captureTelemetryCheckpointLocked(test)
 	w := storage.TelemetryCheckpointWrite{ID: test.ID, RunIncarnation: managedTestRunIncarnation(test), RefKey: test.RefKey, ProjectID: normalizeProjectID(test.ProjectID), StartTime: test.CreatedAt, Generation: test.executionGeneration, Revision: cp.Revision, LeaseOwnerID: test.executionFence}
 	if w.LeaseOwnerID != "" {

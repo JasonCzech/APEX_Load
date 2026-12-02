@@ -85,6 +85,7 @@ type assignmentStagePlan struct {
 	hadCurrent              bool
 	currentGuard            [sha256.Size]byte
 	executionEnabled        bool
+	scriptID                string
 	scriptContent           []byte
 	protocol                string
 	persistentJavaLifecycle bool
@@ -424,7 +425,11 @@ func (coordinator *assignmentLifecycleCoordinator) reserveStageLocked(service *S
 			return rejectedAssignmentStage("cache inline script: "+err.Error(), available)
 		}
 	}
-	cached, ok := service.touchScriptLocked(request.GetScriptId())
+	lookupHash := strings.TrimSpace(request.GetExpectedScriptHash())
+	if lookupHash == "" && len(request.GetScriptContent()) > 0 {
+		lookupHash = scriptContentHash(request.GetScriptContent())
+	}
+	resolvedScriptID, cached, ok := service.touchScriptVersionLocked(request.GetScriptId(), lookupHash)
 	if !ok {
 		return rejectedAssignmentStage("script is not cached and no inline script content was provided", available)
 	}
@@ -541,7 +546,7 @@ func (coordinator *assignmentLifecycleCoordinator) reserveStageLocked(service *S
 		testID:                  request.GetTestId(),
 		groupName:               request.GetGroupName(),
 		executionGeneration:     request.GetExecutionGeneration(),
-		scriptID:                request.GetScriptId(),
+		scriptID:                resolvedScriptID,
 		protocol:                cached.protocol,
 		vusers:                  int32(additional),
 		persistentJavaLifecycle: request.GetJavaHost() == nil && cached.requiresPhaseLifecycle,
@@ -559,6 +564,7 @@ func (coordinator *assignmentLifecycleCoordinator) reserveStageLocked(service *S
 			hadCurrent:              currentExists,
 			currentGuard:            assignmentControlFingerprint(current, currentExists),
 			executionEnabled:        service.executionEnabled,
+			scriptID:                resolvedScriptID,
 			scriptContent:           append([]byte(nil), cached.content...),
 			protocol:                cached.protocol,
 			persistentJavaLifecycle: request.GetJavaHost() == nil && cached.requiresPhaseLifecycle,
@@ -771,7 +777,11 @@ func (coordinator *assignmentLifecycleCoordinator) commitStageLocked(service *Se
 	}
 	next.groupAssignments[request.GetGroupName()] = plan.validated.fingerprint
 	next.groupSecretBundleIDs[request.GetGroupName()] = request.GetSecretBundleId()
-	next.groupScripts[request.GetGroupName()] = request.GetScriptId()
+	stagedScriptID := plan.scriptID
+	if stagedScriptID == "" {
+		stagedScriptID = request.GetScriptId()
+	}
+	next.groupScripts[request.GetGroupName()] = stagedScriptID
 	if request.GetJavaHost() != nil {
 		next.groupJavaHosts[request.GetGroupName()] = request.GetJavaHost().PolicySha256
 		next.groupJavaHostPrepared[request.GetGroupName()] = request.GetJavaHost().PreparedVusers

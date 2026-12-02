@@ -16,11 +16,15 @@ import (
 )
 
 func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request) {
+	s.writePrometheusMetrics(w, r, true)
+}
+
+func (s *Server) writePrometheusMetrics(w http.ResponseWriter, r *http.Request, includeTenantSeries bool) {
 	observedOwner := s.runner.leadership.executionFenceToken()
 	observationComplete := true
 	settings := s.runner.GetSystemSettings()
 	availability := resolveCapacityAvailabilityWithLiveAt(settings, s.runner.liveAvailableGeneratorCount(r.Context()), time.Now())
-	tests := s.runner.listOperationalTestSnapshots()
+	tests, totalTestCount, statusCounts := s.runner.prometheusOperationalSnapshot()
 	regionStats := s.generatorRegionStats(r.Context())
 	demandAt := time.Now()
 	scalingStats := scalingSignalStatsAt(tests, demandAt)
@@ -100,13 +104,6 @@ func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request)
 			}
 		}
 	}
-	statusCounts := make(map[string]int)
-	for _, test := range tests {
-		if test == nil || strings.TrimSpace(test.Status) == "" {
-			continue
-		}
-		statusCounts[test.Status]++
-	}
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	var body strings.Builder
@@ -125,7 +122,7 @@ func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request)
 	fmt.Fprintf(&body, "apexload_websocket_clients %d\n", s.hub.ClientCount())
 	body.WriteString("# HELP apexload_test_count Number of tracked tests in memory.\n")
 	body.WriteString("# TYPE apexload_test_count gauge\n")
-	fmt.Fprintf(&body, "apexload_test_count %d\n", len(tests))
+	fmt.Fprintf(&body, "apexload_test_count %d\n", totalTestCount)
 	body.WriteString("# HELP apexload_tests_by_status Number of tracked tests by status.\n")
 	body.WriteString("# TYPE apexload_tests_by_status gauge\n")
 	for status, count := range statusCounts {
@@ -222,9 +219,11 @@ func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request)
 	body.WriteString("# HELP apexload_notification_delivery_failures_total Notification webhook deliveries that failed after retry.\n")
 	body.WriteString("# TYPE apexload_notification_delivery_failures_total counter\n")
 	fmt.Fprintf(&body, "apexload_notification_delivery_failures_total %d\n", notificationDeliveryFailures())
-	liveSnapshot := s.runner.liveMetricsSnapshot()
-	writeTelemetryPipelineMetrics(&body, liveSnapshot)
-	writeMessagingMetrics(&body, liveSnapshot)
+	if includeTenantSeries {
+		liveSnapshot := s.runner.liveMetricsSnapshot()
+		writeTelemetryPipelineMetrics(&body, liveSnapshot)
+		writeMessagingMetrics(&body, liveSnapshot)
+	}
 	_, _ = w.Write([]byte(body.String()))
 }
 
@@ -258,9 +257,9 @@ type testLiveMetrics struct {
 func (tr *TestRunner) liveMetricsSnapshot() []testLiveMetrics {
 	tr.mu.RLock()
 	defer tr.mu.RUnlock()
-	out := make([]testLiveMetrics, 0, len(tr.tests))
+	out := make([]testLiveMetrics, 0, 16)
 	for _, t := range tr.tests {
-		if t == nil {
+		if t == nil || t.LiveMetrics == nil || prometheusTerminalTestStatus(t.Status) {
 			continue
 		}
 		out = append(out, testLiveMetrics{testID: t.ID, status: t.Status, metrics: t.LiveMetrics})

@@ -23,16 +23,17 @@ const (
 
 // Validity rules: the reason a window or run left valid.
 const (
-	RuleGeneratorCPU          = "generator_cpu"
-	RuleGeneratorSteal        = "generator_steal"
-	RuleGeneratorThrottled    = "generator_throttled"
-	RuleGeneratorOOMKill      = "generator_oom_kill"
-	RuleDroppedResults        = "dropped_results"
-	RuleShedArrivals          = "shed_arrivals"
-	RuleDataExhausted         = "data_exhausted"
-	RuleGeneratorStatsMissing = "generator_stats_missing"
-	RuleEvidenceIncomplete    = "evidence_incomplete"
-	RuleNoIntervals           = "no_intervals"
+	RuleGeneratorCPU                 = "generator_cpu"
+	RuleGeneratorSteal               = "generator_steal"
+	RuleGeneratorThrottled           = "generator_throttled"
+	RuleGeneratorSharedWithOtherRuns = "generator_shared_with_other_runs"
+	RuleGeneratorOOMKill             = "generator_oom_kill"
+	RuleDroppedResults               = "dropped_results"
+	RuleShedArrivals                 = "shed_arrivals"
+	RuleDataExhausted                = "data_exhausted"
+	RuleGeneratorStatsMissing        = "generator_stats_missing"
+	RuleEvidenceIncomplete           = "evidence_incomplete"
+	RuleNoIntervals                  = "no_intervals"
 )
 
 // Anomalies are outcomes worth investigating that do not make a run invalid.
@@ -52,9 +53,10 @@ const (
 	LimitationThrottlePeriodsUnrecorded   = "throttle_periods_unrecorded"
 	LimitationDroppedResultsUnrecorded    = "dropped_results_unrecorded"
 	LimitationShedArrivalsUnrecorded      = "shed_arrivals_unrecorded"
-	LimitationDataExhaustionUnrecorded    = "data_exhaustion_unrecorded"
-	LimitationArrivalModelUnrecorded      = "arrival_model_unrecorded"
-	LimitationWindowsTruncated            = "windows_truncated"
+	LimitationDataExhaustionUnrecorded = "data_exhaustion_unrecorded"
+	LimitationArrivalModelUnrecorded   = "arrival_model_unrecorded"
+	LimitationWindowsTruncated         = "windows_truncated"
+	LimitationSharedGenerator          = "shared_generator"
 )
 
 // ArrivalMixed is a run whose groups use both closed and open models.
@@ -110,6 +112,7 @@ type GeneratorSample struct {
 	ThrottledPeriods uint64
 	Periods          uint64
 	OOMKills         uint64
+	CoScheduledRuns  int
 }
 
 // TimeRange is a closed span of time.
@@ -214,6 +217,7 @@ type windowStats struct {
 	present                   bool
 	cpu, steal                float64
 	throttled, periods, kills uint64
+	maxCoScheduled            int
 }
 
 // counterDelta is a cumulative counter's rise above its high-water mark,
@@ -310,6 +314,9 @@ func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
 		s.throttled += sample.ThrottledPeriods
 		s.periods += sample.Periods
 		s.kills += sample.OOMKills
+		if sample.CoScheduledRuns > s.maxCoScheduled {
+			s.maxCoScheduled = sample.CoScheduledRuns
+		}
 	}
 
 	// A generator is missing from an interval inside the span it reported
@@ -389,6 +396,27 @@ func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
 				}
 			}
 			flush()
+		}
+		for i := range intervals {
+			if stats[g][i].maxCoScheduled <= 1 || len(findings[i]) == 0 {
+				continue
+			}
+			hasResourceSaturation := false
+			for _, f := range findings[i] {
+				if f.Generator == name && (f.Rule == RuleGeneratorCPU || f.Rule == RuleGeneratorSteal || f.Rule == RuleGeneratorThrottled) {
+					hasResourceSaturation = true
+					break
+				}
+			}
+			if hasResourceSaturation {
+				limitations[LimitationSharedGenerator] = true
+				findings[i] = append(findings[i], ValidityFinding{
+					Rule:      RuleGeneratorSharedWithOtherRuns,
+					Generator: name,
+					Value:     float64(stats[g][i].maxCoScheduled),
+					Threshold: 1,
+				})
+			}
 		}
 	}
 

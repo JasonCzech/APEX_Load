@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,5 +220,34 @@ func TestArchiveRecorderResourceSamplePreservesAllResourceFields(t *testing.T) {
 		row.EphemeralPortUtilizationPct != 12.5 ||
 		row.DiskWeightedIOTimePct != 29.5 || row.DiskInProgress != 3 {
 		t.Fatalf("parquetResourceSample = %#v, want all resource fields preserved", row)
+	}
+}
+
+func TestArchiveRecorderResourceSampleRecordsCoScheduledRuns(t *testing.T) {
+	var buf bytes.Buffer
+	recorder := &archiveRecorder{
+		manifest:        archiveManifest{TestID: "test-co", TestName: "CoScheduled"},
+		resourceEncoder: json.NewEncoder(&buf),
+	}
+	ts := time.Now().UTC()
+	if err := recorder.RecordResourceSampleWithCoScheduled(ts, 4, &engine.SystemResources{CPUProcessPct: 20}, 3); err != nil {
+		t.Fatalf("RecordResourceSampleWithCoScheduled(3): %v", err)
+	}
+	if err := recorder.RecordResourceSampleWithCoScheduled(ts.Add(time.Second), 4, &engine.SystemResources{CPUProcessPct: 10}, 1); err != nil {
+		t.Fatalf("RecordResourceSampleWithCoScheduled(1): %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("encoded %d lines, want 2", len(lines))
+	}
+	var s1, s2 archiveResourceSample
+	if err := json.Unmarshal([]byte(lines[0]), &s1); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &s2); err != nil {
+		t.Fatal(err)
+	}
+	if s1.CoScheduledRuns != 3 || s2.CoScheduledRuns != 0 {
+		t.Fatalf("CoScheduledRuns = (%d, %d), want (3, 0)", s1.CoScheduledRuns, s2.CoScheduledRuns)
 	}
 }

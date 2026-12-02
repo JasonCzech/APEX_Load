@@ -1587,13 +1587,17 @@ func (b *distributedExecutionBackend) storeRemoteMetricsBatchOnly(tr *TestRunner
 	own := batch
 	tr.mu.Lock()
 	stored := false
+	terminal := isTerminalRemoteLifecycle(batch.LifecycleState)
 	defer func() {
 		tr.mu.Unlock()
 		if stored {
-			tr.persistTelemetryCheckpoint(test)
+			if terminal {
+				tr.persistTelemetryCheckpointImmediate(test)
+			} else {
+				tr.persistTelemetryCheckpoint(test)
+			}
 		}
 	}()
-	terminal := isTerminalRemoteLifecycle(batch.LifecycleState)
 	if len(fences) > 0 && !distributedMetricsConsumerFenceCurrentLocked(tr, test, target, fences[0], terminal) &&
 		(terminal || !distributedMetricsStoppingWindowLocked(tr, test, target, fences[0])) {
 		return false
@@ -2330,7 +2334,11 @@ func (b *distributedExecutionBackend) applyRemoteMetricsBatchWithFreshness(tr *T
 	observationValidUntil := distributedObservationValidUntilLocked(test, batches, time.Now())
 	tr.mu.Unlock()
 	if accepted && !alreadyStored {
-		tr.persistTelemetryCheckpoint(test)
+		if finalStatus != "" {
+			tr.persistTelemetryCheckpointImmediate(test)
+		} else {
+			tr.persistTelemetryCheckpoint(test)
+		}
 	}
 
 	// aggregateDistributedMetricsBatches only reads test.ID + the batches

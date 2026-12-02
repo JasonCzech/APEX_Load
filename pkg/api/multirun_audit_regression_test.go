@@ -1,5 +1,3 @@
-//go:build multirun_audit_regression
-
 package api
 
 import (
@@ -53,8 +51,14 @@ func TestMultirunAudit_H4_SimultaneousPlacementWithoutReservationsSelectsSameGen
 	groupA := []TestGroup{{Name: "g1", Protocol: "http", VUsers: 130}}
 	groupB := []TestGroup{{Name: "g1", Protocol: "http", VUsers: 130}}
 
-	shardsA := planDistributedGroupShards(groupA, loads, preferred, nil, nil)["g1"]
-	shardsB := planDistributedGroupShards(groupB, loads, preferred, nil, nil)["g1"]
+	backend := newDistributedExecutionBackend(preferred, time.Second, nil)
+	shardsMapA, _, releaseA := backend.reserveInitialPlacement(groupA, loads, preferred, preferred, nil, nil)
+	defer releaseA()
+	shardsMapB, _, releaseB := backend.reserveInitialPlacement(groupB, loads, preferred, preferred, nil, nil)
+	defer releaseB()
+
+	shardsA := shardsMapA["g1"]
+	shardsB := shardsMapB["g1"]
 	if len(shardsA) == 0 || len(shardsB) == 0 {
 		t.Fatalf("unexpected empty placement: A=%+v B=%+v", shardsA, shardsB)
 	}

@@ -235,6 +235,7 @@ func EvidenceTimings(result *Result) map[string]any {
 	}
 	addDuration("duration_ms", result.Duration)
 	addDuration("worker_duration_ms", result.WorkerDuration)
+	addDuration("connection_wait_ms", result.ConnectionWaitTime)
 	addDuration("dns_ms", result.DNSTime)
 	addDuration("connect_ms", result.ConnectTime)
 	addDuration("tls_ms", result.TLSTime)
