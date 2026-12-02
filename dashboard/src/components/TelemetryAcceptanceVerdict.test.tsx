@@ -77,4 +77,18 @@ describe('TelemetryAcceptanceVerdict', () => {
     act(() => root.unmount())
     expect([0, 0.7, 0.0003, 0.000004].map(formatAcceptancePercent)).toEqual(['0.00%', '70.00%', '0.030%', '0.00040%'])
   })
+
+  it('ships shared panel and telemetry card styles outside RunReportPage', async () => {
+    // @ts-expect-error node:fs is available in the Vitest runtime.
+    const { readFileSync } = await import('node:fs')
+    const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
+    const sharedCss = readFileSync(`${cwd}/src/components/RunReportDisclosures.css`, 'utf8') as string
+    expect(sharedCss).toContain('.run-report-panel')
+    expect(sharedCss).toContain('.telemetry-acceptance-card h3')
+    expect(sharedCss).toContain('.telemetry-policy-card h3')
+    expect(sharedCss).toContain('.telemetry-policy-segments-card h3')
+    for (const file of ['TelemetryAcceptanceVerdict.tsx', 'TelemetryPolicy.tsx', 'TelemetryPolicySegments.tsx']) {
+      expect(readFileSync(`${cwd}/src/components/${file}`, 'utf8') as string).toMatch(/^import '\.\/RunReportDisclosures\.css'/m)
+    }
+  })
 })

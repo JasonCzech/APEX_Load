@@ -50,11 +50,64 @@
 }
 
 .bc-controls label,
+.bc-threshold-grid label,
+.bc-acceptance-grid label,
 .bc-window-grid label {
   display: grid;
   gap: 5px;
   font-size: 12px;
   color: var(--text-secondary);
+}
+
+.bc-search-field {
+  flex: 1 1 260px;
+  max-width: 380px;
+}
+
+.bc-controls input[type='search'] {
+  min-width: 240px;
+}
+
+.bc-threshold-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 10px 12px;
+  margin: 12px 0;
+}
+
+.bc-acceptance-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  margin: 12px 0;
+}
+
+.bc-acceptance-grid label {
+  align-content: start;
+}
+
+.bc-acceptance-grid select[multiple],
+.bc-acceptance-grid textarea {
+  min-height: 116px;
+}
+
+:is(.bc-controls input[type='search'], .bc-threshold-grid, .bc-acceptance-grid, .bc-window-grid) :is(input, select[multiple], textarea),
+.bc-controls input[type='search'] {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+@media (width <= 720px) {
+  .bc-acceptance-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.bc-baseline-picker {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
 }
 
 .bc-workspace input,
@@ -85,13 +138,22 @@
   min-width: 0;
 }
 
-.bc-workspace details {
+:where(.bc-workspace details:not(.run-report-disclosure, .run-report-subdisclosure)) {
   margin-top: 12px;
   border-top: 1px solid var(--border);
   padding-top: 10px;
 }
 
-.bc-workspace summary {
+.bc-workspace details.run-report-subdisclosure {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--bg-secondary);
+}
+
+:where(.bc-workspace details:not(.run-report-disclosure, .run-report-subdisclosure) > summary),
+:where(.bc-drawer details:not(.run-report-disclosure, .run-report-subdisclosure) > summary) {
   cursor: pointer;
   font-weight: 600;
   padding: 4px 0;
@@ -171,17 +233,22 @@
 
 .bc-window-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: 12px;
   margin: 10px 0;
 }
 
 .bc-window-grid > div {
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+}
+
+.bc-window-grid > div > strong {
+  grid-column: 1 / -1;
 }
 
 .bc-draft {
@@ -353,9 +420,33 @@
   border-top: 1px solid var(--border);
 }
 
+.bc-drawer .ux-slide-over-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bc-drawer .ux-slide-over-body > p,
+.bc-drawer .ux-slide-over-body > h3 {
+  margin: 0;
+}
+
+.bc-drawer .bc-chart {
+  margin: 4px 0;
+}
+
 .bc-drawer pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  max-height: 240px;
+  overflow: auto;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--code-bg);
+  color: var(--code-text);
+  font-size: 12px;
 }
 
 .bc-mobile-picker {
@@ -574,6 +665,56 @@
 .bc-anatomy-notes {
   margin: 0;
   padding-left: 20px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.bc-share-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bc-share-panel .bc-controls {
+  margin: 0;
+}
+
+.bc-share-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.bc-share-header h3 {
+  margin: 0 0 2px;
+}
+
+.bc-telemetry-compatibility,
+.bc-telemetry-reevaluation {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  display: grid;
+  gap: 8px;
+}
+
+:is(.bc-telemetry-compatibility, .bc-telemetry-reevaluation) :is(h3, p) {
+  margin: 0;
+}
+
+.bc-telemetry-reevaluation-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+}
+
+.bc-telemetry-reevaluation-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-size: 12px;
   color: var(--text-secondary);
 }

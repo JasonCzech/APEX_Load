@@ -187,4 +187,113 @@ describe('BusinessKeyLookup', () => {
     await act(async () => button('Remove').click())
     expect(saved).toEqual({ path: '/analysis/business-key-mappings/map-1?project_id=proj&revision=2', method: 'DELETE' })
   })
+
+  it('wraps disabled notice in a card and opens Approved business keys automatically when empty', async () => {
+    routes({ '/analysis/business-key-mappings': new mocks.ApiError('disabled', 409) })
+    await render()
+    expect(container.querySelector('section.run-report-panel.business-key-lookup-disabled')).not.toBeNull()
+    expect(container.textContent).toContain('Disabled')
+
+    routes({
+      '/analysis/business-key-mappings': [],
+      '/projects/': [],
+    })
+    await render({ canApprove: true, projectId: 'proj-empty' })
+    const emptyDisclosure = container.querySelector<HTMLDetailsElement>('details.business-key-mappings')
+    expect(emptyDisclosure?.open).toBe(true)
+    expect(container.textContent).toContain('No Elasticsearch or OpenSearch log source is configured for this project.')
+
+    routes({
+      '/analysis/business-key-mappings': [mapping],
+      '/projects/': [],
+    })
+    await render({ canApprove: true, projectId: 'proj-with-mapping' })
+    const populatedDisclosure = container.querySelector<HTMLDetailsElement>('details.business-key-mappings')
+    expect(populatedDisclosure?.open).toBe(false)
+  })
+
+  it('keeps manual collapse state while typing and stays open when approving the first mapping', async () => {
+    let mappings: Array<typeof mapping> = []
+    mocks.request.mockImplementation(async (path: string, options?: RequestInit) => {
+      if (path === '/projects/proj-transition/analysis-settings') return { effective: { business_keys: { enabled: true } } }
+      if (path.startsWith('/projects/proj-transition/monitor-sources')) return [{ id: 'elastic-1', name: 'Order logs', pack: 'elastic-query' }]
+      if (path.startsWith('/analysis/business-key-mappings') && options?.method === 'POST') {
+        mappings = [mapping]
+        return { revision: 1 }
+      }
+      if (path.startsWith('/analysis/business-key-mappings')) return mappings
+      return {}
+    })
+    await render({ canApprove: true, projectId: 'proj-transition' })
+    const details = container.querySelector<HTMLDetailsElement>('details.business-key-mappings')!
+    expect(details.open).toBe(true)
+
+    await act(async () => {
+      details.open = false
+      details.dispatchEvent(new Event('toggle'))
+    })
+    const form = details.querySelector('form')!
+    await type(form.querySelectorAll('input')[0], 'Order')
+    expect(details.open).toBe(false)
+
+    await act(async () => {
+      details.open = true
+      details.dispatchEvent(new Event('toggle'))
+    })
+    await type(form.querySelectorAll('input')[1], 'order_id')
+    await type(form.querySelectorAll('input')[2], 'order.id')
+    await act(async () => {
+      const sel = form.querySelector('select')!
+      sel.value = 'elastic-1'
+      sel.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => button('Approve mapping').click())
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(details.open).toBe(true)
+    expect(container.textContent).toContain('Approved business keys (1)')
+  })
+
+  it('resets disabled state when switching projects so non-409 load errors are shown', async () => {
+    routes({ '/analysis/business-key-mappings': new mocks.ApiError('disabled', 409) })
+    await render({ projectId: 'proj-disabled' })
+    expect(container.querySelector('section.business-key-lookup-disabled')).not.toBeNull()
+
+    routes({
+      '/projects/proj-error/analysis-settings': { effective: { business_keys: { enabled: true } } },
+      '/analysis/business-key-mappings': new mocks.ApiError('server failed', 500),
+    })
+    await render({ projectId: 'proj-error' })
+    expect(container.querySelector('section.business-key-lookup-disabled')).toBeNull()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('server failed')
+
+    // Switching to another project with pending settings clears prior project's loadError immediately.
+    mocks.request.mockImplementation(() => new Promise(() => {}))
+    await render({ projectId: 'proj-pending' })
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+
+    // Unmounting mid-lookup does not invoke onResultsReset after resolution.
+    let resolveLookup: ((v: unknown) => void) | undefined
+    const onResultsReset = vi.fn()
+    mocks.request.mockImplementation((path: string) => {
+      if (path.includes('/analysis-settings')) return Promise.resolve({ effective: { business_keys: { enabled: true } } })
+      if (path.startsWith('/analysis/business-key-mappings')) return Promise.resolve([mapping])
+      if (path.includes('/business-keys/lookup')) return new Promise(resolve => { resolveLookup = resolve })
+      return Promise.resolve({})
+    })
+    await render({ projectId: 'proj-abort', onResultsReset })
+    await type(container.querySelector('textarea')!, 'ORD-9')
+    await act(async () => button('Look up').click())
+    await act(async () => button('Clear').click())
+    await act(async () => resolveLookup?.(lookup))
+    expect(container.querySelector('.business-key-results')).toBeNull()
+
+    await type(container.querySelector('textarea')!, 'ORD-9')
+    await act(async () => button('Look up').click())
+    await act(async () => root.unmount())
+    await act(async () => resolveLookup?.(lookup))
+    expect(onResultsReset).toHaveBeenCalledTimes(1)
+  })
 })

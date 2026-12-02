@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import TelemetryPolicy from '../TelemetryPolicy'
 import RunInputsSummary from '../RunInputsSummary'
 import TelemetryAcceptanceVerdict from '../TelemetryAcceptanceVerdict'
@@ -10,9 +10,11 @@ import type { MetricsHistoryPoint, RunArchiveReport, TestRunManifest, TestRunMan
 import type { useExecutionTestManifest } from '../useExecutionTestManifest'
 import { executionDate, executionFacts, executionLoadPlan, executionLoadPoints, executionObservedLoad, executionPauses, recordedNumber } from './executionPresentation'
 import { formatTimeLong } from '../../utils/timeUtils'
+import { copyTextToClipboard } from '../../utils/clipboardUtils'
 import { EffectiveRuntimeSettingsView } from '../runtime-settings/EffectiveRuntimeSettingsView'
 import { RUN_DEFAULT_LABEL } from '../runtime-settings/runtimeValueProvenance'
 import { effectiveRuntimeGroupSources, withManifestScriptConfigs } from '../runtime-settings/effectiveRuntimeSources'
+import { effectiveRuntimeSummaryFor } from '../runtime-settings/effectiveRuntimeSummaryModel'
 import { formatGroupInitialization } from '../testExecutionScenarioModel'
 import EmptyState from '../ux/EmptyState'
 import LoadingState from '../ux/LoadingState'
@@ -103,6 +105,27 @@ export default function RunExecutionDetails({
 }: Props) {
   const { manifest, manifestError, manifestLoading, reloadManifest } = manifestModel
   const [showAllEvents, setShowAllEvents] = useState(false)
+  const [manifestCopyStatus, setManifestCopyStatus] = useState('')
+  const mountedRef = useRef(true)
+  const copyRequestIdRef = useRef(0)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+  const manifestJson = useMemo(() => (manifest ? JSON.stringify(manifest, null, 2) : ''), [manifest])
+  useEffect(() => {
+    copyRequestIdRef.current += 1
+    setManifestCopyStatus('')
+  }, [test.id, manifestJson])
+  const copyManifestJson = async () => {
+    if (!manifestJson) return
+    const reqId = ++copyRequestIdRef.current
+    setManifestCopyStatus('Copying…')
+    const copied = await copyTextToClipboard(manifestJson)
+    if (mountedRef.current && copyRequestIdRef.current === reqId) {
+      setManifestCopyStatus(copied ? 'Copied' : 'Copy unavailable')
+    }
+  }
   const routeHash = currentHash || (typeof window !== 'undefined' ? window.location.hash : '') || '#/results'
   const routeScope = workspaceScopeForAppView(parseAppViewFromHash(routeHash))
   const crossProject = Boolean(test.project_id && routeScope.projectId && test.project_id !== routeScope.projectId)
@@ -273,6 +296,19 @@ export default function RunExecutionDetails({
           const manifestScript = manifest?.scripts?.find(script => script.group_name === group.name)
           const protocol = manifestScript?.protocol || group.protocol
           const groupName = group.name || `Group ${index + 1}`
+          const groupSource = { ...runtimeGroups[index], protocol }
+          const groupSummary = useGroupDisclosure ? effectiveRuntimeSummaryFor(groupSource, runtimeScenarioRow) : undefined
+          const groupOverrideCount = groupSummary
+            ? groupSummary.categories.reduce((count, category) => count + category.entries.filter(entry => entry.provenance === 'group_override').length, 0)
+            : 0
+          const listedSettingCount = groupSummary
+            ? groupSummary.categories.reduce((count, category) => count + category.entries.length, 0)
+            : 0
+          const overrideCountLabel = groupOverrideCount > 0
+            ? `${groupOverrideCount} group ${groupOverrideCount === 1 ? 'override' : 'overrides'}`
+            : listedSettingCount > 0
+              ? `${listedSettingCount} ${listedSettingCount === 1 ? 'setting' : 'settings'}`
+              : 'Script defaults'
           return <section key={`${group.name}-${index}`} id={`run-execution-runtime-${index}`} tabIndex={-1} className="run-execution-group-runtime" aria-label={`${groupName} runtime settings`}>
             <h3>{groupName}</h3>
             <dl className="manifest-definition-grid run-execution-group-config">
@@ -283,11 +319,16 @@ export default function RunExecutionDetails({
             </dl>
             {useGroupDisclosure ? (
               <details className="run-execution-group-details">
-                <summary className="run-execution-group-summary">Effective runtime settings ({groupName})</summary>
-                <EffectiveRuntimeSettingsView groups={[{ ...runtimeGroups[index], protocol }]} scenarioRow={runtimeScenarioRow} scenarioRowLabel={RUN_DEFAULT_LABEL} showGroupNames={false} headingLevel={4} showAllToggle />
+                <summary className="run-execution-group-summary">
+                  <span className="rr-disclosure-title">Effective runtime settings ({groupName})</span>
+                  <span className="rr-disclosure-meta">
+                    <span className="rr-disclosure-pill muted">{overrideCountLabel}</span>
+                  </span>
+                </summary>
+                <EffectiveRuntimeSettingsView groups={[groupSource]} scenarioRow={runtimeScenarioRow} scenarioRowLabel={RUN_DEFAULT_LABEL} showGroupNames={false} headingLevel={3} showAllToggle hideTitle />
               </details>
             ) : (
-              <EffectiveRuntimeSettingsView groups={[{ ...runtimeGroups[index], protocol }]} scenarioRow={runtimeScenarioRow} scenarioRowLabel={RUN_DEFAULT_LABEL} showGroupNames={false} headingLevel={4} showAllToggle />
+              <EffectiveRuntimeSettingsView groups={[groupSource]} scenarioRow={runtimeScenarioRow} scenarioRowLabel={RUN_DEFAULT_LABEL} showGroupNames={false} headingLevel={4} showAllToggle />
             )}
           </section>
         })}
@@ -336,12 +377,36 @@ export default function RunExecutionDetails({
     {!omitTelemetryDuplicate && <TelemetryAcceptanceVerdict verdict={report?.telemetry_acceptance} />}
     {/* A run whose policy changed while it ran: its receipt is only its first segment. Before its archive is written, the run's own list. */}
     {!omitTelemetryDuplicate && <TelemetryPolicySegmentList segments={report?.telemetry_policy_segments ?? test.telemetry_policy_segments} />}
-    <details className="run-execution-records"><summary>Configuration and infrastructure evidence</summary>
-      {!omitTelemetryDuplicate && manifest && !evidenceOnly && <TelemetryPolicy evidence={manifest.telemetry_policy} compact />}
-      <p>{manifest?.source === 'archive' ? 'Archived run manifest.' : 'Retained controller record.'} Document generated: {executionDate(manifest?.generated_at)}. Generation time is not the time the run was captured.</p>
-      {manifest?.warnings?.map(warning => <p key={warning}>{warning}</p>)}
-      <p>{facts.immutable ? 'Initial configuration is immutable.' : 'Initial configuration is not verified as immutable.'}</p>
-      {manifest ? <details><summary>Raw manifest and captured infrastructure</summary><pre>{JSON.stringify(manifest, null, 2)}</pre></details> : <p>Manifest evidence is unavailable.</p>}
+    <details className="run-report-disclosure run-execution-records">
+      <summary>Configuration and infrastructure evidence</summary>
+      <div className="rr-disclosure-body">
+        {manifest && !evidenceOnly && <TelemetryPolicy evidence={manifest.telemetry_policy} compact embedded />}
+        <dl className="manifest-definition-grid">
+          <div className="manifest-definition">
+            <dt>Record source</dt>
+            <dd>{manifest?.source === 'archive' ? 'Archived run manifest' : manifest ? 'Retained controller record' : 'Unavailable'}</dd>
+          </div>
+          <div className="manifest-definition">
+            <dt>Document generated</dt>
+            <dd>{executionDate(manifest?.generated_at)}</dd>
+          </div>
+          <div className="manifest-definition">
+            <dt>Configuration provenance</dt>
+            <dd>{facts.immutable ? 'Preserved (immutable)' : 'Mutable / unverified'}</dd>
+          </div>
+        </dl>
+        <p className="run-report-muted">Generation time is not the time the run was captured.</p>
+        {manifest ? (
+          <details className="manifest-json-details">
+            <summary>Raw manifest and captured infrastructure</summary>
+            <div className="manifest-json-toolbar">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => void copyManifestJson()}>Copy JSON</button>
+              {manifestCopyStatus && <span className="manifest-action-status">{manifestCopyStatus}</span>}
+            </div>
+            <pre>{manifestJson}</pre>
+          </details>
+        ) : <p className="run-report-muted">Manifest evidence is unavailable.</p>}
+      </div>
     </details>
   </>
 }

@@ -35,6 +35,8 @@ interface Props {
   /** The iteration to show; set by the chips, the form, or another panel. */
   target: IterationReplayTarget | null
   onTargetChange: (target: IterationReplayTarget) => void
+  /** Omit outer panel card and heading when embedded inside a RunReport disclosure. */
+  embedded?: boolean
 }
 
 type LoadState =
@@ -119,7 +121,7 @@ function NodeDrawer({ node, data, thinkGapMs }: { node: IterationWaterfallNode; 
 }
 
 /** R4: one VUser iteration rebuilt from the archive as a debug-style waterfall. */
-export default function IterationReplay({ testId, index, target, onTargetChange }: Props) {
+export default function IterationReplay({ testId, index, target, onTargetChange, embedded = false }: Props) {
   const api = useApi()
   const headingId = useId()
   const formId = useId()
@@ -170,15 +172,18 @@ export default function IterationReplay({ testId, index, target, onTargetChange 
   const span = index?.span
   const approximate = span?.percentile_quality ? ' (approximate)' : ''
 
-  return (
-    <section className="run-report-panel run-report-time-anatomy run-report-iteration-replay" data-report-focus="iteration-replay" aria-labelledby={headingId}>
-      <header className="rr-anatomy-header">
-        <h2 id={headingId}>Iteration replay</h2>
-        {hasIndex && span && span.samples > 0 && <p className="rr-anatomy-duration">
-          {formatCount(index?.iterations_total)} iterations from {formatCount(index?.identities)} {identityNoun(index)}{(index?.identities_evicted ?? 0) > 0 && ' (an evicted one that wrote again counts twice)'} · span P50 {formatAnatomyMs(span.p50_ms)}{approximate} · P95 {formatAnatomyMs(span.p95_ms)}{approximate} · max {formatAnatomyMs(span.max_ms)}
-          {(index?.partial_iterations ?? 0) > 0 && <> · span of {formatCount(span.samples)} whole iterations ({formatCount(index?.partial_iterations)} cut short by the test's stop or split are left out)</>}
-        </p>}
-      </header>
+  const content = (
+    <>
+      {embedded && <h2 id={headingId} className="sr-only">Iteration replay</h2>}
+      {(!embedded || (hasIndex && span && span.samples > 0)) && (
+        <header className="rr-anatomy-header">
+          {!embedded && <h2 id={headingId}>Iteration replay</h2>}
+          {hasIndex && span && span.samples > 0 && <p className="rr-anatomy-duration">
+            {formatCount(index?.iterations_total)} iterations from {formatCount(index?.identities)} {identityNoun(index)}{(index?.identities_evicted ?? 0) > 0 && ' (an evicted one that wrote again counts twice)'} · span P50 {formatAnatomyMs(span.p50_ms)}{approximate} · P95 {formatAnatomyMs(span.p95_ms)}{approximate} · max {formatAnatomyMs(span.max_ms)}
+            {(index?.partial_iterations ?? 0) > 0 && <> · span of {formatCount(span.samples)} whole iterations ({formatCount(index?.partial_iterations)} cut short by the test's stop or split are left out)</>}
+          </p>}
+        </header>
+      )}
       <p className="rr-anatomy-note">One VUser iteration rebuilt from the archived rows. Think time and pacing between transactions are not recorded, so they show as gaps.</p>
 
       {!index && <p className="rr-anatomy-callout">No iteration index in this report: the archive has no rows with a VUser iteration.</p>}
@@ -234,6 +239,16 @@ export default function IterationReplay({ testId, index, target, onTargetChange 
           emptyMessage="No rows in this iteration."
         />
       </>}
+    </>
+  )
+
+  return (
+    <section
+      className={embedded ? 'run-report-time-anatomy run-report-iteration-replay' : 'run-report-panel run-report-time-anatomy run-report-iteration-replay'}
+      data-report-focus="iteration-replay"
+      aria-labelledby={headingId}
+    >
+      {content}
     </section>
   )
 }

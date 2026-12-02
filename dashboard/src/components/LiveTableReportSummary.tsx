@@ -29,8 +29,13 @@ export function LiveTableOperationSummary({ stats }: { stats: LiveTableOperation
     {observed && <>
       <h4>Retained shared-data evidence</h4>
       <p>Waiting for shared data: {observed.wait_count} waits, {(observed.wait_total_ns / 1e6).toFixed(2)} ms total. This component includes waiting for fulfillment and settlement; it is separate from target response time.</p>
-      <p>Empty outcomes: {observed.empty_outcomes}. Capacity rejections: {observed.throttled}. Unknown operation outcomes: {observed.unknown_outcomes}, including {observed.unknown_pop_attempts} pop attempts. These do not establish whether the target processed a removed item.</p>
-      <p>Recovery observation gaps: {observed.recovery_gaps}. {observed.incomplete ? 'Observation coverage is incomplete; a checkpoint cannot retain observations made after it.' : 'No recovery observation gap recorded.'}{observed.dropped_events > 0 && <> {observed.dropped_events} older event groups omitted.</>}</p>
+      <dl className="live-table-stats">
+        <div><dt>Empty outcomes</dt><dd>{observed.empty_outcomes}</dd></div>
+        <div><dt>Capacity rejections</dt><dd>{observed.throttled}</dd></div>
+        <div><dt>Unknown operation outcomes</dt><dd>{observed.unknown_outcomes} ({observed.unknown_pop_attempts} pop attempts)</dd></div>
+        <div><dt>Recovery observation gaps</dt><dd>{observed.recovery_gaps}</dd></div>
+      </dl>
+      <p>Unknown outcomes do not establish whether the target processed a removed item. {observed.incomplete ? 'Observation coverage is incomplete; a checkpoint cannot retain observations made after it.' : 'No recovery observation gap recorded.'}{observed.dropped_events > 0 && <> {observed.dropped_events} older event groups omitted.</>}</p>
       {!!observed.events?.length && <ul aria-label="Shared-data event history">{observed.events.slice(0, 16).map((event, index) => <li key={index}>{event.kind.replace(/_/g, ' ')}: {event.count} occurrences, {new Date(event.first).toLocaleString()} to {new Date(event.last).toLocaleString()}</li>)}</ul>}
     </>}
   </>
@@ -38,7 +43,7 @@ export function LiveTableOperationSummary({ stats }: { stats: LiveTableOperation
 
 export default function LiveTableReportSummary({ tables, projectTables, projectId }: { tables?: RunArchiveLiveTableSummary[]; projectTables?: ProjectLiveTableRunReference[]; projectId?: string }) {
   if (!tables?.length && !projectTables?.length) return null
-  return <section className="report-section" aria-label="Live table run summary"><h2>Live data tables</h2>
+  return <section className="report-section run-report-panel" aria-label="Live table run summary"><h2>Live data tables</h2>
     <p>Retained metadata and finalization outcomes. Row values and lease capabilities are excluded.</p>
     <ProjectLiveTableReferences tables={projectTables} projectId={projectId} />
     {tables?.map(table => <article key={table.table_id}><h3>{table.alias}</h3>

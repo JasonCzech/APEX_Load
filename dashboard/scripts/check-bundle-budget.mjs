@@ -483,6 +483,15 @@ const mib = (value) => value * 1024 * 1024
 // Recalibrate aggregate JS/CSS totals to 12.70 MiB raw / 3.72 MiB gzip JS and
 // 1278 KiB raw / 243 KiB gzip CSS (~0.8%–0.9% headroom), and forbid
 // LoadImpactDistributionChart from Test execution.
+// 2026-12-02 Run Results accordion, disclosure & Lookup & forensics UX remediation:
+// unified 2-tier disclosure chrome (.run-report-disclosure/.run-report-subdisclosure),
+// responsive grids, Lookup & forensics form/table overhauls, and execution-path right-rail
+// topology inspection combined with origin/main 417acdaf9 (PR #494) measures
+// 12.61 MiB raw / 3.69 MiB gzip JS (421 .js files) and 1.25 MiB raw / 243.19 KiB gzip
+// CSS (110 .css files; largest gzip asset 35.85 KiB <= 38 KiB) while keeping
+// Initial shell (210.65 KiB <= 213.00 KiB), Scripts library (220.91 KiB <= 238.00 KiB),
+// and Test execution (519.54 KiB <= 520.00 KiB) within budget.
+// Recalibrate aggregate CSS totals to 1296 KiB raw / 246 KiB gzip (~1% headroom).
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
@@ -495,8 +504,8 @@ export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
     label: 'CSS',
     maxAssetBytes: kib(236),
     maxAssetGzipBytes: kib(38),
-    maxTotalBytes: kib(1278),
-    maxTotalGzipBytes: kib(243),
+    maxTotalBytes: kib(1296),
+    maxTotalGzipBytes: kib(246),
   }),
 })
 

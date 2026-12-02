@@ -183,90 +183,87 @@ export default function ResultsDetailsPanel({
       ? `/api/v1/library/results/${encodeURIComponent(imported.id)}/archive`
       : ''
     return (
-      <>
-        <div className="settings-companion-card">
-          <div className="settings-companion-card-header">
-            <div className="settings-companion-card-heading">
-              <h3 className="settings-companion-eyebrow">Imported result</h3>
-              <strong>{row.name}</strong>
-            </div>
-            <div className="settings-companion-badges">
-              <span className="script-health-token">Local</span>
-              <span className="protocol-badge">{imported.provider}</span>
-              <span className={`script-health-token ${resultSourceStatusTone(row.status)}`}>{row.status}</span>
-            </div>
+      <div className="settings-companion-card">
+        <div className="settings-companion-card-header">
+          <div className="settings-companion-card-heading">
+            <h3 className="settings-companion-eyebrow">Imported result</h3>
+            <strong>{row.name}</strong>
           </div>
+          <div className="settings-companion-badges">
+            <span className="script-health-token">Local</span>
+            <span className="protocol-badge">{imported.provider}</span>
+            <span className={`script-health-token ${resultSourceStatusTone(row.status)}`}>{row.status}</span>
+          </div>
+        </div>
 
-          <div className="settings-inline-actions">
-            {archiveHref && (
-              <DesktopApiResourceLink
-                className="btn btn-sm btn-primary"
-                href={archiveHref}
-                filename={`${imported.name || imported.id}-${imported.id}.zip`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Open archive
-              </DesktopApiResourceLink>
-            )}
-            {canManageTests && resolvedImportPushItem && onPushLocal && (
-              <button
-                type="button"
-                className="btn btn-sm btn-secondary"
-                disabled={transferDisabled}
-                title={transferTitle}
-                aria-describedby={transferDisabled && transferTitle ? `push-blocked-${imported.id}` : undefined}
-                onClick={() => onPushLocal(resolvedImportPushItem)}
-              >
-                Push
-              </button>
-            )}
-            {hostItem?.local_item_id && onCompareFederation && (
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => onCompareFederation(imported.id, hostItem)}>
-                Compare remote sync
-              </button>
-            )}
-          </div>
-          {canManageTests && resolvedImportPushItem && transferDisabled && transferTitle && (
-            <p id={`push-blocked-${imported.id}`} className="settings-help-copy">{transferTitle}</p>
+        <div className="settings-inline-actions">
+          {archiveHref && (
+            <DesktopApiResourceLink
+              className="btn btn-sm btn-primary"
+              href={archiveHref}
+              filename={`${imported.name || imported.id}-${imported.id}.zip`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open archive
+            </DesktopApiResourceLink>
           )}
-
-          <dl className="settings-help-kv">
-            <div>
-              <dt>Import ID</dt>
-              <dd>
-                <code>{imported.id}</code>{' '}
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => { void copyIdentifier(imported.id) }}>
-                  {copiedId === imported.id ? 'Copied' : 'Copy ID'}
-                </button>
-              </dd>
-            </div>
-            <div><dt>Provider</dt><dd>{imported.provider}</dd></div>
-            <div><dt>Origin</dt><dd>{imported.source || 'Uploaded bundle'}</dd></div>
-            <div><dt>Application</dt><dd>{applicationName || imported.application_id || 'Unassigned'}</dd></div>
-            <div><dt>Release</dt><dd>{releaseName || row.releaseName || imported.release_id || 'Unassigned'}</dd></div>
-            <div><dt>Peak VUsers</dt><dd>{row.totalVusers ?? 'Unknown'}</dd></div>
-            <div><dt>Archive</dt><dd>{row.archiveCount !== undefined ? `${row.archiveCount.toLocaleString()} transactions` : row.hasArchive ? 'Ready' : 'Unavailable'}</dd></div>
-            <div><dt>Content hash</dt><dd>{shortLibraryHash(imported.content_hash)}</dd></div>
-            <div><dt>Imported by</dt><dd><ActorAttributionValue actor={resolveCreatorAttribution(imported.activity, { createdAt: imported.created_at })} fallbackDate={imported.created_at} /></dd></div>
-            {importLastEditedBy && (
-              <div><dt>Last edited by</dt><dd><ActorAttributionValue actor={importLastEditedBy} /></dd></div>
-            )}
-            <div><dt>Sync status</dt><dd>{row.syncStatus}</dd></div>
-          </dl>
+          {canManageTests && resolvedImportPushItem && onPushLocal && (
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary"
+              disabled={transferDisabled}
+              title={transferTitle}
+              aria-describedby={transferDisabled && transferTitle ? `push-blocked-${imported.id}` : undefined}
+              onClick={() => onPushLocal(resolvedImportPushItem)}
+            >
+              Push
+            </button>
+          )}
+          {hostItem?.local_item_id && onCompareFederation && (
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => onCompareFederation(imported.id, hostItem)}>
+              Compare remote sync
+            </button>
+          )}
         </div>
+        {canManageTests && resolvedImportPushItem && transferDisabled && transferTitle && (
+          <p id={`push-blocked-${imported.id}`} className="settings-help-copy">{transferTitle}</p>
+        )}
 
-        <div className="settings-companion-card">
-          <ObjectHistory
-            key={imported.id}
-            compact
-            projectId={imported.project_id}
-            resourceType="external_result_import"
-            resourceId={imported.id}
-            activity={imported.activity}
-          />
-        </div>
-      </>
+        <dl className="settings-help-kv">
+          <div>
+            <dt>Import ID</dt>
+            <dd>
+              <code>{imported.id}</code>{' '}
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => { void copyIdentifier(imported.id) }}>
+                {copiedId === imported.id ? 'Copied' : 'Copy ID'}
+              </button>
+            </dd>
+          </div>
+          <div><dt>Provider</dt><dd>{imported.provider}</dd></div>
+          <div><dt>Origin</dt><dd>{imported.source || 'Uploaded bundle'}</dd></div>
+          <div><dt>Application</dt><dd>{applicationName || imported.application_id || 'Unassigned'}</dd></div>
+          <div><dt>Release</dt><dd>{releaseName || row.releaseName || imported.release_id || 'Unassigned'}</dd></div>
+          <div><dt>Peak VUsers</dt><dd>{row.totalVusers ?? 'Unknown'}</dd></div>
+          <div><dt>Archive</dt><dd>{row.archiveCount !== undefined ? `${row.archiveCount.toLocaleString()} transactions` : row.hasArchive ? 'Ready' : 'Unavailable'}</dd></div>
+          <div><dt>Content hash</dt><dd>{shortLibraryHash(imported.content_hash)}</dd></div>
+          <div><dt>Imported by</dt><dd><ActorAttributionValue actor={resolveCreatorAttribution(imported.activity, { createdAt: imported.created_at })} fallbackDate={imported.created_at} /></dd></div>
+          {importLastEditedBy && (
+            <div><dt>Last edited by</dt><dd><ActorAttributionValue actor={importLastEditedBy} /></dd></div>
+          )}
+          <div><dt>Sync status</dt><dd>{row.syncStatus}</dd></div>
+        </dl>
+        <ObjectHistory
+          key={imported.id}
+          compact
+          hideAttribution
+          railLayout
+          projectId={imported.project_id}
+          resourceType="external_result_import"
+          resourceId={imported.id}
+          activity={imported.activity}
+        />
+      </div>
     )
   }
 
@@ -665,6 +662,8 @@ export default function ResultsDetailsPanel({
         <ObjectHistory
           key={test.id}
           compact
+          hideAttribution
+          railLayout
           projectId={test.project_id}
           resourceType="test"
           resourceId={test.id}

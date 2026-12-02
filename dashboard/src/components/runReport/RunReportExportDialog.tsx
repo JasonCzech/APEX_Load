@@ -87,17 +87,19 @@ export default function RunReportExportDialog({
         </section>
 
         <div className="run-report-export-integrations">
-          <details>
-            <summary>Publish to Power BI</summary>
+          <details className="run-report-subdisclosure">
+            <summary><span className="rr-disclosure-title">Publish to Power BI</span></summary>
             <RunReportPowerBIPublish
+              embedded
               testId={testId}
               publish={publishPowerBI}
               getStatus={getPowerBIStatus}
             />
           </details>
-          <details>
-            <summary>Publish to Confluence</summary>
+          <details className="run-report-subdisclosure">
+            <summary><span className="rr-disclosure-title">Publish to Confluence</span></summary>
             <RunReportConfluencePublish
+              embedded
               testId={testId}
               canPublish={canPublishConfluence}
             />

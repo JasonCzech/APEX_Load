@@ -13,6 +13,7 @@ import AuraActionRollupTable from './AuraActionRollupTable'
 import BrowserVersionSkewTable from './BrowserVersionSkewTable'
 import BrowserEvidenceWithheldTable from './BrowserEvidenceWithheldTable'
 import BrowserIterationTable from './BrowserIterationTable'
+import './RunReportDisclosures.css'
 import SalesforceEPTTable from './SalesforceEPTTable'
 import AuraParityTable from './AuraParityTable'
 import BrowserDocumentEvidencePanel from './BrowserDocumentEvidencePanel'
@@ -100,6 +101,12 @@ interface Props {
   archivePopulation?: 'action' | 'transaction' | 'unknown'
   hideReportExports?: boolean
   deduplicateExecutionMetadata?: boolean
+  /** Omit outer card chrome and duplicate section titles when embedded inside a RunReport disclosure or section. */
+  embedded?: boolean
+  /** Omit the redundant primary action/transaction table when Performance already renders it above. */
+  omitPrimaryActionTable?: boolean
+  /** Optional bundle download callback included inside raw evidence exports. */
+  onDownloadBundle?: () => void
   view?: ArchiveView
   hasArchive: boolean
   test: TestSummary
@@ -153,6 +160,12 @@ interface Props {
   expandedArchiveEvent: string | null
   onExpandedArchiveEventChange: (value: string | null) => void
   onInspectEvent?: (event: TransactionEvent) => void
+  /** Currently inspected node or edge in the right rail. */
+  selectedAnalysisItem?: { kind: 'node' | 'edge'; id: string } | null
+  /** Selects an execution path graph node to inspect in the right rail. */
+  onSelectAnalysisNode?: (node: RunArchiveAnalysisNode) => void
+  /** Selects an execution path graph link to inspect in the right rail. */
+  onSelectAnalysisEdge?: (edge: RunArchiveAnalysisEdge) => void
 }
 
 function formatArchiveTimestamp(value?: string): string {
@@ -279,6 +292,29 @@ function formatClientMetricsBlock(metrics: NonNullable<TransactionEvent['client_
   return lines.length > 0 ? lines.join('\n') : 'No client metrics captured'
 }
 
+function renderArchiveMetricRows(block: string, emptyText?: string) {
+  if (!block || (emptyText && block === emptyText)) {
+    return <p className="archive-section-copy">{block || emptyText}</p>
+  }
+  const entries = block.split('\n').map(line => {
+    const idx = line.indexOf(': ')
+    return idx >= 0 ? ([line.slice(0, idx), line.slice(idx + 2)] as const) : ([line, ''] as const)
+  })
+  return (
+    <dl className="archive-compact-list">
+      {entries.map(([label, value], idx) => (
+        <div key={`${label}-${idx}`} className="archive-compact-row">
+          <dt>
+            {label}
+            {value && <span className="sr-only">: </span>}
+          </dt>
+          <dd>{value || MISSING_VALUE}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
 function formatServerTelemetryBlock(telemetry: NonNullable<TransactionEvent['server_telemetry']>): string {
   if (telemetry.grpc) return grpcDiagnosticLines(telemetry.grpc).join("\n")
   if (telemetry.websocket) return websocketDiagnosticLines(telemetry.websocket).join('\n')
@@ -380,9 +416,33 @@ function archiveAnalysisBaselineStats(runs: RunArchiveAnalysisStats[] = [], test
   return runs.find(run => run.run_id !== testID)
 }
 
-function formatArchiveAnalysisStats(stats?: RunArchiveAnalysisStats): string {
+function renderArchiveAnalysisStatsCell(stats?: RunArchiveAnalysisStats) {
   if (!stats) return MISSING_VALUE
-  return `${formatArchiveCount(stats.transactions)} tx · ${formatArchivePercent(stats.error_pct)} err · avg ${formatArchiveNumber(stats.avg_response_ms)} ms`
+  return (
+    <span className="archive-analysis-stats">
+      <strong>{formatArchiveCount(stats.transactions)} tx</strong>
+      <span> · </span>
+      <span className={(stats.errors || 0) > 0 ? 'error-cell' : 'cell-muted'}>{formatArchivePercent(stats.error_pct)} err</span>
+      <span> · </span>
+      <span>avg {formatArchiveNumber(stats.avg_response_ms)} ms</span>
+    </span>
+  )
+}
+
+function renderArchiveAnalysisIdentifier(label: string) {
+  const hashIdx = label.indexOf('#')
+  if (hashIdx > 0 && hashIdx < label.length - 1) {
+    const prefix = label.slice(0, hashIdx)
+    const suffix = label.slice(hashIdx + 1)
+    return (
+      <span className="archive-analysis-id" title={label}>
+        <strong className="archive-analysis-id-primary">{prefix}</strong>
+        <span className="sr-only">#</span>
+        <span className="archive-analysis-id-secondary">{suffix}</span>
+      </span>
+    )
+  }
+  return <span className="archive-analysis-id-clamp" title={label}>{label}</span>
 }
 
 function sortArchiveAnalysisNodes(nodes: RunArchiveAnalysisNode[], testID: string): RunArchiveAnalysisNode[] {
@@ -882,6 +942,9 @@ export default function TestExecutionArchive({
   view = 'all',
   hideReportExports = false,
   deduplicateExecutionMetadata = false,
+  embedded = false,
+  omitPrimaryActionTable = false,
+  onDownloadBundle,
   hasArchive,
   test,
   archiveError,
@@ -922,6 +985,9 @@ export default function TestExecutionArchive({
   expandedArchiveEvent,
   onExpandedArchiveEventChange,
   onInspectEvent,
+  selectedAnalysisItem = null,
+  onSelectAnalysisNode,
+  onSelectAnalysisEdge,
 }: Props) {
   const [copiedSection, setCopiedSection] = useState<string | null>(null)
   const [copyFailedSection, setCopyFailedSection] = useState<string | null>(null)
@@ -932,6 +998,10 @@ export default function TestExecutionArchive({
   // Runs with hundreds of transactions need a search in front of the picker.
   const [archiveActionQuery, setArchiveActionQuery] = useState('')
   const [summaryTimelineErrorsOnly, setSummaryTimelineErrorsOnly] = useState(false)
+  const [analysisSearch, setAnalysisSearch] = useState('')
+  const [analysisKindFilter, setAnalysisKindFilter] = useState('all')
+  const [analysisErrorsOnly, setAnalysisErrorsOnly] = useState(false)
+  const [analysisSubView, setAnalysisSubView] = useState<'both' | 'nodes' | 'links'>('both')
   const handleLoadMoreTransactions = useCallback(() => {
     onLoadMoreTransactions?.()
   }, [onLoadMoreTransactions])
@@ -997,6 +1067,33 @@ export default function TestExecutionArchive({
   }), [archiveAnalysis, test.id])
   const showArchiveAnalysis = archiveAnalysisLoading || Boolean(archiveAnalysis) || Boolean(archiveAnalysisError)
   const archiveAnalysisHasBaseline = Boolean(archiveAnalysis?.baseline_id)
+  const { analysisKinds, analysisHasErrors, filteredAnalysisNodes, filteredAnalysisEdges } = useMemo(() => {
+    const kinds = Array.from(new Set(archiveAnalysisNodes.map(node => node.kind))).sort()
+    const hasErrors = archiveAnalysisNodes.some(node => (archiveAnalysisCurrentStats(node.runs, test.id)?.errors || 0) > 0)
+      || archiveAnalysisEdges.some(edge => (archiveAnalysisCurrentStats(edge.runs, test.id)?.errors || 0) > 0)
+    const needle = analysisSearch.trim().toLowerCase()
+    const nodes = archiveAnalysisNodes.filter(node => {
+      if (analysisKindFilter !== 'all' && node.kind !== analysisKindFilter) return false
+      if (analysisErrorsOnly && (archiveAnalysisCurrentStats(node.runs, test.id)?.errors || 0) === 0) return false
+      if (!needle) return true
+      return node.label.toLowerCase().includes(needle) || formatArchiveAnalysisKind(node.kind).toLowerCase().includes(needle)
+    })
+    const edges = archiveAnalysisEdges.filter(edge => {
+      const fromNode = archiveAnalysisNodeByID.get(edge.from)
+      const toNode = archiveAnalysisNodeByID.get(edge.to)
+      if (analysisKindFilter !== 'all' && fromNode?.kind !== analysisKindFilter && toNode?.kind !== analysisKindFilter && edge.kind !== analysisKindFilter) {
+        return false
+      }
+      if (analysisErrorsOnly && (archiveAnalysisCurrentStats(edge.runs, test.id)?.errors || 0) === 0) return false
+      if (!needle) return true
+      return (
+        (fromNode?.label || edge.from).toLowerCase().includes(needle)
+        || (toNode?.label || edge.to).toLowerCase().includes(needle)
+        || formatArchiveAnalysisKind(edge.kind).toLowerCase().includes(needle)
+      )
+    })
+    return { analysisKinds: kinds, analysisHasErrors: hasErrors, filteredAnalysisNodes: nodes, filteredAnalysisEdges: edges }
+  }, [analysisErrorsOnly, analysisKindFilter, analysisSearch, archiveAnalysisEdges, archiveAnalysisNodeByID, archiveAnalysisNodes, test.id])
   const showAllViews = view === 'all'
   const showFullReportView = showAllViews || view === 'report'
   const showStandaloneReportSection = !showFullReportView
@@ -1050,7 +1147,7 @@ export default function TestExecutionArchive({
   }
 
   return (
-    <div className="archive-report-card">
+    <div className={embedded ? 'archive-report-embedded' : 'archive-report-card'}>
       <SnapshotFullDialog
         title={manualCopySection?.title ?? 'Full text'}
         open={manualCopySection !== null}
@@ -1090,7 +1187,15 @@ export default function TestExecutionArchive({
         <>
           {showReportProfilesView && (
             archiveReport.report_profiles?.length ? (
-              <details><summary>Export report — audience and format</summary><div className="archive-profile-grid">
+              <details className="run-report-subdisclosure">
+                <summary>
+                  <span className="rr-disclosure-title">Export report — audience and format</span>
+                  <span className="rr-disclosure-meta">
+                    <span className="rr-disclosure-pill muted">{archiveReport.report_profiles.length} profiles</span>
+                  </span>
+                </summary>
+                <div className="rr-disclosure-body">
+                  <div className="archive-profile-grid">
                 {archiveReport.report_profiles.map(profile => (
                   <div key={profile.id} className="archive-profile-card">
                     <div className="archive-profile-heading">
@@ -1128,7 +1233,9 @@ export default function TestExecutionArchive({
                     </div>
                   </div>
                 ))}
-              </div></details>
+                  </div>
+                </div>
+              </details>
             ) : showStandaloneReportSection ? (
               <p className="scenario-script-status">No report profiles are configured for this archive.</p>
             ) : null
@@ -1236,11 +1343,19 @@ export default function TestExecutionArchive({
                 ) : null
               )}
 
-              {showReportMetadataView && <TelemetryPolicy evidence={archiveReport.telemetry_policy} compact />}
+              {showReportMetadataView && <TelemetryPolicy evidence={archiveReport.telemetry_policy} compact={!deduplicateExecutionMetadata} />}
               {showReportMetadataView && <TelemetryPolicySegmentList segments={archiveReport.telemetry_policy_segments ?? test.telemetry_policy_segments} />}
               {showReportMetadataView && !deduplicateExecutionMetadata && <RunInputsSummary inputs={runInputs} headingLevel={3} className="archive-metadata-summary" />}
               {showReportMetadataView && <LiveTableReportSummary tables={archiveReport.manifest.provenance?.live_tables} projectTables={archiveReport.manifest.provenance?.project_live_tables} projectId={archiveReport.manifest.provenance?.project_id} />}
-              {showReportMetadataView && (
+              {showReportMetadataView && (() => {
+                const monitorRuleCount = archiveReport.manifest.monitor_rule_results?.length || 0
+                const monitorCoverageCount = archiveReport.manifest.monitor_coverage?.length || 0
+                const monitorDiagCount = archiveReport.monitor_diagnostics?.length || 0
+                const elkCount = archiveReport.elk_samples?.length || 0
+                const dynatraceCount = archiveReport.dynatrace_evidence?.length || 0
+                const hasMonitorEvidence = monitorRuleCount > 0 || elkCount > 0 || dynatraceCount > 0 || monitorDiagCount > 0 || monitorCoverageCount > 0
+                const monitorSourceCount = monitorCoverageCount + monitorRuleCount + elkCount + dynatraceCount
+                return (
                 <section className="archive-metadata-summary" aria-label="Archive metadata summary">
                   <div className="archive-metadata-grid">
                     {compactMetadataPanels.map(panel => (
@@ -1274,52 +1389,59 @@ export default function TestExecutionArchive({
                     </div>
                   )}
                   <details
-                    className="run-execution-records"
+                    className="run-report-subdisclosure run-execution-records"
                     data-report-focus="monitor-evidence"
-                    open={Boolean(
-                      (archiveReport.manifest.monitor_rule_results?.length || 0) > 0 ||
-                      (archiveReport.elk_samples?.length || 0) > 0 ||
-                      (archiveReport.dynatrace_evidence?.length || 0) > 0 ||
-                      (archiveReport.monitor_diagnostics?.length || 0) > 0 ||
-                      (archiveReport.manifest.monitor_coverage?.length || 0) > 0,
-                    )}
+                    open={hasMonitorEvidence}
                   >
-                    <summary>Monitor and observability evidence</summary>
-                    <MonitorRuleResults results={archiveReport.manifest.monitor_rule_results} />
-                    <PrometheusArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} />
-                    <ElasticArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} hideDuplicateFileDownloads={Boolean(archiveReport.manifest.monitor_coverage?.some(source => source.appdynamics || source.dynatrace) || (archiveReport.monitor_diagnostics || []).length > 0)} />
-                    <MonitorArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} />
-                    <CaptureArchiveSummary report={archiveReport} />
-                    {(archiveReport.elk_samples?.length || 0) > 0 && (
-                      <div className="advanced-group-table-wrap">
-                        <h3>Elastic evidence</h3>
-                        <p className="scenario-script-status">Bounded, deduplicated, redacted log samples captured during the run.</p>
-                        <table className="advanced-group-table">
-                          <thead><tr><th>Time</th><th>Level</th><th>Message</th><th>Trace</th></tr></thead>
-                          <tbody>{archiveReport.elk_samples?.map((sample, index) => (
-                            <tr key={sample.id || `${sample.timestamp}-${index}`}>
-                              <td>{sample.timestamp ? formatDateTime(sample.timestamp, { seconds: true }) : '—'}</td>
-                              <td>{sample.level || '—'}</td>
-                              <td>{sample.message || '—'}</td>
-                              <td>{sample.trace_id || '—'}</td>
-                            </tr>
-                          ))}</tbody>
-                        </table>
-                      </div>
-                    )}
-                    {(archiveReport.dynatrace_evidence?.length || 0) > 0 && (
-                      <div className="advanced-group-table-wrap">
-                        <h3>Dynatrace evidence</h3>
-                        <p className="scenario-script-status">Bounded, deduplicated, redacted problem summaries and Grail log samples captured during the run.</p>
-                        <table className="advanced-group-table">
-                          <thead><tr><th>Type</th><th>Time</th><th>Status</th><th>Summary</th><th>Correlation</th></tr></thead>
-                          <tbody>{archiveReport.dynatrace_evidence?.map((record, index) => <tr key={`${record.type}-${record.problem?.id || record.log?.trace_id || index}`}><td>{record.log ? 'Log sample' : record.problem ? 'Problem summary' : record.type}</td><td>{record.log?.timestamp ? formatDateTime(record.log.timestamp, { seconds: true }) : record.problem?.start_time ? formatDateTime(record.problem.start_time, { seconds: true }) : '—'}</td><td>{record.log?.status || record.problem?.severity || record.problem?.status || '—'}</td><td>{record.log?.message || record.problem?.title || '—'}</td><td>{record.log?.trace_id || record.problem?.affected_entity || '—'}</td></tr>)}</tbody>
-                        </table>
-                      </div>
-                    )}
+                    <summary>
+                      <span className="rr-disclosure-title">Monitor and observability evidence</span>
+                      <span className="rr-disclosure-meta">
+                        <span className={`rr-disclosure-pill ${hasMonitorEvidence ? 'success' : 'muted'}`}>
+                          {hasMonitorEvidence ? `${Math.max(1, monitorSourceCount)} items` : 'None captured'}
+                        </span>
+                      </span>
+                    </summary>
+                    <div className="rr-disclosure-body">
+                      {!hasMonitorEvidence && (
+                        <p className="archive-section-copy">No monitor rules, Prometheus, Elastic, Dynatrace, or packet-capture evidence was captured for this run.</p>
+                      )}
+                      <MonitorRuleResults results={archiveReport.manifest.monitor_rule_results} />
+                      <PrometheusArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} />
+                      <ElasticArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} hideDuplicateFileDownloads={Boolean(archiveReport.manifest.monitor_coverage?.some(source => source.appdynamics || source.dynatrace) || (archiveReport.monitor_diagnostics || []).length > 0)} />
+                      <MonitorArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} />
+                      <CaptureArchiveSummary report={archiveReport} />
+                      {(archiveReport.elk_samples?.length || 0) > 0 && (
+                        <div className="advanced-group-table-wrap">
+                          <h3>Elastic evidence</h3>
+                          <p className="scenario-script-status">Bounded, deduplicated, redacted log samples captured during the run.</p>
+                          <table className="advanced-group-table">
+                            <thead><tr><th>Time</th><th>Level</th><th>Message</th><th>Trace</th></tr></thead>
+                            <tbody>{archiveReport.elk_samples?.map((sample, index) => (
+                              <tr key={sample.id || `${sample.timestamp}-${index}`}>
+                                <td>{sample.timestamp ? formatDateTime(sample.timestamp, { seconds: true }) : '—'}</td>
+                                <td>{sample.level || '—'}</td>
+                                <td>{sample.message || '—'}</td>
+                                <td>{sample.trace_id || '—'}</td>
+                              </tr>
+                            ))}</tbody>
+                          </table>
+                        </div>
+                      )}
+                      {(archiveReport.dynatrace_evidence?.length || 0) > 0 && (
+                        <div className="advanced-group-table-wrap">
+                          <h3>Dynatrace evidence</h3>
+                          <p className="scenario-script-status">Bounded, deduplicated, redacted problem summaries and Grail log samples captured during the run.</p>
+                          <table className="advanced-group-table">
+                            <thead><tr><th>Type</th><th>Time</th><th>Status</th><th>Summary</th><th>Correlation</th></tr></thead>
+                            <tbody>{archiveReport.dynatrace_evidence?.map((record, index) => <tr key={`${record.type}-${record.problem?.id || record.log?.trace_id || index}`}><td>{record.log ? 'Log sample' : record.problem ? 'Problem summary' : record.type}</td><td>{record.log?.timestamp ? formatDateTime(record.log.timestamp, { seconds: true }) : record.problem?.start_time ? formatDateTime(record.problem.start_time, { seconds: true }) : '—'}</td><td>{record.log?.status || record.problem?.severity || record.problem?.status || '—'}</td><td>{record.log?.message || record.problem?.title || '—'}</td><td>{record.log?.trace_id || record.problem?.affected_entity || '—'}</td></tr>)}</tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
                   </details>
                 </section>
-              )}
+                )
+              })()}
             </>
           )}
 
@@ -1411,7 +1533,7 @@ export default function TestExecutionArchive({
             <>
               {archiveReport.browser_resources && archiveReport.browser_resources.length > 0 ? (
                 <BrowserResourceEvidence resources={archiveReport.browser_resources} />
-              ) : showStandaloneReportSection ? (
+              ) : showStandaloneReportSection && !embedded ? (
                 <p className="scenario-script-status">No resource preview was retained in this report.</p>
               ) : null}
               <ArchiveResourceInspectorDisclosure hasArchive={hasArchive} test={test} report={archiveReport} />
@@ -1420,6 +1542,21 @@ export default function TestExecutionArchive({
 
           {showReportAssetsView && (
             <div className="archive-artifact-row">
+              {(onDownloadBundle || hideReportExports) && (
+                <div className="archive-artifact-group">
+                  <span className="archive-artifact-label">Bundle &amp; report JSON</span>
+                  {onDownloadBundle && (
+                    <button className="btn btn-secondary btn-sm" type="button" onClick={onDownloadBundle}>
+                      Download evidence bundle
+                    </button>
+                  )}
+                  {hideReportExports && (
+                    <DesktopApiResourceLink className="btn btn-secondary btn-sm" href={buildArchiveReportHref(test.id, undefined, undefined, true)} filename={`${test.id}-report.json`}>
+                      Download report data JSON
+                    </DesktopApiResourceLink>
+                  )}
+                </div>
+              )}
               {archiveReport.manifest?.csv_exports?.map(exported => <div className="archive-artifact-group" key={`${exported.group}:${exported.id}`}><span className="archive-artifact-label">{exported.group} · {exported.rows} rows</span>{exported.status === 'complete' ? <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(exported.file_name)}>Download {exported.file_name}</button> : <p role="status">{exported.file_name}: incomplete — {exported.error}</p>}</div>)}
               {archiveReport.overview.browser && (
                 <div className="archive-artifact-group">
@@ -1465,7 +1602,6 @@ export default function TestExecutionArchive({
                 ))}
               </div>}
               <div className="archive-artifact-group">
-                {hideReportExports && <DesktopApiResourceLink className="btn btn-secondary btn-sm" href={buildArchiveReportHref(test.id, undefined, undefined, true)} filename={`${test.id}-report.json`}>Download report data JSON</DesktopApiResourceLink>}
                 <span className="archive-artifact-label">JSONL</span>
                 <button className="btn btn-secondary btn-sm" onClick={() => onDownloadArchiveArtifact(archiveReport.manifest.transactions_file || 'transactions.jsonl')}>
                   Download transactions JSONL
@@ -1498,7 +1634,7 @@ export default function TestExecutionArchive({
               <div className="tx-section archive-summary-section">
                 <div className="archive-section-header archive-section-header-stack">
                   <div>
-                    <h3 className="chart-title">Summary timeline</h3>
+                    {!embedded && <h3 className="chart-title">Summary timeline</h3>}
                     <p className="archive-section-copy">Archived interval snapshots for throughput, latency, and error progression across the run.</p>
                   </div>
                   <div className="archive-filter-bar">
@@ -1557,8 +1693,11 @@ export default function TestExecutionArchive({
                 <div className="tx-section archive-summary-section archive-analysis-section" data-testid="archive-analysis-section">
                   <div className="archive-section-header archive-section-header-stack">
                     <div>
-                      <h3 className="chart-title">Archive analysis</h3>
-                      <p className="archive-section-copy">Merged graph and filtered transaction path evidence from the archived run.</p>
+                      {!embedded && <h3 className="chart-title">Archive analysis</h3>}
+                      <p className="archive-section-copy">
+                        Merged graph and filtered transaction path evidence from the archived run.
+                        {onSelectAnalysisNode ? ' Select any node or link to inspect full identifiers and latency percentiles in Details.' : ''}
+                      </p>
                     </div>
                     <div className="archive-filter-bar">
                       {archiveAnalysis && (
@@ -1566,6 +1705,53 @@ export default function TestExecutionArchive({
                           <span className="archive-chip">{archiveAnalysis.graph.nodes.length} nodes</span>
                           <span className="archive-chip">{archiveAnalysis.graph.edges.length} link{archiveAnalysis.graph.edges.length === 1 ? '' : 's'}</span>
                           {archiveAnalysis.baseline_id && <span className="archive-chip">Baseline {archiveAnalysis.baseline_id}</span>}
+                        </>
+                      )}
+                      {(archiveAnalysisNodes.length > 0 || archiveAnalysisEdges.length > 0) && (
+                        <>
+                          <input
+                            className="archive-column-filter-input archive-analysis-search"
+                            type="search"
+                            autoComplete="off"
+                            placeholder="Filter nodes or links…"
+                            aria-label="Filter execution path nodes and links"
+                            value={analysisSearch}
+                            onChange={event => setAnalysisSearch(event.target.value)}
+                          />
+                          <select
+                            className="archive-filter-select"
+                            aria-label="Filter execution path by type"
+                            value={analysisKindFilter}
+                            onChange={event => setAnalysisKindFilter(event.target.value)}
+                          >
+                            <option value="all">All types</option>
+                            {analysisKinds.map(kind => (
+                              <option key={kind} value={kind}>{formatArchiveAnalysisKind(kind)}</option>
+                            ))}
+                          </select>
+                          {analysisHasErrors && (
+                            <label className="archive-checkbox">
+                              <input
+                                type="checkbox"
+                                checked={analysisErrorsOnly}
+                                onChange={event => setAnalysisErrorsOnly(event.target.checked)}
+                              />
+                              Errors only
+                            </label>
+                          )}
+                          <div className="archive-analysis-view-toggle" role="group" aria-label="Execution path tables">
+                            {(['both', 'nodes', 'links'] as const).map(mode => (
+                              <button
+                                key={mode}
+                                type="button"
+                                className={`btn btn-sm ${analysisSubView === mode ? 'btn-secondary' : 'btn-ghost'}`}
+                                aria-pressed={analysisSubView === mode}
+                                onClick={() => setAnalysisSubView(mode)}
+                              >
+                                {mode === 'both' ? 'Both' : mode === 'nodes' ? `Nodes (${filteredAnalysisNodes.length})` : `Links (${filteredAnalysisEdges.length})`}
+                              </button>
+                            ))}
+                          </div>
                         </>
                       )}
                     </div>
@@ -1580,77 +1766,143 @@ export default function TestExecutionArchive({
 
                   {archiveAnalysis && (archiveAnalysisNodes.length > 0 || archiveAnalysisEdges.length > 0) && (
                     <div className="archive-analysis-grid">
-                      <div className="archive-analysis-panel">
-                        <div className="archive-section-header archive-subsection-header">
-                          <div>
-                            <h3 className="chart-title">Graph nodes</h3>
+                      {analysisSubView !== 'links' && (
+                        <div className="archive-analysis-panel">
+                          <div className="archive-section-header archive-subsection-header">
+                            <div>
+                              <h3 className="chart-title">Graph nodes</h3>
+                            </div>
                           </div>
-                        </div>
-                        <div className="table-viewport-wrap">
-                          <table className="tx-table archive-analysis-table" data-testid="archive-analysis-nodes" data-table-pagination="off">
-                            <thead>
-                              <tr>
-                                <th>Type</th>
-                                <th>Node</th>
-                                <th>Current</th>
-                                {archiveAnalysisHasBaseline && <th>Baseline</th>}
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {archiveAnalysisNodes.map(node => {
-                                const currentStats = archiveAnalysisCurrentStats(node.runs, test.id)
-                                const baselineStats = archiveAnalysisBaselineStats(node.runs, test.id)
-                                return (
-                                  <tr key={node.id}>
-                                    <td><span className="archive-analysis-kind">{formatArchiveAnalysisKind(node.kind)}</span></td>
-                                    <td className="tx-name">{node.label}</td>
-                                    <td>{formatArchiveAnalysisStats(currentStats)}</td>
-                                    {archiveAnalysisHasBaseline && <td>{formatArchiveAnalysisStats(baselineStats)}</td>}
+                          {filteredAnalysisNodes.length === 0 ? (
+                            <p className="scenario-script-status">No graph nodes match the current filters.</p>
+                          ) : (
+                            <div className="table-viewport-wrap">
+                              <table className={`tx-table archive-analysis-table${archiveAnalysisHasBaseline ? ' has-baseline' : ''}`} data-testid="archive-analysis-nodes" data-table-pagination="off">
+                                <colgroup>
+                                  <col className="archive-analysis-col-kind" />
+                                  <col className="archive-analysis-col-label" />
+                                  <col className="archive-analysis-col-stats" />
+                                  {archiveAnalysisHasBaseline && <col className="archive-analysis-col-stats" />}
+                                </colgroup>
+                                <thead>
+                                  <tr>
+                                    <th scope="col">Type</th>
+                                    <th scope="col">Node</th>
+                                    <th scope="col" className="archive-analysis-stats-cell">Current</th>
+                                    {archiveAnalysisHasBaseline && <th scope="col" className="archive-analysis-stats-cell">Baseline</th>}
                                   </tr>
-                                )
-                              })}
-                            </tbody>
-                          </table>
+                                </thead>
+                                <tbody>
+                                  {filteredAnalysisNodes.map(node => {
+                                    const currentStats = archiveAnalysisCurrentStats(node.runs, test.id)
+                                    const baselineStats = archiveAnalysisBaselineStats(node.runs, test.id)
+                                    const isSelected = selectedAnalysisItem?.kind === 'node' && selectedAnalysisItem.id === node.id
+                                    const selectable = Boolean(onSelectAnalysisNode)
+                                    return (
+                                      <tr
+                                        key={node.id}
+                                        className={[selectable && 'archive-analysis-row-interactive', isSelected && 'is-selected'].filter(Boolean).join(' ')}
+                                        onClick={selectable ? event => {
+                                          if ((event.target as HTMLElement).closest('button, a')) return
+                                          onSelectAnalysisNode?.(node)
+                                        } : undefined}
+                                      >
+                                        <td><span className="archive-analysis-kind">{formatArchiveAnalysisKind(node.kind)}</span></td>
+                                        <td className="tx-name">
+                                          {selectable ? (
+                                            <button
+                                              type="button"
+                                              className="archive-analysis-row-select-btn"
+                                              aria-pressed={isSelected}
+                                              onClick={() => onSelectAnalysisNode?.(node)}
+                                            >
+                                              {renderArchiveAnalysisIdentifier(node.label)}
+                                            </button>
+                                          ) : renderArchiveAnalysisIdentifier(node.label)}
+                                        </td>
+                                        <td className="archive-analysis-stats-cell">{renderArchiveAnalysisStatsCell(currentStats)}</td>
+                                        {archiveAnalysisHasBaseline && <td className="archive-analysis-stats-cell">{renderArchiveAnalysisStatsCell(baselineStats)}</td>}
+                                      </tr>
+                                    )
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
                         </div>
-                      </div>
+                      )}
 
-                      <div className="archive-analysis-panel">
-                        <div className="archive-section-header archive-subsection-header">
-                          <div>
-                            <h3 className="chart-title">Graph links</h3>
+                      {analysisSubView !== 'nodes' && (
+                        <div className="archive-analysis-panel">
+                          <div className="archive-section-header archive-subsection-header">
+                            <div>
+                              <h3 className="chart-title">Graph links</h3>
+                            </div>
                           </div>
-                        </div>
-                        <div className="table-viewport-wrap">
-                          <table className="tx-table archive-analysis-table" data-testid="archive-analysis-edges" data-table-pagination="off">
-                            <thead>
-                              <tr>
-                                <th>Link</th>
-                                <th>From</th>
-                                <th>To</th>
-                                <th>Current</th>
-                                {archiveAnalysisHasBaseline && <th>Baseline</th>}
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {archiveAnalysisEdges.map(edge => {
-                                const currentStats = archiveAnalysisCurrentStats(edge.runs, test.id)
-                                const baselineStats = archiveAnalysisBaselineStats(edge.runs, test.id)
-                                const fromNode = archiveAnalysisNodeByID.get(edge.from)
-                                const toNode = archiveAnalysisNodeByID.get(edge.to)
-                                return (
-                                  <tr key={edge.id}>
-                                    <td><span className="archive-analysis-kind">{formatArchiveAnalysisKind(edge.kind)}</span></td>
-                                    <td className="tx-name">{fromNode?.label || edge.from}</td>
-                                    <td className="tx-name">{toNode?.label || edge.to}</td>
-                                    <td>{formatArchiveAnalysisStats(currentStats)}</td>
-                                    {archiveAnalysisHasBaseline && <td>{formatArchiveAnalysisStats(baselineStats)}</td>}
+                          {filteredAnalysisEdges.length === 0 ? (
+                            <p className="scenario-script-status">No graph links match the current filters.</p>
+                          ) : (
+                            <div className="table-viewport-wrap">
+                              <table className={`tx-table archive-analysis-table${archiveAnalysisHasBaseline ? ' has-baseline' : ''}`} data-testid="archive-analysis-edges" data-table-pagination="off">
+                                <colgroup>
+                                  <col className="archive-analysis-col-edge-kind" />
+                                  <col className="archive-analysis-col-endpoint" />
+                                  <col className="archive-analysis-col-endpoint" />
+                                  <col className="archive-analysis-col-stats" />
+                                  {archiveAnalysisHasBaseline && <col className="archive-analysis-col-stats" />}
+                                </colgroup>
+                                <thead>
+                                  <tr>
+                                    <th scope="col">Link</th>
+                                    <th scope="col">From</th>
+                                    <th scope="col">To</th>
+                                    <th scope="col" className="archive-analysis-stats-cell">Current</th>
+                                    {archiveAnalysisHasBaseline && <th scope="col" className="archive-analysis-stats-cell">Baseline</th>}
                                   </tr>
-                                )
-                              })}
-                            </tbody>
-                          </table>
+                                </thead>
+                                <tbody>
+                                  {filteredAnalysisEdges.map(edge => {
+                                    const currentStats = archiveAnalysisCurrentStats(edge.runs, test.id)
+                                    const baselineStats = archiveAnalysisBaselineStats(edge.runs, test.id)
+                                    const fromNode = archiveAnalysisNodeByID.get(edge.from)
+                                    const toNode = archiveAnalysisNodeByID.get(edge.to)
+                                    const isSelected = selectedAnalysisItem?.kind === 'edge' && selectedAnalysisItem.id === edge.id
+                                    const selectable = Boolean(onSelectAnalysisEdge)
+                                    return (
+                                      <tr
+                                        key={edge.id}
+                                        className={[selectable && 'archive-analysis-row-interactive', isSelected && 'is-selected'].filter(Boolean).join(' ')}
+                                        onClick={selectable ? event => {
+                                          if ((event.target as HTMLElement).closest('button, a')) return
+                                          onSelectAnalysisEdge?.(edge)
+                                        } : undefined}
+                                      >
+                                        <td><span className="archive-analysis-kind">{formatArchiveAnalysisKind(edge.kind)}</span></td>
+                                        <td className="tx-name">
+                                          {selectable ? (
+                                            <button
+                                              type="button"
+                                              className="archive-analysis-row-select-btn"
+                                              aria-pressed={isSelected}
+                                              aria-label={`${formatArchiveAnalysisKind(edge.kind)}: ${fromNode?.label || edge.from} to ${toNode?.label || edge.to}`}
+                                              onClick={() => onSelectAnalysisEdge?.(edge)}
+                                            >
+                                              {renderArchiveAnalysisIdentifier(fromNode?.label || edge.from)}
+                                            </button>
+                                          ) : renderArchiveAnalysisIdentifier(fromNode?.label || edge.from)}
+                                        </td>
+                                        <td className="tx-name">{renderArchiveAnalysisIdentifier(toNode?.label || edge.to)}</td>
+                                        <td className="archive-analysis-stats-cell">{renderArchiveAnalysisStatsCell(currentStats)}</td>
+                                        {archiveAnalysisHasBaseline && <td className="archive-analysis-stats-cell">{renderArchiveAnalysisStatsCell(baselineStats)}</td>}
+                                      </tr>
+                                    )
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
                         </div>
-                      </div>
+                      )}
                     </div>
                   )}
 
@@ -1704,46 +1956,50 @@ export default function TestExecutionArchive({
             <div className={`archive-report-layout ${showActionSummaryView && showTransactionsView ? '' : 'single-view'}`}>
               {showActionSummaryView && (
                 <div className="tx-section archive-action-section">
-              <div className="archive-section-header">
-                <div>
-                  <h3 className="chart-title">{archivePopulation === 'transaction' ? 'Named transaction summary' : archivePopulation === 'unknown' ? 'Unclassified record summary' : 'Action summary'}</h3>
-                  <p className="archive-section-copy">Archived {archivePopulation === 'transaction' ? 'named transaction' : archivePopulation === 'unknown' ? 'unclassified record' : 'request / action'} totals · {archiveActionEntries.length.toLocaleString()} {archivePopulation === 'transaction' ? (archiveActionEntries.length === 1 ? 'transaction' : 'transactions') : archivePopulation === 'unknown' ? (archiveActionEntries.length === 1 ? 'record name' : 'record names') : (archiveActionEntries.length === 1 ? 'action' : 'actions')}.</p>
-                </div>
-              </div>
-              <div className="table-viewport-wrap">
-                <table className="tx-table" data-table-pagination="off">
-                  <thead>
-                    <tr>
-                      <th>Action</th>
-                      <th>Count</th>
-                      <th>Error count</th>
-                      <th>Error rate</th>
-                      <th>Avg (ms)</th>
-                      <th>P50 (ms)</th>
-                      <th>P90 (ms)</th>
-                      <th>P95 (ms)</th>
-                      <th>P99 (ms)</th>
-                      <th>Max (ms)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {archiveActionEntries.map(([name, stats]) => (
-                      <tr key={name}>
-                        <td className="tx-name">{name}</td>
-                        <td>{formatArchiveCount(stats.transactions)}</td>
-                        <td className={(stats.errors || 0) > 0 ? 'error-cell' : ''}>{formatArchiveCount(stats.errors)}</td>
-                        <td>{formatArchivePercent(stats.error_pct)}</td>
-                        <td>{formatMsValue(stats.avg_response_ms)}</td>
-                        <td><PercentileQualityMark quality={stats.percentile_quality} value={stats.p50_ms} />{formatMsValue(stats.p50_ms)}</td>
-                        <td><PercentileQualityMark quality={stats.percentile_quality} value={stats.p90_ms} />{formatMsValue(stats.p90_ms)}</td>
-                        <td><PercentileQualityMark quality={stats.percentile_quality} value={stats.p95_ms} />{formatMsValue(stats.p95_ms)}</td>
-                        <td><PercentileQualityMark quality={stats.percentile_quality} value={stats.p99_ms} />{formatMsValue(stats.p99_ms)}</td>
-                        <td>{formatMsValue(stats.max_response_ms)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              {!omitPrimaryActionTable && (
+                <>
+                  <div className="archive-section-header">
+                    <div>
+                      <h3 className="chart-title">{archivePopulation === 'transaction' ? 'Named transaction summary' : archivePopulation === 'unknown' ? 'Unclassified record summary' : 'Action summary'}</h3>
+                      <p className="archive-section-copy">Archived {archivePopulation === 'transaction' ? 'named transaction' : archivePopulation === 'unknown' ? 'unclassified record' : 'request / action'} totals · {archiveActionEntries.length.toLocaleString()} {archivePopulation === 'transaction' ? (archiveActionEntries.length === 1 ? 'transaction' : 'transactions') : archivePopulation === 'unknown' ? (archiveActionEntries.length === 1 ? 'record name' : 'record names') : (archiveActionEntries.length === 1 ? 'action' : 'actions')}.</p>
+                    </div>
+                  </div>
+                  <div className="table-viewport-wrap">
+                    <table className="tx-table" data-table-pagination="off">
+                      <thead>
+                        <tr>
+                          <th>Action</th>
+                          <th>Count</th>
+                          <th>Error count</th>
+                          <th>Error rate</th>
+                          <th>Avg (ms)</th>
+                          <th>P50 (ms)</th>
+                          <th>P90 (ms)</th>
+                          <th>P95 (ms)</th>
+                          <th>P99 (ms)</th>
+                          <th>Max (ms)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {archiveActionEntries.map(([name, stats]) => (
+                          <tr key={name}>
+                            <td className="tx-name">{name}</td>
+                            <td>{formatArchiveCount(stats.transactions)}</td>
+                            <td className={(stats.errors || 0) > 0 ? 'error-cell' : ''}>{formatArchiveCount(stats.errors)}</td>
+                            <td>{formatArchivePercent(stats.error_pct)}</td>
+                            <td>{formatMsValue(stats.avg_response_ms)}</td>
+                            <td><PercentileQualityMark quality={stats.percentile_quality} value={stats.p50_ms} />{formatMsValue(stats.p50_ms)}</td>
+                            <td><PercentileQualityMark quality={stats.percentile_quality} value={stats.p90_ms} />{formatMsValue(stats.p90_ms)}</td>
+                            <td><PercentileQualityMark quality={stats.percentile_quality} value={stats.p95_ms} />{formatMsValue(stats.p95_ms)}</td>
+                            <td><PercentileQualityMark quality={stats.percentile_quality} value={stats.p99_ms} />{formatMsValue(stats.p99_ms)}</td>
+                            <td>{formatMsValue(stats.max_response_ms)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
 
               {archivePopulation !== 'transaction' && soapOperationEntries.length > 0 && (
                 <>
@@ -2020,6 +2276,9 @@ export default function TestExecutionArchive({
                     value={selectedArchiveAction}
                     onChange={(event) => onSelectedArchiveActionChange(event.target.value)}
                   >
+                    {archiveActionEntries.length > 0 && (
+                      <option value="">All {archivePopulation === 'transaction' ? 'named transactions' : 'actions'}</option>
+                    )}
                     {archiveActionEntries
                       .filter(([name]) => name === selectedArchiveAction || !archiveActionQuery.trim() || name.toLowerCase().includes(archiveActionQuery.trim().toLowerCase()))
                       .map(([name]) => (
@@ -2244,7 +2503,9 @@ export default function TestExecutionArchive({
                               <td>
                                 {hasInspectDetails ? (
                                   <button
+                                    type="button"
                                     className="btn btn-sm btn-secondary archive-detail-toggle"
+                                    aria-expanded={isExpanded}
                                     onClick={() => {
                                       onInspectEvent?.(event)
                                       onExpandedArchiveEventChange(isExpanded ? null : rowKey)
@@ -2303,11 +2564,11 @@ export default function TestExecutionArchive({
                                         <span className="scenario-script-detail-label">Client metrics</span>
                                       </div>
                                       <span className="scenario-script-detail-value">{event.client_metrics.device_profile || 'browser'} · {formatDevicePlatformLabel(event.client_metrics.device_platform)} · {formatBrowserEngineLabel(event.client_metrics.browser_engine)} · {event.client_metrics.device_tier || 'unknown'} tier</span>
-                                      <pre className="archive-event-detail-pre">{formatClientMetricsBlock(event.client_metrics)}</pre>
+                                      {renderArchiveMetricRows(formatClientMetricsBlock(event.client_metrics), 'No client metrics captured')}
                                       {browserWaterfall && (
                                         <>
                                           <span className="scenario-script-detail-label">Navigation waterfall</span>
-                                          <pre className="archive-event-detail-pre">{browserWaterfall}</pre>
+                                          {renderArchiveMetricRows(browserWaterfall)}
                                         </>
                                       )}
                                     </div>

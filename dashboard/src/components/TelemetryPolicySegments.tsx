@@ -7,6 +7,7 @@ import TelemetryPolicySelect from './TelemetryPolicySelect'
 import { sendingChanges, unansweredChanges } from './telemetryBudgetChangeState'
 import { TELEMETRY_POLICY_PROJECT_DEFAULT } from './telemetryAcceptanceChoice'
 import { telemetryPolicySegmentLabel, telemetryPolicySegmentsView, type TelemetryPolicySegmentsView } from './telemetryPolicyModel'
+import './RunReportDisclosures.css'
 
 // TEL-B: a running test's telemetry budget policy changes by appending a
 // segment. Each segment classifies the live intervals wholly after its
@@ -39,7 +40,7 @@ export function TelemetryPolicySegmentList({ segments }: { segments?: unknown })
   }, [key])
   if (key === '') return null
   const view = verified && verified.key === key ? verified.view : { reason: 'Verifying the retained policy digests…' }
-  return <section className="goal-status-card telemetry-policy-segments-card run-report-panel" aria-label="Telemetry policy segments" data-testid="telemetry-policy-segments">
+  return <section className="run-report-panel telemetry-policy-segments-card" aria-label="Telemetry policy segments" data-testid="telemetry-policy-segments">
     <h3>Telemetry policy segments</h3>
     <p>This run's telemetry budget policy changed while it ran. Each segment classifies the intervals after it took effect; an interval a change fell inside, or classified while the run's segments could not be read, belongs to no segment: its budgets are not judged, though what no policy decides (losses, gaps, transaction, broker and throttling samples) still is.</p>
     {view.segments ? <div className="run-report-table-wrap"><table className="run-report-table" data-table-pagination="off">

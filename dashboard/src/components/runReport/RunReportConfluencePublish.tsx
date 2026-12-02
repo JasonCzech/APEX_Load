@@ -4,7 +4,7 @@ import { useConfluenceApi, type ConfluenceConnection, type ConfluencePublication
 import { getErrorMessage } from '../../utils/errorUtils'
 import { settingsHref } from '../settingsNavigation'
 
-export default function RunReportConfluencePublish({testId,canPublish = false}:{testId:string;canPublish?:boolean}) {
+export default function RunReportConfluencePublish({ testId, canPublish = false, embedded = false }: { testId: string; canPublish?: boolean; embedded?: boolean }) {
   const api=useConfluenceApi()
   const [connections,setConnections]=useState<ConfluenceConnection[]>([])
   const [publications,setPublications]=useState<ConfluencePublication[]>([])
@@ -19,8 +19,9 @@ export default function RunReportConfluencePublish({testId,canPublish = false}:{
   },[api,testId])
   useEffect(() => {void refresh()},[refresh])
   if (loading) return <p role="status">Loading Confluence publishing…</p>
-  return <section className="run-report-panel run-report-export" aria-label="Confluence publishing">
-    <h2>Confluence</h2><p>Publish this run’s outcome, key metrics, and transaction summary to a page beneath the configured parent page.</p>
+  return <section className={embedded ? 'run-report-export' : 'run-report-panel run-report-export'} aria-label="Confluence publishing">
+    {!embedded && <h2>Confluence</h2>}
+    <p className={embedded ? 'run-report-muted' : undefined}>Publish this run’s outcome, key metrics, and transaction summary to a page beneath the configured parent page.</p>
     {connections.length===0 && <p>No enabled Confluence connection is available for this project. Configure one in <a href={settingsHref('confluence')}>Settings › Confluence</a>.</p>}
     {connections.length>0 && !canPublish && <p>Project editor access is required to publish.</p>}
     {connections.length>0 && canPublish && <div className="run-report-export-actions"><label>Connection <select aria-label="Confluence connection" value={selected} onChange={event => setSelected(event.target.value)}>{connections.map(connection => <option key={connection.id} value={connection.id}>{connection.name}</option>)}</select></label><button type="button" className="btn btn-sm btn-secondary" disabled={busy || !selected} onClick={async () => {setBusy(true);setError('');try {await api.publishRunToConfluence(testId,selected);await refresh()} catch(cause) {setError(getErrorMessage(cause,'Confluence publish failed'));await refresh()} finally {setBusy(false)}}}>{busy?'Publishing…':publications.some(p => p.connection_id===selected && p.status==='complete')?'Update Confluence page':'Publish to Confluence'}</button></div>}

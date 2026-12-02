@@ -97,7 +97,7 @@ function LiveTableFinalization({ testId, projectId, table, onSaved }: { testId: 
 
 export default function LiveTablesPanel({ testId, projectId, returnTo }: { testId: string; projectId?: string; returnTo?: string }) {
   const { current, error, connectionState, retry } = useLiveTablesSnapshot(testId)
-  return <section className="live-tables-panel" aria-label="Live data tables">
+  return <section className="live-tables-panel run-report-panel" aria-label="Live data tables">
     <div className="section-header"><h2>Live data tables</h2><button type="button" className="btn btn-secondary" onClick={retry}>Refresh tables</button></div>
     <p>Run tables share runtime data within this run. Project table references identify data shared across runs. Live notifications refresh counts, with a 2-second refresh to recover missed updates.</p>
     <p role="status">{connectionState === 'connected' ? 'Live updates connected.' : connectionState === 'connecting' ? 'Connecting live updates. Counts may be stale until refreshed.' : 'Reconnecting live updates. Counts may be stale; previous row previews have been cleared.'}{current?.updatedAt && <> Last sampled: <time dateTime={current.updatedAt}>{new Date(current.updatedAt).toLocaleTimeString()}</time>.</>}</p>

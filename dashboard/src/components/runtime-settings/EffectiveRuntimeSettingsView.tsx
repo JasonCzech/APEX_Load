@@ -42,6 +42,8 @@ export interface EffectiveRuntimeSettingsViewProps {
   title?: string
   /** The title's heading level (default 4); group and category headings follow it. */
   headingLevel?: HeadingLevel
+  /** Omits the outer heading when an enclosing disclosure summary already names the block. */
+  hideTitle?: boolean
   /**
    * Paths a surface already shows beside the view (the queued preview's cards); their
    * entries are left out so each setting reads once.
@@ -207,7 +209,7 @@ function withEverySetting(shown: readonly EffectiveRuntimeCategory[], full: Effe
   return [...categories.values()].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
 }
 
-export function EffectiveRuntimeSettingsView({ groups, scenarioRow, scenarioRowLabel = RUNTIME_VALUE_PROVENANCE_LABELS.scenario_default, showGroupNames = true, title, headingLevel = 4, omitPaths, showAllToggle = false }: EffectiveRuntimeSettingsViewProps) {
+export function EffectiveRuntimeSettingsView({ groups, scenarioRow, scenarioRowLabel = RUNTIME_VALUE_PROVENANCE_LABELS.scenario_default, showGroupNames = true, title, hideTitle = false, headingLevel = 4, omitPaths, showAllToggle = false }: EffectiveRuntimeSettingsViewProps) {
   const [showAll, setShowAll] = useState(false)
   // Reused across renders while the stored rows are the same objects (effectiveRuntimeSummaryFor).
   const omit = new Set(omitPaths ?? [])
@@ -233,7 +235,7 @@ export function EffectiveRuntimeSettingsView({ groups, scenarioRow, scenarioRowL
 
   return (
     <div className="effective-runtime-settings" data-testid="effective-runtime-settings">
-      <Heading level={headingLevel}>{heading}</Heading>
+      {!hideTitle && <Heading level={headingLevel}>{heading}</Heading>}
       {showAllToggle && groups.length > 0 && (
         <label className="checkbox-label effective-runtime-show-all">
           <input type="checkbox" checked={showAll} onChange={event => setShowAll(event.target.checked)} data-testid="effective-runtime-show-all" />

@@ -20,14 +20,46 @@
   color: var(--text-secondary);
 }
 details.effective-runtime-group > summary {
+  list-style: none;
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   cursor: pointer;
 }
+details.effective-runtime-group > summary::-webkit-details-marker {
+  display: none;
+}
+details.effective-runtime-group > summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-right: 2px solid var(--text-secondary);
+  border-bottom: 2px solid var(--text-secondary);
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+}
+details.effective-runtime-group[open] > summary::before {
+  transform: rotate(45deg);
+}
 details.effective-runtime-group > summary .effective-runtime-group-name {
   display: inline;
+}
+.effective-runtime-show-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: auto;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.effective-runtime-show-all input {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
 }
 .effective-runtime-override-count {
   font-size: 12px;

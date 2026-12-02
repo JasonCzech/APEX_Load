@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, type ReactNode } from 'react'
+import { act, StrictMode, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MetricsHistoryPoint, TestSummary } from '../../types'
@@ -24,7 +24,7 @@ vi.mock('recharts', () => ({
 vi.mock('../SeriesChartExport', () => ({
   default: ({ rows, children }: { rows: Array<Record<string, unknown>>; children?: ReactNode }) => { captured.exportRows = rows; return <div>{children}</div> },
 }))
-vi.mock('../TelemetryPolicy', () => ({ default: () => <section aria-label="Telemetry budget policy" /> }))
+vi.mock('../TelemetryPolicy', () => ({ default: ({ embedded }: { embedded?: boolean }) => <section aria-label="Telemetry budget policy" data-embedded={embedded ? 'true' : undefined} /> }))
 vi.mock('../TelemetryAcceptanceVerdict', () => ({ default: () => null }))
 
 const START = Date.parse('2026-10-11T22:00:00Z')
@@ -322,6 +322,9 @@ describe('RunExecutionDetails load timeline', () => {
     const disclosures = container.querySelectorAll<HTMLDetailsElement>('details.run-execution-group-details')
     expect(disclosures).toHaveLength(2)
     expect(disclosures[0].open).toBe(false)
+    expect(disclosures[0].querySelector('.rr-disclosure-title')?.textContent).toBe('Effective runtime settings (Group A)')
+    expect(disclosures[0].querySelector('.rr-disclosure-pill')?.textContent).toBe('Script defaults')
+    expect(disclosures[0].querySelector('[data-testid="effective-runtime-settings"] h4')).toBeNull()
 
     const jumpButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.run-execution-groups button')).filter(btn => btn.textContent === 'Runtime settings')
     await act(async () => jumpButtons[0].click())
@@ -331,5 +334,53 @@ describe('RunExecutionDetails load timeline', () => {
     expect(scriptLink.getAttribute('href')).toContain('returnTo=')
     await act(async () => scriptLink.click())
     expect(onEditScript).toHaveBeenCalledWith('script-a', 'proj-1', '#/report/run-1?section=execution')
+  })
+
+  it('deduplicates manifest warnings, embeds telemetry policy in evidence disclosure, and copies raw manifest JSON', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const withArchiveDuplicate = {
+      ...(manifestModel as object),
+      manifest: {
+        source: 'archive',
+        generated_at: '2026-10-11T22:05:00Z',
+        telemetry_policy: {},
+        runtime_changes: [],
+        warnings: ['Unique manifest warning'],
+      },
+    } as never
+    const changed = { ...run, telemetry_policy_segments: [{ sequence: 1 }, { sequence: 2 }] } as unknown as TestSummary
+    await act(async () => root.render(
+      <StrictMode>
+        <RunExecutionDetails test={changed} report={null} history={[]} omitTelemetryDuplicate manifestModel={withArchiveDuplicate} />
+      </StrictMode>,
+    ))
+
+    expect(container.querySelector('[data-testid="telemetry-policy-segments"]')).toBeNull()
+    const policy = container.querySelector('[aria-label="Telemetry budget policy"]')
+    expect(policy?.getAttribute('data-embedded')).toBe('true')
+    const recordsDetails = policy?.closest('details.run-execution-records')
+    expect(recordsDetails?.querySelector('summary')?.textContent).toBe('Configuration and infrastructure evidence')
+    expect(Array.from(recordsDetails?.querySelectorAll('.rr-disclosure-body > p') || []).some(p => p.textContent?.includes('Unique manifest warning'))).toBe(false)
+    expect(container.querySelector('[aria-label="Configuration data quality"]')?.textContent).toContain('Unique manifest warning')
+    expect(recordsDetails?.querySelector('.manifest-definition-grid')?.textContent).toContain('Archived run manifest')
+
+    const copyBtn = Array.from(recordsDetails?.querySelectorAll<HTMLButtonElement>('.manifest-json-details button') || []).find(btn => btn.textContent === 'Copy JSON')
+    expect(copyBtn).toBeTruthy()
+    await act(async () => copyBtn?.click())
+    expect(recordsDetails?.textContent).toContain('Copied')
+
+    // Pending copy across run switch does not stamp stale status on the new run.
+    let resolvePendingCopy: ((ok: boolean) => void) | undefined
+    writeText.mockImplementationOnce(() => new Promise<boolean>(resolve => { resolvePendingCopy = resolve }))
+    await act(async () => copyBtn?.click())
+    expect(recordsDetails?.textContent).toContain('Copying…')
+    await act(async () => root.render(
+      <StrictMode>
+        <RunExecutionDetails test={{ ...changed, id: 'run-2' }} report={null} history={[]} omitTelemetryDuplicate manifestModel={withArchiveDuplicate} />
+      </StrictMode>,
+    ))
+    await act(async () => resolvePendingCopy?.(true))
+    expect(recordsDetails?.textContent).not.toContain('Copied')
   })
 })

@@ -80,6 +80,7 @@ import {
   slaRowsForReport,
 } from './runReport/runReportModel'
 import { formatImportProvenanceSummary } from '../utils/importProvenance'
+import './RunReportDisclosures.css'
 import './RunReportPage.css'
 
 type ReportArea = 'Summary' | 'Performance' | 'Comparison' | 'Diagnostics' | 'Browser' | 'Setup'
@@ -219,8 +220,8 @@ export default function RunReportPage({
   }, [])
 
   const handleMainInteraction = useCallback((event: SyntheticEvent<HTMLElement>) => {
-    const target = event.target instanceof HTMLElement ? event.target : null
-    const topicHost = target?.closest<HTMLElement>('[data-help-topic]')
+    const target = event.target instanceof Element ? event.target : null
+    const topicHost = target?.closest('[data-help-topic]')
     if (topicHost) {
       const topic = topicHost.getAttribute('data-help-topic')
       if (topic) setActiveHelpTopicId(topic)
@@ -328,6 +329,7 @@ export default function RunReportPage({
 
   useEffect(() => {
     const section = initialSection === 'load-impact' ? 'performance' : (initialSection ?? 'summary')
+    setActiveHelpTopicId(null)
     if (section === 'evidence') {
       setAreaState('Setup')
       setSetupSubView('telemetry')
@@ -648,7 +650,10 @@ export default function RunReportPage({
   const browserDecided = Boolean(archiveModel.archiveReport || archiveModel.archiveError || (test && !test.archive))
   const browserAvailable = test ? runHasBrowserArea(test, archiveModel.archiveReport) : false
   useEffect(() => {
-    if (area === 'Browser' && browserDecided && !browserAvailable) setAreaState('Summary')
+    if (area === 'Browser' && browserDecided && !browserAvailable) {
+      setAreaState('Summary')
+      setActiveHelpTopicId(null)
+    }
   }, [area, browserDecided, browserAvailable])
 
   if (testError) {
@@ -673,7 +678,12 @@ export default function RunReportPage({
   const openHypothesis = (id: string) => selectTimelineOverlay({ id, kind: 'anomaly', start: 0, label: '', tone: 'danger', ref: `hypothesis:${id}` })
   const renderEvidence = (
     view: React.ComponentProps<typeof TestExecutionArchive>['view'],
-    extra?: { deduplicateExecutionMetadata?: boolean },
+    extra?: {
+      deduplicateExecutionMetadata?: boolean
+      embedded?: boolean
+      omitPrimaryActionTable?: boolean
+      onDownloadBundle?: () => void
+    },
   ) => <TestExecutionArchive
     {...archiveModel}
     test={test}
@@ -687,6 +697,24 @@ export default function RunReportPage({
     loadImpactLoading={archiveSummariesLoading || archiveResourcesLoading}
     loadImpactError={archiveSummaryError || archiveResourceError}
     deduplicateExecutionMetadata={extra?.deduplicateExecutionMetadata}
+    embedded={extra?.embedded}
+    omitPrimaryActionTable={extra?.omitPrimaryActionTable}
+    onDownloadBundle={extra?.onDownloadBundle}
+    selectedAnalysisItem={
+      inspectorSelection?.kind === 'analysis-node'
+        ? { kind: 'node', id: inspectorSelection.node.id }
+        : inspectorSelection?.kind === 'analysis-edge'
+          ? { kind: 'edge', id: inspectorSelection.edge.id }
+          : null
+    }
+    onSelectAnalysisNode={archiveModel.archiveAnalysis ? (node => {
+      setInspectorSelection({ kind: 'analysis-node', node, analysis: archiveModel.archiveAnalysis! })
+      bumpDetailsFocus()
+    }) : undefined}
+    onSelectAnalysisEdge={archiveModel.archiveAnalysis ? (edge => {
+      setInspectorSelection({ kind: 'analysis-edge', edge, analysis: archiveModel.archiveAnalysis! })
+      bumpDetailsFocus()
+    }) : undefined}
     onInspectEvent={event => {
       if (event.action_name) {
         archiveModel.onSelectedArchiveGroupChange(event.group || '')
@@ -697,7 +725,8 @@ export default function RunReportPage({
     }}
   />
 
-  const setArea = (next: ReportArea, nextSetupView: SetupSubView = 'runtime') => {
+  const setArea = (next: ReportArea, nextSetupView: SetupSubView = 'runtime', nextPopulation?: MetricPopulation) => {
+    setActiveHelpTopicId(null)
     const nextSection = reportSectionForArea(next, nextSetupView)
     onNavigateReport({
       lens: activeLens,
@@ -705,12 +734,14 @@ export default function RunReportPage({
       comparisonId: initialComparisonId,
       section: nextSection,
       focus: undefined,
+      ...(nextPopulation ? { population: nextPopulation } : {}),
       ...(next !== 'Diagnostics' ? { hypothesis: undefined, window: undefined } : {}),
     })
   }
 
   const selectSetupSubView = (nextSetupView: SetupSubView) => {
     setSetupSubView(nextSetupView)
+    setActiveHelpTopicId(null)
     onNavigateReport({
       lens: activeLens,
       compare: compareId || undefined,
@@ -852,8 +883,18 @@ export default function RunReportPage({
   const missedThroughputIntervals = report?.overview?.throughput_missed_intervals ?? 0
   const telemetryFailed = report?.telemetry_acceptance?.outcome === 'fail' || report?.overview?.telemetry?.status === 'breached'
   const helpAreaKey = helpAreaKeyFor(area)
-  const defaultHelpTopic = getRunReportDefaultHelpTopic(helpAreaKey)
-  const activeHelpTopic = activeHelpTopicId ? getRunReportHelpTopic(activeHelpTopicId, helpAreaKey) : null
+  const selectDiagSubView = (next: 'all' | 'rca' | 'exemplars' | 'lookup') => {
+    setDiagSubView(next)
+    setActiveHelpTopicId(null)
+  }
+
+  const selectPerfSubView = (next: 'all' | 'timeline' | 'slas' | 'breakdowns') => {
+    setPerfSubView(next)
+    setActiveHelpTopicId(null)
+  }
+
+  const defaultHelpTopic = getRunReportDefaultHelpTopic(helpAreaKey, area === 'Diagnostics' ? diagSubView : undefined)
+  const activeHelpTopic = activeHelpTopicId ? getRunReportHelpTopic(activeHelpTopicId, helpAreaKey, area === 'Diagnostics' ? diagSubView : undefined) : null
   const activeTabId = `result-tab-${tabIdKeyForArea(area)}`
   const activePanelId = `result-panel-${tabIdKeyForArea(area)}`
 
@@ -1015,34 +1056,42 @@ export default function RunReportPage({
           >
             {area !== 'Comparison' && effectiveCompareId && (
               <div className="run-report-context run-report-baseline-strip" role="region" aria-label="Active baseline comparison">
-                <span>
-                  Comparing with <strong>{baselineTest?.name || effectiveCompareId}</strong>
-                  {baselineLoading ? ' (loading baseline…)' : ''}
-                  {baselineError ? ` · ${baselineError}` : ''}
-                </span>
-                <div className="run-report-toolbar-actions">
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setArea('Comparison')}>
-                    Change baseline
-                  </button>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCompare('')}>
-                    Clear baseline
-                  </button>
+                <div className="run-report-baseline-summary">
+                  <span>
+                    Comparing with <strong>{baselineTest?.name || effectiveCompareId}</strong>
+                    {baselineLoading ? ' (loading baseline…)' : ''}
+                    {baselineError ? ` · ${baselineError}` : ''}
+                  </span>
+                  <div className="run-report-toolbar-actions">
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setArea('Comparison')}>
+                      Change baseline
+                    </button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCompare('')}>
+                      Clear baseline
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
-
-            {area !== 'Comparison' && effectiveCompareId && comparison && (
-              <details className="run-report-disclosure" role="note" aria-label="Comparison qualification">
-                <summary>
-                  Comparison qualification · {comparison.summary}
-                </summary>
-                {comparison.missing.length > 0 && <p>Unverified metadata: {comparison.missing.join(', ')}.</p>}
-                <p>{populationLabels[population]} records: {comparison.currentRecords ?? 'Unavailable'} versus {comparison.baselineRecords ?? 'Unavailable'}. Observed peak VUsers: {report?.overview?.peak_active_vusers ?? 'Unavailable'} versus {baselineReport?.overview?.peak_active_vusers ?? 'Unavailable'}.</p>
-                <p>{comparison.revisions} These are descriptive deltas, not proof of a performance regression.</p>
-                {(comparison.limitedSamples || comparison.differentObservedLoad || comparison.observedLoadUnknown) && (
-                  <strong>Limited comparability: {[comparison.limitedSamples && 'insufficient sample evidence', comparison.differentObservedLoad && 'different observed load', comparison.observedLoadUnknown && 'observed load unavailable'].filter(Boolean).join('; ')}. Do not use the deltas alone as acceptance evidence.</strong>
+                {comparison && (
+                  <details className="run-report-baseline-qual-details" role="note" aria-label="Comparison qualification">
+                    <summary>
+                      <span className="rr-disclosure-title">Comparison qualification</span>
+                      <span className="rr-disclosure-meta">
+                        <span className={`rr-disclosure-pill ${(comparison.limitedSamples || comparison.differentObservedLoad || comparison.observedLoadUnknown) ? 'warning' : 'muted'}`}>
+                          {comparison.summary}
+                        </span>
+                      </span>
+                    </summary>
+                    <div className="rr-disclosure-body">
+                      {comparison.missing.length > 0 && <p>Unverified metadata: {comparison.missing.join(', ')}.</p>}
+                      <p>{populationLabels[population]} records: {comparison.currentRecords ?? 'Unavailable'} versus {comparison.baselineRecords ?? 'Unavailable'}. Observed peak VUsers: {report?.overview?.peak_active_vusers ?? 'Unavailable'} versus {baselineReport?.overview?.peak_active_vusers ?? 'Unavailable'}.</p>
+                      <p>{comparison.revisions} These are descriptive deltas, not proof of a performance regression.</p>
+                      {(comparison.limitedSamples || comparison.differentObservedLoad || comparison.observedLoadUnknown) && (
+                        <strong>Limited comparability: {[comparison.limitedSamples && 'insufficient sample evidence', comparison.differentObservedLoad && 'different observed load', comparison.observedLoadUnknown && 'observed load unavailable'].filter(Boolean).join('; ')}. Do not use the deltas alone as acceptance evidence.</strong>
+                      )}
+                    </div>
+                  </details>
                 )}
-              </details>
+              </div>
             )}
             {archiveModel.archiveLoading && <p role="status">Loading archived results…</p>}
             {archiveModel.archiveError && (
@@ -1199,19 +1248,15 @@ export default function RunReportPage({
                     onSaveOverride={saveOverride}
                   />
                 </div>
-                <details className="run-report-disclosure" open={timelineAnnotations.length > 0}>
-                  <summary>
-                    Timeline annotations{timelineAnnotations.length > 0 ? ` (${timelineAnnotations.length})` : ''}
-                  </summary>
-                  <RunAnnotations
-                    key={`annotations-${testId}`}
-                    testId={testId}
-                    startedAt={test.started_at}
-                    canEdit={canPublishConfluence}
-                    onAnnotationsChange={setTimelineAnnotations}
-                    reloadKey={annotationReload}
-                  />
-                </details>
+                <RunAnnotations
+                  key={`annotations-${testId}`}
+                  testId={testId}
+                  startedAt={test.started_at}
+                  canEdit={canPublishConfluence}
+                  onAnnotationsChange={setTimelineAnnotations}
+                  reloadKey={annotationReload}
+                  defaultCollapsedWhenEmpty
+                />
               </>
             )}
 
@@ -1221,7 +1266,7 @@ export default function RunReportPage({
                   <SegmentedControl<'all' | 'timeline' | 'slas' | 'breakdowns'>
                     ariaLabel="Workload and SLA views"
                     value={perfSubView}
-                    onChange={setPerfSubView}
+                    onChange={selectPerfSubView}
                     options={[
                       { value: 'all', label: 'All panels' },
                       { value: 'timeline', label: 'Timeline & load' },
@@ -1293,19 +1338,56 @@ export default function RunReportPage({
                   />
                 )}
                 {(perfSubView === 'all' || perfSubView === 'slas') && report && (
-                  <details className="run-report-disclosure" open={Boolean(iterationTarget)}>
-                    <summary>Iteration replay</summary>
+                  (perfSubView === 'slas' || Boolean(iterationTarget)) ? (
                     <IterationReplay testId={testId} index={report.iterations} target={iterationTarget} onTargetChange={setIterationTarget} />
-                  </details>
+                  ) : (
+                    <details className="run-report-disclosure">
+                      <summary>
+                        <span className="rr-disclosure-title">Iteration replay</span>
+                        {report.iterations?.iterations_total ? (
+                          <span className="rr-disclosure-meta">
+                            <span className="rr-disclosure-pill muted">{report.iterations.iterations_total.toLocaleString()} iterations</span>
+                          </span>
+                        ) : null}
+                      </summary>
+                      <div className="rr-disclosure-body">
+                        <IterationReplay embedded testId={testId} index={report.iterations} target={iterationTarget} onTargetChange={setIterationTarget} />
+                      </div>
+                    </details>
+                  )
                 )}
                 {(perfSubView === 'all' || perfSubView === 'breakdowns') && (
                   <>
-                    {hasProtocolActionBreakdowns && (
-                      <details className="run-report-disclosure" open={perfSubView === 'breakdowns' ? true : undefined}>
-                        <summary>Protocol, region, and network breakdowns</summary>
-                        {renderEvidence('action-summary')}
-                      </details>
-                    )}
+                    {hasProtocolActionBreakdowns && (() => {
+                      const soapOpCount = Object.keys(report?.by_soap_operation || {}).length
+                      const regionCount = Object.keys(report?.by_region || {}).length
+                      const netProfileCount = Object.keys(report?.by_network_profile || {}).length
+                      if (perfSubView === 'breakdowns') {
+                        return (
+                          <section className="run-report-panel">
+                            <h2>Protocol, region, and network breakdowns</h2>
+                            {renderEvidence('action-summary', { embedded: true, omitPrimaryActionTable: true })}
+                          </section>
+                        )
+                      }
+                      return (
+                        <details className="run-report-disclosure">
+                          <summary>
+                            <span className="rr-disclosure-title">Protocol, region, and network breakdowns</span>
+                            {(soapOpCount > 0 || regionCount > 0 || netProfileCount > 0) && (
+                              <span className="rr-disclosure-meta">
+                                {soapOpCount > 0 && <span className="rr-disclosure-pill muted">{soapOpCount} SOAP</span>}
+                                {regionCount > 0 && <span className="rr-disclosure-pill muted">{regionCount} regions</span>}
+                                {netProfileCount > 0 && <span className="rr-disclosure-pill muted">{netProfileCount} profiles</span>}
+                              </span>
+                            )}
+                          </summary>
+                          <div className="rr-disclosure-body">
+                            {renderEvidence('action-summary', { embedded: true, omitPrimaryActionTable: true })}
+                          </div>
+                        </details>
+                      )
+                    })()}
                     <ImportedDashboardPanels test={test} baselineTest={baselineReadyTest} />
                     {!hasBrowserEvidence ? (
                       <JourneyRiskPanel testId={testId} collapsibleWhenUnconfigured />
@@ -1339,7 +1421,7 @@ export default function RunReportPage({
                   <SegmentedControl<'all' | 'rca' | 'exemplars' | 'lookup'>
                     ariaLabel="Diagnostics views"
                     value={diagSubView}
-                    onChange={setDiagSubView}
+                    onChange={selectDiagSubView}
                     options={[
                       { value: 'all', label: 'All diagnostics' },
                       { value: 'rca', label: 'Root cause & errors' },
@@ -1368,7 +1450,7 @@ export default function RunReportPage({
                       monitorSourcesHref={monitorSourcesHref}
                       hypothesisActions={hypothesisActions}
                     />
-                    <RunReportDiagnostics report={report} loading={archiveModel.archiveAnalysisLoading} error={archiveModel.archiveAnalysisError} />
+                    <RunReportDiagnostics report={report} />
                     {renderEvidence('report-error-patterns')}
                   </>
                 )}
@@ -1391,6 +1473,7 @@ export default function RunReportPage({
                 {(diagSubView === 'all' || diagSubView === 'lookup') && (
                   <>
                     <BusinessKeyLookup
+                      key={`${testId}::${test.project_id || 'default'}`}
                       testId={testId}
                       projectId={test.project_id || 'default'}
                       canLookup={canPublishConfluence}
@@ -1402,21 +1485,65 @@ export default function RunReportPage({
                     {lookupIterationTarget && report && (
                       <IterationReplay testId={testId} index={report.iterations} target={lookupIterationTarget} onTargetChange={setLookupIterationTarget} />
                     )}
-                    <details className="run-report-disclosure">
-                      <summary>Browser evidence</summary>
-                      {hasBrowserEvidence && (
-                        <p>
-                          Browser findings, baseline comparison, interaction patterns, and resource drill-down are under{' '}
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setArea('Browser')}>Browser</button>.
-                        </p>
-                      )}
-                      {renderEvidence('report-browser-summary')}
-                      {renderEvidence('report-browser-resources')}
-                    </details>
-                    <details className="run-report-disclosure" open={diagSubView === 'lookup' ? true : undefined}>
-                      <summary>Execution path analysis</summary>
-                      {renderEvidence('report-analysis')}
-                    </details>
+                    {(() => {
+                      const browserEvidenceBlock = (
+                        <details className="run-report-disclosure" data-help-topic="browser-evidence">
+                          <summary>
+                            <span className="rr-disclosure-title">Browser evidence</span>
+                            <span className="rr-disclosure-meta">
+                              <span className="rr-disclosure-pill muted">{hasBrowserEvidence ? 'Captured' : 'No browser VUsers'}</span>
+                            </span>
+                          </summary>
+                          <div className="rr-disclosure-body">
+                            {hasBrowserEvidence ? (
+                              <>
+                                <p>
+                                  Browser findings, baseline comparison, interaction patterns, and resource drill-down are under{' '}
+                                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setArea('Browser')}>Browser</button>.
+                                </p>
+                                {renderEvidence('report-browser-summary', { embedded: true })}
+                              </>
+                            ) : (
+                              <p className="run-report-muted">
+                                No browser VUsers or Web Vitals ran in this test. Open retained archive resource inspection below to inspect synthetic HARs or captured entries.
+                              </p>
+                            )}
+                            {renderEvidence('report-browser-resources', { embedded: true })}
+                          </div>
+                        </details>
+                      )
+                      const executionPathBlock = diagSubView === 'lookup' ? (
+                        <section className="run-report-panel" data-help-topic="execution-path-analysis">
+                          <h2>Execution path analysis</h2>
+                          {renderEvidence('report-analysis', { embedded: true })}
+                        </section>
+                      ) : (
+                        <details className="run-report-disclosure" data-help-topic="execution-path-analysis">
+                          <summary>
+                            <span className="rr-disclosure-title">Execution path analysis</span>
+                            {archiveModel.archiveAnalysis?.graph?.nodes?.length ? (
+                              <span className="rr-disclosure-meta">
+                                <span className="rr-disclosure-pill muted">{archiveModel.archiveAnalysis.graph.nodes.length} nodes</span>
+                              </span>
+                            ) : null}
+                          </summary>
+                          <div className="rr-disclosure-body">
+                            {renderEvidence('report-analysis', { embedded: true })}
+                          </div>
+                        </details>
+                      )
+                      return hasBrowserEvidence ? (
+                        <>
+                          {browserEvidenceBlock}
+                          {executionPathBlock}
+                        </>
+                      ) : (
+                        <>
+                          {executionPathBlock}
+                          {browserEvidenceBlock}
+                        </>
+                      )
+                    })()}
                   </>
                 )}
               </>
@@ -1459,6 +1586,7 @@ export default function RunReportPage({
                       historyLoading={archiveSummariesLoading}
                       historyError={archiveSummaryError}
                       hideFacts={Boolean(hasArchive)}
+                      omitTelemetryDuplicate={Boolean(hasArchive)}
                       collapsibleGroups
                       currentHash={effectiveHash}
                       onEditScript={onEditScript}
@@ -1472,27 +1600,34 @@ export default function RunReportPage({
                   <>
                     <TelemetryAcceptanceVerdict verdict={report?.telemetry_acceptance} />
                     <TelemetryStageDistributions
+                      archived
                       stages={report?.manifest?.telemetry_stage_distributions}
                       startedAt={test.started_at}
                     />
-                    {renderEvidence('report-completeness')}
+                    {renderEvidence('report-completeness', { embedded: true })}
                     {report && (
                       <section className="run-outcome-summary run-report-panel">
                         <h2>Metric populations</h2>
                         <RunMetricPopulations report={report} />
                       </section>
                     )}
-                    {renderEvidence('report-metadata', { deduplicateExecutionMetadata: true })}
+                    {renderEvidence('report-metadata', { deduplicateExecutionMetadata: true, embedded: true })}
+                    <section className="run-report-panel">
+                      <h2>Raw evidence downloads</h2>
+                      {renderEvidence('report-assets', { embedded: true, onDownloadBundle: () => { void archiveModel.onDownloadArchive() } })}
+                    </section>
                     <details className="run-report-disclosure">
-                      <summary>Raw evidence downloads</summary>
-                      <button className="btn btn-secondary" type="button" onClick={() => void archiveModel.onDownloadArchive()}>
-                        Download evidence bundle
-                      </button>
-                      {renderEvidence('report-assets')}
-                    </details>
-                    <details className="run-report-disclosure">
-                      <summary>Archived intervals</summary>
-                      {renderEvidence('report-summary-timeline')}
+                      <summary>
+                        <span className="rr-disclosure-title">Archived intervals</span>
+                        {report?.summary_timeline?.length ? (
+                          <span className="rr-disclosure-meta">
+                            <span className="rr-disclosure-pill muted">{report.summary_timeline.length.toLocaleString()} intervals</span>
+                          </span>
+                        ) : null}
+                      </summary>
+                      <div className="rr-disclosure-body">
+                        {renderEvidence('report-summary-timeline', { embedded: true })}
+                      </div>
                     </details>
                   </>
                 ) : (
@@ -1578,25 +1713,36 @@ export default function RunReportPage({
             selectActionInPopulation('transaction', txName)
             setPendingFocus('[data-report-focus="time-anatomy"]')
           }}
-          onOpenExemplars={txName => {
+          onOpenExemplars={(txName, targetPopulation) => {
+            const nextPopulation = targetPopulation && (report?.metric_populations?.[targetPopulation]?.transactions ?? 0) > 0 ? targetPopulation : undefined
+            if (nextPopulation) setPopulationChoice(nextPopulation)
             setExemplarFilterName(txName || '')
-            setDiagSubView('all')
-            setArea('Diagnostics')
+            selectDiagSubView(area === 'Diagnostics' && diagSubView === 'lookup' ? 'exemplars' : 'all')
+            setArea('Diagnostics', 'runtime', nextPopulation)
             setPendingFocus('[data-report-focus="exemplars"]')
           }}
-          onOpenEventDrilldown={(txName, group) => {
+          onOpenEventDrilldown={(txName, group, targetPopulation) => {
+            const nextPopulation = targetPopulation && (report?.metric_populations?.[targetPopulation]?.transactions ?? 0) > 0 ? targetPopulation : undefined
+            if (nextPopulation) setPopulationChoice(nextPopulation)
             if (txName) {
               archiveModel.onSelectedArchiveGroupChange(group || '')
               archiveModel.onSelectedArchiveActionChange(txName)
+            } else if (group) {
+              archiveModel.onSelectedArchiveGroupChange(group)
+              archiveModel.onSelectedArchiveActionChange('')
             }
-            setDiagSubView('all')
-            setArea('Diagnostics')
+            selectDiagSubView(area === 'Diagnostics' && diagSubView === 'lookup' ? 'exemplars' : 'all')
+            setArea('Diagnostics', 'runtime', nextPopulation)
             setPendingFocus('[data-report-focus="transaction-drilldown"]')
           }}
           onOpenSetupEvidence={subView => setArea('Setup', subView || 'runtime')}
           onOpenComparisonDetail={row => {
             setArea('Comparison')
             setComparisonDetailRequest(prev => ({ row, seq: (prev?.seq ?? 0) + 1 }))
+          }}
+          onSelectAnalysisItem={next => {
+            setInspectorSelection(next)
+            bumpDetailsFocus()
           }}
         />
       </div>

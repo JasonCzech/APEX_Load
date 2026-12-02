@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { request } from '../../hooks/apiClient'
 import type { MonitorSource } from '../../types/runMonitoring'
@@ -49,14 +49,26 @@ const LOG_STATUS: Record<string, string> = {
 
 function ApprovedMappings({ projectId, mappings, onChanged }: { projectId: string; mappings: BusinessKeyMappingDefinition[]; onChanged: () => void }) {
   const [sources, setSources] = useState<MonitorSource[]>([])
+  const [sourcesLoaded, setSourcesLoaded] = useState(false)
   const [draft, setDraft] = useState<BusinessKeyMapping>({ extraction: '', source_id: '', field: '', label: '' })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
     let cancelled = false
+    setSourcesLoaded(false)
     request<MonitorSource[]>(`/projects/${encodeURIComponent(projectId)}/monitor-sources`)
-      .then(list => { if (!cancelled) setSources((Array.isArray(list) ? list : []).filter(source => source.pack === 'elastic-query')) })
-      .catch(() => { if (!cancelled) setSources([]) })
+      .then(list => {
+        if (!cancelled) {
+          setSources((Array.isArray(list) ? list : []).filter(source => source.pack === 'elastic-query'))
+          setSourcesLoaded(true)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSources([])
+          setSourcesLoaded(true)
+        }
+      })
     return () => { cancelled = true }
   }, [projectId])
   const approve = async () => {
@@ -82,26 +94,50 @@ function ApprovedMappings({ projectId, mappings, onChanged }: { projectId: strin
     }
   }
   const sourceName = (id: string) => sources.find(source => source.id === id)?.name || id
+  const [open, setOpen] = useState(mappings.length === 0)
   return (
-    <details className="business-key-mappings">
-      <summary>Approved business keys ({mappings.length})</summary>
-      {mappings.length > 0 && <ul>{mappings.map(m => (
-        <li key={m.id}>
-          <strong>{mappingLabel(m.definition)}</strong>: extraction <code>{m.definition.extraction}</code> is <code>{m.definition.field}</code> in {sourceName(m.definition.source_id)}
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => void remove(m)}>Remove</button>
-        </li>
-      ))}</ul>}
-      <form className="business-key-mapping-form" onSubmit={e => { e.preventDefault(); void approve() }}>
-        <label>Label <input value={draft.label} maxLength={128} onChange={e => setDraft({ ...draft, label: e.target.value })} placeholder="Order ID" /></label>
-        <label>Extraction <input value={draft.extraction} required maxLength={128} onChange={e => setDraft({ ...draft, extraction: e.target.value })} placeholder="order_id" /></label>
-        <label>Log source <select value={draft.source_id} required onChange={e => setDraft({ ...draft, source_id: e.target.value })}>
-          <option value="">Choose an Elasticsearch or OpenSearch source</option>
-          {sources.map(source => <option key={source.id} value={source.id}>{source.name}</option>)}
-        </select></label>
-        <label>Log field <input value={draft.field} required maxLength={256} onChange={e => setDraft({ ...draft, field: e.target.value })} placeholder="order.id" /></label>
-        <button type="submit" className="btn btn-sm btn-secondary" disabled={saving}>{saving ? 'Approving…' : 'Approve mapping'}</button>
-      </form>
-      {error && <p className="run-report-error" role="alert">{error}</p>}
+    <details className="business-key-mappings run-report-subdisclosure" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary>
+        <span className="rr-disclosure-title">Approved business keys ({mappings.length})</span>
+        <span className="rr-disclosure-meta">
+          <span className="rr-disclosure-pill muted">{mappings.length === 0 ? 'Add mapping' : 'Manage'}</span>
+        </span>
+      </summary>
+      <div className="rr-disclosure-body">
+        {mappings.length > 0 && (
+          <ul className="business-key-mapping-list">
+            {mappings.map(m => (
+              <li key={m.id}>
+                <div className="business-key-mapping-info">
+                  <strong>{mappingLabel(m.definition)}</strong>
+                  <span>
+                    extraction <code>{m.definition.extraction}</code> → <code>{m.definition.field}</code> in {sourceName(m.definition.source_id)}
+                  </span>
+                </div>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => void remove(m)}>Remove</button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {sourcesLoaded && sources.length === 0 && (
+          <p className="run-report-muted business-key-source-hint">
+            No Elasticsearch or OpenSearch log source is configured for this project. Add an <code>elastic-query</code> source in Monitoring to approve mappings.
+          </p>
+        )}
+        <form className="business-key-mapping-form" onSubmit={e => { e.preventDefault(); void approve() }}>
+          <label>Label <input value={draft.label} maxLength={128} onChange={e => setDraft({ ...draft, label: e.target.value })} placeholder="Order ID" /></label>
+          <label>Extraction <input value={draft.extraction} required maxLength={128} onChange={e => setDraft({ ...draft, extraction: e.target.value })} placeholder="order_id" /></label>
+          <label>Log source <select value={draft.source_id} required onChange={e => setDraft({ ...draft, source_id: e.target.value })}>
+            <option value="">Choose an Elasticsearch or OpenSearch source</option>
+            {sources.map(source => <option key={source.id} value={source.id}>{source.name}</option>)}
+          </select></label>
+          <label>Log field <input value={draft.field} required maxLength={256} onChange={e => setDraft({ ...draft, field: e.target.value })} placeholder="order.id" /></label>
+          <div className="business-key-mapping-actions">
+            <button type="submit" className="btn btn-sm btn-secondary" disabled={saving}>{saving ? 'Approving…' : 'Approve mapping'}</button>
+          </div>
+        </form>
+        {error && <p className="run-report-error" role="alert">{error}</p>}
+      </div>
     </details>
   )
 }
@@ -111,9 +147,10 @@ function ApprovedMappings({ projectId, mappings, onChanged }: { projectId: strin
 // component: they are sent once with the lookup and never stored, put in the
 // URL or kept in the browser.
 export default function BusinessKeyLookup({ testId, projectId, canLookup, canApprove, settingsHref, onReplayIteration, onResultsReset }: Props) {
-  const [mappings, setMappings] = useState<BusinessKeyMappingDefinition[] | null>(null)
-  const [enabled, setEnabled] = useState(true)
-  const [loadError, setLoadError] = useState('')
+  const [mappingsState, setMappingsState] = useState<{ projectId: string; list: BusinessKeyMappingDefinition[] } | null>(null)
+  const mappings = mappingsState?.projectId === projectId ? mappingsState.list : null
+  const [loadErrorState, setLoadErrorState] = useState<{ projectId: string; message: string } | null>(null)
+  const loadError = loadErrorState?.projectId === projectId ? loadErrorState.message : ''
   const [mappingId, setMappingId] = useState('')
   const [text, setText] = useState('')
   const [sent, setSent] = useState<string[]>([])
@@ -121,6 +158,15 @@ export default function BusinessKeyLookup({ testId, projectId, canLookup, canApp
   const [looking, setLooking] = useState(false)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
+  const mountedRef = useRef(true)
+  const lookupRequestIdRef = useRef(0)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      lookupRequestIdRef.current += 1
+    }
+  }, [])
 
   // The project's gates say whether business keys are on, so a project
   // without them is not asked for mappings it refuses; the mappings' own
@@ -130,6 +176,8 @@ export default function BusinessKeyLookup({ testId, projectId, canLookup, canApp
   // never acts on the previous project's answer.
   const [gateRead, setGateRead] = useState<{ projectId: string; enabled: boolean } | null>(null)
   const gate = gateRead?.projectId === projectId ? gateRead.enabled : null
+  const [enabledState, setEnabledState] = useState<{ projectId: string; enabled: boolean } | null>(null)
+  const enabled = enabledState?.projectId === projectId ? enabledState.enabled : (gate !== false)
   useEffect(() => {
     let cancelled = false
     request<ProjectAnalysisSettingsResponse>(`/projects/${encodeURIComponent(projectId)}/analysis-settings`)
@@ -140,57 +188,79 @@ export default function BusinessKeyLookup({ testId, projectId, canLookup, canApp
   useEffect(() => {
     if (gate === null) return undefined
     if (!gate) {
-      setEnabled(false)
+      setEnabledState({ projectId, enabled: false })
       return undefined
     }
     let cancelled = false
-    setLoadError('')
+    setLoadErrorState(null)
     request<BusinessKeyMappingDefinition[]>(mappingsPath(projectId))
       .then(list => {
         if (cancelled) return
         const live = (Array.isArray(list) ? list : []).filter(m => !m.deleted)
-        setMappings(live)
-        setEnabled(true)
+        setMappingsState({ projectId, list: live })
+        setEnabledState({ projectId, enabled: true })
         setMappingId(current => live.some(m => m.id === current) ? current : live[0]?.id || '')
       })
       .catch(err => {
         if (cancelled) return
         // 409: the project does not use business keys.
-        if ((err as { status?: unknown } | null)?.status === 409) setEnabled(false)
-        else setLoadError(getErrorMessage(err, 'Unable to load business key mappings'))
+        if ((err as { status?: unknown } | null)?.status === 409) setEnabledState({ projectId, enabled: false })
+        else {
+          setEnabledState({ projectId, enabled: true })
+          setLoadErrorState({ projectId, message: getErrorMessage(err, 'Unable to load business key mappings') })
+        }
       })
     return () => { cancelled = true }
   }, [gate, projectId, reload])
 
-  // Another run never sees this run's values or results.
-  useEffect(() => { setText(''); setSent([]); setResult(null); setError('') }, [testId])
+  // Another run never sees this run's values, errors, or in-flight results.
+  useEffect(() => {
+    lookupRequestIdRef.current += 1
+    setText('')
+    setSent([])
+    setResult(null)
+    setError('')
+    setLooking(false)
+  }, [testId, projectId])
 
   const values = parseBusinessKeyValues(text)
   const tooMany = values.length > MAX_VALUES
   const tooLong = values.some(value => new TextEncoder().encode(value).length > MAX_VALUE_BYTES)
   const lookUp = useCallback(async () => {
+    const reqId = ++lookupRequestIdRef.current
     setLooking(true)
     setError('')
     try {
       const response = await request<BusinessKeyLookupResponse>(`/tests/${encodeURIComponent(testId)}/archive/business-keys/lookup`, { method: 'POST', body: JSON.stringify({ mapping_id: mappingId, values }) })
+      if (!mountedRef.current || lookupRequestIdRef.current !== reqId) return
       setSent(values)
       setResult(response)
       onResultsReset?.()
     } catch (err) {
+      if (!mountedRef.current || lookupRequestIdRef.current !== reqId) return
       setError(getErrorMessage(err, 'Unable to look up the business keys'))
     } finally {
-      setLooking(false)
+      if (mountedRef.current && lookupRequestIdRef.current === reqId) setLooking(false)
     }
   }, [mappingId, onResultsReset, testId, values])
 
   // Someone who could use it learns the capability exists; others see nothing.
-  if (!enabled) return canLookup
-    ? <p className="run-report-muted" role="note">Business key lookup is not enabled for this project. {settingsHref
-      ? <>Turn it on in <a href={settingsHref}>Settings › Workspaces › Project analysis</a>.</>
-      : 'A project administrator turns it on in Settings › Workspaces › Project analysis.'}</p>
-    : null
+  if (!enabled) {
+    if (!canLookup) return null
+    return (
+      <section className="run-report-panel business-key-lookup business-key-lookup-disabled" aria-label="Business key lookup" data-help-topic="business-key-lookup">
+        <div className="business-key-disabled-header">
+          <h2>Business key lookup</h2>
+          <span className="rr-disclosure-pill muted">Disabled</span>
+        </div>
+        <p className="run-report-muted" role="note">Business key lookup is not enabled for this project. {settingsHref
+          ? <>Turn it on in <a href={settingsHref}>Settings › Workspaces › Project analysis</a>.</>
+          : 'A project administrator turns it on in Settings › Workspaces › Project analysis.'}</p>
+      </section>
+    )
+  }
   return (
-    <section className="run-report-panel business-key-lookup" aria-label="Business key lookup">
+    <section className="run-report-panel business-key-lookup" aria-label="Business key lookup" data-help-topic="business-key-lookup">
       <div className="run-report-section-heading">
         <div>
           <h2>Business key lookup</h2>
@@ -201,17 +271,18 @@ export default function BusinessKeyLookup({ testId, projectId, canLookup, canApp
       {mappings && mappings.length === 0 && <p>No business key is approved for this project yet.{canApprove ? ' Approve one below.' : ' A project admin approves them.'}</p>}
       {mappings && mappings.length > 0 && canLookup && (
         <form className="business-key-form" onSubmit={e => { e.preventDefault(); void lookUp() }}>
-          <label>Business key <select value={mappingId} onChange={e => setMappingId(e.target.value)}>
+          <label className="business-key-select-field">Business key <select value={mappingId} onChange={e => setMappingId(e.target.value)}>
             {mappings.map(m => <option key={m.id} value={m.id}>{mappingLabel(m.definition)}</option>)}
           </select></label>
-          <label>Values, one per line (up to {MAX_VALUES})
-            <textarea value={text} rows={3} autoComplete="off" spellCheck={false} onChange={e => setText(e.target.value)} />
+          <label className="business-key-values-field">Values, one per line (up to {MAX_VALUES})
+            <textarea value={text} rows={3} autoComplete="off" spellCheck={false} placeholder={'e.g. ORD-1001\nORD-1002'} onChange={e => setText(e.target.value)} />
           </label>
           {tooMany && <p className="run-report-error" role="alert">Look up at most {MAX_VALUES} values at a time.</p>}
           {tooLong && <p className="run-report-error" role="alert">Each value can be at most {MAX_VALUE_BYTES} bytes.</p>}
-          <div className="run-report-toolbar-actions">
+          <div className="run-report-toolbar-actions business-key-form-actions">
             <button type="submit" className="btn btn-sm btn-secondary" disabled={looking || !mappingId || values.length === 0 || tooMany || tooLong}>{looking ? 'Looking up…' : 'Look up'}</button>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setText(''); setSent([]); setResult(null); onResultsReset?.() }}>Clear</button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => { lookupRequestIdRef.current += 1; setLooking(false); setError(''); setText(''); setSent([]); setResult(null); onResultsReset?.() }}>Clear</button>
+            {values.length > 0 && <span className="rr-disclosure-pill muted">{values.length}/{MAX_VALUES} values</span>}
           </div>
         </form>
       )}
@@ -244,7 +315,7 @@ export default function BusinessKeyLookup({ testId, projectId, canLookup, canApp
           </section>
         ))}
       </div>}
-      {canApprove && mappings && <ApprovedMappings projectId={projectId} mappings={mappings} onChanged={() => setReload(n => n + 1)} />}
+      {canApprove && mappings && <ApprovedMappings key={projectId} projectId={projectId} mappings={mappings} onChanged={() => setReload(n => n + 1)} />}
     </section>
   )
 }

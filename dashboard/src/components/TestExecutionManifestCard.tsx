@@ -22,6 +22,7 @@ import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
 import { parseAppViewFromHash, scopeAppViewToWorkspace, viewToLocationHash, workspaceScopeForAppView } from '../appRouting'
 import './parityPanels.css'
+import './RunReportDisclosures.css'
 
 interface Props {
   /** Keeps high-value diffs visible; raw source remains available on demand. */
@@ -94,11 +95,24 @@ function renderDefinitions(entries: DefinitionEntry[]) {
   )
 }
 
+function jsonCountLabel(value: unknown): string {
+  if (Array.isArray(value)) return `${value.length} ${value.length === 1 ? 'item' : 'items'}`
+  if (value && typeof value === 'object') {
+    const count = Object.keys(value as Record<string, unknown>).length
+    return `${count} ${count === 1 ? 'key' : 'keys'}`
+  }
+  return ''
+}
+
 function renderJSONDetails(label: string, value: unknown) {
   if (!hasObjectValue(value)) return null
+  const countLabel = jsonCountLabel(value)
   return (
     <details className="manifest-json-details">
-      <summary>{label}</summary>
+      <summary>
+        <span className="rr-disclosure-title">{label}</span>
+        {countLabel && <span className="rr-disclosure-meta"><span className="rr-disclosure-pill muted">{countLabel}</span></span>}
+      </summary>
       <pre>{stringifyJSON(value)}</pre>
     </details>
   )
@@ -362,7 +376,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
         </div>
       </div>
 
-      <TelemetryPolicy evidence={manifest.telemetry_policy} compact={compact} />
+      <TelemetryPolicy evidence={manifest.telemetry_policy} compact={compact} embedded />
 
       {compact ? <>
         <RuntimeResourceReservations shards={manifest.load_generators.generator_shards} />
@@ -399,22 +413,24 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
         </div>
         <details className="manifest-json-details">
           <summary>View technical record</summary>
-          <div className="manifest-two-column">
-            <div className="manifest-section"><h4>Run identity</h4>{renderDefinitions([
-              ['Application', manifest.identity.application_id],
-              ['Release', manifest.identity.release_id],
-              ['Scenario', renderScenarioLink(manifest.identity.scenario_id, manifest.identity.project_id)],
-              ['Created', formatDate(manifest.identity.created_at)],
-            ])}</div>
-            <div className="manifest-section"><h4>Scripts & groups</h4>{renderDefinitions((manifest.scripts || []).map(script => [
-              script.group_name,
-              <span>
-                {renderScriptLink(script, manifest.identity.project_id)}
-                {script.script_version ? ` · version ${script.script_version}` : ''} · {script.protocol || 'Not recorded'} · {script.vusers ?? 0} VUsers
-              </span>,
-            ]))}</div>
+          <div className="manifest-details-body">
+            <div className="manifest-two-column">
+              <div className="manifest-section"><h4>Run identity</h4>{renderDefinitions([
+                ['Application', manifest.identity.application_id],
+                ['Release', manifest.identity.release_id],
+                ['Scenario', renderScenarioLink(manifest.identity.scenario_id, manifest.identity.project_id)],
+                ['Created', formatDate(manifest.identity.created_at)],
+              ])}</div>
+              <div className="manifest-section"><h4>Scripts & groups</h4>{renderDefinitions((manifest.scripts || []).map(script => [
+                script.group_name,
+                <span>
+                  {renderScriptLink(script, manifest.identity.project_id)}
+                  {script.script_version ? ` · version ${script.script_version}` : ''} · {script.protocol || 'Not recorded'} · {script.vusers ?? 0} VUsers
+                </span>,
+              ]))}</div>
+            </div>
+            {renderEffectiveRuntime(manifest)}
           </div>
-          {renderEffectiveRuntime(manifest)}
           <pre className="manifest-raw">{jsonText}</pre>
         </details>
       </> : <>

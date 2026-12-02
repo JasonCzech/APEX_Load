@@ -60,6 +60,7 @@ function ArchiveHarness({ test, baselineId, population }: { test: TestSummary | 
       <button data-testid="load-more" onClick={() => model.onLoadMoreTransactions()}>load more</button>
       <button data-testid="inspect" onClick={() => model.onExpandedArchiveEventChange('row-1')}>inspect</button>
       <button data-testid="set-group" onClick={() => model.onSelectedArchiveGroupChange('Checkout')}>group</button>
+      <button data-testid="clear-action" onClick={() => model.onSelectedArchiveActionChange('')}>clear action</button>
       <button data-testid="sort-duration" onClick={() => model.onArchiveTransactionSortChange('duration')}>sort duration</button>
       <button data-testid="filter-status" onClick={() => model.onArchiveTransactionFilterChange('status', '500')}>filter status</button>
       <button data-testid="clear-filters" onClick={() => model.onArchiveTransactionFiltersReset()}>clear filters</button>
@@ -77,6 +78,7 @@ describe('useExecutionArchiveModel', () => {
     root = createRoot(container)
     apiMock.getTestArchiveAnalysis.mockResolvedValue(buildArchiveAnalysisResponse())
     apiMock.getTestArchiveReport.mockResolvedValue(buildEmptyArchiveReport())
+    apiMock.getTestArchiveTransactions.mockResolvedValue({ transactions: [], total: 0 })
     vi.mocked(saveApiResourceViaBridge).mockResolvedValue('unavailable')
     vi.mocked(startDesktopBrowserDownload).mockResolvedValue(undefined)
   })
@@ -334,6 +336,61 @@ describe('useExecutionArchiveModel', () => {
     })
     expect(readTestId('analysis-nodes')).toBe('1')
     expect(readTestId('analysis-error')).toContain('Showing current archive only')
+  })
+
+  it('fetches transactions and analysis when filtering by group without a selected action', async () => {
+    apiMock.getTestArchiveReport.mockResolvedValue({
+      ...buildEmptyArchiveReport(),
+      by_action: {
+        Login: { transactions: 3, errors: 0, error_pct: 0, avg_response_ms: 120, min_response_ms: 80, max_response_ms: 220 },
+      },
+    })
+    apiMock.getTestArchiveTransactions.mockResolvedValue({ transactions: [], total: 1, count: 0, limit: 10, offset: 0 })
+
+    await act(async () => {
+      root.render(<ArchiveHarness test={buildArchivedTest()} />)
+    })
+    await flushPromises()
+    apiMock.getTestArchiveTransactions.mockClear()
+    apiMock.getTestArchiveAnalysis.mockClear()
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="set-group"]')!.click()
+      container.querySelector<HTMLButtonElement>('[data-testid="clear-action"]')!.click()
+    })
+    await flushPromises()
+
+    expect(readTestId('group')).toBe('Checkout')
+    expect(readTestId('action')).toBe('none')
+    expect(apiMock.getTestArchiveTransactions).toHaveBeenLastCalledWith('test-1', expect.objectContaining({ group: 'Checkout', action: undefined }))
+    expect(apiMock.getTestArchiveAnalysis).toHaveBeenLastCalledWith('test-1', expect.objectContaining({ group: 'Checkout', action: undefined }))
+  })
+
+  it('fetches unfiltered transactions and analysis when both action and group are cleared', async () => {
+    apiMock.getTestArchiveReport.mockResolvedValue({
+      ...buildEmptyArchiveReport(),
+      by_action: {
+        Login: { transactions: 3, errors: 0, error_pct: 0, avg_response_ms: 120, min_response_ms: 80, max_response_ms: 220 },
+      },
+    })
+    apiMock.getTestArchiveTransactions.mockResolvedValue({ transactions: [], total: 2, count: 0, limit: 10, offset: 0 })
+
+    await act(async () => {
+      root.render(<ArchiveHarness test={buildArchivedTest()} />)
+    })
+    await flushPromises()
+    apiMock.getTestArchiveTransactions.mockClear()
+    apiMock.getTestArchiveAnalysis.mockClear()
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="clear-action"]')!.click()
+    })
+    await flushPromises()
+
+    expect(readTestId('group')).toBe('all')
+    expect(readTestId('action')).toBe('none')
+    expect(apiMock.getTestArchiveTransactions).toHaveBeenLastCalledWith('test-1', expect.objectContaining({ group: undefined, action: undefined }))
+    expect(apiMock.getTestArchiveAnalysis).toHaveBeenLastCalledWith('test-1', expect.objectContaining({ group: undefined, action: undefined }))
   })
 
   it('keeps an expanded transaction inspection open across test object refreshes', async () => {

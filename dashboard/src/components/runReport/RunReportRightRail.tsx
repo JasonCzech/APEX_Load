@@ -8,6 +8,10 @@ import {
 import type {
   ReportAnnotations,
   RunArchiveActionStats,
+  RunArchiveAnalysisEdge,
+  RunArchiveAnalysisNode,
+  RunArchiveAnalysisResponse,
+  RunArchiveAnalysisStats,
   RunArchiveLoadLevelSummary,
   RunArchiveReport,
   RunArchiveSLARow,
@@ -65,6 +69,16 @@ export type RunReportInspectorSelection =
       snapshot: ComparisonSnapshot
     }
   | {
+      kind: 'analysis-node'
+      node: RunArchiveAnalysisNode
+      analysis: RunArchiveAnalysisResponse
+    }
+  | {
+      kind: 'analysis-edge'
+      edge: RunArchiveAnalysisEdge
+      analysis: RunArchiveAnalysisResponse
+    }
+  | {
       kind: 'warning'
       title: string
       eyebrow?: string
@@ -99,10 +113,11 @@ interface Props {
   onOpenExport: () => void
   onEditSignOff?: () => void
   onFocusTimeAnatomy?: (transactionName: string) => void
-  onOpenExemplars?: (transactionName?: string) => void
-  onOpenEventDrilldown?: (transactionName?: string, group?: string) => void
+  onOpenExemplars?: (transactionName?: string, population?: MetricPopulation) => void
+  onOpenEventDrilldown?: (transactionName?: string, group?: string, population?: MetricPopulation) => void
   onOpenSetupEvidence?: (subView?: 'runtime' | 'telemetry') => void
   onOpenComparisonDetail?: (row: ComparisonRow) => void
+  onSelectAnalysisItem?: (selection: RunReportInspectorSelection) => void
 }
 
 const ANATOMY_PHASES: ReadonlyArray<[keyof RunArchiveAnatomyRequest['phases'], string]> = [
@@ -146,6 +161,7 @@ export default function RunReportRightRail({
   onOpenEventDrilldown,
   onOpenSetupEvidence,
   onOpenComparisonDetail,
+  onSelectAnalysisItem,
 }: Props) {
   const [copiedToken, setCopiedToken] = useState('')
 
@@ -462,12 +478,12 @@ export default function RunReportRightRail({
                 </button>
               )}
               {onOpenExemplars && (
-                <button type="button" className="btn btn-sm btn-secondary" onClick={() => onOpenExemplars(selection.name)}>
+                <button type="button" className="btn btn-sm btn-secondary" onClick={() => onOpenExemplars(selection.name, selection.population)}>
                   Exemplars
                 </button>
               )}
               {onOpenEventDrilldown && (
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => onOpenEventDrilldown(selection.name, selection.group)}>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => onOpenEventDrilldown(selection.name, selection.group, selection.population)}>
                   Event drill-down
                 </button>
               )}
@@ -701,6 +717,179 @@ export default function RunReportRightRail({
               </div>
             )}
           </div>
+        </div>
+      )
+    }
+
+    if (selection.kind === 'analysis-node' || selection.kind === 'analysis-edge') {
+      const { analysis } = selection
+      const nodeById = new Map((analysis.graph.nodes || []).map(item => [item.id, item]))
+      const pickStats = (runs: RunArchiveAnalysisStats[] = []) => runs.find(r => r.run_id === test.id) || runs[runs.length - 1]
+      const pickBaseline = (runs: RunArchiveAnalysisStats[] = []) => runs.find(r => r.run_id !== test.id)
+      const isNode = selection.kind === 'analysis-node'
+      const item = isNode ? selection.node : selection.edge
+      const stats = pickStats(item.runs)
+      const baseline = pickBaseline(item.runs)
+      const fromNode = !isNode ? nodeById.get(selection.edge.from) : undefined
+      const toNode = !isNode ? nodeById.get(selection.edge.to) : undefined
+      const titleText = isNode ? selection.node.label : `${fromNode?.label || selection.edge.from} → ${toNode?.label || selection.edge.to}`
+      const kindLabel = item.kind.split('_').filter(Boolean).map(p => p.charAt(0).toUpperCase() + p.slice(1)).join(' ')
+      const outgoing = isNode ? analysis.graph.edges.filter(e => e.from === selection.node.id) : []
+      const incoming = isNode ? analysis.graph.edges.filter(e => e.to === selection.node.id) : []
+      const singleIncomingAction = isNode && selection.node.kind === 'dependency' && incoming.length === 1
+        ? nodeById.get(incoming[0].from)
+        : undefined
+      const actionFilterName = isNode
+        ? ((selection.node.kind === 'action' || selection.node.kind === 'source_transaction')
+            ? selection.node.label
+            : (singleIncomingAction?.kind === 'action' || singleIncomingAction?.kind === 'source_transaction'
+                ? singleIncomingAction.label
+                : undefined))
+        : (fromNode?.kind === 'action'
+            ? fromNode.label
+            : (toNode?.kind === 'action'
+                ? toNode.label
+                : (fromNode?.kind === 'source_transaction' ? fromNode.label : undefined)))
+      const analysisPopulation: MetricPopulation | undefined =
+        analysis.filters?.population === 'transaction' || analysis.filters?.population === 'action'
+          ? analysis.filters.population
+          : undefined
+      const actionFilterPopulation: MetricPopulation | undefined = isNode
+        ? (selection.node.kind === 'source_transaction'
+            ? 'transaction'
+            : (selection.node.kind === 'dependency'
+                ? (singleIncomingAction?.kind === 'source_transaction' ? 'transaction' : analysisPopulation)
+                : (selection.node.kind === 'action' ? analysisPopulation : undefined)))
+        : (fromNode?.kind === 'action' || toNode?.kind === 'action'
+            ? analysisPopulation
+            : (fromNode?.kind === 'source_transaction' ? 'transaction' : undefined))
+      const groupFilterName = isNode
+        ? (selection.node.kind === 'group' ? selection.node.label : undefined)
+        : (fromNode?.kind === 'group' ? fromNode.label : undefined)
+
+      return (
+        <div className="settings-right-rail-panel-body" data-testid="run-report-rail-analysis">
+          <div className="settings-companion-card">
+            <div className="settings-companion-card-header">
+              <div className="settings-companion-card-heading">
+                <h3 className="settings-companion-eyebrow">{isNode ? 'Execution path node' : 'Execution path link'}</h3>
+                <span className="ux-type-chip">{kindLabel}</span>
+              </div>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={onClearSelection}>
+                Clear
+              </button>
+            </div>
+            <p className="settings-help-copy">
+              <code className="run-execution-code">{titleText}</code>{' '}
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => { void copyText(titleText) }}>
+                {copiedToken === titleText ? 'Copied' : 'Copy'}
+              </button>
+            </p>
+            <dl className="settings-help-kv">
+              <div><dt>Transactions</dt><dd>{stats ? stats.transactions.toLocaleString() : MISSING_VALUE}</dd></div>
+              <div><dt>Errors</dt><dd>{stats ? `${stats.errors.toLocaleString()} (${formatPct(stats.error_pct)})` : MISSING_VALUE}</dd></div>
+              <div><dt>Avg latency</dt><dd>{stats ? formatMs(stats.avg_response_ms) : MISSING_VALUE}</dd></div>
+              {stats?.min_response_ms !== undefined && <div><dt>Min latency</dt><dd>{formatMs(stats.min_response_ms)}</dd></div>}
+              {stats?.p95_ms !== undefined && <div><dt>P95 latency</dt><dd>{formatMs(stats.p95_ms)}</dd></div>}
+              {stats?.p99_ms !== undefined && <div><dt>P99 latency</dt><dd>{formatMs(stats.p99_ms)}</dd></div>}
+              {stats?.max_response_ms !== undefined && <div><dt>Max latency</dt><dd>{formatMs(stats.max_response_ms)}</dd></div>}
+              {stats?.bytes_received !== undefined && <div><dt>Bytes received</dt><dd>{stats.bytes_received.toLocaleString()} B</dd></div>}
+              {baseline && (
+                <div>
+                  <dt>Baseline ({baseline.run_name || baseline.run_id})</dt>
+                  <dd>{baseline.transactions.toLocaleString()} tx · {formatPct(baseline.error_pct)} err · avg {formatMs(baseline.avg_response_ms)}</dd>
+                </div>
+              )}
+            </dl>
+            {(actionFilterName || groupFilterName) && (
+              <div className="settings-inline-actions">
+                {actionFilterName && onOpenExemplars && (
+                  <button type="button" className="btn btn-sm btn-secondary" onClick={() => onOpenExemplars(actionFilterName, actionFilterPopulation)}>
+                    Filter exemplars
+                  </button>
+                )}
+                {actionFilterName && onOpenEventDrilldown && (
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => onOpenEventDrilldown(actionFilterName, groupFilterName, actionFilterPopulation)}>
+                    Inspect events
+                  </button>
+                )}
+                {!actionFilterName && groupFilterName && onOpenEventDrilldown && (
+                  <button type="button" className="btn btn-sm btn-secondary" onClick={() => onOpenEventDrilldown(undefined, groupFilterName)}>
+                    Inspect group events
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {isNode && (incoming.length > 0 || outgoing.length > 0) && (
+            <div className="settings-companion-card">
+              <div className="settings-companion-card-header">
+                <div className="settings-companion-card-heading">
+                  <h3 className="settings-companion-eyebrow">Connected paths</h3>
+                  <strong>{incoming.length + outgoing.length} {incoming.length + outgoing.length === 1 ? 'link' : 'links'}</strong>
+                </div>
+              </div>
+              <div className="run-report-rail-link-list">
+                {incoming.map(edge => {
+                  const source = nodeById.get(edge.from)
+                  return (
+                    <button
+                      key={`in-${edge.id}`}
+                      type="button"
+                      className="btn btn-sm btn-ghost run-report-rail-link-btn"
+                      onClick={() => onSelectAnalysisItem?.({ kind: 'analysis-edge', edge, analysis })}
+                    >
+                      From: {source?.label || edge.from}
+                    </button>
+                  )
+                })}
+                {outgoing.map(edge => {
+                  const target = nodeById.get(edge.to)
+                  return (
+                    <button
+                      key={`out-${edge.id}`}
+                      type="button"
+                      className="btn btn-sm btn-ghost run-report-rail-link-btn"
+                      onClick={() => onSelectAnalysisItem?.({ kind: 'analysis-edge', edge, analysis })}
+                    >
+                      To: {target?.label || edge.to}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {!isNode && (fromNode || toNode) && (
+            <div className="settings-companion-card">
+              <div className="settings-companion-card-header">
+                <div className="settings-companion-card-heading">
+                  <h3 className="settings-companion-eyebrow">Connected endpoints</h3>
+                </div>
+              </div>
+              <div className="settings-inline-actions">
+                {fromNode && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-secondary"
+                    onClick={() => onSelectAnalysisItem?.({ kind: 'analysis-node', node: fromNode, analysis })}
+                  >
+                    Inspect source node
+                  </button>
+                )}
+                {toNode && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-secondary"
+                    onClick={() => onSelectAnalysisItem?.({ kind: 'analysis-node', node: toNode, analysis })}
+                  >
+                    Inspect target node
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )
     }
