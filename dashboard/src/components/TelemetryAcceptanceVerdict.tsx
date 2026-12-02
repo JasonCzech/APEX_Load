@@ -2,7 +2,7 @@ import type { TelemetryAcceptanceCriterion, TelemetryAcceptanceVerdict as Verdic
 import { formatAcceptancePercent } from './telemetryAcceptanceFormat'
 
 function formatValue(value: number | undefined, unit: string): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return 'unknown'
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
   if (unit === 'ratio') return formatAcceptancePercent(value)
   if (unit === 'ms') return `${Math.round(value).toLocaleString()} ms`
   return `${Math.round(value).toLocaleString()} ${unit}`

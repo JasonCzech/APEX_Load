@@ -508,7 +508,7 @@ describe('TestExecutionArchive', () => {
     expect(container.textContent).toContain('2 nodes')
     expect(container.textContent).toContain('1 link')
     expect(container.textContent).toContain('Baseline baseline-1')
-    expect(container.textContent).toContain('Action to Dependency')
+    expect(container.textContent).toContain('Action to dependency')
     expect(container.textContent).toContain('CreateOrder')
     expect(container.textContent).toContain('soap:orders')
     expect(container.textContent).toContain('4 tx · 25.00% err · avg 140.0 ms')

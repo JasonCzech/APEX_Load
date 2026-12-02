@@ -276,4 +276,60 @@ describe('RunExecutionDetails load timeline', () => {
     expect(section.textContent).toContain('alice@beta.test')
     expect(section.textContent).toContain('apexload.run_dataset')
   })
+
+  it('surfaces continue-on-error conflicts, collapsible multi-group disclosures, and returnTo links', async () => {
+    const multiRun: TestSummary = {
+      ...run,
+      scenario_id: 'scn-1',
+      project_id: 'proj-1',
+      groups: [
+        { name: 'Group A', script_id: 'script-a', script_name: 'Script A', protocol: 'soap', vusers: 10 },
+        { name: 'Group B', script_id: 'script-b', script_name: 'Script B', protocol: 'soap', vusers: 10 },
+      ],
+    }
+    const conflictManifest = {
+      ...(manifestModel as object),
+      manifest: {
+        runtime_changes: [],
+        continue_on_error: {
+          scenario_value: false,
+          scenario_explicit: false,
+          conflicts: [{ group_name: 'Group A', script_id: 'script-a', script_name: 'Script A', effective: true, source: 'script' }],
+        },
+        warnings: ['Manifest warning check'],
+      },
+    } as never
+    const onEditScript = vi.fn()
+    const onOpenScenario = vi.fn()
+    await act(async () => root.render(
+      <RunExecutionDetails
+        test={multiRun}
+        report={null}
+        history={[]}
+        collapsibleGroups
+        currentHash="#/report/run-1?section=execution"
+        onEditScript={onEditScript}
+        onOpenScenario={onOpenScenario}
+        manifestModel={conflictManifest}
+      />,
+    ))
+
+    const policySection = container.querySelector('[aria-label="Continue on error policy"]')!
+    expect(policySection).toBeTruthy()
+    expect(policySection.textContent).toContain('Script runtime settings')
+    expect(container.querySelector('[aria-label="Configuration data quality"]')?.textContent).toContain('Manifest warning check')
+
+    const disclosures = container.querySelectorAll<HTMLDetailsElement>('details.run-execution-group-details')
+    expect(disclosures).toHaveLength(2)
+    expect(disclosures[0].open).toBe(false)
+
+    const jumpButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.run-execution-groups button')).filter(btn => btn.textContent === 'Runtime settings')
+    await act(async () => jumpButtons[0].click())
+    expect(disclosures[0].open).toBe(true)
+
+    const scriptLink = container.querySelector<HTMLAnchorElement>('.run-execution-groups a')!
+    expect(scriptLink.getAttribute('href')).toContain('returnTo=')
+    await act(async () => scriptLink.click())
+    expect(onEditScript).toHaveBeenCalledWith('script-a', 'proj-1', '#/report/run-1?section=execution')
+  })
 })

@@ -1,0 +1,109 @@
+import { type ReportLens } from '../../appRouting'
+import type { PowerBIPublishResponse, PowerBIPublishStatusResponse } from '../../types/settings'
+import ModalDialog from '../ux/ModalDialog'
+import { populationLabels, type MetricPopulation } from './reportPresentation'
+import RunReportConfluencePublish from './RunReportConfluencePublish'
+import RunReportExportActions from './RunReportExportActions'
+import RunReportLensSwitcher from './RunReportLensSwitcher'
+import RunReportPowerBIPublish from './RunReportPowerBIPublish'
+
+interface Props {
+  open: boolean
+  onClose: () => void
+  testId: string
+  testName?: string
+  activeLens: ReportLens
+  onLensChange: (lens: ReportLens) => void
+  population: MetricPopulation
+  canIncludeHar: boolean
+  canPublishConfluence: boolean
+  onOpenComposer: () => void
+  downloadHTML: (id: string, lens: string) => Promise<Blob>
+  downloadFormat: (id: string, lens: string, format: 'pdf' | 'csv' | 'docx' | 'analysis_zip') => Promise<Blob>
+  downloadDataset?: (id: string, options?: { includeHar?: boolean }) => Promise<Blob>
+  publishPowerBI: (id: string, options?: { force?: boolean }) => Promise<PowerBIPublishResponse>
+  getPowerBIStatus: (id: string) => Promise<PowerBIPublishStatusResponse>
+}
+
+export default function RunReportExportDialog({
+  open,
+  onClose,
+  testId,
+  testName,
+  activeLens,
+  onLensChange,
+  population,
+  canIncludeHar,
+  canPublishConfluence,
+  onOpenComposer,
+  downloadHTML,
+  downloadFormat,
+  downloadDataset,
+  publishPowerBI,
+  getPowerBIStatus,
+}: Props) {
+  return (
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      title="Export & share report"
+      subtitle={`${populationLabels[population]} · whole captured run`}
+      size="lg"
+      dataTestId="run-report-export-dialog"
+      footer={
+        <div className="run-report-export-dialog-footer">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => {
+              onClose()
+              onOpenComposer()
+            }}
+          >
+            Preview / edit commentary
+          </button>
+          <button type="button" className="btn btn-primary" onClick={onClose}>
+            Done
+          </button>
+        </div>
+      }
+    >
+      <div className="run-report-export-dialog-body">
+        <div className="run-report-export-audience-row">
+          <RunReportLensSwitcher activeLens={activeLens} onLensChange={onLensChange} />
+        </div>
+
+        <section className="run-report-export-options-region" aria-label="Report export options">
+          <RunReportExportActions
+            embedded
+            testId={testId}
+            lens={activeLens}
+            testName={testName}
+            downloadHTML={downloadHTML}
+            downloadFormat={downloadFormat}
+            downloadDataset={downloadDataset}
+            canIncludeHar={canIncludeHar}
+          />
+        </section>
+
+        <div className="run-report-export-integrations">
+          <details>
+            <summary>Publish to Power BI</summary>
+            <RunReportPowerBIPublish
+              testId={testId}
+              publish={publishPowerBI}
+              getStatus={getPowerBIStatus}
+            />
+          </details>
+          <details>
+            <summary>Publish to Confluence</summary>
+            <RunReportConfluencePublish
+              testId={testId}
+              canPublish={canPublishConfluence}
+            />
+          </details>
+        </div>
+      </div>
+    </ModalDialog>
+  )
+}

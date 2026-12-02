@@ -12,13 +12,13 @@ export default function RunReportLensSwitcher({ activeLens, onLensChange }: Prop
   return (
     <div className="run-report-audience">
       <span id="run-report-audience-label" className="run-report-audience-label">Report audience</span>
-      <div className="run-report-lens" role="group" aria-labelledby="run-report-audience-label" aria-describedby="run-report-audience-hint">
+      <div className="ux-segmented-control run-report-lens" role="group" aria-labelledby="run-report-audience-label" aria-describedby="run-report-audience-hint">
         {REPORT_LENSES.map(lens => (
           <button
             key={lens}
             type="button"
             aria-pressed={activeLens === lens}
-            className={`run-report-lens-tab ${activeLens === lens ? 'active' : ''}`}
+            className={`ux-segmented-item run-report-lens-tab${activeLens === lens ? ' active' : ''}`}
             onClick={() => onLensChange(lens)}
           >
             {REPORT_LENS_LABELS[lens]}

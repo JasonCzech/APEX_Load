@@ -49,7 +49,7 @@ export default function RunReportDiagnostics({ report, loading, error }: Props) 
       {versions && <details open={versions.mix.finding ? true : undefined}>
         <summary>HTTP versions</summary>
         <p className="run-report-muted">Every HTTP action, by the version its response used. Cache hits and requests that got no response are counted separately.</p>
-        <div className="run-archive-coverage-table"><table className="tx-table" aria-label="HTTP version mix">
+        <div className="run-archive-coverage-table"><table className="tx-table" data-table-pagination="off" aria-label="HTTP version mix">
           <thead><tr><th scope="col">Version</th><th scope="col">Actions</th><th scope="col">Share</th></tr></thead>
           <tbody>{versions.rows.map(row => <tr key={row.key}><th scope="row">{row.label}</th><td>{formatNumber(row.count)}</td><td>{formatPct(row.sharePct, 1)}</td></tr>)}</tbody>
         </table></div>
@@ -59,8 +59,8 @@ export default function RunReportDiagnostics({ report, loading, error }: Props) 
           {(versions.mix.attempts ?? 0) > 0 && <div><span>HTTP attempts (HTTP/3 actions)</span><strong>{formatNumber(versions.mix.attempts)}</strong></div>}
         </div>}
         {versions.routing && <p>Routing: {versions.routing}</p>}
-        {versions.mix.finding && <p role="note" className="run-report-error">Protocol Mix: {versions.mix.finding.summary}</p>}
-        {versionPhases.length > 0 && <div className="run-archive-coverage-table"><table className="tx-table" aria-label="Network phases by HTTP version">
+        {versions.mix.finding && <p role="note" className="run-report-error">Protocol mix: {versions.mix.finding.summary}</p>}
+        {versionPhases.length > 0 && <div className="run-archive-coverage-table"><table className="tx-table" data-table-pagination="off" aria-label="Network phases by HTTP version">
           <thead><tr><th scope="col">Version</th><th scope="col">Samples</th><th scope="col">DNS</th><th scope="col">Connect</th><th scope="col">TLS</th><th scope="col">TTFB</th></tr></thead>
           <tbody>{versionPhases.map(row => <tr key={row.key}><th scope="row">{row.label}</th><td>{formatNumber(row.phases.count)}</td><td>{formatMs(row.phases.avg_dns_ms)}</td><td>{formatMs(row.phases.avg_connect_ms)}</td><td>{formatMs(row.phases.avg_tls_ms)}</td><td>{formatMs(row.phases.avg_ttfb_ms)}</td></tr>)}</tbody>
         </table></div>}
@@ -69,7 +69,7 @@ export default function RunReportDiagnostics({ report, loading, error }: Props) 
       {hostNetwork.length > 0 && <details open={hostNetwork.some(item => item.warning) ? true : undefined}>
         <summary>Load generator UDP</summary>
         <p className="run-report-muted">Each execution process's open-file limit and UDP buffer maxima, and how much its network namespace's UDP error counters grew during the run. Counters of a shared namespace are shown but not attributed to the run.</p>
-        <div className="run-archive-coverage-table"><table className="tx-table" aria-label="Load generator UDP">
+        <div className="run-archive-coverage-table"><table className="tx-table" data-table-pagination="off" aria-label="Load generator UDP">
           <thead><tr><th scope="col">Process</th><th scope="col">Open files</th><th scope="col">UDP buffer max (receive / send)</th><th scope="col">UDP drops during the run</th></tr></thead>
           <tbody>{hostNetwork.map((item, index) => <tr key={`${item.source ?? 'process'}-${index}`}>
             <th scope="row">{item.source || 'Load generator'}</th>
@@ -83,7 +83,7 @@ export default function RunReportDiagnostics({ report, loading, error }: Props) 
       {preflight && (preflightResults.length > 0 || preflightUnchecked.length > 0) && <details open={preflightResults.some(result => !result.ok && !result.skipped) ? true : undefined}>
         <summary>HTTP/3 preflight</summary>
         <p className="run-report-muted">One QUIC handshake, without a request, to each https origin an HTTP/3 policy reaches, from each load source that runs the group, before the run started. Policy: {preflight.policy}.{preflight.blocked ? ' An exact HTTP/3 origin failed, so the run was not started.' : ''}</p>
-        <div className="run-archive-coverage-table"><table className="tx-table" aria-label="HTTP/3 preflight">
+        <div className="run-archive-coverage-table"><table className="tx-table" data-table-pagination="off" aria-label="HTTP/3 preflight">
           <thead><tr><th scope="col">Load source</th><th scope="col">Group</th><th scope="col">Origin</th><th scope="col">Policy</th><th scope="col">Result</th></tr></thead>
           <tbody>
             {preflightResults.map((result, index) => <tr key={`${result.source}-${result.group}-${result.origin}-${index}`}>

@@ -44,10 +44,10 @@ export default function TelemetryStageDistributions({ stages, startedAt }: { sta
   if (!stages || stages.length === 0) return null
   const coverage = stageCoverageNote(stages, startedAt)
   return (
-    <div className="telemetry-stage-distributions">
+    <div className="telemetry-stage-distributions" data-help-topic="telemetry-validity">
       <h4 className="goal-status-title">Stage distributions (run so far)</h4>
       <div className="data-table" style={{ overflowX: 'auto' }}>
-      <table aria-label="Telemetry stage distributions">
+      <table aria-label="Telemetry stage distributions" data-table-pagination="off">
         <thead>
           <tr>
             <th scope="col">Stage</th>

@@ -67,7 +67,7 @@ for (const theme of ['dark', 'light', 'solarized-dark', 'solarized-light', 'mono
     await expect(page.getByRole('combobox', { name: 'Actor type', exact: true })).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`${theme}-audit-controls.png`), fullPage: true })
     await page.goto(`/#/results?${scope}`)
-    await page.getByRole('button', { name: 'Create a test', exact: true }).click()
+    await page.getByRole('link', { name: 'Create a test', exact: true }).click()
     await expect(page.locator('#app-page-title')).toHaveText('New run')
     await page.goto(`/#/tests?view=builder&${scope}`)
     const copy = page.getByRole('button', { name: /^Copy existing scenario/ })

@@ -13,6 +13,7 @@ interface Props {
   downloadFormat: (id: string, lens: string, format: 'pdf' | 'csv' | 'docx' | 'analysis_zip') => Promise<Blob>
   downloadDataset?: (id: string, options?: { includeHar?: boolean }) => Promise<Blob>
   canIncludeHar?: boolean
+  embedded?: boolean
 }
 
 const formats = [
@@ -23,7 +24,7 @@ const formats = [
   { id: 'analysis_zip', label: 'Analysis tables (ZIP)', description: 'Download row-based CSV tables and a data guide.' },
 ] as const
 
-export default function RunReportExportActions({ testId, lens, testName, downloadHTML, downloadFormat, downloadDataset, canIncludeHar = false }: Props) {
+export default function RunReportExportActions({ testId, lens, testName, downloadHTML, downloadFormat, downloadDataset, canIncludeHar = false, embedded = false }: Props) {
   const [busy, setBusy] = useState<string>('')
   const [includeHar, setIncludeHar] = useState(false)
   const [error, setError] = useState('')
@@ -59,14 +60,16 @@ export default function RunReportExportActions({ testId, lens, testName, downloa
     }
   }
 
-  return (
-    <section className="run-report-panel run-report-export">
-      <div className="run-report-section-heading">
-        <div>
-          <h2>Export</h2>
-          <p>Download the {REPORT_LENS_LABELS[lens]} report in the format your audience reviews it in.</p>
+  const inner = (
+    <>
+      {!embedded && (
+        <div className="run-report-section-heading">
+          <div>
+            <h2>Export</h2>
+            <p>Download the {REPORT_LENS_LABELS[lens]} report in the format your audience reviews it in.</p>
+          </div>
         </div>
-      </div>
+      )}
       <div className="run-report-export-actions">
         {formats.map(format => (
           <button
@@ -103,7 +106,17 @@ export default function RunReportExportActions({ testId, lens, testName, downloa
           <span>Include scrubbed browser HARs</span>
         </label>
       )}
-      {error && <p className="run-report-error" role="alert">{error}</p>}
+      {error && <div className="ux-alert ux-alert-danger" role="alert">{error}</div>}
+    </>
+  )
+
+  if (embedded) {
+    return <div className="run-report-export run-report-export--embedded">{inner}</div>
+  }
+
+  return (
+    <section className="run-report-panel run-report-export">
+      {inner}
     </section>
   )
 }

@@ -1,4 +1,4 @@
-import type { RunArchiveActionStats, RunArchiveReport } from '../../types'
+import type { RunArchiveActionStats, RunArchiveLoadLevelSummary, RunArchiveReport } from '../../types'
 import { reportPopulationActions, type MetricPopulation } from './reportPresentation'
 
 export type GroupBreakdownStats = RunArchiveActionStats & { average_rate_per_second?: number }
@@ -49,4 +49,8 @@ export function groupBreakdown(report: RunArchiveReport | null, population: Metr
 
 export function groupBreakdownLabel(name: string): string {
   return name || 'No group'
+}
+
+export function stageSummaryKey(level: RunArchiveLoadLevelSummary): string {
+  return `${level.group}:${level.stage_index}:${level.target_vusers}`
 }

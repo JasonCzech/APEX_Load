@@ -32,8 +32,11 @@ export default function ResultHeadline({ testId }: { testId: string }) {
   const [failed, setFailed] = useState(false)
   const [visible, setVisible] = useState(false)
   useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') {
+      setVisible(true)
+      return
+    }
     if (!ref.current) return
-    if (typeof IntersectionObserver === 'undefined') return
     const observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) { setVisible(true); observer.disconnect() } })
     observer.observe(ref.current)
     return () => observer.disconnect()

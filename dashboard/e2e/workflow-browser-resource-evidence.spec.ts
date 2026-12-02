@@ -243,7 +243,7 @@ test('browser results comparison cards preserve exact mixed cohorts and malforme
   await expect(keyed(mixedPanel, ['device', 'nested'])).toContainText('LCP —')
   await expect(mixedPanel.locator('.results-compare-metric').filter({ has: page.getByText('Avg LCP', { exact: true }) })).toContainText('—')
   for (const [mode, identity, alias] of [['Engine', 'chromium', 'Chromium'], ['Platform', 'ios', 'iOS']] as const) {
-    await page.getByRole('tab', { name: mode, exact: true }).click()
+    await page.getByRole('group', { name: 'Comparison breakdown mode' }).getByRole('button', { name: mode, exact: true }).click()
     const kind = mode.toLowerCase()
     await expect(mixedPanel.locator('.browser-device-card')).toHaveCount(5)
     const mixed = keyed(mixedPanel, [kind, identity])

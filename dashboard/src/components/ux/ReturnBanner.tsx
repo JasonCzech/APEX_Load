@@ -3,7 +3,7 @@ import { sanitizeReturnToOrigin } from '../sharedAssetsNavigation'
 
 interface ReturnBannerProps {
   returnTo?: string | null
-  owner: 'shared-assets' | 'settings' | 'access' | 'tests' | 'monitoring'
+  owner: 'shared-assets' | 'settings' | 'access' | 'tests' | 'monitoring' | 'scripts'
   className?: string
 }
 

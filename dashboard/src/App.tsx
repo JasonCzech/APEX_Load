@@ -133,7 +133,6 @@ import {
   type RecentItem,
 } from "./desktop/desktopRecents";
 import DeploymentBanner from "./components/DeploymentBanner";
-import ClientDownloadsMenu from "./components/ClientDownloadsMenu";
 import ThemeToggle from "./components/ThemeToggle";
 import {
   pageTitleForScriptSubView,
@@ -201,6 +200,7 @@ const TestExecution = lazy(() => import("./components/TestExecution"));
 const RunReportPage = lazy(() => import("./components/RunReportPage"));
 import ActivityWarning from "./components/ActivityWarning";
 const DesktopStatusMenu = lazy(() => import("./components/DesktopStatusMenu"));
+const ClientDownloadsMenu = lazy(() => import("./components/ClientDownloadsMenu"));
 import LoadingState from "./components/ux/LoadingState";
 import { isLegacyApplicationId, isLegacyReleaseId } from "./utils/legacyPlacement";
 const ActivityPage = lazy(() => import("./components/ActivityPage"));
@@ -2378,11 +2378,12 @@ function AppShell({
   const openRecentView = useCallback(
     (kind: "test" | "script", id: string, next: AppView) => {
       setGuardedView(next, () => {
+        const recentRouteView = ('returnTo' in next ? { ...next, returnTo: undefined } : next) as AppView;
         void addRecent({
           kind,
           id,
           name: id,
-          route: viewToLocationHash(next),
+          route: viewToLocationHash(recentRouteView),
         }).then(reloadRecents);
       });
     },
@@ -2529,11 +2530,12 @@ function AppShell({
   }, [view, terminalRouteStatus, routeAssetScopeBlocked, runReportEnabled, runGuarded]);
   const activePage = navPageForAppView(view);
 
-  const navigateToScriptEdit = (scriptId: string, projectID = activeProject?.id) =>
+  const navigateToScriptEdit = (scriptId: string, projectID = activeProject?.id, returnTo?: string) =>
     openRecentView("script", scriptId, {
       page: "scripts",
       mode: "edit",
       scriptId,
+      ...(returnTo ? { returnTo } : {}),
       ...projectScope(projectID),
     });
   const navigateToScenario = (
@@ -2549,8 +2551,8 @@ function AppShell({
       ...(returnTo ? { returnTo } : {}),
       ...projectScope(projectID),
     });
-  const navigateToScenarioInspect = (scenarioId: string, projectID?: string) =>
-    navigateToScenario("inspect", scenarioId, projectID);
+  const navigateToScenarioInspect = (scenarioId: string, projectID?: string, returnTo?: string) =>
+    navigateToScenario("inspect", scenarioId, projectID, returnTo);
   const navigateToNewTestForScenario = (
     scenarioId: string,
     projectID = activeProject?.id,
@@ -4052,7 +4054,13 @@ function AppShell({
                   </Suspense>
                 </LazyLoadBoundary>
               )}
-              {showTopbarClientDownloads && <ClientDownloadsMenu />}
+              {showTopbarClientDownloads && (
+                <LazyLoadBoundary title="The client downloads menu could not be loaded.">
+                  <Suspense fallback={null}>
+                    <ClientDownloadsMenu />
+                  </Suspense>
+                </LazyLoadBoundary>
+              )}
               <DeploymentBanner />
               <ThemeToggle theme={theme} onThemeChange={setTheme} />
 
@@ -4382,6 +4390,7 @@ function AppShell({
                   initialEditId={view.scriptId}
                   initialWorkspace={view.scriptWorkspace}
                   initialEditTab={view.scriptTab}
+                  returnTo={view.returnTo}
                   nativeImportRequest={nativeImportRequest}
                   onNativeImportRequestHandled={() =>
                     setNativeImportRequest(null)
@@ -4401,7 +4410,7 @@ function AppShell({
                   onOpenReport={runReportEnabled ? navigateToRunReport : undefined}
                   onOpenBaselineComparison={runReportEnabled ? (id: string, baselineIds?: string[]) => setGuardedView(
                     mergeAppViewWithWorkspace(
-                      { page: "report", testId: id, section: "comparison", ...(baselineIds?.[0] ? { compare: baselineIds[0] } : {}) },
+                      { page: "report", testId: id, section: "comparison", ...(baselineIds?.length ? { compare: baselineIds.slice(0, 5).join(",") } : {}) },
                       currentWorkspaceScope,
                     ),
                   ) : undefined}

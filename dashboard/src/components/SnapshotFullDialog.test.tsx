@@ -54,9 +54,10 @@ describe('SnapshotFullDialog accessibility', () => {
     await flushFocus()
 
     const dialog = document.querySelector<HTMLElement>('.snapshot-full-dialog[role="dialog"]')
-    const copy = document.querySelector<HTMLButtonElement>('.snapshot-full-dialog-actions .btn-secondary')
-    const close = document.querySelector<HTMLButtonElement>('.snapshot-full-dialog-actions .btn-ghost')
+    const copy = document.querySelector<HTMLButtonElement>('.snapshot-full-dialog .ux-modal-header-actions .btn-secondary')
+    const close = document.querySelector<HTMLButtonElement>('.snapshot-full-dialog .ux-modal-header-actions .btn-ghost')
     expect(dialog?.getAttribute('aria-modal')).toBe('true')
+    expect(dialog?.className).toContain('ux-modal-dialog')
     expect(document.getElementById(dialog?.getAttribute('aria-labelledby') || '')?.textContent).toBe('Request body')
     expect(document.activeElement).toBe(close)
 

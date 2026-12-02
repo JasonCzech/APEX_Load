@@ -46,7 +46,7 @@ function journeyLoadFailure(err: unknown, selection: JourneySelection): JourneyL
 
 // JourneyRiskPanel shows a finalized run's journey accounting under its
 // pinned journey policy, or another one the viewer names.
-export default function JourneyRiskPanel({ testId }: { testId: string }) {
+export default function JourneyRiskPanel({ testId, collapsibleWhenUnconfigured = false }: { testId: string; collapsibleWhenUnconfigured?: boolean }) {
   const { getTestArchiveJourneys } = useApi()
   const [selection, setSelection] = useState<JourneySelection>({})
   const [policyDraft, setPolicyDraft] = useState('')
@@ -95,6 +95,22 @@ export default function JourneyRiskPanel({ testId }: { testId: string }) {
     loadedRunIdRef.current = null
     setReport(null)
     setSelection(policy ? { policy, revision: Number.isFinite(revision) && revision > 0 ? revision : undefined } : {})
+  }
+
+  const isUnconfigured = collapsibleWhenUnconfigured && !loading && !failure && report?.availability === 'unavailable' && report.reason === 'no_journey_policy' && !selection.policy
+
+  if (isUnconfigured) {
+    return (
+      <details className="run-report-disclosure journey-risk" aria-label="Journey risk">
+        <summary>Journey risk · no pinned policy</summary>
+        <form className="run-report-toolbar-actions" onSubmit={apply} aria-label="Journey policy">
+          <label>Journey policy <input value={policyDraft} onChange={event => setPolicyDraft(event.target.value)} placeholder="Run's pinned policy" maxLength={128} /></label>
+          <label>Revision <input value={revisionDraft} onChange={event => setRevisionDraft(event.target.value)} placeholder="Latest" inputMode="numeric" size={6} /></label>
+          <button type="submit" className="btn btn-secondary" disabled={loading}>Apply</button>
+        </form>
+        <p>{journeyUnavailableText(report.reason)}</p>
+      </details>
+    )
   }
 
   return <section className="run-report-panel journey-risk" aria-label="Journey risk" data-provisional={isProvisional ? 'true' : undefined}>

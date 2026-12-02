@@ -12,12 +12,12 @@ import { parseAppViewFromHash, scopeAppViewToWorkspace, viewToLocationHash, work
 
 
 // anatomy holds each compared run's time anatomy for the transaction diff; without it the section is left out.
-export function ComparisonDetail({ row, snapshot, onClose, anatomy, onRetryAnatomy }: { row: ComparisonRow; snapshot: ComparisonSnapshot; onClose: () => void; anatomy?: Record<string, AnatomyLoad>; onRetryAnatomy?: () => void }) {
+export function ComparisonDetail({ row, snapshot, onClose, anatomy, onRetryAnatomy, currentHash }: { row: ComparisonRow; snapshot: ComparisonSnapshot; onClose: () => void; anatomy?: Record<string, AnatomyLoad>; onRetryAnatomy?: () => void; currentHash?: string }) {
   const [chart, setChart] = useState<'load' | 'elapsed'>('load')
   const resource = row.id.startsWith('resource/')
   const prometheus = resource && row.provider?.name === 'prometheus'
   const meanLabel = resourceMeanLabel(row)
-  const workspaceScope = workspaceScopeForAppView(parseAppViewFromHash(window.location.hash))
+  const workspaceScope = workspaceScopeForAppView(parseAppViewFromHash(currentHash || window.location.hash))
   const withRelease = (releaseName: string | undefined, runName: string | undefined, fallback: string) => {
     const base = runName || fallback
     return releaseName ? `${releaseName} · ${base}` : base

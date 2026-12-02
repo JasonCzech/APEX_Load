@@ -100,10 +100,11 @@ test('root cause is turned on in Settings and follows a run from Summary to Diag
   // The error pattern names the hypothesis it overlaps.
   await expect(page.getByRole('button', { name: 'Explained by #1 Resource pressure', exact: true })).toBeVisible()
 
-  // Performance marks the analysis on the timeline; a mark opens its
+  // Workload & SLAs marks the analysis on the timeline; a mark opens its
   // hypothesis.
-  await page.getByRole('tab', { name: 'Performance', exact: true }).click()
+  await page.getByRole('tab', { name: 'Workload & SLAs', exact: true }).click()
   const timeline = page.getByRole('region', { name: 'Synchronized run timeline', exact: true })
+  await timeline.getByText('Exact time range', { exact: true }).click()
   await timeline.getByLabel('Start time', { exact: true }).fill('1m')
   await timeline.getByLabel('End time', { exact: true }).fill('2m')
   await timeline.getByRole('button', { name: 'Apply time range', exact: true }).click()
