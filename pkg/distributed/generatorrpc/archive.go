@@ -242,6 +242,7 @@ type archiveResourceSample struct {
 
 	// ContainerCPUPeriodsDelta is the CFS periods since the previous sample.
 	ContainerCPUPeriodsDelta uint64 `json:"container_cpu_periods_delta,omitempty"`
+	CoScheduledRuns          int    `json:"co_scheduled_runs,omitempty"`
 }
 
 type archiveIntervalSummary struct {
@@ -639,10 +640,14 @@ type generatorArchiveByteBudget struct {
 }
 
 type generatorArchiveFreeBudget struct {
-	mu        sync.Mutex
-	root      string
-	reserved  int64
-	freeBytes func(string) (int64, error)
+	mu              sync.Mutex
+	root            string
+	reserved        int64
+	freeBytes       func(string) (int64, error)
+	cachedFree      int64
+	cachedAt        time.Time
+	bytesSinceCheck int64
+	hasCachedFree   bool
 }
 
 func generatorArchiveFreeBytes(path string) (int64, error) {
@@ -654,11 +659,35 @@ func (b *generatorArchiveFreeBudget) reserve(length int64, minFreeBytes int64) (
 		return func() {}, nil
 	}
 	b.mu.Lock()
-	freeBytes := b.freeBytes
-	if freeBytes == nil {
-		freeBytes = generatorArchiveFreeBytes
+	var (
+		free int64
+		err  error
+	)
+	if b.freeBytes != nil {
+		free, err = b.freeBytes(b.root)
+	} else {
+		now := time.Now()
+		needRefresh := !b.hasCachedFree ||
+			b.bytesSinceCheck >= (1<<20) ||
+			now.Sub(b.cachedAt) >= 250*time.Millisecond ||
+			(b.cachedFree-b.reserved-length) < minFreeBytes+(8<<20)
+		if needRefresh {
+			free, err = generatorArchiveFreeBytes(b.root)
+			if err == nil {
+				b.cachedFree = free
+				b.cachedAt = now
+				b.bytesSinceCheck = 0
+				b.hasCachedFree = true
+			}
+		} else {
+			free = b.cachedFree
+			if length > 0 {
+				b.bytesSinceCheck += length
+			} else {
+				b.bytesSinceCheck++
+			}
+		}
 	}
-	free, err := freeBytes(b.root)
 	if err != nil {
 		b.mu.Unlock()
 		return nil, err
@@ -1416,6 +1445,10 @@ func boundedArchiveExtractions(values map[string]string) map[string]string {
 }
 
 func (w *archiveRecorder) RecordResourceSample(timestamp time.Time, activeVUsers int64, resources *engine.SystemResources) error {
+	return w.RecordResourceSampleWithCoScheduled(timestamp, activeVUsers, resources, 0)
+}
+
+func (w *archiveRecorder) RecordResourceSampleWithCoScheduled(timestamp time.Time, activeVUsers int64, resources *engine.SystemResources, coScheduledRuns int) error {
 	if resources == nil {
 		return nil
 	}
@@ -1426,6 +1459,9 @@ func (w *archiveRecorder) RecordResourceSample(timestamp time.Time, activeVUsers
 	}
 	if w.recordErr != nil {
 		return w.recordErr
+	}
+	if coScheduledRuns <= 1 {
+		coScheduledRuns = 0
 	}
 	record := archiveResourceSample{
 		Timestamp:                         timestamp,
@@ -1475,6 +1511,7 @@ func (w *archiveRecorder) RecordResourceSample(timestamp time.Time, activeVUsers
 		DiskWeightedIOTimePct:             resources.DiskWeightedIOTimePct,
 		DiskInProgress:                    resources.DiskInProgress,
 		ContainerCPUPeriodsDelta:          resources.ContainerCPUPeriodsDelta,
+		CoScheduledRuns:                   coScheduledRuns,
 	}
 	if err := w.resourceEncoder.Encode(record); err != nil {
 		w.recordErr = fmt.Errorf("record resource sample: %w", err)

@@ -477,8 +477,9 @@ func buildLiveCapacityStatus(current *ManagedTest, live *LiveMetrics, tests []*M
 		ByProtocol:            make(map[string]*LiveCapacityBreakdown),
 		ByRegion:              make(map[string]*LiveCapacityBreakdown),
 	}
+	currentProject := normalizeProjectID(current.ProjectID)
 	for _, test := range tests {
-		if test == nil {
+		if test == nil || normalizeProjectID(test.ProjectID) != currentProject {
 			continue
 		}
 		switch test.Status {
@@ -624,7 +625,7 @@ func (tr *TestRunner) publishLiveMetrics(test *ManagedTest, live *LiveMetrics, a
 	now := time.Now()
 	hubStats := HubStats{}
 	if tr.hub != nil {
-		hubStats = tr.hub.Stats()
+		hubStats = tr.hub.StatsForTest(test.ID, normalizeProjectID(test.ProjectID))
 	}
 	if live.Telemetry == nil {
 		live.Telemetry = &TelemetryHealth{}
@@ -711,6 +712,10 @@ func (tr *TestRunner) publishLiveMetrics(test *ManagedTest, live *LiveMetrics, a
 		policyUnscored = telemetryPolicyBoundaryUnscored
 	}
 	diagnostic, diagnosticSignature := buildTelemetryDiagnostic(test, live, policyThresholds, policyUnscored)
+	// Marshal the heavy pre-lock payload once before acquiring tr.mu so
+	// appendManagedTestHistoryPreweighted does not JSON-encode large history
+	// snapshots while blocking every other run's tick and API reader.
+	baseHistoryWeight := managedTestHistoryPointWeight(live, maxManagedTestHistoryBytes)
 	publishDiagnostic := false
 	var telemetryRunHealth *TelemetryRunHealth
 	var previousTelemetryRunHealth *TelemetryRunHealth
@@ -733,9 +738,18 @@ func (tr *TestRunner) publishLiveMetrics(test *ManagedTest, live *LiveMetrics, a
 		// declared expectation.
 		live.HTTPVersions = buildRunArchiveHTTPVersionMix(&live.HTTPVersions.HTTPVersionMix, declaredProtocolMixExpectation(test))
 	}
-	tests := make([]*ManagedTest, 0, len(tr.tests))
-	for _, candidate := range tr.tests {
-		tests = append(tests, candidate)
+	var capacityScopeTests []*ManagedTest
+	if test.CapacityAdvisory != nil {
+		testProjectID := normalizeProjectID(test.ProjectID)
+		capacityScopeTests = make([]*ManagedTest, 0, 8)
+		for _, candidate := range tr.tests {
+			if candidate == nil || normalizeProjectID(candidate.ProjectID) != testProjectID {
+				continue
+			}
+			if candidate == test || !isTerminalTestStatus(candidate.Status) {
+				capacityScopeTests = append(capacityScopeTests, candidate)
+			}
+		}
 	}
 	previousTelemetryRunHealth = cloneTelemetryRunHealth(test.TelemetryHealth)
 	if policyInterval.boundary {
@@ -763,7 +777,7 @@ func (tr *TestRunner) publishLiveMetrics(test *ManagedTest, live *LiveMetrics, a
 	test.telemetryLastClassifiedAt = now
 	live.TelemetryStatus = cloneTelemetryRunHealth(telemetryRunHealth)
 	recordTelemetryResourceSamplesLocked(test, live, now)
-	live.CapacityStatus = buildLiveCapacityStatus(test, live, tests)
+	live.CapacityStatus = buildLiveCapacityStatus(test, live, capacityScopeTests)
 	tr.appendLiveErrorEvidenceLocked(test, live.ErrorEvidence)
 	test.errorPatterns = updateLiveErrorPatterns(test.errorPatterns, live, test.ID)
 	trimLiveErrorPatternsLocked(test.errorPatterns)
@@ -787,7 +801,11 @@ func (tr *TestRunner) publishLiveMetrics(test *ManagedTest, live *LiveMetrics, a
 	normalizePausedLiveVUsers(test, installedLive)
 	recordCISLAStateLocked(test, installedLive)
 	test.LiveMetrics = installedLive
-	appendManagedTestHistoryWithLimits(test, installedLive, maxManagedTestHistory, maxManagedTestHistoryBytes)
+	installedWeight := baseHistoryWeight
+	if installedWeight <= maxManagedTestHistoryBytes {
+		installedWeight = min(maxManagedTestHistoryBytes, installedWeight+lockAddedLiveMetricsWeight(installedLive))
+	}
+	appendManagedTestHistoryPreweighted(test, installedLive, installedWeight, maxManagedTestHistory, maxManagedTestHistoryBytes)
 	if installedLive.Telemetry != nil {
 		installedLive.Telemetry.HistoryPoints = len(test.History)
 	}
@@ -853,8 +871,14 @@ func appendManagedTestHistoryWithLimits(test *ManagedTest, point *LiveMetrics, m
 	if test == nil || point == nil || maxPoints <= 0 || maxBytes <= 0 {
 		return false
 	}
+	return appendManagedTestHistoryPreweighted(test, point, managedTestHistoryPointWeight(point, maxBytes), maxPoints, maxBytes)
+}
+
+func appendManagedTestHistoryPreweighted(test *ManagedTest, point *LiveMetrics, weight int64, maxPoints int, maxBytes int64) bool {
+	if test == nil || point == nil || maxPoints <= 0 || maxBytes <= 0 {
+		return false
+	}
 	ensureManagedTestHistoryAccounting(test, maxPoints, maxBytes)
-	weight := managedTestHistoryPointWeight(point, maxBytes)
 	if weight > maxBytes {
 		return false
 	}
@@ -863,6 +887,20 @@ func appendManagedTestHistoryWithLimits(test *ManagedTest, point *LiveMetrics, m
 	test.historyBytes += weight
 	trimManagedTestHistoryToLimits(test, maxPoints, maxBytes)
 	return len(test.History) > 0 && test.History[len(test.History)-1] == point
+}
+
+func lockAddedLiveMetricsWeight(live *LiveMetrics) int64 {
+	if live == nil {
+		return 0
+	}
+	extra := int64(512) +
+		int64(len(live.LoadLevels))*96 +
+		int64(len(live.ErrorPatterns))*384 +
+		int64(len(live.StatisticalFindings))*384
+	if live.CapacityStatus != nil {
+		extra += 512 + int64(len(live.CapacityStatus.ByProtocol))*128
+	}
+	return extra
 }
 
 func ensureManagedTestHistoryAccounting(test *ManagedTest, maxPoints int, maxBytes int64) {

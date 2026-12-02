@@ -1,0 +1,63 @@
+{
+  "count_flagged_runs": 0,
+  "env_status": "PASS",
+  "experiment": "C1/modeA-N01",
+  "mid_run_follower_frozen": false,
+  "mode": "modeA",
+  "n": 1,
+  "p50_median_ms": 21.44,
+  "p95_median_ms": 24.05,
+  "p99_max_ms": 28.83,
+  "p99_median_ms": 28.83,
+  "rate_flagged_runs": 0,
+  "rep": 1,
+  "report_wait_max_s": 2.28,
+  "runs": [
+    {
+      "test_id": "0dc65dce-b404-41b3-bf26-cf30ad9833fc",
+      "name": "mp-439290-0f4866-modeA-n1-r1-i0",
+      "project_id": "2a31da81-5799-477c-b81a-b0e50da6b569",
+      "final_status": "COMPLETE",
+      "generators": [
+        "172.24.0.6:9090"
+      ],
+      "target_requests": 8640,
+      "target_aborted": 0,
+      "target_service_time": {
+        "count": 8640,
+        "min_ms": 20.004,
+        "max_ms": 27.184,
+        "mean_ms": 20.559,
+        "p50_ms": 20.566,
+        "p95_ms": 21.584,
+        "p99_ms": 21.944
+      },
+      "target_interior_rps": 192,
+      "archive_transactions": 8640,
+      "archive_errors": 0,
+      "live_transactions": 0,
+      "count_delta": 0,
+      "count_delta_pct": 0,
+      "count_flagged": false,
+      "report_p50_ms": 21.443229,
+      "report_p95_ms": 24.04637705,
+      "report_p99_ms": 28.83125236999999,
+      "report_avg_ms": 21.864681092361124,
+      "rate_gap_pct": 0,
+      "rate_flagged": false,
+      "leader_history_count": 49,
+      "follower_history_count": 49,
+      "history_missing_seconds": 2,
+      "history_duplicate_seconds": 1,
+      "history_gap_max_s": 3.005,
+      "follower_live_requests": 0,
+      "follower_frozen": false,
+      "start_to_running_s": 0.097,
+      "start_to_first_req_s": 2.61,
+      "stop_to_last_req_s": 0,
+      "report_ready_wait_s": 2.276,
+      "telemetry_status": "healthy"
+    }
+  ],
+  "start_to_first_req_p95": 2.61
+}

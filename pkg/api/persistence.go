@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -3335,9 +3336,45 @@ func (tr *TestRunner) deleteStoredTest(id string) (storage.LeaseFencedDeleteResu
 	return storage.LeaseFencedDeleteDeleted, nil
 }
 
+const (
+	liveMetricsHistoryBatchWindow = 10 * time.Millisecond
+	liveMetricsHistoryBatchMax    = 64
+)
+
+type historyBatchStore interface {
+	SaveHistoryBatch([]storage.HistoryBatchItem) error
+}
+
+type historyBatchRequest struct {
+	item storage.HistoryBatchItem
+	done chan error
+}
+
 func (tr *TestRunner) saveLiveMetricsHistory(testID string, timestamp time.Time, live *LiveMetrics) error {
 	if tr.historyStore != nil {
-		if err := tr.historyStore.SaveHistory(testID, timestamp, live); err != nil {
+		activeRuns := 0
+		tr.mu.RLock()
+		for _, candidate := range tr.tests {
+			if candidate != nil && !isTerminalTestStatus(candidate.Status) {
+				activeRuns++
+				if activeRuns >= 2 {
+					break
+				}
+			}
+		}
+		tr.mu.RUnlock()
+
+		var err error
+		if batchStore, ok := tr.historyStore.(historyBatchStore); ok && activeRuns >= 2 {
+			err = tr.saveLiveMetricsHistoryBatched(batchStore, storage.HistoryBatchItem{
+				TestID:    testID,
+				Timestamp: timestamp,
+				Metrics:   live,
+			})
+		} else {
+			err = tr.historyStore.SaveHistory(testID, timestamp, live)
+		}
+		if err != nil {
 			return err
 		}
 		// Only terminal runs can populate this cache. Avoid scanning its bounded
@@ -3354,6 +3391,53 @@ func (tr *TestRunner) saveLiveMetricsHistory(testID string, timestamp time.Time,
 		}
 	}
 	return nil
+}
+
+func (tr *TestRunner) saveLiveMetricsHistoryBatched(store historyBatchStore, item storage.HistoryBatchItem) error {
+	req := historyBatchRequest{
+		item: item,
+		done: make(chan error, 1),
+	}
+	var immediate []historyBatchRequest
+	tr.historyBatchMu.Lock()
+	tr.historyBatchQueue = append(tr.historyBatchQueue, req)
+	if len(tr.historyBatchQueue) >= liveMetricsHistoryBatchMax {
+		immediate = tr.historyBatchQueue
+		tr.historyBatchQueue = nil
+	} else if !tr.historyBatchScheduled {
+		tr.historyBatchScheduled = true
+		time.AfterFunc(liveMetricsHistoryBatchWindow, func() {
+			tr.flushHistoryBatch(store)
+		})
+	}
+	tr.historyBatchMu.Unlock()
+	if len(immediate) > 0 {
+		tr.execHistoryBatch(store, immediate)
+	}
+	return <-req.done
+}
+
+func (tr *TestRunner) flushHistoryBatch(store historyBatchStore) {
+	tr.historyBatchMu.Lock()
+	tr.historyBatchScheduled = false
+	batch := tr.historyBatchQueue
+	tr.historyBatchQueue = nil
+	tr.historyBatchMu.Unlock()
+	if len(batch) == 0 {
+		return
+	}
+	tr.execHistoryBatch(store, batch)
+}
+
+func (tr *TestRunner) execHistoryBatch(store historyBatchStore, batch []historyBatchRequest) {
+	items := make([]storage.HistoryBatchItem, len(batch))
+	for i, req := range batch {
+		items[i] = req.item
+	}
+	err := store.SaveHistoryBatch(items)
+	for _, req := range batch {
+		req.done <- err
+	}
 }
 
 func (tr *TestRunner) updateStoredTestStatus(testID string, status string, endTime *time.Time, errStr string) error {
@@ -3507,6 +3591,26 @@ func (tr *TestRunner) updateRunArchiveTrendPointIfUnchanged(expected *storage.Ru
 	return true, nil
 }
 
+func localStagedArchiveRecordForRead(record *storage.RunArchiveRecord) *storage.RunArchiveRecord {
+	if record == nil {
+		return nil
+	}
+	if strings.TrimSpace(record.ArchivePath) == "" || strings.TrimSpace(record.ManifestPath) == "" {
+		return record
+	}
+	if archiveRecordBackend(record) == archiveBackendFilesystem {
+		return record
+	}
+	if _, err := os.Stat(record.ManifestPath); err != nil {
+		return record
+	}
+	localCopy := *record
+	localCopy.ArchiveBackend = archiveBackendFilesystem
+	localCopy.ArchiveURI = ""
+	localCopy.ManifestURI = ""
+	return &localCopy
+}
+
 func (tr *TestRunner) populateRunArchiveTrendPoint(record *storage.RunArchiveRecord) {
 	if record == nil || strings.TrimSpace(record.TrendPointJSON) != "" {
 		return
@@ -3515,7 +3619,7 @@ func (tr *TestRunner) populateRunArchiveTrendPoint(record *storage.RunArchiveRec
 	if !ok || test == nil {
 		return
 	}
-	report, err := tr.archiveReadCaches().cachedRunArchiveReport(record)
+	report, err := tr.archiveReadCaches().cachedRunArchiveReport(localStagedArchiveRecordForRead(record))
 	if err != nil {
 		slog.Warn("archive trend point could not be generated", "test_id", record.TestID, "err", err)
 		return

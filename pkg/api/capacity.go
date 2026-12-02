@@ -606,12 +606,13 @@ func pendingAnchor(test *ManagedTest) time.Time {
 }
 
 type pendingFairShareRank struct {
-	reservationTier int
-	activeTests     int
-	activeVUsers    int
-	anchor          time.Time
-	createdAt       time.Time
-	id              string
+	reservationTier  int
+	activeTests      int
+	activeVUsers     int
+	actorActiveTests int
+	anchor           time.Time
+	createdAt        time.Time
+	id               string
 }
 
 type pendingQueueMetadataState struct {
@@ -693,6 +694,9 @@ func (tr *TestRunner) sortPendingTestsForFairShareWithTimeslotsLocked(pending []
 		if left.activeVUsers != right.activeVUsers {
 			return left.activeVUsers < right.activeVUsers
 		}
+		if left.actorActiveTests != right.actorActiveTests {
+			return left.actorActiveTests < right.actorActiveTests
+		}
 		if !left.anchor.Equal(right.anchor) {
 			return left.anchor.Before(right.anchor)
 		}
@@ -701,6 +705,25 @@ func (tr *TestRunner) sortPendingTestsForFairShareWithTimeslotsLocked(pending []
 		}
 		return left.id < right.id
 	})
+}
+
+func (tr *TestRunner) countActiveTestsForActorInProjectLocked(projectID, actor string) int {
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		return 0
+	}
+	projectID = normalizeProjectID(projectID)
+	count := 0
+	for _, t := range tr.tests {
+		if t == nil || !testReservesRuntimeCapacity(t) || normalizeProjectID(t.ProjectID) != projectID {
+			continue
+		}
+		tActor := firstNonEmpty(strings.TrimSpace(t.StartedBySubject), strings.TrimSpace(t.CreatedBySubject))
+		if tActor == actor {
+			count++
+		}
+	}
+	return count
 }
 
 func (tr *TestRunner) pendingFairShareRankWithTimeslotsLocked(test *ManagedTest, now time.Time, activeSlots []*storage.CapacityReservation) pendingFairShareRank {
@@ -713,13 +736,15 @@ func (tr *TestRunner) pendingFairShareRankWithTimeslotsLocked(test *ManagedTest,
 	if projectReserved > 0 && tr.countActiveRecommendedGeneratorsForProjectLocked(projectID) < projectReserved {
 		reservationTier = 0
 	}
+	actor := firstNonEmpty(strings.TrimSpace(test.StartedBySubject), strings.TrimSpace(test.CreatedBySubject))
 	return pendingFairShareRank{
-		reservationTier: reservationTier,
-		activeTests:     tr.countActiveTestsForProjectLocked(projectID),
-		activeVUsers:    tr.countActiveVUsersForProjectLocked(projectID),
-		anchor:          pendingAnchor(test),
-		createdAt:       test.CreatedAt,
-		id:              test.ID,
+		reservationTier:  reservationTier,
+		activeTests:      tr.countActiveTestsForProjectLocked(projectID),
+		activeVUsers:     tr.countActiveVUsersForProjectLocked(projectID),
+		actorActiveTests: tr.countActiveTestsForActorInProjectLocked(projectID, actor),
+		anchor:           pendingAnchor(test),
+		createdAt:        test.CreatedAt,
+		id:               test.ID,
 	}
 }
 

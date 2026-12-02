@@ -19,7 +19,7 @@ func addResponseContentReceipt(result *protocol.Result, state, basis string) {
 	}
 }
 func fixedResponseReadError(err error) string {
-	if contentdecode.Kind(err) != "" {
+	if contentdecode.Kind(err) != "" || isResponseCaptureBudgetExhausted(err) {
 		return err.Error()
 	}
 	if err != nil {

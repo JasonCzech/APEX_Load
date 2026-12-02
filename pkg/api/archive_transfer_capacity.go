@@ -42,7 +42,7 @@ func reserveArchiveTransfer(ctx context.Context, limit int64) (*archiveTransferL
 	if limit <= 0 || limit > remoteArchiveTotalMaxBytes {
 		return nil, errors.New("invalid archive transfer reservation")
 	}
-	max, err := collectionCacheByteLimit(envArchiveTransferMaxBytes, 128<<30, 1<<50)
+	max, err := collectionCacheByteLimit(envArchiveTransferMaxBytes, 1<<40, 1<<50)
 	if err != nil {
 		return nil, err
 	}
@@ -71,14 +71,14 @@ func reserveArchiveTransfer(ctx context.Context, limit int64) (*archiveTransferL
 		return nil, err
 	}
 	if limit > max-used {
-		return nil, errors.New("archive transfer staging capacity exceeded")
+		return nil, &archiveOutputAdmissionError{cause: errors.New("archive transfer staging capacity exceeded")}
 	}
 	free, err := diskspace.AvailablePath(root)
 	if err != nil {
 		return nil, err
 	}
 	if free < minFree+4096 {
-		return nil, errors.New("insufficient free space for archive transfer reservation")
+		return nil, &archiveOutputAdmissionError{cause: errors.New("insufficient free space for archive transfer reservation")}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -110,6 +110,58 @@ func reserveArchiveTransfer(ctx context.Context, limit int64) (*archiveTransferL
 		}
 	}
 	return &archiveTransferLease{root: root, path: path, identity: identity, marker: marker, minFree: minFree}, nil
+}
+
+// reserveArchiveTransferWithWait reserves transfer staging capacity and, when
+// the caller supplies a bounded deadline and hits temporary capacity pressure
+// from concurrent finalizing runs, waits with bounded exponential backoff for
+// an active lease to drain before failing admission.
+func reserveArchiveTransferWithWait(ctx context.Context, limit int64) (*archiveTransferLease, error) {
+	lease, err := reserveArchiveTransfer(ctx, limit)
+	if err == nil || !isArchiveOutputAdmissionError(err) {
+		return lease, err
+	}
+	if ctx == nil {
+		return lease, err
+	}
+	deadline, hasDeadline := ctx.Deadline()
+	if !hasDeadline {
+		return lease, err
+	}
+	waitRemaining := min(15*time.Second, time.Until(deadline)/2)
+	if waitRemaining <= 0 {
+		return lease, err
+	}
+	waitDeadline := time.Now().Add(waitRemaining)
+	backoff := 100 * time.Millisecond
+	for {
+		remaining := time.Until(waitDeadline)
+		if remaining <= 0 {
+			return nil, err
+		}
+		delay := min(backoff, remaining)
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+		lease, nextErr := reserveArchiveTransfer(ctx, limit)
+		if nextErr == nil {
+			return lease, nil
+		}
+		err = nextErr
+		if !isArchiveOutputAdmissionError(err) {
+			return nil, err
+		}
+		if backoff < 500*time.Millisecond {
+			backoff *= 2
+			if backoff > 500*time.Millisecond {
+				backoff = 500 * time.Millisecond
+			}
+		}
+	}
 }
 
 // Bound both traversal work and arithmetic. Descriptor-relative opens do not

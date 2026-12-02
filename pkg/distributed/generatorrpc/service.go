@@ -2364,12 +2364,27 @@ func (s *Service) isArchivePublisherLocked(testID, groupName string) bool {
 	return groupName == selected
 }
 
+func (s *Service) activeAssignedRunCount() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	count := 0
+	for _, assignment := range s.assignments {
+		if assignment.lifecycle == assignmentLifecycleRunning || assignment.lifecycle == assignmentLifecycleStopping || assignment.lifecycle == assignmentLifecycleCommitted {
+			count++
+		}
+	}
+	return count
+}
+
 func (s *Service) recordMetricsBatch(testID string, writer *archiveRecorder, batch *pb.MetricsBatch) {
 	if writer == nil || batch == nil {
 		return
 	}
 	if batch.GetStats() != nil {
-		_ = writer.RecordResourceSample(time.UnixMilli(batch.TimestampUnixMs), int64(batch.GetStats().GetActiveVusers()), resourcesFromGeneratorStats(generatorStatsFromProto(batch.GetStats())))
+		_ = writer.RecordResourceSampleWithCoScheduled(time.UnixMilli(batch.TimestampUnixMs), int64(batch.GetStats().GetActiveVusers()), resourcesFromGeneratorStats(generatorStatsFromProto(batch.GetStats())), s.activeAssignedRunCount())
 	}
 	totalErrors, totalSuccess, totalDuration := archiveTotalsFromBatch(batch)
 	avgResponse := 0.0

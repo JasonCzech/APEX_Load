@@ -1,0 +1,41 @@
+{
+  "attempt": 1,
+  "env": {
+    "docker_api_max": 0.0784,
+    "docker_api_p50": 0.0494,
+    "docker_api_p95": 0.0699,
+    "max_total_cpu_pct": 137.03,
+    "reason": "",
+    "stalls": 0,
+    "status": "PASS",
+    "ticks": 120,
+    "vm_cpu_saturated_streak_s": 0
+  },
+  "experiment": "C2/hist-0000",
+  "history_runs_seeded": 0,
+  "recorded_at_utc": "2026-12-02T00:59:04Z",
+  "rep": 2,
+  "timeline_summary": {
+    "controller1_cpu_p50_pct": 5.14,
+    "controller2_cpu_p50_pct": 8.77,
+    "leader_cpu_max_pct": 96.14,
+    "leader_cpu_p50_pct": 8.77,
+    "leader_cpu_p95_pct": 27.88,
+    "leader_mem_max_mib": 168.7,
+    "pg_conns_max": 17,
+    "pg_lock_waits_max": 0,
+    "pg_lock_waits_ticks": 0,
+    "pg_xact_rate_max": 839.68,
+    "pg_xact_rate_p50": 213.93,
+    "prom_fanout_lag_max_ms": 748.909,
+    "prom_hub_bcast_drops": 0,
+    "prom_hub_client_drops": 0,
+    "prom_sub_batch_drops": 0,
+    "prom_test_count_max": 16,
+    "prom_transport_lag_max_ms": 118.066895,
+    "prom_ws_clients_max": 0,
+    "redis_ops_max": 56,
+    "total_cpu_max_pct": 137.03,
+    "total_cpu_p95_pct": 61.88
+  }
+}

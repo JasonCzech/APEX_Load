@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/internal/diskspace"
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 func transferCapacitySandbox(t *testing.T, max int64) string {
@@ -363,5 +365,91 @@ func TestArchiveTransferDirectorySync(t *testing.T) {
 	}
 	if err := syncArchiveTransferDirectory(filepath.Join(root, "missing")); !os.IsNotExist(err) {
 		t.Fatalf("missing directory sync: %v", err)
+	}
+}
+
+func TestArchiveTransferCapacityDefaultAllowsConcurrentFinishesAndWaitsOnPressure(t *testing.T) {
+	t.Setenv(envArchiveTransferDir, t.TempDir())
+	var leases []*archiveTransferLease
+	defer func() {
+		for _, l := range leases {
+			_ = l.close()
+		}
+	}()
+	for i := 0; i < 6; i++ {
+		l, err := reserveArchiveTransfer(context.Background(), remoteArchiveTotalMaxBytes)
+		if err != nil {
+			t.Fatalf("reservation %d failed under default ceiling: %v", i+1, err)
+		}
+		leases = append(leases, l)
+	}
+
+	transferCapacitySandbox(t, 100)
+	first, err := reserveArchiveTransfer(context.Background(), 80)
+	if err != nil {
+		t.Fatalf("first sandbox reservation: %v", err)
+	}
+	go func() {
+		time.Sleep(120 * time.Millisecond)
+		_ = first.close()
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	second, err := reserveArchiveTransferWithWait(ctx, 80)
+	if err != nil {
+		t.Fatalf("reserveArchiveTransferWithWait failed after release: %v", err)
+	}
+	_ = second.close()
+
+	hold, err := reserveArchiveTransfer(context.Background(), 80)
+	if err != nil {
+		t.Fatalf("hold reservation: %v", err)
+	}
+	defer hold.close()
+	_, err = reserveArchiveTransfer(context.Background(), 80)
+	if !isArchiveOutputAdmissionError(err) {
+		t.Fatalf("expected archiveOutputAdmissionError on full transfer budget, got %v", err)
+	}
+}
+
+func TestPopulateRunArchiveTrendPointReadsLocalStagedS3ArchiveBeforeUpload(t *testing.T) {
+	root := t.TempDir()
+	manifest := RunArchiveManifest{
+		SchemaVersion:         archiveSchemaVersion,
+		TestID:                "s3-preupload-trend",
+		TestName:              "S3 Preupload Trend",
+		Status:                "COMPLETE",
+		TransactionsFile:      "transactions.jsonl",
+		ResourceSamplesFile:   "resources.jsonl",
+		IntervalSummariesFile: "interval_summaries.jsonl",
+	}
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(root, runArchiveManifestFileName)
+	if err := os.WriteFile(manifestPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"transactions.jsonl", "resources.jsonl", "interval_summaries.jsonl"} {
+		if err := os.WriteFile(filepath.Join(root, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runner := NewTestRunner(1, NewHub(), nil)
+	runner.mu.Lock()
+	runner.tests[manifest.TestID] = &ManagedTest{ID: manifest.TestID, Name: manifest.TestName, Status: "COMPLETE"}
+	runner.mu.Unlock()
+	record := &storage.RunArchiveRecord{
+		TestID:         manifest.TestID,
+		ArchiveBackend: archiveBackendS3,
+		ArchivePath:    root,
+		ManifestPath:   manifestPath,
+		ArchiveURI:     "s3://unreachable-bucket/_versions/v1/token/" + manifest.TestID,
+		ManifestURI:    "s3://unreachable-bucket/_versions/v1/token/" + manifest.TestID + "/manifest.json",
+	}
+	runner.populateRunArchiveTrendPoint(record)
+	if strings.TrimSpace(record.TrendPointJSON) == "" {
+		t.Fatal("populateRunArchiveTrendPoint left TrendPointJSON empty on locally staged S3 record")
 	}
 }

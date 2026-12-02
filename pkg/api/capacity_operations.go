@@ -616,8 +616,14 @@ func (s *Server) ensureRunCapacity(ctx context.Context, test *ManagedTest) (runE
 		return nil
 	}
 	pool, err := s.store.GetFleetPool(strings.TrimSpace(test.Assignment.PoolID))
-	if err != nil || strings.TrimSpace(pool.ExecutionTargetID) == "" {
+	if err != nil {
 		return err
+	}
+	if domainErr := s.runner.validateFleetPoolForProject(pool, test.ProjectID); domainErr != nil {
+		return domainErr
+	}
+	if strings.TrimSpace(pool.ExecutionTargetID) == "" {
+		return nil
 	}
 	backend, target, err := s.capacityBackends.BackendForPool(ctx, pool)
 	if err != nil {

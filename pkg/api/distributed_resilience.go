@@ -1070,7 +1070,7 @@ sourceFenced:
 	// than the topology it adopts. A successor that restores an older
 	// ledger anyway (a crash before this write, or a write that failed)
 	// reconciles it with the topology it adopts (reconcileAdoptedTopology).
-	tr.persistTelemetryCheckpoint(test)
+	tr.persistTelemetryCheckpointImmediate(test)
 	if evacuationGuard != "" {
 		if err := tr.writeRunContinuity(executionCtx, test, executionGeneration, executionLeaseOwnerID, runSupervisionToken, shardsSnapshot, evacuationGuard); err != nil {
 			closeUntouchedDialedClients(touchedTargets)

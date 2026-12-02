@@ -18,7 +18,13 @@ const (
 	maxHubClients             = 1024
 	maxHubFanoutPublishes     = 32
 	websocketClientSendBuffer = 64
+	maxHubTrackedTestDrops    = 4096
 )
+
+type hubTestDropCounters struct {
+	droppedBroadcasts atomic.Int64
+	droppedClientMsgs atomic.Int64
+}
 
 type Hub struct {
 	clients            map[*Client]bool
@@ -32,6 +38,8 @@ type Hub struct {
 	droppedBroadcasts  atomic.Int64
 	droppedClientMsgs  atomic.Int64
 	rejectedClients    atomic.Int64
+	testDropsMu        sync.RWMutex
+	testDrops          map[string]*hubTestDropCounters
 	fanoutMu           sync.RWMutex
 	fanout             FanoutBus
 	fanoutChannel      string
@@ -155,6 +163,7 @@ func newHubWithLimits(maxClients int, maxFanoutPublishes int) *Hub {
 		unregister:   make(chan *Client),
 		done:         make(chan struct{}),
 		clientSlots:  make(chan struct{}, maxClients),
+		testDrops:    make(map[string]*hubTestDropCounters),
 		fanoutCtx:    fanoutCtx,
 		fanoutCancel: fanoutCancel,
 		fanoutSlots:  make(chan struct{}, maxFanoutPublishes),
@@ -221,6 +230,7 @@ func (h *Hub) Run() {
 				case client.send <- msg:
 				default:
 					h.droppedClientMsgs.Add(1)
+					h.recordTestClientDrop(msg.testID)
 					// slow client — drop message
 				}
 			}
@@ -257,6 +267,7 @@ func (h *Hub) broadcastLocal(msg hubBroadcast) {
 	select {
 	case <-h.done:
 		h.droppedBroadcasts.Add(1)
+		h.recordTestBroadcastDrop(msg.testID)
 		return
 	default:
 	}
@@ -264,8 +275,10 @@ func (h *Hub) broadcastLocal(msg hubBroadcast) {
 	case h.broadcast <- msg:
 	case <-h.done:
 		h.droppedBroadcasts.Add(1)
+		h.recordTestBroadcastDrop(msg.testID)
 	default:
 		h.droppedBroadcasts.Add(1)
+		h.recordTestBroadcastDrop(msg.testID)
 	}
 }
 
@@ -384,6 +397,108 @@ func (h *Hub) Stats() HubStats {
 		ConnectedClients:       h.ClientCount(),
 		DroppedBroadcasts:      h.droppedBroadcasts.Load(),
 		DroppedClientMessages:  h.droppedClientMsgs.Load(),
+		RejectedClients:        h.rejectedClients.Load(),
+		DroppedFanoutPublishes: h.droppedFanout.Load(),
+	}
+}
+
+func (h *Hub) ensureTestDropCountersLocked(testID string) *hubTestDropCounters {
+	if h.testDrops == nil {
+		h.testDrops = make(map[string]*hubTestDropCounters)
+	}
+	if entry, ok := h.testDrops[testID]; ok {
+		return entry
+	}
+	if len(h.testDrops) >= maxHubTrackedTestDrops {
+		for existing := range h.testDrops {
+			delete(h.testDrops, existing)
+			break
+		}
+	}
+	entry := &hubTestDropCounters{}
+	h.testDrops[testID] = entry
+	return entry
+}
+
+func (h *Hub) recordTestClientDrop(testID string) {
+	id := strings.TrimSpace(testID)
+	if h == nil || id == "" {
+		return
+	}
+	h.testDropsMu.RLock()
+	entry := h.testDrops[id]
+	h.testDropsMu.RUnlock()
+	if entry == nil {
+		h.testDropsMu.Lock()
+		entry = h.ensureTestDropCountersLocked(id)
+		h.testDropsMu.Unlock()
+	}
+	entry.droppedClientMsgs.Add(1)
+}
+
+func (h *Hub) recordTestBroadcastDrop(testID string) {
+	id := strings.TrimSpace(testID)
+	if h == nil || id == "" {
+		return
+	}
+	h.testDropsMu.RLock()
+	entry := h.testDrops[id]
+	h.testDropsMu.RUnlock()
+	if entry == nil {
+		h.testDropsMu.Lock()
+		entry = h.ensureTestDropCountersLocked(id)
+		h.testDropsMu.Unlock()
+	}
+	entry.droppedBroadcasts.Add(1)
+}
+
+func (h *Hub) ClearTestDrops(testID string) {
+	id := strings.TrimSpace(testID)
+	if h == nil || id == "" {
+		return
+	}
+	h.testDropsMu.Lock()
+	delete(h.testDrops, id)
+	h.testDropsMu.Unlock()
+}
+
+// StatsForTest returns client counts and drop totals scoped strictly to testID
+// so slow WebSocket subscribers on another run/project cannot stamp drops onto
+// an isolated test.
+func (h *Hub) StatsForTest(testID, projectID string) HubStats {
+	if h == nil {
+		return HubStats{}
+	}
+	id := strings.TrimSpace(testID)
+	proj := strings.TrimSpace(projectID)
+	connected := 0
+	h.clientsMu.RLock()
+	for client := range h.clients {
+		if client.testID != "" {
+			if client.testID == id {
+				connected++
+			}
+			continue
+		}
+		if client.projectID == "" || (proj != "" && client.projectID == proj) {
+			connected++
+		}
+	}
+	h.clientsMu.RUnlock()
+
+	var droppedBroadcasts, droppedClientMsgs int64
+	if id != "" {
+		h.testDropsMu.RLock()
+		if entry := h.testDrops[id]; entry != nil {
+			droppedBroadcasts = entry.droppedBroadcasts.Load()
+			droppedClientMsgs = entry.droppedClientMsgs.Load()
+		}
+		h.testDropsMu.RUnlock()
+	}
+	return HubStats{
+		ConnectedClients:       connected,
+		DroppedBroadcasts:      droppedBroadcasts,
+		DroppedClientMessages:  droppedClientMsgs,
 		RejectedClients:        h.rejectedClients.Load(),
 		DroppedFanoutPublishes: h.droppedFanout.Load(),
 	}

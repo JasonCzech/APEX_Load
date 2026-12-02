@@ -28,9 +28,11 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 COMPOSE_FILE = HERE / 'compose.yaml'
+AUDIT_OVERLAY_FILE = HERE / 'compose.audit.yaml'
 INGRESS_FILE = ROOT / 'deployments/k8s/aks/controller-ingress.yaml'
 GO_PACKAGE = './scripts/multiproject'
 GO_TEST = '^TestMultiProjectConcurrency$'
+AUDIT_GO_TEST = '^TestMultirunAudit$'
 
 ACTIVE_SERVICE = 'apexload-controller-active'
 PROXY_SECRET_ENV = 'APEXLOAD_MP_PROXY_SECRET'
@@ -251,6 +253,25 @@ def docker_suite_env(state, credentials):
     }
 
 
+def audit_suite_env(state, credentials, evidence_dir=None):
+    """Environment for multirun_audit tests against an audit-overlay stack."""
+    env = docker_suite_env(state, credentials)
+    metrics_ports = state.get('metrics_ports') or {}
+    env['APEXLOAD_AUDIT_COMPOSE_PROJECT'] = state['project']
+    env['APEXLOAD_AUDIT_WORK_DIR'] = state['work']
+    env['APEXLOAD_AUDIT_POSTGRES_PASSWORD'] = credentials['postgres']
+    env['APEXLOAD_AUDIT_REDIS_PASSWORD'] = credentials['redis']
+    env['APEXLOAD_AUDIT_METRICS_URLS'] = ','.join(
+        'http://127.0.0.1:%d/metrics' % metrics_ports[name]
+        for name in CONTROLLERS if name in metrics_ports
+    )
+    if evidence_dir:
+        env['APEXLOAD_AUDIT_EVIDENCE_DIR'] = str(evidence_dir)
+    else:
+        env['APEXLOAD_AUDIT_EVIDENCE_DIR'] = str(Path(state['work']) / 'audit-evidence')
+    return env
+
+
 EXTERNAL_KEYS = {
     'base_url': 'APEXLOAD_MP_BASE_URL',
     'admin_api_key': 'APEXLOAD_MP_ADMIN_API_KEY',
@@ -424,7 +445,7 @@ class Stack:
         self.logs = self.work / 'logs'
 
     @classmethod
-    def create(cls, work_root, images, generator_max_vusers):
+    def create(cls, work_root, images, generator_max_vusers, overlays=()):
         run_id = secrets.token_hex(8)
         work = Path(work_root) if work_root else Path(tempfile.mkdtemp(prefix='apexload-multiproject-'))
         if work_root:
@@ -433,16 +454,22 @@ class Stack:
             except OSError as error:
                 raise StackError('--work-dir must be a new directory whose parent exists: %s' % error) from None
         try:
-            return cls._populate(work, run_id, images, generator_max_vusers)
+            return cls._populate(work, run_id, images, generator_max_vusers, overlays=overlays)
         except BaseException:
             # Nothing has started yet, so the generated secrets have no use.
             shutil.rmtree(work, ignore_errors=True)
             raise
 
     @classmethod
-    def _populate(cls, work, run_id, images, generator_max_vusers):
+    def _populate(cls, work, run_id, images, generator_max_vusers, overlays=()):
         if re.search(r'[\s#"\'$]', str(work)):
             raise StackError('work directory path must not contain whitespace, quotes, # or $')
+        resolved_overlays = []
+        for overlay in overlays:
+            path = Path(overlay).resolve()
+            if not path.is_file():
+                raise StackError('compose overlay does not exist: %s' % overlay)
+            resolved_overlays.append(str(path))
         credentials = new_credentials()
         write_private(work / 'credentials.json', json.dumps({'run_id': run_id, **credentials}, indent=2) + '\n')
         bundle = work / 'bundle'
@@ -458,7 +485,8 @@ class Stack:
         (work / 'evidence').mkdir(mode=0o700)
         state = {'run_id': run_id, 'project': 'apexload-mp-' + run_id[:12], 'work': str(work),
                  'images': images, 'generator_max_vusers': generator_max_vusers,
-                 'built_images': [], 'pulled_images': [], 'ports': {}}
+                 'overlays': resolved_overlays, 'built_images': [], 'pulled_images': [],
+                 'ports': {}, 'metrics_ports': {}}
         stack = cls(work, state)
         stack.save()
         stack.write_compose_env()
@@ -495,9 +523,17 @@ class Stack:
     def credentials(self):
         return json.loads((self.work / 'credentials.json').read_text())
 
+    def compose_files(self):
+        files = [str(COMPOSE_FILE)]
+        for overlay in self.state.get('overlays', []):
+            files.append(str(overlay))
+        return files
+
     def compose(self, *args, timeout=600, check=True, capture=False, log_name=None):
-        argv = ['docker', 'compose', '--project-name', self.project, '--file', str(COMPOSE_FILE),
-                '--env-file', str(self.work / 'compose.env'), *args]
+        argv = ['docker', 'compose', '--project-name', self.project]
+        for file_path in self.compose_files():
+            argv.extend(['--file', file_path])
+        argv.extend(['--env-file', str(self.work / 'compose.env'), *args])
         if log_name and not capture:
             with open(self.logs / log_name, 'a') as log:
                 return run(argv, timeout=timeout, check=check, log=log)
@@ -548,9 +584,16 @@ class Stack:
         self.compose('up', '--detach', '--wait', '--wait-timeout', '300', *CONTROLLERS, 'router',
                      timeout=420, log_name='compose-up.log')
         ports = {'router': self.port('router', 8080), 'target': self.port('target', 8090)}
+        metrics_ports = {}
         for name in CONTROLLERS:
             ports[name] = self.port(name, 8080)
+            if self.has_overlay(AUDIT_OVERLAY_FILE):
+                metrics_ports[name] = self.port(name, 9091)
+        if self.has_overlay(AUDIT_OVERLAY_FILE):
+            self.compose('up', '--detach', '--wait', '--wait-timeout', '120', 'audit-tools',
+                         timeout=180, log_name='compose-up.log')
         self.state['ports'] = ports
+        self.state['metrics_ports'] = metrics_ports
         self.save()
         base = 'http://127.0.0.1:%d' % ports['router']
         wait_http(base + '/api/v1/system/execution-readiness', lambda status, _: status == 200, 180)
@@ -603,6 +646,10 @@ class Stack:
                 raise StackError('could not create the archive bucket: ' + (result.stdout or '').strip()[-400:])
             time.sleep(3)
 
+    def has_overlay(self, overlay_path):
+        target = str(Path(overlay_path).resolve())
+        return target in [str(Path(p).resolve()) for p in self.state.get('overlays', [])]
+
     def port(self, service, container_port):
         result = self.compose('port', service, str(container_port), timeout=30, capture=True)
         match = re.search(r':(\d+)\s*$', (result.stdout or '').strip())
@@ -617,9 +664,11 @@ class Stack:
 
     def collect_logs(self):
         with open(self.logs / 'compose-services.log', 'w') as log:
-            run(['docker', 'compose', '--project-name', self.project, '--file', str(COMPOSE_FILE),
-                 '--env-file', str(self.work / 'compose.env'), 'logs', '--no-color', '--timestamps'],
-                timeout=120, check=False, log=log)
+            argv = ['docker', 'compose', '--project-name', self.project]
+            for file_path in self.compose_files():
+                argv.extend(['--file', file_path])
+            argv.extend(['--env-file', str(self.work / 'compose.env'), 'logs', '--no-color', '--timestamps'])
+            run(argv, timeout=120, check=False, log=log)
         for path in self.logs.iterdir():
             path.chmod(0o600)
 
@@ -669,19 +718,23 @@ TUNING_ENV = frozenset({
 
 
 def suite_process_env(env):
-    """The suite's environment: the caller's, minus any APEXLOAD_MP_* it
-    exported (a sourced suite.env, say) other than the tuning knobs, plus
-    exactly this run's settings. A stale APEXLOAD_MP_MUTATE_GLOBAL_SETTINGS or
-    admin key must never reach a run whose own configuration leaves it unset."""
+    """The suite's environment: the caller's, minus any APEXLOAD_MP_* or
+    APEXLOAD_AUDIT_* it exported other than the tuning knobs, plus this run's
+    settings."""
     full_env = {key: value for key, value in os.environ.items()
-                if not key.startswith('APEXLOAD_MP_') or key in TUNING_ENV}
+                if (not key.startswith('APEXLOAD_MP_') and not key.startswith('APEXLOAD_AUDIT_')) or key in TUNING_ENV}
     full_env.update(env)
     return full_env
 
 
-def run_suite(env, log_path, timeout_minutes):
-    argv = ['go', 'test', '-tags', 'multiproject_integration', '-count=1', '-timeout', '%dm' % timeout_minutes,
-            '-v', '-run', GO_TEST, GO_PACKAGE]
+def run_suite(env, log_path, timeout_minutes, *, build_tags='multiproject_integration',
+              run_pattern=GO_TEST, test_bin=None):
+    if test_bin:
+        argv = [str(test_bin), '-test.v', '-test.count=1', '-test.timeout=%dm' % timeout_minutes,
+                '-test.run', run_pattern]
+    else:
+        argv = ['go', 'test', '-tags', build_tags, '-count=1', '-timeout', '%dm' % timeout_minutes,
+                '-v', '-run', run_pattern, GO_PACKAGE]
     print('running: ' + ' '.join(argv), flush=True)
     log_path = Path(log_path)
     log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -740,10 +793,23 @@ def provided_images(args):
 PENDING_IMAGES = {'controller': 'pending', 'generator': 'pending', 'target': 'pending'}
 
 
+def resolve_overlays(args):
+    overlays = list(getattr(args, 'overlay', None) or [])
+    if getattr(args, 'audit', False):
+        overlays.append(str(AUDIT_OVERLAY_FILE))
+    seen = []
+    for item in overlays:
+        resolved = str(Path(item).resolve())
+        if resolved not in seen:
+            seen.append(resolved)
+    return seen
+
+
 def new_stack(args):
     preflight(args.min_free_gib)
     images = provided_images(args)
-    return Stack.create(args.work_dir, images or PENDING_IMAGES, args.generator_max_vusers), images
+    return Stack.create(args.work_dir, images or PENDING_IMAGES, args.generator_max_vusers,
+                        overlays=resolve_overlays(args)), images
 
 
 def command_run(args):
@@ -786,6 +852,35 @@ def command_up(args):
     return 0
 
 
+def command_audit(args):
+    """Start a fresh audit-overlay stack, run the multirun_audit suite (using a
+    pre-compiled binary if supplied so no host Go build runs during measurement),
+    collect logs, and remove the stack."""
+    args.audit = True
+    stack, images = new_stack(args)
+    code = 1
+    try:
+        stack.use_images(images)
+        stack.start()
+        env = audit_suite_env(stack.state, stack.credentials(), evidence_dir=args.evidence_dir)
+        write_private(stack.work / 'suite.env',
+                      ''.join("export %s='%s'\n" % item for item in sorted(env.items())),
+                      replace=True)
+        code = run_suite(env, stack.logs / 'go-audit.log', args.timeout_minutes,
+                         build_tags='multirun_audit', run_pattern=args.run, test_bin=args.test_bin)
+    finally:
+        try:
+            stack.collect_logs()
+        finally:
+            clean = stack.down(keep_images=args.keep_images)
+    print('evidence: %s' % env['APEXLOAD_AUDIT_EVIDENCE_DIR'])
+    print('logs:     %s' % stack.logs)
+    if not clean:
+        print('cleanup was incomplete; see the messages above', file=sys.stderr)
+        return code or 1
+    return code
+
+
 def command_test(args):
     if bool(args.stack) == bool(args.external):
         raise StackError('pass exactly one of --stack or --external')
@@ -793,16 +888,37 @@ def command_test(args):
         stack = Stack.load(args.stack)
         if stack.state.get('removed'):
             raise StackError('that stack was removed')
-        env = docker_suite_env(stack.state, stack.credentials())
+        if args.audit or stack.has_overlay(AUDIT_OVERLAY_FILE):
+            env = audit_suite_env(stack.state, stack.credentials(), evidence_dir=args.evidence_dir)
+        else:
+            env = docker_suite_env(stack.state, stack.credentials())
         log = stack.logs / ('go-test-%d.log' % int(time.time()))
     else:
         config = json.loads(Path(args.external).read_text())
         evidence = Path(args.evidence_dir or tempfile.mkdtemp(prefix='apexload-multiproject-evidence-'))
         env = external_suite_env(config, evidence)
         log = evidence / 'go-test.log'
-    code = run_suite(env, log, args.timeout_minutes)
-    print('evidence: %s' % env['APEXLOAD_MP_EVIDENCE_DIR'])
+    build_tags = 'multirun_audit' if args.audit else 'multiproject_integration'
+    run_pattern = args.run or (AUDIT_GO_TEST if args.audit else GO_TEST)
+    code = run_suite(env, log, args.timeout_minutes, build_tags=build_tags,
+                     run_pattern=run_pattern, test_bin=args.test_bin)
+    print('evidence: %s' % env.get('APEXLOAD_AUDIT_EVIDENCE_DIR', env['APEXLOAD_MP_EVIDENCE_DIR']))
     return code
+
+
+def command_build_images(args):
+    """Build reusable controller, generator and target images once."""
+    with tempfile.TemporaryDirectory(prefix='apexload-mp-build-') as tmp:
+        work = Path(tmp)
+        (work / 'logs').mkdir(mode=0o700)
+        state = {'run_id': '0' * 16, 'project': 'apexload-mp-build', 'work': str(work),
+                 'images': PENDING_IMAGES, 'generator_max_vusers': 200,
+                 'overlays': [], 'built_images': [], 'pulled_images': [],
+                 'ports': {}, 'metrics_ports': {}}
+        s = Stack(work, state)
+        images = s.build_images(args.tag)
+        print(json.dumps(images))
+    return 0
 
 
 def command_down(args):
@@ -824,27 +940,44 @@ def main(argv=None):
         command.add_argument('--min-free-gib', type=int, default=15)
         command.add_argument('--keep-images', action='store_true',
                              help='keep built and newly pulled images after the stack is removed')
+        command.add_argument('--overlay', action='append', default=[],
+                             help='additional docker compose overlay file (repeatable)')
+        command.add_argument('--audit', action='store_true',
+                             help='attach compose.audit.yaml resource limits and metrics ports')
 
     run_parser = sub.add_parser('run', help='build, start, test and remove a stack')
     stack_options(run_parser)
     run_parser.add_argument('--timeout-minutes', type=int, default=45)
     up_parser = sub.add_parser('up', help='start a stack and leave it running')
     stack_options(up_parser)
+    audit_parser = sub.add_parser('audit', help='start an audit-overlay stack, run multirun_audit, and remove it')
+    stack_options(audit_parser)
+    audit_parser.add_argument('--timeout-minutes', type=int, default=90)
+    audit_parser.add_argument('--evidence-dir', help='directory where audit evidence is written')
+    audit_parser.add_argument('--run', default=AUDIT_GO_TEST, help='Go -run regex (default: %s)' % AUDIT_GO_TEST)
+    audit_parser.add_argument('--test-bin', help='pre-compiled multirun_audit test binary path')
     test_parser = sub.add_parser('test', help='run the suite against a running stack or an external deployment')
     test_parser.add_argument('--stack', help='work directory printed by `up`')
     test_parser.add_argument('--external', help='JSON description of an existing deployment (see README.md)')
-    test_parser.add_argument('--evidence-dir', help='with --external: where to write evidence')
+    test_parser.add_argument('--evidence-dir', help='where to write evidence')
     test_parser.add_argument('--timeout-minutes', type=int, default=45)
+    test_parser.add_argument('--audit', action='store_true', help='run multirun_audit tests')
+    test_parser.add_argument('--run', help='Go -run regex override')
+    test_parser.add_argument('--test-bin', help='pre-compiled Go test binary path')
     down_parser = sub.add_parser('down', help='remove a stack started by `up`')
     down_parser.add_argument('--stack', required=True)
     down_parser.add_argument('--keep-images', action='store_true')
+    build_parser = sub.add_parser('build-images', help='build reusable controller, generator and target images once')
+    build_parser.add_argument('--tag', default='audit', help='image tag suffix (mp-<tag>)')
     args = parser.parse_args(argv)
 
     def interrupted(_signum, _frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, interrupted)
     try:
-        return {'run': command_run, 'up': command_up, 'test': command_test, 'down': command_down}[args.command](args)
+        return {'run': command_run, 'up': command_up, 'audit': command_audit,
+                'test': command_test, 'down': command_down,
+                'build-images': command_build_images}[args.command](args)
     except StackError as error:
         print('error: %s' % error, file=sys.stderr)
         return 2

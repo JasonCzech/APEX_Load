@@ -190,6 +190,10 @@ func (tr *TestRunner) requeueBeforePodWork(test *ManagedTest, reason string, gen
 	test.executionFence = ""
 	test.executionGeneration = 0
 	test.passiveOperationToken = ""
+	if test.priorPendingSince != nil {
+		test.PendingSince = cloneTimePtr(test.priorPendingSince)
+		test.priorPendingSince = nil
+	}
 	return tr.markTestPendingLockedWithExpectedTerm(test, reason, &executionLeaseTerm{ownerID: owner, generation: generation})
 }
 

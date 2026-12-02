@@ -37,6 +37,16 @@ type distributedTelemetryAccumulator struct {
 	oldestObservationStartBoundMs                           float64
 }
 
+func effectiveDroppedSubscriberBatches(t *generatorrpc.MetricsTelemetry) int64 {
+	if t == nil {
+		return 0
+	}
+	if t.TestDroppedSubscriberBatchesReported {
+		return t.TestDroppedSubscriberBatches
+	}
+	return t.DroppedSubscriberBatches
+}
+
 func (a *distributedTelemetryAccumulator) add(state string, telemetry *generatorrpc.MetricsTelemetry) {
 	if telemetry == nil || telemetry.DroppedResultsUnavailable || telemetry.DroppedResults < 0 {
 		a.dropCounterUnavailable = true
@@ -55,7 +65,7 @@ func (a *distributedTelemetryAccumulator) add(state string, telemetry *generator
 		a.dropCounterUnavailable = true
 	}
 	a.telemetry.SheddedArrivals += telemetry.SheddedArrivals
-	a.telemetry.DroppedSubscriberBatches += telemetry.DroppedSubscriberBatches
+	a.telemetry.DroppedSubscriberBatches += effectiveDroppedSubscriberBatches(telemetry)
 	a.telemetry.MissingMetricWindows += telemetry.MissingMetricWindows
 	if telemetry.ControllerReceivedAtUnixMs > 0 && (!a.hasControllerReceivedAt || telemetry.ControllerReceivedAtUnixMs > a.telemetry.ControllerReceivedAtUnixMs) {
 		a.telemetry.ControllerReceivedAtUnixMs = telemetry.ControllerReceivedAtUnixMs

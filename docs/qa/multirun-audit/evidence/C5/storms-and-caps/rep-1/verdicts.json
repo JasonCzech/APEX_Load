@@ -1,0 +1,21 @@
+{
+  "env_status": "PASS",
+  "experiment": "C5/storms-and-caps",
+  "fairness_promotion_order": [
+    "P1[0]",
+    "P2",
+    "P3",
+    "P1[1]",
+    "P1[2]",
+    "P1[3]",
+    "P1[4]"
+  ],
+  "h10_backfill_skipped_large": true,
+  "h11_cross_domain_pool_ran": true,
+  "h4_r1_status": "COMPLETE",
+  "h4_r2_status": "COMPLETE",
+  "h4_race_failed": false,
+  "rep": 1,
+  "storm20_complete": 13,
+  "storm20_submit_s": 2.683
+}

@@ -1,0 +1,42 @@
+{
+  "attempt": 1,
+  "env": {
+    "docker_api_max": 0.1524,
+    "docker_api_p50": 0.0437,
+    "docker_api_p95": 0.0569,
+    "max_total_cpu_pct": 163.18,
+    "reason": "",
+    "stalls": 0,
+    "status": "PASS",
+    "ticks": 121,
+    "vm_cpu_saturated_streak_s": 0
+  },
+  "experiment": "C3/error-storm-500-shared",
+  "placement": "shared",
+  "profile": "error-storm-500",
+  "recorded_at_utc": "2026-12-02T01:35:21Z",
+  "rep": 3,
+  "timeline_summary": {
+    "controller1_cpu_p50_pct": 1.77,
+    "controller2_cpu_p50_pct": 98.39,
+    "leader_cpu_max_pct": 100.15,
+    "leader_cpu_p50_pct": 98.39,
+    "leader_cpu_p95_pct": 99.75,
+    "leader_mem_max_mib": 687.4,
+    "pg_conns_max": 29,
+    "pg_lock_waits_max": 0,
+    "pg_lock_waits_ticks": 0,
+    "pg_xact_rate_max": 341,
+    "pg_xact_rate_p50": 71.14,
+    "prom_fanout_lag_max_ms": 749.386,
+    "prom_hub_bcast_drops": 0,
+    "prom_hub_client_drops": 0,
+    "prom_sub_batch_drops": 0,
+    "prom_test_count_max": 30,
+    "prom_transport_lag_max_ms": 118.772282,
+    "prom_ws_clients_max": 0,
+    "redis_ops_max": 41,
+    "total_cpu_max_pct": 163.18,
+    "total_cpu_p95_pct": 125.14
+  }
+}

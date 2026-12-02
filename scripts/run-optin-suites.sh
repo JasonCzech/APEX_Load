@@ -226,6 +226,11 @@ run_suite "multiproject_integration (multi-project concurrency on a disposable D
   "[[ ${run_all} == 1 ]]" \
   python3 scripts/multiproject/stack.py run
 
+run_suite "multirun_audit (multi-domain HA concurrency & fidelity audit suite C0-C9)" \
+  "APEXLOAD_RUN_MULTIRUN_AUDIT=1 and --all (Docker + ~6 GB container RAM)" \
+  '[[ ${run_all} == 1 && "${APEXLOAD_RUN_MULTIRUN_AUDIT:-0}" == "1" ]]' \
+  python3 scripts/multiproject/stack.py audit
+
 run_suite "performance smoke (perf evidence probes)" \
   "--all" "[[ ${run_all} == 1 ]]" \
   env APEXLOAD_RUN_PERFORMANCE_SMOKE=1 go test -count=1 ./pkg/perfevidence

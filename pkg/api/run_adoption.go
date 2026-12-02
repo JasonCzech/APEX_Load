@@ -193,15 +193,33 @@ func (tr *TestRunner) isRunAdoptionCandidate(test *ManagedTest) bool {
 // bounded so a stuck reconcile cannot leave generators unclaimed. Waiting for
 // adoption alone, not the whole reconcile, lets the keeper claim the rest of
 // the fleet as soon as orphans are safe.
+func runAdoptionBudgetsForCount(candidateCount int) (prepBudget, claimBudget, keeperWait time.Duration) {
+	prepBudget = runAdoptionPrepBudget
+	if candidateCount <= 4 {
+		return prepBudget, runAdoptionClaimBudget, runAdoptionKeeperWait
+	}
+	extra := candidateCount - 4
+	claimBudget = min(25*time.Second, runAdoptionClaimBudget+time.Duration(extra)*500*time.Millisecond)
+	keeperWait = min(40*time.Second, prepBudget+claimBudget+5*time.Second)
+	return prepBudget, claimBudget, keeperWait
+}
+
 func (tr *TestRunner) awaitRunAdoptionReconcile(ctx context.Context, generation uint64) {
 	if !tr.runAdoptionEnabled() {
 		return
 	}
-	deadline := time.Now().Add(runAdoptionKeeperWait)
+	wait := runAdoptionKeeperWait
+	if custom := time.Duration(tr.runAdoptionKeeperWaitOverrideNs.Load()); custom > wait {
+		wait = custom
+	}
+	deadline := time.Now().Add(wait)
 	for tr.leadership.reconciling.Load() && tr.leadership.IsLeader() && tr.runAdoptionDoneGeneration.Load() < generation {
-		if time.Now().After(deadline) {
+		if now := time.Now(); now.After(deadline) {
 			slog.Warn("generator epoch keeper stopped waiting for run adoption; unadopted orphans will be fenced")
 			return
+		} else if custom := time.Duration(tr.runAdoptionKeeperWaitOverrideNs.Load()); custom > wait {
+			deadline = deadline.Add(custom - wait)
+			wait = custom
 		}
 		select {
 		case <-ctx.Done():
@@ -325,6 +343,10 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 	// does not count them, and a run held without one keeps none in memory.
 	tr.releaseLostTermLiveTables(term)
 
+	prepBudget, claimBudget, keeperWait := runAdoptionBudgetsForCount(len(tests))
+	tr.runAdoptionKeeperWaitOverrideNs.Store(int64(keeperWait))
+	defer tr.runAdoptionKeeperWaitOverrideNs.Store(0)
+
 	// Each run's key material and restored state are prepared concurrently
 	// under a deadline of their own, so a slow or throttled key service costs
 	// the claims none of their budget, and one run whose key material cannot
@@ -332,7 +354,7 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 	candidates := make([]*runAdoptionCandidate, 0, len(tests))
 	byTarget := make(map[string][]generatorrpc.RunAdoption)
 	var deferred []runAdoptionPrep
-	for _, prep := range tr.prepareRunAdoptionCandidates(b, tests, generation, ownerID) {
+	for _, prep := range tr.prepareRunAdoptionCandidatesWithBudget(b, tests, generation, ownerID, prepBudget) {
 		switch {
 		case prep.fatal != nil:
 			return prep.fatal
@@ -360,10 +382,11 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), minTime(leaseDeadline, time.Now().Add(runAdoptionClaimBudget)))
+	ctx, cancel := context.WithDeadline(context.Background(), minTime(leaseDeadline, time.Now().Add(claimBudget)))
 	defer cancel()
 
-	if err := tr.addStandbyCapacityAdoptionTargets(candidates, byTarget); err != nil {
+	preloadedPodReservations, err := tr.addStandbyCapacityAdoptionTargets(candidates, byTarget)
+	if err != nil {
 		return err
 	}
 
@@ -616,8 +639,14 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 						intentKept = false
 						return
 					} else if len(problems) == 0 {
-						if err := tr.adoptPodCapacity(stepCtx, candidate.test.ID, capacityClients, generation, ownerID); err != nil {
-							problems = append(problems, "capacity ownership transfer: "+err.Error())
+						var capErr error
+						if candidate.rollback != nil {
+							capErr = tr.adoptPodCapacity(stepCtx, candidate.test.ID, capacityClients, generation, ownerID)
+						} else {
+							capErr = tr.adoptPodCapacityWithRows(stepCtx, candidate.test.ID, capacityClients, generation, ownerID, preloadedPodReservations)
+						}
+						if capErr != nil {
+							problems = append(problems, "capacity ownership transfer: "+capErr.Error())
 						}
 					}
 					if len(problems) > 0 {
@@ -678,8 +707,12 @@ type runAdoptionPrep struct {
 // deadline). A run not started when the window ends is unavailable without
 // any key-service call. The results are in the order of tests.
 func (tr *TestRunner) prepareRunAdoptionCandidates(b *distributedExecutionBackend, tests []*ManagedTest, generation uint64, ownerID string) []runAdoptionPrep {
+	return tr.prepareRunAdoptionCandidatesWithBudget(b, tests, generation, ownerID, runAdoptionPrepBudget)
+}
+
+func (tr *TestRunner) prepareRunAdoptionCandidatesWithBudget(b *distributedExecutionBackend, tests []*ManagedTest, generation uint64, ownerID string, budget time.Duration) []runAdoptionPrep {
 	preps := make([]runAdoptionPrep, len(tests))
-	window := time.Now().Add(runAdoptionPrepBudget)
+	window := time.Now().Add(budget)
 	next := make(chan int)
 	var workers sync.WaitGroup
 	for range max(1, min(runAdoptionPrepWorkers, len(tests))) {

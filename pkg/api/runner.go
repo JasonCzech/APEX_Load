@@ -478,7 +478,8 @@ type TestRunner struct {
 	// runAdoptionDoneGeneration is the durable execution generation whose
 	// acquire-time run adoption (Phase A) has finished. The generator epoch
 	// keeper waits for it instead of for the whole reconcile.
-	runAdoptionDoneGeneration atomic.Uint64
+	runAdoptionDoneGeneration       atomic.Uint64
+	runAdoptionKeeperWaitOverrideNs atomic.Int64
 	// runAdoptionHolds are Phase A holds whose write failed and is retried
 	// (run_adoption_hold_retry.go), one per run; runAdoptionHoldWG counts
 	// their goroutines for shutdown, and runAdoptionHoldStop ends them.
@@ -527,6 +528,9 @@ type TestRunner struct {
 	liveState                                   LiveStateStore
 	snapshotWriteMu                             sync.Mutex
 	snapshotWrites                              map[string]*runSnapshotWriteState
+	historyBatchMu                              sync.Mutex
+	historyBatchScheduled                       bool
+	historyBatchQueue                           []historyBatchRequest
 	execution                                   testExecutionBackend
 	notifier                                    *notificationDispatcher
 	notifications                               atomic.Value
@@ -666,6 +670,9 @@ type ManagedTest struct {
 	telemetryCheckpointRevision int64
 	telemetryCheckpointRestored bool
 	telemetryCheckpointReadOnly bool
+	lastTelemetryCheckpointAt   time.Time
+	telemetryCheckpointTimer    *time.Timer
+	goalUpdateSeq               uint64
 
 	MonitorBindings *storage.MonitorBindings `json:"monitor_bindings,omitempty"`
 	TraceContext    *RunTraceContextSettings `json:"trace_context,omitempty"`
@@ -757,6 +764,7 @@ type ManagedTest struct {
 	ScheduledStartAt                  *time.Time                               `json:"scheduled_start_at,omitempty"`
 	TimeslotID                        *string                                  `json:"timeslot_id,omitempty"`
 	PendingSince                      *time.Time                               `json:"pending_since,omitempty"`
+	priorPendingSince                 *time.Time                               `json:"-"`
 	PendingReason                     string                                   `json:"pending_reason,omitempty"`
 	QueuePosition                     int                                      `json:"queue_position,omitempty"`
 	BaselinePinned                    bool                                     `json:"baseline_pinned,omitempty"`

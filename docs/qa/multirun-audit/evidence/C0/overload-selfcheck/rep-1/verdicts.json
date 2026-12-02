@@ -1,0 +1,7 @@
+{
+  "experiment": "C0/overload-selfcheck",
+  "observed_env_status": "INVALID",
+  "reason": "Docker VM aggregate CPU \u003e= 5.0% for 22s",
+  "rep": 1,
+  "status": "PASS"
+}

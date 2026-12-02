@@ -1503,7 +1503,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	req.DataPools = normalizedDataPools
 
 	// Pool-aware assignment: expand a fleet-pool selection into its member targets.
-	resolvedAssignment, err := tr.resolvePoolAssignmentLocked(req.Assignment)
+	resolvedAssignment, err := tr.resolvePoolAssignmentForProjectLocked(req.ProjectID, req.Assignment)
 	if err != nil {
 		return nil, err
 	}

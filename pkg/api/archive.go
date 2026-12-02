@@ -549,6 +549,7 @@ type ResourceSample struct {
 	// ContainerCPUPeriodsDelta is the CFS periods elapsed since the previous
 	// sample, against which throttled periods are a share.
 	ContainerCPUPeriodsDelta uint64 `json:"container_cpu_periods_delta,omitempty"`
+	CoScheduledRuns          int    `json:"co_scheduled_runs,omitempty"`
 }
 
 type IntervalSummaryRecord struct {

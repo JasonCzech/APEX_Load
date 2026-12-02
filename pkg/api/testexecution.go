@@ -1012,6 +1012,7 @@ func (tr *TestRunner) markTestInitializingLockedWithExpectedTerm(test *ManagedTe
 		return err
 	}
 	test.Status = "INITIALIZING"
+	test.priorPendingSince = cloneTimePtr(test.PendingSince)
 	test.PendingSince = nil
 	test.PendingReason = ""
 	test.QueuePosition = 0
@@ -3640,19 +3641,44 @@ func (tr *TestRunner) updateGoalTargetTPS(id string, groupName string, targetTPS
 	}
 	test.GoalTargets = cloneGoalTargetStatusMap(targets)
 	test.GoalConfig.TargetAverageTPS = &totalTargetTPS
-	if err := tr.saveManagedTestRecord(test); err != nil {
-		test.GoalConfig = previousGoalConfig
-		test.GoalTargets = previousGoalTargets
+	test.goalUpdateSeq++
+	updateSeq := test.goalUpdateSeq
+	if tr.testStore != nil {
+		record, err := tr.buildManagedTestRecordForSave(test)
+		if err != nil {
+			test.GoalConfig = previousGoalConfig
+			test.GoalTargets = previousGoalTargets
+			tr.mu.Unlock()
+			return nil, fmt.Errorf("persist goal target adjustment: %w", err)
+		}
+		executionFence := test.executionFence
 		tr.mu.Unlock()
-		return nil, fmt.Errorf("persist goal target adjustment: %w", err)
+		persistErr := tr.trackDurableWrite(func() error {
+			return tr.saveManagedTestRecordSnapshot(record, executionFence)
+		})
+		tr.mu.Lock()
+		current := tr.tests[id]
+		if persistErr != nil {
+			if current == test && test.goalUpdateSeq == updateSeq {
+				test.GoalConfig = previousGoalConfig
+				test.GoalTargets = previousGoalTargets
+			}
+			tr.mu.Unlock()
+			return nil, fmt.Errorf("persist goal target adjustment: %w", persistErr)
+		}
+		if current != nil {
+			test = current
+		}
 	}
-	if test.goalControl != nil {
-		test.goalControl.lastScaleAt = nil
-	}
-	if test.LiveMetrics != nil {
-		updated := cloneLiveMetrics(test.LiveMetrics)
-		applyRuntimeGoalTargetsToLiveMetrics(test, updated)
-		replaceLiveMetricsLocked(test, updated)
+	if test.goalUpdateSeq == updateSeq {
+		if test.goalControl != nil {
+			test.goalControl.lastScaleAt = nil
+		}
+		if test.LiveMetrics != nil {
+			updated := cloneLiveMetrics(test.LiveMetrics)
+			applyRuntimeGoalTargetsToLiveMetrics(test, updated)
+			replaceLiveMetricsLocked(test, updated)
+		}
 	}
 	projectID := normalizeProjectID(test.ProjectID)
 	testName := test.Name
@@ -7235,6 +7261,9 @@ func (tr *TestRunner) nextPromotablePendingTestExcludingWithTimeslotsLocked(excl
 		return nil
 	}
 	tr.sortPendingTestsForFairShareWithTimeslotsLocked(pending, now, activeSlots)
+	seenProjectHead := make(map[string]bool)
+	blockedProjectHead := make(map[string]bool)
+	globalActive := tr.countActiveTestsLocked()
 	for _, test := range pending {
 		if tr.projectDeletionErrorLocked(test.ProjectID) != nil {
 			continue
@@ -7244,11 +7273,29 @@ func (tr *TestRunner) nextPromotablePendingTestExcludingWithTimeslotsLocked(excl
 		if recoverySpareSettingsError(test, tr.settings) != nil {
 			return test
 		}
+		projID := normalizeProjectID(test.ProjectID)
+		if blockedProjectHead[projID] {
+			continue
+		}
 		tr.refreshCapacityAdvisoryLocked(test)
 		projectQuota, quotaOK := projectQuotas[test].quotaFor(test)
 		blocked := !quotaOK
 		if quotaOK {
 			blocked, _ = tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test, "", now, activeSlots, reservationErr, projectQuota)
+		}
+		if !seenProjectHead[projID] {
+			seenProjectHead[projID] = true
+			if blocked && quotaOK {
+				needVUsers := managedTestCapacityVUsers(test)
+				feasible := (projectQuota.maxVUsers <= 0 || needVUsers <= projectQuota.maxVUsers) &&
+					(!projectQuota.hasPoolQuota || projectQuota.poolQuota.MaxVUsers <= 0 || needVUsers <= projectQuota.poolQuota.MaxVUsers)
+				if feasible && tr.countActiveTestsForProjectLocked(projID) > 0 {
+					blockedProjectHead[projID] = true
+				}
+				if feasible && globalActive > 0 && test.PendingSince != nil && now.Sub(*test.PendingSince) >= 10*time.Second {
+					return nil
+				}
+			}
 		}
 		if blocked {
 			continue

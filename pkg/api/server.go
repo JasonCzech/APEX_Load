@@ -2189,8 +2189,10 @@ func (s *Server) handlePrometheusMetricsWithAuth(w http.ResponseWriter, r *http.
 			writeError(w, http.StatusUnauthorized, "metrics token required")
 			return
 		}
+		s.writePrometheusMetrics(w, r, true)
+		return
 	}
-	s.handlePrometheusMetrics(w, r)
+	s.writePrometheusMetrics(w, r, !productionMode())
 }
 
 // MetricsBoundAddr reports the dedicated metrics listener address, if any.
