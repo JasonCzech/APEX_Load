@@ -24,10 +24,12 @@ import {
   type LoadImpactSortState,
 } from './loadImpactHeatmapUtils'
 import './LoadImpactHeatmap.css'
+import type { LoadImpactActiveBinSelection } from './LoadImpactDistributionChart'
 import LoadingState from './ux/LoadingState'
 import { formatDateTime } from '../utils/dateTime'
 
 const LoadImpact3DHeatmap = lazy(() => import('./LoadImpact3DHeatmap'))
+const LoadImpactDistributionChart = lazy(() => import('./LoadImpactDistributionChart'))
 
 export interface LoadImpactCellInspection {
   cellKey: string
@@ -88,6 +90,10 @@ function telemetryIntervalCount(count: number) {
   return `${count} telemetry interval${count === 1 ? '' : 's'}`
 }
 
+function filteredDetailPointsCountText(shown: number, total: number) {
+  return `${shown} of ${telemetryIntervalCount(total)}`
+}
+
 function loadPointDescriptor(bucket: LoadImpactBucket) {
   return `${bucket.exact ? 'Exact load point' : 'Load range'} · ${telemetryIntervalCount(bucket.sampleCount)}`
 }
@@ -123,6 +129,7 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
   onMouseLeave,
 }, ref) {
   const [selectedCellKey, setSelectedCellKey] = useState<string | null>(null)
+  const [activeBin, setActiveBin] = useState<LoadImpactActiveBinSelection | null>(null)
   const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d')
   const {
     open: configOpen,
@@ -154,18 +161,33 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
     () => sortLoadImpactRows(displayModel.rows, sortState),
     [displayModel.rows, sortState],
   )
-  const selectedCell = useMemo(() => {
+  const selectedSelection = useMemo(() => {
     if (!selectedCellKey) return null
     for (const row of displayModel.rows) {
       const cell = row.cells.find(candidate => loadImpactCellKey(candidate) === selectedCellKey)
-      if (cell) return cell
+      if (cell) return { row, cell }
     }
     return null
   }, [displayModel.rows, selectedCellKey])
+  const selectedCell = selectedSelection?.cell ?? null
+  const selectedRow = selectedSelection?.row ?? null
+  const populatedRowCells = useMemo(
+    () => (selectedRow ? selectedRow.cells.filter(candidate => candidate.sampleCount > 0) : []),
+    [selectedRow],
+  )
+  const selectedRowCellIndex = useMemo(() => {
+    if (!selectedCell) return -1
+    const key = loadImpactCellKey(selectedCell)
+    return populatedRowCells.findIndex(candidate => loadImpactCellKey(candidate) === key)
+  }, [populatedRowCells, selectedCell])
   const selectedDetailColumns = useMemo(() => selectedCell ? detailColumns(selectedCell) : [], [selectedCell])
+  const detailSourcePoints = useMemo(() => {
+    if (!selectedCell) return []
+    return activeBin ? activeBin.points : selectedCell.points
+  }, [selectedCell, activeBin])
   const sortedDetailPoints = useMemo(
-    () => selectedCell ? sortLoadImpactDetailPoints(selectedCell.points, detailSortState) : [],
-    [selectedCell, detailSortState],
+    () => selectedCell ? sortLoadImpactDetailPoints(detailSourcePoints, detailSortState) : [],
+    [selectedCell, detailSourcePoints, detailSortState],
   )
   const availableMetricIdSet = useMemo(() => new Set(availableMetricIds), [availableMetricIds])
   const unavailableMetricCount = LOAD_IMPACT_METRICS.filter(metric => !availableMetricIdSet.has(metric.id)).length
@@ -185,21 +207,47 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
     return () => window.clearTimeout(timer)
   }, [configOpen])
 
+  const wasInspectingRef = useRef(false)
+
+  useEffect(() => {
+    setActiveBin(null)
+  }, [selectedCellKey])
+
+  useEffect(() => {
+    if (selectedCell && selectedCell.sampleCount > 0) {
+      wasInspectingRef.current = true
+      return
+    }
+    setActiveBin(null)
+    if (selectedCellKey !== null) {
+      setSelectedCellKey(null)
+    }
+    if (wasInspectingRef.current) {
+      wasInspectingRef.current = false
+      onCellInspect?.(null)
+    }
+  }, [selectedCell, selectedCellKey, onCellInspect])
+
   const selectCellKey = useCallback((nextKey: string | null) => {
-    setSelectedCellKey(nextKey)
-    if (!onCellInspect) return
+    setActiveBin(null)
     if (!nextKey) {
-      onCellInspect(null)
+      setSelectedCellKey(null)
+      wasInspectingRef.current = false
+      onCellInspect?.(null)
       return
     }
     for (const row of displayModel.rows) {
       const cell = row.cells.find(candidate => loadImpactCellKey(candidate) === nextKey)
-      if (cell) {
-        onCellInspect({ cellKey: nextKey, cell, points: cell.points })
+      if (cell && cell.sampleCount > 0) {
+        setSelectedCellKey(nextKey)
+        wasInspectingRef.current = true
+        onCellInspect?.({ cellKey: nextKey, cell, points: cell.points })
         return
       }
     }
-    onCellInspect(null)
+    setSelectedCellKey(null)
+    wasInspectingRef.current = false
+    onCellInspect?.(null)
   }, [displayModel.rows, onCellInspect])
 
   const resetConfiguration = () => {
@@ -520,10 +568,11 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
                                 className={`load-impact-cell${selected ? ' selected' : ''}${isConstant ? ' load-impact-cell-constant' : ''}`}
                                 disabled={cell.sampleCount === 0}
                                 title={title}
+                                aria-pressed={cell.sampleCount > 0 ? selected : undefined}
                                 aria-label={cell.sampleCount === 0
                                   ? `${cell.metric.label} at ${cell.bucket.label}: no samples`
                                   : `${cell.metric.label} at ${title.replace(`${cell.bucket.label} | ${cell.metric.label} `, `${cell.bucket.label}: `)}`}
-                                onClick={() => selectCellKey(loadImpactCellKey(cell))}
+                                onClick={() => selectCellKey(selected ? null : loadImpactCellKey(cell))}
                                 onFocus={() => highlightCellAxis(cell)}
                                 onBlur={clearHighlightedAxis}
                                 style={{
@@ -544,7 +593,7 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
             </div>
           )}
 
-          {selectedCell && selectedCell.sampleCount > 0 && (
+          {selectedCell && selectedCell.sampleCount > 0 && selectedRow && (
             <div className="load-impact-detail">
               <div className="load-impact-detail-header">
                 <div>
@@ -553,8 +602,74 @@ const LoadImpactHeatmap = forwardRef<HTMLElement, Props>(function LoadImpactHeat
                     Mean interval {selectedCell.metric.label} {formatLoadImpactValue(selectedCell.average, selectedCell.metric.unit)} · Min {formatLoadImpactValue(selectedCell.min, selectedCell.metric.unit)} · Max {formatLoadImpactValue(selectedCell.max, selectedCell.metric.unit)}
                   </p>
                 </div>
-                <span className="archive-chip">{telemetryIntervalCount(selectedCell.sampleCount)}</span>
+                <div className="load-impact-detail-actions">
+                  {populatedRowCells.length > 1 && (
+                    <div className="load-impact-detail-step-group" role="group" aria-label="Step across VUser loads">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        aria-label="Previous load"
+                        disabled={selectedRowCellIndex <= 0}
+                        onClick={() => {
+                          const prev = populatedRowCells[selectedRowCellIndex - 1]
+                          if (prev) selectCellKey(loadImpactCellKey(prev))
+                        }}
+                      >
+                        ← Previous load
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        aria-label="Next load"
+                        disabled={selectedRowCellIndex < 0 || selectedRowCellIndex >= populatedRowCells.length - 1}
+                        onClick={() => {
+                          const next = populatedRowCells[selectedRowCellIndex + 1]
+                          if (next) selectCellKey(loadImpactCellKey(next))
+                        }}
+                      >
+                        Next load →
+                      </button>
+                    </div>
+                  )}
+                  <span className="archive-chip">{telemetryIntervalCount(selectedCell.sampleCount)}</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    aria-label="Close cell detail"
+                    onClick={() => selectCellKey(null)}
+                  >
+                    Close
+                  </button>
+                </div>
               </div>
+              <LazyLoadBoundary title="The cell distribution graph could not be loaded." className="load-impact-state lazy-load-error">
+                <Suspense fallback={<LoadingState what="distribution graph" className="load-impact-state" />}>
+                  <LoadImpactDistributionChart
+                    cell={selectedCell}
+                    row={selectedRow}
+                    runId={runId}
+                    activeBinIndex={activeBin?.index ?? null}
+                    onActiveBinChange={setActiveBin}
+                  />
+                </Suspense>
+              </LazyLoadBoundary>
+              {activeBin && (
+                <div className="load-impact-bin-filter-banner" role="status">
+                  <span>
+                    Showing {filteredDetailPointsCountText(sortedDetailPoints.length, selectedCell.sampleCount)} in{' '}
+                    <strong>
+                      {formatLoadImpactValue(activeBin.x0, selectedCell.metric.unit)} – {formatLoadImpactValue(activeBin.x1, selectedCell.metric.unit)}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setActiveBin(null)}
+                  >
+                    Clear bin filter
+                  </button>
+                </div>
+              )}
               <div className="load-impact-detail-table-wrap">
                 <table className="load-impact-detail-table" data-table-pagination="off">
                   <colgroup>

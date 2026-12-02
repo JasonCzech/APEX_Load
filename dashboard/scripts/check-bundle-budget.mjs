@@ -471,20 +471,32 @@ const mib = (value) => value * 1024 * 1024
 // while keeping JS totals (12.46 MiB / 3.65 MiB gzip), Initial shell (212.87 KiB),
 // Scripts library (218.77 KiB), and Test execution (508.49 KiB) within budget.
 // Recalibrate only aggregate CSS totals to 1264 KiB raw / 240 KiB gzip (~1.1% headroom).
+// 2026-12-02 Load Impact heatmap cell distribution graph:
+// adding lazy LoadImpactDistributionChart + pure loadImpactDistributionModel
+// (only loaded on cell selection; forbidden on static Test execution route)
+// alongside merged origin/main f478e6e06 (PR #493) measures 12.58 MiB raw /
+// 3.69 MiB gzip JS (421 .js files; largest gzip asset 217.55 KiB <= 261 KiB)
+// and 1.24 MiB raw (1268.26 KiB) / 240.76 KiB gzip CSS (110 .css files;
+// largest gzip asset 35.85 KiB <= 38 KiB) while keeping Initial shell
+// (210.65 KiB <= 213.00 KiB), Scripts library (220.71 KiB <= 238.00 KiB),
+// and Test execution route (518.67 KiB <= 520.00 KiB) within budget.
+// Recalibrate aggregate JS/CSS totals to 12.70 MiB raw / 3.72 MiB gzip JS and
+// 1278 KiB raw / 243 KiB gzip CSS (~0.8%–0.9% headroom), and forbid
+// LoadImpactDistributionChart from Test execution.
 export const DEFAULT_BUNDLE_BUDGETS = Object.freeze({
   '.js': Object.freeze({
     label: 'JavaScript',
     maxAssetBytes: kib(955),
     maxAssetGzipBytes: kib(261),
-    maxTotalBytes: mib(12.56),
-    maxTotalGzipBytes: mib(3.69),
+    maxTotalBytes: mib(12.70),
+    maxTotalGzipBytes: mib(3.72),
   }),
   '.css': Object.freeze({
     label: 'CSS',
     maxAssetBytes: kib(236),
     maxAssetGzipBytes: kib(38),
-    maxTotalBytes: kib(1264),
-    maxTotalGzipBytes: kib(240),
+    maxTotalBytes: kib(1278),
+    maxTotalGzipBytes: kib(243),
   }),
 })
 
@@ -510,7 +522,7 @@ export const DEFAULT_ROUTE_BUDGETS = Object.freeze([
     entryKey: 'src/components/TestExecution.tsx',
     forbiddenEntryKeys: ['index.html'],
     maxGzipBytes: kib(520),
-    forbiddenAssets: [/codemirror/i, /vendor-three/i, /LoadImpact3DHeatmap/i, /assets\/Waterfall-/, /vendor-virtual/i, /LiveWaterfallPanel/i, /LiveExemplarDrawer/i, /TestExecutionConnectionHealth/i],
+    forbiddenAssets: [/codemirror/i, /vendor-three/i, /LoadImpact3DHeatmap/i, /LoadImpactDistributionChart/i, /assets\/Waterfall-/, /vendor-virtual/i, /LiveWaterfallPanel/i, /LiveExemplarDrawer/i, /TestExecutionConnectionHealth/i],
   }),
 ])
 
