@@ -37,6 +37,12 @@ export function usePersonalAppearance() {
   const [preferences] = usePersonalPreferences()
   useEffect(() => {
     document.documentElement.dataset.motion = preferences.motion
-    return () => { delete document.documentElement.dataset.motion }
-  }, [preferences.motion])
+    document.documentElement.dataset.tableRows = String(preferences.tableRows)
+    document.documentElement.style.setProperty('--table-viewport-max-height', preferences.tableRows === 25 ? '760px' : '440px')
+    return () => {
+      delete document.documentElement.dataset.motion
+      delete document.documentElement.dataset.tableRows
+      document.documentElement.style.removeProperty('--table-viewport-max-height')
+    }
+  }, [preferences.motion, preferences.tableRows])
 }

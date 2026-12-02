@@ -45,6 +45,7 @@ function ArchiveHarness({ test, baselineId, population }: { test: TestSummary | 
       <span data-testid="group">{model.selectedArchiveGroup || 'all'}</span>
       <span data-testid="offset">{String(model.archiveTransactionsOffset)}</span>
       <span data-testid="rows">{String(model.archiveTransactions.length)}</span>
+      <span data-testid="has-more">{String(model.hasMoreArchiveTransactions)}</span>
       <span data-testid="analysis-loading">{model.archiveAnalysisLoading ? 'loading' : 'idle'}</span>
       <span data-testid="analysis-nodes">{String(model.archiveAnalysis?.graph.nodes.length ?? 0)}</span>
       <span data-testid="analysis-error">{model.archiveAnalysisError || 'none'}</span>
@@ -56,6 +57,7 @@ function ArchiveHarness({ test, baselineId, population }: { test: TestSummary | 
       <span data-testid="error">{model.archiveError || 'none'}</span>
       <button data-testid="retry" onClick={model.retryArchiveReport}>Retry report</button>
       <button data-testid="next" onClick={() => model.onNextPage()}>next</button>
+      <button data-testid="load-more" onClick={() => model.onLoadMoreTransactions()}>load more</button>
       <button data-testid="inspect" onClick={() => model.onExpandedArchiveEventChange('row-1')}>inspect</button>
       <button data-testid="set-group" onClick={() => model.onSelectedArchiveGroupChange('Checkout')}>group</button>
       <button data-testid="sort-duration" onClick={() => model.onArchiveTransactionSortChange('duration')}>sort duration</button>
@@ -189,7 +191,7 @@ describe('useExecutionArchiveModel', () => {
       ],
       total: 3,
       count: 1,
-      limit: 10,
+      limit: 50,
       offset: 0,
     })
 
@@ -206,7 +208,7 @@ describe('useExecutionArchiveModel', () => {
       group: undefined,
       success: undefined,
       ...defaultArchiveTransactionQuery(),
-      limit: 10,
+      limit: 50,
       offset: 0,
     })
     expect(apiMock.getTestArchiveAnalysis).toHaveBeenCalledWith('test-1', {
@@ -215,7 +217,7 @@ describe('useExecutionArchiveModel', () => {
       group: undefined,
       success: undefined,
       ...defaultArchiveTransactionQuery(),
-      limit: 10,
+      limit: 50,
       offset: 0,
       baseline_id: undefined,
     })
@@ -317,7 +319,7 @@ describe('useExecutionArchiveModel', () => {
       group: undefined,
       success: undefined,
       ...defaultArchiveTransactionQuery(),
-      limit: 10,
+      limit: 50,
       offset: 0,
       baseline_id: 'baseline-1',
     })
@@ -327,7 +329,7 @@ describe('useExecutionArchiveModel', () => {
       group: undefined,
       success: undefined,
       ...defaultArchiveTransactionQuery(),
-      limit: 10,
+      limit: 50,
       offset: 0,
     })
     expect(readTestId('analysis-nodes')).toBe('1')
@@ -510,10 +512,10 @@ describe('useExecutionArchiveModel', () => {
       group: undefined,
       success: undefined,
       ...defaultArchiveTransactionQuery(),
-      limit: 10,
-      offset: 10,
+      limit: 50,
+      offset: 50,
     })
-    expect(readTestId('offset')).toBe('10')
+    expect(readTestId('offset')).toBe('50')
 
     await act(async () => {
       container.querySelector('[data-testid="set-group"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -526,7 +528,7 @@ describe('useExecutionArchiveModel', () => {
       group: 'Checkout',
       success: undefined,
       ...defaultArchiveTransactionQuery(),
-      limit: 10,
+      limit: 50,
       offset: 0,
     })
     expect(readTestId('group')).toBe('Checkout')
@@ -605,7 +607,7 @@ describe('useExecutionArchiveModel', () => {
 
     await click('next')
     await flushPromises()
-    expect(readTestId('offset')).toBe('10')
+    expect(readTestId('offset')).toBe('50')
 
     await click('sort-duration')
     await flushPromises()
@@ -618,7 +620,7 @@ describe('useExecutionArchiveModel', () => {
       group: undefined,
       success: undefined,
       ...defaultArchiveTransactionQuery({ sort_by: 'duration', sort_dir: 'asc' }),
-      limit: 10,
+      limit: 50,
       offset: 0,
     })
 
@@ -636,7 +638,7 @@ describe('useExecutionArchiveModel', () => {
       group: undefined,
       success: undefined,
       ...defaultArchiveTransactionQuery({ status: '500', sort_by: 'duration', sort_dir: 'asc' }),
-      limit: 10,
+      limit: 50,
       offset: 0,
     })
 
@@ -650,9 +652,134 @@ describe('useExecutionArchiveModel', () => {
       group: undefined,
       success: undefined,
       ...defaultArchiveTransactionQuery({ sort_by: 'duration', sort_dir: 'asc' }),
-      limit: 10,
+      limit: 50,
       offset: 0,
     })
+  })
+
+  it('accumulates transactions across offsets without refetching analysis, guards sort window, and avoids stale-filter debounce races', async () => {
+    const mkTx = (index: number) => ({
+      event_id: `evt-${index}`,
+      timestamp: `2026-05-12T20:05:${String(index % 60).padStart(2, '0')}Z`,
+      test_id: 'test-1',
+      test_name: 'Checkout',
+      group: 'Web',
+      action_name: 'Login',
+      duration_ms: 100 + index,
+      success: true,
+    })
+    apiMock.getTestArchiveReport.mockResolvedValue({
+      ...buildEmptyArchiveReport(),
+      by_action: {
+        Login: {
+          transactions: 120,
+          errors: 0,
+          error_pct: 0,
+          avg_response_ms: 120,
+          min_response_ms: 80,
+          max_response_ms: 220,
+        },
+      },
+    })
+    apiMock.getTestArchiveTransactions
+      .mockResolvedValueOnce({
+        transactions: Array.from({ length: 50 }, (_, index) => mkTx(index)),
+        total: 120,
+      })
+      .mockResolvedValueOnce({
+        // Includes evt-49 duplicate to verify deduplication on append
+        transactions: [mkTx(49), ...Array.from({ length: 50 }, (_, index) => mkTx(50 + index))],
+        total: 120,
+      })
+      .mockResolvedValueOnce({
+        transactions: [mkTx(999)],
+        total: 1,
+      })
+
+    await act(async () => {
+      root.render(<ArchiveHarness test={buildArchivedTest()} />)
+    })
+    await flushPromises()
+
+    expect(readTestId('rows')).toBe('50')
+    expect(readTestId('has-more')).toBe('true')
+    expect(apiMock.getTestArchiveAnalysis).toHaveBeenCalledTimes(1)
+
+    await click('load-more')
+    await flushPromises()
+
+    expect(readTestId('offset')).toBe('50')
+    expect(readTestId('rows')).toBe('100')
+    // Scrolling transactions does NOT refetch archive analysis
+    expect(apiMock.getTestArchiveAnalysis).toHaveBeenCalledTimes(1)
+
+    // Typing a filter does NOT fire an immediate offset=0 stale-filter request before the 300ms debounce commits
+    const callsBeforeFilter = apiMock.getTestArchiveTransactions.mock.calls.length
+    await click('filter-status')
+    await flushPromises()
+    expect(apiMock.getTestArchiveTransactions).toHaveBeenCalledTimes(callsBeforeFilter)
+    expect(readTestId('offset')).toBe('50')
+
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 320))
+    })
+    await flushPromises()
+
+    expect(apiMock.getTestArchiveTransactions).toHaveBeenCalledTimes(callsBeforeFilter + 1)
+    expect(apiMock.getTestArchiveTransactions).toHaveBeenLastCalledWith('test-1', {
+      action: 'Login',
+      soap_operation: undefined,
+      group: undefined,
+      success: undefined,
+      ...defaultArchiveTransactionQuery({ status: '500' }),
+      limit: 50,
+      offset: 0,
+    })
+    expect(readTestId('offset')).toBe('0')
+    expect(readTestId('rows')).toBe('1')
+  })
+
+  it('caps hasMoreArchiveTransactions at 100,000 when sorted', async () => {
+    apiMock.getTestArchiveReport.mockResolvedValue({
+      ...buildEmptyArchiveReport(),
+      by_action: {
+        Login: {
+          transactions: 150000,
+          errors: 0,
+          error_pct: 0,
+          avg_response_ms: 120,
+          min_response_ms: 80,
+          max_response_ms: 220,
+        },
+      },
+    })
+    const rows100k = Array.from({ length: 100_000 }, (_, index) => ({
+      event_id: `evt-${index}`,
+      timestamp: '2026-05-12T20:05:00Z',
+      test_id: 'test-1',
+      test_name: 'Checkout',
+      group: 'Web',
+      action_name: 'Login',
+      duration_ms: 100,
+      success: true,
+    }))
+    apiMock.getTestArchiveTransactions.mockResolvedValue({
+      transactions: rows100k,
+      total: 150_000,
+    })
+
+    await act(async () => {
+      root.render(<ArchiveHarness test={buildArchivedTest()} />)
+    })
+    await flushPromises()
+
+    expect(readTestId('rows')).toBe('100000')
+    expect(readTestId('has-more')).toBe('true')
+
+    await click('sort-duration')
+    await flushPromises()
+
+    expect(readTestId('has-more')).toBe('false')
   })
 
   it('downloads browser diagnostics bundles for archived tests', async () => {

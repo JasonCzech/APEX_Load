@@ -413,6 +413,28 @@
   font-size: 13px;
 }
 
+.report-table-viewport {
+  max-height: var(--table-viewport-max-height, 440px);
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.report-table-viewport .report-table {
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+
+.report-table-viewport .report-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #fff;
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+
 .report-table {
   width: 100%;
   border-collapse: collapse;
@@ -628,6 +650,18 @@
   .report-table {
     border-color: #c9c9c9 !important;
     background: #fff !important;
+  }
+
+  .report-table-viewport {
+    max-height: none !important;
+    overflow: visible !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+  }
+
+  .report-table-viewport .report-table thead th {
+    position: static !important;
+    box-shadow: none !important;
   }
 
   .report-section,

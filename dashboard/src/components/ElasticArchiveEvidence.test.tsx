@@ -13,17 +13,19 @@ it('reads retained provider projections while preserving document identity and s
   expect(await readBoundedElasticArchive(new Response(body))).toEqual([{ ...evidence, source_id: 'source' }])
   await expect(readBoundedElasticArchive(new Response('', { status: 404 }))).rejects.toThrow('404')
 })
-it('renders archived coverage and paginated scrubbed records with filters', async () => {
+it('renders archived coverage and all scrubbed records inside a scrollable table without pagination', async () => {
   const container = document.createElement('div'); document.body.appendChild(container); const root = createRoot(container)
   const report = { manifest: { monitoring_status: 'incomplete', monitor_coverage: [{ job_id: 'run:source', source_id: 'source', source_revision: 2, connection_revision: 4, state: 'incomplete', elastic: { indices: ['logs-*'] }, provider_coverage: { logs: { status: 'truncated', truncated: true } } }] }, monitor_diagnostics: Array.from({ length: 101 }, (_, index) => ({ source_id: 'source', diagnostic: { id: `doc-${index}`, provider: 'elasticsearch', kind: 'log', service: 'checkout', log: { message: `Retained ${index}` } } })) } as unknown as RunArchiveReport
   try {
     await act(async () => root.render(<ElasticArchiveEvidence report={report} testId="run" />))
     expect(container.textContent).toContain('connection revision 4')
     expect(container.textContent).toContain('logs: truncated · truncated')
-    expect(container.querySelectorAll('tbody tr')).toHaveLength(100)
-    await act(async () => Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Next archived Elastic page')!.click())
-    expect(container.querySelectorAll('tbody tr')).toHaveLength(1)
+    expect(container.querySelector('table[data-table-pagination="off"]')).not.toBeNull()
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(101)
+    expect(container.textContent).toContain('Retained 0')
     expect(container.textContent).toContain('Retained 100')
+    expect(container.textContent).not.toContain('Next archived Elastic page')
+    expect(container.textContent).not.toContain('Previous archived Elastic page')
   } finally { act(() => root.unmount()); container.remove() }
 })
 

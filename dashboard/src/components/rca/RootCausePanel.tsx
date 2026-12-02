@@ -379,12 +379,14 @@ export default function RootCausePanel({ testId, model, report, history, history
         <details>
           <summary>Anomalies ({assessment.anomalies.length})</summary>
           {assessment.anomalies.length === 0 ? <p className="run-report-muted">No anomaly was detected.</p> : (
-            <table className="rca-table">
-              <thead><tr><th scope="col">Series</th><th scope="col">Change</th><th scope="col">Onset</th><th scope="col">Scope</th><th scope="col">Recovered</th></tr></thead>
-              <tbody>{assessment.anomalies.map(a => <tr key={a.id}><th scope="row">{rcaSeriesLabel(a.series)}</th><td>{formatRcaEffect(a)}</td>
-                <td>{formatRcaTime(a.onset)}{a.onset_uncertainty_ns > 0 ? ` ± ${formatRcaDuration(a.onset_uncertainty_ns)}` : ''}</td>
-                <td>{a.scope === 'load' ? `Against baseline${a.level ? ` (${a.level})` : ''}` : 'Over time'}</td><td>{a.recovered ? 'Yes' : 'No'}</td></tr>)}</tbody>
-            </table>
+            <div className="table-viewport-wrap">
+              <table className="rca-table" data-table-pagination="off">
+                <thead><tr><th scope="col">Series</th><th scope="col">Change</th><th scope="col">Onset</th><th scope="col">Scope</th><th scope="col">Recovered</th></tr></thead>
+                <tbody>{assessment.anomalies.map(a => <tr key={a.id}><th scope="row">{rcaSeriesLabel(a.series)}</th><td>{formatRcaEffect(a)}</td>
+                  <td>{formatRcaTime(a.onset)}{a.onset_uncertainty_ns > 0 ? ` ± ${formatRcaDuration(a.onset_uncertainty_ns)}` : ''}</td>
+                  <td>{a.scope === 'load' ? `Against baseline${a.level ? ` (${a.level})` : ''}` : 'Over time'}</td><td>{a.recovered ? 'Yes' : 'No'}</td></tr>)}</tbody>
+              </table>
+            </div>
           )}
         </details>
         <RcaBrowserBaselineSection baseline={assessment.browser_baseline} selection={assessment.browser_selection} receiptDigest={assessment.inputs.browser_selection} />

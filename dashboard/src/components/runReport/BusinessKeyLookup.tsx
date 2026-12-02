@@ -223,7 +223,7 @@ export default function BusinessKeyLookup({ testId, projectId, canLookup, canApp
           <section key={r.index} className="business-key-result" aria-label={`Result for ${sent[r.index] ?? `value ${r.index + 1}`}`}>
             <h3><code>{sent[r.index] ?? `Value ${r.index + 1}`}</code></h3>
             <p><strong>{r.requests.total}</strong> archived {r.requests.total === 1 ? 'request' : 'requests'} · {LOG_STATUS[r.logs.status] || r.logs.status}{r.logs.total > 0 ? ` (${r.logs.total})` : ''}{r.logs.detail ? `: ${r.logs.detail}` : ''}</p>
-            {r.requests.matches.length > 0 && <table className="business-key-table">
+            {r.requests.matches.length > 0 && <div className="table-viewport-wrap"><table className="business-key-table" data-table-pagination="off">
               <thead><tr><th scope="col">Time</th><th scope="col">Request</th><th scope="col">Duration</th><th scope="col">Result</th><th scope="col">Trace</th>{onReplayIteration && <th scope="col">Iteration</th>}</tr></thead>
               <tbody>{r.requests.matches.map((m, i) => {
                 const target = onReplayIteration ? targetFromBusinessKeyMatch(m) : null
@@ -235,12 +235,12 @@ export default function BusinessKeyLookup({ testId, projectId, canLookup, canApp
                     : 'Not recorded'}</td>}
                 </tr>
               })}</tbody>
-            </table>}
+            </table></div>}
             {r.requests.total > r.requests.matches.length && <p className="run-report-muted">Showing the first {r.requests.matches.length}.</p>}
-            {r.logs.entries.length > 0 && <table className="business-key-table">
+            {r.logs.entries.length > 0 && <div className="table-viewport-wrap"><table className="business-key-table" data-table-pagination="off">
               <thead><tr><th scope="col">Log time</th><th scope="col">Trace</th><th scope="col">Message</th></tr></thead>
               <tbody>{r.logs.entries.map((entry, i) => <tr key={i}><td>{formatTime(entry.timestamp)}</td><td>{entry.trace_id ? <code>{entry.trace_id}</code> : 'None'}</td><td>{entry.message || ''}</td></tr>)}</tbody>
-            </table>}
+            </table></div>}
           </section>
         ))}
       </div>}

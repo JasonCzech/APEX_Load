@@ -1,8 +1,9 @@
 import BaselineBrowserDocuments from './BaselineBrowserDocuments'
 import BaselineTelemetryEvidence from './BaselineTelemetryEvidence'
 import BaselineTelemetryCompatibility from './BaselineTelemetryCompatibility'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { useInfiniteScrollTrigger } from '../ux/useInfiniteScrollTrigger'
 import type { TestSummary } from '../../types'
 import { formatDateTime } from '../../utils/dateTime'
 import { downloadBlob } from '../../utils/fileUtils'
@@ -33,11 +34,15 @@ export default function BaselineComparisonWorkspace({ test, initialBaseline, com
   const [rcaMessage, setRcaMessage] = useState<{ text: string; error: boolean } | null>(null)
   const workspaceRef = useRef<HTMLDivElement>(null)
   const [contextTop, setContextTop] = useState(84)
-  const [candidates, setCandidates] = useState<RunIdentity[]>([])
-  const [total, setTotal] = useState(0)
-  const [offset, setOffset] = useState(0)
   const [query, setQuery] = useState('')
   const [other, setOther] = useState(false)
+  const [candidateRefresh, setCandidateRefresh] = useState(0)
+  const candidateScopeKey = `${test.id}\u0000${other}\u0000${query}\u0000${candidateRefresh}`
+  const [candidatesState, setCandidatesState] = useState<{ scopeKey: string; runs: RunIdentity[]; total: number }>({ scopeKey: candidateScopeKey, runs: [], total: 0 })
+  const [candidateOffsetState, setCandidateOffsetState] = useState<{ scopeKey: string; value: number }>({ scopeKey: candidateScopeKey, value: 0 })
+  const candidates = useMemo(() => (candidatesState.scopeKey === candidateScopeKey ? candidatesState.runs : []), [candidatesState, candidateScopeKey])
+  const total = candidatesState.scopeKey === candidateScopeKey ? candidatesState.total : 0
+  const offset = candidateOffsetState.scopeKey === candidateScopeKey ? candidateOffsetState.value : 0
   const [selected, setSelected] = useState<string[]>(() => parseBaselineIds(initialBaseline, test.id))
   const [policyLoading, setPolicyLoading] = useState(Boolean(test.scenario_id && !comparisonId))
   const [policy, setPolicy] = useState<ComparisonPolicy>(defaultPolicy)
@@ -68,7 +73,6 @@ export default function BaselineComparisonWorkspace({ test, initialBaseline, com
   const [groupTo, setGroupTo] = useState('')
   const [panelTitle, setPanelTitle] = useState(`${test.name || test.id} browser comparison`)
   const [savedPanel, setSavedPanel] = useState<DashboardDefinition | null>(null)
-  const [candidateRefresh, setCandidateRefresh] = useState(0)
   const [pinPickerOpen, setPinPickerOpen] = useState(false)
   const [unpinnedRuns, setUnpinnedRuns] = useState<TestSummary[] | null>(null)
   const [unpinnedLoading, setUnpinnedLoading] = useState(false)
@@ -110,7 +114,17 @@ export default function BaselineComparisonWorkspace({ test, initialBaseline, com
     setLoading(true)
     comparisonApi.candidates(test.id, other, query, offset, controller.signal).then(result => {
       if (controller.signal.aborted) return
-      setCandidates(result.runs); setTotal(result.total)
+      setCandidatesState(prev => {
+        const base = prev.scopeKey === candidateScopeKey && offset > 0 ? prev.runs : []
+        const seen = new Set(base.map(run => run.id))
+        const merged = [...base]
+        for (const run of result.runs) {
+          if (seen.has(run.id)) continue
+          seen.add(run.id)
+          merged.push(run)
+        }
+        return { scopeKey: candidateScopeKey, runs: merged, total: result.total }
+      })
       if (!defaultSelected.current && !query) {
         const before = new Date(test.started_at || test.created_at).getTime()
         const candidate = result.suggested_baseline === undefined ? result.runs.find(run => run.status === 'COMPLETE' && run.archive_available && run.completed_at && new Date(run.completed_at).getTime() < before) : result.suggested_baseline
@@ -118,7 +132,19 @@ export default function BaselineComparisonWorkspace({ test, initialBaseline, com
       }
     }).catch(e => { if (!controller.signal.aborted) setError(errorText(e)) }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [test.id, test.started_at, test.created_at, other, query, offset, candidateRefresh])
+  }, [test.id, test.started_at, test.created_at, other, query, offset, candidateRefresh, candidateScopeKey])
+
+  const hasMoreCandidates = candidates.length < total
+  const handleLoadMoreCandidates = useCallback(() => {
+    if (!hasMoreCandidates || loading) return
+    setCandidateOffsetState({ scopeKey: candidateScopeKey, value: candidates.length })
+  }, [candidateScopeKey, candidates.length, hasMoreCandidates, loading])
+  const { scrollRef: candidatesScrollRef, handleScroll: handleCandidatesScroll } = useInfiniteScrollTrigger<HTMLDivElement>({
+    hasMore: hasMoreCandidates,
+    loading,
+    onLoadMore: handleLoadMoreCandidates,
+    contentCount: candidates.length,
+  })
   useEffect(() => {
     if (!canEditPolicy || !pinPickerOpen || unpinnedRuns !== null) return
     const controller = new AbortController()
@@ -295,11 +321,11 @@ export default function BaselineComparisonWorkspace({ test, initialBaseline, com
           {rcaBusy ? 'Starting…' : 'Analyze root cause against this baseline'}</button>}
         {rcaMessage && <span className={rcaMessage.error ? 'run-report-error' : 'run-report-muted'} role={rcaMessage.error ? 'alert' : 'status'}>{rcaMessage.text}</span>}</div></header>
       <div className="bc-chips" aria-label="Selected baselines">{selected.map((id, i) => <span key={id} style={{ borderLeft: `4px solid ${comparisonColors[i + 1]}` }}>{runNames.get(id) || id}<button type="button" aria-label={`Remove baseline ${runNames.get(id) || id}`} disabled={busy} onClick={() => toggle(id)}>×</button></span>)}<small>{selected.length}/5 baselines</small></div>
-      <details open={!snapshot}><summary>Select pinned baselines</summary><fieldset disabled={busy || policyLoading || snapshotLoading}><div className="bc-controls"><label>Find baseline<input type="search" autoComplete="off" value={query} onChange={e => { setQuery(e.target.value); setOffset(0) }} placeholder="Run, release, or scenario" /></label><label className="bc-check"><input type="checkbox" checked={other} onChange={e => { setOther(e.target.checked); setOffset(0) }} />Include other scenarios in this application</label></div>
-        {loading && <p role="status">Loading pinned baselines…</p>}
+      <details open={!snapshot}><summary>Select pinned baselines</summary><fieldset disabled={busy || policyLoading || snapshotLoading}><div className="bc-controls"><label>Find baseline<input type="search" autoComplete="off" value={query} onChange={e => { const nextQuery = e.target.value; setQuery(nextQuery); setCandidateOffsetState({ scopeKey: `${test.id}\u0000${other}\u0000${nextQuery}\u0000${candidateRefresh}`, value: 0 }) }} placeholder="Run, release, or scenario" /></label><label className="bc-check"><input type="checkbox" checked={other} onChange={e => { const nextOther = e.target.checked; setOther(nextOther); setCandidateOffsetState({ scopeKey: `${test.id}\u0000${nextOther}\u0000${query}\u0000${candidateRefresh}`, value: 0 }) }} />Include other scenarios in this application</label></div>
+        {loading && !candidates.length && <p role="status">Loading pinned baselines…</p>}
         {!loading && !candidates.length && <p>No pinned baselines found. Pin a completed run from Results, or include other scenarios.</p>}
-        <div className="bc-candidates">{[...new Set(candidates.map(run => run.release_name || 'No release'))].map(release => <section key={release}><h3>{release}</h3>{candidates.filter(run => (run.release_name || 'No release') === release).map(run => <label key={run.id} className="bc-candidate"><input type="checkbox" checked={selected.includes(run.id)} disabled={!run.archive_available || !selected.includes(run.id) && selected.length >= 5} onChange={() => toggle(run.id)} /><span><strong>{run.name}</strong><small>{run.completed_at ? formatDateTime(run.completed_at) : 'Completion time unavailable'} · {run.status} · scenario {run.scenario_id || 'unassigned'}</small><small>{run.vusers} configured VUsers · {run.peak_vusers || 'unverified'} observed peak · {run.archive_available ? 'Archive available' : 'Archive unavailable'}</small></span></label>)}</section>)}</div>
-        <div className="bc-controls"><button type="button" className="btn btn-secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>Previous baselines</button><span>{Math.min(offset + 1, total)}–{Math.min(offset + 50, total)} of {total}</span><button type="button" className="btn btn-secondary" disabled={offset + 50 >= total} onClick={() => setOffset(offset + 50)}>Next baselines</button></div>
+        <div ref={candidatesScrollRef} onScroll={handleCandidatesScroll} className="bc-candidates">{[...new Set(candidates.map(run => run.release_name || 'No release'))].map(release => <section key={release}><h3>{release}</h3>{candidates.filter(run => (run.release_name || 'No release') === release).map(run => <label key={run.id} className="bc-candidate"><input type="checkbox" checked={selected.includes(run.id)} disabled={!run.archive_available || !selected.includes(run.id) && selected.length >= 5} onChange={() => toggle(run.id)} /><span><strong>{run.name}</strong><small>{run.completed_at ? formatDateTime(run.completed_at) : 'Completion time unavailable'} · {run.status} · scenario {run.scenario_id || 'unassigned'}</small><small>{run.vusers} configured VUsers · {run.peak_vusers || 'unverified'} observed peak · {run.archive_available ? 'Archive available' : 'Archive unavailable'}</small></span></label>)}</section>)}</div>
+        {total > 0 && <div className="bc-controls"><span>{candidates.length.toLocaleString()} of {total.toLocaleString()} baselines loaded{loading ? ' · Loading more…' : ''}</span></div>}
         {canEditPolicy && (
           <details
             className="bc-pin-unpinned"

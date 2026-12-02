@@ -10,8 +10,22 @@ import { useNavigationGuard } from '../hooks/NavigationGuardProvider'
 import { settingsHref } from './settingsNavigation'
 import { dynatraceCanEnable, dynatraceScopeHelp } from './dynatraceConnectionModel'
 import type { DynatraceDiscoveryOptions, DynatraceOperation } from '../types/dynatrace'
-import { monitorCapabilityHealth, type MonitorCapabilities } from '../types/runMonitoring'
+import { monitorCapabilityHealth, type MonitorCapabilities, type MonitorEntity } from '../types/runMonitoring'
+import { isScrolledNearBottom } from './ux/useInfiniteScrollTrigger'
 import './CaptureConnections.css'
+
+function mergeDiscoveryItems(prev: MonitorEntity[], next: MonitorEntity[]): MonitorEntity[] {
+  const seen = new Set(prev.map(item => item.id || `${item.name}:${item.type || ''}`))
+  const merged = [...prev]
+  for (const item of next) {
+    const key = item.id || `${item.name}:${item.type || ''}`
+    if (!seen.has(key)) {
+      seen.add(key)
+      merged.push(item)
+    }
+  }
+  return merged
+}
 
 const DISCOVERY_TYPE_LABELS: Record<string, string> = {
   metrics: 'Metrics',
@@ -63,9 +77,13 @@ function DynatraceConnectionEditor({ projectId, canManage = false, summaryOnly =
   const [deleting, setDeleting] = useState<string | null>(null)
   const [operation, setOperation] = useState<DynatraceOperation>()
   const [operationConnection, setOperationConnection] = useState('')
+  const [accumulatedDiscoveryItems, setAccumulatedDiscoveryItems] = useState<MonitorEntity[]>([])
   const [discovery, setDiscovery] = useState<DynatraceDiscoveryOptions>({ kind: 'metrics', search: '', selector: '', limit: 100 })
   const mounted = useRef(true)
   const inspectionVersion = useRef(0)
+  const operationAppendsRef = useRef(false)
+  const operationKindRef = useRef<'verify' | 'discover' | undefined>(undefined)
+  const lastDiscoveryCursorRef = useRef<string | undefined>(undefined)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; inspectionVersion.current += 1 } }, [])
   const missing = dynatraceMissing(draft, editing)
   const canEnable = dynatraceCanEnable(draft, editing)
@@ -104,18 +122,23 @@ function DynatraceConnectionEditor({ projectId, canManage = false, summaryOnly =
     const controller = new AbortController()
     const connection = operation.connection_id
     const version = inspectionVersion.current
-    const timer = setTimeout(() => { void api.getDynatraceOperation(projectId, connection, operation.id, { signal: controller.signal }).then(result => { if (!controller.signal.aborted && version === inspectionVersion.current) { setOperation({ ...result, connection_id: connection }); if (!['pending', 'queued', 'running'].includes(result.status)) void load() } }).catch(err => { if (!controller.signal.aborted && version === inspectionVersion.current) { setError(getErrorMessage(err, 'Operation failed')); setOperation(undefined) } }) }, 1500)
+    const timer = setTimeout(() => { void api.getDynatraceOperation(projectId, connection, operation.id, { signal: controller.signal }).then(result => { if (!controller.signal.aborted && version === inspectionVersion.current) { setOperation({ ...result, connection_id: connection }); if (!['pending', 'queued', 'running'].includes(result.status)) { const items = result.result?.items || result.result?.entities || result.result?.metrics || []; if ((result.kind || operationKindRef.current) === 'discover') setAccumulatedDiscoveryItems(prev => operationAppendsRef.current ? mergeDiscoveryItems(prev, items) : items); void load() } } }).catch(err => { if (!controller.signal.aborted && version === inspectionVersion.current) { setError(getErrorMessage(err, 'Operation failed')); setOperation(undefined) } }) }, 1500)
     return () => { clearTimeout(timer); controller.abort() }
   }, [api, projectId, operation, operationConnection, load])
   const inspect = async (connection: string, kind: 'verify' | 'discover', cursor?: string) => {
     if (!projectId) return
     const version = ++inspectionVersion.current
-    setBusy(true); setError(''); setOperation(undefined); setOperationConnection(connection)
-    try { const result = await api.createDynatraceOperation(projectId, connection, { kind, ...(kind === 'discover' ? { options: { ...discovery, cursor } } : {}) }); if (mounted.current && version === inspectionVersion.current) setOperation({ ...result, connection_id: connection }) }
+    const appending = Boolean(kind === 'discover' && cursor)
+    operationAppendsRef.current = appending
+    operationKindRef.current = kind
+    lastDiscoveryCursorRef.current = appending ? cursor : undefined
+    setBusy(true); setError(''); setOperationConnection(connection)
+    if (!appending) { setOperation(undefined); setAccumulatedDiscoveryItems([]) }
+    try { const result = await api.createDynatraceOperation(projectId, connection, { kind, ...(kind === 'discover' ? { options: { ...discovery, cursor } } : {}) }); if (mounted.current && version === inspectionVersion.current) { setOperation({ ...result, connection_id: connection }); if (kind === 'discover' && !['pending', 'queued', 'running'].includes(result.status)) { const items = result.result?.items || result.result?.entities || result.result?.metrics || []; setAccumulatedDiscoveryItems(prev => appending ? mergeDiscoveryItems(prev, items) : items) } } }
     catch (err) { if (mounted.current && version === inspectionVersion.current) setError(getErrorMessage(err, 'Unable to start Dynatrace inspection')) } finally { if (mounted.current && version === inspectionVersion.current) setBusy(false) }
   }
-  const chooseDiscoveryConnection = (connection: string) => { inspectionVersion.current += 1; setOperation(undefined); setOperationConnection(connection); setError('') }
-  const changeDiscovery = (next: DynatraceDiscoveryOptions) => { inspectionVersion.current += 1; setOperation(undefined); setDiscovery(next); setError('') }
+  const chooseDiscoveryConnection = (connection: string) => { inspectionVersion.current += 1; operationAppendsRef.current = false; operationKindRef.current = undefined; lastDiscoveryCursorRef.current = undefined; setOperation(undefined); setAccumulatedDiscoveryItems([]); setOperationConnection(connection); setError('') }
+  const changeDiscovery = (next: DynatraceDiscoveryOptions) => { inspectionVersion.current += 1; operationAppendsRef.current = false; operationKindRef.current = undefined; lastDiscoveryCursorRef.current = undefined; setOperation(undefined); setAccumulatedDiscoveryItems([]); setDiscovery(next); setError('') }
   const save = async () => {
     if (!projectId || busy || !draft.name.trim() || (draft.enabled && missing.length > 0)) return false
     const payload = { ...draft, environment_token_secret: draft.environment_token_secret?.trim() || undefined, platform_token_secret: draft.platform_token_secret?.trim() || undefined, oauth_client_id_secret: draft.oauth_client_id_secret?.trim() || undefined, oauth_client_secret_secret: draft.oauth_client_secret_secret?.trim() || undefined }
@@ -144,7 +167,9 @@ function DynatraceConnectionEditor({ projectId, canManage = false, summaryOnly =
   useEffect(() => {
     onSummaryChangeRef.current?.({ total: dtTotal, enabled: dtEnabled, loading: !dtNoProject && loading, error, noProject: dtNoProject })
   }, [dtEnabled, dtNoProject, dtTotal, error, loading])
-  const discoveredItems = operation?.result?.items || operation?.result?.entities || operation?.result?.metrics || []
+  const discoveredItems = operation?.kind === 'discover'
+    ? accumulatedDiscoveryItems
+    : (operation?.result?.items || operation?.result?.entities || operation?.result?.metrics || [])
 
   if (!projectId) return <p>Select a project to configure Dynatrace capture.</p>
   return <div className="capture-connections" aria-label="Dynatrace connections">
@@ -160,7 +185,7 @@ function DynatraceConnectionEditor({ projectId, canManage = false, summaryOnly =
         {deleting === c.id && <div role="group" aria-label="Confirm connection deletion"><p>Delete {c.name}? It will no longer be available for new tests. Existing run snapshots are unchanged.</p><button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={async () => { setBusy(true); try { await api.deleteDynatraceConnection(projectId, c.id, c.revision); if (!mounted.current) return; setDeleting(null); if (editing?.id === c.id) resetDraft(); await load() } catch (err) { setError(getErrorMessage(err, 'Delete failed')) } finally { setBusy(false) } }}>Confirm delete</button><button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setDeleting(null)}>Keep connection</button></div>}</div>}
     </div>)}
     {canManage && !summaryOnly && operationConnection && <fieldset className="capture-discovery-panel" disabled={busy || editorOpen} aria-label="Dynatrace discovery"><legend>Discover Dynatrace</legend><div className="capture-form-grid"><label><span>Discovery type</span><select value={discovery.kind} onChange={event => changeDiscovery({ ...discovery, kind: event.target.value as DynatraceDiscoveryOptions['kind'] })}>{['metrics', 'entities', 'entity_types', 'smartscape'].map(kind => <option key={kind} value={kind}>{DISCOVERY_TYPE_LABELS[kind] || kind}</option>)}</select></label><label><span>Discovery search</span><input value={discovery.search || ''} onChange={event => changeDiscovery({ ...discovery, search: event.target.value })} /></label><label><span>Discovery selector</span><input value={discovery.selector || ''} onChange={event => changeDiscovery({ ...discovery, selector: event.target.value })} /></label><div className="capture-actions"><button type="button" className="btn btn-secondary btn-sm" onClick={() => void inspect(operationConnection, 'discover')}>Discover</button></div></div></fieldset>}
-    {operation && <section aria-label="Dynatrace operation"><p role="status">{operation.kind}: {operation.status}{operation.message ? ` · ${operation.message}` : ''}</p>{operation.result?.capabilities && <ul aria-label="Dynatrace capability diagnostics">{Object.entries(monitorCapabilityHealth(operation.result.capabilities as MonitorCapabilities) || {}).map(([name, capability]) => <li key={name}>{name}: {capability.status}{capability.message ? ` · ${capability.message}` : ''}</li>)}</ul>}{operation.result?.truncated && <p>Discovery results are truncated. Narrow the selector or continue to the next page.</p>}{discoveredItems.length > 0 ? <div className="advanced-group-table-wrap" tabIndex={0} role="region" aria-label="Dynatrace discovery results"><table className="advanced-group-table"><caption className="sr-only">Dynatrace discovery results</caption><thead><tr><th scope="col">Name</th><th scope="col">Provider ID</th><th scope="col">Type</th></tr></thead><tbody>{discoveredItems.map(item => <tr key={item.id}><td>{item.name}</td><td>{item.id}</td><td>{item.type}</td></tr>)}</tbody></table></div> : operation.kind === 'discover' && !['pending', 'queued', 'running', 'failed', 'error'].includes(operation.status) ? <p role="status">No discovery results returned.</p> : null}{operation.result?.next_cursor && operation.connection_id && <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void inspect(operation.connection_id || '', 'discover', operation.result?.next_cursor)}>Next discovery page</button>}</section>}
+    {operation && <section aria-label="Dynatrace operation"><p role="status">{operation.kind}: {operation.status}{operation.message ? ` · ${operation.message}` : ''}</p>{operation.result?.capabilities && <ul aria-label="Dynatrace capability diagnostics">{Object.entries(monitorCapabilityHealth(operation.result.capabilities as MonitorCapabilities) || {}).map(([name, capability]) => <li key={name}>{name}: {capability.status}{capability.message ? ` · ${capability.message}` : ''}</li>)}</ul>}{operation.result?.truncated && <p>Discovery results are truncated. Narrow the selector or scroll for more results.</p>}{discoveredItems.length > 0 ? <div className="advanced-group-table-wrap" tabIndex={0} role="region" aria-label="Dynatrace discovery results" onScroll={event => { const nextCursor = operation.result?.next_cursor; if (!nextCursor || !operation.connection_id || busy || nextCursor === lastDiscoveryCursorRef.current) return; if (isScrolledNearBottom(event.currentTarget)) void inspect(operation.connection_id, 'discover', nextCursor) }}><table className="advanced-group-table" data-table-pagination="off"><caption className="sr-only">Dynatrace discovery results</caption><thead><tr><th scope="col">Name</th><th scope="col">Provider ID</th><th scope="col">Type</th></tr></thead><tbody>{discoveredItems.map(item => <tr key={item.id}><td>{item.name}</td><td>{item.id}</td><td>{item.type}</td></tr>)}</tbody></table></div> : operation.kind === 'discover' && !['pending', 'queued', 'running', 'failed', 'error'].includes(operation.status) ? <p role="status">No discovery results returned.</p> : null}</section>}
     {summaryOnly && canManage && <a className="btn btn-secondary" href={settingsHref('dynatrace-capture', currentHash)}>Manage Dynatrace connections</a>}
     {canManage && !summaryOnly && !editorOpen && <button type="button" className="btn btn-primary" onClick={() => { resetDraft(); setEditorOpen(true); setNotice('') }}>Add Dynatrace connection</button>}
     {canManage && !summaryOnly && editorOpen && <section aria-label="Dynatrace connection editor"><fieldset className="capture-editor" disabled={busy}><h3>{editing ? `Edit ${editing.name}` : 'Add Dynatrace connection'}</h3><CaptureSetupHelp missing={missing} credentials={[editing?.has_environment_token && 'Environment token', editing?.has_platform_token && 'Platform token', editing?.has_oauth_client_id && 'OAuth client ID', editing?.has_oauth_client_secret && 'OAuth client secret'].filter((value): value is string => Boolean(value))} editing={Boolean(editing)} /><p>Choose what to capture first. Metrics and Problems use the Environment API; Grail queries use the Platform API and separate authentication.</p><div className="capture-form-grid">

@@ -25,9 +25,13 @@ describe('personal preferences', () => {
     expect([...host.querySelectorAll('button')].map(button => button.textContent)).toEqual(Array(2).fill('{"tableRows":25,"motion":"reduce"}'))
     expect(readPersonalPreferences()).toEqual({ tableRows: 25, motion: 'reduce' })
     expect(document.documentElement.dataset.motion).toBe('reduce')
+    expect(document.documentElement.dataset.tableRows).toBe('25')
+    expect(document.documentElement.style.getPropertyValue('--table-viewport-max-height')).toBe('760px')
     localStorage.removeItem(PERSONAL_PREFERENCES_KEY)
     act(() => window.dispatchEvent(new StorageEvent('storage', { key: PERSONAL_PREFERENCES_KEY })))
     expect(document.documentElement.dataset.motion).toBe('system')
+    expect(document.documentElement.dataset.tableRows).toBe('10')
+    expect(document.documentElement.style.getPropertyValue('--table-viewport-max-height')).toBe('440px')
   })
   it('keeps session preferences working when storage is unavailable', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('unavailable') })

@@ -2416,18 +2416,27 @@
   padding: 0 10px;
 }
 
-.data-table {
+.data-table:not(table) {
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  overflow-x: auto;
-  overflow-y: hidden;
+  max-height: var(--table-viewport-max-height, 440px);
+  overflow: auto;
+  overscroll-behavior-y: contain;
 }
 
 .data-table table {
   width: 100%;
   border-collapse: collapse;
   font-size: 13px;
+}
+
+.data-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: linear-gradient(var(--bg-secondary), var(--bg-secondary)), var(--bg-primary);
+  box-shadow: inset 0 -1px 0 var(--border);
 }
 
 .data-table th {
@@ -6340,15 +6349,15 @@
 }
 
 .results-library-panel .results-virtual-table-wrap {
-  max-height: min(72vh, 760px);
+  max-height: var(--workspace-table-max-height, calc(100dvh / var(--dashboard-zoom, 1) - 220px));
   overflow: auto;
 }
 
-.results-virtual-table-wrap .results-library-source-table th {
+.results-virtual-table-wrap .results-library-source-table thead th {
   position: sticky;
   top: 0;
   z-index: 2;
-  background: var(--bg-card);
+  background: linear-gradient(var(--bg-secondary), var(--bg-secondary)), var(--bg-primary);
 }
 
 .results-virtual-spacer-row td {
@@ -6507,9 +6516,19 @@ col.results-actions-col {
 
 .script-parameter-table-wrap {
   width: 100%;
-  overflow-x: auto;
+  max-height: var(--table-viewport-max-height, 440px);
+  overflow: auto;
+  overscroll-behavior-y: contain;
   border: 1px solid var(--border);
   border-radius: 8px;
+}
+
+.script-parameter-table-wrap thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: linear-gradient(var(--bg-secondary), var(--bg-secondary)), var(--bg-primary);
+  box-shadow: inset 0 -1px 0 var(--border);
 }
 
 .script-parameter-table {

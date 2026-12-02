@@ -127,7 +127,6 @@ type ResultsWorkspaceView = 'history' | 'compare'
 type ComparisonBreakdown = BrowserBreakdown
 const MAX_COMPARISON_RUNS = 10
 const MAX_BASELINE_HANDOFF_IDS = 5
-const DEFAULT_COMPARISON_ROWS = 10
 const ALL_COMPARISON_ACTIONS = 'all'
 const EMPTY_EXTERNAL_IMPORTS: ExternalResultImport[] = []
 const ACTIVE_LIVE_RUN_STATUSES = new Set(['RUNNING', 'INITIALIZING', 'PAUSED', 'STOPPING'])
@@ -704,7 +703,6 @@ function ResultsPage({
   const [comparisonChartMetric, setComparisonChartMetric] = useState<ComparisonChartMetric>('tps')
   const [comparisonActionFilter, setComparisonActionFilter] = useState(ALL_COMPARISON_ACTIONS)
   const [comparePopulationChoice, setComparePopulationChoice] = useState<MetricPopulation | null>(null)
-  const [showAllComparisonRows, setShowAllComparisonRows] = useState(false)
   const [operationError, setError] = useState('')
   const [showImportDatasetModal, setShowImportDatasetModal] = useState(false)
   const [exportingDatasetId, setExportingDatasetId] = useState('')
@@ -869,7 +867,6 @@ function ResultsPage({
       setResultsView('history')
       setComparisonActionFilter(ALL_COMPARISON_ACTIONS)
       setComparePopulationChoice(null)
-      setShowAllComparisonRows(false)
       setReleaseFilterOverride(null)
       setBaselineFilter('all')
       setShowImportDatasetModal(false)
@@ -1401,11 +1398,6 @@ function ResultsPage({
       .sort((a, b) => b.maxDelta - a.maxDelta)
   }, [comparePopulation, comparisonActionFilter, comparisonActionFiltered, comparisonCards, comparisonChartMetric, comparisonSummaries])
 
-  const visibleComparisonActionRows = useMemo(
-    () => (showAllComparisonRows ? comparisonActionRows : comparisonActionRows.slice(0, DEFAULT_COMPARISON_ROWS)),
-    [comparisonActionRows, showAllComparisonRows],
-  )
-
   const { rows: comparisonChartData, usesElapsed: comparisonChartUsesElapsed } = useMemo(() => {
     if (comparisonCards.length < 2 || !comparisonCards.every(item => item.report)) {
       return { rows: [] as Array<Record<string, number | undefined> & { sample: number }>, usesElapsed: false }
@@ -1535,7 +1527,6 @@ function ResultsPage({
     setComparisonBaselineId('')
     setComparisonActionFilter(ALL_COMPARISON_ACTIONS)
     setComparePopulationChoice(null)
-    setShowAllComparisonRows(false)
     setComparisonError('')
   }, [])
 
@@ -1560,7 +1551,6 @@ function ResultsPage({
     setComparisonBaselineId('')
     setComparisonActionFilter(ALL_COMPARISON_ACTIONS)
     setComparePopulationChoice(null)
-    setShowAllComparisonRows(false)
     setComparisonTestSnapshots(sortedSelection)
     setComparisonTestIds(sortedSelection.map(test => test.id))
     setResultsView('compare')
@@ -2340,7 +2330,6 @@ function ResultsPage({
                                 onChange={event => {
                                   setComparePopulationChoice(event.target.value as MetricPopulation)
                                   setComparisonActionFilter(ALL_COMPARISON_ACTIONS)
-                                  setShowAllComparisonRows(false)
                                 }}
                               >
                                 <option value="transaction">{populationLabels.transaction}</option>
@@ -2616,7 +2605,7 @@ function ResultsPage({
                               </tr>
                             </thead>
                             <tbody>
-                              {visibleComparisonActionRows.map(row => (
+                              {comparisonActionRows.map(row => (
                                 <tr key={row.name}>
                                   <td className="cell-name">{row.name}</td>
                                   {row.runs.map(run => (
@@ -2641,19 +2630,6 @@ function ResultsPage({
                             </tbody>
                           </table>
                         </div>
-                        {comparisonActionRows.length > DEFAULT_COMPARISON_ROWS && (
-                          <div className="settings-inline-actions">
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              onClick={() => setShowAllComparisonRows(current => !current)}
-                            >
-                              {showAllComparisonRows
-                                ? `Show top ${DEFAULT_COMPARISON_ROWS} deltas`
-                                : `Show all ${comparisonActionRows.length} ${comparePopulation === 'transaction' ? 'transactions' : 'requests'}`}
-                            </button>
-                          </div>
-                        )}
                       </div>
                     </>
                   )}

@@ -136,7 +136,20 @@
 
 /* Selected-row pane, coverage and audit */
 .rr-anatomy-row-pane { padding: 10px 12px; border: 1px solid var(--rr-anatomy-rule); border-radius: var(--radius-sm); background: var(--bg-card); }
-.rr-anatomy-table-scroll { overflow-x: auto; }
+.rr-anatomy-table-scroll {
+  max-height: var(--table-viewport-max-height, 440px);
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.rr-anatomy-table-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: linear-gradient(var(--bg-secondary), var(--bg-secondary)), var(--bg-primary);
+  box-shadow: inset 0 -1px 0 var(--border);
+}
 .rr-anatomy-facts { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: 4px 12px; margin: 0 0 8px; }
 .rr-anatomy-facts dt { color: var(--text-secondary); overflow-wrap: anywhere; }
 .rr-anatomy-facts dd { margin: 0; overflow-wrap: anywhere; }

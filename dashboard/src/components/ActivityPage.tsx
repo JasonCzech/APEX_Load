@@ -7,12 +7,12 @@ import { downloadTextFile } from '../utils/fileUtils'
 import ActivityDetailsPanel from './ActivityDetailsPanel'
 import { ACTIVITY_DEFAULT_HELP_TOPIC, getActivityHelpTopic } from './activityHelpCatalog'
 import type { SortState } from './accessTypes'
-import { ActivityPager } from './ObjectHistory'
 import './ObjectActivity.css'
 import './ux/WorkspaceDataTable.css'
 import { SortHeader } from './SortHeader'
 import LibraryToolbar from './ux/LibraryToolbar'
 import Notice from './ux/Notice'
+import { useInfiniteScrollTrigger } from './ux/useInfiniteScrollTrigger'
 import { useViewportMaxHeight } from './ux/useSectionListKeys'
 import WorkspaceCompanionRail from './ux/WorkspaceCompanionRail'
 import { useWorkspaceCompanionRailState, useWorkspaceHelpSelection, type WorkspaceHelpTopicTarget } from './ux/workspaceCompanionRailState'
@@ -62,14 +62,20 @@ export default function ActivityPage({
   const [initial] = useState(() => parseActivityQuery(query))
   const [draft, setDraft] = useState(initial.filter)
   const [filter, setFilter] = useState(initial.filter)
-  const [page, setPage] = useState(initial.page)
   const [refresh, setRefresh] = useState(0)
-  const [data, setData] = useState<ObjectActivityResponse | null>(null)
+  const [events, setEvents] = useState<ObjectActivityEvent[]>([])
+  const [hasMore, setHasMore] = useState(false)
+  const [loaded, setLoaded] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
+  const [olderError, setOlderError] = useState('')
   const [sort, setSort] = useState<SortState<ActivitySortField>>({ field: 'created_at', direction: 'desc' })
   const [sortAnnouncement, setSortAnnouncement] = useState('')
   const [inspectedEventId, setInspectedEventId] = useState<string | null>(null)
   const [selectedHelpTarget, setSelectedHelpTarget] = useState<WorkspaceHelpTopicTarget | null>(null)
+  const generationRef = useRef(0)
+  const loadingMoreRef = useRef(false)
 
   const railState = useWorkspaceCompanionRailState('apexload.activity')
   const helpSelection = useWorkspaceHelpSelection(setSelectedHelpTarget)
@@ -84,16 +90,17 @@ export default function ActivityPage({
   const invalidDates = Boolean(draft.after && draft.before && draft.after > draft.before)
   const lastProjectId = useRef(projectId)
   useEffect(() => {
-    // Only a project switch resets paging; the first render keeps the URL's page.
     if (lastProjectId.current === projectId) return
     lastProjectId.current = projectId
-    setPage(0)
+    setEvents([])
+    setHasMore(false)
+    setLoaded(false)
     setInspectedEventId(null)
   }, [projectId])
 
   const onQueryChangeRef = useRef(onQueryChange)
   onQueryChangeRef.current = onQueryChange
-  const currentQuery = activityQueryString(filter, page)
+  const currentQuery = activityQueryString(filter, 0)
   const currentQueryRef = useRef(currentQuery)
   currentQueryRef.current = currentQuery
   useEffect(() => {
@@ -106,36 +113,91 @@ export default function ActivityPage({
     const next = parseActivityQuery(query || '')
     setDraft(next.filter)
     setFilter(next.filter)
-    setPage(next.page)
   }, [query])
 
-  useEffect(() => {
-    if (!projectId) return
-    let cancelled = false
-    setData(null)
-    setError('')
-    const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(page * PAGE_SIZE) })
+  const buildActivityParams = useCallback((offset: number) => {
+    const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) })
     if (filter.search) params.set('q', filter.search)
     if (filter.actor) params.set('actor_subject', filter.actor)
     if (filter.kind) params.set('resource_type', filter.kind)
     if (filter.action) params.set('action', filter.action)
     if (filter.after) params.set('created_after', new Date(filter.after).toISOString())
     if (filter.before) params.set('created_before', new Date(filter.before).toISOString())
+    return params
+  }, [filter])
+
+  useEffect(() => {
+    const generation = ++generationRef.current
+    loadingMoreRef.current = false
+    setEvents([])
+    setHasMore(false)
+    setLoaded(false)
+    setLoadingMore(false)
+    setError('')
+    setOlderError('')
+    if (!projectId) {
+      setLoading(false)
+      return
+    }
+    let cancelled = false
+    setLoading(true)
+    const params = buildActivityParams(0)
     void request<ObjectActivityResponse>(`/projects/${encodeURIComponent(projectId)}/activity?${params}`)
       .then(result => {
-        if (!cancelled) setData(result)
+        if (cancelled || generationRef.current !== generation) return
+        setEvents(result.events || [])
+        setHasMore(Boolean(result.has_more))
+        setLoaded(true)
       })
       .catch(err => {
-        if (!cancelled) setError(getErrorMessage(err, 'Unable to load activity'))
+        if (!cancelled && generationRef.current === generation) setError(getErrorMessage(err, 'Unable to load activity'))
+      })
+      .finally(() => {
+        if (!cancelled && generationRef.current === generation) setLoading(false)
       })
     return () => {
       cancelled = true
     }
-  }, [projectId, filter, page, refresh])
+  }, [projectId, buildActivityParams, refresh])
+
+  const loadOlder = useCallback(() => {
+    if (!projectId || !hasMore || loading || loadingMoreRef.current) return
+    const generation = generationRef.current
+    loadingMoreRef.current = true
+    setLoadingMore(true)
+    setOlderError('')
+    const params = buildActivityParams(events.length)
+    void request<ObjectActivityResponse>(`/projects/${encodeURIComponent(projectId)}/activity?${params}`)
+      .then(result => {
+        if (generationRef.current !== generation) return
+        const older = result.events || []
+        setEvents(current => {
+          const seen = new Set(current.map(item => item.id))
+          return [...current, ...older.filter(item => !seen.has(item.id))]
+        })
+        setHasMore(Boolean(result.has_more) && older.length > 0)
+      })
+      .catch(err => {
+        if (generationRef.current === generation) setOlderError(getErrorMessage(err, 'Unable to load older activity'))
+      })
+      .finally(() => {
+        if (generationRef.current === generation) {
+          loadingMoreRef.current = false
+          setLoadingMore(false)
+        }
+      })
+  }, [buildActivityParams, events.length, hasMore, loading, projectId])
+
+  const { scrollRef, handleScroll } = useInfiniteScrollTrigger<HTMLDivElement>({
+    hasMore,
+    loading: loading || loadingMore,
+    onLoadMore: loadOlder,
+    contentCount: events.length,
+  })
 
   const sortedEvents = useMemo(
-    () => sortActivityEvents(data?.events ?? [], sort),
-    [data?.events, sort],
+    () => sortActivityEvents(events, sort),
+    [events, sort],
   )
 
   const inspectedEvent = useMemo(
@@ -166,7 +228,6 @@ export default function ActivityPage({
     }
     setDraft(nextFilter)
     setFilter(nextFilter)
-    setPage(0)
     setRefresh(value => value + 1)
   }, [])
 
@@ -177,14 +238,12 @@ export default function ActivityPage({
     }
     setDraft(nextFilter)
     setFilter(nextFilter)
-    setPage(0)
     setRefresh(value => value + 1)
   }, [])
 
   const handleResetFilters = useCallback(() => {
     setDraft(emptyActivityFilter)
     setFilter(emptyActivityFilter)
-    setPage(0)
     setRefresh(value => value + 1)
   }, [])
 
@@ -236,7 +295,6 @@ export default function ActivityPage({
             onSubmit={event => {
               event.preventDefault()
               setFilter(draft)
-              setPage(0)
               setRefresh(value => value + 1)
             }}
           >
@@ -369,7 +427,7 @@ export default function ActivityPage({
             >
               Check your connection or access, then retry.
             </Notice>
-          ) : !data ? (
+          ) : !loaded ? (
             <p role="status">Loading activity…</p>
           ) : (
             <>
@@ -379,7 +437,11 @@ export default function ActivityPage({
                 </div>
               ) : (
                 <div
-                  ref={tableViewportRef}
+                  ref={node => {
+                    tableViewportRef(node)
+                    scrollRef.current = node
+                  }}
+                  onScroll={handleScroll}
                   tabIndex={0}
                   role="region"
                   aria-labelledby={tableCaptionId}
@@ -482,14 +544,14 @@ export default function ActivityPage({
                   </table>
                 </div>
               )}
-              <ActivityPager
-                label="events"
-                page={page}
-                pageSize={PAGE_SIZE}
-                shown={data.events.length}
-                hasMore={data.has_more}
-                onPage={setPage}
-              />
+              {olderError && <p role="alert">{olderError}</p>}
+              <p className="object-activity-sort-note" role="status">
+                {loadingMore
+                  ? `Showing ${events.length.toLocaleString()} ${events.length === 1 ? 'event' : 'events'} · Loading older events…`
+                  : hasMore
+                    ? `Showing ${events.length.toLocaleString()} ${events.length === 1 ? 'event' : 'events'} · scroll for older`
+                    : `Showing all ${events.length.toLocaleString()} ${events.length === 1 ? 'event' : 'events'}`}
+              </p>
             </>
           )}
         </div>

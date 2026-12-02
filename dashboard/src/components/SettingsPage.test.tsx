@@ -3405,10 +3405,15 @@ describe('SettingsPage', () => {
     expect(rows()).toBe(20)
     expect(Array.from(auditPanel?.querySelectorAll('button') || []).map(button => button.textContent)).not.toContain('Next audit page')
 
-    const loadOlder = Array.from(auditPanel?.querySelectorAll('.access-table-wrap .access-load-older button') || []).find(button => button.textContent === 'Load older events')
-    expect(loadOlder).toBeDefined()
+    const scrollWrap = auditPanel?.querySelector('.access-table-wrap') as HTMLDivElement | null
+    expect(scrollWrap).toBeTruthy()
+    expect(auditPanel?.querySelector('.access-load-older')?.textContent).toBe('Showing 20 matching events · scroll for older')
+    if (!scrollWrap) return
+    Object.defineProperty(scrollWrap, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(scrollWrap, 'clientHeight', { configurable: true, value: 200 })
+    scrollWrap.scrollTop = 900
     await act(async () => {
-      loadOlder?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      scrollWrap.dispatchEvent(new Event('scroll', { bubbles: true }))
     })
     await flushPromises()
 

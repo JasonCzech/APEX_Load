@@ -245,22 +245,28 @@ it('does not silently rebase a positional edit when background metadata advances
 })
 
 
-it('follows the returned row count when capacity limits shrink a preview page', async () => {
+it('follows the returned row count when capacity limits shrink a preview page and accumulates on scroll', async () => {
   api.getProjectLiveTableRows.mockImplementation((_project, _table, _instance, _revision, offset) => Promise.resolve({ ...preview, total: 5, rows: Array.from({ length: Math.min(2, 5 - offset) }, (_, index) => ({ ...preview.rows[0], id: `row-${offset + index}`, values: { id: `value-${offset + index}` } })) }))
   await open(); await click('Preview up to 100 rows')
-  expect(container.textContent).toContain('1–2 of 5 rows')
-  await click('Next rows')
+  expect(container.textContent).toContain('Showing 1–2 of 5 rows')
+  expect(button('Next rows')).toBeUndefined()
+  expect(button('Previous rows')).toBeUndefined()
+
+  const scrollEl = container.querySelector('.data-grid-scroll') as HTMLDivElement
+  Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, value: 1000 })
+  Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 200 })
+  scrollEl.scrollTop = 900
+  await act(async () => { scrollEl.dispatchEvent(new Event('scroll', { bubbles: true })) })
   expect(api.getProjectLiveTableRows.mock.lastCall?.[4]).toBe(2)
-  expect(container.textContent).toContain('3–4 of 5 rows')
-  await click('Next rows')
+  expect(container.textContent).toContain('Showing 1–4 of 5 rows')
+
+  await act(async () => { scrollEl.dispatchEvent(new Event('scroll', { bubbles: true })) })
   expect(api.getProjectLiveTableRows.mock.lastCall?.[4]).toBe(4)
-  expect(container.textContent).toContain('5–5 of 5 rows')
-  expect(button('Next rows').disabled).toBe(true)
-  await click('Previous rows')
-  expect(api.getProjectLiveTableRows.mock.lastCall?.[4]).toBe(2)
-  await click('Previous rows')
-  expect(api.getProjectLiveTableRows.mock.lastCall?.[4]).toBe(0)
-  expect(button('Previous rows').disabled).toBe(true)
+  expect(container.textContent).toContain('Showing 1–5 of 5 rows')
+
+  const callsAtEnd = api.getProjectLiveTableRows.mock.calls.length
+  await act(async () => { scrollEl.dispatchEvent(new Event('scroll', { bubbles: true })) })
+  expect(api.getProjectLiveTableRows).toHaveBeenCalledTimes(callsAtEnd)
 })
 
 

@@ -594,11 +594,11 @@ const FIELD_HELP_ENTRIES: readonly SettingsFieldHelp[] = [
     label: 'Default rows per table',
     destinationId: 'preferences',
     scopeLabel: 'This browser only',
-    whatItDoes: 'Sets the initial page size for standard client-paginated dashboard tables.',
-    implications: 'Individual table page-size selectors override this default; server-paged views manage their own page sizes.',
+    whatItDoes: 'Sets the default fixed-viewport height (roughly 10 or 25 visible rows) for scrollable dashboard tables.',
+    implications: 'All table rows scroll smoothly inside the bounded viewport without page breaks; full-height catalog tables size to the available window height.',
     options: [
-      { value: '10', label: '10 rows', description: 'Compact 10-row pages that minimize vertical scrolling on smaller screens.' },
-      { value: '25', label: '25 rows', description: 'Denser 25-row pages to scan larger lists with fewer page flips.' },
+      { value: '10', label: '10 rows', description: 'Compact fixed viewport (~440 px, about 10 rows tall) that keeps page scroll minimal.' },
+      { value: '25', label: '25 rows', description: 'Taller fixed viewport (~760 px, about 25 rows tall) to scan larger tables at once.' },
     ],
   },
   {

@@ -58,6 +58,7 @@
   --radius-chip: 4px;
   --radius-control: 6px;
   --radius-pill: 9999px;
+  --table-viewport-max-height: 440px;
   /* Shared style for every theme: themes only change colour. */
   --font-sans: 'ATT Aleck Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --label-case: none;
@@ -1020,9 +1021,50 @@ select option:checked {
 .text-danger { color: var(--danger-text); }
 .text-success { color: var(--success-text); }
 
-/* Shared horizontally scrollable tables used across Monitoring, Settings, and Run Execution. */
-.advanced-group-table-wrap { overflow-x: auto; max-width: 100%; }
+/* Shared fixed-viewport scrollable table wrappers used across all dashboard surfaces. */
+.table-viewport-wrap,
+[data-table-viewport="managed"] {
+  max-height: var(--table-viewport-max-height, 440px);
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.table-viewport-wrap > table,
+[data-table-viewport="managed"] > table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.table-viewport-wrap > table thead th,
+[data-table-viewport="managed"] > table thead th,
+.table-viewport-wrap > table thead td,
+[data-table-viewport="managed"] > table thead td {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: linear-gradient(var(--bg-secondary), var(--bg-secondary)), var(--bg-primary);
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+
+/* Shared scrollable tables used across Monitoring, Settings, and Run Execution. */
+.advanced-group-table-wrap {
+  max-height: var(--table-viewport-max-height, 440px);
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
 .advanced-group-table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 .advanced-group-table th,
 .advanced-group-table td { border-bottom: 1px solid var(--border); padding: 10px; text-align: left; white-space: nowrap; }
-.advanced-group-table thead th { color: var(--text-muted); font-size: 11px; text-transform: var(--label-case, uppercase); }
+.advanced-group-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: linear-gradient(var(--bg-secondary), var(--bg-secondary)), var(--bg-primary);
+  box-shadow: inset 0 -1px 0 var(--border);
+  color: var(--text-muted);
+  font-size: 11px;
+  text-transform: var(--label-case, uppercase);
+}

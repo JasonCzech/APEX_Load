@@ -20,8 +20,6 @@ import {
   resolveRunByAttribution,
 } from './objectAttribution'
 import { useLibraryFilter } from './useLibraryFilter'
-import LibraryPagination from './LibraryPagination'
-import { useLibraryPagination } from './useLibraryPagination'
 import BulkActions from './ux/BulkActions'
 import FormField from './ux/FormField'
 import IntegerField from './ux/IntegerField'
@@ -2326,16 +2324,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const scenarioFilterCount = [archiveState !== 'active', assignedApplicationFilter !== 'all', assignedReleaseFilter !== 'all', scenarioReleaseFilter !== 'all'].filter(Boolean).length
   // Nothing saved yet and nothing narrowing the list.
   const scenarioLibraryEmpty = scenariosLoadedFor === activeProjectId && scenarios.length === 0 && federationRemoteScenarioRows.length === 0 && scenarioFilterCount === 0 && !scenarioQuery.trim()
-  const scriptPickerPagination = useLibraryPagination(
-    visibleScriptLibrary.length,
-    JSON.stringify([activeProjectId, scriptLibraryQuery, scriptReleaseFilter, scriptProtocolFilter, scriptReadinessFilter, scriptLibrarySortField, scriptLibrarySortDirection, visibleScriptLibrary.map(script => script.id)]),
-  )
-  const pageScriptLibrary = visibleScriptLibrary.slice(scriptPickerPagination.start, scriptPickerPagination.end)
-  const cloneScenarioPagination = useLibraryPagination(
-    filteredCloneScenarios.length,
-    JSON.stringify([activeProjectId, scenarioCloneQuery, filteredCloneScenarios.map(scenario => scenario.id)]),
-  )
-  const pageCloneScenarios = filteredCloneScenarios.slice(cloneScenarioPagination.start, cloneScenarioPagination.end)
   const visibleLocalScenarios = useMemo(() => (showLocalScenarios ? sorted : []), [showLocalScenarios, sorted])
   const totalScenarioCatalogCount = visibleLocalScenarios.length + federationRemoteScenarioRows.length
   // Every library row is local unless a remote workspace contributes rows, so the Source column only appears then.
@@ -6181,7 +6169,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 }}>Add selected scripts ({pickedScriptIds.length})</button>
               </div>
               <div className="data-table" role="region" aria-label="Existing scripts library" tabIndex={0}>
-                <table>
+                <table data-table-pagination="off">
                   <thead>
                     <tr>
                       <SortHeader label="Script" field="name" sort={{ field: scriptLibrarySortField, direction: scriptLibrarySortDirection }} onSort={handleScriptLibrarySort} />
@@ -6191,7 +6179,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     </tr>
                   </thead>
                   <tbody>
-                    {pageScriptLibrary.map(script => {
+                    {visibleScriptLibrary.map(script => {
                       const targetScriptId = formGroups[scriptSelectionTargetIndex]?.script_id || ''
                       const selectedForTarget = Boolean(targetScriptId) && targetScriptId === script.id
                       const readiness = scriptReadiness.get(script.id)
@@ -6246,7 +6234,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   </tbody>
                 </table>
               </div>
-              {scriptPickerPagination.total > 10 && <LibraryPagination label="Script picker" pagination={scriptPickerPagination} />}
             </div>
           </div>
         </div>
@@ -6472,7 +6459,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 <input type="search" autoComplete="off" value={scenarioCloneQuery} onChange={event => setScenarioCloneQuery(event.target.value)} placeholder="Scenario, script, data pool, release…" />
               </label>
               <div className="data-table scenario-clone-table" role="region" aria-label="Saved scenarios to copy" tabIndex={0}>
-                <table>
+                <table data-table-pagination="off">
                   <thead>
                     <tr>
                       <th>Scenario</th>
@@ -6484,7 +6471,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     </tr>
                   </thead>
                   <tbody>
-                    {pageCloneScenarios.map(scenario => {
+                    {filteredCloneScenarios.map(scenario => {
                       const selected = selectedCloneScenarioId === scenario.id
                       return (
                         <tr
@@ -6533,7 +6520,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   </tbody>
                 </table>
               </div>
-              {cloneScenarioPagination.total > 10 && <LibraryPagination label="Saved scenarios to copy" pagination={cloneScenarioPagination} />}
         </>
       )}
     </div>

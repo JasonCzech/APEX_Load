@@ -251,9 +251,11 @@
 /* Reuse the plain run-report-table presentation inside the lazy summary chunk. */
 .concurrency-debug-summary .run-report-table-wrap {
   width: 100%;
-  overflow-x: auto;
+  max-height: var(--table-viewport-max-height, 440px);
+  overflow: auto;
+  overscroll-behavior-y: contain;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--bg-primary);
 }
 

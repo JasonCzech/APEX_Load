@@ -20,47 +20,47 @@ describe('AuditEventTable', () => {
     container.remove()
   })
 
-  it('makes a scrolling event list reachable by keyboard', async () => {
-    await act(async () => root.render(<AuditEventTable paginated events={[]} />))
-    const region = container.querySelector('.access-table-wrap')
-    expect(region?.getAttribute('tabindex')).toBe('0')
-    expect(region?.getAttribute('role')).toBe('region')
-    expect(region?.getAttribute('aria-label')).toBe('Audit events')
+  it('makes a scrolling event list reachable by keyboard and auto-loads near the bottom', async () => {
+    const onScrollNearBottom = vi.fn()
+    await act(async () =>
+      root.render(
+        <AuditEventTable
+          paginated
+          events={[]}
+          hasMore
+          olderLoading={false}
+          onScrollNearBottom={onScrollNearBottom}
+        />,
+      ),
+    )
+    const region = container.querySelector('.access-table-wrap') as HTMLDivElement
+    expect(region.getAttribute('tabindex')).toBe('0')
+    expect(region.getAttribute('role')).toBe('region')
+    expect(region.getAttribute('aria-label')).toBe('Audit events')
+
+    Object.defineProperty(region, 'scrollHeight', { configurable: true, value: 900 })
+    Object.defineProperty(region, 'clientHeight', { configurable: true, value: 400 })
+    Object.defineProperty(region, 'scrollTop', { configurable: true, writable: true, value: 450 })
+    await act(async () => {
+      region.dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    expect(onScrollNearBottom).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps keyboard focus while older events load and when the last batch arrives', async () => {
-    const onLoad = vi.fn()
-    const render = (loading: boolean, hasMore: boolean, loaded = 20) => act(async () => root.render(<LoadOlderEvents loaded={loaded} hasMore={hasMore} loading={loading} onLoad={onLoad} />))
+  it('announces loading, scroll-for-more, and completion status without pager buttons', async () => {
+    const render = (loading: boolean, hasMore: boolean, loaded = 20) =>
+      act(async () =>
+        root.render(<LoadOlderEvents loaded={loaded} hasMore={hasMore} loading={loading} />),
+      )
+
     await render(false, true)
-    const button = container.querySelector('button')!
-    button.focus()
-    await act(async () => button.click())
-    expect(onLoad).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('button')).toBeNull()
+    expect(container.querySelector('[role="status"]')?.textContent).toBe('Showing 20 matching events · scroll for older')
+
     await render(true, true)
-    // Still the same, focused element: not disabled, so focus does not drop to the page.
-    expect(document.activeElement).toBe(button)
-    expect(button.getAttribute('aria-disabled')).toBe('true')
-    await act(async () => button.click())
-    expect(onLoad).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[role="status"]')?.textContent).toBe('Loading older events…')
+
     await render(false, false, 31)
-    expect(document.activeElement?.textContent).toBe('All 31 matching events loaded')
-  })
-
-  it('does not move focus when a later reload, not the click, finishes the list', async () => {
-    const onLoad = vi.fn()
-    const render = (loading: boolean, hasMore: boolean, loaded = 20) => act(async () => root.render(<LoadOlderEvents loaded={loaded} hasMore={hasMore} loading={loading} onLoad={onLoad} />))
-    await render(false, true)
-    const button = container.querySelector('button')!
-    button.focus()
-    await act(async () => button.click())
-    await render(true, true)
-    await render(false, true, 40)
-    // The user moves on (for example to a filter) and a new query fits in one batch.
-    const filter = document.createElement('input')
-    document.body.appendChild(filter)
-    filter.focus()
-    await render(false, false, 12)
-    expect(document.activeElement).toBe(filter)
-    filter.remove()
+    expect(container.querySelector('[role="status"]')?.textContent).toBe('All 31 matching events loaded')
   })
 })

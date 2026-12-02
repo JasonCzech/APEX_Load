@@ -13,6 +13,7 @@ import LoadingState from './ux/LoadingState'
 import ReturnBanner from './ux/ReturnBanner'
 import TabList from './ux/TabList'
 import { confirmAction } from './ux/confirmAction'
+import { useInfiniteScrollTrigger } from './ux/useInfiniteScrollTrigger'
 import { handleTabKey } from './tabKeyboard'
 import AuditTrailWorkspace from './AuditTrailWorkspace'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -60,7 +61,7 @@ import {
   usageSummary, usageForUser,
 } from './accessUtils'
 
-const USER_PAGE_SIZE_OPTIONS = [25, 50, 100]
+const USER_BATCH_SIZE = 50
 
 type AuthoritativeEntity<T> = {
   entity: T
@@ -296,8 +297,9 @@ export default function AccessPage({
   // The section list shows how many users exist, not how many match the
   // current filters, so it keeps the last unfiltered total.
   const [allUsersTotal, setAllUsersTotal] = useState<number | undefined>(undefined)
-  const [userPage, setUserPage] = useState(0)
-  const [userPageSize, setUserPageSize] = useState(50)
+  const [usersLoadingMore, setUsersLoadingMore] = useState(false)
+  const [usersExhausted, setUsersExhausted] = useState(false)
+  const usersLoadingMoreRef = useRef(false)
   const [selectedUserID, setSelectedUserID] = useState('')
   const [selectedAccountID, setSelectedAccountID] = useState('')
   const [selectedActivity, setSelectedActivity] = useState<DashboardAuditEvent | null>(null)
@@ -522,9 +524,6 @@ export default function AccessPage({
   const selectedAccountDraftDirtyRef = useRef(false)
   const userBuckets = useMemo(() => activityUsage?.by_user || [], [activityUsage?.by_user])
   const accessWorkspaceAvailable = canUseUsers || canManageServiceAccounts || canViewUserActivity
-  const userPageCount = Math.max(1, Math.ceil(usersTotal / userPageSize))
-  const userRangeStart = usersTotal === 0 ? 0 : userPage * userPageSize + 1
-  const userRangeEnd = Math.min(userPage * userPageSize + users.length, usersTotal)
   const onboardSubjectInvalid = !userForm.subject.trim()
   const onboardEmailInvalid = !isValidOptionalEmail(userForm.email)
   const editUserSubjectInvalid = !editUserForm.subject.trim()
@@ -547,8 +546,6 @@ export default function AccessPage({
   const showEditAccountContactError = (editAccountTouched.contact || editAccountSubmitAttempted) && editAccountContactInvalid
   const showEditAccountRotationError = Boolean(editAccountRotationError) && (editAccountTouched.rotationDays || editAccountSubmitAttempted)
   const userListScopeKey = dataSignature({
-    page: userPage,
-    pageSize: userPageSize,
     domainID: userFilters.domainID,
     projectID: userFilters.projectID,
     query: userFilters.query.trim(),
@@ -711,6 +708,9 @@ export default function AccessPage({
   const loadUsers = useCallback(async () => {
     const requestGeneration = ++usersLoadGenerationRef.current
     const isCurrentRequest = () => usersLoadGenerationRef.current === requestGeneration
+    usersLoadingMoreRef.current = false
+    setUsersLoadingMore(false)
+    setUsersExhausted(false)
     if (!canUseUsers) {
       if (isCurrentRequest()) {
         setUsers([])
@@ -722,8 +722,7 @@ export default function AccessPage({
     }
     setUsersLoading(true)
     try {
-      const offset = userPage * userPageSize
-      const requestFilter: { q?: string; active?: string; role?: string; domain_id?: string; project_id?: string; limit: number; offset: number } = { limit: userPageSize, offset }
+      const requestFilter: { q?: string; active?: string; role?: string; domain_id?: string; project_id?: string; limit: number; offset: number } = { limit: USER_BATCH_SIZE, offset: 0 }
       const query = userFilters.query.trim()
       if (query) requestFilter.q = query
       if (userFilters.status === 'active') requestFilter.active = 'true'
@@ -751,7 +750,7 @@ export default function AccessPage({
       }
       setUsers(usersForDisplay)
       const serverTotal = typeof response.total === 'number' ? response.total : (response.users || []).length
-      const visibleRangeFloor = reconciled.entities.length > 0 ? offset + reconciled.entities.length : 0
+      const visibleRangeFloor = reconciled.entities.length
       const total = Math.max(
         0,
         serverTotal - reconciled.deletedFromResponse,
@@ -759,9 +758,6 @@ export default function AccessPage({
       )
       setUsersTotal(total)
       if (!requestFilter.q && !requestFilter.active && !requestFilter.role && !requestFilter.domain_id && !requestFilter.project_id) setAllUsersTotal(total)
-      if (offset >= total && total > 0) {
-        setUserPage(Math.max(0, Math.ceil(total / userPageSize) - 1))
-      }
       setUserActionError('')
       setUsersLoadFailed(false)
     } catch (error: unknown) {
@@ -771,14 +767,64 @@ export default function AccessPage({
     } finally {
       if (isCurrentRequest()) setUsersLoading(false)
     }
-  }, [api, canUseUsers, userFilters.domainID, userFilters.projectID, userFilters.query, userFilters.role, userFilters.status, userListScopeKey, userPage, userPageSize])
+  }, [api, canUseUsers, userFilters.domainID, userFilters.projectID, userFilters.query, userFilters.role, userFilters.status, userListScopeKey])
   const currentLoadUsersRef = useRef(loadUsers)
   currentLoadUsersRef.current = loadUsers
   const loadCurrentUsers = useCallback(() => currentLoadUsersRef.current(), [])
 
-  useEffect(() => {
-    setUserPage(0)
-  }, [userFilters.domainID, userFilters.projectID, userFilters.query, userFilters.role, userFilters.status])
+  const loadMoreUsers = useCallback(async () => {
+    if (!canUseUsers || usersLoading || usersLoadingMoreRef.current || usersExhausted || users.length >= usersTotal) return
+    const requestGeneration = usersLoadGenerationRef.current
+    const isCurrentRequest = () => usersLoadGenerationRef.current === requestGeneration
+    usersLoadingMoreRef.current = true
+    setUsersLoadingMore(true)
+    try {
+      const requestFilter: { q?: string; active?: string; role?: string; domain_id?: string; project_id?: string; limit: number; offset: number } = {
+        limit: USER_BATCH_SIZE,
+        offset: users.length,
+      }
+      const query = userFilters.query.trim()
+      if (query) requestFilter.q = query
+      if (userFilters.status === 'active') requestFilter.active = 'true'
+      if (userFilters.status === 'disabled') requestFilter.active = 'false'
+      if (userFilters.role) requestFilter.role = userFilters.role
+      if (userFilters.domainID) requestFilter.domain_id = userFilters.domainID
+      if (userFilters.projectID) requestFilter.project_id = userFilters.projectID
+      const response = await api.listAuthUsers(requestFilter)
+      if (!isCurrentRequest()) return
+      const rawUsers = response.users || []
+      const reconciled = reconcileAuthoritativeEntities(
+        rawUsers,
+        authoritativeUsersRef.current,
+        deletedUserIDsRef.current,
+        userListScopeKey,
+      )
+      setUsers(prev => {
+        const seen = new Set(prev.map(user => user.id))
+        return [...prev, ...reconciled.entities.filter(user => !seen.has(user.id))]
+      })
+      if (rawUsers.length === 0) setUsersExhausted(true)
+      const serverTotal = typeof response.total === 'number' ? response.total : users.length + rawUsers.length
+      const visibleRangeFloor = users.length + reconciled.entities.length
+      setUsersTotal(Math.max(0, serverTotal - reconciled.deletedFromResponse, visibleRangeFloor))
+      setUserActionError('')
+    } catch (error: unknown) {
+      if (!isCurrentRequest()) return
+      setUserActionError(getErrorMessage(error, 'Unable to load users'))
+    } finally {
+      if (isCurrentRequest()) {
+        usersLoadingMoreRef.current = false
+        setUsersLoadingMore(false)
+      }
+    }
+  }, [api, canUseUsers, userFilters.domainID, userFilters.projectID, userFilters.query, userFilters.role, userFilters.status, userListScopeKey, users.length, usersExhausted, usersLoading, usersTotal])
+
+  const { scrollRef: usersScrollRef, handleScroll: handleUsersScroll } = useInfiniteScrollTrigger<HTMLDivElement>({
+    hasMore: !usersExhausted && users.length < usersTotal,
+    loading: usersLoading || usersLoadingMore,
+    onLoadMore: () => { void loadMoreUsers() },
+    contentCount: users.length,
+  })
 
   const activityUsageWorkspaceKey = `${activeDomain?.id || ''}:${activeProject?.id || ''}`
   const loadedActivityUsageWorkspaceRef = useRef('')
@@ -3029,14 +3075,14 @@ export default function AccessPage({
       const user = await api.getAuthUser(id)
       if (!user) throw new Error('User is no longer available. Refresh the review.')
       usersLoadGenerationRef.current += 1
-      authoritativeUsersRef.current.set(user.id, { entity: user, listScope: dataSignature({ page: 0, pageSize: userPageSize, domainID: '', projectID: '', query: subject.trim(), role: '', status: '' }), isSatisfiedBy: (serverUser, authoritativeUser) => userMutationStateSignature(serverUser) === userMutationStateSignature(authoritativeUser) })
+      authoritativeUsersRef.current.set(user.id, { entity: user, listScope: dataSignature({ domainID: '', projectID: '', query: subject.trim(), role: '', status: '' }), isSatisfiedBy: (serverUser, authoritativeUser) => userMutationStateSignature(serverUser) === userMutationStateSignature(authoritativeUser) })
       invalidateEditSession(editUserSessionGenRef, inFlightUpdateUserRef)
       editingUserIDRef.current = ''
       editingUserSnapshotRef.current = null
       entraUserEditBaselineRef.current = null
       setSelectedUserEditMode(false)
       setUserFilters({ query: subject, status: '', role: '', domainID: '', projectID: '' })
-      setUserPage(0); setUsers([user]); setSelectedUserID(id); openRightRailDetails(); setUserSubTab('existing')
+      setUsers([user]); setSelectedUserID(id); openRightRailDetails(); setUserSubTab('existing')
     } catch (error) { setAccessReviewError(getErrorMessage(error, 'Unable to inspect user')) }
   }
   const inspectReviewAccount = async (id: string) => {
@@ -3193,7 +3239,7 @@ export default function AccessPage({
                     ? 'Loading users…'
                     : usersTotal === 0
                       ? '0 users'
-                      : `Showing ${userRangeStart}-${userRangeEnd} of ${usersTotal} user${usersTotal === 1 ? '' : 's'}${usersTotal > users.length || userSort.field !== 'user' || userSort.direction !== 'asc' ? ' · sorted within loaded page' : ''}`}
+                      : `Showing ${users.length} of ${usersTotal} user${usersTotal === 1 ? '' : 's'}${usersLoadingMore ? ' · Loading more…' : users.length < usersTotal && !usersExhausted ? ' · scroll for more' : ''}${usersTotal > users.length || userSort.field !== 'user' || userSort.direction !== 'asc' ? ' · sorted within loaded page' : ''}`}
                 </p>
               </div>
             </div>
@@ -3269,7 +3315,7 @@ export default function AccessPage({
                 )}
 
                 <label className="access-column-choice" data-setting-field="access.users.columns"><input type="checkbox" checked={showUserMetadata} onChange={event => setShowUserMetadata(event.target.checked)} /> Show email, dates and usage columns</label>
-                <div className="access-table-wrap" tabIndex={0} role="region" aria-labelledby={usersCaptionId}>
+                <div ref={usersScrollRef} onScroll={handleUsersScroll} className="access-table-wrap" tabIndex={0} role="region" aria-labelledby={usersCaptionId}>
                   <table className={`access-data-table access-users-table ${showUserMetadata ? '' : 'access-columns-compact'}`} data-table-pagination="off">
                     <caption id={usersCaptionId} className="sr-only">Users</caption>
                     <thead>
@@ -3339,20 +3385,6 @@ export default function AccessPage({
                           : 'Only users in your permitted scope are shown. Ask an identity administrator to create an account.'}
                     />
                   )}
-                </div>
-                <div className="access-pagination-toolbar" aria-label="User pagination">
-                  <span>{usersLoading ? 'Loading users…' : `Showing ${userRangeStart}-${userRangeEnd} of ${usersTotal}`}</span>
-                  <label>
-                    <span>Rows</span>
-                    <select value={userPageSize} onChange={event => { setUserPageSize(Number(event.target.value)); setUserPage(0) }}>
-                      {USER_PAGE_SIZE_OPTIONS.map(size => <option key={size} value={size}>{size}</option>)}
-                    </select>
-                  </label>
-                  <div className="access-pagination-actions">
-                    <button className="btn btn-secondary btn-sm" type="button" onClick={() => setUserPage(page => Math.max(0, page - 1))} disabled={userPage <= 0 || usersLoading}>Previous</button>
-                    <span>Page {Math.min(userPage + 1, userPageCount)} of {userPageCount}</span>
-                    <button className="btn btn-secondary btn-sm" type="button" onClick={() => setUserPage(page => Math.min(userPageCount - 1, page + 1))} disabled={userPage >= userPageCount - 1 || usersLoading}>Next</button>
-                  </div>
                 </div>
                 {renderUserManagementPanel()}
               </>
@@ -3546,7 +3578,7 @@ export default function AccessPage({
                 {!(selectedAccount && accountEditMode) && renderServiceAccountStatusAlert()}
 
                 <label className="access-column-choice"><input type="checkbox" checked={showAccountMetadata} onChange={event => setShowAccountMetadata(event.target.checked)} /> Show last use, rotation, expiry and update columns</label>
-                <div className="access-table-wrap" tabIndex={0} role="region" aria-labelledby={accountsCaptionId}>
+                <div className="access-table-wrap" data-table-pagination="off" tabIndex={0} role="region" aria-labelledby={accountsCaptionId}>
                   <table className={`access-data-table access-accounts-table ${showAccountMetadata ? '' : 'access-columns-compact'}`}>
                     <caption id={accountsCaptionId} className="sr-only">Service accounts</caption>
                     <thead>

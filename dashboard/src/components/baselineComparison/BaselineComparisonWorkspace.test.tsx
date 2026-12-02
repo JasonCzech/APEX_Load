@@ -329,4 +329,48 @@ describe('BaselineComparisonWorkspace saved assessments', () => {
     expect(chips.textContent).toContain('run-3')
     expect(chips.textContent).not.toContain('run-cur')
   })
+
+  it('accumulates candidates on scroll inside .bc-candidates without Previous/Next paging buttons', async () => {
+    const run = (index: number) => ({
+      id: `run-${index}`,
+      name: `Candidate ${index}`,
+      release_id: 'rel-1',
+      release_name: 'R1',
+      scenario_id: 's',
+      status: 'COMPLETE',
+      vusers: 4,
+      peak_vusers: 4,
+      pinned: true,
+      archive_available: true,
+      completed_at: '2026-10-08T09:00:00Z',
+    })
+    const firstBatch = Array.from({ length: 50 }, (_, index) => run(index))
+    const secondBatch = Array.from({ length: 15 }, (_, index) => run(50 + index))
+
+    api.candidates
+      .mockResolvedValueOnce({ runs: firstBatch, total: 65, suggested_baseline: null } as never)
+      .mockResolvedValueOnce({ runs: secondBatch, total: 65, suggested_baseline: null } as never)
+
+    const test = { id: 'run-cur', name: 'Candidate', status: 'COMPLETE', created_at: '2026-10-08T09:00:00Z', groups: [] } as unknown as TestSummary
+    await act(async () => root.render(<BaselineComparisonWorkspace test={test} initialBaseline="" onSnapshot={vi.fn()} />))
+    for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve() })
+
+    expect(Array.from(container.querySelectorAll('button')).some(btn => btn.textContent === 'Previous baselines' || btn.textContent === 'Next baselines')).toBe(false)
+    expect(container.querySelectorAll('.bc-candidates .bc-candidate')).toHaveLength(50)
+    expect(container.textContent).toContain('50 of 65 baselines loaded')
+
+    const candidatesWrap = container.querySelector<HTMLDivElement>('.bc-candidates')!
+    Object.defineProperty(candidatesWrap, 'clientHeight', { configurable: true, value: 300 })
+    Object.defineProperty(candidatesWrap, 'scrollHeight', { configurable: true, value: 1200 })
+    Object.defineProperty(candidatesWrap, 'scrollTop', { configurable: true, value: 850 })
+
+    await act(async () => {
+      candidatesWrap.dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve() })
+
+    expect(api.candidates).toHaveBeenLastCalledWith('run-cur', false, '', 50, expect.anything())
+    expect(container.querySelectorAll('.bc-candidates .bc-candidate')).toHaveLength(65)
+    expect(container.textContent).toContain('65 of 65 baselines loaded')
+  })
 })

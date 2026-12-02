@@ -204,6 +204,11 @@ export function DataPoolDetail({ c, canManage }: { c: DataPoolsController; canMa
           onAddColumn={canManage ? c.addColumn : undefined}
           // An unused column can go only once every row is loaded.
           onRemoveColumn={!canManage || dataPoolRowsHasMore ? undefined : c.removeColumn}
+          onScrollNearBottom={() => {
+            if (dataPoolRowsHasMore && dataPoolRowsNextCursor && !dataPoolRowsLoadBusy) {
+              void c.loadMoreRows()
+            }
+          }}
           rowActions={!canManage ? undefined : (gridRow, rowNumber) => (
             <button
               className="btn btn-sm btn-ghost"
@@ -217,19 +222,12 @@ export function DataPoolDetail({ c, canManage }: { c: DataPoolsController; canMa
             </button>
           )}
         />
-        {dataPoolRowsHasMore && dataPoolRowsNextCursor && (
-          <div className="settings-inline-actions" style={{ marginTop: 12 }}>
-            <button
-              className="btn btn-secondary"
-              type="button"
-              disabled={dataPoolRowsLoadBusy}
-              onClick={() => { void c.loadMoreRows() }}
-            >
-              {dataPoolRowsLoadBusy
-                ? 'Loading rows…'
-                : `Load more rows (${groupThousands(Math.max(dataPoolRowsTotal - dataPoolRows.length, 0))} remaining)`}
-            </button>
-          </div>
+        {(dataPoolRowsHasMore && dataPoolRowsNextCursor) && (
+          <p className="setting-desc" role="status" aria-live="polite" style={{ marginTop: 8 }}>
+            {dataPoolRowsLoadBusy
+              ? 'Loading more rows…'
+              : `Showing ${groupThousands(dataPoolRows.length)} of ${groupThousands(dataPoolRowsTotal)} rows · scroll for more`}
+          </p>
         )}
       </div>
     </div>

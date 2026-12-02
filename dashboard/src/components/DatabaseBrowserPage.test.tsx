@@ -201,7 +201,11 @@ describe('DatabaseBrowserPage', () => {
     expect(container.textContent).toContain('hidden · 2.0 KB')
     expect(container.textContent).toContain('continuity_checkpoint_json (hidden)')
 
-    await act(async () => button('Load more')!.click())
+    const scrollEl = container.querySelector('.data-grid-scroll') as HTMLDivElement
+    Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 200 })
+    scrollEl.scrollTop = 900
+    await act(async () => { scrollEl.dispatchEvent(new Event('scroll', { bubbles: true })) })
     expect(request).toHaveBeenCalledWith('/system/database/tables/tests/rows?cursor=c1&limit=50')
     expect(container.textContent).toContain('run-2')
     expect(container.textContent).toContain('2 rows loaded')
@@ -303,7 +307,11 @@ describe('DatabaseBrowserPage', () => {
     await act(async () => button('Close')!.click())
     expect(document.activeElement?.textContent).toBe('alpha')
 
-    await act(async () => button('Load more')!.click())
+    const scrollEl = container.querySelector('.data-grid-scroll') as HTMLDivElement
+    Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 200 })
+    scrollEl.scrollTop = 900
+    await act(async () => { scrollEl.dispatchEvent(new Event('scroll', { bubbles: true })) })
     await clickTable('beta')
     await act(async () => alphaMore.resolve({ ...pageOf('alpha'), rows: [{ key: 'late', cells: [{ value: 'late' }, { value: 'LATE-ALPHA' }] }] }))
     expect(container.textContent).toContain('BETA-VALUE')

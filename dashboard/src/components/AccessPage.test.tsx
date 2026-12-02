@@ -385,7 +385,14 @@ describe('AccessPage', () => {
     // first load); it is appended once, after the rows already shown.
     const older = { ...base.events[0], id: 'event-older', actor_subject: 'zed', actor_display_name: 'Zed Older', created_at: '2026-05-01T05:00:00Z' }
     apiMock.getAuthUserActivity.mockResolvedValueOnce({ ...base, events: [base.events[base.events.length - 1], older], has_more: false })
-    await clickButton(container, 'Load older events')
+    expect(container.querySelector('.access-table-wrap .access-load-older')?.textContent).toBe(`Showing ${base.events.length} matching events · scroll for older`)
+    const eventsTableWrap = container.querySelector('.access-table-wrap') as HTMLDivElement
+    Object.defineProperty(eventsTableWrap, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(eventsTableWrap, 'clientHeight', { configurable: true, value: 200 })
+    eventsTableWrap.scrollTop = 900
+    await act(async () => {
+      eventsTableWrap.dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
     await flushPromises()
     expect(apiMock.getAuthUserActivity).toHaveBeenLastCalledWith(expect.objectContaining({offset:base.events.length,created_before:firstQuery.created_before}))
     expect(container.querySelectorAll('.access-data-table tbody tr')).toHaveLength(base.events.length + 1)
@@ -417,14 +424,35 @@ describe('AccessPage', () => {
     expect(apiMock.getAuthUserActivity).toHaveBeenLastCalledWith(expect.objectContaining({report:'usage',actor_subject:'alice',offset:0}))
   })
 
-  it('validates usage dates, recovers from errors, and pages matching run links', async () => {
+  it('validates usage dates, recovers from errors, and accumulates matching run links on scroll', async () => {
     const base = await apiMock.getAuthUserActivity()
-    apiMock.getAuthUserActivity.mockImplementation(async (query) => ({...base,has_more:true,usage_runs:[{id:'run-1',name:'Matching run',actor:'alice',project_id:'project-1',status:'COMPLETE',created_at:'2026-01-01T00:00:00Z'}],query}))
+    apiMock.getAuthUserActivity.mockImplementation(async (query) => ({
+      ...base,
+      has_more: true,
+      usage_runs: [
+        query?.offset
+          ? { id: 'run-2', name: 'Second matching run', actor: 'bob', project_id: 'project-1', status: 'COMPLETE', created_at: '2026-01-02T00:00:00Z' }
+          : { id: 'run-1', name: 'Matching run', actor: 'alice', project_id: 'project-1', status: 'COMPLETE', created_at: '2026-01-01T00:00:00Z' },
+      ],
+      query,
+    }))
     await act(async () => root.render(<AccessPage accessView="usage" projects={projects} domains={domains} canManageUserLifecycle={false} canManageUserBindings={false} canManageServiceAccounts={false} canViewUserActivity />))
     await flushPromises()
     expect(container.querySelector('a[href="#/test/run-1?projectId=project-1"]')?.textContent).toBe('Matching run')
-    await clickButton(container,'Next runs')
-    expect(apiMock.getAuthUserActivity).toHaveBeenLastCalledWith(expect.objectContaining({report:'usage',offset:25}))
+    expect(container.textContent).toContain('Showing 1 matching run · scroll for more')
+    const tableWraps = container.querySelectorAll<HTMLDivElement>('.access-table-wrap')
+    expect(tableWraps[0]?.getAttribute('data-table-pagination')).toBe('off')
+    const runsWrap = tableWraps[1]!
+    Object.defineProperty(runsWrap, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(runsWrap, 'clientHeight', { configurable: true, value: 200 })
+    runsWrap.scrollTop = 900
+    await act(async () => {
+      runsWrap.dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    await flushPromises()
+    expect(apiMock.getAuthUserActivity).toHaveBeenLastCalledWith(expect.objectContaining({ report: 'usage', limit: 25, offset: 1 }))
+    expect(container.querySelector('a[href="#/test/run-2?projectId=project-1"]')?.textContent).toBe('Second matching run')
+    expect(container.textContent).toContain('Showing 2 matching runs · scroll for more')
     const dates=container.querySelectorAll<HTMLInputElement>('input[type="datetime-local"]')
     changeInput(dates[0],'2026-03-02T12:00'); changeInput(dates[1],'2026-03-01T12:00')
     expect(findButton(container,'Apply usage filters')?.disabled).toBe(true)
@@ -1137,9 +1165,9 @@ describe('AccessPage', () => {
 
     await act(async () => changeSelect(projectSelect, 'project-1'))
     await flushPromises()
-    expect(container.querySelector('.access-panel-header')?.textContent).toContain('Showing 1-1 of 1 user')
+    expect(container.querySelector('.access-panel-header')?.textContent).toContain('Showing 1 of 1 user')
     await clickSortHeader(container, 'Status')
-    expect(container.querySelector('.access-panel-header')?.textContent).toContain('Showing 1-1 of 1 user · sorted within loaded page')
+    expect(container.querySelector('.access-panel-header')?.textContent).toContain('Showing 1 of 1 user · sorted within loaded page')
     const removeAccess = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
       .find(button => button.textContent?.trim() === 'Disable access')
     expect(removeAccess).toBeTruthy()
@@ -3849,5 +3877,67 @@ describe('AccessPage', () => {
     expect(document.body.textContent).not.toContain('Save did not complete')
     expect(container.querySelector('#access-account-editor')).toBeNull()
     expect(container.querySelector('section[aria-label="Selected service account details"]')?.textContent).toContain('API Reporter')
+  })
+
+  it('accumulates users on scroll, resets on filter change, and opts service accounts out of DOM pagination', async () => {
+    const makeUser = (index: number) => ({
+      id: `user-${index}`,
+      subject: `user-${index}`,
+      email: `user-${index}@example.com`,
+      display_name: `User ${index}`,
+      active: true,
+      bindings: [],
+      created_at: '2026-05-16T00:00:00Z',
+      updated_at: '2026-05-16T00:00:00Z',
+    })
+    const firstBatch = Array.from({ length: 50 }, (_, index) => makeUser(index + 1))
+    const secondBatch = [makeUser(51), makeUser(52)]
+    apiMock.listAuthUsers
+      .mockResolvedValueOnce({ users: firstBatch, count: 50, total: 52, limit: 50, offset: 0 })
+      .mockResolvedValueOnce({ users: secondBatch, count: 2, total: 52, limit: 50, offset: 50 })
+      .mockResolvedValueOnce({ users: [makeUser(99)], count: 1, total: 1, limit: 50, offset: 0 })
+
+    await act(async () => {
+      root.render(
+        <AccessPage
+          projects={projects}
+          domains={domains}
+          activeDomain={domains[0]}
+          activeProject={projects[0]}
+          canManageUserLifecycle
+          canManageUserBindings
+          canViewUserActivity={false}
+          canManageServiceAccounts
+        />,
+      )
+    })
+    await flushPromises()
+
+    expect(container.querySelector('.access-pagination-toolbar')).toBeNull()
+    expect(container.querySelector('.access-panel-header')?.textContent).toContain('Showing 50 of 52 users')
+
+    const usersWrap = container.querySelector('.access-table-wrap') as HTMLDivElement
+    Object.defineProperty(usersWrap, 'scrollHeight', { configurable: true, value: 1200 })
+    Object.defineProperty(usersWrap, 'clientHeight', { configurable: true, value: 300 })
+    usersWrap.scrollTop = 1000
+    await act(async () => {
+      usersWrap.dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    await flushPromises()
+
+    expect(apiMock.listAuthUsers).toHaveBeenNthCalledWith(2, { limit: 50, offset: 50 })
+    expect(container.querySelector('.access-panel-header')?.textContent).toContain('Showing 52 of 52 users')
+    expect(container.querySelectorAll('.access-users-table tbody tr')).toHaveLength(52)
+
+    const searchInput = container.querySelector<HTMLInputElement>('form[aria-label="Filter users"] input[type="search"]')!
+    changeInput(searchInput, 'user-99')
+    await flushPromises()
+
+    expect(apiMock.listAuthUsers).toHaveBeenNthCalledWith(3, { limit: 50, offset: 0, q: 'user-99' })
+    expect(container.querySelector('.access-panel-header')?.textContent).toContain('Showing 1 of 1 user')
+
+    await clickButton(container, 'Service accounts', true)
+    await flushPromises()
+    expect(container.querySelector('.access-accounts-table')?.closest('[data-table-pagination="off"]')).not.toBeNull()
   })
 })

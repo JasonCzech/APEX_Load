@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useCallback, useState, type FormEvent } from 'react'
 import type { BrowserResourcePageQuery } from '../types/browserResourcePage'
 import { DEFAULT_BROWSER_RESOURCE_QUERY } from '../types/browserResourcePage'
 import { readArchiveBrowserResourcePage } from '../hooks/api/useBrowserResourceApi'
@@ -8,6 +8,7 @@ import BrowserNativeRequestEvidence from './BrowserNativeRequestEvidence'
 import BrowserHARDownloads from './BrowserHARDownloads'
 import BrowserHAREntryView from './BrowserHAREntryView'
 import Notice from './ux/Notice'
+import { useInfiniteScrollTrigger } from './ux/useInfiniteScrollTrigger'
 import { useBrowserHARList } from '../hooks/useBrowserHARList'
 import { downloadArchiveBrowserHAR, harForResourceRow, listArchiveBrowserHARs } from '../hooks/api/useBrowserHARApi'
 import './BrowserResourceInspector.css'
@@ -39,10 +40,8 @@ function ResourceInspectorBody({ testID, projectID, sourceIdentity, loadPage = r
   const [draft, setDraft] = useState<Record<string, string>>(() => (initialDocumentId ? { document_id: initialDocumentId } : {}) as Record<string, string>)
   const [sort, setSort] = useState<BrowserResourcePageQuery['sort_by']>('capture_order')
   const [direction, setDirection] = useState<BrowserResourcePageQuery['sort_dir']>('asc')
-  const [limit, setLimit] = useState<BrowserResourcePageQuery['limit']>(50)
   const [query, setQuery] = useState<BrowserResourcePageQuery>(() => ({ ...DEFAULT_BROWSER_RESOURCE_QUERY, ...(initialDocumentId ? { document_id: initialDocumentId } : {}) }))
   const [refreshRevision, setRefreshRevision] = useState(0)
-  const [pageNumber, setPageNumber] = useState(1)
   const { page, loading, error } = useBrowserResourcePage({ testID, projectID, sourceIdentity, query, loadPage, refreshRevision })
   const ready = Boolean(testID && projectID && sourceIdentity)
   const har = useBrowserHARList(ready ? testID : '', loadHARList)
@@ -55,18 +54,29 @@ function ResourceInspectorBody({ testID, projectID, sourceIdentity, loadPage = r
   const apply = (event: FormEvent) => {
     event.preventDefault()
     const filters = Object.fromEntries(Object.entries(draft).filter(([, value]) => value !== ''))
-    setQuery({ ...filters, limit, sort_by: sort, sort_dir: direction })
-    setPageNumber(1); setRefreshRevision(value => value + 1)
+    setQuery({ ...filters, limit: DEFAULT_BROWSER_RESOURCE_QUERY.limit, sort_by: sort, sort_dir: direction })
+    setRefreshRevision(value => value + 1)
   }
-  const first = () => { const firstQuery = { ...query }; delete firstQuery.cursor; setQuery(firstQuery); setPageNumber(1); setRefreshRevision(value => value + 1) }
+  const first = () => { const firstQuery = { ...query }; delete firstQuery.cursor; setQuery(firstQuery); setRefreshRevision(value => value + 1) }
   // Document → resources: filter the archive to one document's requests.
   // Filters naming a single request or redirect chain would hide the rest of
   // the document, so the drill-down clears them.
   const selectDocument = (document: string) => {
     setDraft(value => { const next: Record<string, string> = { ...value, document_id: document }; delete next.request_id; delete next.redirect_chain_id; return next })
     setQuery(value => { const next: BrowserResourcePageQuery = { ...value, document_id: document }; delete next.cursor; delete next.request_id; delete next.redirect_chain_id; return next })
-    setPageNumber(1); setRefreshRevision(value => value + 1)
+    setRefreshRevision(value => value + 1)
   }
+  const loadMore = useCallback(() => {
+    if (!loading && page?.next_cursor && page.next_cursor !== query.cursor) {
+      setQuery(value => ({ ...value, cursor: page.next_cursor }))
+    }
+  }, [loading, page?.next_cursor, query.cursor])
+  const { scrollRef: tableScrollRef, handleScroll: handleTableScroll } = useInfiniteScrollTrigger<HTMLDivElement>({
+    hasMore: Boolean(page?.next_cursor),
+    loading,
+    onLoadMore: loadMore,
+    contentCount: page?.items.length ?? 0,
+  })
   const waterfall = query.document_id && page ? browserDocumentWaterfall(page.items.map((row, index) => ({ key: browserResourceRowKey(JSON.stringify(row.locator), row.browser_evidence), label: row.url || `Resource ${index + 1}`, evidence: row.browser_evidence })), query.document_id) : []
   const waterfallEnd = Math.max(1, ...waterfall.map(row => row.end))
   const waterfallOrigin = Math.min(0, ...waterfall.map(row => row.start))
@@ -84,7 +94,6 @@ function ResourceInspectorBody({ testID, projectID, sourceIdentity, loadPage = r
           <label>Failure classification<select aria-label="Failure classification" value={draft.failure_kind || ''} onChange={event => setDraft(value => ({ ...value, failure_kind: event.target.value }))}><option value="">All retained observations</option>{['http', 'transport', 'timeout', 'canceled', 'body_limit'].map(value => <option key={value} value={value}>{value}</option>)}</select></label>
           <label>Sort retained observations<select aria-label="Sort retained observations" value={sort} onChange={event => setSort(event.target.value as typeof sort)}><option value="capture_order">Capture order</option><option value="duration_ms">Legacy duration</option><option value="native_start_ms">Native request epoch start</option><option value="response_encoded_body">Native encoded body bytes</option></select></label>
           <label>Sort direction<select aria-label="Sort direction" value={direction} onChange={event => setDirection(event.target.value as typeof direction)}><option value="asc">Ascending</option><option value="desc">Descending</option></select></label>
-          <label>Resources per page<select aria-label="Resources per page" value={limit} onChange={event => setLimit(Number(event.target.value) as typeof limit)}>{[25, 50, 100].map(value => <option key={value}>{value}</option>)}</select></label>
         </div>
         <details><summary>Exact identity and cohort filters</summary><div className="browser-resource-filter-row">
           {textFilters.slice(1).map(([key, label, maximum]) => <label key={key}>{label}<input value={draft[key] || ''} maxLength={maximum} onChange={event => setDraft(value => ({ ...value, [key]: event.target.value }))} /></label>)}
@@ -92,15 +101,14 @@ function ResourceInspectorBody({ testID, projectID, sourceIdentity, loadPage = r
         </div><p>Identity filters match the source's opaque identities exactly. Capturing action names are separate from initiating and observation action identities.</p></details>
         <button className="btn btn-secondary btn-sm" type="submit">Apply resource filters</button>
       </form>
-      <div className="browser-resource-pagination" aria-label="Archive resource pages">
-        <button className="btn btn-secondary btn-sm" type="button" onClick={first}>First page / retry</button>
-        <button className="btn btn-secondary btn-sm" type="button" disabled={loading || !page?.next_cursor} onClick={() => { if (page?.next_cursor) { setQuery(value => ({ ...value, cursor: page.next_cursor })); setPageNumber(value => value + 1) } }}>Next resource page</button>
+      <div className="browser-resource-pagination" aria-label="Archive resource actions">
+        <button className="btn btn-secondary btn-sm" type="button" onClick={first}>Reload resources</button>
       </div>
       {loading && <p role="status">Loading retained resource observations…</p>}
       {error && <p role="alert">{error}</p>}
       {page && <>
         <p role="status">{page.population.availability === 'retained_observations'
-          ? `Page ${pageNumber}: ${page.items.length} retained observations. ${page.population.matched_retained_observations!.toLocaleString()} match these filters out of ${page.population.retained_entry_observations!.toLocaleString()} retained entry observations.`
+          ? `Showing ${page.items.length} retained observations. ${page.population.matched_retained_observations!.toLocaleString()} match these filters out of ${page.population.retained_entry_observations!.toLocaleString()} retained entry observations.`
           : 'The archive resource projection is unavailable.'}</p>
         <p>Source: {page.source_format} · {page.source_timestamp_precision} · {page.source_integrity === 'verified_manifest_and_artifact' ? 'Manifest and artifact integrity verified' : 'Legacy scan fingerprint; producer integrity is unverified'}.</p>
         <details><summary>Archive source identity</summary><p className="browser-resource-source-revision">{page.source_revision}</p></details>
@@ -116,7 +124,7 @@ function ResourceInspectorBody({ testID, projectID, sourceIdentity, loadPage = r
             </span>
           </li>)}</ul> : <p>No request on this page carries a document-relative start for this document.</p>}
         </section>}
-        {page.items.length ? <div role="region" aria-label="Retained archive resources table" tabIndex={0} className="browser-resource-table-scroll"><table className="tx-table"><thead><tr>
+        {page.items.length ? <div ref={tableScrollRef} onScroll={handleTableScroll} role="region" aria-label="Retained archive resources table" tabIndex={0} className="browser-resource-table-scroll"><table className="tx-table" data-table-pagination="off"><thead><tr>
           <th scope="col">Resource</th><th scope="col">Type / status / protocol</th><th scope="col">Legacy duration / transfer</th><th scope="col">Capturing action / cohort</th><th scope="col">Inspection</th>
         </tr></thead><tbody>{page.items.map((row, index) => <tr key={browserResourceRowKey(JSON.stringify(row.locator), row.browser_evidence)}>
           <td className="browser-resource-url">{row.url || 'Unavailable'}</td><td>{row.resource_type || 'Unavailable'} / {row.status_code ?? 'Unavailable'}{row.failure_kind ? ` · ${row.failure_kind}` : ''}<br />{row.browser_evidence ? browserResourceProtocolLabel(row.browser_evidence) : 'Protocol unavailable'}</td>

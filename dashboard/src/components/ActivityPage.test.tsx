@@ -355,4 +355,46 @@ describe('ActivityPage', () => {
     expect(csvText).toContain('"Time","Object","Type","Action","Actor","Outcome","Changes"')
     expect(csvText).toContain('"\'=HYPERLINK(""https://example.com"")"')
   })
+
+  it('accumulates older events on scroll and resets when filters change', async () => {
+    const olderEvent: ObjectActivityEvent = {
+      ...SAMPLE_EVENTS[0],
+      id: 'evt-older',
+      resource_name: 'Older Script',
+      created_at: '2026-05-11T10:00:00Z',
+    }
+    vi.mocked(request)
+      .mockResolvedValueOnce(responseFor(SAMPLE_EVENTS, true))
+      .mockResolvedValueOnce(responseFor([SAMPLE_EVENTS[2], olderEvent], false))
+      .mockResolvedValueOnce(responseFor([SAMPLE_EVENTS[0]], false))
+
+    await act(async () => root.render(<ActivityPage projectId="proj-1" projectName="Storefront" />))
+    await flushPromises()
+
+    expect(container.textContent).toContain('Showing 3 events · scroll for older')
+    const scrollEl = container.querySelector('.activity-events-table-wrap') as HTMLDivElement
+    Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 200 })
+    scrollEl.scrollTop = 900
+    await act(async () => {
+      scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    await flushPromises()
+
+    expect(vi.mocked(request).mock.calls[1]?.[0]).toBe('/projects/proj-1/activity?limit=50&offset=3')
+    expect(container.querySelectorAll('.activity-events-table tbody tr')).toHaveLength(4)
+    expect(container.textContent).toContain('Showing all 4 events')
+
+    const searchInput = container.querySelector<HTMLInputElement>('.activity-search-field input')!
+    await act(async () => {
+      setInputValue(searchInput, 'Checkout')
+    })
+    const applyButton = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent === 'Apply filters')!
+    await act(async () => { applyButton.click() })
+    await flushPromises()
+
+    expect(vi.mocked(request).mock.calls[2]?.[0]).toBe('/projects/proj-1/activity?limit=50&offset=0&q=Checkout')
+    expect(container.querySelectorAll('.activity-events-table tbody tr')).toHaveLength(1)
+    expect(container.textContent).toContain('Showing all 1 event')
+  })
 })

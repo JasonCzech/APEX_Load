@@ -138,13 +138,15 @@ export default function BrowserInteractionsPanel({ testId }: { testId: string })
       {(coverage.pattern_truncated ?? 0) > 0 && <p className="run-report-muted">Pattern sample retained {coverage.pattern_retained ?? 0} of {coverage.streamed_interactions ?? coverage.interactions} streamed interactions ({coverage.pattern_truncated} beyond pattern sample).</p>}
       {patternExcluded.length > 0 && <p className="run-report-muted">Excluded from patterns: {patternExcluded.map(([reason, count]) => `${count} ${label(reason)}`).join(', ')}.</p>}
       {patterns.length === 0 ? <p>{qualified && !coverage.pattern_eligible ? 'No gestures qualified for pattern analysis.' : 'No pattern was found.'}</p> : (
-        <table className="run-report-table" aria-label="Interaction patterns found">
-          <thead><tr><th scope="col">Pattern</th><th scope="col">Provenance</th><th scope="col">Route</th><th scope="col">Action</th><th scope="col">Gestures</th><th scope="col">Detail</th></tr></thead>
-          <tbody>{patterns.map(pattern => <tr key={pattern.id} data-pattern={pattern.kind}>
-            <th scope="row">{PATTERN_LABELS[pattern.kind] || label(pattern.kind)}</th><td>{pattern.provenance}</td><td>{pattern.route || '—'}</td>
-            <td>{pattern.action_name || '—'}{pattern.authored_step && <><br /><small>Step <code>{pattern.authored_step.step_path}</code></small></>}</td><td>{pattern.count}{pattern.members_truncated && <><br /><small>{pattern.interactions.length} of {pattern.count} IDs listed</small></>}</td><td>{pattern.detail}{pattern.outcome_kind && <><br /><small>Outcome <code>{pattern.outcome_kind}[{pattern.outcome_index ?? 0}]</code></small></>}</td>
-          </tr>)}</tbody>
-        </table>
+        <div className="run-report-table-wrap">
+          <table className="run-report-table" data-table-pagination="off" aria-label="Interaction patterns found">
+            <thead><tr><th scope="col">Pattern</th><th scope="col">Provenance</th><th scope="col">Route</th><th scope="col">Action</th><th scope="col">Gestures</th><th scope="col">Detail</th></tr></thead>
+            <tbody>{patterns.map(pattern => <tr key={pattern.id} data-pattern={pattern.kind}>
+              <th scope="row">{PATTERN_LABELS[pattern.kind] || label(pattern.kind)}</th><td>{pattern.provenance}</td><td>{pattern.route || '—'}</td>
+              <td>{pattern.action_name || '—'}{pattern.authored_step && <><br /><small>Step <code>{pattern.authored_step.step_path}</code></small></>}</td><td>{pattern.count}{pattern.members_truncated && <><br /><small>{pattern.interactions.length} of {pattern.count} IDs listed</small></>}</td><td>{pattern.detail}{pattern.outcome_kind && <><br /><small>Outcome <code>{pattern.outcome_kind}[{pattern.outcome_index ?? 0}]</code></small></>}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
       )}
       {heatmaps.length > 0 && <div className="interaction-heatmaps">
         {heatmaps.map(map => {
@@ -157,8 +159,8 @@ export default function BrowserInteractionsPanel({ testId }: { testId: string })
             {map.observation && <span className="run-report-muted"> · {map.observation === 'native_dispatch' ? 'native dispatch geometry' : map.observation === 'post_action' ? 'historical post-action geometry' : 'geometry observation unavailable'}</span>}
             {map.notes?.map(note => <span key={note} className="run-report-muted"> · {note}</span>)}
           </figcaption>
-          {(map.targets?.length ?? 0) > 0 && <table className="run-report-table" aria-label="Keyboard targets"><thead><tr><th scope="col">Target role</th><th scope="col">Label (hashed)</th><th scope="col">Gestures</th></tr></thead>
-            <tbody>{map.targets!.map(target => <tr key={`${target.role}-${target.label_sha256 || ''}`}><td>{target.role}</td><td><code>{target.label_sha256 ? target.label_sha256.slice(0, 12) : '—'}</code></td><td>{target.count}</td></tr>)}</tbody></table>}
+          {(map.targets?.length ?? 0) > 0 && <div className="run-report-table-wrap"><table className="run-report-table" data-table-pagination="off" aria-label="Keyboard targets"><thead><tr><th scope="col">Target role</th><th scope="col">Label (hashed)</th><th scope="col">Gestures</th></tr></thead>
+            <tbody>{map.targets!.map(target => <tr key={`${target.role}-${target.label_sha256 || ''}`}><td>{target.role}</td><td><code>{target.label_sha256 ? target.label_sha256.slice(0, 12) : '—'}</code></td><td>{target.count}</td></tr>)}</tbody></table></div>}
         </figure>
         })}
       </div>}

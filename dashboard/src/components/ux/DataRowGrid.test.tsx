@@ -1015,5 +1015,45 @@ describe('DataRowGrid', () => {
     await act(async () => { settleDirectUnmountCommit(true) })
     expect(draftChange).toHaveBeenCalledWith(rows[0], 'id', null)
   })
+
+  it('invokes onScrollNearBottom when scrolled near the bottom or when rows fit a non-zero viewport', async () => {
+    const onScrollNearBottom = vi.fn()
+    const rows: DataGridRow[] = Array.from({ length: 10 }, (_, index) => ({
+      id: `row-${index + 1}`,
+      values: { name: `Row ${index + 1}` },
+    }))
+
+    // Zero-height JSDOM element does not auto-trigger on mount.
+    await act(async () => root.render(
+      <DataRowGrid label="Paged rows" columns={['name']} rows={rows} onScrollNearBottom={onScrollNearBottom} />,
+    ))
+    expect(onScrollNearBottom).not.toHaveBeenCalled()
+
+    const scrollEl = container.querySelector('.data-grid-scroll') as HTMLDivElement
+    Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 200 })
+
+    // Scrolling near top does not trigger.
+    scrollEl.scrollTop = 100
+    await act(async () => {
+      scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    expect(onScrollNearBottom).not.toHaveBeenCalled()
+
+    // Scrolling within 120px of bottom triggers.
+    scrollEl.scrollTop = 720
+    await act(async () => {
+      scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    expect(onScrollNearBottom).toHaveBeenCalledTimes(1)
+
+    // Non-zero viewport where content already fits triggers on row count change.
+    Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, value: 150 })
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 200 })
+    await act(async () => root.render(
+      <DataRowGrid label="Paged rows" columns={['name']} rows={rows.slice(0, 3)} onScrollNearBottom={onScrollNearBottom} />,
+    ))
+    expect(onScrollNearBottom).toHaveBeenCalledTimes(2)
+  })
 })
 

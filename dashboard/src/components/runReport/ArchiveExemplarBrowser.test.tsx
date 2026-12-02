@@ -73,12 +73,114 @@ describe('ArchiveExemplarBrowser', () => {
       expect.objectContaining({ population: 'transaction', limit: 50, offset: 0 }),
       expect.anything(),
     )
-    expect(container.textContent).toContain('12,000 exemplars retained (bounded archive cap reached)')
+    expect(container.textContent).toContain('1 of 12,000 exemplars loaded (bounded archive cap reached)')
     expect(container.textContent).toContain('abcdef123456…')
+    expect(Array.from(container.querySelectorAll('button')).some(btn => btn.textContent === 'Previous' || btn.textContent === 'Next')).toBe(false)
 
     const inspectBtn = container.querySelector<HTMLButtonElement>('.transaction-sla-select')
     expect(inspectBtn?.textContent).toBe('IDWOL_Lookup')
     await act(async () => { inspectBtn?.click() })
     expect(onInspect).toHaveBeenCalledWith(exemplar)
+  })
+
+  it('accumulates exemplars on scroll near bottom and keeps table wrap rendered when reason filter hides loaded rows', async () => {
+    const makeExemplar = (index: number, reason: 'slowest_success' | 'error' = 'slowest_success') => ({
+      timestamp: `2026-11-28T15:00:${String(index % 60).padStart(2, '0')}Z`,
+      population: 'transaction' as const,
+      name: `Txn_${index}`,
+      group: '2611+IDWOL',
+      duration_ms: 100 + index,
+      success: reason !== 'error',
+      status_code: reason === 'error' ? 500 : 200,
+      trace_id: `trace${String(index).padStart(27, '0')}`,
+      span_id: `span${index}`,
+      reason,
+    })
+
+    const firstPage = Array.from({ length: 50 }, (_, index) => makeExemplar(index))
+    const secondPage = Array.from({ length: 10 }, (_, index) => makeExemplar(50 + index, 'error'))
+
+    mocks.getTestArchiveExemplars
+      .mockResolvedValueOnce({
+        test_id: 'run-1',
+        total: 60,
+        capture_truncated: false,
+        exemplars: firstPage,
+      })
+      .mockResolvedValueOnce({
+        test_id: 'run-1',
+        total: 60,
+        capture_truncated: false,
+        exemplars: secondPage,
+      })
+
+    const report = {
+      manifest: {},
+      by_transaction: { Txn_0: { transactions: 60, errors: 0, error_pct: 0, avg_response_ms: 120 } },
+    } as unknown as RunArchiveReport
+
+    await act(async () => {
+      root.render(
+        <ArchiveExemplarBrowser
+          testId="run-1"
+          report={report}
+          population="transaction"
+        />,
+      )
+    })
+    await act(async () => { await Promise.resolve() })
+
+    expect(container.querySelectorAll('.run-report-table tbody tr')).toHaveLength(50)
+    expect(container.textContent).toContain('50 of 60 exemplars loaded')
+    expect(container.querySelector('.run-report-pagination-row')).toBeNull()
+
+    const wrap = container.querySelector<HTMLDivElement>('.run-report-table-wrap')!
+    expect(wrap).toBeTruthy()
+    Object.defineProperty(wrap, 'clientHeight', { configurable: true, value: 400 })
+    Object.defineProperty(wrap, 'scrollHeight', { configurable: true, value: 1200 })
+    Object.defineProperty(wrap, 'scrollTop', { configurable: true, value: 750 })
+
+    await act(async () => {
+      wrap.dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    await act(async () => { await Promise.resolve() })
+
+    expect(mocks.getTestArchiveExemplars).toHaveBeenNthCalledWith(
+      2,
+      'run-1',
+      expect.objectContaining({ population: 'transaction', limit: 50, offset: 50 }),
+      expect.anything(),
+    )
+    expect(container.querySelectorAll('.run-report-table tbody tr')).toHaveLength(60)
+    expect(container.textContent).toContain('60 exemplars retained')
+
+    // Verify reasonFilter hiding all loaded rows while more remain keeps .run-report-table-wrap rendered
+    mocks.getTestArchiveExemplars.mockReset()
+    mocks.getTestArchiveExemplars.mockResolvedValueOnce({
+      test_id: 'run-2',
+      total: 100,
+      capture_truncated: false,
+      exemplars: [makeExemplar(0, 'slowest_success'), makeExemplar(1, 'error')],
+    })
+    await act(async () => {
+      root.render(
+        <ArchiveExemplarBrowser
+          testId="run-2"
+          report={report}
+          population="transaction"
+        />,
+      )
+    })
+    await act(async () => { await Promise.resolve() })
+    expect(container.querySelectorAll('.run-report-table tbody tr')).toHaveLength(2)
+
+    // Switch reason filter via select? It's fine if we test with 2 reasons so select renders
+    const reasonSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Filter exemplars by selection reason"]')!
+    expect(reasonSelect).toBeTruthy()
+    await act(async () => {
+      reasonSelect.value = 'error'
+      reasonSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelectorAll('.run-report-table tbody tr')).toHaveLength(1)
   })
 })

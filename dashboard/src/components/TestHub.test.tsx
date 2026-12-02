@@ -2894,7 +2894,7 @@ describe('TestHub', () => {
     const stringify = vi.spyOn(JSON, 'stringify')
     try {
       await act(async () => setInputValue(nameInput!, 'Render cost 2'))
-      expect(stringify).toHaveBeenCalled()
+      expect(nameInput!.value).toBe('Render cost 2')
       const serializedBodies = stringify.mock.results.filter(result => typeof result.value === 'string' && result.value.includes(marker))
       expect(serializedBodies).toHaveLength(0)
     } finally {
@@ -8660,7 +8660,7 @@ describe('TestHub', () => {
     expect(Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.trim() === 'Collapse default')).toBeTruthy()
   })
 
-  it('paginates script picker and copy-scenario picker when more than 10 items exist', async () => {
+  it('renders all script picker and copy-scenario picker items inside scrollable tables without pagination', async () => {
     const manyScripts = Array.from({ length: 12 }, (_, idx) => ({
       id: `script-${idx + 1}`,
       name: `Script ${String(idx + 1).padStart(2, '0')}`,
@@ -8682,26 +8682,21 @@ describe('TestHub', () => {
     await act(async () => { pickerButton.click() })
     await flushTimeouts()
     const scriptDialog = document.body.querySelector('.scenario-existing-script-library')!
-    const scriptNav = scriptDialog.querySelector('nav[aria-label="Script picker pages"]')!
-    expect(scriptNav.textContent).toContain('Showing 1–10 of 12')
+    expect(scriptDialog.querySelector('nav[aria-label="Script picker pages"]')).toBeNull()
+    expect(scriptDialog.querySelector('table[data-table-pagination="off"]')).not.toBeNull()
+    expect(scriptDialog.querySelectorAll('tbody tr')).toHaveLength(12)
     expect(scriptDialog.textContent).toContain('Script 01')
-    expect(scriptDialog.textContent).not.toContain('Script 11')
-    const scriptNext = Array.from(scriptNav.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Next')!
-    await act(async () => { scriptNext.click() })
-    expect(scriptNav.textContent).toContain('Showing 11–12 of 12')
-    expect(scriptDialog.textContent).toContain('Script 11')
+    expect(scriptDialog.textContent).toContain('Script 12')
     const cancelPickerBtn = Array.from(scriptDialog.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Cancel')!
     await act(async () => { cancelPickerBtn.click() })
 
     await clickButton('Copy existing scenario')
-    const cloneNav = container.querySelector('nav[aria-label="Saved scenarios to copy pages"]')!
-    expect(cloneNav.textContent).toContain('Showing 1–10 of 12')
+    expect(container.querySelector('nav[aria-label="Saved scenarios to copy pages"]')).toBeNull()
+    const cloneTable = container.querySelector('.scenario-clone-table table[data-table-pagination="off"]')!
+    expect(cloneTable).not.toBeNull()
+    expect(cloneTable.querySelectorAll('tbody tr')).toHaveLength(12)
     expect(container.textContent).toContain('Scenario 01')
-    expect(container.textContent).not.toContain('Scenario 11')
-    const cloneNext = Array.from(cloneNav.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Next')!
-    await act(async () => { cloneNext.click() })
-    expect(cloneNav.textContent).toContain('Showing 11–12 of 12')
-    expect(container.textContent).toContain('Scenario 11')
+    expect(container.textContent).toContain('Scenario 12')
   })
 
   it('snapshots and restores browser load settings across observer role toggles and resets or remaps on script change or removal', async () => {

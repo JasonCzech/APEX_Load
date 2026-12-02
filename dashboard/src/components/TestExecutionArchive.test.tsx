@@ -1891,6 +1891,133 @@ describe('TestExecutionArchive', () => {
     expect(view.textContent).not.toContain('other.example.test')
   })
 
+  it('wraps bare archive tables in table-viewport-wrap with pagination off, renders full un-sliced collections, and triggers infinite scroll on transactions', async () => {
+    const manyNodes = Array.from({ length: 12 }, (_, index) => ({
+      id: `action:Node_${index}`,
+      kind: 'action' as const,
+      label: `Node_${index}`,
+      runs: [{ run_id: test.id, transactions: 100 - index, errors: 0, error_pct: 0, avg_response_ms: 50 }],
+    }))
+    const manyEdges = Array.from({ length: 12 }, (_, index) => ({
+      id: `edge-${index}`,
+      kind: 'action_dependency' as const,
+      from: `action:Node_${index}`,
+      to: `action:Node_${(index + 1) % 12}`,
+      runs: [{ run_id: test.id, transactions: 80 - index, errors: 0, error_pct: 0, avg_response_ms: 40 }],
+    }))
+    const manyTimeline = Array.from({ length: 15 }, (_, index) => ({
+      timestamp: `2026-05-14T20:${String(index).padStart(2, '0')}:00Z`,
+      active_vusers: 10,
+      tps: 5,
+      p95_ms: 120,
+      error_pct: 0,
+      total_transactions: 10,
+      total_errors: 0,
+    }))
+    const manySoapOps = Object.fromEntries(
+      Array.from({ length: 10 }, (_, index) => [
+        `SoapOp_${index}`,
+        { transactions: 50 - index, errors: 0, error_pct: 0, avg_response_ms: 100, min_response_ms: 60, max_response_ms: 150 },
+      ]),
+    )
+    const manyFaultCodes = Object.fromEntries(Array.from({ length: 10 }, (_, index) => [`Code_${index}`, 10 - index]))
+    const manyFaultCategories = Object.fromEntries(Array.from({ length: 10 }, (_, index) => [`Cat_${index}`, 10 - index]))
+
+    const fullReport: RunArchiveReport = {
+      ...archiveReport,
+      summary_timeline: manyTimeline,
+      by_soap_operation: manySoapOps,
+      by_soap_fault_code: manyFaultCodes,
+      by_soap_fault_category: manyFaultCategories,
+    }
+    const fullAnalysis = {
+      ...archiveAnalysis,
+      graph: { nodes: manyNodes, edges: manyEdges },
+    }
+    const onLoadMoreTransactions = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <TestExecutionArchive
+          view="all"
+          hasArchive={true}
+          test={test}
+          archiveError=""
+          archiveLoading={false}
+          archiveReport={fullReport}
+          archiveAnalysis={fullAnalysis}
+          archiveAnalysisLoading={false}
+          archiveAnalysisError=""
+          onDownloadBrowserDiagnostics={vi.fn()}
+          onDownloadArchiveArtifact={vi.fn()}
+          archiveActionEntries={Object.entries(fullReport.by_action)}
+          archiveSOAPOperationEntries={Object.entries(manySoapOps)}
+          selectedArchiveAction="CreateOrder"
+          onSelectedArchiveActionChange={vi.fn()}
+          selectedArchiveSOAPOperation=""
+          onSelectedArchiveSOAPOperationChange={vi.fn()}
+          archiveGroups={[]}
+          selectedArchiveGroup=""
+          onSelectedArchiveGroupChange={vi.fn()}
+          archiveErrorsOnly={false}
+          onArchiveErrorsOnlyChange={vi.fn()}
+          archiveTransactionsLoading={false}
+          archiveTransactionsTotal={120}
+          hasMoreArchiveTransactions={true}
+          onLoadMoreTransactions={onLoadMoreTransactions}
+          archiveTransactionsOffset={0}
+          archiveTransactions={[{
+            event_id: 'evt-1',
+            timestamp: '2026-05-14T20:00:30Z',
+            test_id: test.id,
+            test_name: test.name,
+            group: 'buyers',
+            action_name: 'CreateOrder',
+            duration_ms: 120,
+            success: true,
+          }]}
+          expandedArchiveEvent={null}
+          onExpandedArchiveEventChange={vi.fn()}
+        />,
+      )
+    })
+
+    // All un-sliced rows are rendered
+    expect(container.querySelectorAll('[data-testid="archive-analysis-nodes"] tbody tr')).toHaveLength(12)
+    expect(container.querySelectorAll('[data-testid="archive-analysis-edges"] tbody tr')).toHaveLength(12)
+    expect(container.textContent).toContain('SoapOp_9')
+    expect(container.textContent).toContain('Code_9')
+    expect(container.textContent).toContain('Cat_9')
+
+    // No summary timeline collapse/paging or event rows-per-page / Prev / Next buttons
+    expect(container.querySelector('select[aria-label="Archived event rows per page"]')).toBeNull()
+    expect(container.querySelector('.archive-timeline-toggle')).toBeNull()
+    expect(Array.from(container.querySelectorAll('button')).some(btn => btn.textContent === 'Prev' || btn.textContent === 'Next' || btn.textContent === 'Previous')).toBe(false)
+    expect(container.textContent).toContain('1 of 120 archived events')
+
+    // Every table with tx-table is inside .table-viewport-wrap, .scenario-table-scroll, or .archive-events-table-wrap and has data-table-pagination="off"
+    const txTables = Array.from(container.querySelectorAll('table.tx-table'))
+    expect(txTables.length).toBeGreaterThanOrEqual(13)
+    for (const table of txTables) {
+      const hasViewportWrap = Boolean(table.closest('.table-viewport-wrap, .archive-events-table-wrap, .scenario-table-scroll'))
+      expect(hasViewportWrap).toBe(true)
+      if (!table.closest('.scenario-table-scroll')) {
+        expect(table.getAttribute('data-table-pagination')).toBe('off')
+      }
+    }
+
+    // Scroll near bottom on .archive-events-table-wrap triggers onLoadMoreTransactions
+    const eventsWrap = container.querySelector<HTMLDivElement>('.archive-events-table-wrap:has(.archive-events-table)')!
+    expect(eventsWrap).toBeTruthy()
+    Object.defineProperty(eventsWrap, 'clientHeight', { configurable: true, value: 400 })
+    Object.defineProperty(eventsWrap, 'scrollHeight', { configurable: true, value: 1200 })
+    Object.defineProperty(eventsWrap, 'scrollTop', { configurable: true, value: 750 })
+    await act(async () => {
+      eventsWrap.dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    expect(onLoadMoreTransactions).toHaveBeenCalledTimes(1)
+  })
+
   async function renderArchiveView(
     view: Parameters<typeof TestExecutionArchive>[0]['view'],
     report: RunArchiveReport = archiveReport,

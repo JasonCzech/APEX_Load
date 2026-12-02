@@ -2619,7 +2619,7 @@ describe('ResultsPage', () => {
     expect(onQueryChange).toHaveBeenCalledWith(expect.stringContaining('inspect=local%3Arun-q1'))
   })
 
-  it('uses named-transaction parity, pinned baseline default, Show all toggle, elapsed X-axis, and formal handoff in comparison', async () => {
+  it('uses named-transaction parity, pinned baseline default, full comparison matrix, elapsed X-axis, and formal handoff in comparison', async () => {
     const mkTxStats = (prefix: string) => Object.fromEntries(
       Array.from({ length: 12 }, (_, idx) => [
         `${prefix}_${String(idx + 1).padStart(2, '0')}`,
@@ -2704,11 +2704,9 @@ describe('ResultsPage', () => {
     expect(selectByLabel(container, 'Population')?.value).toBe('transaction')
     expect(selectByLabel(container, 'Baseline run')?.value).toBe('run-pin')
     expect(container.querySelectorAll('.results-compare-table [rowspan]')).toHaveLength(0)
-    expect(container.querySelectorAll('.results-compare-table tbody tr')).toHaveLength(10)
-    const showAllBtn = buttonByText(container, 'Show all 12 transactions')
-    expect(showAllBtn).toBeDefined()
-    await act(async () => { showAllBtn!.click() })
     expect(container.querySelectorAll('.results-compare-table tbody tr')).toHaveLength(12)
+    expect(buttonByText(container, 'Show all 12 transactions')).toBeUndefined()
+    expect(buttonByText(container, 'Show top 10 deltas')).toBeUndefined()
 
     const handoffLink = buttonByText(container, 'Open in baseline comparison') as HTMLAnchorElement | undefined
     expect(handoffLink?.tagName).toBe('A')

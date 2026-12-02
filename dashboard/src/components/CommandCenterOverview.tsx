@@ -6,8 +6,6 @@ import { topbarRunStatusLabel } from '../appTopbar'
 import { commandRunHealth, commandRunThroughput, commandRunTiming, commandRunWaiting, commandRunWaitReason, filterCommandRuns } from './commandCenterOverviewModel'
 import { getCommandCenterDefaultHelpTopic } from './commandCenterHelpCatalog'
 import { recordedTime } from './runReport/executionPresentation'
-import LibraryPagination from './LibraryPagination'
-import { useLibraryPagination } from './useLibraryPagination'
 import WorkspaceCompanionRail from './ux/WorkspaceCompanionRail'
 import { useWorkspaceCompanionRailState } from './ux/workspaceCompanionRailState'
 import './CommandCenterOverview.css'
@@ -48,8 +46,6 @@ export default function CommandCenterOverview(props: CommandCenterOverviewProps)
   const railState = useWorkspaceCompanionRailState('apexload.commandOverview')
   const now = Date.now()
   const filtered = filterCommandRuns(runs, search, status, sort, now)
-  const pagination = useLibraryPagination(filtered.length, `${scopeLabel}\u001f${search}\u001f${status}\u001f${sort}`)
-  const visible = filtered.slice(pagination.start, pagination.end)
   const statuses = [...new Set(runs.map(run => run.status))].sort()
   const waiting = runs.filter(commandRunWaiting).length
   const empty = scopeReady && !loading && !error && runs.length === 0
@@ -89,12 +85,11 @@ export default function CommandCenterOverview(props: CommandCenterOverviewProps)
             <label>Sort runs<select value={sort} onChange={event => setSort(event.target.value)}><option value="attention">Needs attention first</option><option value="recent">Most recent first</option><option value="name">Name</option></select></label>
             {(search || status !== 'all') && <button className="btn btn-secondary" type="button" onClick={() => { setSearch(''); setStatus('all') }}>Clear filters</button>}
           </div>
-          <LibraryPagination label="Active runs" pagination={pagination} />
           {filtered.length === 0 && <p role="status">No runs match these filters.</p>}
-          {visible.length > 0 && <div className="command-overview-table"><table>
+          {filtered.length > 0 && <div className="command-overview-table"><table data-table-pagination="off">
             <caption>Run health and live metrics. Elapsed and remaining time leave out pauses, which a run makes up.</caption>
             <thead><tr><th scope="col">Run</th><th scope="col">Status / health</th><th scope="col">Current / planned VU</th><th scope="col">Throughput (last sample)</th><th scope="col">P95 (ms)</th><th scope="col">Error % (run to date)</th><th scope="col">Elapsed / remaining</th><th scope="col">Metrics updated</th></tr></thead>
-            <tbody>{visible.map(run => {
+            <tbody>{filtered.map(run => {
               const health = commandRunHealth(run, now)
               const timing = commandRunTiming(run, now)
               const metricTime = recordedTime(run.live_metrics?.timestamp)

@@ -1402,19 +1402,17 @@ export default function RunReportPage({
                     {lookupIterationTarget && report && (
                       <IterationReplay testId={testId} index={report.iterations} target={lookupIterationTarget} onTargetChange={setLookupIterationTarget} />
                     )}
-                    {(hasBrowserEvidence || Boolean(report?.browser_resources?.length)) && (
-                      <details className="run-report-disclosure">
-                        <summary>Browser evidence</summary>
-                        {hasBrowserEvidence && (
-                          <p>
-                            Browser findings, baseline comparison, interaction patterns, and resource drill-down are under{' '}
-                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setArea('Browser')}>Browser</button>.
-                          </p>
-                        )}
-                        {renderEvidence('report-browser-summary')}
-                        {renderEvidence('report-browser-resources')}
-                      </details>
-                    )}
+                    <details className="run-report-disclosure">
+                      <summary>Browser evidence</summary>
+                      {hasBrowserEvidence && (
+                        <p>
+                          Browser findings, baseline comparison, interaction patterns, and resource drill-down are under{' '}
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setArea('Browser')}>Browser</button>.
+                        </p>
+                      )}
+                      {renderEvidence('report-browser-summary')}
+                      {renderEvidence('report-browser-resources')}
+                    </details>
                     <details className="run-report-disclosure" open={diagSubView === 'lookup' ? true : undefined}>
                       <summary>Execution path analysis</summary>
                       {renderEvidence('report-analysis')}
