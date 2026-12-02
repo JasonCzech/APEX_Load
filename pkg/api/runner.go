@@ -667,12 +667,12 @@ func (tr *TestRunner) lockArchiveCommitFence(testID string) func() {
 
 type ManagedTest struct {
 	AnalysisPolicySelections    *RunAnalysisPolicySelections `json:"analysis_policy_selections,omitempty"`
-	telemetryCheckpointRevision  int64
-	telemetryCheckpointRestored  bool
-	telemetryCheckpointReadOnly  bool
-	lastTelemetryCheckpointAt    time.Time
-	telemetryCheckpointTimer     *time.Timer
-	goalUpdateSeq                uint64
+	telemetryCheckpointRevision int64
+	telemetryCheckpointRestored bool
+	telemetryCheckpointReadOnly bool
+	lastTelemetryCheckpointAt   time.Time
+	telemetryCheckpointTimer    *time.Timer
+	goalUpdateSeq               uint64
 
 	MonitorBindings *storage.MonitorBindings `json:"monitor_bindings,omitempty"`
 	TraceContext    *RunTraceContextSettings `json:"trace_context,omitempty"`

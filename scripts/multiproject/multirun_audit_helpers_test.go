@@ -104,14 +104,14 @@ type auditApp struct {
 }
 
 type auditProject struct {
-	Index      int
-	Name       string
-	ID         string
-	Apps       []auditApp
-	Viewer     *auditUser
-	Editor     *auditUser
-	Admin      *auditUser
-	ScriptIDs  map[string]string // script key -> id
+	Index     int
+	Name      string
+	ID        string
+	Apps      []auditApp
+	Viewer    *auditUser
+	Editor    *auditUser
+	Admin     *auditUser
+	ScriptIDs map[string]string // script key -> id
 }
 
 type auditTenantEnv struct {
@@ -985,45 +985,45 @@ func writeJSONFile(path string, v any) {
 }
 
 type runFidelity struct {
-	TestID                  string           `json:"test_id"`
-	Name                    string           `json:"name"`
-	ProjectID               string           `json:"project_id"`
-	FinalStatus             string           `json:"final_status"`
-	Error                   string           `json:"error,omitempty"`
-	Generators              []string         `json:"generators,omitempty"`
-	TargetRequests          uint64           `json:"target_requests"`
-	TargetAborted           uint64           `json:"target_aborted"`
+	TestID                  string            `json:"test_id"`
+	Name                    string            `json:"name"`
+	ProjectID               string            `json:"project_id"`
+	FinalStatus             string            `json:"final_status"`
+	Error                   string            `json:"error,omitempty"`
+	Generators              []string          `json:"generators,omitempty"`
+	TargetRequests          uint64            `json:"target_requests"`
+	TargetAborted           uint64            `json:"target_aborted"`
 	TargetServiceTime       *serviceTimeStats `json:"target_service_time,omitempty"`
-	TargetInteriorRPS       float64          `json:"target_interior_rps"`
-	ArchiveTransactions     int64            `json:"archive_transactions"`
-	ArchiveErrors           int64            `json:"archive_errors"`
-	LiveTransactions        int64            `json:"live_transactions"`
-	CountDelta              int64            `json:"count_delta"`
-	CountDeltaPct           float64          `json:"count_delta_pct"`
-	CountFlagged            bool             `json:"count_flagged"`
-	ReportP50MS             float64          `json:"report_p50_ms"`
-	ReportP95MS             float64          `json:"report_p95_ms"`
-	ReportP99MS             float64          `json:"report_p99_ms"`
-	ReportAvgMS             float64          `json:"report_avg_ms"`
-	RateGapPct              float64          `json:"rate_gap_pct"`
-	RateFlagged             bool             `json:"rate_flagged"`
-	LeaderHistoryCount      int              `json:"leader_history_count"`
-	FollowerHistoryCount    int              `json:"follower_history_count"`
-	HistoryMissingSeconds   int              `json:"history_missing_seconds"`
-	HistoryDuplicateSeconds int              `json:"history_duplicate_seconds"`
-	HistoryGapMaxS          float64          `json:"history_gap_max_s"`
-	FollowerLiveRequests    int64            `json:"follower_live_requests"`
-	FollowerFrozen          bool             `json:"follower_frozen"`
-	StartToRunningS         float64          `json:"start_to_running_s"`
-	StartToFirstReqS        float64          `json:"start_to_first_req_s"`
-	StopToLastReqS          float64          `json:"stop_to_last_req_s"`
-	ReportReadyWaitS        float64          `json:"report_ready_wait_s"`
-	TelemetryStatus         string           `json:"telemetry_status,omitempty"`
-	DroppedResults          int64            `json:"dropped_results,omitempty"`
-	WSDroppedMessages       int64            `json:"ws_dropped_messages,omitempty"`
-	WSDroppedEvents         int64            `json:"ws_dropped_events,omitempty"`
-	ValidityStatus          string           `json:"validity_status,omitempty"`
-	ValidityReasons         []string         `json:"validity_reasons,omitempty"`
+	TargetInteriorRPS       float64           `json:"target_interior_rps"`
+	ArchiveTransactions     int64             `json:"archive_transactions"`
+	ArchiveErrors           int64             `json:"archive_errors"`
+	LiveTransactions        int64             `json:"live_transactions"`
+	CountDelta              int64             `json:"count_delta"`
+	CountDeltaPct           float64           `json:"count_delta_pct"`
+	CountFlagged            bool              `json:"count_flagged"`
+	ReportP50MS             float64           `json:"report_p50_ms"`
+	ReportP95MS             float64           `json:"report_p95_ms"`
+	ReportP99MS             float64           `json:"report_p99_ms"`
+	ReportAvgMS             float64           `json:"report_avg_ms"`
+	RateGapPct              float64           `json:"rate_gap_pct"`
+	RateFlagged             bool              `json:"rate_flagged"`
+	LeaderHistoryCount      int               `json:"leader_history_count"`
+	FollowerHistoryCount    int               `json:"follower_history_count"`
+	HistoryMissingSeconds   int               `json:"history_missing_seconds"`
+	HistoryDuplicateSeconds int               `json:"history_duplicate_seconds"`
+	HistoryGapMaxS          float64           `json:"history_gap_max_s"`
+	FollowerLiveRequests    int64             `json:"follower_live_requests"`
+	FollowerFrozen          bool              `json:"follower_frozen"`
+	StartToRunningS         float64           `json:"start_to_running_s"`
+	StartToFirstReqS        float64           `json:"start_to_first_req_s"`
+	StopToLastReqS          float64           `json:"stop_to_last_req_s"`
+	ReportReadyWaitS        float64           `json:"report_ready_wait_s"`
+	TelemetryStatus         string            `json:"telemetry_status,omitempty"`
+	DroppedResults          int64             `json:"dropped_results,omitempty"`
+	WSDroppedMessages       int64             `json:"ws_dropped_messages,omitempty"`
+	WSDroppedEvents         int64             `json:"ws_dropped_events,omitempty"`
+	ValidityStatus          string            `json:"validity_status,omitempty"`
+	ValidityReasons         []string          `json:"validity_reasons,omitempty"`
 }
 
 func (h *auditHarness) evaluateRunFidelity(r *auditRun, expectedRPS float64, report map[string]any, reportWait time.Duration) runFidelity {

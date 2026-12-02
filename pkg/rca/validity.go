@@ -53,10 +53,10 @@ const (
 	LimitationThrottlePeriodsUnrecorded   = "throttle_periods_unrecorded"
 	LimitationDroppedResultsUnrecorded    = "dropped_results_unrecorded"
 	LimitationShedArrivalsUnrecorded      = "shed_arrivals_unrecorded"
-	LimitationDataExhaustionUnrecorded = "data_exhaustion_unrecorded"
-	LimitationArrivalModelUnrecorded   = "arrival_model_unrecorded"
-	LimitationWindowsTruncated         = "windows_truncated"
-	LimitationSharedGenerator          = "shared_generator"
+	LimitationDataExhaustionUnrecorded    = "data_exhaustion_unrecorded"
+	LimitationArrivalModelUnrecorded      = "arrival_model_unrecorded"
+	LimitationWindowsTruncated            = "windows_truncated"
+	LimitationSharedGenerator             = "shared_generator"
 )
 
 // ArrivalMixed is a run whose groups use both closed and open models.

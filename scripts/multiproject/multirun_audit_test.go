@@ -278,18 +278,18 @@ func (h *auditHarness) runC1Ladder(t *testing.T, mode string) {
 					"env": envV, "timeline_summary": tlSummary,
 				}
 				verdicts := map[string]any{
-					"n":                      n,
-					"mode":                   mode,
-					"count_flagged_runs":     countFlags,
-					"rate_flagged_runs":      rateFlags,
+					"n":                       n,
+					"mode":                    mode,
+					"count_flagged_runs":      countFlags,
+					"rate_flagged_runs":       rateFlags,
 					"mid_run_follower_frozen": midFollowerFrozen,
-					"p50_median_ms":          pctFloat(p50s, 0.50),
-					"p95_median_ms":          pctFloat(p95s, 0.50),
-					"p99_median_ms":          pctFloat(p99s, 0.50),
-					"p99_max_ms":             pctFloat(p99s, 1.00),
-					"start_to_first_req_p95": pctFloat(startLatencies, 0.95),
-					"report_wait_max_s":      pctFloat(repWaits, 1.00),
-					"runs":                   fids,
+					"p50_median_ms":           pctFloat(p50s, 0.50),
+					"p95_median_ms":           pctFloat(p95s, 0.50),
+					"p99_median_ms":           pctFloat(p99s, 0.50),
+					"p99_max_ms":              pctFloat(p99s, 1.00),
+					"start_to_first_req_p95":  pctFloat(startLatencies, 0.95),
+					"report_wait_max_s":       pctFloat(repWaits, 1.00),
+					"runs":                    fids,
 				}
 				return meta, verdicts, envSt
 			})
@@ -641,10 +641,10 @@ func (h *auditHarness) runC4Collisions(t *testing.T) {
 			collided := trB.Status == "FAILED" && strings.Contains(trB.Error, "pinned")
 			return map[string]any{"env": envV, "timeline_summary": tlSummary},
 				map[string]any{
-					"run_a_status":       runA.FinalStatus,
-					"run_b_status":       trB.Status,
-					"run_b_error":        trB.Error,
-					"h7_cache_collided":  collided,
+					"run_a_status":      runA.FinalStatus,
+					"run_b_status":      trB.Status,
+					"run_b_error":       trB.Error,
+					"h7_cache_collided": collided,
 				}, envStatusOf(envV)
 		})
 	}
@@ -892,14 +892,14 @@ func (h *auditHarness) runC5AdmissionStorms(t *testing.T) {
 			envV, tlSummary := sampler.stop()
 			return map[string]any{"env": envV, "timeline_summary": tlSummary},
 				map[string]any{
-					"storm20_complete":          stormComplete,
-					"storm20_submit_s":          math.Round(stormElapsed*1000) / 1000,
-					"h4_r1_status":              tr1.Status,
-					"h4_r2_status":              tr2.Status,
-					"h4_race_failed":            h4RaceFailed,
+					"storm20_complete":           stormComplete,
+					"storm20_submit_s":           math.Round(stormElapsed*1000) / 1000,
+					"h4_r1_status":               tr1.Status,
+					"h4_r2_status":               tr2.Status,
+					"h4_race_failed":             h4RaceFailed,
 					"h10_backfill_skipped_large": h10BackfillStarved,
-					"h11_cross_domain_pool_ran": h11CrossDomainAllowed,
-					"fairness_promotion_order":  fairnessOrder,
+					"h11_cross_domain_pool_ran":  h11CrossDomainAllowed,
+					"fairness_promotion_order":   fairnessOrder,
 				}, envStatusOf(envV)
 		})
 	}
@@ -1248,144 +1248,144 @@ func (h *auditHarness) runC9Failover(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			h.t = t
 			for rep := 1; rep <= h.cfg.Reps; rep++ {
-			expName := filepath.Join("C9", mode)
-			h.runWithValidRetry(expName, rep, func(repDir string) (map[string]any, map[string]any, string) {
-				h.setGlobalMaxConcurrentTests(8)
-				defer h.setGlobalMaxConcurrentTests(32)
+				expName := filepath.Join("C9", mode)
+				h.runWithValidRetry(expName, rep, func(repDir string) (map[string]any, map[string]any, string) {
+					h.setGlobalMaxConcurrentTests(8)
+					defer h.setGlobalMaxConcurrentTests(32)
 
-				var contRuns, failRuns, queuedRuns, all []*auditRun
-				var ids []string
-				for i := 0; i < 5; i++ {
-					p := h.env.Projects[i%len(h.env.Projects)]
-					r := h.createRunWithPayload(p, p.Editor.Client, i%2, map[string]any{
-						"name":       fmt.Sprintf("%s-c9-cont-%s-r%d-i%d", h.prefix, mode, rep, i),
-						"script_id":  p.ScriptIDs["c9"],
-						"vusers":     4,
-						"duration":   "75s",
-						"assignment": map[string]any{"mode": "auto", "failover_policy": "continue"},
-					})
-					contRuns = append(contRuns, r)
-					all = append(all, r)
-					ids = append(ids, r.ID)
-				}
-				for i := 0; i < 3; i++ {
-					p := h.env.Projects[(i+2)%len(h.env.Projects)]
-					r := h.createRunWithPayload(p, p.Editor.Client, i%2, map[string]any{
-						"name":       fmt.Sprintf("%s-c9-fail-%s-r%d-i%d", h.prefix, mode, rep, i),
-						"script_id":  p.ScriptIDs["c9"],
-						"vusers":     4,
-						"duration":   "75s",
-						"assignment": map[string]any{"mode": "auto", "failover_policy": "fail"},
-					})
-					failRuns = append(failRuns, r)
-					all = append(all, r)
-					ids = append(ids, r.ID)
-				}
-				for i := 0; i < 4; i++ {
-					p := h.env.Projects[i%len(h.env.Projects)]
-					r := h.createRunWithPayload(p, p.Editor.Client, 1, map[string]any{
-						"name":       fmt.Sprintf("%s-c9-q-%s-r%d-i%d", h.prefix, mode, rep, i),
-						"script_id":  p.ScriptIDs["c9"],
-						"vusers":     3,
-						"duration":   "20s",
-						"assignment": map[string]any{"mode": "auto", "failover_policy": "continue"},
-					})
-					queuedRuns = append(queuedRuns, r)
-					all = append(all, r)
-					ids = append(ids, r.ID)
-				}
-
-				sampler := h.startSampler(repDir, ids)
-				defer h.quiesceAll(all...)
-
-				active := append(append([]*auditRun(nil), contRuns...), failRuns...)
-				_ = h.startTogether(active...)
-				if mode != "sigkill-storm" {
-					for _, r := range active {
-						_ = h.waitRunning(r, 3*time.Minute)
+					var contRuns, failRuns, queuedRuns, all []*auditRun
+					var ids []string
+					for i := 0; i < 5; i++ {
+						p := h.env.Projects[i%len(h.env.Projects)]
+						r := h.createRunWithPayload(p, p.Editor.Client, i%2, map[string]any{
+							"name":       fmt.Sprintf("%s-c9-cont-%s-r%d-i%d", h.prefix, mode, rep, i),
+							"script_id":  p.ScriptIDs["c9"],
+							"vusers":     4,
+							"duration":   "75s",
+							"assignment": map[string]any{"mode": "auto", "failover_policy": "continue"},
+						})
+						contRuns = append(contRuns, r)
+						all = append(all, r)
+						ids = append(ids, r.ID)
 					}
-					_ = h.startTogether(queuedRuns...)
-					time.Sleep(5 * time.Second)
-				} else {
-					time.Sleep(1500 * time.Millisecond)
-					_ = h.startTogether(queuedRuns...)
-				}
-
-				leaderSvc, survivorURL := h.identifyLeaderAndSurvivor()
-				leaderCID := h.composeContainerID(leaderSvc)
-				faultAt := time.Now()
-				if mode == "sigterm-graceful" {
-					_ = exec.Command("docker", "stop", "--time", "45", leaderCID).Run()
-				} else {
-					_ = exec.Command("docker", "kill", "--signal", "KILL", leaderCID).Run()
-				}
-
-				// Wait for survivor to acquire leadership
-				survClient := newAPIClient(survivorURL, h.admin.id)
-				var takeoverS float64
-				_ = eventually(h.ctx, 90*time.Second, 250*time.Millisecond, func() (bool, error) {
-					var ready map[string]any
-					if err := survClient.get(h.ctx, "/api/v1/system/execution-readiness", &ready); err != nil {
-						return false, err
+					for i := 0; i < 3; i++ {
+						p := h.env.Projects[(i+2)%len(h.env.Projects)]
+						r := h.createRunWithPayload(p, p.Editor.Client, i%2, map[string]any{
+							"name":       fmt.Sprintf("%s-c9-fail-%s-r%d-i%d", h.prefix, mode, rep, i),
+							"script_id":  p.ScriptIDs["c9"],
+							"vusers":     4,
+							"duration":   "75s",
+							"assignment": map[string]any{"mode": "auto", "failover_policy": "fail"},
+						})
+						failRuns = append(failRuns, r)
+						all = append(all, r)
+						ids = append(ids, r.ID)
 					}
-					takeoverS = time.Since(faultAt).Seconds()
-					return true, nil
+					for i := 0; i < 4; i++ {
+						p := h.env.Projects[i%len(h.env.Projects)]
+						r := h.createRunWithPayload(p, p.Editor.Client, 1, map[string]any{
+							"name":       fmt.Sprintf("%s-c9-q-%s-r%d-i%d", h.prefix, mode, rep, i),
+							"script_id":  p.ScriptIDs["c9"],
+							"vusers":     3,
+							"duration":   "20s",
+							"assignment": map[string]any{"mode": "auto", "failover_policy": "continue"},
+						})
+						queuedRuns = append(queuedRuns, r)
+						all = append(all, r)
+						ids = append(ids, r.ID)
+					}
+
+					sampler := h.startSampler(repDir, ids)
+					defer h.quiesceAll(all...)
+
+					active := append(append([]*auditRun(nil), contRuns...), failRuns...)
+					_ = h.startTogether(active...)
+					if mode != "sigkill-storm" {
+						for _, r := range active {
+							_ = h.waitRunning(r, 3*time.Minute)
+						}
+						_ = h.startTogether(queuedRuns...)
+						time.Sleep(5 * time.Second)
+					} else {
+						time.Sleep(1500 * time.Millisecond)
+						_ = h.startTogether(queuedRuns...)
+					}
+
+					leaderSvc, survivorURL := h.identifyLeaderAndSurvivor()
+					leaderCID := h.composeContainerID(leaderSvc)
+					faultAt := time.Now()
+					if mode == "sigterm-graceful" {
+						_ = exec.Command("docker", "stop", "--time", "45", leaderCID).Run()
+					} else {
+						_ = exec.Command("docker", "kill", "--signal", "KILL", leaderCID).Run()
+					}
+
+					// Wait for survivor to acquire leadership
+					survClient := newAPIClient(survivorURL, h.admin.id)
+					var takeoverS float64
+					_ = eventually(h.ctx, 90*time.Second, 250*time.Millisecond, func() (bool, error) {
+						var ready map[string]any
+						if err := survClient.get(h.ctx, "/api/v1/system/execution-readiness", &ready); err != nil {
+							return false, err
+						}
+						takeoverS = time.Since(faultAt).Seconds()
+						return true, nil
+					})
+
+					// Wait for all active & queued runs to finish within a bounded shared deadline
+					termDeadline := time.Now().Add(4 * time.Minute)
+					for _, r := range all {
+						rem := time.Until(termDeadline)
+						if rem < 5*time.Second {
+							rem = 5 * time.Second
+						}
+						_, _ = h.waitTerminal(r, rem)
+					}
+
+					var contComplete, failStopped, queuedComplete int
+					var contFids []runFidelity
+					for _, r := range contRuns {
+						if r.FinalStatus == "COMPLETE" {
+							contComplete++
+						}
+						repDoc, rw, _ := h.waitReport(r, 2*time.Minute)
+						contFids = append(contFids, h.evaluateRunFidelity(r, 20.0, repDoc, rw))
+					}
+					for _, r := range failRuns {
+						if r.FinalStatus == "FAILED" || (mode == "sigterm-graceful" && r.FinalStatus == "ABORTED") {
+							failStopped++
+						}
+					}
+					var failStatuses []string
+					for _, r := range failRuns {
+						failStatuses = append(failStatuses, r.FinalStatus)
+					}
+					for _, r := range queuedRuns {
+						if r.FinalStatus == "COMPLETE" {
+							queuedComplete++
+						}
+					}
+					envV, tlSummary := sampler.stop()
+
+					// Ensure stopped/killed controller is running again and refresh ports before next rep
+					if mode == "sigterm-graceful" {
+						_ = exec.Command("docker", "start", leaderCID).Run()
+					}
+					h.restartControllersAndRefreshEndpoints()
+
+					return map[string]any{"mode": mode, "lost_leader": leaderSvc, "env": envV, "timeline_summary": tlSummary},
+						map[string]any{
+							"mode":              mode,
+							"lost_leader":       leaderSvc,
+							"takeover_s":        math.Round(takeoverS*1000) / 1000,
+							"continue_complete": contComplete,
+							"fail_stopped":      failStopped,
+							"fail_statuses":     failStatuses,
+							"queued_complete":   queuedComplete,
+							"continue_runs":     contFids,
+						}, envStatusOf(envV)
 				})
-
-				// Wait for all active & queued runs to finish within a bounded shared deadline
-				termDeadline := time.Now().Add(4 * time.Minute)
-				for _, r := range all {
-					rem := time.Until(termDeadline)
-					if rem < 5*time.Second {
-						rem = 5 * time.Second
-					}
-					_, _ = h.waitTerminal(r, rem)
-				}
-
-				var contComplete, failStopped, queuedComplete int
-				var contFids []runFidelity
-				for _, r := range contRuns {
-					if r.FinalStatus == "COMPLETE" {
-						contComplete++
-					}
-					repDoc, rw, _ := h.waitReport(r, 2*time.Minute)
-					contFids = append(contFids, h.evaluateRunFidelity(r, 20.0, repDoc, rw))
-				}
-				for _, r := range failRuns {
-					if r.FinalStatus == "FAILED" || (mode == "sigterm-graceful" && r.FinalStatus == "ABORTED") {
-						failStopped++
-					}
-				}
-				var failStatuses []string
-				for _, r := range failRuns {
-					failStatuses = append(failStatuses, r.FinalStatus)
-				}
-				for _, r := range queuedRuns {
-					if r.FinalStatus == "COMPLETE" {
-						queuedComplete++
-					}
-				}
-				envV, tlSummary := sampler.stop()
-
-				// Ensure stopped/killed controller is running again and refresh ports before next rep
-				if mode == "sigterm-graceful" {
-					_ = exec.Command("docker", "start", leaderCID).Run()
-				}
-				h.restartControllersAndRefreshEndpoints()
-
-				return map[string]any{"mode": mode, "lost_leader": leaderSvc, "env": envV, "timeline_summary": tlSummary},
-					map[string]any{
-						"mode":              mode,
-						"lost_leader":       leaderSvc,
-						"takeover_s":        math.Round(takeoverS*1000) / 1000,
-						"continue_complete": contComplete,
-						"fail_stopped":      failStopped,
-						"fail_statuses":     failStatuses,
-						"queued_complete":   queuedComplete,
-						"continue_runs":     contFids,
-					}, envStatusOf(envV)
-			})
-		}
+			}
 		})
 	}
 }

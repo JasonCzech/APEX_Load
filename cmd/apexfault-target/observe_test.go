@@ -301,9 +301,9 @@ func TestDecodeSnapshotTimingValidation(t *testing.T) {
 	}
 	for _, bad := range []string{
 		strings.Replace(string(body), `"1700000001":22`, `"1700000001":23`, 1), // sum > target_requests
-		strings.Replace(string(body), `"1700000001"`, `"0"`, 1),               // non-positive unix second
-		strings.Replace(string(body), `"p95_ms":22.5`, `"p95_ms":19.0`, 1),    // p95 < p50
-		strings.Replace(string(body), `"count":42`, `"count":43`, 1),          // count > target_requests
+		strings.Replace(string(body), `"1700000001"`, `"0"`, 1),                // non-positive unix second
+		strings.Replace(string(body), `"p95_ms":22.5`, `"p95_ms":19.0`, 1),     // p95 < p50
+		strings.Replace(string(body), `"count":42`, `"count":43`, 1),           // count > target_requests
 	} {
 		if _, err := decodeSnapshot([]byte(bad), testConfig().RunID, faultTestID, now); err == nil {
 			t.Fatalf("accepted invalid timing snapshot: %s", bad)
