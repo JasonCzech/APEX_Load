@@ -1102,6 +1102,18 @@ export interface RunArchiveManifest {
   transaction_count: number
   resource_sample_count: number
   interval_summary_count: number
+  exemplar_count?: number
+  exemplars_truncated?: boolean
+  telemetry_stage_distributions?: TelemetryStageDistribution[]
+  telemetry_validity_findings?: Array<{
+    compliant?: boolean
+    criterion?: string
+    details?: string[]
+    observed_ms?: number | null
+    status?: string
+    summary?: string
+    threshold_ms?: number
+  }>
   sla_breached?: boolean
   sla_details?: string[]
   transaction_rule_results?: TransactionSLARuleResult[]

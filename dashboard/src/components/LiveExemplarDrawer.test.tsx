@@ -74,6 +74,8 @@ describe('LiveExemplarDrawer', () => {
     mocks.api.getLiveTraceLinks.mockResolvedValue({ configured: false, traces: [{ trace_id: slow.trace_id, links: [] }, { trace_id: failed.trace_id, links: [] }] })
     await render({ transactionNames: [] })
     expect(document.body.textContent).toContain('No APM connection with a trace link is configured')
+    expect(document.body.textContent).toContain('Open monitoring')
+    expect(document.body.textContent).not.toContain('Open Monitoring')
     expect(document.querySelectorAll('.live-exemplar-links a')).toHaveLength(0)
     const later = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Later window')!
     expect(later.disabled).toBe(false)

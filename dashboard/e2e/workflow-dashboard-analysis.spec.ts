@@ -1,4 +1,4 @@
-import { test, expect, seedScript, json, idOf, login } from './support/workflow'
+import { test, expect, seedScript, seedScenario, json, idOf, login } from './support/workflow'
 import { createWorkspace, scopeQuery } from './support/workspace'
 
 test.afterEach(async ({ page }) => {
@@ -15,6 +15,7 @@ test('analysis preserves evidence gaps, saved baselines, filtered deltas and rep
   const request = page.context().request
   const workspace = await createWorkspace(request)
   const scriptId = await seedScript(request, workspace)
+  const scenarioId = await seedScenario(request, workspace, scriptId)
   const ids: string[] = []
   for (const name of ['Baseline checkout', 'Candidate checkout'])
     ids.push(
@@ -25,6 +26,7 @@ test('analysis preserves evidence gaps, saved baselines, filtered deltas and rep
               project_id: workspace.projectId,
               application_id: workspace.applicationId,
               release_id: workspace.releaseId,
+              scenario_id: scenarioId,
               name,
               duration: '1m',
               groups: [{ name: 'orders', script_id: scriptId, vusers: 10 }],
@@ -259,7 +261,7 @@ test('analysis preserves evidence gaps, saved baselines, filtered deltas and rep
       ),
     )
     .toBe(true)
-  await page.getByRole('button', { name: 'Full report', exact: true }).click()
+  await page.getByRole('link', { name: 'Full report', exact: true }).click()
   await expect(page).toHaveURL(new RegExp(`compare=${ids[0]}`))
   await expect(page).toHaveURL(/transaction=Checkout/)
   await expect(page).toHaveURL(/population=transaction/)
@@ -286,7 +288,7 @@ test('run results labels terminal samples as historical evidence', async ({ page
   await page.goto(`/#/test/${id}?${scopeQuery(workspace)}`)
   // API seeding happened after login loaded the workspace catalog.
   await page.reload()
-  await page.getByRole('tab', { name: 'Performance', exact: true }).click()
+  await page.getByRole('tab', { name: 'Workload & SLAs', exact: true }).click()
   const state = page.getByRole('region', { name: 'Retained controller sample', exact: true })
   await expect(state).toContainText('VUsers at capture')
   await expect(state).toContainText('120')
@@ -363,7 +365,7 @@ test('run results distinguishes recorded archive failure and refreshes availabil
   await expect(notice).toContainText('does not restart collection')
   await expect(notice).not.toContainText('progress is unknown')
   await expect(page.getByRole('region', { name: 'Execution outcome', exact: true })).toContainText('Execution aborted')
-  await page.getByRole('tab', { name: 'Performance', exact: true }).click()
+  await page.getByRole('tab', { name: 'Workload & SLAs', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Retained controller sample', exact: true })).toContainText('120')
   await page.setViewportSize({ width: 850, height: 1000 })
   await notice.scrollIntoViewIfNeeded()
@@ -373,7 +375,7 @@ test('run results distinguishes recorded archive failure and refreshes availabil
   await notice.getByRole('button', { name: 'Check again', exact: true }).click()
   await expect(notice).toContainText('Saved archive unavailable')
   await expect(notice).not.toContainText('Archive collection failed')
-  await expect(page.getByRole('tab', { name: 'Performance', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tab', { name: 'Workload & SLAs', exact: true })).toHaveAttribute('aria-selected', 'true')
 })
 
 test('partial archive sources remain visible beside retained measurements and terminal outcome', async ({ page }, testInfo) => {
@@ -418,7 +420,7 @@ test('partial archive sources remain visible beside retained measurements and te
   await expect(notice.getByRole('row').filter({ hasText: 'generator-1.' })).toContainText('Not collected')
   await expect(notice.getByRole('row').filter({ hasText: 'generator-0.' })).toContainText('Collected')
   await expect(notice).toContainText('does not establish complete shard history')
-  await page.getByRole('tab', { name: 'Performance', exact: true }).click()
+  await page.getByRole('tab', { name: 'Workload & SLAs', exact: true }).click()
   await expect(notice).toBeVisible()
   await expect(page.getByRole('region', { name: 'Analysis context', exact: true })).toContainText('500 samples')
   await expect(page.getByText('archive not found', { exact: true })).toHaveCount(0)

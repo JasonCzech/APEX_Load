@@ -4,7 +4,7 @@
   z-index: var(--z-modal, 220);
   display: flex;
   flex-direction: column;
-  background: var(--bg-primary, #0b0c10);
+  background: var(--bg-primary);
 }
 
 .report-toolbar {
@@ -13,8 +13,8 @@
   justify-content: space-between;
   gap: 12px;
   padding: 10px 16px;
-  background: var(--bg-secondary, #1b1e24);
-  border-bottom: 1px solid var(--border, #333);
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
 
@@ -26,13 +26,13 @@
 }
 
 .report-toolbar-title {
-  color: var(--text-primary, #f0f0f0);
+  color: var(--text-primary);
   font-size: 14px;
   font-weight: 600;
 }
 
 .report-save-status {
-  color: var(--text-muted, #9aa4b2);
+  color: var(--text-muted);
   font-size: 12px;
 }
 
@@ -63,13 +63,13 @@
 }
 
 .report-status {
-  color: var(--text-primary, #e6e6e6);
+  color: var(--text-primary);
   text-align: center;
   margin-top: 40px;
 }
 
 .report-status.report-error {
-  color: var(--danger-text, #ff9b9b);
+  color: var(--danger-text);
 }
 
 /* The printable "paper" — a self-contained light theme so the on-screen
@@ -109,7 +109,7 @@
   border-radius: 12px;
   padding: 40px 44px 48px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
-  font: 15px/1.55 "Inter", "Avenir Next", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font: 15px/1.55 var(--font-sans);
 }
 
 .report-cover {
@@ -126,7 +126,7 @@
 }
 
 .report-brand-name {
-  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  font-family: var(--font-sans);
   font-weight: 700;
   font-size: 18px;
   letter-spacing: 0.02em;
@@ -135,7 +135,7 @@
 .report-eyebrow {
   margin: 14px 0 4px;
   color: var(--accent-text);
-  font: 600 12px/1.2 "Avenir Next", "Segoe UI", sans-serif;
+  font: 600 12px/1.2 var(--font-sans);
   letter-spacing: var(--label-tracking, 0.14em);
   text-transform: var(--label-case, uppercase);
 }
@@ -143,10 +143,10 @@
 .report-title-input {
   width: 100%;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink);
-  font: 700 30px/1.15 "Avenir Next", "Segoe UI", sans-serif;
+  font: 700 30px/1.15 var(--font-sans);
   padding: 4px 6px;
   margin: 0 0 12px -6px;
 }
@@ -163,7 +163,7 @@
   flex-wrap: wrap;
   gap: 6px 24px;
   color: var(--muted);
-  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  font-family: var(--font-sans);
   font-size: 13px;
 }
 
@@ -177,14 +177,14 @@
   align-items: center;
   gap: 8px;
   margin-top: 12px;
-  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  font-family: var(--font-sans);
   font-size: 13px;
   color: var(--muted);
 }
 
 .report-prepared-by input {
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   padding: 5px 8px;
   font-size: 13px;
   color: var(--ink);
@@ -209,7 +209,7 @@
 .report-metric-label {
   display: block;
   color: var(--muted);
-  font: 600 10px/1.2 "Avenir Next", "Segoe UI", sans-serif;
+  font: 600 10px/1.2 var(--font-sans);
   letter-spacing: var(--label-tracking, 0.08em);
   text-transform: var(--label-case, uppercase);
 }
@@ -217,7 +217,7 @@
 .report-metric-value {
   display: block;
   margin-top: 8px;
-  font: 700 22px/1.1 "Avenir Next", "Segoe UI", sans-serif;
+  font: 700 22px/1.1 var(--font-sans);
 }
 
 .report-metric.tone-ok .report-metric-value {
@@ -238,16 +238,16 @@
 
 .report-section h2 {
   margin: 0 0 12px;
-  font: 600 19px/1.2 "Avenir Next", "Segoe UI", sans-serif;
+  font: 600 19px/1.2 var(--font-sans);
 }
 
 .report-narrative,
 .report-comment textarea {
   width: 100%;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   padding: 12px 14px;
-  font: 15px/1.55 "Inter", "Avenir Next", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font: 15px/1.55 var(--font-sans);
   color: var(--ink);
   background: #fff;
   resize: vertical;
@@ -268,7 +268,7 @@
   display: block;
   margin-bottom: 6px;
   color: var(--muted);
-  font: 600 11px/1.2 "Avenir Next", "Segoe UI", sans-serif;
+  font: 600 11px/1.2 var(--font-sans);
   letter-spacing: var(--label-tracking, 0.08em);
   text-transform: var(--label-case, uppercase);
 }
@@ -288,7 +288,7 @@
   border: 1px solid var(--line);
   border-radius: 10px;
   background: #fff;
-  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  font-family: var(--font-sans);
 }
 
 .report-notes-source-list {
@@ -362,7 +362,7 @@
   --bg-card: #fff;
   --bg-primary: #ffffff;
   --accent: #0f766e;
-  font: 13px/1.5 "Avenir Next", "Segoe UI", sans-serif;
+  font: 13px/1.5 var(--font-sans);
 }
 
 .report-note-source-actions {
@@ -396,14 +396,14 @@
 }
 
 .report-chart-card figcaption {
-  font: 600 13px/1.2 "Avenir Next", "Segoe UI", sans-serif;
+  font: 600 13px/1.2 var(--font-sans);
   color: var(--ink, var(--text-primary));
   margin-bottom: 8px;
 }
 
 /* Explains a chart's colour encoding so the highlight is never colour-alone. */
 .report-chart-note {
-  font: 400 11px/1.4 "Avenir Next", "Segoe UI", sans-serif;
+  font: 400 11px/1.4 var(--font-sans);
   color: var(--muted, var(--text-secondary));
   margin: -4px 0 8px;
 }
@@ -419,7 +419,7 @@
   border: 1px solid var(--line);
   border-radius: 10px;
   overflow: hidden;
-  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  font-family: var(--font-sans);
   font-size: 13px;
 }
 
@@ -493,16 +493,16 @@
   padding-top: 14px;
   border-top: 1px solid var(--line);
   color: var(--muted);
-  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  font-family: var(--font-sans);
   font-size: 12px;
 }
 
 .report-select {
   width: 100%;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   padding: 10px 12px;
-  font: 14px/1.4 "Avenir Next", "Segoe UI", sans-serif;
+  font: 14px/1.4 var(--font-sans);
   color: var(--ink);
   background: #fff;
 }
@@ -527,7 +527,7 @@
 }
 
 .report-finding-id {
-  font: 700 12px/1 "IBM Plex Mono", "SF Mono", Menlo, monospace;
+  font: 700 12px/1 var(--font-mono);
   color: var(--accent-text);
   white-space: nowrap;
 }
@@ -535,9 +535,9 @@
 .report-finding-title {
   flex: 1;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   padding: 8px 10px;
-  font: 600 14px/1.3 "Avenir Next", "Segoe UI", sans-serif;
+  font: 600 14px/1.3 var(--font-sans);
   color: var(--ink);
   background: #fff;
 }

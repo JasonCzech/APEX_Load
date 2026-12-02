@@ -1,5 +1,11 @@
 import type { WorkspaceHelpTopic } from './ux/WorkspaceCompanionRail'
 
+export interface ResultsHelpOptions {
+  canOpenAdminSettingsPage?: boolean
+}
+
+const RETENTION_SETTINGS_HREF = '#/settings?setting=retention'
+
 export const RESULTS_DEFAULT_HELP_TOPIC: WorkspaceHelpTopic = {
   id: 'default',
   eyebrow: 'Results archive',
@@ -12,9 +18,13 @@ export const RESULTS_DEFAULT_HELP_TOPIC: WorkspaceHelpTopic = {
     'Double-click a local run row or click View results to open the full run report.',
   ],
   relatedLinks: [
+    { label: 'Release trends', href: '#/dashboard' },
+    { label: 'Command Center', href: '#/command-center' },
+    { label: 'Test schedules', href: '#/schedules' },
     { label: 'Scenario library', href: '#/tests' },
     { label: 'Script library', href: '#/scripts' },
     { label: 'Repository', href: '#/repository' },
+    { label: 'Archive retention', href: RETENTION_SETTINGS_HREF, allowed: false },
   ],
   docsHref: '#/docs?guide=user-guide&article=results',
   docsLabel: 'Open results guide',
@@ -37,6 +47,9 @@ const RESULTS_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     title: 'Started from date',
     summary:
       'Show runs that started on or after midnight of the selected local calendar date.',
+    relatedLinks: [
+      { label: 'Test schedules', href: '#/schedules' },
+    ],
   },
   'to-date': {
     id: 'to-date',
@@ -44,6 +57,9 @@ const RESULTS_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     title: 'Started through date',
     summary:
       'Include runs starting through the end of the selected local calendar date.',
+    relatedLinks: [
+      { label: 'Test schedules', href: '#/schedules' },
+    ],
   },
   'release-filter': {
     id: 'release-filter',
@@ -51,6 +67,9 @@ const RESULTS_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     title: 'Associated release',
     summary:
       'Filter runs across releases in the active application, including unassigned runs or mapped remote releases.',
+    relatedLinks: [
+      { label: 'Release trends', href: '#/dashboard' },
+    ],
   },
   'status-filter': {
     id: 'status-filter',
@@ -58,6 +77,9 @@ const RESULTS_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     title: 'Lifecycle status filter',
     summary:
       'Filter by execution outcome: Complete, Stopped by operator, Failed, or Aborted.',
+    relatedLinks: [
+      { label: 'Command Center', href: '#/command-center' },
+    ],
   },
   'archive-filter': {
     id: 'archive-filter',
@@ -65,6 +87,19 @@ const RESULTS_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     title: 'Archive state filter',
     summary:
       'Separate runs whose compressed result archive is finalized from runs without an archive ready.',
+    relatedLinks: [
+      { label: 'Archive retention', href: RETENTION_SETTINGS_HREF, allowed: false },
+    ],
+  },
+  'baseline-filter': {
+    id: 'baseline-filter',
+    eyebrow: 'Filter',
+    title: 'Pinned baseline filter',
+    summary:
+      'Narrow the catalog to runs pinned as reference baselines for regression and release-readiness comparisons.',
+    relatedLinks: [
+      { label: 'Release trends', href: '#/dashboard' },
+    ],
   },
   'source-filter': {
     id: 'source-filter',
@@ -72,6 +107,41 @@ const RESULTS_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     title: 'Workspace source',
     summary:
       'Inspect results recorded on this controller, results from a connected remote workspace, or both combined.',
+  },
+  'compare-baseline': {
+    id: 'compare-baseline',
+    eyebrow: 'Comparison',
+    title: 'Baseline run reference',
+    summary:
+      'Choose which selected run anchors all side-by-side deltas. A pinned baseline is selected automatically when present; otherwise the oldest run starts as the reference.',
+    points: [
+      'Open in baseline comparison hands off the newest non-baseline run as the candidate against up to five selected baselines.',
+    ],
+  },
+  'compare-population': {
+    id: 'compare-population',
+    eyebrow: 'Comparison',
+    title: 'Measurement population',
+    summary:
+      'Switch between named transactions and individual protocol requests or actions so runs are compared on identical measurement boundaries.',
+  },
+  'compare-action': {
+    id: 'compare-action',
+    eyebrow: 'Comparison',
+    title: 'Transaction or action scope',
+    summary:
+      'Filter comparison cards, summary curves, and CSV exports to a single shared transaction or request across every selected run.',
+  },
+  'compare-summary-curves': {
+    id: 'compare-summary-curves',
+    eyebrow: 'Comparison',
+    title: 'Archived summary curves',
+    summary:
+      'Overlays interval summary series across compared runs using elapsed run clock (or representative sample order when timestamps are absent).',
+    points: [
+      'Each run uses up to 5,000 representative samples so multi-run overlays stay responsive.',
+      'Select TPS, ART, percentiles, Errors, or SLA misses to update both the curve and the side-by-side delta matrix below.',
+    ],
   },
   'col-source': {
     id: 'col-source',
@@ -96,6 +166,9 @@ const RESULTS_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     points: [
       'A run marked Complete can still violate SLA latency or error budgets — inspect the verdict in Details before treating it as passing.',
       'Stopped by operator indicates a deliberate manual stop rather than an engine crash.',
+    ],
+    relatedLinks: [
+      { label: 'Command Center', href: '#/command-center' },
     ],
     docsHref: '#/docs?guide=user-guide&article=results',
   },
@@ -148,10 +221,24 @@ const RESULTS_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
       'Raw archive row counts include both request samples and wrapping transactions, so row counts exceed transaction counts.',
       'Only archived local runs with ready evidence can be pinned as a Baseline or included in cross-run comparisons.',
     ],
+    relatedLinks: [
+      { label: 'Archive retention', href: RETENTION_SETTINGS_HREF, allowed: false },
+    ],
   },
 }
 
-export function getResultsHelpTopic(topicId?: string | null): WorkspaceHelpTopic {
-  if (!topicId) return RESULTS_DEFAULT_HELP_TOPIC
-  return RESULTS_HELP_TOPICS[topicId] ?? RESULTS_DEFAULT_HELP_TOPIC
+function applyResultsHelpAccess(topic: WorkspaceHelpTopic, options?: ResultsHelpOptions): WorkspaceHelpTopic {
+  if (!topic.relatedLinks?.some(link => link.href === RETENTION_SETTINGS_HREF)) return topic
+  const allowRetention = Boolean(options?.canOpenAdminSettingsPage)
+  return {
+    ...topic,
+    relatedLinks: topic.relatedLinks.map(link => (
+      link.href === RETENTION_SETTINGS_HREF ? { ...link, allowed: allowRetention } : link
+    )),
+  }
+}
+
+export function getResultsHelpTopic(topicId?: string | null, options?: ResultsHelpOptions): WorkspaceHelpTopic {
+  const base = topicId ? (RESULTS_HELP_TOPICS[topicId] ?? RESULTS_DEFAULT_HELP_TOPIC) : RESULTS_DEFAULT_HELP_TOPIC
+  return applyResultsHelpAccess(base, options)
 }

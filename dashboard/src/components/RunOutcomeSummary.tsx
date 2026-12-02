@@ -49,7 +49,7 @@ export default function RunOutcomeSummary({ report, showPopulations = true, show
         <dd>{versionMixHeadline(versionMix) || 'No HTTP version was observed'}</dd>
         {(versionMix.upgrade_eligible ?? 0) > 0 && <dd>Fell back to TCP: {ratioText(versionMix.fallback_ratio, 'upgrade-eligible auto+h3 actions')}</dd>}
         {(versionMix.quic_attempted ?? 0) > 0 && <dd>QUIC failures: {ratioText(versionMix.quic_failure_ratio, 'QUIC attempts')}</dd>}
-        {versionMix.finding && <dd role="note">Protocol Mix: above the expected ratio. See Diagnostics.</dd>}
+        {versionMix.finding && <dd role="note">Protocol mix: above the expected ratio. See Diagnostics.</dd>}
       </div>}
       {(rootCause || validity) && <div className="run-outcome-root-cause" data-tone={rootCause?.tone}>
         <dt>{rootCause ? 'Root cause' : 'Run validity'}</dt>

@@ -98,6 +98,7 @@ describe('TestNotesDialog', () => {
 
     const dialog = container.querySelector<HTMLElement>('[role="dialog"]')
     expect(dialog?.getAttribute('aria-modal')).toBe('true')
+    expect(dialog?.className).toContain('ux-modal-dialog--md')
     expect(document.getElementById(dialog?.getAttribute('aria-labelledby') || '')?.textContent).toBe('Run notes')
     expect(document.getElementById(dialog?.getAttribute('aria-describedby') || '')?.textContent).toBe('Checkout Run')
     expect(document.activeElement).toBe(button('Close'))
@@ -114,7 +115,7 @@ describe('TestNotesDialog', () => {
 
     await renderDialog()
 
-    await click(button('New Note'))
+    await click(button('New note'))
     setField(container.querySelector('textarea'), '# New note\n\n- one')
     await click(button('Save'))
     await flush()
@@ -168,6 +169,38 @@ describe('TestNotesDialog', () => {
     await click(button('Close'))
 
     expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('marks the modal busy and blocks closing while saving or deleting', async () => {
+    const onClose = vi.fn()
+    let resolveSave!: (value: ReturnType<typeof note>) => void
+    apiMock.listTestNotes.mockResolvedValue({
+      test_id: 'test-1',
+      notes: [],
+    })
+    apiMock.createTestNote.mockImplementation(() => new Promise(resolve => {
+      resolveSave = resolve
+    }))
+
+    await renderDialog(onClose)
+    setField(container.querySelector('textarea'), 'Pending save')
+    await click(button('Save'))
+
+    const dialog = container.querySelector<HTMLElement>('[role="dialog"]')
+    expect(dialog?.getAttribute('aria-busy')).toBe('true')
+    expect((button('Close') as HTMLButtonElement).disabled).toBe(true)
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(onClose).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveSave(note('note-1', 'Pending save'))
+    })
+    await flush()
+    expect(dialog?.getAttribute('aria-busy')).toBeNull()
+    expect((button('Close') as HTMLButtonElement).disabled).toBe(false)
   })
 
   async function renderDialog(onClose = () => {}) {

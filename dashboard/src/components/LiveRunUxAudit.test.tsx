@@ -201,8 +201,8 @@ describe('Live run UX audit panels and deep links', () => {
     })
 
     await act(async () => {
-      Array.from(container.querySelectorAll('button')).find(btn => btn.textContent === 'scen-1')?.click()
-      Array.from(container.querySelectorAll('button')).find(btn => btn.textContent === 'Checkout Script')?.click()
+      Array.from(container.querySelectorAll<HTMLElement>('a, button')).find(el => el.textContent === 'scen-1')?.click()
+      Array.from(container.querySelectorAll<HTMLElement>('a, button')).find(el => el.textContent === 'Checkout Script')?.click()
     })
     expect(onOpenScenario).toHaveBeenCalledWith('scen-1', 'proj-1')
     expect(onEditScript).toHaveBeenCalledWith('scr-1', 'proj-1')

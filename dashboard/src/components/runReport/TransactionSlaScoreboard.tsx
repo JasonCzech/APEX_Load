@@ -1,13 +1,19 @@
 import { useMemo, useRef, useState } from 'react'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 
-import type { RunArchiveActionStats, RunArchiveSLARow, TransactionEvent } from '../../types'
+import type {
+  RunArchiveActionStats,
+  RunArchiveSLARow,
+  TransactionEvent,
+  TransactionResponseTimeSLAResult,
+} from '../../types'
 import { formatMs, formatMsValue, formatNumber, formatPct } from './runReportModel'
 import { MISSING_VALUE, type MetricPopulation } from './reportPresentation'
 import { formatDateTime } from '../../utils/dateTime'
 import { formatFixed } from '../../utils/numberFormat'
 import PercentileQualityMark from '../PercentileQualityMark'
 import { formatTransactionSlaSourceLabel } from '../testExecutionChartModel'
+import FieldHelpTip from '../ux/FieldHelpTip'
 
 type SortKey = 'name' | 'volume' | 'avg' | 'p50' | 'p90' | 'p95' | 'p99' | 'errors' | 'error' | 'result'
 type SortDir = 'asc' | 'desc'
@@ -15,17 +21,21 @@ type SortDir = 'asc' | 'desc'
 interface Props {
   rows: RunArchiveSLARow[]
   actionsStats?: Record<string, RunArchiveActionStats>
+  responseTimeSlaResults?: TransactionResponseTimeSLAResult[]
   population?: MetricPopulation
   selectedAction?: string
   drilldownTransactions?: TransactionEvent[]
   loadingTransactions?: boolean
+  hideDrilldown?: boolean
   reportFocus?: string
-  onSelectAction?: (action: string) => void
+  onSelectAction?: (action: string, group?: string) => void
 }
 
 type ScoreboardItem = RunArchiveSLARow & {
   avg_ms?: number
   errors?: number
+  missed_pct?: number
+  group_name?: string
 }
 
 const RESULT_FILTERS = ['all', 'fail', 'warn', 'pass', 'not_observed', 'na'] as const
@@ -84,21 +94,38 @@ function SortableTh({ label, sortKey, activeKey, direction, onSort }: {
 function ScoreboardRow({
   row,
   showResponseTimeColumns,
+  showMissedColumn,
   selected,
   onSelect,
 }: {
   row: ScoreboardItem
   showResponseTimeColumns: boolean
+  showMissedColumn: boolean
   selected?: boolean
-  onSelect?: (action: string) => void
+  onSelect?: (action: string, group?: string) => void
 }) {
   const targetMs = row.response_time_sla_ms ?? (row.has_sla ? row.sla_ms : undefined)
   const requiredPct = row.response_time_sla_required_met_pct
   const sourceLabel = formatTransactionSlaSourceLabel(row.response_time_sla_threshold_source)
   const isNotObserved = row.result_kind === 'not_observed'
   return (
-    <tr className={selected ? 'selected' : ''} onClick={() => onSelect?.(row.name)}>
-      <td>{row.name}</td>
+    <tr className={selected ? 'selected' : ''} onClick={() => (row.group_name !== undefined ? onSelect?.(row.name, row.group_name) : onSelect?.(row.name))}>
+      <td className="tx-name">
+        {onSelect ? (
+          <button
+            type="button"
+            className="transaction-sla-select"
+            aria-pressed={Boolean(selected)}
+            onClick={event => {
+              event.stopPropagation()
+              if (row.group_name !== undefined) onSelect(row.name, row.group_name)
+              else onSelect(row.name)
+            }}
+          >
+            {row.name}
+          </button>
+        ) : row.name}
+      </td>
       <td>{formatNumber(row.volume, 0)}</td>
       <td>{formatMsValue(isNotObserved ? undefined : row.avg_ms)}</td>
       <td>{formatMsValue(isNotObserved ? undefined : row.min_ms)}</td>
@@ -111,6 +138,9 @@ function ScoreboardRow({
       {showResponseTimeColumns && (
         <>
           <td>{requiredPct !== undefined ? `${requiredPct % 1 === 0 ? requiredPct : formatFixed(requiredPct, 2)}%` : MISSING_VALUE}</td>
+          {showMissedColumn && (
+            <td>{isNotObserved || row.missed_pct === undefined ? MISSING_VALUE : `${formatFixed(row.missed_pct, 2)}%`}</td>
+          )}
           <td>{sourceLabel ?? MISSING_VALUE}</td>
         </>
       )}
@@ -125,10 +155,12 @@ function ScoreboardRow({
 export default function TransactionSlaScoreboard({
   rows,
   actionsStats,
+  responseTimeSlaResults,
   population = 'transaction',
   selectedAction,
   drilldownTransactions = [],
   loadingTransactions,
+  hideDrilldown = false,
   reportFocus,
   onSelectAction,
 }: Props) {
@@ -137,6 +169,18 @@ export default function TransactionSlaScoreboard({
   const [sortKey, setSortKey] = useState<SortKey>(population === 'transaction' ? 'result' : 'volume')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
   const tableWrapRef = useRef<HTMLDivElement | null>(null)
+
+  const rtByName = useMemo(() => {
+    const map = new Map<string, TransactionResponseTimeSLAResult>()
+    for (const item of responseTimeSlaResults ?? []) {
+      if (!item.transaction) continue
+      const existing = map.get(item.transaction)
+      if (!existing || item.status === 'fail' || (existing.status !== 'fail' && item.missed_pct > existing.missed_pct)) {
+        map.set(item.transaction, item)
+      }
+    }
+    return map
+  }, [responseTimeSlaResults])
 
   const combinedRows = useMemo<ScoreboardItem[]>(() => {
     if ((population === 'action' || (population !== 'transaction' && rows.length === 0)) && actionsStats) {
@@ -158,15 +202,50 @@ export default function TransactionSlaScoreboard({
         result: 'N/A',
       }))
     }
+    if (rows.length === 0 && population === 'transaction' && (responseTimeSlaResults?.length ?? 0) > 0) {
+      return (responseTimeSlaResults ?? []).map(rt => {
+        const stats = actionsStats?.[rt.transaction]
+        const resultKind = rt.status === 'fail' ? 'fail' : rt.status === 'not_observed' ? 'not_observed' : rt.status === 'pass' ? 'pass' : 'na'
+        return {
+          name: rt.transaction || 'No named transaction observed',
+          group_name: rt.group,
+          volume: stats?.transactions ?? rt.eligible_success_count,
+          avg_ms: stats?.avg_response_ms,
+          min_ms: stats?.min_response_ms,
+          p50_ms: stats?.p50_ms,
+          p90_ms: stats?.p90_ms,
+          p95_ms: stats?.p95_ms ?? 0,
+          p99_ms: stats?.p99_ms,
+          max_ms: stats?.max_response_ms,
+          percentile_quality: stats?.percentile_quality,
+          errors: stats?.errors ?? rt.excluded_error_count,
+          error_pct: stats?.error_pct ?? 0,
+          has_sla: true,
+          sla_ms: rt.threshold_ms,
+          response_time_sla_ms: rt.threshold_ms,
+          response_time_sla_required_met_pct: rt.required_met_pct > 0 ? rt.required_met_pct : 95,
+          response_time_sla_threshold_source: rt.threshold_source,
+          missed_pct: rt.missed_pct,
+          result_kind: resultKind,
+          result: resultLabel(resultKind),
+        }
+      })
+    }
     return rows.map(row => {
       const stats = actionsStats?.[row.name]
+      const rt = rtByName.get(row.name)
       return {
         ...row,
+        group_name: rt?.group,
         avg_ms: stats?.avg_response_ms,
         errors: stats?.errors,
+        response_time_sla_ms: row.response_time_sla_ms ?? rt?.threshold_ms,
+        response_time_sla_required_met_pct: row.response_time_sla_required_met_pct ?? (rt ? (rt.required_met_pct > 0 ? rt.required_met_pct : 95) : undefined),
+        response_time_sla_threshold_source: row.response_time_sla_threshold_source ?? rt?.threshold_source,
+        missed_pct: rt?.missed_pct ?? (row.response_time_sla_met_pct !== undefined ? Math.max(0, 100 - row.response_time_sla_met_pct) : undefined),
       }
     })
-  }, [actionsStats, population, rows])
+  }, [actionsStats, population, responseTimeSlaResults, rows, rtByName])
 
   const isActionPopulation = population === 'action'
   const effectiveSortKey: SortKey = isActionPopulation && sortKey === 'result' ? 'volume' : sortKey
@@ -187,15 +266,21 @@ export default function TransactionSlaScoreboard({
     overscan: 10,
   })
   const showResponseTimeColumns = useMemo(
-    () => rows.some(
+    () => combinedRows.some(
       row =>
         row.response_time_sla_ms !== undefined
         || row.response_time_sla_required_met_pct !== undefined
         || Boolean(row.response_time_sla_threshold_source),
     ),
-    [rows],
+    [combinedRows],
   )
-  const colCount = !isActionPopulation && showResponseTimeColumns ? 15 : 13
+  const showMissedColumn = useMemo(
+    () => showResponseTimeColumns && Boolean(responseTimeSlaResults && responseTimeSlaResults.length > 0),
+    [responseTimeSlaResults, showResponseTimeColumns],
+  )
+  const colCount = !isActionPopulation && showResponseTimeColumns
+    ? (showMissedColumn ? 16 : 15)
+    : 13
   const virtualRows = rowVirtualizer.getVirtualItems()
   const virtualTotalSize = rowVirtualizer.getTotalSize()
   const virtualPaddingTop = virtualRows.length > 0 ? virtualRows[0].start : 0
@@ -218,7 +303,7 @@ export default function TransactionSlaScoreboard({
 
   if (combinedRows.length === 0) {
     return (
-      <section className="run-report-panel" data-report-focus={reportFocus}>
+      <section className="run-report-panel" aria-label={headingTitle} data-report-focus={reportFocus} data-help-topic="sla-scoreboard">
         <h2>{headingTitle}</h2>
         <p>No {itemNoun} samples are available for this run.</p>
       </section>
@@ -226,10 +311,17 @@ export default function TransactionSlaScoreboard({
   }
 
   return (
-    <section className="run-report-panel run-report-scoreboard" data-report-focus={reportFocus}>
+    <section className="run-report-panel run-report-scoreboard" aria-label={headingTitle} data-report-focus={reportFocus} data-help-topic="sla-scoreboard">
       <div className="run-report-section-heading">
         <div>
-          <h2>{headingTitle}</h2>
+          <div className="field-label-with-help">
+            <h2>{headingTitle}</h2>
+            {!isActionPopulation && showResponseTimeColumns && (
+              <FieldHelpTip label="About SLA compliance evaluation">
+                Response-time SLA compliance evaluates successful named transactions against each threshold; technical failures are counted in Errors and Error rate.
+              </FieldHelpTip>
+            )}
+          </div>
           <p>{filteredRows.length} of {combinedRows.length} {itemNoun} shown</p>
         </div>
         <div className="run-report-table-controls">
@@ -258,6 +350,7 @@ export default function TransactionSlaScoreboard({
               {!isActionPopulation && showResponseTimeColumns && (
                 <>
                   <th scope="col">Must meet</th>
+                  {showMissedColumn && <th scope="col">Missed (%)</th>}
                   <th scope="col">Source</th>
                 </>
               )}
@@ -273,6 +366,7 @@ export default function TransactionSlaScoreboard({
                 key={row.name}
                 row={row}
                 showResponseTimeColumns={!isActionPopulation && showResponseTimeColumns}
+                showMissedColumn={!isActionPopulation && showMissedColumn}
                 selected={selectedAction === row.name}
                 onSelect={onSelectAction}
               />
@@ -281,14 +375,7 @@ export default function TransactionSlaScoreboard({
           </tbody>
         </table>
       </div>
-      {/*
-        The screen-reader mirror renders every filtered row, so it is only worth
-        it for small sets: when the visible table is virtualized (large set) this
-        full hidden table would rebuild O(n) DOM nodes on every filter keystroke,
-        negating the virtualization it sits beside. For large sets the virtualized
-        table's own rows carry the accessible content.
-      */}
-      {!virtualizeRows && (
+      {virtualizeRows && (
         <table className="sr-only" aria-label="Complete transaction SLA scoreboard">
           <tbody>
             {filteredRows.map(row => (
@@ -301,24 +388,26 @@ export default function TransactionSlaScoreboard({
           </tbody>
         </table>
       )}
-      <div className="run-report-drilldown">
-        <h3>{selectedAction || 'Select a transaction'}</h3>
-        {loadingTransactions ? (
-          <p role="status">Loading drill-down…</p>
-        ) : selectedAction && drilldownTransactions.length > 0 ? (
-          <ul>
-            {drilldownTransactions.slice(0, 5).map((event, index) => (
-              <li key={`${event.timestamp}-${event.duration_ms}-${index}`}>
-                <span>{formatDateTime(event.timestamp, { seconds: true })}</span>
-                <strong>{formatMs(event.duration_ms)}</strong>
-                <em>{event.success ? 'ok' : event.error_message || 'error'}</em>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>Drill-down samples appear here after selecting a transaction.</p>
-        )}
-      </div>
+      {!hideDrilldown && (
+        <div className="run-report-drilldown">
+          <h3>{selectedAction || 'Select a transaction'}</h3>
+          {loadingTransactions ? (
+            <p role="status">Loading drill-down…</p>
+          ) : selectedAction && drilldownTransactions.length > 0 ? (
+            <ul>
+              {drilldownTransactions.slice(0, 5).map((event, index) => (
+                <li key={`${event.timestamp}-${event.duration_ms}-${index}`}>
+                  <span>{formatDateTime(event.timestamp, { seconds: true })}</span>
+                  <strong>{formatMs(event.duration_ms)}</strong>
+                  <em>{event.success ? 'ok' : event.error_message || 'error'}</em>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>Drill-down samples appear here after selecting a transaction.</p>
+          )}
+        </div>
+      )}
     </section>
   )
 }

@@ -27,6 +27,7 @@ const (
 	defaultRunDatasetImportMaxBytes    = int64(512 << 20)
 	runDatasetMultipartOverheadBytes   = int64(32 << 20)
 	runDatasetImportMaxBodyBytes       = defaultRunDatasetImportMaxBytes + runDatasetMultipartOverheadBytes
+	maxRunDatasetEnvelopeBytes         = int64(256 << 20)
 	maxRunDatasetEntries               = 4_096
 	maxRunDatasetCentralDirectoryBytes = 8 << 20
 	maxRunDatasetEntryNameBytes        = 1 << 10
@@ -35,7 +36,7 @@ const (
 )
 
 func runDatasetImportAccess() accessRequirement {
-	req := withServiceAccountScope(editorImportAccess(resolveProjectIDFromQuery, runDatasetImportMaxBodyBytes), "results:write")
+	req := withServiceAccountScope(editorImportAccess(resolveProjectIDFromQuery, runDatasetImportRequestMaxBodyBytes()), "results:write")
 	req.NonMultipartMaxBodyBytes = defaultMaxRequestBodyBytes
 	return req
 }
@@ -63,6 +64,10 @@ func runDatasetImportRequestMaxBodyBytes() int64 {
 func runDatasetImportMaxUncompressedBytes(uploadLimit int64) int64 {
 	if uploadLimit <= 0 {
 		uploadLimit = defaultRunDatasetImportMaxBytes
+	}
+	const maxInt64 = int64(^uint64(0) >> 1)
+	if uploadLimit > maxInt64/4 {
+		return maxInt64
 	}
 	limit := uploadLimit * 4
 	if limit < 16<<20 {
@@ -358,13 +363,13 @@ func (s *Server) importRunDatasetZip(r *http.Request, upload *runDatasetUploadIn
 		return nil, http.StatusBadRequest, err
 	}
 
-	envelope, envelopeFormat, err := consumeRunDatasetEnvelope(stagingDir)
+	envelope, envelopeFormat, err := consumeRunDatasetEnvelope(stagingDir, runDatasetEnvelopeMaxBytes(maxUncompressed))
 	if err != nil {
 		return nil, http.StatusBadRequest, err
 	}
 
 	manifestPath := filepath.Join(stagingDir, runArchiveManifestFileName)
-	rawOriginalManifest, err := readLocalFileLimitedContext(r.Context(), manifestPath, maxArchiveManifestDownloadBytes)
+	rawOriginalManifest, err := readStagingArchiveJSONLimited(r.Context(), manifestPath, runArchiveManifestFileName, maxArchiveManifestDownloadBytes)
 	if err != nil {
 		return nil, http.StatusBadRequest, fmt.Errorf("read %s: %w", runArchiveManifestFileName, err)
 	}
@@ -695,7 +700,35 @@ func extractRunDatasetZip(zipPath, destination string, maxBytes int64) error {
 	return nil
 }
 
-func consumeRunDatasetEnvelope(stagingDir string) (*RunDatasetEnvelope, string, error) {
+func runDatasetEnvelopeMaxBytes(maxUncompressed int64) int64 {
+	limit := maxRunDatasetEnvelopeBytes
+	if maxUncompressed > 0 && maxUncompressed < limit {
+		limit = maxUncompressed
+	}
+	return limit
+}
+
+func readStagingArchiveJSONLimited(ctx context.Context, targetPath, logicalName string, limit int64) ([]byte, error) {
+	info, err := os.Lstat(targetPath)
+	if err == nil && info.Mode().IsRegular() && info.Size() > limit {
+		return nil, fmt.Errorf("archive entry %s (%d bytes) exceeds %d bytes", logicalName, info.Size(), limit)
+	}
+	data, err := readLocalFileLimitedContext(ctx, targetPath, limit)
+	if err != nil {
+		// Replace temp staging paths so client-facing errors name the archive entry rather than /[REDACTED].json.
+		replaced := strings.ReplaceAll(err.Error(), targetPath, logicalName)
+		if replaced != err.Error() {
+			return nil, errors.New(replaced)
+		}
+		return nil, err
+	}
+	return data, nil
+}
+
+func consumeRunDatasetEnvelope(stagingDir string, maxEnvelopeBytes int64) (*RunDatasetEnvelope, string, error) {
+	if maxEnvelopeBytes <= 0 {
+		maxEnvelopeBytes = maxRunDatasetEnvelopeBytes
+	}
 	datasetPath := filepath.Join(stagingDir, runDatasetFileName)
 	info, err := os.Lstat(datasetPath)
 	if err != nil {
@@ -707,7 +740,7 @@ func consumeRunDatasetEnvelope(stagingDir string) (*RunDatasetEnvelope, string, 
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 		return nil, "", fmt.Errorf("%s must be a regular file", runDatasetFileName)
 	}
-	raw, err := readLocalFileLimitedContext(context.Background(), datasetPath, maxArchiveManifestDownloadBytes)
+	raw, err := readStagingArchiveJSONLimited(context.Background(), datasetPath, runDatasetFileName, maxEnvelopeBytes)
 	if err != nil {
 		return nil, "", fmt.Errorf("read %s: %w", runDatasetFileName, err)
 	}
@@ -1188,7 +1221,7 @@ func rebindImportedTelemetryEvidenceFiles(stagingDir string, manifest *RunArchiv
 		} else if err != nil {
 			return err
 		}
-		data, err := readLocalFileLimitedContext(context.Background(), target, maxArchiveManifestDownloadBytes)
+		data, err := readStagingArchiveJSONLimited(context.Background(), target, name, maxArchiveManifestDownloadBytes)
 		if err != nil {
 			return err
 		}
@@ -1225,7 +1258,7 @@ func rebindImportedTestManifestFile(stagingDir string, manifest *RunArchiveManif
 	} else if err != nil {
 		return err
 	}
-	data, err := readLocalFileLimitedContext(context.Background(), target, maxArchiveManifestDownloadBytes)
+	data, err := readStagingArchiveJSONLimited(context.Background(), target, name, maxArchiveManifestDownloadBytes)
 	if err != nil {
 		return err
 	}

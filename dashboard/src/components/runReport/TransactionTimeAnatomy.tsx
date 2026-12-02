@@ -62,6 +62,8 @@ interface Props {
   lens: ReportLens
   /** Opens a representative's iteration in the iteration replay. */
   onOpenIteration?: (target: IterationReplayTarget) => void
+  hideInlineRowPane?: boolean
+  onInspectRequest?: (transactionName: string, row: RunArchiveAnatomyRequest | null) => void
 }
 
 function readStoredStatistic(): AggregateStatistic | null {
@@ -149,7 +151,7 @@ export function StatisticRadios({ value, onChange }: { value: AggregateStatistic
 }
 
 /** R1-R3 for business transactions: where each transaction's time goes. */
-export default function TransactionTimeAnatomy({ testId, anatomy, selectedName, onSelectName, lens, onOpenIteration }: Props) {
+export default function TransactionTimeAnatomy({ testId, anatomy, selectedName, onSelectName, lens, onOpenIteration, hideInlineRowPane = false, onInspectRequest }: Props) {
   const headingId = useId()
   const pickerId = useId()
   const [pickedName, setPickedName] = useState<string | null>(null)
@@ -218,6 +220,15 @@ export default function TransactionTimeAnatomy({ testId, anatomy, selectedName, 
 
   // Always mounted, so a screen reader is already watching it when the text changes.
   const liveRegion = <div className="sr-only" aria-live="polite" aria-atomic="true">{announce ? anatomyAnnouncement(entry) : ''}</div>
+  const selectedRow = entry
+    ? (selectedRowKey === 'other-requests' ? entry.other_requests : entry.requests.find(row => row.key === selectedRowKey))
+    : undefined
+  const onInspectRequestRef = useRef(onInspectRequest)
+  onInspectRequestRef.current = onInspectRequest
+  useEffect(() => {
+    if (!entry || !onInspectRequestRef.current) return
+    onInspectRequestRef.current(entry.name, selectedRow ?? null)
+  }, [entry, selectedRow])
 
   if (!entry) {
     return <section className="run-report-panel run-report-time-anatomy" data-report-focus="time-anatomy" aria-labelledby={headingId}>
@@ -233,7 +244,6 @@ export default function TransactionTimeAnatomy({ testId, anatomy, selectedName, 
     : transactions
   const showSelectionNote = Boolean(selectedName) && !matchedSelection && !picked
   const joined = entry.joined_instances > 0
-  const selectedRow = selectedRowKey === 'other-requests' ? entry.other_requests : entry.requests.find(row => row.key === selectedRowKey)
   const notices = truncationNotices(anatomy, entry)
   const coverage = coverageNotices(anatomy, lens)
   const clamped = lens !== 'executive' ? clampedNotice(anatomy) : null
@@ -242,7 +252,7 @@ export default function TransactionTimeAnatomy({ testId, anatomy, selectedName, 
   const durationQuality = entry.duration.percentile_quality
 
   return (
-    <section className="run-report-panel run-report-time-anatomy" data-report-focus="time-anatomy" aria-labelledby={headingId}>
+    <section className="run-report-panel run-report-time-anatomy" data-report-focus="time-anatomy" data-help-topic="time-anatomy" aria-labelledby={headingId}>
       {liveRegion}
       <header className="rr-anatomy-header">
         <h2 id={headingId}>Where the time goes</h2>
@@ -305,7 +315,7 @@ export default function TransactionTimeAnatomy({ testId, anatomy, selectedName, 
           className="rr-anatomy-waterfall"
           emptyMessage="No requests were matched to this transaction."
         />
-        {selectedRow && <RowPane row={selectedRow} />}
+        {!hideInlineRowPane && selectedRow && <RowPane row={selectedRow} />}
       </div>}
 
       {(coverage.length > 0 || clamped) && <ul className="rr-anatomy-coverage" aria-label="Coverage">

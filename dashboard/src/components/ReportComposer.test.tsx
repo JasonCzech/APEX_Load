@@ -158,10 +158,10 @@ describe('ReportComposer test notes source panel', () => {
     await click(button('Append to Executive summary'))
     expect((container.querySelector('.report-narrative') as HTMLTextAreaElement).value).toContain('Observed **spike**')
 
-    await click(button('Append to Section'))
+    await click(button('Append to section'))
     expect(Array.from(container.querySelectorAll('textarea')).some((textarea) => textarea.value.includes('Existing overview') && textarea.value.includes('Observed **spike**'))).toBe(true)
 
-    await click(button('Convert to Info Finding'))
+    await click(button('Convert to info finding'))
     expect((container.querySelector('.report-finding-title') as HTMLInputElement).value).toBe('Analyst note')
 
     await click(button('Save'))

@@ -120,7 +120,7 @@ export default function RunInputsSummary({ inputs, loading = false, headingLevel
                   <GroupHeading>{group.name}</GroupHeading>
                   {!!group.data?.length && (
                     <div className="data-table">
-                      <table>
+                      <table data-table-pagination="off">
                         <caption>Data for {group.name}</caption>
                         <thead>
                           <tr>
@@ -157,7 +157,7 @@ export default function RunInputsSummary({ inputs, loading = false, headingLevel
                   )}
                   {!!group.parameters?.length && (
                     <div className="data-table">
-                      <table>
+                      <table data-table-pagination="off">
                         <caption>Parameters for {group.name}</caption>
                         <thead>
                           <tr>

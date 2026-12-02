@@ -317,4 +317,16 @@ describe('BaselineComparisonWorkspace saved assessments', () => {
     await act(async () => { rejectEval(new DOMException('Aborted', 'AbortError')); await Promise.resolve() })
     expect(container.querySelector('[aria-label="Selected baselines"]')?.textContent).toBe('0/5 baselines')
   })
+
+  it('hydrates up to five comma-separated baselines from initialBaseline excluding current run', async () => {
+    const test = { id: 'run-cur', name: 'Candidate', status: 'COMPLETE', created_at: '2026-10-08T09:00:00Z', groups: [] } as unknown as TestSummary
+    await act(async () => root.render(<BaselineComparisonWorkspace test={test} initialBaseline="run-1, run-cur, run-2, run-1, run-3" onSnapshot={vi.fn()} />))
+    for (let i = 0; i < 4; i++) await act(async () => { await Promise.resolve() })
+    const chips = container.querySelector('[aria-label="Selected baselines"]')!
+    expect(chips.textContent).toContain('3/5 baselines')
+    expect(chips.textContent).toContain('run-1')
+    expect(chips.textContent).toContain('run-2')
+    expect(chips.textContent).toContain('run-3')
+    expect(chips.textContent).not.toContain('run-cur')
+  })
 })

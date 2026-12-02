@@ -63,7 +63,7 @@ describe('LibraryFederationControls', () => {
       )
     })
 
-    const input = Array.from(container.querySelectorAll('input')).find(candidate => candidate.previousElementSibling?.textContent === 'Project Mapping')
+    const input = Array.from(container.querySelectorAll('input')).find(candidate => candidate.previousElementSibling?.textContent === 'Project mapping')
     expect(input?.value).toBe('Checkout')
     expect(input?.readOnly).toBe(true)
     expect(input?.title).toBe('Project ID: dbcecb40-d493-49a1-b3af-78e547009786')
@@ -81,7 +81,7 @@ describe('LibraryFederationControls', () => {
       root.render(<LibraryFederationControls kind="script" federation={federation('legacy-project')} />)
     })
 
-    const input = Array.from(container.querySelectorAll('input')).find(candidate => candidate.previousElementSibling?.textContent === 'Project Mapping')
+    const input = Array.from(container.querySelectorAll('input')).find(candidate => candidate.previousElementSibling?.textContent === 'Project mapping')
     expect(input?.value).toBe('legacy-project')
 
     act(() => root.unmount())
@@ -105,6 +105,44 @@ describe('LibraryFederationControls', () => {
     expect(Boolean(checkbox)).toBe(visible)
     if (visible) expect(checkbox?.checked).toBe(true)
     expect(container.textContent).not.toContain('Include dependencies')
+
+    act(() => root.unmount())
+  })
+
+  it('uses sentence case for credential readiness and collapses advanced filters by default until toggled', () => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const fedWithRemote = {
+      ...federation(),
+      selectedRemoteId: 'remote-1',
+      selectedRemote: { id: 'remote-1', name: 'Team AKS', status: 'healthy' },
+      credentialsReady: true,
+    } as unknown as UseLibraryFederationResult
+
+    act(() => {
+      root.render(
+        <LibraryFederationControls
+          kind="result"
+          federation={fedWithRemote}
+          filterCount={0}
+          filterControls={<label><span>Baseline</span><select><option value="all">All runs</option></select></label>}
+        />,
+      )
+    })
+
+    expect(container.textContent).toContain('Credentials ready')
+    expect(container.textContent).not.toContain('Credentials Ready')
+    const filterFields = container.querySelector('.ux-library-filter-fields') as HTMLElement
+    const toggleBtn = container.querySelector('.ux-library-filters-toggle') as HTMLButtonElement
+    expect(filterFields.hidden).toBe(true)
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false')
+
+    act(() => {
+      toggleBtn.click()
+    })
+    expect(filterFields.hidden).toBe(false)
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('true')
 
     act(() => root.unmount())
   })

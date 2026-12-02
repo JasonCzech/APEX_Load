@@ -34,6 +34,10 @@ function verdictTone(verdict: ReturnType<typeof effectiveReportVerdict>) {
   return 'pass'
 }
 
+function formatVerdictBadgeLabel(status: string): string {
+  return status === 'Conditional Pass' ? 'Conditional pass' : status
+}
+
 export default function RunReportVerdictBanner({
   report,
   annotations,
@@ -55,23 +59,26 @@ export default function RunReportVerdictBanner({
 
   const save = async () => {
     setMessage('')
-    // Only confirm "Saved" when the override actually persisted; the parent
-    // surfaces the failure message on error.
     if (await onSaveOverride(status, explanation)) {
       setMessage('Saved')
     }
   }
 
-  // Computed acceptance is already the Summary's headline, so it is named
-  // once here.
   return (
-    <section className={`run-report-verdict run-report-verdict-${verdictTone(verdict)}`} aria-label="Analyst assessment">
-      <h2>Analyst assessment</h2>
-      <p className="run-report-muted">Shared by every report audience.{' '}
-        Recorded beside the computed acceptance <span className="run-report-verdict-badge">{verdict.status}</span>, never instead of it.
-      </p>
-      <div className="run-report-override run-report-override-grid">
-        <label>
+    <section
+      className={`run-report-verdict run-report-verdict-${verdictTone(verdict)}`}
+      aria-label="Analyst assessment"
+      data-help-topic="verdict-override"
+    >
+      <div className="run-report-verdict-header-compact">
+        <h2>Analyst assessment</h2>
+        <p className="run-report-muted">
+          Shared across report audiences beside computed acceptance{' '}
+          <span className="run-report-verdict-badge">{formatVerdictBadgeLabel(verdict.status)}</span>.
+        </p>
+      </div>
+      <div className="run-report-override run-report-override-compact">
+        <label className="run-report-override-status-field">
           <span>Status</span>
           <select value={status} onChange={event => onStatusChange(event.currentTarget.value)} disabled={controlsDisabled}>
             <option value="">No analyst assessment</option>
@@ -80,11 +87,16 @@ export default function RunReportVerdictBanner({
             <option value="Fail">Fail</option>
           </select>
         </label>
-        <label>
+        <label className="run-report-override-explanation-field">
           <span>Explanation</span>
-          <textarea value={explanation} onChange={event => onExplanationChange(event.currentTarget.value)} rows={3} disabled={controlsDisabled} />
+          <textarea
+            value={explanation}
+            onChange={event => onExplanationChange(event.currentTarget.value)}
+            rows={1}
+            placeholder="Optional engineering sign-off rationale"
+            disabled={controlsDisabled}
+          />
         </label>
-        <p className="run-report-muted run-report-override-provenance">{verdictProvenance(annotations)}</p>
         <div className="run-report-override-actions">
           <button className="btn btn-sm btn-primary" type="button" onClick={() => void save()} disabled={controlsDisabled}>
             {saving ? 'Saving…' : 'Save'}
@@ -93,6 +105,7 @@ export default function RunReportVerdictBanner({
           {message && <span role="status">{message}</span>}
         </div>
       </div>
+      <p className="run-report-muted run-report-override-provenance">{verdictProvenance(annotations)}</p>
     </section>
   )
 }
