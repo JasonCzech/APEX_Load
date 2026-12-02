@@ -845,21 +845,21 @@ describe('DashboardPage', () => {
     // @ts-expect-error Vitest runs in Node, but the dashboard app tsconfig intentionally omits Node types.
     const { readFileSync } = await import('node:fs')
     const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
-    const stylesheet = readFileSync(`${cwd}/src/components/DashboardPage.css`, 'utf8') as string
-    const scopeToggleCss = [
-      stylesheet.match(/\.load-comparison-scope-toggle \{[\s\S]*?\n\}/)?.[0] ?? '',
-      stylesheet.match(/\.load-comparison-scope-toggle \.btn-chip \{[\s\S]*?\n\}/)?.[0] ?? '',
-      stylesheet.match(/\.load-comparison-scope-toggle \.btn-chip\.active,\n\.load-comparison-scope-toggle \.btn-chip\[aria-pressed='true'\] \{[\s\S]*?\n\}/)?.[0] ?? '',
-      stylesheet.match(/:root\[data-theme='solarized-dark'\] \.load-comparison-scope-toggle \{[\s\S]*?\n\}/)?.[0] ?? '',
-      stylesheet.match(/:root\[data-theme='solarized-dark'\] \.load-comparison-scope-toggle \.btn-chip\.active,\n:root\[data-theme='solarized-dark'\] \.load-comparison-scope-toggle \.btn-chip\[aria-pressed='true'\] \{[\s\S]*?\n\}/)?.[0] ?? '',
+    const panelSource = readFileSync(`${cwd}/src/components/LoadComparisonPanel.tsx`, 'utf8') as string
+    const uxStylesheet = readFileSync(`${cwd}/src/components/ux/ux.css`, 'utf8') as string
+    const segmentedCss = [
+      uxStylesheet.match(/\.ux-segmented-control \{[\s\S]*?\n\}/)?.[0] ?? '',
+      uxStylesheet.match(/\.ux-segmented-item \{[\s\S]*?\n\}/)?.[0] ?? '',
+      uxStylesheet.match(/\.ux-segmented-item\[aria-pressed='true'\],\n\.ux-segmented-item\.active \{[\s\S]*?\n\}/)?.[0] ?? '',
     ].join('\n')
 
-    expect(scopeToggleCss).toContain('border-radius: 999px')
-    expect(scopeToggleCss).toContain('color-mix(in srgb, var(--border)')
-    expect(scopeToggleCss).toContain('var(--accent-contrast)')
-    expect(scopeToggleCss).toContain("data-theme='solarized-dark'")
-    expect(scopeToggleCss).toContain('var(--theme-toggle-active-bg)')
-    expect(scopeToggleCss).toContain('var(--theme-toggle-active-text)')
+    expect(panelSource).toContain('<SegmentedControl')
+    expect(panelSource).toContain('className="load-comparison-scope-toggle"')
+    expect(segmentedCss).toContain('var(--subtle-fill)')
+    expect(segmentedCss).toContain('var(--border)')
+    expect(segmentedCss).toContain('var(--radius-control)')
+    expect(segmentedCss).toContain('var(--bg-secondary)')
+    expect(segmentedCss).toContain('var(--text-primary)')
   })
 
   it('keeps the dashboard snapshot in a right-side panel layout', async () => {

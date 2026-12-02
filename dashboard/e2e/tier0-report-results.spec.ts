@@ -92,7 +92,7 @@ test('[U16] a finished run produces a report and stays findable in results', asy
   await filter.fill(runName)
   const resultRow = page.locator('tbody tr').filter({ hasText: runName })
   await expect(resultRow, 'the filtered results view must list the finished run').toBeVisible()
-  const openReport = resultRow.getByRole('button', { name: 'View results' })
+  const openReport = resultRow.getByRole('link', { name: /^View results/ })
   await expect(openReport, 'an archived result must expose its report action').toBeVisible({ timeout: 30_000 })
   await expect(resultRow.locator('td').last(), 'sticky actions must obscure scrolled table text').toHaveCSS('background-color', /^rgb\(\d+, \d+, \d+\)$/)
   const originalViewport = page.viewportSize()
@@ -106,10 +106,10 @@ test('[U16] a finished run produces a report and stays findable in results', asy
   await expect(page).toHaveURL(new RegExp(`#/report/${run.testId}`))
   await expect(page.getByRole('tab', { name: 'Summary', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('region', { name: 'Run outcome' })).toBeVisible({ timeout: 30_000 })
-  for (const area of ['Performance', 'Diagnostics', 'Evidence', 'Execution', 'Summary']) {
+  for (const area of ['Workload & SLAs', 'Diagnostics', 'Setup & evidence', 'Summary']) {
     await page.getByRole('tab', { name: area, exact: true }).click()
     await expect(page.getByRole('tabpanel', { name: area, exact: true })).toBeVisible()
-    if (area === 'Performance') {
+    if (area === 'Workload & SLAs') {
       const timeline = page.getByRole('region', { name: 'Synchronized run timeline' })
       await timeline.getByRole('button', { name: 'Graphs 4 / 6', exact: true }).click()
       const catalog = timeline.getByRole('region', { name: 'Graph catalog' })
@@ -237,14 +237,14 @@ test('completed SLA runs surface SLA Misses lane, scoreboard details, and compar
     await waitForReport(request, run.testId)
   }
 
-  await page.goto(`/#/report/${runA.testId}?tab=Performance`)
-  await expect(page.getByRole('region', { name: 'Run outcome' })).toBeVisible({ timeout: 30_000 })
-  await page.getByRole('tab', { name: 'Performance', exact: true }).click()
+  await page.goto(`/#/report/${runA.testId}?section=performance`)
+  await expect(page.getByRole('tab', { name: 'Workload & SLAs', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 })
   const timeline = page.getByRole('region', { name: 'Synchronized run timeline' })
   await expect(timeline.locator('[data-lane="slaMisses"]')).toBeVisible({ timeout: 30_000 })
   const scoreboard = page.getByRole('region', { name: 'Transaction SLA scoreboard', exact: true })
   await expect(scoreboard).toBeVisible()
-  await expect(scoreboard).toContainText('500 ms')
+  await expect(scoreboard.getByRole('columnheader', { name: 'SLA (ms)', exact: true })).toBeVisible()
+  await expect(scoreboard).toContainText('500')
   await expect(scoreboard).toContainText('95%')
   await expect(scoreboard).toContainText('Script SLA')
 

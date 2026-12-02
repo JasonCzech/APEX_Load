@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import TelemetryPolicy from '../TelemetryPolicy'
 import RunInputsSummary from '../RunInputsSummary'
 import TelemetryAcceptanceVerdict from '../TelemetryAcceptanceVerdict'
@@ -75,14 +76,41 @@ interface Props {
   historyError?: string
   evidenceOnly?: boolean
   hideFacts?: boolean
+  collapsibleGroups?: boolean
+  omitTelemetryDuplicate?: boolean
   currentHash?: string
-  onEditScript?: (scriptId: string, projectId?: string) => void
-  onOpenScenario?: (scenarioId: string, projectId?: string) => void
+  onEditScript?: (scriptId: string, projectId?: string, returnTo?: string) => void
+  onOpenScenario?: (scenarioId: string, projectId?: string, returnTo?: string) => void
   manifestModel: ReturnType<typeof useExecutionTestManifest>
 }
 
-export default function RunExecutionDetails({ test, report, history = [], historyLoading, historyError, evidenceOnly = false, hideFacts = false, currentHash, onEditScript, onOpenScenario, manifestModel }: Props) {
+const COLLAPSED_EVENT_LIMIT = 12
+
+export default function RunExecutionDetails({
+  test,
+  report,
+  history = [],
+  historyLoading,
+  historyError,
+  evidenceOnly = false,
+  hideFacts = false,
+  collapsibleGroups = false,
+  omitTelemetryDuplicate = false,
+  currentHash,
+  onEditScript,
+  onOpenScenario,
+  manifestModel,
+}: Props) {
   const { manifest, manifestError, manifestLoading, reloadManifest } = manifestModel
+  const [showAllEvents, setShowAllEvents] = useState(false)
+  const routeHash = currentHash || (typeof window !== 'undefined' ? window.location.hash : '') || '#/results'
+  const routeScope = workspaceScopeForAppView(parseAppViewFromHash(routeHash))
+  const crossProject = Boolean(test.project_id && routeScope.projectId && test.project_id !== routeScope.projectId)
+  const workspaceScope = {
+    projectId: test.project_id || routeScope.projectId,
+    applicationId: test.application_id || (crossProject ? undefined : routeScope.applicationId),
+    releaseId: test.release_id || (crossProject ? undefined : routeScope.releaseId),
+  }
   const facts = executionFacts(test, report, manifest)
   const points = executionLoadPoints(history)
   const plan = executionLoadPlan(test, manifest)
@@ -93,12 +121,14 @@ export default function RunExecutionDetails({ test, report, history = [], histor
     ...observed.map(sample => ({ second: sample.second, timestampMs: sample.timestampMs, vusers: sample.vusers })),
   ].sort((left, right) => left.second - right.second)
   const events = manifest?.runtime_changes || []
+  const visibleEvents = showAllEvents || events.length <= COLLAPSED_EVENT_LIMIT ? events : events.slice(0, COLLAPSED_EVENT_LIMIT)
   // Group rows and the run-level row from the same record the group table reads.
   // With the script layer the manifest recorded, each group's view lists every setting with its source.
   const runtimeGroups = withManifestScriptConfigs(effectiveRuntimeGroupSources(facts.groups), manifest)
     .map(group => ({ ...group, scheduleTerminationMode: test.termination_mode }))
   const scriptValuesRecorded = runtimeGroups.length > 0 && runtimeGroups.every(group => Boolean(group.scriptConfig))
   const runtimeScenarioRow = facts.immutable ? manifest?.initial_configuration?.runtime_settings : test.runtime_settings
+  const useGroupDisclosure = collapsibleGroups && facts.groups.length > 1
   // The run made each pause up; the plan moves on by the pauses its events place.
   const pausedSeconds = Math.max(0, Number(test.cumulative_pause_ns) || 0) / 1e9
   const placedPauseSeconds = test.termination_mode === 'iterations' ? 0 : executionPauses(test, manifest).reduce((total, pause) => total + pause.seconds, 0)
@@ -138,29 +168,29 @@ export default function RunExecutionDetails({ test, report, history = [], histor
           <p className="run-report-muted">
             Scenario:{' '}
             <a
-              href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'tests', scenarioView: 'inspect', scenarioId: test.scenario_id, projectId: test.project_id }, workspaceScopeForAppView(parseAppViewFromHash(currentHash || window.location.hash || '#/results'))))}
+              href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'tests', scenarioView: 'inspect', scenarioId: test.scenario_id, projectId: test.project_id, returnTo: routeHash }, workspaceScope))}
               onClick={event => {
                 if (!onOpenScenario || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
                 event.preventDefault()
-                onOpenScenario(test.scenario_id!, test.project_id)
+                onOpenScenario(test.scenario_id!, test.project_id, routeHash)
               }}
             >
               {onOpenScenario ? `Open scenario (${test.scenario_id})` : test.scenario_id}
             </a>
           </p>
         )}
-        {facts.groups.length > 0 ? <div className="run-report-table-wrap"><table className="run-report-table run-execution-groups">
+        {facts.groups.length > 0 ? <div className="run-report-table-wrap"><table className="run-report-table run-execution-groups" data-table-pagination="off">
           <thead><tr><th scope="col">Group</th><th scope="col">Script</th><th scope="col">Configured VUsers</th><th scope="col">Runtime settings</th></tr></thead>
           <tbody>{facts.groups.map((group, index) => <tr key={`${group.name}-${index}`}>
             <th scope="row">{group.name || 'Unnamed group'}</th>
             <td>
               {group.script_id ? (
                 <a
-                  href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'scripts', mode: 'edit', scriptId: group.script_id, projectId: test.project_id }, workspaceScopeForAppView(parseAppViewFromHash(currentHash || window.location.hash || '#/results'))))}
+                  href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'scripts', mode: 'edit', scriptId: group.script_id, projectId: test.project_id, returnTo: routeHash }, workspaceScope))}
                   onClick={event => {
                     if (!onEditScript || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
                     event.preventDefault()
-                    onEditScript(group.script_id, test.project_id)
+                    onEditScript(group.script_id, test.project_id, routeHash)
                   }}
                 >
                   {group.script_name || group.script_id}
@@ -176,6 +206,8 @@ export default function RunExecutionDetails({ test, report, history = [], histor
                 className="btn btn-ghost btn-sm"
                 onClick={() => {
                   const target = document.getElementById(`run-execution-runtime-${index}`)
+                  const groupDisclosure = target?.querySelector<HTMLDetailsElement>('details.run-execution-group-details')
+                  if (groupDisclosure) groupDisclosure.open = true
                   target?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
                   target?.focus({ preventScroll: true })
                 }}
@@ -187,6 +219,49 @@ export default function RunExecutionDetails({ test, report, history = [], histor
         </table></div> : <EmptyState compact title="No group configuration was retained." />}
       </section>
       <RunInputsSummary inputs={manifest?.inputs} loading={manifestLoading} currentHash={currentHash} />
+      {manifest?.continue_on_error && (
+        <section className="run-report-panel" aria-label="Continue on error policy" data-help-topic="continue-on-error">
+          <h2>Continue on error</h2>
+          <p>
+            Scenario policy: <strong>{manifest.continue_on_error.scenario_value ? 'Enabled' : 'Disabled'}</strong>
+            {' '}({manifest.continue_on_error.scenario_explicit ? 'set in the scenario settings' : 'scenario default'}).
+          </p>
+          {manifest.continue_on_error.conflicts && manifest.continue_on_error.conflicts.length > 0 ? (
+            <div className="run-report-table-wrap">
+              <table className="run-report-table" data-table-pagination="off">
+                <thead>
+                  <tr>
+                    <th scope="col">Group</th>
+                    <th scope="col">Script</th>
+                    <th scope="col">Runs with</th>
+                    <th scope="col">Set by</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {manifest.continue_on_error.conflicts.map(conflict => (
+                    <tr key={`${conflict.group_name}-${conflict.script_id || ''}`}>
+                      <th scope="row">{conflict.group_name}</th>
+                      <td>{conflict.script_name || conflict.script_id || 'Not recorded'}</td>
+                      <td>{conflict.effective ? 'Enabled' : 'Disabled'}</td>
+                      <td>{conflict.source === 'script' ? 'Script runtime settings' : 'Group runtime settings'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="run-report-muted">Every group matches the scenario policy.</p>
+          )}
+        </section>
+      )}
+      {manifest?.warnings && manifest.warnings.length > 0 && (
+        <section className="run-report-panel" aria-label="Configuration data quality">
+          <h2>Data quality</h2>
+          <ul className="manifest-warning-list">
+            {manifest.warnings.map(warning => <li key={warning}>{warning}</li>)}
+          </ul>
+        </section>
+      )}
       {/* Each group's run configuration and runtime settings have their own
           labelled section, by canonical group, rather than a disclosure in a table cell. */}
       {facts.groups.length > 0 && <section className="run-report-panel" aria-label="Group runtime settings" data-testid="run-execution-runtime-settings">
@@ -206,7 +281,14 @@ export default function RunExecutionDetails({ test, report, history = [], histor
               <div className="manifest-definition"><dt>Initialization</dt><dd>{formatGroupInitialization(group.initialization) ?? 'Not recorded'}</dd></div>
               <div className="manifest-definition"><dt>Script revision</dt><dd>{scriptRevisionText(manifestScript)}</dd></div>
             </dl>
-            <EffectiveRuntimeSettingsView groups={[{ ...runtimeGroups[index], protocol }]} scenarioRow={runtimeScenarioRow} scenarioRowLabel={RUN_DEFAULT_LABEL} showGroupNames={false} headingLevel={4} showAllToggle />
+            {useGroupDisclosure ? (
+              <details className="run-execution-group-details">
+                <summary className="run-execution-group-summary">Effective runtime settings ({groupName})</summary>
+                <EffectiveRuntimeSettingsView groups={[{ ...runtimeGroups[index], protocol }]} scenarioRow={runtimeScenarioRow} scenarioRowLabel={RUN_DEFAULT_LABEL} showGroupNames={false} headingLevel={4} showAllToggle />
+              </details>
+            ) : (
+              <EffectiveRuntimeSettingsView groups={[{ ...runtimeGroups[index], protocol }]} scenarioRow={runtimeScenarioRow} scenarioRowLabel={RUN_DEFAULT_LABEL} showGroupNames={false} headingLevel={4} showAllToggle />
+            )}
           </section>
         })}
       </section>}
@@ -220,9 +302,16 @@ export default function RunExecutionDetails({ test, report, history = [], histor
       </dl>
       {manifestLoading && <LoadingState what="retained events" inline />}
       {manifestError && <p role="alert">{manifestError} <button type="button" className="btn btn-secondary" onClick={() => void reloadManifest()}>Retry records</button></p>}
-      {events.length > 0 ? <ol className="run-execution-events">{events.map(event => <li key={event.id}>
-        <strong>{event.label}</strong><span>{executionDate(event.created_at)}{event.status ? ` · ${event.status}` : ''}</span>
-      </li>)}</ol> : !manifestLoading && !manifestError && manifest && <EmptyState compact title="No lifecycle event history was retained." hint="Missing events do not establish that an action never occurred." />}
+      {events.length > 0 ? <>
+        <ol className="run-execution-events">{visibleEvents.map(event => <li key={event.id}>
+          <strong>{event.label}</strong><span>{executionDate(event.created_at)}{event.status ? ` · ${event.status}` : ''}</span>
+        </li>)}</ol>
+        {events.length > COLLAPSED_EVENT_LIMIT && (
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowAllEvents(prev => !prev)}>
+            {showAllEvents ? 'Show fewer events' : `Show all ${events.length} events`}
+          </button>
+        )}
+      </> : !manifestLoading && !manifestError && manifest && <EmptyState compact title="No lifecycle event history was retained." hint="Missing events do not establish that an action never occurred." />}
     </section>
     {test.imported_from && (
       <section className="run-report-panel" aria-label="Import provenance">
@@ -232,23 +321,23 @@ export default function RunExecutionDetails({ test, report, history = [], histor
           {test.imported_from.source_project_name && <div><dt>Source project</dt><dd>{test.imported_from.source_project_name}</dd></div>}
           {test.imported_from.source_application_name && <div><dt>Source application</dt><dd>{test.imported_from.source_application_name}</dd></div>}
           {test.imported_from.source_release_name && <div><dt>Source release</dt><dd>{test.imported_from.source_release_name}</dd></div>}
-          {(test.imported_from.source_ref_key || test.imported_from.source_test_id) && <div><dt>Source run</dt><dd>{test.imported_from.source_ref_key || test.imported_from.source_test_id}</dd></div>}
-          {test.imported_from.source_instance_version && <div><dt>Source version</dt><dd>{test.imported_from.source_instance_version}</dd></div>}
+          {(test.imported_from.source_ref_key || test.imported_from.source_test_id) && <div><dt>Source run</dt><dd><code className="run-execution-code">{test.imported_from.source_ref_key || test.imported_from.source_test_id}</code></dd></div>}
+          {test.imported_from.source_instance_version && <div><dt>Source version</dt><dd><code className="run-execution-code">{test.imported_from.source_instance_version}</code></dd></div>}
           {test.imported_from.exported_at && <div><dt>Exported at</dt><dd>{executionDate(test.imported_from.exported_at)}</dd></div>}
           {test.imported_from.imported_by && <div><dt>Imported by</dt><dd>{test.imported_from.imported_by}</dd></div>}
           <div><dt>Imported at</dt><dd>{executionDate(test.imported_from.imported_at)}</dd></div>
-          {test.imported_from.format && <div><dt>Dataset format</dt><dd>{test.imported_from.format}</dd></div>}
+          {test.imported_from.format && <div><dt>Dataset format</dt><dd><code className="run-execution-code">{test.imported_from.format}</code></dd></div>}
         </dl>
       </section>
     )}
     {/* On the evidence tabs the telemetry budget receipt is shown; on Execution it
         is evidence about the run, not its story, so it waits with the manifest. */}
-    {manifest && evidenceOnly && <TelemetryPolicy evidence={manifest.telemetry_policy} />}
-    <TelemetryAcceptanceVerdict verdict={report?.telemetry_acceptance} />
+    {!omitTelemetryDuplicate && manifest && evidenceOnly && <TelemetryPolicy evidence={manifest.telemetry_policy} compact />}
+    {!omitTelemetryDuplicate && <TelemetryAcceptanceVerdict verdict={report?.telemetry_acceptance} />}
     {/* A run whose policy changed while it ran: its receipt is only its first segment. Before its archive is written, the run's own list. */}
-    <TelemetryPolicySegmentList segments={report?.telemetry_policy_segments ?? test.telemetry_policy_segments} />
+    {!omitTelemetryDuplicate && <TelemetryPolicySegmentList segments={report?.telemetry_policy_segments ?? test.telemetry_policy_segments} />}
     <details className="run-execution-records"><summary>Configuration and infrastructure evidence</summary>
-      {manifest && !evidenceOnly && <TelemetryPolicy evidence={manifest.telemetry_policy} />}
+      {!omitTelemetryDuplicate && manifest && !evidenceOnly && <TelemetryPolicy evidence={manifest.telemetry_policy} compact />}
       <p>{manifest?.source === 'archive' ? 'Archived run manifest.' : 'Retained controller record.'} Document generated: {executionDate(manifest?.generated_at)}. Generation time is not the time the run was captured.</p>
       {manifest?.warnings?.map(warning => <p key={warning}>{warning}</p>)}
       <p>{facts.immutable ? 'Initial configuration is immutable.' : 'Initial configuration is not verified as immutable.'}</p>

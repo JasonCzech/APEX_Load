@@ -41,10 +41,12 @@ interface Props {
   federationActionBlockedReason?: string
   pullDestination: { applicationId?: string; releaseId?: string }
   onOpenReport?: (id: string) => void
+  onOpenBaselineComparison?: (id: string, baselineIds?: string[]) => void
+  baselineIdsForComparison?: string[]
   onExportDataset?: (test: TestSummary) => void
   onOpenCommandCenter?: (id: string) => void
-  onEditScript?: (scriptId: string, projectId?: string) => void
-  onOpenScenario?: (scenarioId: string, projectId?: string) => void
+  onEditScript?: (scriptId: string, projectId?: string, returnTo?: string) => void
+  onOpenScenario?: (scenarioId: string, projectId?: string, returnTo?: string) => void
   onToggleCompare?: (id: string) => void
   onToggleBaselinePin?: (test: TestSummary) => void
   onDelete?: (test: TestSummary) => void
@@ -71,6 +73,8 @@ export default function ResultsDetailsPanel({
   federationActionBlockedReason,
   pullDestination,
   onOpenReport,
+  onOpenBaselineComparison,
+  baselineIdsForComparison,
   onExportDataset,
   onOpenCommandCenter,
   onEditScript,
@@ -275,14 +279,38 @@ export default function ResultsDetailsPanel({
   const lastEditedBy = resolveLastEditorAttribution(test.activity)
   const routeHash = currentHash || (typeof window !== 'undefined' ? window.location.hash : '#/results') || '#/results'
   const routeScope = workspaceScopeForAppView(parseAppViewFromHash(routeHash))
+  const crossProject = Boolean(test.project_id && routeScope.projectId && test.project_id !== routeScope.projectId)
   const resolvedScope = {
     projectId: test.project_id || routeScope.projectId,
-    applicationId: test.application_id || routeScope.applicationId,
-    releaseId: test.release_id || routeScope.releaseId,
+    applicationId: test.application_id || (crossProject ? undefined : routeScope.applicationId),
+    releaseId: test.release_id || (crossProject ? undefined : routeScope.releaseId),
   }
   const executionPlanHref = planLink
-    ? viewToLocationHash(scopeAppViewToWorkspace({ page: 'tests', scenarioView: 'plans', projectId: resolvedScope.projectId }, resolvedScope))
+    ? viewToLocationHash(scopeAppViewToWorkspace({ page: 'tests', scenarioView: 'plans', projectId: resolvedScope.projectId, returnTo: routeHash }, resolvedScope))
     : ''
+  const baselineComparisonHref = test.archive && onOpenBaselineComparison
+    ? viewToLocationHash(scopeAppViewToWorkspace({
+        page: 'report',
+        testId: test.id,
+        section: 'comparison',
+        ...(baselineIdsForComparison?.length ? { compare: baselineIdsForComparison.slice(0, 5).join(',') } : {}),
+      }, resolvedScope))
+    : ''
+  const hasPrimaryActions = Boolean(
+    onOpenReport
+    || (test.archive && onExportDataset)
+    || (onOpenCommandCenter && !isCompletedTestStatus(displayStatus)),
+  )
+  const hasComparisonActions = Boolean(
+    onToggleCompare
+    || baselineComparisonHref
+    || (canManageTests && onToggleBaselinePin && (test.archive || test.baseline_pinned)),
+  )
+  const hasManageActions = Boolean(
+    (canManageTests && resolvedPushItem && onPushLocal)
+    || (hostItem?.local_item_id && onCompareFederation)
+    || (canManageTests && onDelete),
+  )
   const scenarioModeLabel = test.scenario_mode === 'goal_oriented'
     ? 'Goal-oriented'
     : test.scenario_mode === 'vuser_driven'
@@ -315,81 +343,108 @@ export default function ResultsDetailsPanel({
           </div>
         )}
 
-        <div className="settings-inline-actions">
-          {onOpenReport && (
-            <a
-              className="btn btn-sm btn-primary"
-              href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'report', testId: test.id }, resolvedScope))}
-              onClick={event => {
-                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
-                event.preventDefault()
-                onOpenReport(test.id)
-              }}
-            >
-              View results
-            </a>
-          )}
-          {test.archive && onExportDataset && (
-            <button
-              type="button"
-              className="btn btn-sm btn-secondary"
-              disabled={exportingDataset}
-              onClick={() => onExportDataset(test)}
-            >
-              {exportingDataset ? 'Exporting dataset…' : 'Export dataset'}
-            </button>
-          )}
-          {onOpenCommandCenter && !isCompletedTestStatus(displayStatus) && (
-            <a
-              className="btn btn-sm btn-secondary"
-              href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'command-center', testId: test.id }, resolvedScope))}
-              onClick={event => {
-                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
-                event.preventDefault()
-                onOpenCommandCenter(test.id)
-              }}
-            >
-              Open in Command Center
-            </a>
-          )}
-          {onToggleCompare && (
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              disabled={!isSelectedForCompare && !canSelectForCompare}
-              onClick={() => onToggleCompare(test.id)}
-            >
-              {isSelectedForCompare ? 'Remove from comparison' : 'Add to comparison'}
-            </button>
-          )}
-          {canManageTests && onToggleBaselinePin && (test.archive || test.baseline_pinned) && (
-            <button type="button" className="btn btn-sm btn-ghost" onClick={() => onToggleBaselinePin(test)}>
-              {test.baseline_pinned ? 'Unpin baseline' : 'Pin baseline'}
-            </button>
-          )}
-          {canManageTests && resolvedPushItem && onPushLocal && (
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              disabled={transferDisabled}
-              title={transferTitle}
-              aria-describedby={transferDisabled && transferTitle ? `push-blocked-${test.id}` : undefined}
-              onClick={() => onPushLocal(resolvedPushItem)}
-            >
-              Push
-            </button>
-          )}
-          {hostItem?.local_item_id && onCompareFederation && (
-            <button type="button" className="btn btn-sm btn-ghost" onClick={() => onCompareFederation(test.id, hostItem)}>
-              Compare remote sync
-            </button>
-          )}
-          {canManageTests && onDelete && (
-            <button type="button" className="btn btn-sm btn-danger" disabled={deleting} onClick={() => onDelete(test)}>
-              {deleting ? 'Deleting…' : 'Delete'}
-            </button>
-          )}
-        </div>
+        {hasPrimaryActions && (
+          <div className="settings-inline-actions results-details-primary-actions">
+            {onOpenReport && (
+              <a
+                className="btn btn-sm btn-primary"
+                href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'report', testId: test.id }, resolvedScope))}
+                onClick={event => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                  event.preventDefault()
+                  onOpenReport(test.id)
+                }}
+              >
+                View results
+              </a>
+            )}
+            {test.archive && onExportDataset && (
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                disabled={exportingDataset}
+                onClick={() => onExportDataset(test)}
+              >
+                {exportingDataset ? 'Exporting dataset…' : 'Export dataset'}
+              </button>
+            )}
+            {onOpenCommandCenter && !isCompletedTestStatus(displayStatus) && (
+              <a
+                className="btn btn-sm btn-secondary"
+                href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'command-center', testId: test.id }, resolvedScope))}
+                onClick={event => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                  event.preventDefault()
+                  onOpenCommandCenter(test.id)
+                }}
+              >
+                Open in Command Center
+              </a>
+            )}
+          </div>
+        )}
+        {(hasComparisonActions || hasManageActions) && (
+          <div className="results-details-secondary-groups">
+            {hasComparisonActions && (
+              <div className="results-details-action-group" role="group" aria-label="Comparison and baseline actions">
+                {onToggleCompare && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    disabled={!isSelectedForCompare && !canSelectForCompare}
+                    onClick={() => onToggleCompare(test.id)}
+                  >
+                    {isSelectedForCompare ? 'Remove from comparison' : 'Add to comparison'}
+                  </button>
+                )}
+                {baselineComparisonHref && onOpenBaselineComparison && (
+                  <a
+                    className="btn btn-sm btn-ghost"
+                    href={baselineComparisonHref}
+                    onClick={event => {
+                      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                      event.preventDefault()
+                      onOpenBaselineComparison(test.id, baselineIdsForComparison?.length ? baselineIdsForComparison : undefined)
+                    }}
+                  >
+                    Compare against baseline
+                  </a>
+                )}
+                {canManageTests && onToggleBaselinePin && (test.archive || test.baseline_pinned) && (
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => onToggleBaselinePin(test)}>
+                    {test.baseline_pinned ? 'Unpin baseline' : 'Pin baseline'}
+                  </button>
+                )}
+              </div>
+            )}
+            {hasManageActions && (
+              <div className="results-details-action-group" role="group" aria-label="Sync and lifecycle actions">
+                {canManageTests && resolvedPushItem && onPushLocal && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    disabled={transferDisabled}
+                    title={transferTitle}
+                    aria-describedby={transferDisabled && transferTitle ? `push-blocked-${test.id}` : undefined}
+                    onClick={() => onPushLocal(resolvedPushItem)}
+                  >
+                    Push
+                  </button>
+                )}
+                {hostItem?.local_item_id && onCompareFederation && (
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => onCompareFederation(test.id, hostItem)}>
+                    Compare remote sync
+                  </button>
+                )}
+                {canManageTests && onDelete && (
+                  <button type="button" className="btn btn-sm btn-danger" disabled={deleting} onClick={() => onDelete(test)}>
+                    {deleting ? 'Deleting…' : 'Delete'}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         {canManageTests && resolvedPushItem && transferDisabled && transferTitle && (
           <p id={`push-blocked-${test.id}`} className="settings-help-copy">{transferTitle}</p>
         )}
@@ -415,11 +470,11 @@ export default function ResultsDetailsPanel({
               <dt>Scenario</dt>
               <dd>
                 <a
-                  href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'tests', scenarioView: 'inspect', scenarioId: test.scenario_id, projectId: resolvedScope.projectId }, resolvedScope))}
+                  href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'tests', scenarioView: 'inspect', scenarioId: test.scenario_id, projectId: resolvedScope.projectId, returnTo: routeHash }, resolvedScope))}
                   onClick={event => {
                     if (!onOpenScenario || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
                     event.preventDefault()
-                    onOpenScenario(test.scenario_id!, resolvedScope.projectId)
+                    onOpenScenario(test.scenario_id!, resolvedScope.projectId, routeHash)
                   }}
                 >
                   Open scenario
@@ -504,11 +559,11 @@ export default function ResultsDetailsPanel({
                   {group.script_id && (
                     <a
                       className="btn btn-sm btn-ghost"
-                      href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'scripts', mode: 'edit', scriptId: group.script_id, projectId: resolvedScope.projectId }, resolvedScope))}
+                      href={viewToLocationHash(scopeAppViewToWorkspace({ page: 'scripts', mode: 'edit', scriptId: group.script_id, projectId: resolvedScope.projectId, returnTo: routeHash }, resolvedScope))}
                       onClick={event => {
                         if (!onEditScript || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
                         event.preventDefault()
-                        onEditScript(group.script_id, resolvedScope.projectId)
+                        onEditScript(group.script_id, resolvedScope.projectId, routeHash)
                       }}
                     >
                       Edit script

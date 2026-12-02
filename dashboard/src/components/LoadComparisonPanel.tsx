@@ -1,5 +1,7 @@
 import SeriesChartExport from "./SeriesChartExport"
 import { AnalysisSavedViews } from './AnalysisSavedViews'
+import FieldHelpTip from './ux/FieldHelpTip'
+import SegmentedControl, { type SegmentedOption } from './ux/SegmentedControl'
 import { useEffect, useMemo, useState } from 'react'
 import {
   CartesianGrid,
@@ -73,6 +75,10 @@ const populations = {
   unknown: 'Legacy / unclassified',
 }
 type Population = keyof typeof populations
+const SCOPE_OPTIONS: readonly SegmentedOption<LoadComparisonScope>[] = [
+  { value: 'transaction', label: 'Transactions' },
+  { value: 'group', label: 'Groups' },
+]
 
 export function LoadComparisonPanel({
   applicationId,
@@ -432,7 +438,17 @@ export function LoadComparisonPanel({
     >
       <div className="load-comparison-header">
         <div>
-          <h3 className="dash-section-title">Load comparison</h3>
+          <div className="field-label-with-help">
+            <h3 className="dash-section-title">Load comparison</h3>
+            <FieldHelpTip label="About observed load axis" title="Observed load axis">
+              <p>
+                Load uses the recorded group concurrency when available,
+                otherwise total active VUsers. Bucketed loads are plotted at
+                their midpoint; exact ranges are listed below. Missing
+                measurements remain gaps.
+              </p>
+            </FieldHelpTip>
+          </div>
           <p>
             Compare latency, successful throughput, and errors at observed load.
           </p>
@@ -447,29 +463,31 @@ export function LoadComparisonPanel({
         </button>
       </div>
       <div className="load-comparison-controls">
-        <div
-          role="group"
-          aria-label="Load comparison scope"
-          className="time-range-selector load-comparison-scope-toggle"
-        >
-          {(['transaction', 'group'] as const).map((value) => (
-            <button
-              className={`btn-chip ${scope === value ? 'active' : ''}`}
-              type="button"
-              key={value}
-              aria-pressed={scope === value}
-              onClick={() => {
-                setScope(value)
-                if (value === 'group') {
-                  setMetric('average_ms')
-                  setOutcome('all')
-                }
-                setKey('')
-              }}
-            >
-              {value === 'group' ? 'Groups' : 'Transactions'}
-            </button>
-          ))}
+        <div className="load-comparison-field-with-help">
+          <SegmentedControl
+            ariaLabel="Load comparison scope"
+            className="load-comparison-scope-toggle"
+            value={scope}
+            options={SCOPE_OPTIONS}
+            onChange={(value) => {
+              setScope(value)
+              if (value === 'group') {
+                setMetric('average_ms')
+                setOutcome('all')
+              }
+              setKey('')
+            }}
+          />
+          <FieldHelpTip
+            label="About comparison metric population"
+            title="Metric population"
+          >
+            <p>
+              Population: {sourceNote} Charts cover the selected series and
+              runs; the archive table below shows whole-run totals across stored
+              populations.
+            </p>
+          </FieldHelpTip>
         </div>
         {scope === 'transaction' && (
           <label className="load-comparison-select">
@@ -520,197 +538,194 @@ export function LoadComparisonPanel({
         >
           Reset analysis
         </button>
-        {selectedIds && (
-          <span className="load-comparison-run-count">
-            {selectedIds.length} of {testOptions.length} runs selected
-          </span>
-        )}
+        <span className="load-comparison-run-count">
+          Applied window:{' '}
+          {window.endSeconds !== undefined
+            ? `${window.startSeconds}–${window.endSeconds}s`
+            : 'Entire run'}
+          {!loading && ` · ${selectedOption?.sample_count ?? 0} source records`}
+          {selectedIds && ` · ${selectedIds.length}/${testOptions.length} runs`}
+        </span>
       </div>
-      <p
-        className="dashboard-context-note"
-        aria-label="Comparison metric population"
-      >
-        Population: {sourceNote} Charts cover the selected series and runs; the
-        archive table below shows whole-run totals across stored populations.
-      </p>
-      <AnalysisSavedViews
-        storageKey={`apexload.analysis.load.v1.${applicationId}`}
-        values={{
-          scope,
-          population,
-          key: comparison?.selected_key || key,
-          mode,
-          baseline: baseline ? idFor(baseline) : '',
-          candidate: candidate ? idFor(candidate) : '',
-          metric,
-          outcome,
-          start: String(window.startSeconds ?? 0),
-          end: window.endSeconds === undefined ? '' : String(window.endSeconds),
-          latencyLimit,
-          errorLimit,
-          throughputLimit,
-          minimumSeconds,
-          runs: JSON.stringify(selectedIds ?? []),
-          rules: analysisRuleVersion,
-        }}
-        onRestore={(values) => {
-          setScope(values.scope === 'group' ? 'group' : 'transaction')
-          setPopulation(
-            values.population === 'transaction' ||
-              values.population === 'unknown'
-              ? values.population
-              : 'action',
-          )
-          setKey(values.key || '')
-          setMode(values.mode === 'release' ? 'release' : 'run')
-          setBaselineKey(values.baseline || '')
-          setCandidateKey(values.candidate || '')
-          setMetric(
-            Object.prototype.hasOwnProperty.call(metricLabels, values.metric)
-              ? (values.metric as AnalysisMetric)
-              : 'p95_ms',
-          )
-          setOutcome(
-            values.outcome === 'successful' || values.outcome === 'failed'
-              ? values.outcome
-              : 'all',
-          )
-          const a = numericInput(values.start || '0') ?? 0
-          const b = numericInput(values.end || '')
-          const custom = b !== undefined && b > a
-          setWindow(custom ? { startSeconds: a, endSeconds: b } : {})
-          setWindowMode(custom ? 'custom' : 'all')
-          setStart(String(a))
-          setEnd(custom ? String(b) : '')
-          setWindowError('')
-          setLatencyLimit(values.latencyLimit || '')
-          setErrorLimit(values.errorLimit || '')
-          setThroughputLimit(values.throughputLimit || '')
-          setMinimumSeconds(values.minimumSeconds || '60')
-          try {
-            const ids: unknown = JSON.parse(values.runs || '[]')
-            if (Array.isArray(ids) && ids.every((id) => typeof id === 'string'))
-              onSelectedTestIdsChange?.(ids.filter((id) => validIds.has(id)))
-          } catch {
-            /* Preserve current selection for malformed saved values. */
-          }
-        }}
-      />
-      <details className="analysis-settings">
-        <summary>Measurement window and analysis limits</summary>
-        <div className="analysis-controls">
-          <label>
-            Measurement window
-            <select
-              value={windowMode}
-              onChange={(event) => {
-                setWindowMode(event.target.value)
-                if (event.target.value === 'all') {
-                  setWindow({})
-                  setWindowError('')
-                }
-              }}
-            >
-              <option value="all">Entire recorded run</option>
-              <option value="custom">Selected steady-state interval</option>
-            </select>
-          </label>
-          {windowMode === 'custom' && (
-            <>
+      <div className="load-comparison-subbar">
+        <AnalysisSavedViews
+          storageKey={`apexload.analysis.load.v1.${applicationId}`}
+          values={{
+            scope,
+            population,
+            key: comparison?.selected_key || key,
+            mode,
+            baseline: baseline ? idFor(baseline) : '',
+            candidate: candidate ? idFor(candidate) : '',
+            metric,
+            outcome,
+            start: String(window.startSeconds ?? 0),
+            end: window.endSeconds === undefined ? '' : String(window.endSeconds),
+            latencyLimit,
+            errorLimit,
+            throughputLimit,
+            minimumSeconds,
+            runs: JSON.stringify(selectedIds ?? []),
+            rules: analysisRuleVersion,
+          }}
+          onRestore={(values) => {
+            setScope(values.scope === 'group' ? 'group' : 'transaction')
+            setPopulation(
+              values.population === 'transaction' ||
+                values.population === 'unknown'
+                ? values.population
+                : 'action',
+            )
+            setKey(values.key || '')
+            setMode(values.mode === 'release' ? 'release' : 'run')
+            setBaselineKey(values.baseline || '')
+            setCandidateKey(values.candidate || '')
+            setMetric(
+              Object.prototype.hasOwnProperty.call(metricLabels, values.metric)
+                ? (values.metric as AnalysisMetric)
+                : 'p95_ms',
+            )
+            setOutcome(
+              values.outcome === 'successful' || values.outcome === 'failed'
+                ? values.outcome
+                : 'all',
+            )
+            const a = numericInput(values.start || '0') ?? 0
+            const b = numericInput(values.end || '')
+            const custom = b !== undefined && b > a
+            setWindow(custom ? { startSeconds: a, endSeconds: b } : {})
+            setWindowMode(custom ? 'custom' : 'all')
+            setStart(String(a))
+            setEnd(custom ? String(b) : '')
+            setWindowError('')
+            setLatencyLimit(values.latencyLimit || '')
+            setErrorLimit(values.errorLimit || '')
+            setThroughputLimit(values.throughputLimit || '')
+            setMinimumSeconds(values.minimumSeconds || '60')
+            try {
+              const ids: unknown = JSON.parse(values.runs || '[]')
+              if (Array.isArray(ids) && ids.every((id) => typeof id === 'string'))
+                onSelectedTestIdsChange?.(ids.filter((id) => validIds.has(id)))
+            } catch {
+              /* Preserve current selection for malformed saved values. */
+            }
+          }}
+        />
+        <details className="analysis-settings">
+          <summary>Measurement window and analysis limits</summary>
+          <div className="analysis-controls">
+            <div className="load-comparison-field-with-help">
               <label>
-                Start after run start (s)
-                <input
-                  type="number"
-                  min="0"
-                  value={start}
-                  onChange={(event) => setStart(event.target.value)}
-                />
+                Measurement window
+                <select
+                  value={windowMode}
+                  onChange={(event) => {
+                    setWindowMode(event.target.value)
+                    if (event.target.value === 'all') {
+                      setWindow({})
+                      setWindowError('')
+                    }
+                  }}
+                >
+                  <option value="all">Entire recorded run</option>
+                  <option value="custom">Selected steady-state interval</option>
+                </select>
               </label>
-              <label>
-                End after run start (s)
-                <input
-                  type="number"
-                  min="0"
-                  value={end}
-                  onChange={(event) => setEnd(event.target.value)}
-                />
-              </label>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  const a = numericInput(start)
-                  const b = numericInput(end)
-                  if (a === undefined || b === undefined || b <= a) {
-                    setWindowError(
-                      'Enter an end greater than the start, in seconds.',
-                    )
-                    return
-                  }
-                  setWindowError('')
-                  setWindow({ startSeconds: a, endSeconds: b })
-                }}
+              <FieldHelpTip
+                label="About measurement window and analysis limits"
+                title="Window and limit rules"
               >
-                Apply window
-              </button>
-            </>
-          )}
-          <label>
-            Maximum latency (ms)
-            <input
-              type="number"
-              min="0"
-              value={latencyLimit}
-              onChange={(event) => setLatencyLimit(event.target.value)}
-            />
-          </label>
-          <label>
-            Maximum errors (%)
-            <input
-              type="number"
-              min="0"
-              max="100"
-              step="0.1"
-              value={errorLimit}
-              onChange={(event) => setErrorLimit(event.target.value)}
-            />
-          </label>
-          <label>
-            Minimum successful / s
-            <input
-              type="number"
-              min="0"
-              value={throughputLimit}
-              onChange={(event) => setThroughputLimit(event.target.value)}
-            />
-          </label>
-          <label>
-            Minimum seconds per run / load
-            <input
-              type="number"
-              min="1"
-              value={minimumSeconds}
-              onChange={(event) => setMinimumSeconds(event.target.value)}
-            />
-          </label>
-        </div>
-        <p className="dashboard-context-note">
-          Select a known steady-state interval; this view does not infer one.
-          Only complete recorded intervals are included. Analysis limits are
-          exploratory and do not change stored acceptance criteria. Percentiles
-          merge recorded event distributions; they are never averages of run
-          percentiles.
-        </p>
-        {windowError && <p role="alert">{windowError}</p>}
-      </details>
-      <p className="analysis-context">
-        Applied window:{' '}
-        {window.endSeconds !== undefined
-          ? `${window.startSeconds}–${window.endSeconds}s after run start`
-          : 'Entire recorded run'}{' '}
-        {/* A count is only stated once the comparison has loaded. */}
-        {!loading && <>· {selectedOption?.sample_count ?? 0} source records</>}
-      </p>
+                <p>
+                  Select a known steady-state interval; this view does not infer
+                  one. Only complete recorded intervals are included. Analysis
+                  limits are exploratory and do not change stored acceptance
+                  criteria. Percentiles merge recorded event distributions; they
+                  are never averages of run percentiles.
+                </p>
+              </FieldHelpTip>
+            </div>
+            {windowMode === 'custom' && (
+              <>
+                <label>
+                  Start after run start (s)
+                  <input
+                    type="number"
+                    min="0"
+                    value={start}
+                    onChange={(event) => setStart(event.target.value)}
+                  />
+                </label>
+                <label>
+                  End after run start (s)
+                  <input
+                    type="number"
+                    min="0"
+                    value={end}
+                    onChange={(event) => setEnd(event.target.value)}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    const a = numericInput(start)
+                    const b = numericInput(end)
+                    if (a === undefined || b === undefined || b <= a) {
+                      setWindowError(
+                        'Enter an end greater than the start, in seconds.',
+                      )
+                      return
+                    }
+                    setWindowError('')
+                    setWindow({ startSeconds: a, endSeconds: b })
+                  }}
+                >
+                  Apply window
+                </button>
+              </>
+            )}
+            <label>
+              Maximum latency (ms)
+              <input
+                type="number"
+                min="0"
+                value={latencyLimit}
+                onChange={(event) => setLatencyLimit(event.target.value)}
+              />
+            </label>
+            <label>
+              Maximum errors (%)
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="0.1"
+                value={errorLimit}
+                onChange={(event) => setErrorLimit(event.target.value)}
+              />
+            </label>
+            <label>
+              Minimum successful / s
+              <input
+                type="number"
+                min="0"
+                value={throughputLimit}
+                onChange={(event) => setThroughputLimit(event.target.value)}
+              />
+            </label>
+            <label>
+              Minimum seconds per run / load
+              <input
+                type="number"
+                min="1"
+                value={minimumSeconds}
+                onChange={(event) => setMinimumSeconds(event.target.value)}
+              />
+            </label>
+          </div>
+          {windowError && <p role="alert">{windowError}</p>}
+        </details>
+      </div>
       {!!comparison?.warnings?.length && (
         <div className="analysis-warning" role="status">
           {comparison.warnings.join(' ')}
@@ -741,25 +756,42 @@ export function LoadComparisonPanel({
         </p>
       ) : (
         <>
-          <div className="analysis-controls">
-            <label>
-              Series view
-              <select
-                value={effectiveMode}
-                onChange={(event) => {
-                  setMode(event.target.value as 'run' | 'release')
-                  setBaselineKey('')
-                  setCandidateKey('')
-                }}
+          <div className="load-comparison-controls load-comparison-series-controls">
+            <div className="load-comparison-field-with-help">
+              <label className="load-comparison-select">
+                <span>Series view</span>
+                <select
+                  value={effectiveMode}
+                  onChange={(event) => {
+                    setMode(event.target.value as 'run' | 'release')
+                    setBaselineKey('')
+                    setCandidateKey('')
+                  }}
+                >
+                  <option value="run" disabled={!comparison?.run_series}>
+                    Individual runs
+                  </option>
+                  <option value="release">Release summaries</option>
+                </select>
+              </label>
+              <FieldHelpTip
+                label="About series view and comparability"
+                title="Series comparability"
               >
-                <option value="run" disabled={!comparison?.run_series}>
-                  Individual runs
-                </option>
-                <option value="release">Release summaries</option>
-              </select>
-            </label>
-            <label>
-              Baseline
+                <p>
+                  Same observed load does not establish equivalent arrival rates
+                  or workload mix. Differences remain exploratory until
+                  provenance is verified.
+                </p>
+                <p>
+                  Release summaries pool selected repeats. Switch to Individual
+                  runs to inspect variability; pooled counts are not statistical
+                  confidence.
+                </p>
+              </FieldHelpTip>
+            </div>
+            <label className="load-comparison-select">
+              <span>Baseline</span>
               <select
                 value={baseline ? idFor(baseline) : ''}
                 onChange={(event) => setBaselineKey(event.target.value)}
@@ -771,8 +803,8 @@ export function LoadComparisonPanel({
                 ))}
               </select>
             </label>
-            <label>
-              Candidate
+            <label className="load-comparison-select">
+              <span>Candidate</span>
               <select
                 value={candidate ? idFor(candidate) : ''}
                 onChange={(event) => setCandidateKey(event.target.value)}
@@ -791,8 +823,8 @@ export function LoadComparisonPanel({
                   ))}
               </select>
             </label>
-            <label>
-              Latency statistic
+            <label className="load-comparison-select">
+              <span>Latency statistic</span>
               <select
                 value={metric}
                 onChange={(event) =>
@@ -806,8 +838,8 @@ export function LoadComparisonPanel({
                 ))}
               </select>
             </label>
-            <label>
-              Latency outcomes
+            <label className="load-comparison-select">
+              <span>Latency outcomes</span>
               <select
                 value={outcome}
                 onChange={(event) =>
@@ -819,6 +851,14 @@ export function LoadComparisonPanel({
                 <option value="failed">Failed only</option>
               </select>
             </label>
+            <details className="analysis-qualification load-comparison-qualification">
+              <summary>Comparison: {eligibility.status}</summary>
+              <ul>
+                {eligibility.reasons.map((reason) => (
+                  <li key={reason}>{reason}</li>
+                ))}
+              </ul>
+            </details>
           </div>
           {((baselineKey &&
             !series.some((item) => idFor(item) === baselineKey)) ||
@@ -830,19 +870,6 @@ export function LoadComparisonPanel({
               changes.
             </p>
           )}
-          <details className="analysis-qualification">
-            <summary>Comparison: {eligibility.status}</summary>
-            <ul>
-              {eligibility.reasons.map((reason) => (
-                <li key={reason}>{reason}</li>
-              ))}
-            </ul>
-            <p>
-              Same observed load does not establish equivalent arrival rates or
-              workload mix. Differences remain exploratory until provenance is
-              verified.
-            </p>
-          </details>
           {levels.length < 2 && (
             <p className="analysis-warning">
               One load level measured. A point comparison cannot establish a
@@ -853,13 +880,6 @@ export function LoadComparisonPanel({
             <p className="analysis-warning">
               One run or release is available. Select another comparable run;
               one point cannot establish a trend.
-            </p>
-          )}
-          {effectiveMode === 'release' && (
-            <p className="dashboard-context-note">
-              Release summaries pool selected repeats. Switch to Individual runs
-              to inspect variability; pooled counts are not statistical
-              confidence.
             </p>
           )}
           {chartRows.every(
@@ -962,25 +982,29 @@ export function LoadComparisonPanel({
               </div>
             ))}
           </div>
-          <p className="dashboard-context-note">
-            Load uses the recorded group concurrency when available, otherwise
-            total active VUsers. Bucketed loads are plotted at their midpoint;
-            exact ranges are listed below. Missing measurements remain gaps.
-          </p>
-          <p className="analysis-context">
-            Highest tested candidate load meeting analysis limits:{' '}
-            <strong>
-              {effectiveMode === 'release'
-                ? 'Select an individual candidate run to assess duration and limits'
-                : !hasLimits
-                  ? 'Set all three analysis limits'
-                  : highest
-                    ? highest.label
-                    : 'Not established'}
-            </strong>
-            . This is not an extrapolated capacity or release acceptance
-            verdict.
-          </p>
+          <div className="load-comparison-limit-summary">
+            <span>
+              Highest tested candidate load meeting analysis limits:{' '}
+              <strong>
+                {effectiveMode === 'release'
+                  ? 'Select an individual candidate run to assess duration and limits'
+                  : !hasLimits
+                    ? 'Set all three analysis limits'
+                    : highest
+                      ? highest.label
+                      : 'Not established'}
+              </strong>
+            </span>
+            <FieldHelpTip
+              label="About candidate load limit assessment"
+              title="Exploratory limit check"
+            >
+              <p>
+                This is not an extrapolated capacity or release acceptance
+                verdict.
+              </p>
+            </FieldHelpTip>
+          </div>
           <div
             className="analysis-table-wrap"
             tabIndex={0}
@@ -997,7 +1021,7 @@ export function LoadComparisonPanel({
                   <th>Δ latency vs baseline</th>
                   <th>Successful / s</th>
                   <th>Δ successful / s</th>
-                  <th>Error rate</th>
+                  <th>Error rate (%)</th>
                   <th>Δ error (pp)</th>
                   <th>Samples / runs</th>
                   <th>Evidence</th>

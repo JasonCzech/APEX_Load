@@ -80,10 +80,25 @@ describe('LoadComparisonPanel', () => {
     expect(container.textContent).toContain(
       'Measured values and changes at matching load',
     )
+    expect(container.textContent).toContain('Error rate (%)')
     expect(container.textContent).toContain('Comparison: Unverified')
+    expect(
+      container.querySelector(
+        '.ux-segmented-control[aria-label="Load comparison scope"]',
+      ),
+    ).not.toBeNull()
     expect(container.querySelectorAll('[data-gaps="true"]')).toHaveLength(6)
     await choose('Latency statistic', 'average_ms')
     expect(container.textContent).toContain('-10.0 ms')
+
+    const populationHelp = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="About comparison metric population"]',
+    )
+    expect(populationHelp).not.toBeNull()
+    await act(async () => populationHelp!.click())
+    expect(document.body.textContent).toContain(
+      'Request / action attempts only; enclosing business transactions are excluded.',
+    )
   })
   it('switches populations and groups without displaying stale measurements', async () => {
     const getLoadComparison = vi.fn(

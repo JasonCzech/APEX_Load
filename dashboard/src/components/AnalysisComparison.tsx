@@ -1,5 +1,6 @@
 import { admitMappingAssociationResponse, mappingAssociationCapabilityError, mappingAssociationVersion, mappingRequiresNegotiatedAssociation } from '../utils/analysisMappingAssociation'
 import SeriesChartExport from "./SeriesChartExport"
+import FieldHelpTip from './ux/FieldHelpTip'
 import { formatAnalysisTimeTick } from '../utils/analysisTime'
 import { useEffect, useRef, useState } from 'react'
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
@@ -38,6 +39,7 @@ export default function AnalysisComparison({ projectId, dataset, datasets, canEd
   const [aggregation, setAggregation] = useState('avg')
   const [rightAggregation, setRightAggregation] = useState('avg')
   const [saved, setSaved] = useState<SavedComparison[]>([])
+  const [selectedSavedId, setSelectedSavedId] = useState('')
   const [savedRevision, setSavedRevision] = useState(0)
   const [result, setResult] = useState<Comparison>()
   const [error, setError] = useState('')
@@ -50,7 +52,10 @@ export default function AnalysisComparison({ projectId, dataset, datasets, canEd
   const identityDisclosureError = analysisMappingDisclosureError(dataset.mapping) || target !== 'run' && analysisMappingDisclosureError(datasets.find(item => item.id === target)?.mapping)
   const identityUnsupported = !identityAvailable && (analysisMappingRequiresImportedIdentity(dataset.mapping) || analysisMappingRequiresImportedIdentity(datasets.find(item => item.id === target)?.mapping) || retainedImportedFilters)
   const resultIdentityUnsupported = !identityAvailable && result !== undefined && (analysisImportedSelectorsRequested(result.request.left) || analysisImportedSelectorsRequested(result.request.right))
-  useEffect(() => () => operation.current?.abort(), [projectId, dataset.id])
+  useEffect(() => {
+    setSelectedSavedId('')
+    return () => operation.current?.abort()
+  }, [projectId, dataset.id])
   useEffect(() => {
     const controller = new AbortController()
     void request<SavedComparison[]>(`/analysis/comparisons?project_id=${encodeURIComponent(projectId)}`, { signal: controller.signal }).then(items => { if (!controller.signal.aborted) setSaved(items.filter(x => !x.deleted && x.definition.left.dataset_id === dataset.id)) }).catch(e => { if (!controller.signal.aborted) setError(String(e)) })
@@ -128,22 +133,30 @@ export default function AnalysisComparison({ projectId, dataset, datasets, canEd
     row[side] = point.quality === 'valid' ? point.value : undefined; row[`${side}_quality`] = point.quality; chart.set(point.timestamp_utc, row)
   }
   return <section aria-label="Dataset comparison">
-    <h3>Compare and correlate</h3>
-    <p>Correlation measures association. Missing evidence stays missing; it does not establish a cause.</p>
+    <div className="field-label-with-help">
+      <h3>Compare and correlate</h3>
+      <FieldHelpTip label="About dataset comparison and correlation" title="Compare and correlate">
+        <p>Correlation measures association. Missing evidence stays missing; it does not establish a cause.</p>
+      </FieldHelpTip>
+    </div>
     {error && <p role="alert">{error}</p>}
     {identityDisclosureError && <p role="alert">{identityDisclosureError} Stored mappings remain unchanged; this comparison cannot read their mapped source values.</p>}
     {identityUnsupported && <p role="alert">This comparison requires imported identity schema 2. It is unavailable on this controller; stored selectors remain unchanged.</p>}
+    {target === 'run' && associationError && <p role="alert">{associationError} The stored mapping remains unchanged.</p>}
     <fieldset disabled={busy}>
       <legend>Evidence selection</legend>
-      <label>Saved comparison<select defaultValue="" onChange={e => { const item = saved.find(x => x.id === e.target.value); if (item) { try { applySaved(item.definition); setError('') } catch (failure) { setError(String(failure)) } } }}><option value="">Choose a saved comparison…</option>{saved.map(item => <option key={item.id} value={item.id}>{item.name} · revision {item.revision}</option>)}</select></label>
+      <label>Saved comparison<select value={saved.some(x => x.id === selectedSavedId) ? selectedSavedId : ''} onChange={e => { const nextId = e.target.value; if (!nextId) { setSelectedSavedId(''); return } const item = saved.find(x => x.id === nextId); if (item) { try { applySaved(item.definition); setSelectedSavedId(nextId); setError('') } catch (failure) { setError(String(failure)) } } }}><option value="">Choose a saved comparison…</option>{saved.map(item => <option key={item.id} value={item.id}>{item.name} · revision {item.revision}</option>)}</select></label>
       <label>Dataset metric<input value={leftMetric} onChange={e => setLeftMetric(e.target.value)} /></label>
       {identityAvailable && analysisMappingUsesIdentity2(dataset.mapping) && <AnalysisIdentityFilters label="Dataset identity filters" value={leftFilters} onChange={setLeftFilters} />}
       <label>Compare with<select value={target} onChange={e => { setTarget(e.target.value); setResult(undefined); setRightFilters(emptyAnalysisIdentityFilters()) }}><option value="">Select evidence…</option>{datasets.filter(d => d.state === 'ready' && d.id !== dataset.id).map(d => <option key={d.id} value={d.id}>{d.name}</option>)}<option value="run">Managed run</option></select></label>
       {identityAvailable && target !== 'run' && analysisMappingUsesIdentity2(datasets.find(item => item.id === target)?.mapping) && <AnalysisIdentityFilters label="Comparison identity filters" value={rightFilters} onChange={setRightFilters} />}
       {target === 'run' && <>
-        {associationError && <p role="alert">{associationError} The stored mapping remains unchanged.</p>}
-        <label>Run ID<input value={runId} onChange={e => setRunId(e.target.value)} /></label>
-        <p>{dataset.run_id ? `Associated with run ${dataset.run_id}` : 'Associate this dataset with a run before comparison.'}</p>
+        <div className="analysis-field-with-help">
+          <label>Run ID<input value={runId} onChange={e => setRunId(e.target.value)} /></label>
+          <FieldHelpTip label="About run association" title="Run association">
+            <p>{dataset.run_id ? `Associated with run ${dataset.run_id}` : 'Associate this dataset with a run before comparison.'}</p>
+          </FieldHelpTip>
+        </div>
         {canEdit && <button type="button" className="btn btn-secondary btn-sm" disabled={!runId || runId === dataset.run_id || !!associationError || identityUnsupported} onClick={() => void act(async signal => {
           if (associationError || identityUnsupported) throw new Error(associationError || 'Imported identity schema 2 is unavailable on this controller.')
           const path = `/analysis/datasets/${encodeURIComponent(dataset.id)}/association`
@@ -159,14 +172,18 @@ export default function AnalysisComparison({ projectId, dataset, datasets, canEd
         })}>Associate with run</button>}
         <label>Monitor source ID (leave empty for a transaction)<input value={sourceId} onChange={e => setSourceId(e.target.value)} /></label>
         {!sourceId && <><label>Transaction name<input value={transaction} onChange={e => setTransaction(e.target.value)} /></label><label>Protocol<input value={protocol} onChange={e => setProtocol(e.target.value)} /></label><label>Group<input value={group} onChange={e => setGroup(e.target.value)} /></label></>}
-        <label>Host<input value={host} onChange={e => setHost(e.target.value)} /></label><label>Service<input value={service} onChange={e => setService(e.target.value)} /></label><label>Dimensions (JSON)<input value={dimensions} onChange={e => setDimensions(e.target.value)} /></label>
-        <p>Filters require matching retained labels. Archived transaction evidence captures protocol, group and population; uncaptured host, service or other labels remain unavailable.</p>
+        <label>Host<input value={host} onChange={e => setHost(e.target.value)} /></label><label>Service<input value={service} onChange={e => setService(e.target.value)} /></label>
+        <div className="analysis-field-with-help">
+          <label>Dimensions (JSON)<input value={dimensions} onChange={e => setDimensions(e.target.value)} /></label>
+          <FieldHelpTip label="About run evidence filters" title="Retained label matching">
+            <p>Filters require matching retained labels. Archived transaction evidence captures protocol, group and population; uncaptured host, service or other labels remain unavailable.</p>
+          </FieldHelpTip>
+        </div>
       </>}
       {(target !== 'run' || sourceId) && <label>Comparison metric<input value={rightMetric} onChange={e => setRightMetric(e.target.value)} /></label>}
       <label>From (UTC)<input type="datetime-local" step="0.001" value={from} onChange={e => setFrom(e.target.value)} /></label>
       <label>To (UTC)<input type="datetime-local" step="0.001" value={to} onChange={e => setTo(e.target.value)} /></label>
       <label>Bucket seconds<input type="number" min={1} max={86400} value={bucket} onChange={e => setBucket(Number(e.target.value))} /></label>
-      {sourceWindow && effectiveBucket !== bucket && <p>Buckets widen to {effectiveBucket} seconds to cover whole {sourceWindow}-second source windows.</p>}
       <label>Dataset aggregation<select value={aggregation} onChange={e => setAggregation(e.target.value)}>{(leftAggregations.options.includes(aggregation) ? leftAggregations.options : [aggregation, ...leftAggregations.options]).map(x => <option key={x}>{x}</option>)}</select></label>
       <label>Comparison aggregation<select value={rightAggregation} onChange={e => setRightAggregation(e.target.value)}>{(rightAggregations.options.includes(rightAggregation) ? rightAggregations.options : [rightAggregation, ...rightAggregations.options]).map(x => <option key={x}>{x}</option>)}</select></label>
       <label>Analysis<select value={mode} onChange={e => setMode(e.target.value)}><option value="overlay">Overlay compatible measurements</option><option value="correlation">Lagged correlation</option></select></label>
@@ -174,8 +191,9 @@ export default function AnalysisComparison({ projectId, dataset, datasets, canEd
       <button type="button" className="btn btn-primary btn-sm" disabled={!!identityDisclosureError || identityUnsupported || !target || !leftMetric || !from || !to || !!analysisIdentityFilterError(leftFilters) || target !== 'run' && !!analysisIdentityFilterError(rightFilters)} onClick={() => void act(async signal => { if (identityDisclosureError) throw new Error(identityDisclosureError); if (identityUnsupported) throw new Error('Imported identity schema 2 is unavailable on this controller.'); const next = await request<Comparison>(`/analysis/compare?project_id=${encodeURIComponent(projectId)}`, { method: 'POST', signal, body: JSON.stringify(definition()) }); if (!signal.aborted) setResult(next) })}>Analyze comparison</button>
       {canEdit && <><label>Saved comparison name<input value={saveName} onChange={e => setSaveName(e.target.value)} /></label><button type="button" className="btn btn-secondary btn-sm" disabled={!!identityDisclosureError || identityUnsupported || resultIdentityUnsupported || !saveName || !result} onClick={() => void act(async signal => { if (identityDisclosureError) throw new Error(identityDisclosureError); if (identityUnsupported || resultIdentityUnsupported) throw new Error('Imported identity schema 2 is unavailable on this controller.'); await request(`/analysis/comparisons?project_id=${encodeURIComponent(projectId)}`, { method: 'POST', signal, body: JSON.stringify({ name: saveName, definition: result?.request }) }); if (!signal.aborted) setSavedRevision(x => x + 1) })}>Save comparison</button></>}
     </fieldset>
+    {sourceWindow && effectiveBucket !== bucket && <p>Buckets widen to {effectiveBucket} seconds to cover whole {sourceWindow}-second source windows.</p>}
     {!identityDisclosureError && result && (result.left.length === 0 || result.right.length === 0) && <p role="status">No matching retained evidence for {result.left.length === 0 && result.right.length === 0 ? 'either series' : result.left.length === 0 ? 'the dataset series' : 'the comparison series'}. Missing or uncaptured labels remain unavailable.</p>}
-    {!identityDisclosureError && result && result.request.mode === 'overlay' && <div className="analysis-chart"><SeriesChartExport id="dataset-comparison" title="Dataset comparison" rows={[...chart.values()].sort((a,b) => a.timestamp.localeCompare(b.timestamp))} axes={[{ key: "utc", label: "UTC timestamp", value: point => point.timestamp }, { key: "left_quality", label: "Dataset quality", value: point => point.left_quality }, { key: "right_quality", label: "Comparison quality", value: point => point.right_quality }]} series={[{ key: "left", label: result.request.left.metric, unit: result.left[0]?.unit }, { key: "right", label: result.request.right.metric, unit: result.right[0]?.unit }]} context={{ selection: result.request, left_coverage: result.left.filter(point => point.quality === "valid").length, left_buckets: result.left.length, right_coverage: result.right.filter(point => point.quality === "valid").length, right_buckets: result.right.length }}><ResponsiveContainer width="100%" height={280}><LineChart data={[...chart.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp))} margin={{ top: 8, right: 60, bottom: 8, left: 8 }}><XAxis dataKey="timestamp" tickFormatter={formatAnalysisTimeTick} tick={{ fontSize: 11 }} interval="preserveStartEnd" minTickGap={20} /><YAxis unit={result.left[0]?.unit ? ` ${result.left[0].unit}` : undefined} tick={{ fontSize: 11 }} /><Tooltip contentStyle={chartTooltipContentStyle} labelStyle={chartTooltipLabelStyle} /><Line isAnimationActive={false} type="linear" dataKey="left" stroke="var(--accent)" dot={false} connectNulls={false} /><Line isAnimationActive={false} type="linear" dataKey="right" stroke="var(--warning, #bd7800)" dot={false} connectNulls={false} /></LineChart></ResponsiveContainer></SeriesChartExport></div>}
+    {!identityDisclosureError && result && result.request.mode === 'overlay' && <div className="analysis-chart"><SeriesChartExport id="dataset-comparison" title="Dataset comparison" rows={[...chart.values()].sort((a,b) => a.timestamp.localeCompare(b.timestamp))} axes={[{ key: "utc", label: "UTC timestamp", value: point => point.timestamp }, { key: "left_quality", label: "Dataset quality", value: point => point.left_quality }, { key: "right_quality", label: "Comparison quality", value: point => point.right_quality }]} series={[{ key: "left", label: result.request.left.metric, unit: result.left[0]?.unit }, { key: "right", label: result.request.right.metric, unit: result.right[0]?.unit }]} context={{ selection: result.request, left_coverage: result.left.filter(point => point.quality === "valid").length, left_buckets: result.left.length, right_coverage: result.right.filter(point => point.quality === "valid").length, right_buckets: result.right.length }}><ResponsiveContainer width="100%" height={280}><LineChart data={[...chart.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp))} margin={{ top: 8, right: 60, bottom: 8, left: 8 }}><XAxis dataKey="timestamp" tickFormatter={formatAnalysisTimeTick} tick={{ fontSize: 11 }} interval="preserveStartEnd" minTickGap={20} /><YAxis unit={result.left[0]?.unit ? ` ${result.left[0].unit}` : undefined} tick={{ fontSize: 11 }} /><Tooltip contentStyle={chartTooltipContentStyle} labelStyle={chartTooltipLabelStyle} /><Line isAnimationActive={false} type="linear" dataKey="left" stroke="var(--accent)" dot={false} connectNulls={false} /><Line isAnimationActive={false} type="linear" dataKey="right" stroke="var(--warning)" dot={false} connectNulls={false} /></LineChart></ResponsiveContainer></SeriesChartExport></div>}
     {!identityDisclosureError && result?.correlation && <CorrelationEvidence scores={result.correlation} semantics={result.correlation_semantics} left={result.left} right={result.right} />}
   </section>
 }

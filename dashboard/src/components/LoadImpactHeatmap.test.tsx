@@ -66,7 +66,7 @@ describe('LoadImpactHeatmap', () => {
       )
     })
 
-    expect(container.textContent).toContain('Load Impact')
+    expect(container.textContent).toContain('Load impact')
     expect(container.textContent).toContain('5 VUsers')
     expect(container.textContent).toContain('10 VUsers')
     expect(rowLabels()).toContain('ART (ms)')
@@ -97,10 +97,10 @@ describe('LoadImpactHeatmap', () => {
       configureButton?.click()
     })
 
-    expect(container.textContent).toContain('Heatmap configuration')
+    expect(document.body.textContent).toContain('Heatmap configuration')
 
-    const tpsCheckbox = container.querySelector<HTMLInputElement>('input[value="tps"]')
-    const tenVusersCheckbox = container.querySelector<HTMLInputElement>('input[value="vusers-10"]')
+    const tpsCheckbox = document.body.querySelector<HTMLInputElement>('input[value="tps"]')
+    const tenVusersCheckbox = document.body.querySelector<HTMLInputElement>('input[value="vusers-10"]')
     expect(tpsCheckbox?.checked).toBe(true)
     expect(tenVusersCheckbox?.checked).toBe(true)
 
@@ -115,7 +115,7 @@ describe('LoadImpactHeatmap', () => {
     expect(container.textContent).toContain('2/3 loads')
   })
 
-  it('traps drawer focus, closes on Escape, and restores the Configure map trigger', async () => {
+  it('opens an anchored PopoverLayer, closes on Escape, and restores the Configure map trigger', async () => {
     await act(async () => {
       root.render(
         <LoadImpactHeatmap
@@ -132,21 +132,15 @@ describe('LoadImpactHeatmap', () => {
     await act(async () => configureButton?.click())
     await flushFocus()
 
-    const drawer = container.querySelector<HTMLElement>('.load-impact-graph-drawer')
-    const closeButton = drawer?.querySelector<HTMLButtonElement>('button[aria-label="Close"]')
-    expect(drawer?.getAttribute('aria-modal')).toBe('true')
+    const popover = document.body.querySelector<HTMLElement>('.ux-popover-layer .load-impact-config-popover')
+    const closeButton = popover?.querySelector<HTMLButtonElement>('button[aria-label="Close"]')
+    expect(popover).not.toBeNull()
     expect(document.activeElement).toBe(closeButton)
 
     await act(async () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
-    expect(drawer?.contains(document.activeElement)).toBe(true)
-    expect(document.activeElement).not.toBe(closeButton)
-
-    await act(async () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    })
-    expect(container.querySelector('.load-impact-graph-drawer')).toBeNull()
+    expect(document.body.querySelector('.load-impact-config-popover')).toBeNull()
     expect(document.activeElement).toBe(configureButton)
   })
 
@@ -226,10 +220,12 @@ describe('LoadImpactHeatmap', () => {
     expect(activeColumnHeader()).toBeNull()
   })
 
-  it('opens the data point table when a populated heatmap cell is selected', async () => {
+  it('opens the data point table and notifies onCellInspect when a populated heatmap cell is selected', async () => {
+    const onCellInspect = vi.fn()
     await act(async () => {
       root.render(
         <LoadImpactHeatmap
+          onCellInspect={onCellInspect}
           points={[
             point('10:00:00', 5, { timestampMs: Date.parse('2026-05-12T20:00:00Z'), avgMs: 100, tps: 3, p95: 130, errorPct: 1, cpuProcess: 18, memProcess: 256 }),
             point('10:00:01', 5, { timestampMs: Date.parse('2026-05-12T20:00:01Z'), avgMs: 140, tps: 4, p95: 180, errorPct: 2, cpuProcess: 22, memProcess: 300 }),
@@ -245,12 +241,18 @@ describe('LoadImpactHeatmap', () => {
       artButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
+    expect(onCellInspect).toHaveBeenCalledWith(expect.objectContaining({
+      cellKey: 'avgMs:vusers-5',
+      points: expect.arrayContaining([expect.objectContaining({ value: 100 })]),
+    }))
     expect(container.querySelector('.load-impact-detail')?.textContent).toContain('ART at 5 VUsers')
     expect(container.querySelector('.load-impact-detail')?.textContent).toContain('2 telemetry intervals')
     expect(container.querySelector('.load-impact-detail')?.textContent).toContain('Mean interval ART')
     expect(container.querySelector('.load-impact-detail')?.textContent).toContain('120 ms')
     expect(container.querySelector('.load-impact-detail-table')?.textContent).toContain('100 ms')
     expect(container.querySelector('.load-impact-detail-table')?.textContent).toContain('140 ms')
+    expect(container.querySelector('.load-impact-detail-table')?.textContent).toContain('— / —')
+    expect(container.querySelector('.load-impact-detail-table')?.textContent).not.toContain('n/a')
 
     const detailTable = container.querySelector<HTMLTableElement>('.load-impact-detail-table')
     expect(detailTable?.tHead?.rows[0].cells.length).toBe(detailTable?.tBodies[0].rows[0].cells.length)
@@ -299,9 +301,11 @@ describe('LoadImpactHeatmap', () => {
       tab3d?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
+    const viewGroup = container.querySelector('[role="group"][aria-label="Load impact view mode"]')
+    expect(viewGroup).not.toBeNull()
     expect(container.querySelector('[data-testid="mock-3d-heatmap"]')).not.toBeNull()
     expect(container.querySelector('.load-impact-table')).toBeNull()
-    expect(tab3d?.getAttribute('aria-selected')).toBe('true')
+    expect(tab3d?.getAttribute('aria-pressed')).toBe('true')
 
     const select3dCell = buttonByText('Select 3D cell')
     await act(async () => {
@@ -312,14 +316,20 @@ describe('LoadImpactHeatmap', () => {
     expect(container.querySelector('.load-impact-detail')?.textContent).toContain('1 telemetry interval')
   })
 
-  it('explains relative scale and treats a constant metric as no variation', async () => {
+  it('explains relative scale via FieldHelpTip and treats a constant metric as no variation', async () => {
     await act(async () => {
       root.render(<LoadImpactHeatmap points={[point('10:00:00', 5, { avgMs: 100, errorPct: 0 })]} />)
     })
 
-    expect(container.textContent).toContain('Each metric uses its own observed range')
     expect(container.textContent).toContain('One observed load level')
     expect(container.textContent).toContain('No variation · 1 telemetry interval')
+
+    const helpTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="About load impact"]')
+    expect(helpTrigger).not.toBeNull()
+    await act(async () => {
+      helpTrigger?.click()
+    })
+    expect(document.body.textContent).toContain('Each metric uses its own observed range')
   })
 
   it('offers a key operator metrics preset in configuration', async () => {
@@ -334,9 +344,9 @@ describe('LoadImpactHeatmap', () => {
     await act(async () => buttonByText('Configure map')?.click())
     await act(async () => buttonByText('Key operator metrics')?.click())
 
-    expect(container.querySelector<HTMLInputElement>('input[value="p50"]')?.checked).toBe(false)
-    expect(container.querySelector<HTMLInputElement>('input[value="p95"]')?.checked).toBe(true)
-    expect(container.querySelector<HTMLInputElement>('input[value="memProcess"]')?.checked).toBe(true)
+    expect(document.body.querySelector<HTMLInputElement>('input[value="p50"]')?.checked).toBe(false)
+    expect(document.body.querySelector<HTMLInputElement>('input[value="p95"]')?.checked).toBe(true)
+    expect(document.body.querySelector<HTMLInputElement>('input[value="memProcess"]')?.checked).toBe(true)
   })
 
   function rowLabels() {
@@ -348,7 +358,7 @@ describe('LoadImpactHeatmap', () => {
   }
 
   function buttonByText(text: string) {
-    return Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+    return Array.from(document.body.querySelectorAll<HTMLButtonElement>('button'))
       .find(button => button.textContent?.trim() === text) ?? null
   }
 

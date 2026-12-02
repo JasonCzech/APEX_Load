@@ -178,7 +178,19 @@ export function metricUnit(metric: string): string {
 export const metricOptions = [ ['p95', 'Successful P95'], ['mean', 'Successful mean'], ['p50', 'Successful P50'], ['p90', 'Successful P90'], ['p99', 'Successful P99'], ['min', 'Successful minimum'], ['max', 'Successful maximum'], ['throughput', 'Attempts/s'], ['successful_throughput', 'Successful TPS'], ['error_pct', 'Error rate'], ['samples', 'Sample count'] ] as const
 export type Metric = typeof metricOptions[number][0]
 
-export const comparisonColors = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5, #ab69c6)', 'var(--chart-6, #bc7731)']
+export const comparisonColors = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5, var(--accent))', 'var(--chart-6, var(--info))']
+
+export function parseBaselineIds(initialBaseline: string | undefined, currentTestId: string): string[] {
+  if (!initialBaseline) return []
+  const seen = new Set<string>()
+  for (const part of initialBaseline.split(',')) {
+    const trimmed = part.trim()
+    if (!trimmed || trimmed === currentTestId || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    if (seen.size >= 5) break
+  }
+  return [...seen]
+}
 
 export function measurementValue(measurement: Measurement | undefined, key: keyof Measurement, resource = false): number | undefined {
   if (!measurement || (!resource && measurement.successes === 0 && ['mean', 'min', 'max', 'p50', 'p90', 'p95', 'p99'].includes(key))) return undefined

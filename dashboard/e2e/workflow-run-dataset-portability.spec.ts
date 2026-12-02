@@ -121,13 +121,13 @@ test('exports a completed run dataset and imports it cleanly into another domain
     expect(importedTestId).not.toBe(srcTestId)
     await expect(dialog).toContainText(`${sourceWs.label} domain`)
 
-    await dialog.getByRole('button', { name: 'Open results', exact: true }).click()
+    await dialog.getByRole('link', { name: 'Open results', exact: true }).click()
     await expect(page).toHaveURL(new RegExp(`#/report/${importedTestId}`))
     await expect(page.getByRole('heading', { level: 2, name: 'Imported Cross Domain Run' })).toBeVisible({ timeout: 30_000 })
     await expect(page.locator('.run-report-toolbar').getByText('Imported', { exact: true })).toBeVisible()
     await expect(page.getByRole('region', { name: 'Run outcome' })).toBeVisible({ timeout: 30_000 })
 
-    await page.getByRole('tab', { name: 'Execution', exact: true }).click()
+    await page.getByRole('tab', { name: 'Setup & evidence', exact: true }).click()
     const provenanceRegion = page.getByRole('region', { name: 'Import provenance' })
     await expect(provenanceRegion).toBeVisible()
     await expect(provenanceRegion).toContainText(`${sourceWs.label} domain`)

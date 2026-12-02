@@ -59,7 +59,7 @@ describe('ImportedDashboardPanels', () => {
   it('renders nothing when the run had no imported dashboards', async () => {
     getImportedDashboardGraphs.mockResolvedValue({ enabled: true, configured: true, generated_at: '', dashboards: [] })
     await render(completedTest())
-    expect(container.textContent).not.toContain('Imported Dashboards')
+    expect(container.textContent).not.toContain('Imported dashboards')
   })
 
   it('renders the snapshot panels (line card + stat tile) for a completed run', async () => {
@@ -74,7 +74,7 @@ describe('ImportedDashboardPanels', () => {
       }],
     })
     await render(completedTest())
-    expect(container.textContent).toContain('Imported Dashboards')
+    expect(container.textContent).toContain('Imported dashboards')
     expect(container.textContent).toContain('Infra')
     expect(container.textContent).toContain('CPU')
     expect(container.textContent).toContain('Up')

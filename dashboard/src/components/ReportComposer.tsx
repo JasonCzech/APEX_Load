@@ -301,8 +301,8 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
   const executionPlanApproval = manifest?.provenance?.governance?.execution_plan_approval
   const executionPlanApprovalSummary = executionPlanApproval
     ? [
-        executionPlanApproval.status || 'n/a',
-        executionPlanApproval.resolved_by || executionPlanApproval.requested_by || 'n/a',
+        executionPlanApproval.status || '—',
+        executionPlanApproval.resolved_by || executionPlanApproval.requested_by || '—',
         executionPlanApproval.decision_reason || 'no reason captured',
       ].join(' · ')
     : 'not captured'
@@ -796,10 +796,10 @@ export default function ReportComposer({ testId, testName, profile, onClose, com
                               ))}
                             </select>
                             <button type="button" className="btn btn-secondary" onClick={appendSelectedNoteToSection} disabled={sections.length === 0}>
-                              Append to Section
+                              Append to section
                             </button>
                             <button type="button" className="btn btn-secondary" onClick={convertSelectedNoteToFinding}>
-                              Convert to Info Finding
+                              Convert to info finding
                             </button>
                           </div>
                         </>
@@ -880,17 +880,17 @@ function ReleaseTrendSummaryView({ trend }: { trend: RunArchiveReleaseTrendSumma
 }
 
 function signedDelta(value: number | undefined): string {
-  if (value === undefined || !Number.isFinite(value)) return 'Not available'
+  if (value === undefined || !Number.isFinite(value)) return '—'
   return `${value >= 0 ? '+' : ''}${value.toFixed(1)}`
 }
 
 function formatNum(value: number | undefined): string {
-  if (value === undefined || !Number.isFinite(value)) return 'Not available'
+  if (value === undefined || !Number.isFinite(value)) return '—'
   return value.toFixed(1)
 }
 
 function formatInt(value: number | undefined): string {
-  if (value === undefined || !Number.isFinite(value)) return 'Not available'
+  if (value === undefined || !Number.isFinite(value)) return '—'
   return Math.round(value).toLocaleString()
 }
 

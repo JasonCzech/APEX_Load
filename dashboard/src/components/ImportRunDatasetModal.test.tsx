@@ -25,7 +25,7 @@ describe('ImportRunDatasetModal', () => {
     vi.clearAllMocks()
   })
 
-  it('submits the selected dataset ZIP with workspace scope and optional name override', async () => {
+  it('submits the selected dataset ZIP with workspace scope, renders ModalDialog, and links Open results', async () => {
     const response: RunDatasetImportResponse = {
       test: {
         id: 'imported-run-1',
@@ -70,6 +70,7 @@ describe('ImportRunDatasetModal', () => {
     })
 
     const dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog.classList.contains('ux-modal-dialog')).toBe(true)
     expect(dialog.textContent).toContain('Beta Project')
     expect(dialog.textContent).toContain('Orders Service')
     expect(dialog.textContent).toContain('Release 2026.12')
@@ -80,6 +81,7 @@ describe('ImportRunDatasetModal', () => {
     await act(async () => {
       fileInput.dispatchEvent(new Event('change', { bubbles: true }))
     })
+    expect(dialog.textContent).toContain('alpha-dataset.zip')
 
     const nameInput = dialog.querySelector<HTMLInputElement>('input[type="text"]')!
     const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
@@ -105,13 +107,18 @@ describe('ImportRunDatasetModal', () => {
     expect(dialog.textContent).toContain('Alpha Domain')
     expect(dialog.textContent).toContain('Imported archive includes redacted credentials.')
 
-    const openBtn = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Open results')!
-    await act(async () => openBtn.click())
+    const openLink = Array.from(dialog.querySelectorAll<HTMLAnchorElement>('a')).find(a => a.textContent === 'Open results')!
+    expect(openLink.getAttribute('href')).toContain('#/report/imported-run-1')
+    expect(openLink.getAttribute('href')).toContain('projectId=proj-beta')
+    expect(openLink.getAttribute('href')).toContain('applicationId=app-beta')
+    expect(openLink.getAttribute('href')).toContain('releaseId=rel-beta')
+
+    await act(async () => openLink.click())
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(onOpenReport).toHaveBeenCalledWith('imported-run-1')
   })
 
-  it('keeps the dialog open and surfaces API errors on failed import', async () => {
+  it('keeps the dialog open and surfaces API errors inside an alert banner on failed import', async () => {
     const onImport = vi.fn().mockRejectedValue(new Error('zip bomb rejected'))
     const onClose = vi.fn()
 
@@ -138,7 +145,9 @@ describe('ImportRunDatasetModal', () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     })
 
-    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('zip bomb rejected')
+    const alert = dialog.querySelector('[role="alert"]')!
+    expect(alert.classList.contains('ux-alert-danger')).toBe(true)
+    expect(alert.textContent).toContain('zip bomb rejected')
     expect(onClose).not.toHaveBeenCalled()
   })
 })

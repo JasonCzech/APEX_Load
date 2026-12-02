@@ -152,8 +152,8 @@ function TelemetryReevaluationPanel({ projectId, runIds, label }: { projectId: s
             {result.all_answerable ? '' : ' · some runs cannot be answered under this policy'}
           </p>
           <div className="bc-table-scroll">
-            <table>
-              <thead><tr><th>Run</th><th>Original classification</th><th>Re-evaluated</th><th>Answerable</th></tr></thead>
+            <table data-table-pagination="off">
+              <thead><tr><th scope="col">Run</th><th scope="col">Original classification</th><th scope="col">Re-evaluated</th><th scope="col">Answerable</th></tr></thead>
               <tbody>
                 {result.runs.map(run => (
                   <tr key={run.run_id} data-run={run.run_id}>
@@ -193,8 +193,8 @@ export default function BaselineTelemetryCompatibility({ comparisons, projectId,
             <p>Not compared: {comparison.reasons.map(reason => REASON_LABELS[reason] || reason).join('; ')}.</p>
           )}
           <div className="bc-table-scroll">
-            <table aria-label={`Telemetry profiles of ${comparison.current.run_id} and ${comparison.baseline_run_id}`}>
-              <thead><tr><th>Run</th><th>Policy receipt</th><th>Budgets</th><th>Sustained window</th><th>Cadence</th><th>Source capabilities</th><th>Telemetry acceptance</th><th>Dropped results</th></tr></thead>
+            <table data-table-pagination="off" aria-label={`Telemetry profiles of ${comparison.current.run_id} and ${comparison.baseline_run_id}`}>
+              <thead><tr><th scope="col">Run</th><th scope="col">Policy receipt</th><th scope="col">Budgets</th><th scope="col">Sustained window</th><th scope="col">Cadence</th><th scope="col">Source capabilities</th><th scope="col">Telemetry acceptance</th><th scope="col">Dropped results</th></tr></thead>
               <tbody>
                 {[comparison.current, comparison.baseline].map(profile => (
                   <tr key={profile.run_id}><th scope="row" title={profile.run_id}>{label(profile.run_id)}</th>{profileCells(profile).map((cell, index) => <td key={index}>{cell}</td>)}</tr>

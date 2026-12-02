@@ -40,6 +40,7 @@ import { importJunkReason } from '../utils/importJunkFiles'
 import { readDroppedImportSources } from './droppedImportSources'
 import { useHasTopbarContributionProvider, useTopbarContribution } from '../hooks/TopbarContributionProvider'
 import LoadingState from './ux/LoadingState'
+import ReturnBanner from './ux/ReturnBanner'
 import StoredScriptSecretBindingsDialog from './StoredScriptSecretBindingsDialog'
 import { requestSettingsFocus } from './settingsSectionLayout'
 import {
@@ -77,6 +78,7 @@ interface Props {
   initialEditId?: string
   initialWorkspace?: 'author' | 'debug'
   initialEditTab?: string
+  returnTo?: string
   nativeImportRequest?: {
     id: number
     launcher: string
@@ -257,7 +259,7 @@ function githubSyncWarnings(job: { summary_json?: string }): string[] {
   }
 }
 
-export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initialCreateWorkflow, applicationRepository, initialMode = 'list', initialImport, initialEditId, initialWorkspace, initialEditTab, nativeImportRequest, onNativeImportRequestHandled, onSelectScenario, onNavigate, onAuthoringStateChange, featurePolicySignal = 0, builderRoute }: Props) {
+export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initialCreateWorkflow, applicationRepository, initialMode = 'list', initialImport, initialEditId, initialWorkspace, initialEditTab, returnTo, nativeImportRequest, onNativeImportRequestHandled, onSelectScenario, onNavigate, onAuthoringStateChange, featurePolicySignal = 0, builderRoute }: Props) {
   const api = useApi()
   const { activeProject } = useProject()
   const activeProjectId = activeProject?.id
@@ -1495,6 +1497,7 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
         canMigrateSecrets={canMigrateSecrets}
         effectiveAccessLoaded={effectiveAccessLoaded}
         secretStatusRevision={secretStatusRevision}
+        returnTo={returnTo}
       >
       <div
         className={`page${libraryDragOver ? ' scripts-library-drop-active' : ''}`}
@@ -1531,6 +1534,7 @@ export default function ScriptsPage({ onScriptSaved, onReturnToScenario, initial
             })
         }}
       >
+        <ReturnBanner returnTo={returnTo} owner="scripts" />
         <div className="page-header">
           <div>
             <h2>Script library</h2>

@@ -1,4 +1,7 @@
 import SeriesChartExport from "../SeriesChartExport"
+import FieldHelpTip from '../ux/FieldHelpTip'
+import LoadingState from '../ux/LoadingState'
+import { MISSING_VALUE } from './reportPresentation'
 import { memo, useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useDeferredValue, type CSSProperties } from 'react'
 import {
   Area,
@@ -240,7 +243,7 @@ const LaneChart = memo(function LaneChart({
                   formatter={(value, name) => [
                     typeof value === 'number' && Number.isFinite(value)
                       ? `${value.toFixed(lane.unit === '%' ? 2 : 1)} ${lane.unit}`
-                      : 'n/a',
+                      : MISSING_VALUE,
                     String(name),
                   ]}
                   contentStyle={chartTooltipContentStyle}
@@ -498,10 +501,36 @@ export default function SynchronizedTimeline({
       return next
     })
 
+  const toolbarWrapRef = useRef<HTMLDivElement | null>(null)
+  const graphsBtnRef = useRef<HTMLButtonElement | null>(null)
+  const transactionsBtnRef = useRef<HTMLButtonElement | null>(null)
+  useEffect(() => {
+    if (!panel) return undefined
+    const activePanel = panel
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPanel(null)
+        const trigger = activePanel === 'graphs' ? graphsBtnRef.current : transactionsBtnRef.current
+        trigger?.focus()
+      }
+    }
+    const handlePointerDown = (event: MouseEvent) => {
+      if (toolbarWrapRef.current && event.target instanceof Node && !toolbarWrapRef.current.contains(event.target)) {
+        setPanel(null)
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    document.addEventListener('mousedown', handlePointerDown)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      document.removeEventListener('mousedown', handlePointerDown)
+    }
+  }, [panel])
+
   if (loading)
     return (
       <section className="run-report-panel run-report-timeline">
-        <p role="status">Loading timeline…</p>
+        <LoadingState what="timeline" inline />
       </section>
     )
   if (error)
@@ -518,48 +547,51 @@ export default function SynchronizedTimeline({
     )
 
   return (
-    <section className="run-report-panel run-report-timeline" aria-label="Synchronized run timeline">
-      <div className="run-report-section-heading">
-        <div>
+    <section className="run-report-panel run-report-timeline" aria-label="Synchronized run timeline" data-help-topic="timeline">
+      <div className="run-report-section-heading run-report-timeline-header-compact">
+        <div className="field-label-with-help">
           <h2>Synchronized timeline</h2>
-          <p>Compare performance and resource signals on a shared time window.</p>
+          <FieldHelpTip label="About synchronized timeline sampling">
+            Compare performance and resource signals on a shared hover and zoom window. Detail adapts to graph width and preserves observed peaks and troughs; lines connect recorded samples across unreported intervals without implying measurements in gaps.
+          </FieldHelpTip>
         </div>
-        {zoomState.window && (
-          <button className="btn btn-sm btn-secondary" type="button" onClick={() => dispatchZoom({ type: 'reset' })}>
-            Reset zoom
-          </button>
-        )}
-      </div>
-      <div className="run-report-timeline-toolbar" aria-label="Timeline display controls">
-        <button
-          className="btn btn-sm btn-secondary"
-          type="button"
-          aria-expanded={panel === 'graphs'}
-          aria-controls={`${controlsId}-graphs`}
-          onClick={() => setPanel(panel === 'graphs' ? null : 'graphs')}
-        >
-          Graphs{' '}
-          <span className="run-report-timeline-count">
-            {visibleLanes.size} / {MAX_TIMELINE_GRAPHS}
-          </span>{' '}
-          <span aria-hidden="true">⌄</span>
-        </button>
-        <button
-          className="btn btn-sm btn-secondary"
-          type="button"
-          aria-expanded={panel === 'transactions'}
-          aria-controls={`${controlsId}-transactions`}
-          onClick={() => setPanel(panel === 'transactions' ? null : 'transactions')}
-        >
-          Transactions{' '}
-          <span className="run-report-timeline-count">
-            {selectedOnly ? `${selectedTransactions.length} selected` : 'Whole run'}
-          </span>{' '}
-          <span aria-hidden="true">⌄</span>
-        </button>
-        <span className="run-report-muted">Shared hover &amp; zoom</span>
-      </div>
-      {panel === 'graphs' && (
+        <div ref={toolbarWrapRef} className="run-report-timeline-toolbar-wrap">
+          <div className="run-report-timeline-toolbar" aria-label="Timeline display controls">
+            <button
+              ref={graphsBtnRef}
+              className="btn btn-sm btn-secondary"
+              type="button"
+              aria-expanded={panel === 'graphs'}
+              aria-controls={`${controlsId}-graphs`}
+              onClick={() => setPanel(panel === 'graphs' ? null : 'graphs')}
+            >
+              Graphs{' '}
+              <span className="run-report-timeline-count">
+                {visibleLanes.size} / {MAX_TIMELINE_GRAPHS}
+              </span>{' '}
+              <span aria-hidden="true">⌄</span>
+            </button>
+            <button
+              ref={transactionsBtnRef}
+              className="btn btn-sm btn-secondary"
+              type="button"
+              aria-expanded={panel === 'transactions'}
+              aria-controls={`${controlsId}-transactions`}
+              onClick={() => setPanel(panel === 'transactions' ? null : 'transactions')}
+            >
+              Transactions{' '}
+              <span className="run-report-timeline-count">
+                {selectedOnly ? `${selectedTransactions.length} selected` : 'Whole run'}
+              </span>{' '}
+              <span aria-hidden="true">⌄</span>
+            </button>
+            {zoomState.window && (
+              <button className="btn btn-sm btn-secondary" type="button" onClick={() => dispatchZoom({ type: 'reset' })}>
+                Reset zoom
+              </button>
+            )}
+          </div>
+          {panel === 'graphs' && (
         <div
           id={`${controlsId}-graphs`}
           className="run-report-timeline-picker"
@@ -720,6 +752,8 @@ export default function SynchronizedTimeline({
           )}
         </div>
       )}
+      </div>
+      </div>
       {selectedOnly && (
         <p className="run-report-timeline-scope" role="status">
           {selectedTransactions.length
@@ -728,17 +762,21 @@ export default function SynchronizedTimeline({
         </p>
       )}
       {data.length > 1 && (
-        <TimelineWindowSlider
-          data={data}
-          startIndex={startIndex}
-          endIndex={endIndex}
-          onChange={(nextStart, nextEnd) =>
-            dispatchZoom({ type: 'set-window', startIndex: nextStart, endIndex: nextEnd, pointCount: data.length })
-          }
-        />
+        <div className="run-report-timeline-window-bar">
+          <TimelineWindowSlider
+            data={data}
+            startIndex={startIndex}
+            endIndex={endIndex}
+            onChange={(nextStart, nextEnd) =>
+              dispatchZoom({ type: 'set-window', startIndex: nextStart, endIndex: nextEnd, pointCount: data.length })
+            }
+          />
+          <details className="run-report-timeline-range-details">
+            <summary>Exact time range</summary>
+            <TimelineTimeRange data={data} startIndex={startIndex} endIndex={endIndex} startedAt={startedAt} onChange={(nextStart, nextEnd) => dispatchZoom({ type: 'set-window', startIndex: nextStart, endIndex: nextEnd, pointCount: data.length })} />
+          </details>
+        </div>
       )}
-      {data.length > 1 && <TimelineTimeRange data={data} startIndex={startIndex} endIndex={endIndex} startedAt={startedAt} onChange={(nextStart, nextEnd) => dispatchZoom({ type: 'set-window', startIndex: nextStart, endIndex: nextEnd, pointCount: data.length })} />}
-      <p className="run-report-muted">Detail adapts to graph width and the selected window, preserving observed peaks and troughs. Lines connect recorded samples across unreported intervals; connections do not indicate measurements in those intervals.</p>
       <div className="run-report-timeline-stack">
         {TIMELINE_GRAPHS.filter((lane) => visibleLanes.has(lane.id)).map((lane) => (
           <LaneChart

@@ -49,7 +49,7 @@ export function TelemetryPolicySegmentList({ segments }: { segments?: unknown })
           <td>{segment.sequence}</td>
           <td>{formatDateTime(segment.effective_at, { seconds: true })}</td>
           <td>{telemetryPolicySegmentLabel(segment)}{segment.requested_by ? ` · by ${segment.requested_by}` : ''}</td>
-          <td>{segment.policy ? `${segment.policy.expected_controller_publication_interval_ms.toLocaleString()} ms` : 'n/a'}</td>
+          <td>{segment.policy ? `${segment.policy.expected_controller_publication_interval_ms.toLocaleString()} ms` : '—'}</td>
           <td style={{ overflowWrap: 'anywhere' }}>{segment.policy ? <code>{segment.policy.hash}</code> : 'Receipt invalid'}</td>
         </tr>)}
       </tbody>

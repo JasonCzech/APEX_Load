@@ -38,10 +38,10 @@ const COMPARISON_RUN_STROKES = [
   'var(--chart-4)',
   'var(--chart-5)',
   'var(--chart-6)',
-  '#14b8a6',
-  '#f97316',
-  '#6366f1',
-  '#64748b',
+  'var(--chart-7)',
+  'var(--chart-8)',
+  'var(--accent)',
+  'var(--info)',
 ]
 
 export function getComparisonChartMetricConfig(metric: ComparisonChartMetric): ComparisonChartMetricConfig {

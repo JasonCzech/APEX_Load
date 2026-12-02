@@ -47,6 +47,7 @@ it('does not expose association or save mutations to viewers', async () => {
   request.mockResolvedValue([])
   await act(async () => root.render(<AnalysisComparison importedIdentityVersion={2} projectId="p" dataset={dataset} datasets={[dataset]} canEdit={false} onAssociated={() => {}} />))
   await change('Compare with', 'run')
+  expect(container.querySelectorAll('fieldset > p')).toHaveLength(0)
   expect(container.textContent).not.toContain('Associate with run'); expect(container.textContent).not.toContain('Save comparison')
 })
 
@@ -128,10 +129,12 @@ for (const corrupt of [
   request.mockResolvedValue([saved, { ...saved, id: 'bad', name: 'Invalid', definition: bad }])
   await act(async () => root.render(<AnalysisComparison importedIdentityVersion={2} projectId="p" dataset={dataset} datasets={[dataset, { ...dataset, id: 'b' }]} canEdit onAssociated={() => {}} />))
   await change('Saved comparison', 'saved')
+  expect(input('Saved comparison').value).toBe('saved')
   await change('Dataset metric', 'owned-user-edit')
   const names = ['Dataset metric', 'Comparison metric', 'Compare with', 'From (UTC)', 'To (UTC)', 'Bucket seconds', 'Dataset aggregation', 'Comparison aggregation', 'Analysis', 'Maximum lag seconds']
   const before = names.map(name => input(name).value)
   await change('Saved comparison', 'bad')
+  expect(input('Saved comparison').value).toBe('saved')
   expect(names.map(name => input(name).value)).toEqual(before)
   expect(container.querySelector('[role=alert]')).not.toBeNull()
 })

@@ -20,6 +20,7 @@ import { effectiveRuntimeSourcesFromManifest } from './runtime-settings/effectiv
 import { formatGroupInitialization } from './testExecutionScenarioModel'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
+import { parseAppViewFromHash, scopeAppViewToWorkspace, viewToLocationHash, workspaceScopeForAppView } from '../appRouting'
 import './parityPanels.css'
 
 interface Props {
@@ -29,8 +30,9 @@ interface Props {
   error: string
   loading: boolean
   onReload: () => Promise<void>
-  onEditScript?: (scriptId: string, projectId?: string) => void
-  onOpenScenario?: (scenarioId: string, projectId?: string) => void
+  currentHash?: string
+  onEditScript?: (scriptId: string, projectId?: string, returnTo?: string) => void
+  onOpenScenario?: (scenarioId: string, projectId?: string, returnTo?: string) => void
 }
 
 type DefinitionValue = string | number | boolean | null | undefined
@@ -203,9 +205,57 @@ function renderJavaHostPlacement(shard: GeneratorShardSummary) {
   ])
 }
 
-export default function TestExecutionManifestCard({ manifest, error, loading, onReload, compact = false, onEditScript, onOpenScenario }: Props) {
+export default function TestExecutionManifestCard({ manifest, error, loading, onReload, compact = false, currentHash, onEditScript, onOpenScenario }: Props) {
   const [copyStatus, setCopyStatus] = useState('')
   const [downloadError, setDownloadError] = useState('')
+  const routeHash = currentHash || (typeof window !== 'undefined' ? window.location.hash : '') || '#/results'
+  const workspaceScope = workspaceScopeForAppView(parseAppViewFromHash(routeHash))
+  const scopeForProject = (projectId?: string | null) => {
+    const resolvedProjectId = projectId || workspaceScope.projectId
+    const crossProject = Boolean(projectId && workspaceScope.projectId && projectId !== workspaceScope.projectId)
+    return {
+      projectId: resolvedProjectId,
+      applicationId: crossProject ? undefined : workspaceScope.applicationId,
+      releaseId: crossProject ? undefined : workspaceScope.releaseId,
+    }
+  }
+  const renderScenarioLink = (scenarioId?: string | null, projectId?: string | null) => {
+    if (!scenarioId) return scenarioId
+    const resolvedScope = scopeForProject(projectId)
+    const href = viewToLocationHash(scopeAppViewToWorkspace({ page: 'tests', scenarioView: 'inspect', scenarioId, projectId: resolvedScope.projectId, returnTo: routeHash }, resolvedScope))
+    return (
+      <a
+        href={href}
+        onClick={event => {
+          if (!onOpenScenario || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+          event.preventDefault()
+          if (currentHash) onOpenScenario(scenarioId, projectId || undefined, routeHash)
+          else onOpenScenario(scenarioId, projectId || undefined)
+        }}
+      >
+        {scenarioId}
+      </a>
+    )
+  }
+  const renderScriptLink = (script: TestRunManifestScript, projectId?: string | null, strong = false) => {
+    const label = script.script_name || script.script_id || 'Unnamed script'
+    if (!script.script_id) return strong ? <strong>{label}</strong> : label
+    const resolvedScope = scopeForProject(projectId)
+    const href = viewToLocationHash(scopeAppViewToWorkspace({ page: 'scripts', mode: 'edit', scriptId: script.script_id, projectId: resolvedScope.projectId, returnTo: routeHash }, resolvedScope))
+    return (
+      <a
+        href={href}
+        onClick={event => {
+          if (!onEditScript || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+          event.preventDefault()
+          if (currentHash) onEditScript(script.script_id!, projectId || undefined, routeHash)
+          else onEditScript(script.script_id!, projectId || undefined)
+        }}
+      >
+        {strong ? <strong>{label}</strong> : label}
+      </a>
+    )
+  }
 
   const jsonText = useMemo(() => (manifest ? stringifyJSON(manifest) : ''), [manifest])
   const fileBaseName = manifest ? safeFilename(manifest.ref_key || manifest.test_id || manifest.test_name) : 'test-run'
@@ -312,7 +362,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
         </div>
       </div>
 
-      <TelemetryPolicy evidence={manifest.telemetry_policy} />
+      <TelemetryPolicy evidence={manifest.telemetry_policy} compact={compact} />
 
       {compact ? <>
         <RuntimeResourceReservations shards={manifest.load_generators.generator_shards} />
@@ -334,7 +384,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
           <h4>Initial versus current configuration</h4>
           {configurationChanges.length > 0 ? renderDefinitions(configurationChanges.map(([label, initial, current]) => [label, `${formatValue(initial)} → ${formatValue(current)}`])) : <EmptyState compact title="No runtime configuration changes have been recorded." />}
         </div>
-        <RunInputsSummary inputs={manifest.inputs} headingLevel={4} className="manifest-section" />
+        <RunInputsSummary inputs={manifest.inputs} headingLevel={4} className="manifest-section" currentHash={currentHash} />
         <div className="manifest-section">
           <h4>Runtime changes</h4>
           <div className="manifest-timeline">
@@ -353,21 +403,13 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
             <div className="manifest-section"><h4>Run identity</h4>{renderDefinitions([
               ['Application', manifest.identity.application_id],
               ['Release', manifest.identity.release_id],
-              ['Scenario', manifest.identity.scenario_id && onOpenScenario ? (
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenScenario(manifest.identity.scenario_id!, manifest.identity.project_id)}>
-                  {manifest.identity.scenario_id}
-                </button>
-              ) : manifest.identity.scenario_id],
+              ['Scenario', renderScenarioLink(manifest.identity.scenario_id, manifest.identity.project_id)],
               ['Created', formatDate(manifest.identity.created_at)],
             ])}</div>
             <div className="manifest-section"><h4>Scripts & groups</h4>{renderDefinitions((manifest.scripts || []).map(script => [
               script.group_name,
               <span>
-                {script.script_id && onEditScript ? (
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => onEditScript(script.script_id!, manifest.identity.project_id)}>
-                    {script.script_name || script.script_id}
-                  </button>
-                ) : (script.script_name || script.script_id || 'Unnamed script')}
+                {renderScriptLink(script, manifest.identity.project_id)}
                 {script.script_version ? ` · version ${script.script_version}` : ''} · {script.protocol || 'Not recorded'} · {script.vusers ?? 0} VUsers
               </span>,
             ]))}</div>
@@ -381,11 +423,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
         {renderDefinitions([
           ['Application', manifest.identity.application_id],
           ['Release', manifest.identity.release_id],
-          ['Scenario', manifest.identity.scenario_id && onOpenScenario ? (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenScenario(manifest.identity.scenario_id!, manifest.identity.project_id)}>
-              {manifest.identity.scenario_id}
-            </button>
-          ) : manifest.identity.scenario_id],
+          ['Scenario', renderScenarioLink(manifest.identity.scenario_id, manifest.identity.project_id)],
           ['Project', manifest.identity.project_id],
           ['Folder', manifest.identity.folder_id],
           ['Created', formatDate(manifest.identity.created_at)],
@@ -414,16 +452,16 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
       <div className="manifest-section">
         <h4>Scripts & groups</h4>
         <div className="manifest-table-wrap">
-          <table className="manifest-table">
+          <table className="manifest-table" data-table-pagination="off">
             <thead>
               <tr>
-                <th>Group</th>
-                <th>Script</th>
-                <th>Protocol</th>
-                <th>VUsers</th>
-                <th>Ramp</th>
-                <th>Iterations</th>
-                <th>Initialization</th>
+                <th scope="col">Group</th>
+                <th scope="col">Script</th>
+                <th scope="col">Protocol</th>
+                <th scope="col">VUsers</th>
+                <th scope="col">Ramp</th>
+                <th scope="col">Iterations</th>
+                <th scope="col">Initialization</th>
               </tr>
             </thead>
             <tbody>
@@ -431,13 +469,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
                 <tr key={`${script.group_name}-${script.script_id}`}>
                   <td>{script.group_name}</td>
                   <td>
-                    {script.script_id && onEditScript ? (
-                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => onEditScript(script.script_id!, manifest.identity.project_id)}>
-                        <strong>{script.script_name || script.script_id}</strong>
-                      </button>
-                    ) : (
-                      <strong>{script.script_name || script.script_id || 'Unnamed script'}</strong>
-                    )}
+                    {renderScriptLink(script, manifest.identity.project_id, true)}
                     {script.script_id && <span>{script.script_id}</span>}
                     {script.script_version && <span>{`Version ${script.script_version}${script.script_saved_at ? `, saved ${formatDate(script.script_saved_at)}` : ''}`}</span>}
                   </td>
@@ -458,7 +490,7 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
         </div>
       </div>
 
-      <RunInputsSummary inputs={manifest.inputs} headingLevel={4} className="manifest-section" />
+      <RunInputsSummary inputs={manifest.inputs} headingLevel={4} className="manifest-section" currentHash={currentHash} />
 
       {renderEffectiveRuntime(manifest)}
 
@@ -471,13 +503,13 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
           ['Generator inventory', manifest.load_generators.generator_inventory?.length],
         ])}
         <div className="manifest-table-wrap">
-          <table className="manifest-table">
+          <table className="manifest-table" data-table-pagination="off">
             <thead>
               <tr>
-                <th>Group</th>
-                <th>Target</th>
-                <th>VUsers</th>
-                <th>Strategy</th>
+                <th scope="col">Group</th>
+                <th scope="col">Target</th>
+                <th scope="col">VUsers</th>
+                <th scope="col">Strategy</th>
               </tr>
             </thead>
             <tbody>
@@ -529,13 +561,13 @@ export default function TestExecutionManifestCard({ manifest, error, loading, on
           </p>
           {manifest.continue_on_error.conflicts && manifest.continue_on_error.conflicts.length > 0 ? (
             <div className="manifest-table-wrap">
-              <table className="manifest-table">
+              <table className="manifest-table" data-table-pagination="off">
                 <thead>
                   <tr>
-                    <th>Group</th>
-                    <th>Script</th>
-                    <th>Runs with</th>
-                    <th>Set by</th>
+                    <th scope="col">Group</th>
+                    <th scope="col">Script</th>
+                    <th scope="col">Runs with</th>
+                    <th scope="col">Set by</th>
                   </tr>
                 </thead>
                 <tbody>

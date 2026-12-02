@@ -1499,6 +1499,55 @@ func TestRunDatasetSecurityAndValidationMatrix(t *testing.T) {
 		}
 	})
 
+	// Portable dataset envelopes exceeding 8 MiB (e.g. 30+ minute runs with rich interval history) import cleanly,
+	// while oversized manifest.json (>8 MiB) still fails with a logical entry name rather than a redacted temp path.
+	t.Run("large_run_dataset_envelope_above_8mib_succeeds_and_oversized_manifest_names_entry", func(t *testing.T) {
+		largeEnvelopeZip := rewriteZip(func(entries map[string][]byte, _ func(*zip.Writer)) {
+			var env RunDatasetEnvelope
+			if err := json.Unmarshal(entries[runDatasetFileName], &env); err != nil {
+				t.Fatal(err)
+			}
+			// Inflate ReportAnnotations commentary so run_dataset.json exceeds maxArchiveManifestDownloadBytes (8 MiB)
+			// without creating thousands of SQLite history inserts in a unit test.
+			if env.ReportAnnotations == nil {
+				env.ReportAnnotations = map[string]*ReportAnnotations{}
+			}
+			env.ReportAnnotations["executive"] = &ReportAnnotations{
+				TestID:             env.Test.ID,
+				Profile:            "executive",
+				Title:              "Large Envelope Commentary",
+				ExecutiveNarrative: strings.Repeat("steady-state soap step summary ", 300_000), // ~9.3 MB
+				SectionComments:    map[string]string{},
+			}
+			encoded, err := json.Marshal(&env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if int64(len(encoded)) <= maxArchiveManifestDownloadBytes {
+				t.Fatalf("expected encoded run_dataset.json (%d) > %d", len(encoded), maxArchiveManifestDownloadBytes)
+			}
+			entries[runDatasetFileName] = encoded
+		})
+		bLarge, ctLarge := buildMultipartDatasetUpload(t, largeEnvelopeZip, map[string]string{"name": "Large Envelope Run"})
+		respLarge := doTestRequest(t, seed.server, http.MethodPost, "/api/v1/tests/import?project_id=project-alpha", bLarge, ctLarge, "editor-1", editorRoles)
+		if respLarge.Code != http.StatusCreated {
+			t.Fatalf("large run_dataset.json import status = %d, want 201; body=%s", respLarge.Code, respLarge.Body.String())
+		}
+
+		oversizedManifestZip := rewriteZip(func(entries map[string][]byte, _ func(*zip.Writer)) {
+			delete(entries, runDatasetFileName)
+			entries["manifest.json"] = []byte(`{"schema_version":"apexload.archive.v4","pad":"` + strings.Repeat("m", int(maxArchiveManifestDownloadBytes)+1024) + `"}`)
+		})
+		bManifest, ctManifest := buildMultipartDatasetUpload(t, oversizedManifestZip, nil)
+		respManifest := doTestRequest(t, seed.server, http.MethodPost, "/api/v1/tests/import?project_id=project-alpha", bManifest, ctManifest, "editor-1", editorRoles)
+		if respManifest.Code != http.StatusBadRequest {
+			t.Fatalf("oversized manifest.json status = %d, want 400; body=%s", respManifest.Code, respManifest.Body.String())
+		}
+		if !strings.Contains(respManifest.Body.String(), "archive entry manifest.json") || strings.Contains(respManifest.Body.String(), "[REDACTED]") {
+			t.Fatalf("expected logical archive entry name without redacted temp path, got body=%s", respManifest.Body.String())
+		}
+	})
+
 	// Archived target release rejected (409 Conflict).
 	t.Run("archived_target_release_rejected", func(t *testing.T) {
 		archivedAt := time.Now().UTC().Add(-time.Hour)

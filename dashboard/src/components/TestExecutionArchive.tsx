@@ -150,6 +150,7 @@ interface Props {
   archiveTransactions: TransactionEvent[]
   expandedArchiveEvent: string | null
   onExpandedArchiveEventChange: (value: string | null) => void
+  onInspectEvent?: (event: TransactionEvent) => void
 }
 
 function formatArchiveTimestamp(value?: string): string {
@@ -355,10 +356,10 @@ function formatArchiveAnalysisKind(value?: string): string {
     group: 'Group',
     region: 'Region',
     source_transaction: 'Source transaction',
-    action_dependency: 'Action to Dependency',
-    group_action: 'Group to Action',
-    region_action: 'Region to Action',
-    source_transaction_action: 'Source to Action',
+    action_dependency: 'Action to dependency',
+    group_action: 'Group to action',
+    region_action: 'Region to action',
+    source_transaction_action: 'Source to action',
   }
   if (!value) return 'Unknown'
   if (labels[value]) return labels[value]
@@ -779,14 +780,14 @@ function renderBrowserSummary(
 
       {onBreakdownChange && breakdownChartData.length > 0 && (
         <>
-          <TabList className="results-breakdown-toggle" role="tablist" aria-label="Archive browser breakdown mode" onKeyDown={handleTabKey}>
+          <TabList className="ux-underline-tabs" role="tablist" aria-label="Archive browser breakdown mode" onKeyDown={handleTabKey}>
             {(['overall', 'platform', 'engine', 'device'] as BrowserBreakdown[]).map(mode => (
               <button
                 key={mode}
                 type="button"
                 role="tab"
                 aria-selected={breakdown === mode}
-                className={`results-breakdown-button${breakdown === mode ? ' active' : ''}`}
+                className={`ux-underline-tab${breakdown === mode ? ' active' : ''}`}
                 onClick={() => onBreakdownChange(mode)} tabIndex={(breakdown === mode) ? 0 : -1}
               >
                 {mode === 'overall' ? 'Overall' : mode === 'platform' ? 'Platform' : mode === 'engine' ? 'Engine' : 'Device'}
@@ -923,6 +924,7 @@ export default function TestExecutionArchive({
   archiveTransactions,
   expandedArchiveEvent,
   onExpandedArchiveEventChange,
+  onInspectEvent,
 }: Props) {
   const [copiedSection, setCopiedSection] = useState<string | null>(null)
   const [copyFailedSection, setCopyFailedSection] = useState<string | null>(null)
@@ -930,6 +932,8 @@ export default function TestExecutionArchive({
   const [expandedSnapshotSections, setExpandedSnapshotSections] = useState<Record<string, boolean>>({})
   const [browserBreakdown, setBrowserBreakdown] = useState<BrowserBreakdown>('device')
   const [summaryTimelineExpanded, setSummaryTimelineExpanded] = useState(false)
+  const [summaryTimelinePage, setSummaryTimelinePage] = useState(0)
+  const [dimensionFiltersOpen, setDimensionFiltersOpen] = useState(false)
   // Runs with hundreds of transactions need a search in front of the picker.
   const [archiveActionQuery, setArchiveActionQuery] = useState('')
   const [summaryTimelineErrorsOnly, setSummaryTimelineErrorsOnly] = useState(false)
@@ -966,8 +970,27 @@ export default function TestExecutionArchive({
     [summaryTimelineEntriesAll, summaryTimelineErrorsOnly],
   )
   const SUMMARY_TIMELINE_COLLAPSED_LIMIT = 12
+  const SUMMARY_TIMELINE_PAGE_SIZE = 100
   const summaryTimelineNeedsCollapse = summaryTimelineFiltered.length > SUMMARY_TIMELINE_COLLAPSED_LIMIT
-  const summaryTimelineEntries = summaryTimelineExpanded || !summaryTimelineNeedsCollapse ? summaryTimelineFiltered : summaryTimelineFiltered.slice(0, SUMMARY_TIMELINE_COLLAPSED_LIMIT)
+  const summaryTimelinePageCount = Math.max(1, Math.ceil(summaryTimelineFiltered.length / SUMMARY_TIMELINE_PAGE_SIZE))
+  const safeSummaryTimelinePage = Math.min(summaryTimelinePage, summaryTimelinePageCount - 1)
+  const summaryTimelineEntries = !summaryTimelineNeedsCollapse
+    ? summaryTimelineFiltered
+    : summaryTimelineExpanded
+      ? summaryTimelineFiltered.slice(
+        safeSummaryTimelinePage * SUMMARY_TIMELINE_PAGE_SIZE,
+        (safeSummaryTimelinePage + 1) * SUMMARY_TIMELINE_PAGE_SIZE,
+      )
+      : summaryTimelineFiltered.slice(0, SUMMARY_TIMELINE_COLLAPSED_LIMIT)
+  const hasActiveDimensionFilters = Boolean(
+    archiveTransactionFilters.region ||
+    archiveTransactionFilters.networkProfile ||
+    archiveTransactionFilters.sourceTransaction ||
+    archiveTransactionFilters.hierarchy ||
+    archiveTransactionFilters.phase ||
+    archiveTransactionFilters.detail,
+  )
+  const showDimensionFilters = dimensionFiltersOpen || hasActiveDimensionFilters
   const hasExternalDataInputs = runInputs === undefined
     ? undefined
     : Boolean(runInputs?.groups?.some(group => group.data?.some(item => item.source === 'data_pool' || item.source === 'live_table' || item.source === 'project_table')))
@@ -1222,7 +1245,7 @@ export default function TestExecutionArchive({
                 ) : null
               )}
 
-              {showReportMetadataView && <TelemetryPolicy evidence={archiveReport.telemetry_policy} />}
+              {showReportMetadataView && <TelemetryPolicy evidence={archiveReport.telemetry_policy} compact />}
               {showReportMetadataView && <TelemetryPolicySegmentList segments={archiveReport.telemetry_policy_segments ?? test.telemetry_policy_segments} />}
               {showReportMetadataView && !deduplicateExecutionMetadata && <RunInputsSummary inputs={runInputs} headingLevel={3} className="archive-metadata-summary" />}
               {showReportMetadataView && <LiveTableReportSummary tables={archiveReport.manifest.provenance?.live_tables} projectTables={archiveReport.manifest.provenance?.project_live_tables} projectId={archiveReport.manifest.provenance?.project_id} />}
@@ -1259,7 +1282,17 @@ export default function TestExecutionArchive({
                       />
                     </div>
                   )}
-                  <details className="run-execution-records" data-report-focus="monitor-evidence" open>
+                  <details
+                    className="run-execution-records"
+                    data-report-focus="monitor-evidence"
+                    open={Boolean(
+                      (archiveReport.manifest.monitor_rule_results?.length || 0) > 0 ||
+                      (archiveReport.elk_samples?.length || 0) > 0 ||
+                      (archiveReport.dynatrace_evidence?.length || 0) > 0 ||
+                      (archiveReport.monitor_diagnostics?.length || 0) > 0 ||
+                      (archiveReport.manifest.monitor_coverage?.length || 0) > 0,
+                    )}
+                  >
                     <summary>Monitor and observability evidence</summary>
                     <MonitorRuleResults results={archiveReport.manifest.monitor_rule_results} />
                     <PrometheusArchiveEvidence report={archiveReport} testId={test.id} history={loadImpactData} />
@@ -1305,7 +1338,7 @@ export default function TestExecutionArchive({
                 points={loadImpactData}
                 loading={loadImpactLoading}
                 error={loadImpactError}
-                title="Load Impact"
+                title="Load impact"
                 subtitle="Archived performance and resource response grouped by active VUser load."
                 emptyMessage="Load impact appears when archived interval summaries or resource samples include active VUser data."
               />
@@ -1520,12 +1553,40 @@ export default function TestExecutionArchive({
                       </tbody>
                     </table>
                     {summaryTimelineNeedsCollapse && (
-                      <button
-                        className="btn btn-sm btn-ghost archive-timeline-toggle"
-                        onClick={() => setSummaryTimelineExpanded(prev => !prev)}
-                      >
-                        {summaryTimelineExpanded ? 'Show less' : `Show all ${summaryTimelineFiltered.length} intervals`}
-                      </button>
+                      <div className="archive-pagination-bar">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost archive-timeline-toggle"
+                          onClick={() => { setSummaryTimelineExpanded(prev => !prev); setSummaryTimelinePage(0) }}
+                        >
+                          {summaryTimelineExpanded
+                            ? 'Show first 12 intervals'
+                            : `Browse all ${summaryTimelineFiltered.length} intervals`}
+                        </button>
+                        {summaryTimelineExpanded && summaryTimelinePageCount > 1 && (
+                          <div className="archive-pagination-actions">
+                            <span className="archive-pagination-copy">
+                              Page {safeSummaryTimelinePage + 1} of {summaryTimelinePageCount} ({SUMMARY_TIMELINE_PAGE_SIZE} / page)
+                            </span>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-secondary"
+                              disabled={safeSummaryTimelinePage === 0}
+                              onClick={() => setSummaryTimelinePage(prev => Math.max(0, prev - 1))}
+                            >
+                              Previous
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-secondary"
+                              disabled={safeSummaryTimelinePage + 1 >= summaryTimelinePageCount}
+                              onClick={() => setSummaryTimelinePage(prev => Math.min(summaryTimelinePageCount - 1, prev + 1))}
+                            >
+                              Next
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     )}
                   </>
                 )}
@@ -1729,15 +1790,15 @@ export default function TestExecutionArchive({
                       <p className="archive-section-copy">Archived totals grouped by extracted SOAP operation tags.</p>
                     </div>
                   </div>
-                  <table className="tx-table">
+                  <table className="tx-table" data-table-pagination="off">
                     <thead>
                       <tr>
-                        <th>Operation</th>
-                        <th>Count</th>
-                        <th>Errors</th>
-                        <th>Error rate</th>
-                        <th>Avg (ms)</th>
-                        <th>Max (ms)</th>
+                        <th scope="col">Operation</th>
+                        <th scope="col">Count</th>
+                        <th scope="col">Errors</th>
+                        <th scope="col">Error rate</th>
+                        <th scope="col">Avg (ms)</th>
+                        <th scope="col">Max (ms)</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1764,15 +1825,15 @@ export default function TestExecutionArchive({
                       <p className="archive-section-copy">Archived response time and errors grouped by the generator region that produced each transaction.</p>
                     </div>
                   </div>
-                  <table className="tx-table" data-testid="archive-by-region">
+                  <table className="tx-table" data-testid="archive-by-region" data-table-pagination="off">
                     <thead>
                       <tr>
-                        <th>Region</th>
-                        <th>Count</th>
-                        <th>Errors</th>
-                        <th>Error rate</th>
-                        <th>Avg (ms)</th>
-                        <th>Max (ms)</th>
+                        <th scope="col">Region</th>
+                        <th scope="col">Count</th>
+                        <th scope="col">Errors</th>
+                        <th scope="col">Error rate</th>
+                        <th scope="col">Avg (ms)</th>
+                        <th scope="col">Max (ms)</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1799,15 +1860,15 @@ export default function TestExecutionArchive({
                       <p className="archive-section-copy">Archived response time and errors grouped by the assigned network condition (population mix).</p>
                     </div>
                   </div>
-                  <table className="tx-table" data-testid="archive-by-network-profile">
+                  <table className="tx-table" data-testid="archive-by-network-profile" data-table-pagination="off">
                     <thead>
                       <tr>
-                        <th>Profile</th>
-                        <th>Count</th>
-                        <th>Errors</th>
-                        <th>Error rate</th>
-                        <th>Avg (ms)</th>
-                        <th>Max (ms)</th>
+                        <th scope="col">Profile</th>
+                        <th scope="col">Count</th>
+                        <th scope="col">Errors</th>
+                        <th scope="col">Error rate</th>
+                        <th scope="col">Avg (ms)</th>
+                        <th scope="col">Max (ms)</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1838,11 +1899,11 @@ export default function TestExecutionArchive({
                     {soapFaultCodeEntries.length > 0 && (
                       <div>
                         <span className="results-compare-label">Fault codes</span>
-                        <table className="tx-table">
+                        <table className="tx-table" data-table-pagination="off">
                           <thead>
                             <tr>
-                              <th>Code</th>
-                              <th>Count</th>
+                              <th scope="col">Code</th>
+                              <th scope="col">Count</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -1859,11 +1920,11 @@ export default function TestExecutionArchive({
                     {soapFaultCategoryEntries.length > 0 && (
                       <div>
                         <span className="results-compare-label">Fault categories</span>
-                        <table className="tx-table">
+                        <table className="tx-table" data-table-pagination="off">
                           <thead>
                             <tr>
-                              <th>Category</th>
-                              <th>Count</th>
+                              <th scope="col">Category</th>
+                              <th scope="col">Count</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -2020,7 +2081,16 @@ export default function TestExecutionArchive({
                     />
                     Errors only
                   </label>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    aria-expanded={showDimensionFilters}
+                    onClick={() => setDimensionFiltersOpen(prev => !prev)}
+                  >
+                    {showDimensionFilters ? 'Hide dimensions' : 'More dimensions'}
+                  </button>
                 </div>
+                {showDimensionFilters && (
 				<div className="archive-filter-bar archive-dimension-filter-bar" aria-label="Transaction dimensions">
 					<input className="archive-column-filter-input" type="search" autoComplete="off" placeholder="Region" aria-label="Filter transactions by region" value={archiveTransactionFilters.region} onChange={(event) => onArchiveTransactionFilterChange('region', event.target.value)} />
 					<input className="archive-column-filter-input" type="search" autoComplete="off" placeholder="Network profile" aria-label="Filter transactions by network profile" value={archiveTransactionFilters.networkProfile} onChange={(event) => onArchiveTransactionFilterChange('networkProfile', event.target.value)} />
@@ -2033,6 +2103,7 @@ export default function TestExecutionArchive({
 						<option value="">All detail states</option><option value="true">Has detail</option><option value="false">No detail</option>
 					</select>
 				</div>
+                )}
               </div>
 
               {selectedActionStats && (
@@ -2219,7 +2290,10 @@ export default function TestExecutionArchive({
                                 {hasInspectDetails ? (
                                   <button
                                     className="btn btn-sm btn-secondary archive-detail-toggle"
-                                    onClick={() => onExpandedArchiveEventChange(isExpanded ? null : rowKey)}
+                                    onClick={() => {
+                                      onInspectEvent?.(event)
+                                      onExpandedArchiveEventChange(isExpanded ? null : rowKey)
+                                    }}
                                   >
                                     {isExpanded ? 'Hide' : 'Inspect'}
                                   </button>

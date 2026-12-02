@@ -31,7 +31,7 @@ export default function ImportedDashboardPanels({ test, baselineTest }: Props) {
     <section className="run-report-panel imported-dashboards-report" aria-label="Imported dashboards">
       <div className="run-report-section-heading">
         <div>
-          <h2>Imported Dashboards</h2>
+          <h2>Imported dashboards</h2>
           <p>Grafana panels captured over the run window.</p>
         </div>
       </div>

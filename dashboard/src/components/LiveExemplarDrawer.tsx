@@ -175,7 +175,7 @@ export default function LiveExemplarDrawer({ testId, ring, atMs, range, transact
           {links.kind === 'ready' && !links.data.links_unavailable && !links.data.configured && (
             <p className="live-exemplar-note" role="status">
               No APM connection with a trace link is configured for this run. Bind a Dynatrace or Elasticsearch connection to open traces from here.{' '}
-              <a href={preserveWorkspaceScopeHref('#/monitoring', typeof window !== 'undefined' ? window.location.hash : '')} onClick={onClose}>Open Monitoring</a>
+              <a href={preserveWorkspaceScopeHref('#/monitoring', typeof window !== 'undefined' ? window.location.hash : '')} onClick={onClose}>Open monitoring</a>
             </p>
           )}
           {groups.map(group => (

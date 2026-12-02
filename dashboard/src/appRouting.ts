@@ -31,7 +31,7 @@ export type AppView = AppWorkspaceScope & (
   // with its workflow and Start new category), Recording Studio (record,
   // with its method and optional open session) and an unsaved draft (draft,
   // which a reload cannot restore and so opens the builder).
-  | { page: 'scripts'; mode?: 'list' | 'create' | 'record' | 'draft' | 'edit' | 'import'; scriptId?: string; scriptWorkspace?: 'author' | 'debug'; scriptTab?: string; importLauncher?: string; importMode?: string; workflow?: ScriptsBuilderWorkflow; category?: ScriptsBuilderCategory; method?: ScriptsRecordMethod; session?: string }
+  | { page: 'scripts'; mode?: 'list' | 'create' | 'record' | 'draft' | 'edit' | 'import'; scriptId?: string; scriptWorkspace?: 'author' | 'debug'; scriptTab?: string; importLauncher?: string; importMode?: string; workflow?: ScriptsBuilderWorkflow; category?: ScriptsBuilderCategory; method?: ScriptsRecordMethod; session?: string; returnTo?: string }
   | { page: 'swagger'; search?: string; category?: string; method?: string; access?: 'my' }
   | { page: 'recorder-panel'; sessionId: string; folderId?: string }
   | { page: 'test'; testId: string; tab?: TestWorkspaceTabID }
@@ -100,7 +100,7 @@ export type CommandCenterRouteView = 'analysis' | 'wall'
 const COMMAND_CENTER_ROUTE_VIEWS: readonly CommandCenterRouteView[] = ['analysis', 'wall']
 
 export const ACTIVITY_QUERY_KEYS = ['q', 'actor', 'type', 'action', 'after', 'before', 'page'] as const
-export const RESULTS_QUERY_KEYS = ['q', 'from', 'to', 'releaseFilter', 'status', 'archive', 'source', 'sort', 'dir', 'inspect', 'compare'] as const
+export const RESULTS_QUERY_KEYS = ['q', 'from', 'to', 'releaseFilter', 'status', 'archive', 'baseline', 'source', 'view', 'sort', 'dir', 'inspect', 'compare'] as const
 
 function filterQueryFromParams(params: URLSearchParams, keys: readonly string[]): string {
   const query = new URLSearchParams()
@@ -310,12 +310,14 @@ export function parseAppViewFromHash(hash: string): AppView {
   }
 
   if (page === 'report' && segments[1]) {
-    const rawSection = params.get('section')
-    const section = rawSection === 'load-impact'
+    const rawSection = params.get('section') || params.get('tab')?.toLowerCase() || null
+    const section = rawSection === 'load-impact' || rawSection === 'workload'
       ? 'performance'
-      : rawSection && REPORT_SECTIONS.includes(rawSection as ReportSection)
-        ? rawSection as ReportSection
-        : undefined
+      : rawSection === 'setup-evidence' || rawSection === 'setup'
+        ? 'execution'
+        : rawSection && REPORT_SECTIONS.includes(rawSection as ReportSection)
+          ? rawSection as ReportSection
+          : undefined
     const lens = params.get('lens')
     const compare = params.get('compare') || undefined
     const transaction = params.get('transaction') || undefined
@@ -380,6 +382,7 @@ export function parseAppViewFromHash(hash: string): AppView {
     const rawWorkspace = editScoped ? params.get('workspace') : null
     const rawTab = editScoped ? params.get('tab') : null
     const normalizedTab = normalizeScriptEditorTab(rawTab)
+    const validReturnTo = sanitizeReturnToOrigin(params.get('returnTo'), 'scripts')
     return {
       page: 'scripts',
       ...(isScriptMode(mode) ? { mode } : {}),
@@ -390,6 +393,7 @@ export function parseAppViewFromHash(hash: string): AppView {
       ...(scriptId ? { scriptId } : {}),
       ...(rawWorkspace === 'author' || rawWorkspace === 'debug' ? { scriptWorkspace: rawWorkspace } : {}),
       ...(normalizedTab ? { scriptTab: normalizedTab } : {}),
+      ...(validReturnTo ? { returnTo: validReturnTo } : {}),
       ...workspaceScope,
     }
   }
@@ -631,6 +635,8 @@ export function viewToLocationHash(view: AppView): string {
     if (view.scriptId) params.set('scriptId', view.scriptId)
     if (view.mode === 'edit' && view.scriptId && view.scriptWorkspace) params.set('workspace', view.scriptWorkspace)
     if (view.mode === 'edit' && view.scriptId && view.scriptTab) params.set('tab', view.scriptTab)
+    const validReturnTo = sanitizeReturnToOrigin(view.returnTo, 'scripts')
+    if (validReturnTo) params.set('returnTo', validReturnTo)
     appendWorkspaceScope(params, view)
     const query = params.toString()
     return query ? `#/scripts?${query}` : '#/scripts'
@@ -729,7 +735,7 @@ export function scriptsRouteForAuthoringState(
     recordSession?: string | null
   },
   scope: AppWorkspaceScope,
-  current?: { scriptWorkspace?: 'author' | 'debug'; scriptTab?: string },
+  current?: { scriptWorkspace?: 'author' | 'debug'; scriptTab?: string; returnTo?: string },
 ): Extract<AppView, { page: 'scripts' }> {
   if (state.subView === 'list') return { page: 'scripts', mode: 'list', ...scope }
   if (state.subView === 'edit' && state.editingId) {
@@ -744,12 +750,14 @@ export function scriptsRouteForAuthoringState(
       normalizedTab && (normalizedTab !== 'action-list' || current?.scriptTab === 'action-list')
         ? normalizedTab
         : undefined
+    const validReturnTo = sanitizeReturnToOrigin(current?.returnTo, 'scripts')
     return {
       page: 'scripts',
       mode: 'edit',
       scriptId: state.editingId,
       ...(keepWorkspace ? { scriptWorkspace: keepWorkspace } : {}),
       ...(keepTab ? { scriptTab: keepTab } : {}),
+      ...(validReturnTo ? { returnTo: validReturnTo } : {}),
       ...scope,
     }
   }

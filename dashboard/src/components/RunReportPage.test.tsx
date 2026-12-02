@@ -30,6 +30,8 @@ const mocks = vi.hoisted(() => ({
     pinComparisonBaseline: vi.fn(),
     downloadTestReport: vi.fn(),
     downloadTestReportFormat: vi.fn(),
+    publishTestToPowerBI: vi.fn(),
+    getPowerBIPublishStatus: vi.fn().mockResolvedValue({ configured: false }),
     getRootCauseAssessment: vi.fn(),
     getRootCauseAnalysis: vi.fn(),
     requestRootCauseAnalysis: vi.fn(),
@@ -142,7 +144,10 @@ vi.mock('./runReport/RunReportVerdictBanner', () => ({
     </section>
   ),
 }))
-vi.mock('./RunOutcomeSummary', () => ({ default: (props: Record<string, unknown>) => { mocks.outcomeProps = props; return <section data-testid="outcome" /> } }))
+vi.mock('./RunOutcomeSummary', () => ({
+  default: (props: Record<string, unknown>) => { mocks.outcomeProps = props; return <section data-testid="outcome" /> },
+  RunMetricPopulations: () => <div data-testid="metric-populations" />,
+}))
 vi.mock('./runReport/RunReportKpiScorecard', () => ({ default: () => <section data-testid="kpis" /> }))
 vi.mock('./runReport/SynchronizedTimeline', () => ({ default: () => <section data-testid="timeline" /> }))
 vi.mock('./runReport/TransactionSlaScoreboard', () => ({ default: ({ onSelectAction, reportFocus }: { onSelectAction: (name: string) => void; reportFocus?: string }) => <section data-testid="scoreboard" data-report-focus={reportFocus}><button onClick={() => onSelectAction('Checkout')}>Inspect Checkout SLA</button></section> }))
@@ -402,20 +407,20 @@ describe('RunReportPage', () => {
     expect(buttonByText(container, 'Open time anatomy')).toBeUndefined()
   })
 
-  it('opens and focuses load impact inside Performance for legacy section=load-impact links', async () => {
+  it('opens and focuses load impact inside Workload & SLAs for legacy section=load-impact links', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, metric_populations: { action: { transactions: 10 } } } as unknown as RunArchiveReport
     await act(async () => root.render(<RunReportPage testId="run-1" initialSection="load-impact" initialFocus="load-impact" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     const loadImpact = container.querySelector<HTMLElement>('[data-report-focus="load-impact"]')!
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Performance')
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Workload & SLAs')
     expect(loadImpact.contains(document.activeElement)).toBe(true)
   })
 
-  it('folds Load Impact inside Performance for both deep links and bare Performance views', async () => {
+  it('folds Load Impact inside Workload & SLAs for both deep links and bare Performance views', async () => {
     mocks.polling.test = buildTest('COMPLETE')
     mocks.archiveModel.archiveReport = { manifest: {}, overview: {}, metric_populations: { action: { transactions: 10 } } } as unknown as RunArchiveReport
     await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" initialFocus="load-impact" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Performance')
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Workload & SLAs')
     expect(container.querySelector('[data-report-focus="load-impact"]')).not.toBeNull()
     await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     expect(container.querySelector('[data-report-focus="load-impact"]')).not.toBeNull()
@@ -478,7 +483,7 @@ describe('RunReportPage', () => {
     await act(async () => { population.value = 'transaction'; population.dispatchEvent(new Event('change', { bubbles: true })) })
     expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ section: 'performance', population: 'transaction' }))
     // Choosing a population keeps the reader on the section they were reading.
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Performance')
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Workload & SLAs')
   })
 
   it('opens the root cause from the Summary outcome cell', async () => {
@@ -562,7 +567,8 @@ describe('RunReportPage', () => {
     const render = (section: 'summary' | 'performance' | 'execution' | 'evidence') => <RunReportPage testId="run-1" initialSection={section} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
     await act(async () => root.render(render('summary')))
     expect(container.querySelector('.run-report-title')?.textContent).toBe('Checkout Run')
-    expect(container.querySelectorAll('[role="tab"]')).toHaveLength(6)
+    expect(container.querySelectorAll('.run-report-areas [role="tab"]')).toHaveLength(5)
+    expect(container.querySelector('[data-testid="run-report-right-rail"]')).not.toBeNull()
     expect(container.textContent).toContain('Saved archive unavailable')
     if (status === 'FAILED') expect(container.textContent).toContain('Controller restarted before completion')
     expect(container.textContent).not.toContain('Customize view')
@@ -691,13 +697,13 @@ describe('RunReportPage', () => {
     expect(container.textContent).toContain('No lifecycle event history was retained')
   })
 
-  it('keeps Execution selected when a missing archive becomes available', async () => {
+  it('keeps Setup & evidence selected when a missing archive becomes available', async () => {
     mocks.polling.test = buildTest('FAILED', false)
     const render = () => <RunReportPage testId="run-1" initialSection="execution" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
     await act(async () => root.render(render()))
     mocks.polling.test = buildTest('FAILED', true)
     await act(async () => root.render(render()))
-    expect(container.querySelector('[aria-selected="true"]')?.textContent).toBe('Execution')
+    expect(container.querySelector('.run-report-areas [aria-selected="true"]')?.textContent).toBe('Setup & evidence')
     expect(container.textContent).not.toContain('Saved archive unavailable')
     expect(container.querySelector('.run-report-title')?.textContent).toBe('Checkout Run')
   })
@@ -744,23 +750,23 @@ describe('RunReportPage', () => {
     mocks.polling.test = buildTest('COMPLETE')
     const render = (section: 'diagnostics' | 'evidence') => <NavigationGuardProvider><RunReportPage testId="run-1" initialSection={section} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>
     await act(async () => { root.render(render('diagnostics')) })
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Diagnostics')
+    expect(container.querySelector('.run-report-areas [role="tab"][aria-selected="true"]')?.textContent).toBe('Diagnostics')
     await act(async () => { root.render(render('evidence')) })
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Evidence')
+    expect(container.querySelector('.run-report-areas [role="tab"][aria-selected="true"]')?.textContent).toBe('Setup & evidence')
     // The population selector drives analysis sections only.
     expect(container.querySelector('[aria-label="Analysis context"]')).toBeNull()
   })
 
   it('keeps the current section until guarded navigation commits', async () => {
     mocks.polling.test = buildTest('COMPLETE')
-    const render = (section: 'summary' | 'evidence') => <NavigationGuardProvider><RunReportPage testId="run-1" initialSection={section} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>
+    const render = (section: 'summary' | 'execution') => <NavigationGuardProvider><RunReportPage testId="run-1" initialSection={section} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>
     await act(async () => { root.render(render('summary')) })
-    await act(async () => { (container.querySelector('#result-tab-evidence') as HTMLButtonElement).click() })
-    expect(onNavigateReport).toHaveBeenCalledWith(expect.objectContaining({ section: 'evidence' }))
+    await act(async () => { (container.querySelector('#result-tab-execution') as HTMLButtonElement).click() })
+    expect(onNavigateReport).toHaveBeenCalledWith(expect.objectContaining({ section: 'execution' }))
     // A canceled guard leaves the route prop unchanged.
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Summary')
-    await act(async () => { root.render(render('evidence')) })
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Evidence')
+    expect(container.querySelector('.run-report-areas [role="tab"][aria-selected="true"]')?.textContent).toBe('Summary')
+    await act(async () => { root.render(render('execution')) })
+    expect(container.querySelector('.run-report-areas [role="tab"][aria-selected="true"]')?.textContent).toBe('Setup & evidence')
     // The population selector drives analysis sections only.
     expect(container.querySelector('[aria-label="Analysis context"]')).toBeNull()
   })
@@ -920,16 +926,16 @@ describe('RunReportPage', () => {
 
     await act(async () => buttonByText(container, 'Export report')?.click())
     await act(async () => {
-      buttonByText(container, 'Engineer lens')?.click()
+      buttonByText(document.body, 'Engineer lens')?.click()
     })
-    expect(container.textContent).toContain('Unsaved changes')
-    expect(container.querySelector('[data-testid="lens"]')?.textContent).toContain('executive')
+    expect(document.body.textContent).toContain('Unsaved changes')
+    expect(document.body.querySelector('[data-testid="lens"]')?.textContent).toContain('executive')
 
     await act(async () => {
-      buttonByText(container, 'Discard changes')?.click()
+      buttonByText(document.body, 'Discard changes')?.click()
     })
     await flush()
-    expect(container.querySelector('[data-testid="lens"]')?.textContent).toContain('engineer')
+    expect(document.body.querySelector('[data-testid="lens"]')?.textContent).toContain('engineer')
     expect(onNavigateReport).toHaveBeenCalledWith({ lens: 'engineer', compare: undefined, section: 'summary' })
   })
 
@@ -975,7 +981,7 @@ describe('RunReportPage', () => {
     await act(async () => root.render(render('engineer')))
     await flush()
     await act(async () => buttonByText(container, 'Export report')?.click())
-    expect(container.querySelector('[data-testid="lens"]')?.textContent).toContain('engineer')
+    expect(document.body.querySelector('[data-testid="lens"]')?.textContent).toContain('engineer')
     expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')?.value).toBe('Engineer annotation')
 
     await act(async () => {
@@ -1029,9 +1035,9 @@ describe('RunReportPage', () => {
     expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Verdict explanation"]')?.disabled).toBe(true)
 
     await act(async () => buttonByText(container, 'Export report')?.click())
-    await act(async () => buttonByText(container, 'Engineer lens')?.click())
-    expect(container.textContent).toContain('Unsaved changes')
-    await act(async () => buttonByText(container, 'Save changes')?.click())
+    await act(async () => buttonByText(document.body, 'Engineer lens')?.click())
+    expect(document.body.textContent).toContain('Unsaved changes')
+    await act(async () => buttonByText(document.body, 'Save changes')?.click())
     expect(mocks.api.saveTestReportAnnotations).toHaveBeenCalledTimes(1)
 
     await act(async () => {
