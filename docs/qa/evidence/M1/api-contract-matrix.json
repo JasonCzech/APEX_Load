@@ -5,13 +5,13 @@
     "source": "pkg/api/server.go"
   },
   "totals": {
-    "routes": 844,
+    "routes": 845,
     "public": 31,
-    "protected": 813,
-    "rbac": 808,
+    "protected": 814,
+    "rbac": 809,
     "handler_authenticated": 5,
     "role_metadata_missing": 0,
-    "green": 844,
+    "green": 845,
     "partial": 0,
     "missing": 0
   },
@@ -15837,6 +15837,25 @@
       },
       "denied_role": "qa_contract_unlisted",
       "service_account_scope": "settings:manage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/controllers",
+      "operation_id": "handleListControllerInstances",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: SystemAdmin; service-account scope: system:read",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "system_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "system:read"
     },
     {
       "method": "GET",

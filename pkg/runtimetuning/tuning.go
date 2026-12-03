@@ -1,6 +1,7 @@
 package runtimetuning
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -104,10 +105,23 @@ func CgroupMemoryLimit() (int64, bool) {
 	return cgroupMemoryLimitAt(defaultCgroupRoot)
 }
 
+// EffectiveMemoryLimitBytes returns the effective memory limit for this
+// process in bytes (preferring Go's GOMEMLIMIT when bounded, then the cgroup
+// memory limit), or 0 when unbounded.
+func EffectiveMemoryLimitBytes() int64 {
+	if limit := debug.SetMemoryLimit(-1); limit > 0 && limit < math.MaxInt64 {
+		return limit
+	}
+	if cgroupLimit, ok := CgroupMemoryLimit(); ok && cgroupLimit > 0 {
+		return cgroupLimit
+	}
+	return 0
+}
+
 func cgroupMemoryLimitAt(root string) (int64, bool) {
 	if raw, _, ok := readTrimmed(filepath.Join(root, "memory.max")); ok {
 		limit, err := strconv.ParseInt(raw, 10, 64)
-		return limit, err == nil && limit > 0
+		return limit, err == nil && limit > 0 && limit < 1<<60
 	}
 	if limit, _, ok := readInt(filepath.Join(root, "memory", "memory.limit_in_bytes")); ok && limit > 0 && limit < 1<<60 {
 		return limit, true

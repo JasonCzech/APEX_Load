@@ -343,6 +343,14 @@ type distributedExecutionBackend struct {
 	// generator still finalizes its terminal outcome; zero means
 	// defaultRunAdoptionFinalizingWait. Tests shorten it.
 	runAdoptionFinalizingWait time.Duration
+	activeMetricStreams       atomic.Int64
+}
+
+func (b *distributedExecutionBackend) ActiveMetricStreamCount() int64 {
+	if b == nil {
+		return 0
+	}
+	return b.activeMetricStreams.Load()
 }
 
 func (*distributedExecutionBackend) requiresInitialRampReadinessProbe() {}
@@ -1871,7 +1879,6 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		}
 		return
 	}
-	test.initBrowserClockTracker()
 	if err := b.commitDistributedWork(executionCtx, test.ID, executionGeneration, commitStartAt, assignedClients, runSupervisionToken[:]); err != nil {
 		message := fmt.Sprintf("commit distributed work: %v", err)
 		if terminalErr := b.failClosedDistributedCommit(tr, test, message); terminalErr != nil {

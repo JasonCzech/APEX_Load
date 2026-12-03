@@ -116436,6 +116436,15 @@ export interface operations {
             "client_downloads": {
               "enabled": boolean;
             };
+            "controller_scaling": {
+              "max_active_metric_streams_per_slot": number;
+              "max_hosted_sessions_per_slot": number;
+              "placement_threshold": number;
+              "release_hysteresis": number;
+              "scale_in_cooldown_seconds": number;
+              "scale_out_cooldown_seconds": number;
+              "scale_out_threshold": number;
+            };
             "general": {
               "api_endpoint": string;
               "max_concurrent_tests": number;
@@ -137781,6 +137790,51 @@ export interface operations {
         };
       };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleListControllerInstances": {
+    parameters?: never;
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "controllers": Array<{
+              "build_commit": string;
+              "build_version": string;
+              "execution_slot": (number) | null;
+              "expires_at": string;
+              "heartbeat_at": string;
+              "id": string;
+              "internal_addr": string;
+              "load_components"?: Record<string, number>;
+              "load_score": number;
+              "started_at": string;
+              "state": string;
+              "wrapping_key_status": string;
+            }>;
+            "generated_at": string;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -253261,6 +253315,15 @@ export interface operations {
           "client_downloads"?: {
             "enabled"?: boolean;
           };
+          "controller_scaling"?: {
+            "max_active_metric_streams_per_slot"?: number;
+            "max_hosted_sessions_per_slot"?: number;
+            "placement_threshold"?: number;
+            "release_hysteresis"?: number;
+            "scale_in_cooldown_seconds"?: number;
+            "scale_out_cooldown_seconds"?: number;
+            "scale_out_threshold"?: number;
+          };
           "expected_revision"?: string;
           "general"?: {
             "api_endpoint"?: string;
@@ -253499,6 +253562,15 @@ export interface operations {
             };
             "client_downloads": {
               "enabled": boolean;
+            };
+            "controller_scaling": {
+              "max_active_metric_streams_per_slot": number;
+              "max_hosted_sessions_per_slot": number;
+              "placement_threshold": number;
+              "release_hysteresis": number;
+              "scale_in_cooldown_seconds": number;
+              "scale_out_cooldown_seconds": number;
+              "scale_out_threshold": number;
             };
             "general": {
               "api_endpoint": string;
@@ -261676,6 +261748,9 @@ export interface paths {
   };
   "/api/v1/system/clusters/{id}/test": {
     "post": operations["handleTestClusterConnection"];
+  };
+  "/api/v1/system/controllers": {
+    "get": operations["handleListControllerInstances"];
   };
   "/api/v1/system/database/capabilities": {
     "get": operations["handleGetDatabaseBrowserCapabilities"];

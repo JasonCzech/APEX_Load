@@ -135,6 +135,12 @@ type Server struct {
 	importAssets              storage.ImportAssetStore
 	cache                     CacheBackend
 	controllerID              string
+	processNonce              string
+	controllerLoad            *controllerLoadSampler
+	metricsControllerLoad     *controllerLoadSampler
+	controllerHeartbeatMu     sync.Mutex
+	controllerHeartbeatCancel context.CancelFunc
+	controllerHeartbeatDone   chan struct{}
 	haExecution               bool
 	authoringMu               sync.Mutex
 	// authoringMutationMu serializes session edits, deletion, correlation
@@ -806,6 +812,9 @@ func NewServer(cfg ServerConfig) *Server {
 		nativeReconciliationStore:   cfg.Store,
 		cache:                       cache,
 		controllerID:                controllerID,
+		processNonce:                newControllerProcessNonce(),
+		controllerLoad:              newControllerLoadSampler(),
+		metricsControllerLoad:       newControllerLoadSampler(),
 		haExecution:                 cfg.HAExecutionLeadership,
 		authoring:                   make(map[string]*storage.AuthoringSession),
 		importDraftOwner:            importreview.NewMemoryDraftOwner(),
@@ -2066,6 +2075,7 @@ func (s *Server) Start() (startErr error) {
 		}
 	}
 	s.setBoundAddr(listener.Addr().String())
+	s.startControllerInstanceHeartbeat(startupCtx)
 	s.finishServerStartup()
 	slog.Info("apexload API server starting", "addr", s.httpServer.Addr, "bound_addr", s.BoundAddr())
 	gate.open()
@@ -2232,6 +2242,9 @@ func (s *Server) BoundAddr() string {
 	defer s.boundAddrMu.RUnlock()
 	if s.boundAddr != "" {
 		return s.boundAddr
+	}
+	if s.httpServer == nil {
+		return ""
 	}
 	return s.httpServer.Addr
 }
@@ -2629,6 +2642,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	)
 	stopBackgroundWorkerWithDone(ctx, &s.archiveFinalizationCancel, &s.archiveFinalizationDone)
 	s.stopRemoteRunCleanupRetry(ctx)
+	s.stopControllerInstanceHeartbeat(ctx)
 	cancelBackgroundSlots(
 		&s.telemetryNotificationCancel,
 		&s.accessReviewNotifyCancel,

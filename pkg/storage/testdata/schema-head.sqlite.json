@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
-  "version": 102,
-  "fingerprint": "ec4ee518d6a9ca5879e120d889ae1ace852750fcc569aec204907386224f994b",
+  "version": 103,
+  "fingerprint": "811b2438996202f843ae2a1c9b7c84b444e9918e564ec841832dfa63f9d89a92",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -851,6 +851,30 @@
         {"name":"idx_confluence_publications_pending","columns":["status","updated_at"],"origin":"index"},
         {"name":"idx_confluence_publications_project_id","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_confluence_publications_1","columns":["test_id","connection_id"],"unique":true,"origin":"primary_key"}
+      ]
+    },
+    {
+      "name": "controller_instances",
+      "primary_key": ["id"],
+      "columns": [
+        {"name":"build_commit","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"build_version","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"execution_slot","type":"INTEGER"},
+        {"name":"expires_at","type":"DATETIME","not_null":true},
+        {"name":"heartbeat_at","type":"DATETIME","not_null":true},
+        {"name":"id","type":"TEXT"},
+        {"name":"internal_addr","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"load_components_json","type":"TEXT","not_null":true,"default":"'{}'"},
+        {"name":"load_score_milli","type":"INTEGER","not_null":true,"default":"0"},
+        {"name":"process_nonce","type":"TEXT","not_null":true},
+        {"name":"started_at","type":"DATETIME","not_null":true},
+        {"name":"state","type":"TEXT","not_null":true,"default":"'standby'"},
+        {"name":"updated_at","type":"DATETIME","not_null":true},
+        {"name":"wrapping_key_status","type":"TEXT","not_null":true,"default":"'unconfigured'"}
+      ],
+      "indexes": [
+        {"name":"idx_controller_instances_expires_at","columns":["expires_at"],"origin":"index"},
+        {"name":"sqlite_autoindex_controller_instances_1","columns":["id"],"unique":true,"origin":"primary_key"}
       ]
     },
     {

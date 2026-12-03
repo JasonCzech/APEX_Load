@@ -464469,6 +464469,103 @@ paths:
       tags:
         - System
       x-handler: handleTestClusterConnectionDraft
+  /api/v1/system/controllers:
+    get:
+      summary: List Controller Instances
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: system:read'
+      operationId: handleListControllerInstances
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  controllers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        build_commit:
+                          type: string
+                        build_version:
+                          type: string
+                        execution_slot:
+                          type: integer
+                          format: int64
+                          nullable: true
+                        expires_at:
+                          type: string
+                          format: date-time
+                        heartbeat_at:
+                          type: string
+                          format: date-time
+                        id:
+                          type: string
+                        internal_addr:
+                          type: string
+                        load_components:
+                          type: object
+                          additionalProperties:
+                            type: number
+                            format: double
+                        load_score:
+                          type: number
+                          format: double
+                        started_at:
+                          type: string
+                          format: date-time
+                        state:
+                          type: string
+                        wrapping_key_status:
+                          type: string
+                      required:
+                        - build_commit
+                        - build_version
+                        - execution_slot
+                        - expires_at
+                        - heartbeat_at
+                        - id
+                        - internal_addr
+                        - load_score
+                        - started_at
+                        - state
+                        - wrapping_key_status
+                  generated_at:
+                    type: string
+                    format: date-time
+                required:
+                  - controllers
+                  - generated_at
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: system:read'
+      tags:
+        - System
+      x-handler: handleListControllerInstances
   /api/v1/system/database/capabilities:
     get:
       summary: Get Database Browser Capabilities
@@ -469514,6 +469611,38 @@ paths:
                         type: boolean
                     required:
                       - enabled
+                  controller_scaling:
+                    type: object
+                    properties:
+                      max_active_metric_streams_per_slot:
+                        type: integer
+                        format: int64
+                      max_hosted_sessions_per_slot:
+                        type: integer
+                        format: int64
+                      placement_threshold:
+                        type: number
+                        format: double
+                      release_hysteresis:
+                        type: number
+                        format: double
+                      scale_in_cooldown_seconds:
+                        type: integer
+                        format: int64
+                      scale_out_cooldown_seconds:
+                        type: integer
+                        format: int64
+                      scale_out_threshold:
+                        type: number
+                        format: double
+                    required:
+                      - max_active_metric_streams_per_slot
+                      - max_hosted_sessions_per_slot
+                      - placement_threshold
+                      - release_hysteresis
+                      - scale_in_cooldown_seconds
+                      - scale_out_cooldown_seconds
+                      - scale_out_threshold
                   general:
                     type: object
                     properties:
@@ -469800,6 +469929,7 @@ paths:
                   - capacity_planning
                   - client_app
                   - client_downloads
+                  - controller_scaling
                   - general
                   - github
                   - grafana
@@ -470132,6 +470262,31 @@ paths:
                   properties:
                     enabled:
                       type: boolean
+                  additionalProperties: false
+                controller_scaling:
+                  type: object
+                  properties:
+                    max_active_metric_streams_per_slot:
+                      type: integer
+                      format: int64
+                    max_hosted_sessions_per_slot:
+                      type: integer
+                      format: int64
+                    placement_threshold:
+                      type: number
+                      format: double
+                    release_hysteresis:
+                      type: number
+                      format: double
+                    scale_in_cooldown_seconds:
+                      type: integer
+                      format: int64
+                    scale_out_cooldown_seconds:
+                      type: integer
+                      format: int64
+                    scale_out_threshold:
+                      type: number
+                      format: double
                   additionalProperties: false
                 expected_revision:
                   type: string
@@ -470715,6 +470870,38 @@ paths:
                         type: boolean
                     required:
                       - enabled
+                  controller_scaling:
+                    type: object
+                    properties:
+                      max_active_metric_streams_per_slot:
+                        type: integer
+                        format: int64
+                      max_hosted_sessions_per_slot:
+                        type: integer
+                        format: int64
+                      placement_threshold:
+                        type: number
+                        format: double
+                      release_hysteresis:
+                        type: number
+                        format: double
+                      scale_in_cooldown_seconds:
+                        type: integer
+                        format: int64
+                      scale_out_cooldown_seconds:
+                        type: integer
+                        format: int64
+                      scale_out_threshold:
+                        type: number
+                        format: double
+                    required:
+                      - max_active_metric_streams_per_slot
+                      - max_hosted_sessions_per_slot
+                      - placement_threshold
+                      - release_hysteresis
+                      - scale_in_cooldown_seconds
+                      - scale_out_cooldown_seconds
+                      - scale_out_threshold
                   general:
                     type: object
                     properties:
@@ -471001,6 +471188,7 @@ paths:
                   - capacity_planning
                   - client_app
                   - client_downloads
+                  - controller_scaling
                   - general
                   - github
                   - grafana

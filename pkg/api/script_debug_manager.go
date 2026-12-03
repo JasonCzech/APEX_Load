@@ -239,6 +239,30 @@ func (m *ScriptDebugManager) setSessionIDReserver(reserve replaySessionIDReserve
 	m.reserveID = reserve
 }
 
+// ActiveSessionCount returns the number of script-debug or classic-replay
+// sessions currently queued, running, or paused in this manager.
+func (m *ScriptDebugManager) ActiveSessionCount() int {
+	if m == nil {
+		return 0
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	count := 0
+	for _, s := range m.sessions {
+		if s == nil {
+			continue
+		}
+		s.mu.RLock()
+		status := s.Status
+		s.mu.RUnlock()
+		switch status {
+		case ScriptDebugQueued, ScriptDebugRunning, ScriptDebugPaused:
+			count++
+		}
+	}
+	return count
+}
+
 // SetSavedRunPruner registers a durable cleanup callback invoked after each
 // PruneExpired pass once manager locks are dropped.
 func (m *ScriptDebugManager) SetSavedRunPruner(fn func(time.Time)) {

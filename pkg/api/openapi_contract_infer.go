@@ -841,7 +841,7 @@ func addSystemSettingsResponseProjectionFields(schema *oasSchema) {
 		Type:        "string",
 		Description: "Opaque disclosure-safe revision corresponding to the ETag response header.",
 	}
-	schema.Required = mergeOpenAPIRequiredFields(schema.Required, []string{"revision"})
+	schema.Required = mergeOpenAPIRequiredFields(schema.Required, []string{"controller_scaling", "revision"})
 }
 
 // addSystemSettingsUpdateCompatibilityFields documents the response

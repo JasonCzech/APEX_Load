@@ -215,6 +215,19 @@ func (m *BrowserRecordingManager) SetHARArtifactDir(dir string) {
 	m.mu.Unlock()
 }
 
+// ActiveSessionCount returns 1 when a headed-browser recording session is active.
+func (m *BrowserRecordingManager) ActiveSessionCount() int {
+	if m == nil {
+		return 0
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.activeID != "" {
+		return 1
+	}
+	return 0
+}
+
 func (m *BrowserRecordingManager) StartJanitor(ctx context.Context) {
 	if m == nil {
 		return

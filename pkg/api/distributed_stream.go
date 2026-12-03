@@ -55,6 +55,7 @@ func distributedMonitoringArtifacts(tr *TestRunner, test *ManagedTest) *runArtif
 
 type distributedPreparationRollback struct {
 	goalControl             *goalControllerState
+	browserClockTracker     *browserClockTracker
 	controlGeneration       uint64
 	remoteActivated         bool
 	remoteActivationPending bool
@@ -160,6 +161,7 @@ func (test *ManagedTest) prepareDistributedRuntimeState(
 ) distributedPreparationRollback {
 	rollback := distributedPreparationRollback{
 		goalControl:             test.goalControl,
+		browserClockTracker:     test.browserClockTracker,
 		controlGeneration:       test.remoteControlGeneration,
 		remoteActivated:         test.remoteActivated,
 		remoteActivationPending: test.remoteActivationPending,
@@ -169,6 +171,7 @@ func (test *ManagedTest) prepareDistributedRuntimeState(
 	test.multiEngine = nil
 	test.executionBackend = backend
 	test.GeneratorShards = flattenGroupShards(groupShards)
+	test.initBrowserClockTracker()
 	test.distributedTestRuntime.resetForPreparation(
 		firstTarget,
 		clientsByTarget,
@@ -203,6 +206,7 @@ func (test *ManagedTest) prepareDistributedRuntimeState(
 func (r distributedPreparationRollback) restore(test *ManagedTest) {
 	test.multiEngine = nil
 	test.executionBackend = nil
+	test.browserClockTracker = r.browserClockTracker
 	test.GeneratorShards = nil
 	test.distributedTestRuntime.restorePreparation(r)
 	test.goalControl = r.goalControl
@@ -761,6 +765,10 @@ func qualifyRemoteMetricsReceipt(tr *TestRunner, test *ManagedTest, target strin
 }
 
 func (b *distributedExecutionBackend) consumeMetrics(ctx context.Context, tr *TestRunner, test *ManagedTest, target string, stream *generatorrpc.MetricsStream) {
+	if b != nil {
+		b.activeMetricStreams.Add(1)
+		defer b.activeMetricStreams.Add(-1)
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}

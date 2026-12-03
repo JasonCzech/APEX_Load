@@ -1,0 +1,585 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"math"
+	"net"
+	"net/http"
+	"os"
+	"runtime"
+	"runtime/metrics"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jasonczech/apexload/pkg/buildinfo"
+	"github.com/jasonczech/apexload/pkg/keywrap"
+	"github.com/jasonczech/apexload/pkg/runtimetuning"
+	"github.com/jasonczech/apexload/pkg/storage"
+)
+
+const (
+	controllerHeartbeatInterval    = 5 * time.Second
+	controllerInstanceTTL          = 20 * time.Second
+	controllerHeartbeatTimeout     = 3 * time.Second
+	distributedFanoutGateCadenceMs = 1000.0
+)
+
+type controllerInstanceStore interface {
+	UpsertControllerInstanceContext(ctx context.Context, record storage.ControllerInstanceRecord, ttl time.Duration) (storage.ControllerInstanceRecord, error)
+	ListLiveControllerInstancesContext(ctx context.Context) ([]storage.ControllerInstanceRecord, error)
+	DeleteControllerInstanceContext(ctx context.Context, id, processNonce string) error
+}
+
+type databasePoolStatsProvider interface {
+	DatabasePoolStats() storage.DatabasePoolStats
+}
+
+// controllerLoadSnapshot captures one instantaneous measurement of the
+// controller's runtime, database pools, load components, normalized score, and
+// hysteresis state.
+type controllerLoadSnapshot struct {
+	GOMAXPROCS          int
+	Goroutines          int
+	MemoryLimitBytes    int64
+	HeapInuseBytes      uint64
+	HeapAllocBytes      uint64
+	CPUSecondsTotal     float64
+	CPUUtilizationRatio float64
+	DBPool              storage.DatabasePoolStats
+	ActiveMetricStreams int
+	HostedSessions      int
+	WebSocketClients    int
+	MaxFanoutLagMs      float64
+	Components          map[string]float64
+	Score               float64
+	Saturated           bool
+	HasSlot             bool
+	State               string
+}
+
+type controllerLoadInputs struct {
+	HeapInuseBytes      uint64
+	MemoryLimitBytes    int64
+	CPUUtilizationRatio float64
+	ActiveMetricStreams int
+	MaxFanoutLagMs      float64
+	WebSocketClients    int
+	HostedSessions      int
+	DBPool              storage.DatabasePoolStats
+	DBWaitRatio         float64
+	HasSlot             bool
+}
+
+type controllerLoadSampler struct {
+	mu              sync.Mutex
+	lastSampleAt    time.Time
+	hasCPU          bool
+	lastCPUSeconds  float64
+	lastCPURatio    float64
+	hasDBPool       bool
+	lastDBWaitDur   time.Duration
+	lastDBWaitRatio float64
+	saturated       bool
+	now             func() time.Time
+	readCPUSeconds  func() (float64, bool)
+}
+
+func newControllerProcessNonce() string {
+	return uuid.NewString()
+}
+
+func newControllerLoadSampler() *controllerLoadSampler {
+	return &controllerLoadSampler{
+		now:            time.Now,
+		readCPUSeconds: readProcessCPUSeconds,
+	}
+}
+
+func readProcessCPUSeconds() (float64, bool) {
+	samples := []metrics.Sample{{Name: "/cpu/classes/total:cpu-seconds"}}
+	metrics.Read(samples)
+	if samples[0].Value.Kind() == metrics.KindFloat64 {
+		return samples[0].Value.Float64(), true
+	}
+	return 0, false
+}
+
+func clampUnitFloat(v float64) float64 {
+	if math.IsNaN(v) || v <= 0 {
+		return 0
+	}
+	if math.IsInf(v, 1) || v >= 1 {
+		return 1
+	}
+	return v
+}
+
+func computeControllerLoadComponents(in controllerLoadInputs, settings ControllerScalingSettings, fanoutBudgetMs float64) (map[string]float64, float64) {
+	heapRatio := 0.0
+	if in.MemoryLimitBytes > 0 {
+		heapRatio = clampUnitFloat(float64(in.HeapInuseBytes) / float64(in.MemoryLimitBytes))
+	}
+	cpuRatio := clampUnitFloat(in.CPUUtilizationRatio)
+	streamCap := max(1, settings.MaxActiveMetricStreamsPerSlot)
+	streamRatio := clampUnitFloat(float64(in.ActiveMetricStreams) / float64(streamCap))
+	fanoutRatio := 0.0
+	if fanoutBudgetMs > 0 {
+		fanoutRatio = clampUnitFloat(in.MaxFanoutLagMs / fanoutBudgetMs)
+	}
+	wsRatio := clampUnitFloat(float64(in.WebSocketClients) / float64(maxHubClients))
+	sessionCap := max(1, settings.MaxHostedSessionsPerSlot)
+	sessionRatio := clampUnitFloat(float64(in.HostedSessions) / float64(sessionCap))
+
+	dbWaitRatio := clampUnitFloat(in.DBWaitRatio)
+	if in.DBPool.PrimaryMaxOpen > 1 {
+		poolUtil := clampUnitFloat(float64(in.DBPool.PrimaryInUse) / float64(in.DBPool.PrimaryMaxOpen))
+		if poolUtil > dbWaitRatio {
+			dbWaitRatio = poolUtil
+		}
+	}
+
+	components := map[string]float64{
+		"heap":              heapRatio,
+		"cpu":               cpuRatio,
+		"metric_streams":    streamRatio,
+		"fanout_lag":        fanoutRatio,
+		"websocket_clients": wsRatio,
+		"sessions":          sessionRatio,
+		"db_pool_wait":      dbWaitRatio,
+	}
+	score := 0.0
+	for _, value := range components {
+		if value > score {
+			score = value
+		}
+	}
+	return components, score
+}
+
+func (l *controllerLoadSampler) advance(in controllerLoadInputs, settings ControllerScalingSettings, fanoutBudgetMs float64, mem runtime.MemStats, cpuSeconds float64, cpuOK bool, now time.Time) controllerLoadSnapshot {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	cpuRatio := l.lastCPURatio
+	dbWaitRatio := l.lastDBWaitRatio
+	if l.lastSampleAt.IsZero() {
+		if cpuOK {
+			l.lastCPUSeconds = cpuSeconds
+			l.hasCPU = true
+		}
+		l.lastDBWaitDur = in.DBPool.PrimaryWaitDuration
+		l.hasDBPool = true
+		l.lastSampleAt = now
+	} else if elapsed := now.Sub(l.lastSampleAt).Seconds(); elapsed > 0 {
+		if cpuOK {
+			if l.hasCPU {
+				procs := max(1, runtime.GOMAXPROCS(0))
+				if delta := cpuSeconds - l.lastCPUSeconds; delta >= 0 {
+					cpuRatio = clampUnitFloat(delta / (elapsed * float64(procs)))
+				}
+			}
+			l.lastCPUSeconds = cpuSeconds
+			l.hasCPU = true
+			l.lastCPURatio = cpuRatio
+		}
+		if l.hasDBPool {
+			if deltaWait := in.DBPool.PrimaryWaitDuration - l.lastDBWaitDur; deltaWait >= 0 {
+				dbWaitRatio = clampUnitFloat(deltaWait.Seconds() / elapsed)
+			}
+		}
+		l.lastDBWaitDur = in.DBPool.PrimaryWaitDuration
+		l.hasDBPool = true
+		l.lastDBWaitRatio = dbWaitRatio
+		l.lastSampleAt = now
+	}
+
+	in.CPUUtilizationRatio = cpuRatio
+	in.DBWaitRatio = dbWaitRatio
+
+	components, score := computeControllerLoadComponents(in, settings, fanoutBudgetMs)
+
+	releaseAt := settings.PlacementThreshold - settings.ReleaseHysteresis
+	if releaseAt < 0 {
+		releaseAt = 0
+	}
+	if !l.saturated && score >= settings.PlacementThreshold {
+		l.saturated = true
+	} else if l.saturated && score <= releaseAt {
+		l.saturated = false
+	}
+
+	state := "standby"
+	if in.HasSlot {
+		if l.saturated {
+			state = "saturated"
+		} else {
+			state = "accepting"
+		}
+	}
+
+	return controllerLoadSnapshot{
+		GOMAXPROCS:          runtime.GOMAXPROCS(0),
+		Goroutines:          runtime.NumGoroutine(),
+		MemoryLimitBytes:    in.MemoryLimitBytes,
+		HeapInuseBytes:      mem.HeapInuse,
+		HeapAllocBytes:      mem.HeapAlloc,
+		CPUSecondsTotal:     cpuSeconds,
+		CPUUtilizationRatio: cpuRatio,
+		DBPool:              in.DBPool,
+		ActiveMetricStreams: in.ActiveMetricStreams,
+		HostedSessions:      in.HostedSessions,
+		WebSocketClients:    in.WebSocketClients,
+		MaxFanoutLagMs:      in.MaxFanoutLagMs,
+		Components:          components,
+		Score:               score,
+		Saturated:           l.saturated,
+		HasSlot:             in.HasSlot,
+		State:               state,
+	}
+}
+
+func (s *Server) hostedSessionCount() int {
+	if s == nil {
+		return 0
+	}
+	total := 0
+	if s.scriptDebug != nil {
+		total += s.scriptDebug.ActiveSessionCount()
+	}
+	if s.browserReplay != nil {
+		total += s.browserReplay.ActiveSessionCount()
+	}
+	if s.browserRecording != nil {
+		total += s.browserRecording.ActiveSessionCount()
+	}
+	if s.recorder != nil {
+		total += s.recorder.ActiveSessionCount()
+	}
+	return total
+}
+
+func (s *Server) databasePoolStats() storage.DatabasePoolStats {
+	if s == nil || s.store == nil {
+		return storage.DatabasePoolStats{}
+	}
+	if provider, ok := s.store.(databasePoolStatsProvider); ok {
+		return provider.DatabasePoolStats()
+	}
+	return storage.DatabasePoolStats{}
+}
+
+func (s *Server) sampleControllerLoad() controllerLoadSnapshot {
+	return s.sampleControllerLoadWith(s.controllerLoad)
+}
+
+func (s *Server) sampleControllerLoadForMetrics() controllerLoadSnapshot {
+	return s.sampleControllerLoadWith(s.metricsControllerLoad)
+}
+
+func (s *Server) sampleControllerLoadWith(sampler *controllerLoadSampler) controllerLoadSnapshot {
+	var mem runtime.MemStats
+	runtime.ReadMemStats(&mem)
+
+	if sampler == nil {
+		sampler = newControllerLoadSampler()
+	}
+	nowFn := sampler.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	cpuFn := sampler.readCPUSeconds
+	if cpuFn == nil {
+		cpuFn = readProcessCPUSeconds
+	}
+	cpuSeconds, cpuOK := cpuFn()
+
+	settings := defaultSystemSettings(10)
+	if s.runner != nil {
+		settings = s.runner.GetSystemSettings()
+	}
+	scaling := settings.ControllerScaling
+	if scaling == (ControllerScalingSettings{}) {
+		scaling = defaultControllerScalingSettings()
+	}
+	fanoutBudgetMs := defaultTelemetryControllerFanoutBudgetMs
+	if settings.Thresholds.MaxTelemetryControllerFanoutMs != nil && *settings.Thresholds.MaxTelemetryControllerFanoutMs > 0 {
+		fanoutBudgetMs = *settings.Thresholds.MaxTelemetryControllerFanoutMs
+	}
+
+	maxFanoutLagMs := 0.0
+	activeStreams := 0
+	if s.runner != nil {
+		activeStreams = s.runner.activeMetricStreamCount()
+		for _, snap := range s.runner.liveMetricsSnapshot() {
+			if snap.metrics != nil && snap.metrics.Telemetry != nil {
+				lag := snap.metrics.Telemetry.ControllerFanoutLagMs
+				if snap.distributed {
+					if lag > distributedFanoutGateCadenceMs {
+						lag -= distributedFanoutGateCadenceMs
+					} else {
+						lag = 0
+					}
+				}
+				if lag > maxFanoutLagMs {
+					maxFanoutLagMs = lag
+				}
+			}
+		}
+	}
+
+	wsClients := 0
+	if s.hub != nil {
+		wsClients = s.hub.ClientCount()
+	}
+
+	hasSlot := !s.haExecution || s.leadership == nil || s.leadership.IsLeader()
+
+	return sampler.advance(controllerLoadInputs{
+		HeapInuseBytes:      mem.HeapInuse,
+		MemoryLimitBytes:    runtimetuning.EffectiveMemoryLimitBytes(),
+		ActiveMetricStreams: activeStreams,
+		MaxFanoutLagMs:      maxFanoutLagMs,
+		WebSocketClients:    wsClients,
+		HostedSessions:      s.hostedSessionCount(),
+		DBPool:              s.databasePoolStats(),
+		HasSlot:             hasSlot,
+	}, scaling, fanoutBudgetMs, mem, cpuSeconds, cpuOK, nowFn())
+}
+
+func (s *Server) controllerInternalAddress() string {
+	if configured := strings.TrimSpace(os.Getenv("APEXLOAD_CONTROLLER_INTERNAL_ADDR")); configured != "" {
+		return configured
+	}
+	if s == nil {
+		return ""
+	}
+	addr := strings.TrimSpace(s.BoundAddr())
+	if addr == "" {
+		return ""
+	}
+	if host, port, err := net.SplitHostPort(addr); err == nil && port != "" {
+		ip := net.ParseIP(host)
+		if host == "" || (ip != nil && ip.IsUnspecified()) {
+			if podIP := strings.TrimSpace(os.Getenv("APEXLOAD_POD_IP")); podIP != "" {
+				return net.JoinHostPort(podIP, port)
+			}
+		}
+	}
+	return addr
+}
+
+func (s *Server) controllerWrappingKeyStatus() string {
+	if s == nil {
+		return "unconfigured"
+	}
+	unreachable := s.wrappingKey.unreachableError()
+	if s.wrappingKey.configError() != nil ||
+		s.wrappingKey.mismatchError() != nil ||
+		s.wrappingKey.leadingRefusal() != nil ||
+		errors.Is(unreachable, keywrap.ErrKeyServiceRefused) {
+		return "refused"
+	}
+	status := s.wrappingKey.checkStatus()
+	if status.walking {
+		return "checking"
+	}
+	if status.unverified {
+		return "unverified"
+	}
+	if unreachable != nil {
+		return "unreachable"
+	}
+	if keywrap.WrappingKeyConfigured() || s.brunoArtifactWrapper != nil || (s.runner != nil && s.runner.continuityKeyWrapper != nil) {
+		if s.haExecution && s.leadership != nil && !s.wrappingKey.isVerified() {
+			return "checking"
+		}
+		return "healthy"
+	}
+	return "unconfigured"
+}
+
+// ControllerID returns this server's controller instance identifier.
+func (s *Server) ControllerID() string {
+	if s == nil {
+		return ""
+	}
+	return s.controllerID
+}
+
+func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
+	if s == nil || s.store == nil {
+		return nil
+	}
+	registry, ok := s.store.(controllerInstanceStore)
+	if !ok {
+		return nil
+	}
+	snap := s.sampleControllerLoad()
+	build := buildinfo.Get()
+	var slot *int
+	if snap.HasSlot {
+		slot0 := 0
+		slot = &slot0
+	}
+	_, err := registry.UpsertControllerInstanceContext(ctx, storage.ControllerInstanceRecord{
+		ID:                s.controllerID,
+		ProcessNonce:      s.processNonce,
+		InternalAddr:      s.controllerInternalAddress(),
+		BuildVersion:      build.Version,
+		BuildCommit:       build.Commit,
+		ExecutionSlot:     slot,
+		State:             snap.State,
+		WrappingKeyStatus: s.controllerWrappingKeyStatus(),
+		LoadScoreMilli:    int64(math.Round(snap.Score * 1000)),
+		LoadComponents:    snap.Components,
+	}, controllerInstanceTTL)
+	return err
+}
+
+func (s *Server) startControllerInstanceHeartbeat(parent context.Context) {
+	if s == nil || s.store == nil {
+		return
+	}
+	if _, ok := s.store.(controllerInstanceStore); !ok {
+		return
+	}
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	done := make(chan struct{})
+	s.controllerHeartbeatMu.Lock()
+	if s.controllerHeartbeatCancel != nil {
+		s.controllerHeartbeatMu.Unlock()
+		cancel()
+		close(done)
+		return
+	}
+	s.controllerHeartbeatCancel = cancel
+	s.controllerHeartbeatDone = done
+	s.controllerHeartbeatMu.Unlock()
+
+	if !s.launchBackground(func() {
+		defer close(done)
+		writeOnce := func() {
+			hbCtx, hbCancel := context.WithTimeout(ctx, controllerHeartbeatTimeout)
+			if err := s.registerControllerInstanceOnce(hbCtx); err != nil && ctx.Err() == nil {
+				slog.Warn("controller instance heartbeat failed", "controller_id", s.controllerID, "error", err)
+			}
+			hbCancel()
+		}
+		writeOnce()
+		ticker := time.NewTicker(controllerHeartbeatInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				writeOnce()
+			}
+		}
+	}) {
+		cancel()
+		close(done)
+		s.controllerHeartbeatMu.Lock()
+		if s.controllerHeartbeatDone == done {
+			s.controllerHeartbeatCancel = nil
+			s.controllerHeartbeatDone = nil
+		}
+		s.controllerHeartbeatMu.Unlock()
+	}
+}
+
+func (s *Server) stopControllerInstanceHeartbeat(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	s.controllerHeartbeatMu.Lock()
+	cancel := s.controllerHeartbeatCancel
+	done := s.controllerHeartbeatDone
+	s.controllerHeartbeatCancel = nil
+	s.controllerHeartbeatDone = nil
+	s.controllerHeartbeatMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		if ctx == nil {
+			<-done
+		} else {
+			select {
+			case <-done:
+			case <-ctx.Done():
+			}
+		}
+	}
+	if registry, ok := s.store.(controllerInstanceStore); ok && s.controllerID != "" && s.processNonce != "" {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		delCtx, delCancel := context.WithTimeout(ctx, controllerHeartbeatTimeout)
+		_ = registry.DeleteControllerInstanceContext(delCtx, s.controllerID, s.processNonce)
+		delCancel()
+	}
+}
+
+// ControllerInstanceView is the administrator-facing projection of a live
+// controller instance. ProcessNonce is deliberately omitted.
+type ControllerInstanceView struct {
+	ID                string             `json:"id"`
+	InternalAddr      string             `json:"internal_addr"`
+	BuildVersion      string             `json:"build_version"`
+	BuildCommit       string             `json:"build_commit"`
+	ExecutionSlot     *int               `json:"execution_slot"`
+	State             string             `json:"state"`
+	WrappingKeyStatus string             `json:"wrapping_key_status"`
+	LoadScore         float64            `json:"load_score"`
+	LoadComponents    map[string]float64 `json:"load_components,omitempty"`
+	StartedAt         time.Time          `json:"started_at"`
+	HeartbeatAt       time.Time          `json:"heartbeat_at"`
+	ExpiresAt         time.Time          `json:"expires_at"`
+}
+
+type ControllerInstancesResponse struct {
+	GeneratedAt time.Time                `json:"generated_at"`
+	Controllers []ControllerInstanceView `json:"controllers"`
+}
+
+func (s *Server) handleListControllerInstances(w http.ResponseWriter, r *http.Request) {
+	registry, ok := s.store.(controllerInstanceStore)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "controller instance registry is unavailable")
+		return
+	}
+	records, err := registry.ListLiveControllerInstancesContext(r.Context())
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "failed to load controller instances")
+		return
+	}
+	views := make([]ControllerInstanceView, 0, len(records))
+	for _, rec := range records {
+		views = append(views, ControllerInstanceView{
+			ID:                rec.ID,
+			InternalAddr:      rec.InternalAddr,
+			BuildVersion:      rec.BuildVersion,
+			BuildCommit:       rec.BuildCommit,
+			ExecutionSlot:     rec.ExecutionSlot,
+			State:             rec.State,
+			WrappingKeyStatus: rec.WrappingKeyStatus,
+			LoadScore:         float64(rec.LoadScoreMilli) / 1000.0,
+			LoadComponents:    rec.LoadComponents,
+			StartedAt:         rec.StartedAt,
+			HeartbeatAt:       rec.HeartbeatAt,
+			ExpiresAt:         rec.ExpiresAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, ControllerInstancesResponse{
+		GeneratedAt: time.Now().UTC(),
+		Controllers: views,
+	})
+}

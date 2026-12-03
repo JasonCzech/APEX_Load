@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
-  "version": 102,
-  "fingerprint": "ec4ee518d6a9ca5879e120d889ae1ace852750fcc569aec204907386224f994b",
+  "version": 103,
+  "fingerprint": "bf62e610c60fe99c6a5327780f384d85b48c57f67a28c2dfe078061f4408f53c",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -848,6 +848,30 @@
         {"name":"confluence_publications_pkey","columns":["test_id","connection_id"],"unique":true,"origin":"primary_key","definition":"USING btree (test_id, connection_id)"},
         {"name":"idx_confluence_publications_pending","columns":["status","updated_at"],"origin":"index","definition":"USING btree (status, updated_at)"},
         {"name":"idx_confluence_publications_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"}
+      ]
+    },
+    {
+      "name": "controller_instances",
+      "primary_key": ["id"],
+      "columns": [
+        {"name":"build_commit","type":"text","not_null":true,"default":"''::text"},
+        {"name":"build_version","type":"text","not_null":true,"default":"''::text"},
+        {"name":"execution_slot","type":"bigint"},
+        {"name":"expires_at","type":"timestamp with time zone","not_null":true},
+        {"name":"heartbeat_at","type":"timestamp with time zone","not_null":true},
+        {"name":"id","type":"text","not_null":true},
+        {"name":"internal_addr","type":"text","not_null":true,"default":"''::text"},
+        {"name":"load_components_json","type":"text","not_null":true,"default":"'{}'::text"},
+        {"name":"load_score_milli","type":"bigint","not_null":true,"default":"0"},
+        {"name":"process_nonce","type":"text","not_null":true},
+        {"name":"started_at","type":"timestamp with time zone","not_null":true},
+        {"name":"state","type":"text","not_null":true,"default":"'standby'::text"},
+        {"name":"updated_at","type":"timestamp with time zone","not_null":true},
+        {"name":"wrapping_key_status","type":"text","not_null":true,"default":"'unconfigured'::text"}
+      ],
+      "indexes": [
+        {"name":"controller_instances_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
+        {"name":"idx_controller_instances_expires_at","columns":["expires_at"],"origin":"index","definition":"USING btree (expires_at)"}
       ]
     },
     {

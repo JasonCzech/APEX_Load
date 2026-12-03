@@ -2543,6 +2543,18 @@ func (tr *TestRunner) getExecutionBackend() testExecutionBackend {
 	return tr.execution
 }
 
+func (tr *TestRunner) activeMetricStreamCount() int {
+	if tr == nil {
+		return 0
+	}
+	if provider, ok := tr.getExecutionBackend().(interface{ ActiveMetricStreamCount() int64 }); ok {
+		if count := provider.ActiveMetricStreamCount(); count > 0 {
+			return int(count)
+		}
+	}
+	return 0
+}
+
 // errNotExecutionLeader is returned by execution-mutating runner methods when
 // this replica does not hold the HA execution lease. Handlers translate it into
 // an HTTP 503 so clients retry against the active leader.

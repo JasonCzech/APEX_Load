@@ -1139,6 +1139,7 @@ func cloneManagedTestSummaryForReadLocked(test *ManagedTest) *ManagedTest {
 // may still alias the live controller state.
 func cloneManagedTestFieldsLocked(test *ManagedTest) *ManagedTest {
 	cloned := *test
+	cloned.browserClockTracker = nil
 	cloned.FolderID = cloneStringPtr(test.FolderID)
 	cloned.DataPools = cloneScenarioDataPoolBindings(test.DataPools)
 	cloned.scenarioDataPools = cloneScenarioDataPoolBindings(test.scenarioDataPools)

@@ -1112,6 +1112,51 @@ func sqlBool(value any) bool {
 	}
 }
 
+// DatabasePoolStats summarizes live connection-pool usage for the primary
+// database handle and, on PostgreSQL, the reserved execution-lease pool.
+type DatabasePoolStats struct {
+	PrimaryOpen         int
+	PrimaryInUse        int
+	PrimaryIdle         int
+	PrimaryMaxOpen      int
+	PrimaryWaitCount    int64
+	PrimaryWaitDuration time.Duration
+	HasLeasePool        bool
+	LeaseOpen           int
+	LeaseInUse          int
+	LeaseIdle           int
+	LeaseMaxOpen        int
+	LeaseWaitCount      int64
+	LeaseWaitDuration   time.Duration
+}
+
+// DatabasePoolStats returns the current connection-pool statistics for the store.
+func (s *SQLiteStore) DatabasePoolStats() DatabasePoolStats {
+	if s == nil || s.db == nil || s.db.db == nil {
+		return DatabasePoolStats{}
+	}
+	primary := s.db.db.Stats()
+	out := DatabasePoolStats{
+		PrimaryOpen:         primary.OpenConnections,
+		PrimaryInUse:        primary.InUse,
+		PrimaryIdle:         primary.Idle,
+		PrimaryMaxOpen:      primary.MaxOpenConnections,
+		PrimaryWaitCount:    primary.WaitCount,
+		PrimaryWaitDuration: primary.WaitDuration,
+	}
+	if s.db.leaseDB != nil && s.db.leaseDB.db != nil {
+		lease := s.db.leaseDB.db.Stats()
+		out.HasLeasePool = true
+		out.LeaseOpen = lease.OpenConnections
+		out.LeaseInUse = lease.InUse
+		out.LeaseIdle = lease.Idle
+		out.LeaseMaxOpen = lease.MaxOpenConnections
+		out.LeaseWaitCount = lease.WaitCount
+		out.LeaseWaitDuration = lease.WaitDuration
+	}
+	return out
+}
+
 func (s *SQLiteStore) Close() error {
 	s.onlineSchema.close()
 	s.historyFinishers.close()

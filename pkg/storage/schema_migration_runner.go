@@ -104,6 +104,7 @@ func (tx migrationTx) Dialect() storeDialect { return tx.dialect }
 var schemaMigrations = []schemaMigration{
 	scriptDebugRunsMigration(),
 	archiveCollectionReplacedSourcesMigration(),
+	controllerInstancesMigration(),
 }
 
 // scriptDebugRunsMigration (101) adds saved debug runs (single-user and
@@ -198,6 +199,54 @@ func archiveCollectionReplacedSourcesMigration() schemaMigration {
 		},
 		postgres: []string{
 			`ALTER TABLE run_archive_collection_intents ADD COLUMN replaced_sources_json TEXT`,
+		},
+	}
+}
+
+// controllerInstancesMigration (103) adds the live controller instance
+// registry table used to publish instance health, role state, and load across
+// multi-controller deployments.
+func controllerInstancesMigration() schemaMigration {
+	return schemaMigration{
+		version: 103,
+		name:    "controller-instances",
+		sqlite: []string{
+			`CREATE TABLE controller_instances (
+				id TEXT PRIMARY KEY,
+				process_nonce TEXT NOT NULL,
+				internal_addr TEXT NOT NULL DEFAULT '',
+				build_version TEXT NOT NULL DEFAULT '',
+				build_commit TEXT NOT NULL DEFAULT '',
+				execution_slot INTEGER,
+				state TEXT NOT NULL DEFAULT 'standby',
+				wrapping_key_status TEXT NOT NULL DEFAULT 'unconfigured',
+				load_score_milli INTEGER NOT NULL DEFAULT 0,
+				load_components_json TEXT NOT NULL DEFAULT '{}',
+				started_at DATETIME NOT NULL,
+				heartbeat_at DATETIME NOT NULL,
+				expires_at DATETIME NOT NULL,
+				updated_at DATETIME NOT NULL
+			)`,
+			`CREATE INDEX idx_controller_instances_expires_at ON controller_instances(expires_at)`,
+		},
+		postgres: []string{
+			`CREATE TABLE controller_instances (
+				id TEXT PRIMARY KEY,
+				process_nonce TEXT NOT NULL,
+				internal_addr TEXT NOT NULL DEFAULT '',
+				build_version TEXT NOT NULL DEFAULT '',
+				build_commit TEXT NOT NULL DEFAULT '',
+				execution_slot BIGINT,
+				state TEXT NOT NULL DEFAULT 'standby',
+				wrapping_key_status TEXT NOT NULL DEFAULT 'unconfigured',
+				load_score_milli BIGINT NOT NULL DEFAULT 0,
+				load_components_json TEXT NOT NULL DEFAULT '{}',
+				started_at TIMESTAMPTZ NOT NULL,
+				heartbeat_at TIMESTAMPTZ NOT NULL,
+				expires_at TIMESTAMPTZ NOT NULL,
+				updated_at TIMESTAMPTZ NOT NULL
+			)`,
+			`CREATE INDEX idx_controller_instances_expires_at ON controller_instances(expires_at)`,
 		},
 	}
 }

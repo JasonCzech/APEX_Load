@@ -225,6 +225,12 @@ func (s *testRunnerSystemSettingsService) Update(requested SystemSettings, rawBo
 	}
 	candidate := mergeOmittedSystemSettingsSections(requested, current, rawBody)
 	candidate = preserveWriteOnlySystemSettingsSecrets(candidate, current)
+	if rawJSONHasKey(string(rawBody), "controller_scaling") {
+		candidate.ControllerScaling = normalizeControllerScalingSettings(candidate.ControllerScaling, string(rawBody))
+		if err := validateControllerScalingSettings(candidate.ControllerScaling); err != nil {
+			return systemSettingsUpdateResult{}, err
+		}
+	}
 	previousCredentialCount := systemSettingsNotificationCredentialCount(current.Notifications)
 	candidateCredentialCount := systemSettingsNotificationCredentialCount(candidate.Notifications)
 
@@ -356,6 +362,9 @@ func mergeOmittedSystemSettingsSections(requested SystemSettings, current System
 	}
 	if !rawJSONHasKey(raw, "grafana") {
 		merged.Grafana = current.Grafana
+	}
+	if !rawJSONHasKey(raw, "controller_scaling") {
+		merged.ControllerScaling = current.ControllerScaling
 	}
 	return merged
 }
