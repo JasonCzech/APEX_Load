@@ -991,6 +991,7 @@ type wrappingKeyCheck struct {
 	// background recheck of it runs.
 	status   wrappingKeyCheckStatus
 	retrying bool
+	verified bool
 	// unreachable is the last periodic active-key check's failure, or nil;
 	// watching is set while that check runs; health, when set, replaces
 	// wrappingKeyHealthInterval (tests only).
@@ -1143,6 +1144,7 @@ func (c *wrappingKeyCheck) accept() {
 	defer c.mu.Unlock()
 	c.mismatch = nil
 	c.refusedWhileLeading = nil
+	c.verified = true
 }
 
 // wrappingKeyCondition names the kind of a check's refusal, for logging each
@@ -1193,7 +1195,16 @@ func (c *wrappingKeyCheck) checkStatus() wrappingKeyCheckStatus {
 func (c *wrappingKeyCheck) record(mismatch error) {
 	c.mu.Lock()
 	c.mismatch = mismatch
+	if mismatch == nil {
+		c.verified = true
+	}
 	c.mu.Unlock()
+}
+
+func (c *wrappingKeyCheck) isVerified() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.verified
 }
 
 // mismatchError is the recorded mismatch, or nil.

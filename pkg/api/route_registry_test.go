@@ -203,12 +203,12 @@ func TestAllSystemAPIRoutesUseModularCatalogs(t *testing.T) {
 			}
 		}
 	}
-	// 33 routes in the system-* catalogs (30 system routes and the 3 feature
+	// 34 routes in the system-* catalogs (31 system routes and the 3 feature
 	// acceptance routes), the 8 cluster-registry routes (testing a draft
 	// connection included), 15 normalized compute routes, the 4 domain
 	// deployment-target routes, the 5 database browser routes, the 2
 	// orphan-audit routes, and the 5 admin-support system routes.
-	if got, want := len(modular), 72; got != want {
+	if got, want := len(modular), 73; got != want {
 		t.Fatalf("modular system route count = %d, want %d", got, want)
 	}
 
@@ -259,6 +259,7 @@ func TestSystemRouteCatalogPreservesAccessContracts(t *testing.T) {
 		http.MethodGet + " /api/v1/system/entitlements":              {roles: viewerRoles, scope: "system:read"},
 		http.MethodGet + " /api/v1/system/entitlements/usage":        {roles: viewerRoles, scope: "system:read"},
 		http.MethodGet + " /api/v1/system/inventory":                 {roles: viewerRoles, scope: "system:read"},
+		http.MethodGet + " /api/v1/system/controllers":               {roles: systemAdminRoles, scope: "system:read"},
 		http.MethodGet + " /api/v1/system/services":                  {roles: viewerRoles, scope: "system:read"},
 		http.MethodGet + " /api/v1/system/usage":                     {roles: viewerRoles, scope: "system:read"},
 		http.MethodGet + " /api/v1/system/usage/export":              {roles: viewerRoles, scope: "system:read"},

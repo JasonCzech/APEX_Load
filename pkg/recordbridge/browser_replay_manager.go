@@ -159,6 +159,30 @@ func (m *BrowserReplayManager) SetSessionIDReserver(reserve SessionIDReserver) {
 	m.reserveID = reserve
 }
 
+// ActiveSessionCount returns the number of browser-replay sessions currently
+// queued, running, or paused in this manager.
+func (m *BrowserReplayManager) ActiveSessionCount() int {
+	if m == nil {
+		return 0
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	count := 0
+	for _, s := range m.sessions {
+		if s == nil {
+			continue
+		}
+		s.mu.RLock()
+		status := s.Status
+		s.mu.RUnlock()
+		switch status {
+		case BrowserReplayQueued, BrowserReplayRunning, BrowserReplayPaused:
+			count++
+		}
+	}
+	return count
+}
+
 func (m *BrowserReplayManager) StartJanitor(ctx context.Context) {
 	if m == nil {
 		return

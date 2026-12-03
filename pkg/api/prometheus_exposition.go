@@ -120,6 +120,7 @@ func (s *Server) writePrometheusMetrics(w http.ResponseWriter, r *http.Request, 
 	body.WriteString("# HELP apexload_websocket_clients Number of connected websocket clients.\n")
 	body.WriteString("# TYPE apexload_websocket_clients gauge\n")
 	fmt.Fprintf(&body, "apexload_websocket_clients %d\n", s.hub.ClientCount())
+	writeControllerLoadMetrics(&body, s.sampleControllerLoadForMetrics())
 	body.WriteString("# HELP apexload_test_count Number of tracked tests in memory.\n")
 	body.WriteString("# TYPE apexload_test_count gauge\n")
 	fmt.Fprintf(&body, "apexload_test_count %d\n", totalTestCount)
@@ -227,6 +228,70 @@ func (s *Server) writePrometheusMetrics(w http.ResponseWriter, r *http.Request, 
 	_, _ = w.Write([]byte(body.String()))
 }
 
+func writeControllerLoadMetrics(body *strings.Builder, snap controllerLoadSnapshot) {
+	body.WriteString("# HELP apexload_controller_gomaxprocs Effective GOMAXPROCS for this controller process.\n")
+	body.WriteString("# TYPE apexload_controller_gomaxprocs gauge\n")
+	fmt.Fprintf(body, "apexload_controller_gomaxprocs %d\n", snap.GOMAXPROCS)
+	body.WriteString("# HELP apexload_controller_goroutines Number of active goroutines in this controller process.\n")
+	body.WriteString("# TYPE apexload_controller_goroutines gauge\n")
+	fmt.Fprintf(body, "apexload_controller_goroutines %d\n", snap.Goroutines)
+	body.WriteString("# HELP apexload_controller_memory_limit_bytes Effective controller memory limit in bytes (0 when unbounded).\n")
+	body.WriteString("# TYPE apexload_controller_memory_limit_bytes gauge\n")
+	fmt.Fprintf(body, "apexload_controller_memory_limit_bytes %d\n", snap.MemoryLimitBytes)
+	body.WriteString("# HELP apexload_controller_heap_inuse_bytes Heap in-use bytes of this controller process.\n")
+	body.WriteString("# TYPE apexload_controller_heap_inuse_bytes gauge\n")
+	fmt.Fprintf(body, "apexload_controller_heap_inuse_bytes %d\n", snap.HeapInuseBytes)
+	body.WriteString("# HELP apexload_controller_heap_alloc_bytes Allocated heap bytes of this controller process.\n")
+	body.WriteString("# TYPE apexload_controller_heap_alloc_bytes gauge\n")
+	fmt.Fprintf(body, "apexload_controller_heap_alloc_bytes %d\n", snap.HeapAllocBytes)
+	body.WriteString("# HELP apexload_controller_cpu_seconds_total Cumulative CPU seconds consumed by this controller process.\n")
+	body.WriteString("# TYPE apexload_controller_cpu_seconds_total counter\n")
+	fmt.Fprintf(body, "apexload_controller_cpu_seconds_total %.6f\n", snap.CPUSecondsTotal)
+	body.WriteString("# HELP apexload_controller_cpu_utilization_ratio Normalized CPU utilization ratio (0..1) relative to GOMAXPROCS.\n")
+	body.WriteString("# TYPE apexload_controller_cpu_utilization_ratio gauge\n")
+	fmt.Fprintf(body, "apexload_controller_cpu_utilization_ratio %.6f\n", snap.CPUUtilizationRatio)
+	body.WriteString("# HELP apexload_controller_db_open_connections Open database connections by pool.\n")
+	body.WriteString("# TYPE apexload_controller_db_open_connections gauge\n")
+	body.WriteString("# HELP apexload_controller_db_in_use_connections In-use database connections by pool.\n")
+	body.WriteString("# TYPE apexload_controller_db_in_use_connections gauge\n")
+	body.WriteString("# HELP apexload_controller_db_max_open_connections Configured maximum open database connections by pool.\n")
+	body.WriteString("# TYPE apexload_controller_db_max_open_connections gauge\n")
+	body.WriteString("# HELP apexload_controller_db_wait_count_total Total connections waited for from database pool.\n")
+	body.WriteString("# TYPE apexload_controller_db_wait_count_total counter\n")
+	body.WriteString("# HELP apexload_controller_db_wait_duration_seconds_total Total seconds waited for database pool connections.\n")
+	body.WriteString("# TYPE apexload_controller_db_wait_duration_seconds_total counter\n")
+	writePool := func(name string, open, inUse, maxOpen int, waitCount int64, waitDur time.Duration) {
+		fmt.Fprintf(body, "apexload_controller_db_open_connections{pool=%q} %d\n", name, open)
+		fmt.Fprintf(body, "apexload_controller_db_in_use_connections{pool=%q} %d\n", name, inUse)
+		fmt.Fprintf(body, "apexload_controller_db_max_open_connections{pool=%q} %d\n", name, maxOpen)
+		fmt.Fprintf(body, "apexload_controller_db_wait_count_total{pool=%q} %d\n", name, waitCount)
+		fmt.Fprintf(body, "apexload_controller_db_wait_duration_seconds_total{pool=%q} %.6f\n", name, waitDur.Seconds())
+	}
+	writePool("primary", snap.DBPool.PrimaryOpen, snap.DBPool.PrimaryInUse, snap.DBPool.PrimaryMaxOpen, snap.DBPool.PrimaryWaitCount, snap.DBPool.PrimaryWaitDuration)
+	if snap.DBPool.HasLeasePool {
+		writePool("lease", snap.DBPool.LeaseOpen, snap.DBPool.LeaseInUse, snap.DBPool.LeaseMaxOpen, snap.DBPool.LeaseWaitCount, snap.DBPool.LeaseWaitDuration)
+	}
+	body.WriteString("# HELP apexload_controller_active_metric_streams Number of active run-to-generator metrics streams.\n")
+	body.WriteString("# TYPE apexload_controller_active_metric_streams gauge\n")
+	fmt.Fprintf(body, "apexload_controller_active_metric_streams %d\n", snap.ActiveMetricStreams)
+	body.WriteString("# HELP apexload_controller_hosted_sessions Number of active interactive debug, replay, and recording sessions.\n")
+	body.WriteString("# TYPE apexload_controller_hosted_sessions gauge\n")
+	fmt.Fprintf(body, "apexload_controller_hosted_sessions %d\n", snap.HostedSessions)
+	body.WriteString("# HELP apexload_controller_load_score Overall normalized controller load score (0..1).\n")
+	body.WriteString("# TYPE apexload_controller_load_score gauge\n")
+	fmt.Fprintf(body, "apexload_controller_load_score %.6f\n", snap.Score)
+	body.WriteString("# HELP apexload_controller_load_component Normalized controller load component scores (0..1).\n")
+	body.WriteString("# TYPE apexload_controller_load_component gauge\n")
+	componentNames := make([]string, 0, len(snap.Components))
+	for name := range snap.Components {
+		componentNames = append(componentNames, name)
+	}
+	sort.Strings(componentNames)
+	for _, name := range componentNames {
+		fmt.Fprintf(body, "apexload_controller_load_component{component=%q} %.6f\n", name, snap.Components[name])
+	}
+}
+
 func writePodCapacityDemand(body *strings.Builder, state string, vector protocol.CapacityVector) {
 	dimensions := vector.Dimensions()
 	keys := make([]string, 0, len(dimensions))
@@ -249,9 +314,10 @@ func writePodCapacityDemand(body *strings.Builder, state string, vector protocol
 // pointed-to LiveMetrics is rebuilt fresh each cycle and never mutated in place,
 // so once captured it can be read without further locking.
 type testLiveMetrics struct {
-	testID  string
-	status  string
-	metrics *LiveMetrics
+	testID      string
+	status      string
+	distributed bool
+	metrics     *LiveMetrics
 }
 
 func (tr *TestRunner) liveMetricsSnapshot() []testLiveMetrics {
@@ -262,7 +328,8 @@ func (tr *TestRunner) liveMetricsSnapshot() []testLiveMetrics {
 		if t == nil || t.LiveMetrics == nil || prometheusTerminalTestStatus(t.Status) {
 			continue
 		}
-		out = append(out, testLiveMetrics{testID: t.ID, status: t.Status, metrics: t.LiveMetrics})
+		distributed := t.remoteTarget != "" || t.remoteMetricsStream != nil || len(t.remoteClientsByTarget) > 0 || len(t.remoteMetricsStreamsByTarget) > 0 || len(t.remoteMetricsBatchesByTarget) > 0
+		out = append(out, testLiveMetrics{testID: t.ID, status: t.Status, distributed: distributed, metrics: t.LiveMetrics})
 	}
 	return out
 }

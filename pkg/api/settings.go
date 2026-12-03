@@ -33,24 +33,37 @@ type SystemSettings struct {
 	// Revision is an internal opaque nonce persisted atomically with the settings
 	// document. Public handlers project it as "revision" and an ETag, never as
 	// "_revision".
-	Revision         string                   `json:"_revision,omitempty"`
-	General          GeneralSettings          `json:"general"`
-	Thresholds       ThresholdSettings        `json:"thresholds"`
-	CapacityPlanning CapacityPlanningSettings `json:"capacity_planning"`
-	ArchiveRetention ArchiveRetentionSettings `json:"archive_retention"`
-	ScheduleDefaults ScheduleDefaultsSettings `json:"schedule_defaults"`
-	Notifications    NotificationsSettings    `json:"notifications"`
-	Auth             AuthSettings             `json:"auth"`
-	GitHub           GitHubSettings           `json:"github"`
-	Prometheus       PrometheusSettings       `json:"prometheus"`
-	OpenSearch       OpenSearchSettings       `json:"opensearch"`
-	Grafana          GrafanaSettings          `json:"grafana"`
-	PowerBI          PowerBISettings          `json:"powerbi"`
-	AIAgent          AIAgentSettings          `json:"ai_agent"`
-	AdminSupport     AdminSupportSettings     `json:"admin_support"`
-	ClientApp        ClientAppSettings        `json:"client_app"`
-	ClientDownloads  ClientDownloadsSettings  `json:"client_downloads"`
-	ScriptImports    ScriptImportSettings     `json:"script_imports"`
+	Revision          string                    `json:"_revision,omitempty"`
+	General           GeneralSettings           `json:"general"`
+	Thresholds        ThresholdSettings         `json:"thresholds"`
+	CapacityPlanning  CapacityPlanningSettings  `json:"capacity_planning"`
+	ArchiveRetention  ArchiveRetentionSettings  `json:"archive_retention"`
+	ScheduleDefaults  ScheduleDefaultsSettings  `json:"schedule_defaults"`
+	Notifications     NotificationsSettings     `json:"notifications"`
+	Auth              AuthSettings              `json:"auth"`
+	GitHub            GitHubSettings            `json:"github"`
+	Prometheus        PrometheusSettings        `json:"prometheus"`
+	OpenSearch        OpenSearchSettings        `json:"opensearch"`
+	Grafana           GrafanaSettings           `json:"grafana"`
+	PowerBI           PowerBISettings           `json:"powerbi"`
+	AIAgent           AIAgentSettings           `json:"ai_agent"`
+	AdminSupport      AdminSupportSettings      `json:"admin_support"`
+	ClientApp         ClientAppSettings         `json:"client_app"`
+	ClientDownloads   ClientDownloadsSettings   `json:"client_downloads"`
+	ScriptImports     ScriptImportSettings      `json:"script_imports"`
+	ControllerScaling ControllerScalingSettings `json:"controller_scaling,omitzero"`
+}
+
+// ControllerScalingSettings configures per-controller load thresholds and
+// hysteresis used for multi-controller placement, scale-out, and scale-in.
+type ControllerScalingSettings struct {
+	PlacementThreshold            float64 `json:"placement_threshold"`
+	ScaleOutThreshold             float64 `json:"scale_out_threshold"`
+	ReleaseHysteresis             float64 `json:"release_hysteresis"`
+	MaxActiveMetricStreamsPerSlot int     `json:"max_active_metric_streams_per_slot"`
+	MaxHostedSessionsPerSlot      int     `json:"max_hosted_sessions_per_slot"`
+	ScaleOutCooldownSeconds       int     `json:"scale_out_cooldown_seconds"`
+	ScaleInCooldownSeconds        int     `json:"scale_in_cooldown_seconds"`
 }
 
 // ScriptImportSettings contains system-admin policy gates for importing
@@ -790,19 +803,32 @@ func defaultSystemSettings(maxConcurrent int) SystemSettings {
 			Enabled:              false,
 			DefaultRetentionDays: 90,
 		},
-		ScheduleDefaults: defaultScheduleDefaultsSettings(),
-		Notifications:    NotificationsSettings{},
-		Auth:             defaultAuthSettings(),
-		GitHub:           defaultGitHubSettings(),
-		Prometheus:       defaultPrometheusSettings(),
-		OpenSearch:       normalizeOpenSearchSettings(OpenSearchSettings{}),
-		Grafana:          normalizeGrafanaSettings(GrafanaSettings{}),
-		PowerBI:          defaultPowerBISettings(),
-		AIAgent:          defaultAIAgentSettings(),
-		AdminSupport:     defaultAdminSupportSettings(),
-		ClientApp:        defaultClientAppSettings(),
-		ClientDownloads:  defaultClientDownloadsSettings(),
-		ScriptImports:    ScriptImportSettings{},
+		ScheduleDefaults:  defaultScheduleDefaultsSettings(),
+		Notifications:     NotificationsSettings{},
+		Auth:              defaultAuthSettings(),
+		GitHub:            defaultGitHubSettings(),
+		Prometheus:        defaultPrometheusSettings(),
+		OpenSearch:        normalizeOpenSearchSettings(OpenSearchSettings{}),
+		Grafana:           normalizeGrafanaSettings(GrafanaSettings{}),
+		PowerBI:           defaultPowerBISettings(),
+		AIAgent:           defaultAIAgentSettings(),
+		AdminSupport:      defaultAdminSupportSettings(),
+		ClientApp:         defaultClientAppSettings(),
+		ClientDownloads:   defaultClientDownloadsSettings(),
+		ScriptImports:     ScriptImportSettings{},
+		ControllerScaling: defaultControllerScalingSettings(),
+	}
+}
+
+func defaultControllerScalingSettings() ControllerScalingSettings {
+	return ControllerScalingSettings{
+		PlacementThreshold:            0.75,
+		ScaleOutThreshold:             0.80,
+		ReleaseHysteresis:             0.10,
+		MaxActiveMetricStreamsPerSlot: 64,
+		MaxHostedSessionsPerSlot:      32,
+		ScaleOutCooldownSeconds:       60,
+		ScaleInCooldownSeconds:        300,
 	}
 }
 
@@ -885,6 +911,7 @@ func cloneSystemSettings(in SystemSettings) SystemSettings {
 	out.ClientApp = in.ClientApp
 	out.ClientDownloads = in.ClientDownloads
 	out.ScriptImports = in.ScriptImports
+	out.ControllerScaling = in.ControllerScaling
 	return out
 }
 
@@ -944,7 +971,35 @@ func normalizeLoadedSystemSettings(in SystemSettings, raw string, defaultMaxConc
 	out.AdminSupport = normalizeAdminSupportSettings(out.AdminSupport)
 	out.ClientApp = normalizeClientAppSettings(out.ClientApp)
 	out.ClientDownloads = normalizeClientDownloadsSettings(out.ClientDownloads)
+	out.ControllerScaling = normalizeControllerScalingSettings(out.ControllerScaling, raw)
 
+	return out
+}
+
+func normalizeControllerScalingSettings(in ControllerScalingSettings, raw string) ControllerScalingSettings {
+	defaults := defaultControllerScalingSettings()
+	out := in
+	if out.PlacementThreshold == 0 && !rawJSONSectionHasKey(raw, "controller_scaling", "placement_threshold") {
+		out.PlacementThreshold = defaults.PlacementThreshold
+	}
+	if out.ScaleOutThreshold == 0 && !rawJSONSectionHasKey(raw, "controller_scaling", "scale_out_threshold") {
+		out.ScaleOutThreshold = defaults.ScaleOutThreshold
+	}
+	if out.ReleaseHysteresis == 0 && !rawJSONSectionHasKey(raw, "controller_scaling", "release_hysteresis") {
+		out.ReleaseHysteresis = defaults.ReleaseHysteresis
+	}
+	if out.MaxActiveMetricStreamsPerSlot == 0 && !rawJSONSectionHasKey(raw, "controller_scaling", "max_active_metric_streams_per_slot") {
+		out.MaxActiveMetricStreamsPerSlot = defaults.MaxActiveMetricStreamsPerSlot
+	}
+	if out.MaxHostedSessionsPerSlot == 0 && !rawJSONSectionHasKey(raw, "controller_scaling", "max_hosted_sessions_per_slot") {
+		out.MaxHostedSessionsPerSlot = defaults.MaxHostedSessionsPerSlot
+	}
+	if out.ScaleOutCooldownSeconds == 0 && !rawJSONSectionHasKey(raw, "controller_scaling", "scale_out_cooldown_seconds") {
+		out.ScaleOutCooldownSeconds = defaults.ScaleOutCooldownSeconds
+	}
+	if out.ScaleInCooldownSeconds == 0 && !rawJSONSectionHasKey(raw, "controller_scaling", "scale_in_cooldown_seconds") {
+		out.ScaleInCooldownSeconds = defaults.ScaleInCooldownSeconds
+	}
 	return out
 }
 
@@ -1114,6 +1169,36 @@ func validateSystemSettings(settings SystemSettings) error {
 	}
 	if err := validateClientAppSettings(settings.ClientApp); err != nil {
 		return err
+	}
+	if settings.ControllerScaling != (ControllerScalingSettings{}) {
+		if err := validateControllerScalingSettings(settings.ControllerScaling); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateControllerScalingSettings(settings ControllerScalingSettings) error {
+	if !(settings.PlacementThreshold > 0 && settings.PlacementThreshold <= 1) {
+		return fmt.Errorf("controller_scaling.placement_threshold must be > 0 and <= 1")
+	}
+	if !(settings.ScaleOutThreshold >= settings.PlacementThreshold && settings.ScaleOutThreshold <= 1) {
+		return fmt.Errorf("controller_scaling.scale_out_threshold must be >= placement_threshold and <= 1")
+	}
+	if !(settings.ReleaseHysteresis >= 0.01 && settings.ReleaseHysteresis < settings.PlacementThreshold) {
+		return fmt.Errorf("controller_scaling.release_hysteresis must be >= 0.01 and < placement_threshold")
+	}
+	if settings.MaxActiveMetricStreamsPerSlot < 1 || settings.MaxActiveMetricStreamsPerSlot > maxCapacityUnit {
+		return fmt.Errorf("controller_scaling.max_active_metric_streams_per_slot must be between 1 and %d", maxCapacityUnit)
+	}
+	if settings.MaxHostedSessionsPerSlot < 1 || settings.MaxHostedSessionsPerSlot > maxCapacityUnit {
+		return fmt.Errorf("controller_scaling.max_hosted_sessions_per_slot must be between 1 and %d", maxCapacityUnit)
+	}
+	if settings.ScaleOutCooldownSeconds < 0 || settings.ScaleOutCooldownSeconds > 86400 {
+		return fmt.Errorf("controller_scaling.scale_out_cooldown_seconds must be between 0 and 86400")
+	}
+	if settings.ScaleInCooldownSeconds < 0 || settings.ScaleInCooldownSeconds > 86400 {
+		return fmt.Errorf("controller_scaling.scale_in_cooldown_seconds must be between 0 and 86400")
 	}
 	return nil
 }
@@ -1796,7 +1881,7 @@ func (tr *TestRunner) loadSystemSettings(defaultMaxConcurrent int) {
 		loaded.ClientDownloads = defaultClientDownloadsSettings()
 	}
 	loaded = normalizeLoadedSystemSettings(loaded, raw, defaultMaxConcurrent)
-	if err := validateSystemSettings(loaded); err != nil {
+	if err := validateLoadedSystemSettings(loaded, raw); err != nil {
 		tr.maxTests = tr.settings.General.MaxConcurrentTests
 		return
 	}
@@ -1832,7 +1917,7 @@ func systemSettingsFromStoredValue(raw string, fallback SystemSettings) (SystemS
 		loaded.ClientDownloads = defaultClientDownloadsSettings()
 	}
 	loaded = normalizeLoadedSystemSettings(loaded, raw, fallback.General.MaxConcurrentTests)
-	if err := validateSystemSettings(loaded); err != nil {
+	if err := validateLoadedSystemSettings(loaded, raw); err != nil {
 		return SystemSettings{}, fmt.Errorf("validate durable system settings: %w", err)
 	}
 	return loaded, nil
@@ -1937,7 +2022,7 @@ func (tr *TestRunner) refreshSystemSettingsFromStoreContextMode(ctx context.Cont
 			}
 		}
 		if err == nil {
-			err = validateSystemSettings(loaded)
+			err = validateLoadedSystemSettings(loaded, raw)
 		}
 
 		installed := false
@@ -2001,7 +2086,22 @@ func (tr *TestRunner) refreshSystemSettingsFromStoreContextMode(ctx context.Cont
 	}
 }
 
+func validateLoadedSystemSettings(loaded SystemSettings, raw string) error {
+	if err := validateSystemSettings(loaded); err != nil {
+		return err
+	}
+	if rawJSONHasKey(raw, "controller_scaling") {
+		if err := validateControllerScalingSettings(loaded.ControllerScaling); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func redactedSystemSettingsResponse(settings SystemSettings) map[string]any {
+	if settings.ControllerScaling == (ControllerScalingSettings{}) {
+		settings.ControllerScaling = defaultControllerScalingSettings()
+	}
 	encoded, err := json.Marshal(settings)
 	if err != nil {
 		return map[string]any{}
@@ -2118,6 +2218,9 @@ func (tr *TestRunner) updateSystemSettings(settings SystemSettings, expectedRevi
 	normalized.AdminSupport = normalizeAdminSupportSettings(normalized.AdminSupport)
 	normalized.ClientApp = normalizeClientAppSettings(normalized.ClientApp)
 	normalized.ClientDownloads = normalizeClientDownloadsSettings(normalized.ClientDownloads)
+	if normalized.ControllerScaling == (ControllerScalingSettings{}) {
+		normalized.ControllerScaling = defaultControllerScalingSettings()
+	}
 	if err := validateSystemSettings(normalized); err != nil {
 		return SystemSettings{}, err
 	}

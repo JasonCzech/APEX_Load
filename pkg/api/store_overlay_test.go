@@ -2052,6 +2052,15 @@ func (o *sqliteStoreOverlay) DataPoolRowsRevision(a0 string) (string, int, error
 	return o.base().DataPoolRowsRevision(a0)
 }
 
+func (o *sqliteStoreOverlay) DatabasePoolStats() storage.DatabasePoolStats {
+	if fake, ok := o.fake.(interface {
+		DatabasePoolStats() storage.DatabasePoolStats
+	}); ok {
+		return fake.DatabasePoolStats()
+	}
+	return o.base().DatabasePoolStats()
+}
+
 func (o *sqliteStoreOverlay) DeferAnalysisCleanupJob(a0 storage.AnalysisCleanupJob, a1 time.Time) error {
 	if fake, ok := o.fake.(interface {
 		DeferAnalysisCleanupJob(storage.AnalysisCleanupJob, time.Time) error
@@ -2192,6 +2201,15 @@ func (o *sqliteStoreOverlay) DeleteConfluenceConnection(a0 string, a1 string) (b
 		return fake.DeleteConfluenceConnection(a0, a1)
 	}
 	return o.base().DeleteConfluenceConnection(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) DeleteControllerInstanceContext(a0 context.Context, a1 string, a2 string) error {
+	if fake, ok := o.fake.(interface {
+		DeleteControllerInstanceContext(context.Context, string, string) error
+	}); ok {
+		return fake.DeleteControllerInstanceContext(a0, a1, a2)
+	}
+	return o.base().DeleteControllerInstanceContext(a0, a1, a2)
 }
 
 func (o *sqliteStoreOverlay) DeleteCorrelationRuleset(a0 string) error {
@@ -5515,6 +5533,15 @@ func (o *sqliteStoreOverlay) ListLibraryAssignments(a0 string, a1 []string) (map
 		return fake.ListLibraryAssignments(a0, a1)
 	}
 	return o.base().ListLibraryAssignments(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) ListLiveControllerInstancesContext(a0 context.Context) ([]storage.ControllerInstanceRecord, error) {
+	if fake, ok := o.fake.(interface {
+		ListLiveControllerInstancesContext(context.Context) ([]storage.ControllerInstanceRecord, error)
+	}); ok {
+		return fake.ListLiveControllerInstancesContext(a0)
+	}
+	return o.base().ListLiveControllerInstancesContext(a0)
 }
 
 func (o *sqliteStoreOverlay) ListLiveTablesForRun(a0 context.Context, a1 string, a2 string) ([]storage.LiveTableRecord, error) {
@@ -9482,6 +9509,15 @@ func (o *sqliteStoreOverlay) UpdateUserIdentitySeen(a0 string, a1 string, a2 str
 		return fake.UpdateUserIdentitySeen(a0, a1, a2, a3, a4)
 	}
 	return o.base().UpdateUserIdentitySeen(a0, a1, a2, a3, a4)
+}
+
+func (o *sqliteStoreOverlay) UpsertControllerInstanceContext(a0 context.Context, a1 storage.ControllerInstanceRecord, a2 time.Duration) (storage.ControllerInstanceRecord, error) {
+	if fake, ok := o.fake.(interface {
+		UpsertControllerInstanceContext(context.Context, storage.ControllerInstanceRecord, time.Duration) (storage.ControllerInstanceRecord, error)
+	}); ok {
+		return fake.UpsertControllerInstanceContext(a0, a1, a2)
+	}
+	return o.base().UpsertControllerInstanceContext(a0, a1, a2)
 }
 
 func (o *sqliteStoreOverlay) UpsertDomainDeploymentTargetIfUnchanged(a0 *storage.DomainDeploymentTarget, a1 time.Time) (bool, error) {
