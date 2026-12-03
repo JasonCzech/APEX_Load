@@ -40,8 +40,10 @@ func (s *Server) recoverExecutionLeadership() {
 		return
 	}
 	_, generation := leadership.executionLeaseTerm()
-	// Gate provider launches until the post-admission sweep covers each pool.
-	s.capacitySweep.begin(generation)
+	// Gate provider launches until the post-admission sweep covers each pool on slot 0.
+	if runner.runnerExecutionSlot() == 0 {
+		s.capacitySweep.begin(generation)
+	}
 	started := time.Now()
 	s.executionRecovery.begin(started)
 	step := s.executionRecoveryStep
@@ -282,7 +284,7 @@ func (s *Server) awaitCapacityPoolSweep(ctx context.Context, poolID string, dead
 // sweep refuse new launches (see capacityTakeoverSweep) and are retried with
 // backoff for as long as this term leads.
 func (s *Server) runCapacityTakeoverRecovery(generation uint64) {
-	if s == nil || s.leadership == nil {
+	if s == nil || s.leadership == nil || (s.runner != nil && s.runner.runnerExecutionSlot() != 0) {
 		return
 	}
 	delay := time.Second
@@ -290,7 +292,7 @@ func (s *Server) runCapacityTakeoverRecovery(generation uint64) {
 	lastLogged := ""
 	for {
 		owner, current := s.leadership.executionLeaseTerm()
-		if owner == "" || current != generation || !s.isExecutionLeader() {
+		if owner == "" || current != generation || !s.isPrimaryExecutionLeader() {
 			return
 		}
 		ctx, cancel := s.leadership.operationContext(context.Background())

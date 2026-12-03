@@ -73,7 +73,13 @@ func (s *SQLiteStore) TransitionTestFromShakeout(transition TestShakeoutTransiti
 	leaseRequested := strings.TrimSpace(transition.ExecutionLeaseName) != "" ||
 		strings.TrimSpace(transition.ExecutionLeaseOwnerID) != "" || transition.ExecutionLeaseGeneration != 0
 	var tx *storeTx
+	var fencedSlot int
 	if leaseRequested {
+		var slotErr error
+		fencedSlot, slotErr = resolveFencedExecutionSlot(transition.ExecutionLeaseName)
+		if slotErr != nil {
+			return TestStatusTransitionFenced, nil
+		}
 		tx, err = s.beginExecutionLeaseTermTransaction(
 			transition.ExecutionLeaseName,
 			transition.ExecutionLeaseOwnerID,
@@ -122,6 +128,15 @@ func (s *SQLiteStore) TransitionTestFromShakeout(transition TestShakeoutTransiti
 	}
 	if strings.TrimSpace(refKey) != transition.RefKey || normalizeProjectID(projectID) != transition.ProjectID || !identityTime.Equal(requestedTime) {
 		return TestStatusTransitionFenced, nil
+	}
+	if leaseRequested {
+		_, matched, slotErr := testMatchesExecutionSlotTx(tx, transition.ID, fencedSlot)
+		if slotErr != nil {
+			return TestStatusTransitionFenced, slotErr
+		}
+		if !matched {
+			return TestStatusTransitionFenced, nil
+		}
 	}
 	status = strings.ToUpper(strings.TrimSpace(status))
 	if status != "SHAKEOUT" {

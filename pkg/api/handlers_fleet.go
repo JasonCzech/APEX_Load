@@ -122,9 +122,9 @@ type GeneratorDrainRequest struct {
 func (s *Server) handleGetFleetAlerts(w http.ResponseWriter, r *http.Request) {
 	alerts := buildFleetAlerts(s.systemInventory(r.Context()), s.runner.GetSystemSettings().Thresholds)
 	s.applyFleetAlertAcknowledgements(alerts)
-	// A follower may serve the read, but only the execution leader owns external
-	// notification side effects.
-	if s.runner.isExecutionLeader() {
+	// A follower or worker may serve the read, but only the primary controller
+	// owns external notification side effects.
+	if s.runner.isPrimaryExecutionLeader() {
 		s.routeFleetAlertNotifications(alerts)
 	}
 	writeJSON(w, http.StatusOK, FleetAlertsResponse{Alerts: alerts, Count: len(alerts), UnacknowledgedCount: countUnacknowledgedFleetAlerts(alerts)})
@@ -136,7 +136,7 @@ type fleetAlertAckRequest struct {
 }
 
 func (s *Server) handleAckFleetAlert(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	if s.store == nil {
@@ -283,8 +283,9 @@ func fleetTestsForProject(tests []*ManagedTest, projectID string) []*ManagedTest
 	return filtered
 }
 
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleSetGeneratorDrainState(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	var req GeneratorDrainRequest

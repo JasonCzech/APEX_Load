@@ -184,7 +184,7 @@ func (tr *TestRunner) saveNewManagedTestRecordWithTerm(test *ManagedTest, leaseT
 					if !termOK {
 						return fmt.Errorf("test persistence does not support create-only lease-term fencing")
 					}
-					created, lastErr = termStore.CreateTestIfAbsentIfLeaseTermHeld(record, executionLeaseName, leaseTerm.ownerID, leaseTerm.generation)
+					created, lastErr = termStore.CreateTestIfAbsentIfLeaseTermHeld(record, tr.executionLeaseName(), leaseTerm.ownerID, leaseTerm.generation)
 				} else {
 					created, lastErr = store.CreateTestIfAbsent(record)
 				}
@@ -276,7 +276,7 @@ func (tr *TestRunner) saveNewManagedTestRecordWithTerm(test *ManagedTest, leaseT
 			if !termOK {
 				return fmt.Errorf("capacity reservation persistence does not support create lease-term fencing")
 			}
-			result, lastErr = termStore.CreateTestAndBindCapacityReservationIfLeaseTermHeld(record, slotID, now, executionLeaseName, leaseTerm.ownerID, leaseTerm.generation)
+			result, lastErr = termStore.CreateTestAndBindCapacityReservationIfLeaseTermHeld(record, slotID, now, tr.executionLeaseName(), leaseTerm.ownerID, leaseTerm.generation)
 		} else {
 			result, lastErr = store.CreateTestAndBindCapacityReservation(record, slotID, now)
 		}
@@ -420,7 +420,7 @@ func (tr *TestRunner) BindCapacityTimeslot(timeslotID, requestedTestID string) (
 	window := launchWindowForTest(managed, start)
 	var result storage.CapacityBindingResult
 	if tr.durableExecutionFence {
-		result, err = windowStore.BindCapacityReservationToTestWithWindowIfLeaseHeld(timeslotID, resolvedID, now, window.StartAt, window.EndAt, executionLeaseName, token)
+		result, err = windowStore.BindCapacityReservationToTestWithWindowIfLeaseHeld(timeslotID, resolvedID, now, window.StartAt, window.EndAt, tr.executionLeaseName(), token)
 	} else {
 		result, err = windowStore.BindCapacityReservationToTestWithWindow(timeslotID, resolvedID, now, window.StartAt, window.EndAt)
 	}
@@ -475,7 +475,7 @@ func (tr *TestRunner) BindCapacityTimeslot(timeslotID, requestedTestID string) (
 }
 
 func (tr *TestRunner) repairCapacityReservationBindings() error {
-	if tr == nil || tr.reservationStore == nil {
+	if tr == nil || tr.reservationStore == nil || tr.runnerExecutionSlot() != 0 {
 		return nil
 	}
 	store, ok := tr.reservationStore.(atomicCapacityBindingPersistence)
@@ -492,7 +492,7 @@ func (tr *TestRunner) repairCapacityReservationBindings() error {
 			return errNotExecutionLeader
 		}
 		var held bool
-		held, changed, err = store.RepairCapacityReservationBindingsIfLeaseHeld(executionLeaseName, token)
+		held, changed, err = store.RepairCapacityReservationBindingsIfLeaseHeld(tr.executionLeaseName(), token)
 		if err == nil && !held {
 			return errNotExecutionLeader
 		}
@@ -831,7 +831,7 @@ func (tr *TestRunner) releaseCapacityReservationBinding(testID, slotID string) e
 		if !ok || tr.testStore == nil || !sameStoreInstance(store, tr.testStore) {
 			return fmt.Errorf("capacity reservation persistence does not support execution-lease-fenced release")
 		}
-		result, err := store.ClearCapacityReservationBindingAndTestIfLeaseHeld(slotID, testID, updatedAt, executionLeaseName, token)
+		result, err := store.ClearCapacityReservationBindingAndTestIfLeaseHeld(slotID, testID, updatedAt, tr.executionLeaseName(), token)
 		if err != nil {
 			slog.Warn("release capacity timeslot binding failed", "timeslot_id", slotID, "test_id", testID, "error", err)
 			return fmt.Errorf("release capacity timeslot %s for test %s: %w", slotID, testID, err)

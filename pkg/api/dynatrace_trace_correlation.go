@@ -72,7 +72,7 @@ func (a *runArtifacts) persistNativeDynatraceTraceIDs(ctx context.Context, proje
 	}
 	leaseName, owner, generation := "", "", uint64(0)
 	if a.runner.durableExecutionFence {
-		leaseName, owner, generation = executionLeaseName, term.ownerID, term.generation
+		leaseName, owner, generation = a.runner.executionLeaseName(), term.ownerID, term.generation
 	}
 	var accepted bool
 	err := a.runner.trackDurableWrite(func() error {

@@ -112,7 +112,7 @@ func (o *capacityOperationOwner) transition(request *storage.ProvisioningRequest
 	}
 	leaseName := ""
 	if o.server.runner != nil && o.server.runner.durableExecutionFence {
-		leaseName = executionLeaseName
+		leaseName = o.server.runner.executionLeaseName()
 	}
 	commitWarmSize := request.Status == "success" && !isAutomaticRunCapacityRequest(request)
 	changed, err := store.CommitCapacityOperation(request, revision, token, leaseName, o.term.ownerID, o.term.generation, commitWarmSize)
@@ -140,7 +140,7 @@ func (o *capacityOperationOwner) updateIntent(intent *storage.CapacityInstanceIn
 	}
 	leaseName := ""
 	if o.server.runner != nil && o.server.runner.durableExecutionFence {
-		leaseName = executionLeaseName
+		leaseName = o.server.runner.executionLeaseName()
 	}
 	return store.UpdateCapacityInstanceIntentIfAttemptAndLeaseTermHeld(intent, expected, o.requestID, o.attemptToken, leaseName, o.term.ownerID, o.term.generation)
 }
@@ -204,7 +204,7 @@ func (o *capacityOperationOwner) patchGeneratorMetadata(generatorID string, patc
 	}
 	leaseName := ""
 	if o.server.runner != nil && o.server.runner.durableExecutionFence {
-		leaseName = executionLeaseName
+		leaseName = o.server.runner.executionLeaseName()
 	}
 	_, err := store.PatchGeneratorMetadataIfCapacityAttemptHeld(generatorID, patch, o.requestID, o.attemptToken, leaseName, o.term.ownerID, o.term.generation)
 	return err

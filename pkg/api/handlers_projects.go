@@ -562,7 +562,7 @@ func (e *projectSettingsError) Error() string {
 }
 
 func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	if s.store == nil {
@@ -738,7 +738,11 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 			archiveUnlocks[index]()
 		}
 	}()
-	if !s.runner.isExecutionLeader() {
+	if !s.runner.isPrimaryExecutionLeader() {
+		if s.runner != nil && s.runner.isExecutionLeader() && s.runner.runnerExecutionSlot() != 0 {
+			writeError(w, http.StatusConflict, errPrimarySlotRequired.Error())
+			return
+		}
 		writeNotExecutionLeader(w, "", nil)
 		return
 	}
@@ -880,6 +884,9 @@ func (s *Server) deleteProjectDurably(id string) (storage.LeaseFencedDeleteResul
 	}()
 	if s == nil || s.store == nil {
 		return storage.LeaseFencedDeleteFenced, fmt.Errorf("project storage is not configured")
+	}
+	if s.runner != nil && s.runner.runnerExecutionSlot() != 0 {
+		return storage.LeaseFencedDeleteFenced, errPrimarySlotRequired
 	}
 	if s.runner != nil && s.runner.durableExecutionFence {
 		leaseOwnerID := s.runner.currentExecutionFenceToken()

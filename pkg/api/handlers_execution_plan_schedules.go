@@ -13,8 +13,11 @@ import (
 // A store foreign-key refusal of the release the request names (removed
 // meanwhile) answers 409 (writeError, storage.ErrReferenceConflict).
 //
-// OpenAPI-Responses: 409
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleCreateExecutionPlanSchedule(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	var req CreateExecutionPlanScheduleRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
@@ -28,6 +31,10 @@ func (s *Server) handleCreateExecutionPlanSchedule(w http.ResponseWriter, r *htt
 	if err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
 			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errPrimarySlotRequired) {
+			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
 		status := http.StatusBadRequest
@@ -80,7 +87,11 @@ func (s *Server) handleListExecutionPlanSchedules(w http.ResponseWriter, r *http
 	writeJSON(w, http.StatusOK, map[string]any{"schedules": schedules, "count": len(schedules), "clock_changes": executionPlanScheduleClockChanges(schedules, time.Now().UTC())})
 }
 
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleUpdateExecutionPlanSchedule(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	var req CreateExecutionPlanScheduleRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
@@ -107,6 +118,10 @@ func (s *Server) handleUpdateExecutionPlanSchedule(w http.ResponseWriter, r *htt
 			writeNotExecutionLeader(w, "", err)
 			return
 		}
+		if errors.Is(err, errPrimarySlotRequired) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		status := http.StatusBadRequest
 		if errors.Is(err, errScheduleConcurrentChange) {
 			status = http.StatusConflict
@@ -126,13 +141,21 @@ func (s *Server) handleUpdateExecutionPlanSchedule(w http.ResponseWriter, r *htt
 	writeJSON(w, http.StatusOK, schedule)
 }
 
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleDeleteExecutionPlanSchedule(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	planID := r.PathValue("id")
 	scheduleID := r.PathValue("schedule_id")
 	ok, err := s.executionPlanDomainService().DeleteSchedule(planID, scheduleID)
 	if err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
 			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errPrimarySlotRequired) {
+			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
 		status := http.StatusBadRequest

@@ -426,7 +426,7 @@ func (tr *TestRunner) reservePodPlacement(ctx context.Context, test *ManagedTest
 		return nil, err
 	}
 	sort.Slice(claims, func(i, j int) bool { return claims[i].Target < claims[j].Target })
-	if err := tr.reservePodLedger(store, claims, executionLeaseName, owner, generation); err != nil {
+	if err := tr.reservePodLedger(store, claims, tr.executionLeaseName(), owner, generation); err != nil {
 		return nil, err
 	}
 	for _, claim := range claims {
@@ -446,7 +446,7 @@ func (tr *TestRunner) reservePodPlacement(ctx context.Context, test *ManagedTest
 	}
 	if recoverySpareVUsers(test) > 0 {
 		for _, claim := range claims {
-			if err := tr.transitionPodLedger(store, claim.Target, claim.TestID, claim.Incarnation, claim.ReservationID, "committed", executionLeaseName, owner, generation); err != nil {
+			if err := tr.transitionPodLedger(store, claim.Target, claim.TestID, claim.Incarnation, claim.ReservationID, "committed", tr.executionLeaseName(), owner, generation); err != nil {
 				return claims, fmt.Errorf("confirm recovery capacity before work staging: %w", err)
 			}
 		}
@@ -459,8 +459,9 @@ func (tr *TestRunner) releasePodClaims(claims []storage.PodCapacityReservation, 
 	if !ok {
 		return
 	}
+	leaseName := tr.executionLeaseName()
 	for _, claim := range claims {
-		if err := tr.transitionPodLedger(store, claim.Target, claim.TestID, claim.Incarnation, claim.ReservationID, "releasing", executionLeaseName, owner, generation); err != nil {
+		if err := tr.transitionPodLedger(store, claim.Target, claim.TestID, claim.Incarnation, claim.ReservationID, "releasing", leaseName, owner, generation); err != nil {
 			continue
 		}
 		client, ok := clients[claim.Target].(podCapacityClient)
@@ -473,7 +474,7 @@ func (tr *TestRunner) releasePodClaims(claims []storage.PodCapacityReservation, 
 		ack, err := client.ReservePodCapacity(ctx, request)
 		cancel()
 		if err == nil && podCapacityAckConfirms(ack, claim.Incarnation) {
-			_ = tr.transitionPodLedger(store, claim.Target, claim.TestID, claim.Incarnation, claim.ReservationID, "released", executionLeaseName, owner, generation)
+			_ = tr.transitionPodLedger(store, claim.Target, claim.TestID, claim.Incarnation, claim.ReservationID, "released", leaseName, owner, generation)
 		}
 	}
 }
@@ -611,6 +612,12 @@ func (tr *TestRunner) reconcilePodCapacity(ctx context.Context, entries []Genera
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
+		if record == nil && tr.runnerExecutionSlot() != 0 {
+			continue
+		}
+		if record != nil && record.ExecutionSlot != tr.runnerExecutionSlot() {
+			continue
+		}
 		if r.State != "releasing" && record != nil {
 			switch record.Status {
 			case "COMPLETE", "COMPLETED", "FAILED", "STOPPED", "CANCELLED", "ABORTED":
@@ -619,7 +626,7 @@ func (tr *TestRunner) reconcilePodCapacity(ctx context.Context, entries []Genera
 			}
 		}
 		if e.PodCapacity.Incarnation != r.Incarnation {
-			_ = tr.transitionPodLedger(store, r.Target, r.TestID, r.Incarnation, r.ReservationID, "released", executionLeaseName, owner, generation)
+			_ = tr.transitionPodLedger(store, r.Target, r.TestID, r.Incarnation, r.ReservationID, "released", tr.executionLeaseName(), owner, generation)
 			continue
 		}
 		callCtx, cancel := context.WithTimeout(ctx, b.timeout)
@@ -630,7 +637,7 @@ func (tr *TestRunner) reconcilePodCapacity(ctx context.Context, entries []Genera
 				request.ExecutionGeneration = generation
 				ack, releaseErr := capacity.ReservePodCapacity(callCtx, request)
 				if releaseErr == nil && podCapacityAckConfirms(ack, r.Incarnation) {
-					_ = tr.transitionPodLedger(store, r.Target, r.TestID, r.Incarnation, r.ReservationID, "released", executionLeaseName, owner, generation)
+					_ = tr.transitionPodLedger(store, r.Target, r.TestID, r.Incarnation, r.ReservationID, "released", tr.executionLeaseName(), owner, generation)
 				}
 			}
 			_ = client.Close()

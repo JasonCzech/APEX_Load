@@ -170,7 +170,7 @@ func (s *Server) startCIGitHubCheckReconciliation() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
 		for {
-			if s.isExecutionLeader() {
+			if s.isPrimaryExecutionLeader() {
 				s.reconcileIncompleteCIGitHubChecks(ctx)
 			}
 			select {
@@ -187,7 +187,7 @@ func (s *Server) startCIGitHubCheckReconciliation() {
 }
 
 func (s *Server) reconcileIncompleteCIGitHubChecks(ctx context.Context) {
-	if s == nil || s.runner == nil || !s.isExecutionLeader() {
+	if s == nil || s.runner == nil || !s.isPrimaryExecutionLeader() {
 		return
 	}
 	leaderCtx, cancelLeader := s.runner.executionOperationContext(ctx)

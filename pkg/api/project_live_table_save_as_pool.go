@@ -69,6 +69,10 @@ func (s *Server) handleSaveProjectLiveTableAsPool(w http.ResponseWriter, r *http
 	if !ok {
 		return
 	}
+	if s.runner.runnerExecutionSlot() != 0 {
+		writeProjectTableError(w, errProjectLiveTablesPrimaryOnly)
+		return
+	}
 	var input ProjectLiveTableSaveAsPoolRequest
 	if !decodeProjectTableBody(w, r, &input) {
 		return
@@ -193,7 +197,7 @@ func (s *Server) handleSaveProjectLiveTableAsPool(w http.ResponseWriter, r *http
 	}
 	saveCtx, saveCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
 	defer saveCancel()
-	result, err := seeds.SaveLiveTableSnapshotAsPool(saveCtx, storage.LiveTableSnapshotPoolRequest{PoolID: poolID, ProjectID: project, Name: name, Columns: columns, Rows: poolRows}, liveStorageTerm(term))
+	result, err := seeds.SaveLiveTableSnapshotAsPool(saveCtx, storage.LiveTableSnapshotPoolRequest{PoolID: poolID, ProjectID: project, Name: name, Columns: columns, Rows: poolRows}, s.runner.liveStorageTerm(term))
 	if err != nil {
 		if fail("storage", nil) {
 			if errors.Is(err, storage.ErrLiveTableConflict) {

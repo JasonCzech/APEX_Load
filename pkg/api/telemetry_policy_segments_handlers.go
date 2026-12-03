@@ -43,6 +43,10 @@ func (s *Server) handleAppendTelemetryPolicySegment(w http.ResponseWriter, r *ht
 		writeError(w, http.StatusNotFound, "test not found")
 		return
 	}
+	if err := s.runner.checkTestExecutionSlot(test.ID); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	if _, err := decodeCIRunMetadata(test.MaterializationKey); err == nil {
 		project, err := s.store.GetProject(test.ProjectID)
 		if err != nil || project == nil {
@@ -65,6 +69,8 @@ func (s *Server) handleAppendTelemetryPolicySegment(w http.ResponseWriter, r *ht
 			writeError(w, http.StatusNotFound, "test not found")
 		case errors.Is(err, errNotExecutionLeader):
 			writeNotExecutionLeader(w, testID, err)
+		case errors.Is(err, errWrongExecutionSlot):
+			writeError(w, http.StatusConflict, err.Error())
 		case errors.Is(err, errRunPolicyStoreUnavailable):
 			writeError(w, http.StatusServiceUnavailable, err.Error())
 		case errors.Is(err, errTelemetrySegmentState), errors.Is(err, errTelemetrySegmentRequestReused), errors.Is(err, errRunPolicyConfiguration):

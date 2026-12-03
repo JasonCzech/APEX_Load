@@ -103,9 +103,17 @@ func (s *SQLiteStore) ClearElasticContinuation(project, jobID string, expected *
 	if expected == nil || expected.Validate() != nil {
 		return false, errors.New("expected Elastic continuation required")
 	}
-	var tx *storeTx
-	var err error
+	var (
+		slot int
+		tx   *storeTx
+		err  error
+	)
 	if leaseName != "" {
+		var slotErr error
+		slot, slotErr = resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return false, nil
+		}
 		tx, err = s.beginExecutionLeaseTermTransaction(leaseName, leaseOwner, generation)
 		if err != nil {
 			return false, err
@@ -124,8 +132,12 @@ func (s *SQLiteStore) ClearElasticContinuation(project, jobID string, expected *
 		return false, err
 	}
 	var raw, state string
-	if err = tx.QueryRow(`SELECT payload,state FROM run_monitor_jobs WHERE id=? AND project_id=?`, jobID, project).Scan(&raw, &state); err != nil {
+	var currentSlot int
+	if err = tx.QueryRow(`SELECT j.payload,j.state,t.execution_slot FROM run_monitor_jobs j JOIN tests t ON t.id=j.test_id AND t.project_id=j.project_id WHERE j.id=? AND j.project_id=?`, jobID, project).Scan(&raw, &state, &currentSlot); err != nil {
 		return false, err
+	}
+	if leaseName != "" && currentSlot != slot {
+		return false, nil
 	}
 	if state != "stopped" && state != "incomplete" && state != "collecting" && state != "reconciling" {
 		return false, nil

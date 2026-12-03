@@ -100,7 +100,7 @@ func (e runDatasetHTTPStatusError) Unwrap() error {
 
 func (s *Server) handleImportRunDataset(w http.ResponseWriter, r *http.Request) {
 	clearArchiveWriteDeadline(w)
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	leaseTerm, leaseErr := s.runner.captureExecutionLeaseTerm()

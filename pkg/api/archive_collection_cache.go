@@ -331,7 +331,7 @@ func (tr *TestRunner) openCollectionSourceCache(ctx context.Context, test *Manag
 		if err != nil {
 			return nil, err
 		}
-		lease, owner = executionLeaseName, holder
+		lease, owner = tr.executionLeaseName(), holder
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

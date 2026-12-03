@@ -283,6 +283,12 @@ func (tr *TestRunner) prepareTestForExecutionWithOptionsAndExpectedTerm(id strin
 	}()
 	tr.mu.Lock()
 	id = tr.resolveRefKeyLocked(id)
+	if test := tr.tests[id]; test != nil {
+		if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+			tr.mu.Unlock()
+			return nil, err
+		}
+	}
 	if err := validateExpectedStartRecoveryIdentityLocked(tr.tests[id], opts); err != nil {
 		tr.mu.Unlock()
 		return nil, err
@@ -870,7 +876,7 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 			ExpectedStartAdmissionRevision: test.expectedStartAdmissionRevision,
 		}
 		if tr.durableExecutionFence {
-			transition.ExecutionLeaseName = executionLeaseName
+			transition.ExecutionLeaseName = tr.executionLeaseName()
 			transition.ExecutionLeaseOwnerID = test.executionFence
 			transition.ExecutionLeaseGeneration = test.executionGeneration
 		}
@@ -2544,7 +2550,7 @@ func (tr *TestRunner) persistPendingScriptShakeoutOutcomeLocked(test *ManagedTes
 		StartAuthorization: durableRecord.StartAuthorization,
 	}
 	if tr.durableExecutionFence {
-		durableTransition.ExecutionLeaseName = executionLeaseName
+		durableTransition.ExecutionLeaseName = tr.executionLeaseName()
 		durableTransition.ExecutionLeaseOwnerID = executionFence
 		durableTransition.ExecutionLeaseGeneration = executionGeneration
 	}
@@ -2768,7 +2774,7 @@ func (tr *TestRunner) prepareTestStartLockedWithExpectedTermAndEvidence(id strin
 func (tr *TestRunner) ReconcilePendingTests() {
 	// Only the execution leader reconciles. On a non-leader replica (HA) this is
 	// a no-op; the eventual leader runs it via reloadAndReconcile on acquisition.
-	if !tr.isExecutionLeader() {
+	if !tr.isExecutionLeader() || tr.runnerExecutionSlot() != 0 {
 		return
 	}
 	// Rebuild sequential plan mappings before pending promotion. Otherwise a
@@ -2791,6 +2797,9 @@ func (tr *TestRunner) ReconcilePendingTests() {
 func (tr *TestRunner) reconcilePendingTestsDuringAcquire() error {
 	if !tr.holdsExecutionLeadership() {
 		return errNotExecutionLeader
+	}
+	if tr.runnerExecutionSlot() != 0 {
+		return nil
 	}
 	if err := tr.recoverSequentialExecutionPlanRuns(); err != nil {
 		return err
@@ -2841,7 +2850,9 @@ func (tr *TestRunner) reloadAndReconcile() error {
 	if err := tr.reconcileExpiredRuntimeOverrideSecretAttempts(time.Now().UTC()); err != nil {
 		return fmt.Errorf("recover runtime credential provisioning: %w", err)
 	}
-	tr.scheduleRuntimeOverrideSecretAttemptReconciliation()
+	if tr.runnerExecutionSlot() == 0 {
+		tr.scheduleRuntimeOverrideSecretAttemptReconciliation()
+	}
 	if err := tr.reloadStoredScripts(); err != nil {
 		return fmt.Errorf("reload scripts: %w", err)
 	}
@@ -2946,6 +2957,11 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 	if requireLeadership && !tr.isExecutionLeader() {
 		return errNotExecutionLeader
 	}
+	if requireLeadership {
+		if err := tr.checkTestExecutionSlot(id); err != nil {
+			return err
+		}
+	}
 	// If an earlier ambiguous Stop already owns the one retry worker, record this
 	// request before dispatch. Force is monotonic, and the version prevents an
 	// in-flight graceful success from retiring without observing the upgrade.
@@ -2958,6 +2974,12 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 	if !ok {
 		tr.mu.Unlock()
 		return fmt.Errorf("test not found: %s", id)
+	}
+	if requireLeadership {
+		if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+			tr.mu.Unlock()
+			return err
+		}
 	}
 	if test.passiveOperationToken != "" {
 		// A pending/start/shakeout transition is persisting this passive row with
@@ -3607,6 +3629,10 @@ func (tr *TestRunner) updateGoalTargetTPS(id string, groupName string, targetTPS
 		tr.mu.Unlock()
 		return nil, fmt.Errorf("group not found: %s", groupName)
 	}
+	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+		tr.mu.Unlock()
+		return nil, err
+	}
 
 	targets := currentGoalTargetStatuses(test, now)
 	if targets == nil {
@@ -3731,6 +3757,9 @@ func (tr *TestRunner) startVUserScaleRamp(parent context.Context, id string, gro
 	tr.mu.RLock()
 	resolvedID := tr.resolveRefKeyLocked(id)
 	tr.mu.RUnlock()
+	if err := tr.checkTestExecutionSlot(resolvedID); err != nil {
+		return nil, err
+	}
 	now := time.Now().UTC()
 	evidence, err := tr.loadRuntimeLaunchEvidence(resolvedID, now, nil)
 	if err != nil {
@@ -3747,6 +3776,10 @@ func (tr *TestRunner) startVUserScaleRamp(parent context.Context, id string, gro
 	if !ok {
 		tr.mu.Unlock()
 		return nil, fmt.Errorf("test not found: %s", id)
+	}
+	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+		tr.mu.Unlock()
+		return nil, err
 	}
 	if test.remoteFinalizing {
 		tr.mu.Unlock()
@@ -4454,6 +4487,9 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuard(id string, groupName stri
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
 	}
+	if err := tr.checkTestExecutionSlot(resolvedID); err != nil {
+		return err
+	}
 	now := time.Now().UTC()
 	evidence, err := tr.loadRuntimeLaunchEvidence(resolvedID, now, nil)
 	if err != nil {
@@ -4462,6 +4498,10 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuard(id string, groupName stri
 
 	tr.mu.Lock()
 	id = tr.resolveRefKeyLocked(id)
+	if err := tr.requireTestExecutionSlotLocked(tr.tests[id]); err != nil {
+		tr.mu.Unlock()
+		return err
+	}
 	if guard != nil {
 		if err := guard(tr.tests[id]); err != nil {
 			tr.mu.Unlock()
@@ -4994,6 +5034,9 @@ func (tr *TestRunner) AdjustDuration(id string, newDuration time.Duration) error
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
 	}
+	if err := tr.checkTestExecutionSlot(id); err != nil {
+		return err
+	}
 
 	if newDuration <= 0 {
 		return fmt.Errorf("duration must be positive")
@@ -5012,6 +5055,10 @@ func (tr *TestRunner) AdjustDuration(id string, newDuration time.Duration) error
 	if !ok {
 		tr.mu.Unlock()
 		return fmt.Errorf("test not found: %s", id)
+	}
+	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+		tr.mu.Unlock()
+		return err
 	}
 	status := test.Status
 	finalizing := test.remoteFinalizing
@@ -5232,6 +5279,10 @@ func (tr *TestRunner) PauseTest(id string) error {
 		tr.mu.RUnlock()
 		return fmt.Errorf("test not found: %s", id)
 	}
+	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+		tr.mu.RUnlock()
+		return err
+	}
 	status := test.Status
 	finalizing := test.remoteFinalizing
 	multiEngine := test.multiEngine
@@ -5340,6 +5391,9 @@ func (tr *TestRunner) ResumeTest(id string) error {
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
 	}
+	if err := tr.checkTestExecutionSlot(id); err != nil {
+		return err
+	}
 	now := time.Now().UTC()
 	evidence, err := tr.loadRuntimeLaunchEvidence(id, now, func(test *ManagedTest) {
 		pausedAt := now
@@ -5368,6 +5422,10 @@ func (tr *TestRunner) ResumeTest(id string) error {
 	if !ok {
 		tr.mu.Unlock()
 		return fmt.Errorf("test not found: %s", id)
+	}
+	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+		tr.mu.Unlock()
+		return err
 	}
 	status := test.Status
 	finalizing := test.remoteFinalizing
@@ -6501,7 +6559,7 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 func (tr *TestRunner) promotePendingTests() {
 	// Promotion starts work, so it is leader-only. Non-leaders never promote;
 	// the leader drives the shared queue.
-	if !tr.isExecutionLeader() {
+	if !tr.isExecutionLeader() || tr.runnerExecutionSlot() != 0 {
 		return
 	}
 	leaseTerm, err := tr.captureExecutionLeaseTerm()

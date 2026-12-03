@@ -66,7 +66,7 @@ func (tr *TestRunner) executionLeaseTermState(term executionLeaseTerm) (current,
 	if !ok || reader == nil {
 		return false, true
 	}
-	lease, err := reader.GetSchedulerLease(executionLeaseName)
+	lease, err := reader.GetSchedulerLease(tr.executionLeaseName())
 	if err != nil {
 		return false, !tr.executionLeaseTermLocallyCurrent(term)
 	}

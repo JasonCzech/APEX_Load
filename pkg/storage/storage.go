@@ -1125,6 +1125,9 @@ type SchedulerLease struct {
 	AcquiredAt time.Time `json:"acquired_at"`
 	ExpiresAt  time.Time `json:"expires_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	// SlotAware records whether the holder's build declared slot awareness via
+	// apexload.slot_aware before writing the lease row (migration 105).
+	SlotAware bool `json:"-"`
 	// PreviousOwnerID is the owner token the row named just before the
 	// acquisition or renewal that returned this term, read in the same
 	// transaction (TryAcquireSchedulerLeaseTermContext), or "" when that
@@ -1555,6 +1558,10 @@ type TestRecord struct {
 	// never started under a durable execution fence. Archive recovery compares
 	// it with the archive provenance to identify a failed-over run's archive.
 	ExecutionGeneration uint64 `json:"-"`
+	// ExecutionSlot records which controller execution slot owns or bound the
+	// run (0 = primary/default). SaveTest never writes it; only slot-binding
+	// transitions set it (migration 104).
+	ExecutionSlot int `json:"-"`
 	// TerminalSummaryJSON is the finished run's summary (its compacted last
 	// metrics point and sparkline), an opaque JSON blob with a schema_version
 	// that the API package owns (data-model remediation WP5.3). It is written

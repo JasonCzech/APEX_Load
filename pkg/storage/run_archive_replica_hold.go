@@ -18,7 +18,13 @@ func (s *SQLiteStore) HoldRunArchiveReplicaFloor(testID, token, fleet, namespace
 		return false, err
 	}
 	defer tx.Rollback()
+	var expectedSlot *int
 	if leaseName != "" {
+		slot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return false, nil
+		}
+		expectedSlot = &slot
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, owner)
 		if err != nil || !held {
 			return false, err
@@ -33,13 +39,18 @@ func (s *SQLiteStore) HoldRunArchiveReplicaFloor(testID, token, fleet, namespace
 		FROM run_archive_collection_intents c JOIN tests t ON t.id = c.test_id
 		WHERE c.test_id = ? AND c.project_id = t.project_id
 		AND c.test_start_time = t.start_time`
+	queryArgs := []any{testID}
+	if expectedSlot != nil {
+		query += ` AND t.execution_slot = ?`
+		queryArgs = append(queryArgs, *expectedSlot)
+	}
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE OF c`
 	}
 	var project, currentToken string
 	var started time.Time
 	var exhausted, resolved int
-	if err := tx.QueryRow(query, testID).Scan(&project, &started, &currentToken, &exhausted, &resolved); err != nil {
+	if err := tx.QueryRow(query, queryArgs...).Scan(&project, &started, &currentToken, &exhausted, &resolved); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}

@@ -680,6 +680,15 @@ func (o *sqliteStoreOverlay) CheckBrowserAcceptanceDependencies(a0 *storage.Feat
 	return o.base().CheckBrowserAcceptanceDependencies(a0)
 }
 
+func (o *sqliteStoreOverlay) CheckTestDeletionAllowedForSlot(a0 string, a1 int) (storage.LeaseFencedDeleteResult, error) {
+	if fake, ok := o.fake.(interface {
+		CheckTestDeletionAllowedForSlot(string, int) (storage.LeaseFencedDeleteResult, error)
+	}); ok {
+		return fake.CheckTestDeletionAllowedForSlot(a0, a1)
+	}
+	return o.base().CheckTestDeletionAllowedForSlot(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) ClaimAdminSupportRequestDeliveryAttempt(a0 context.Context, a1 string, a2 int, a3 time.Time, a4 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		ClaimAdminSupportRequestDeliveryAttempt(context.Context, string, int, time.Time, time.Time) (bool, error)
@@ -8387,6 +8396,15 @@ func (o *sqliteStoreOverlay) SetTestComparisonBaseline(a0 string, a1 *time.Time)
 		return fake.SetTestComparisonBaseline(a0, a1)
 	}
 	return o.base().SetTestComparisonBaseline(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) SetTestExecutionSlot(a0 context.Context, a1 string, a2 int) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		SetTestExecutionSlot(context.Context, string, int) (bool, error)
+	}); ok {
+		return fake.SetTestExecutionSlot(a0, a1, a2)
+	}
+	return o.base().SetTestExecutionSlot(a0, a1, a2)
 }
 
 func (o *sqliteStoreOverlay) StampIntervalRowsPruned(a0 context.Context, a1 string, a2 time.Time, a3 time.Time) (bool, error) {

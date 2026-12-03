@@ -1659,7 +1659,7 @@ func (tr *TestRunner) endExecutionPlanRetry(key string) {
 }
 
 func (tr *TestRunner) executionPlanRetryAllowed(leaseTerms ...executionLeaseTerm) bool {
-	if tr == nil || !tr.isExecutionLeader() {
+	if tr == nil || !tr.isPrimaryExecutionLeader() {
 		return false
 	}
 	if len(leaseTerms) > 0 && !tr.executionLeaseTermCurrent(leaseTerms[0]) {

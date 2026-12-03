@@ -98,7 +98,8 @@ func (tr *TestRunner) expandPodScale(ctx context.Context, testID, group string, 
 	if len(next) == 0 {
 		return noop, nil
 	}
-	if err := tr.reservePodLedger(store, next, executionLeaseName, owner, generation); err != nil {
+	leaseName := tr.executionLeaseName()
+	if err := tr.reservePodLedger(store, next, leaseName, owner, generation); err != nil {
 		return noop, err
 	}
 	rollback := func() {
@@ -116,7 +117,7 @@ func (tr *TestRunner) expandPodScale(ctx context.Context, testID, group string, 
 				restore.Revision = r.Revision + 1
 				ack, err = client.ReservePodCapacity(callCtx, podClaim(restore, false))
 				if err == nil && podCapacityAckConfirms(ack, r.Incarnation) {
-					_ = tr.reservePodLedger(store, []storage.PodCapacityReservation{restore}, executionLeaseName, owner, generation)
+					_ = tr.reservePodLedger(store, []storage.PodCapacityReservation{restore}, leaseName, owner, generation)
 				}
 			}
 			cancel()

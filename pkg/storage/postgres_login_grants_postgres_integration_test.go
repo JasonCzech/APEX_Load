@@ -104,7 +104,7 @@ func TestPostgresTriggerFunctionRemedyStatementsWorkAsPrinted(t *testing.T) {
 	scoped := strings.ReplaceAll(postgresURLWithSearchPath(t, databaseURL, quotePostgresIdentifier(renamed)), "+", "%20")
 	refusal := openPostgresExpectingRefusal(t, scoped, SchemaRefusalTriggerFunctionsChanged)
 	statements := regexp.MustCompile(`ALTER FUNCTION [^;]+;`).FindAllString(refusal.Remedy, -1)
-	if len(statements) != len(postgresBaselineFunctionNames()) {
+	if len(statements) != len(postgresHeadFunctionNames()) {
 		t.Fatalf("remedy = %q, want one statement per function", refusal.Remedy)
 	}
 	for _, statement := range statements {

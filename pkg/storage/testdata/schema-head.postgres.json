@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
-  "version": 103,
-  "fingerprint": "bf62e610c60fe99c6a5327780f384d85b48c57f67a28c2dfe078061f4408f53c",
+  "version": 105,
+  "fingerprint": "9c799b669813f41e116aeb04bb83c58e99d1215502a98a2bcff7f45aa92c8d49",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3890,13 +3890,19 @@
         {"name":"generation","type":"bigint","not_null":true,"default":"1"},
         {"name":"name","type":"text","not_null":true},
         {"name":"owner_id","type":"text","not_null":true},
-        {"name":"updated_at","type":"timestamp with time zone","not_null":true}
+        {"name":"slot_aware","type":"boolean","not_null":true,"default":"false"},
+        {"name":"updated_at","type":"timestamp with time zone","not_null":true},
+        {"name":"worker_lease_until","type":"timestamp with time zone"}
       ],
       "indexes": [
         {"name":"scheduler_leases_pkey","columns":["name"],"unique":true,"origin":"primary_key","definition":"USING btree (name)"}
       ],
       "checks": [
         "scheduler_leases_generation_check CHECK ((generation > 0))"
+      ],
+      "triggers": [
+        {"name":"apexload_scheduler_leases_slot_after_guard","definition":"CREATE TRIGGER apexload_scheduler_leases_slot_after_guard AFTER INSERT OR UPDATE ON scheduler_leases FOR EACH ROW EXECUTE FUNCTION apexload_guard_scheduler_leases_slot_aware()"},
+        {"name":"apexload_scheduler_leases_slot_guard","definition":"CREATE TRIGGER apexload_scheduler_leases_slot_guard BEFORE INSERT OR UPDATE ON scheduler_leases FOR EACH ROW EXECUTE FUNCTION apexload_guard_scheduler_leases_slot_aware()"}
       ]
     },
     {
@@ -4406,6 +4412,7 @@
         {"name":"execution_generation","type":"bigint","not_null":true,"default":"0"},
         {"name":"execution_plan_approval_json","type":"text"},
         {"name":"execution_plan_json","type":"text"},
+        {"name":"execution_slot","type":"bigint","not_null":true,"default":"0"},
         {"name":"folder_id","type":"text"},
         {"name":"goal_config_json","type":"text"},
         {"name":"groups_json","type":"text"},
@@ -4472,10 +4479,12 @@
         {"name":"tests_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
       ],
       "checks": [
+        "tests_execution_slot_nonnegative CHECK ((execution_slot >= 0))",
         "tests_project_id_check CHECK ((project_id <> ''::text))"
       ],
       "triggers": [
-        {"name":"apexload_run_change_tests","definition":"CREATE CONSTRAINT TRIGGER apexload_run_change_tests AFTER INSERT OR DELETE OR UPDATE OF id, ref_key, name, status, application_id, release_id, scenario_id, project_id, folder_id, scenario_mode, termination_mode, shakeout_enabled, resource_baseline_enabled, start_delay, assignment_json, total_vusers, duration_ns, start_time, scheduled_start_at, started_at, pending_since, paused_at, cumulative_pause_ns, capacity_window_start_at, capacity_window_end_at, baseline_pinned, baseline_pinned_at, end_time, error, created_by_subject, created_by_display_name, started_by_subject, started_by_display_name, stopped_by_subject, stopped_by_display_name, groups_json, data_pools_json, goal_config_json, traffic_profile_json, elk_capture_json, dynatrace_capture_json, monitor_bindings_json, trace_context_json, joint_evidence_json, analysis_policy_selections_json, telemetry_acceptance_policy_id, telemetry_budget_policy_id, scenario_auto_assigned, start_authorization_json, execution_plan_approval_json, execution_plan_json, initial_provenance_json, timeslot_id, continuity_checkpoint_json, execution_generation, runtime_settings_json, materialization_key, terminal_summary_json, interval_rows_pruned_at ON tests DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apexload_log_run_change()"}
+        {"name":"apexload_run_change_tests","definition":"CREATE CONSTRAINT TRIGGER apexload_run_change_tests AFTER INSERT OR DELETE OR UPDATE OF id, ref_key, name, status, application_id, release_id, scenario_id, project_id, folder_id, scenario_mode, termination_mode, shakeout_enabled, resource_baseline_enabled, start_delay, assignment_json, total_vusers, duration_ns, start_time, scheduled_start_at, started_at, pending_since, paused_at, cumulative_pause_ns, capacity_window_start_at, capacity_window_end_at, baseline_pinned, baseline_pinned_at, end_time, error, created_by_subject, created_by_display_name, started_by_subject, started_by_display_name, stopped_by_subject, stopped_by_display_name, groups_json, data_pools_json, goal_config_json, traffic_profile_json, elk_capture_json, dynatrace_capture_json, monitor_bindings_json, trace_context_json, joint_evidence_json, analysis_policy_selections_json, telemetry_acceptance_policy_id, telemetry_budget_policy_id, scenario_auto_assigned, start_authorization_json, execution_plan_approval_json, execution_plan_json, initial_provenance_json, timeslot_id, continuity_checkpoint_json, execution_generation, runtime_settings_json, materialization_key, terminal_summary_json, interval_rows_pruned_at ON tests DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apexload_log_run_change()"},
+        {"name":"apexload_tests_slot_guard","definition":"CREATE TRIGGER apexload_tests_slot_guard BEFORE INSERT OR DELETE OR UPDATE ON tests FOR EACH ROW EXECUTE FUNCTION apexload_guard_tests_slot()"}
       ]
     },
     {

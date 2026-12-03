@@ -108,6 +108,9 @@ func renderExecutionPlanScheduleRunName(schedule *storage.ExecutionPlanSchedule,
 }
 
 func (tr *TestRunner) CreateExecutionPlanSchedule(planID string, req CreateExecutionPlanScheduleRequest, actors ...testCreationActor) (*storage.ExecutionPlanSchedule, error) {
+	if tr != nil && tr.leadership != nil && tr.runnerExecutionSlot() != 0 {
+		return nil, errPrimarySlotRequired
+	}
 	leaseTerm, err := tr.captureExecutionLeaseTerm()
 	if err != nil {
 		return nil, err
@@ -118,6 +121,9 @@ func (tr *TestRunner) CreateExecutionPlanSchedule(planID string, req CreateExecu
 func (tr *TestRunner) UpdateExecutionPlanSchedule(planID, scheduleID string, req CreateExecutionPlanScheduleRequest, actors ...testCreationActor) (*storage.ExecutionPlanSchedule, bool, error) {
 	if tr.execPlanScheduleStore == nil {
 		return nil, false, fmt.Errorf("storage is not configured")
+	}
+	if tr.leadership != nil && tr.runnerExecutionSlot() != 0 {
+		return nil, false, errPrimarySlotRequired
 	}
 	leaseTerm, err := tr.captureExecutionLeaseTerm()
 	if err != nil {
@@ -141,6 +147,9 @@ func (tr *TestRunner) UpdateExecutionPlanSchedule(planID, scheduleID string, req
 }
 
 func (tr *TestRunner) upsertExecutionPlanSchedule(planID, scheduleID string, existing *storage.ExecutionPlanSchedule, req CreateExecutionPlanScheduleRequest, actors ...testCreationActor) (*storage.ExecutionPlanSchedule, error) {
+	if tr != nil && tr.leadership != nil && tr.runnerExecutionSlot() != 0 {
+		return nil, errPrimarySlotRequired
+	}
 	leaseTerm, err := tr.captureExecutionLeaseTerm()
 	if err != nil {
 		return nil, err
@@ -428,6 +437,9 @@ func (tr *TestRunner) ListExecutionPlanSchedulesForPlan(planID string) ([]*stora
 func (tr *TestRunner) DeleteExecutionPlanScheduleForPlan(planID, scheduleID string) (bool, error) {
 	if tr.execPlanScheduleStore == nil {
 		return false, nil
+	}
+	if tr.leadership != nil && tr.runnerExecutionSlot() != 0 {
+		return false, errPrimarySlotRequired
 	}
 	leaseTerm, err := tr.captureExecutionLeaseTerm()
 	if err != nil {

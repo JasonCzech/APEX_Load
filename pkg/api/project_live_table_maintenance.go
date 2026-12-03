@@ -20,6 +20,9 @@ type projectTableMaintenanceStore interface {
 // pass has a ten-second total deadline, at most sixteen definitions and sixty-
 // four tombstones per instance. Failed scopes remain durable for the next pass.
 func (s *projectLiveTableService) sweep(ctx context.Context) error {
+	if s.tr != nil && s.tr.runnerExecutionSlot() != 0 {
+		return nil
+	}
 	maintenance, ok := s.tr.dataPoolStore.(projectTableMaintenanceStore)
 	if !ok || s.tr.continuityKeyWrapper == nil {
 		return nil
@@ -47,7 +50,7 @@ func (s *projectLiveTableService) sweep(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := maintenance.DetachOrphanProjectLiveTableAttachments(ctx, d.ProjectID, d.ID, liveStorageTerm(term)); err != nil {
+		if err := maintenance.DetachOrphanProjectLiveTableAttachments(ctx, d.ProjectID, d.ID, s.tr.liveStorageTerm(term)); err != nil {
 			failures = append(failures, err)
 			continue
 		}
@@ -61,7 +64,7 @@ func (s *projectLiveTableService) sweep(ctx context.Context) error {
 				failures = append(failures, err)
 			}
 		}
-		if _, err := maintenance.PruneProjectLiveTableInstances(ctx, d.ProjectID, liveStorageTerm(term)); err != nil {
+		if _, err := maintenance.PruneProjectLiveTableInstances(ctx, d.ProjectID, s.tr.liveStorageTerm(term)); err != nil {
 			failures = append(failures, err)
 		}
 	}
@@ -114,14 +117,14 @@ func (s *projectLiveTableService) reconcileAttachments(ctx context.Context, rt *
 		if err := rt.table.RevokeOwnerScope(ctx, projectAttachmentPrefix(a.Incarnation)); err != nil {
 			return err
 		}
-		if err := store.MarkProjectLiveTableAttachmentSettled(ctx, a.ID, rt.table.Stats().Revision, liveStorageTerm(rt.term)); err != nil {
+		if err := store.MarkProjectLiveTableAttachmentSettled(ctx, a.ID, rt.table.Stats().Revision, s.tr.liveStorageTerm(rt.term)); err != nil {
 			return err
 		}
 		if a.RetireAfter != nil && !time.Now().Before(*a.RetireAfter) {
 			if err := rt.table.RetireOwnerScope(ctx, projectAttachmentPrefix(a.Incarnation)); err != nil {
 				return err
 			}
-			if err := store.RetireProjectLiveTableAttachment(ctx, a.ID, rt.table.Stats().Revision, liveStorageTerm(rt.term)); err != nil {
+			if err := store.RetireProjectLiveTableAttachment(ctx, a.ID, rt.table.Stats().Revision, s.tr.liveStorageTerm(rt.term)); err != nil {
 				return err
 			}
 			rt.attachmentsMu.Lock()

@@ -23,9 +23,17 @@ func (s *SQLiteStore) ReserveDynatraceScanFenced(project, jobID, attempt string,
 	if project == "" || attempt == "" || len(attempt) > 256 || strings.ContainsAny(attempt, "\r\n\x00") || bytes < 1 || bytes > 100_000_000_000 {
 		return false, errors.New("invalid Dynatrace scan reservation")
 	}
-	var tx *storeTx
-	var err error
+	var (
+		slot int
+		tx   *storeTx
+		err  error
+	)
 	if leaseName != "" {
+		var slotErr error
+		slot, slotErr = resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return false, errors.New("monitor execution owner fence rejected")
+		}
 		tx, err = s.beginExecutionLeaseTermTransaction(leaseName, leaseOwner, generation)
 		if err == nil && tx == nil {
 			return false, errors.New("monitor execution owner fence rejected")
@@ -42,8 +50,12 @@ func (s *SQLiteStore) ReserveDynatraceScanFenced(project, jobID, attempt string,
 	}
 	var raw, state string
 	var expiry time.Time
-	if err = tx.QueryRow(`SELECT payload,state,expires_at FROM run_monitor_jobs WHERE id=? AND project_id=?`, jobID, project).Scan(&raw, &state, &expiry); err != nil {
+	var currentSlot int
+	if err = tx.QueryRow(`SELECT j.payload,j.state,j.expires_at,t.execution_slot FROM run_monitor_jobs j JOIN tests t ON t.id=j.test_id AND t.project_id=j.project_id WHERE j.id=? AND j.project_id=?`, jobID, project).Scan(&raw, &state, &expiry, &currentSlot); err != nil {
 		return false, err
+	}
+	if leaseName != "" && currentSlot != slot {
+		return false, errors.New("monitor execution owner fence rejected")
 	}
 	var job RunMonitorJob
 	if err = json.Unmarshal([]byte(raw), &job); err != nil {

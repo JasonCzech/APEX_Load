@@ -350,9 +350,10 @@ func (s *Server) runInterruptedRunResolution(generation, id uint64) {
 // interruptedDistributedRunsLocked lists the runs held STOPPING by acquisition
 // reconcile that this replica has no runtime for.
 func (tr *TestRunner) interruptedDistributedRunsLocked() []*ManagedTest {
+	slot := tr.runnerExecutionSlot()
 	runs := make([]*ManagedTest, 0)
 	for _, test := range tr.tests {
-		if interruptedDistributedRunLocked(test) {
+		if interruptedDistributedRunLocked(test) && test.executionSlot == slot {
 			runs = append(runs, test)
 		}
 	}
@@ -434,6 +435,9 @@ func (tr *TestRunner) resolveInterruptedDistributedRuns(ctx context.Context, gen
 // fence. A target that cannot be reached, or a run with no journal, stays
 // STOPPING; the operator override covers generators that are gone for good.
 func (tr *TestRunner) resolveInterruptedDistributedRun(ctx context.Context, backend *distributedExecutionBackend, test *ManagedTest, generation uint64, proven map[string]bool) (bool, error) {
+	if test == nil || test.executionSlot != tr.runnerExecutionSlot() {
+		return false, nil
+	}
 	current, owner, _, err := tr.generatorExecutionClaim()
 	if err != nil || current != generation {
 		return false, errNotExecutionLeader
@@ -653,9 +657,11 @@ func (s *Server) handleResolveInterruptedRun(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	id := r.PathValue("id")
+	slot := s.runner.runnerExecutionSlot()
 	s.runner.mu.RLock()
 	id = s.runner.resolveRefKeyLocked(id)
 	test := s.runner.tests[id]
+	wrongSlot := test != nil && test.executionSlot != slot
 	evacuation := interruptedEvacuationAwaitingProofLocked(test)
 	sameLeaderEvacuation := evacuation && (test.cancel != nil || test.executionCtx != nil)
 	eligible := evacuation || interruptedDistributedRunLocked(test)
@@ -666,6 +672,10 @@ func (s *Server) handleResolveInterruptedRun(w http.ResponseWriter, r *http.Requ
 	s.runner.mu.RUnlock()
 	if test == nil {
 		writeError(w, http.StatusNotFound, "test not found")
+		return
+	}
+	if wrongSlot {
+		writeError(w, http.StatusConflict, "test belongs to another controller execution slot")
 		return
 	}
 	if !eligible {

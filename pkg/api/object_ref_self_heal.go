@@ -159,7 +159,7 @@ func (s *Server) selfHealRepositoryCASUpdater(ctx context.Context) (objectReposi
 				ctx,
 				repo,
 				expectedUpdatedAt,
-				executionLeaseName,
+				s.runner.executionLeaseName(),
 				term.ownerID,
 				term.generation,
 			)

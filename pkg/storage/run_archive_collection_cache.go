@@ -37,7 +37,13 @@ func (s *SQLiteStore) lockCollectionCacheIntent(tx *storeTx, testID, token, leas
 	if testID == "" || token == "" || (lease == "") != (owner == "") {
 		return nil, errors.New("invalid archive collection cache identity")
 	}
+	var expectedSlot *int
 	if lease != "" {
+		slot, slotErr := resolveFencedExecutionSlot(lease)
+		if slotErr != nil {
+			return nil, sql.ErrNoRows
+		}
+		expectedSlot = &slot
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, lease, owner)
 		if err != nil {
 			return nil, err
@@ -50,10 +56,15 @@ func (s *SQLiteStore) lockCollectionCacheIntent(tx *storeTx, testID, token, leas
  AND NOT EXISTS(SELECT 1 FROM run_archives a WHERE a.test_id = c.test_id)
  AND NOT EXISTS(SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = c.test_id)
  AND NOT EXISTS(SELECT 1 FROM archive_cleanup_jobs d WHERE d.test_id = c.test_id)`
+	args := []any{testID, token}
+	if expectedSlot != nil {
+		query += ` AND t.execution_slot = ?`
+		args = append(args, *expectedSlot)
+	}
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE OF c`
 	}
-	return scanRunArchiveCollection(tx.QueryRow(query, testID, token))
+	return scanRunArchiveCollection(tx.QueryRow(query, args...))
 }
 
 // ConfigureRunArchiveCollectionCache freezes a per-run byte ceiling before any

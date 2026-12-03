@@ -49,6 +49,9 @@ func (tr *TestRunner) ResolveScenarioScheduleOccurrence(scenarioID, scheduleID, 
 	if err != nil {
 		return nil, nil, false, err
 	}
+	if tr != nil && tr.runnerExecutionSlot() != 0 {
+		return nil, nil, false, errPrimarySlotRequired
+	}
 	leaseTerm, err := tr.captureExecutionLeaseTerm()
 	if err != nil {
 		return nil, nil, false, err
@@ -161,6 +164,9 @@ func (tr *TestRunner) ResolveExecutionPlanScheduleOccurrence(planID, scheduleID,
 	action, err := normalizeScheduleOccurrenceResolution(req.Action)
 	if err != nil {
 		return nil, nil, false, err
+	}
+	if tr != nil && tr.runnerExecutionSlot() != 0 {
+		return nil, nil, false, errPrimarySlotRequired
 	}
 	leaseTerm, err := tr.captureExecutionLeaseTerm()
 	if err != nil {

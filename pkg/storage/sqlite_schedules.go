@@ -1599,6 +1599,62 @@ func (s *SQLiteStore) TryAcquireSchedulerLeaseTerm(name string, ownerID string, 
 	return s.TryAcquireSchedulerLeaseTermContext(context.Background(), name, ownerID, now, ttl)
 }
 
+// WorkerExecutionLeasePrefix identifies worker-slot scheduler leases
+// (`controller-execution-slot-<N>`, N >= 1). Slot 0 keeps ExecutionLeaseName.
+const WorkerExecutionLeasePrefix = "controller-execution-slot-"
+
+// ExecutionLeaseNameForSlot returns the durable scheduler lease name for slot.
+func ExecutionLeaseNameForSlot(slot int) (string, error) {
+	if slot < 0 {
+		return "", fmt.Errorf("execution slot must be non-negative, got %d", slot)
+	}
+	if slot == 0 {
+		return ExecutionLeaseName, nil
+	}
+	return fmt.Sprintf("%s%d", WorkerExecutionLeasePrefix, slot), nil
+}
+
+// ExecutionSlotForLeaseName returns the execution slot for canonical execution
+// lease names (`controller-execution-leader` -> 0,
+// `controller-execution-slot-<N>` -> N >= 1). Non-execution lease names return ok=false.
+func ExecutionSlotForLeaseName(name string) (int, bool) {
+	name = strings.TrimSpace(name)
+	if name == ExecutionLeaseName {
+		return 0, true
+	}
+	if !strings.HasPrefix(name, WorkerExecutionLeasePrefix) {
+		return 0, false
+	}
+	suffix := strings.TrimPrefix(name, WorkerExecutionLeasePrefix)
+	if suffix == "" || suffix[0] < '1' || suffix[0] > '9' {
+		return 0, false
+	}
+	for i := 1; i < len(suffix); i++ {
+		if suffix[i] < '0' || suffix[i] > '9' {
+			return 0, false
+		}
+	}
+	slot, err := strconv.Atoi(suffix)
+	if err != nil || slot < 1 {
+		return 0, false
+	}
+	return slot, true
+}
+
+func resolveFencedExecutionSlot(leaseName string) (int, error) {
+	leaseName = strings.TrimSpace(leaseName)
+	if leaseName == "" {
+		return 0, errors.New("scheduler lease name is required")
+	}
+	if slot, ok := ExecutionSlotForLeaseName(leaseName); ok {
+		return slot, nil
+	}
+	if strings.HasPrefix(leaseName, WorkerExecutionLeasePrefix) {
+		return 0, fmt.Errorf("invalid worker execution lease name %q", leaseName)
+	}
+	return 0, nil
+}
+
 // maxLeaseGeneration is the largest generation a lease row can reach; a
 // takeover beyond it is refused as exhausted.
 const maxLeaseGeneration = int64(^uint64(0) >> 1)
@@ -1646,7 +1702,10 @@ func (s *SQLiteStore) TryAcquireSchedulerLeaseTermContext(ctx context.Context, n
 // or refuses new connections (max_connections), stays the retry's. Other
 // pools and SQLite are left alone.
 func (db *storeDB) markLeaseCallGivenUp(name string) {
-	if db == nil || db.leaseDB == nil || db.leaseDB.leaseConnector == nil || name != ExecutionLeaseName {
+	if db == nil || db.leaseDB == nil || db.leaseDB.leaseConnector == nil {
+		return
+	}
+	if _, isExecutionLease := ExecutionSlotForLeaseName(name); !isExecutionLease {
 		return
 	}
 	db.leaseDB.leaseConnector.markGivenUp()
@@ -1672,7 +1731,8 @@ func (db *storeDB) markLeaseCallGivenUp(name string) {
 const postgresSchedulerLeaseUpsert = `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at)
 SELECT ?, ?, 1, lease_clock.now, lease_clock.now + CAST(? AS BIGINT) * INTERVAL '1 microsecond', lease_clock.now
 FROM (SELECT clock_timestamp() AS now) AS lease_clock
-WHERE set_config('lock_timeout', (
+WHERE set_config('apexload.slot_aware', '1', true) = '1'
+	AND set_config('lock_timeout', (
 	SELECT CASE
 		WHEN CAST(? AS BIGINT) <= 0 THEN current_setting('lock_timeout')
 		WHEN CAST(setting AS BIGINT) > 0 AND CAST(setting AS BIGINT) < CAST(? AS BIGINT) THEN setting
@@ -1772,6 +1832,7 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermPostgres(ctx context.Context, 
 		return false, nil, fmt.Errorf("scheduler lease %q has invalid generation %d", name, storedGeneration)
 	}
 	lease.Generation = uint64(storedGeneration)
+	lease.SlotAware = true
 	lease.PreviousOwnerID, lease.PreviousOwnerKnown = previousOwner, true
 	// Both instants are the server's clock: the wait between the statement's
 	// receipt and the row update, network time excluded.
@@ -1828,18 +1889,19 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermSQLite(ctx context.Context, na
 		return false, nil, err
 	}
 	expiresAt := now.Add(ttl)
-	result, err := tx.ExecContext(ctx, `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at)
-		VALUES (?, ?, 1, ?, ?, ?)
+	result, err := tx.ExecContext(ctx, `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at, slot_aware)
+		VALUES (?, ?, 1, ?, ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET
 		owner_id=excluded.owner_id,
 		generation=CASE WHEN scheduler_leases.owner_id = excluded.owner_id THEN scheduler_leases.generation ELSE scheduler_leases.generation + 1 END,
 		acquired_at=CASE WHEN scheduler_leases.owner_id = excluded.owner_id THEN scheduler_leases.acquired_at ELSE excluded.acquired_at END,
 		expires_at=excluded.expires_at,
-		updated_at=excluded.updated_at
+		updated_at=excluded.updated_at,
+		slot_aware=?
 		WHERE (scheduler_leases.expires_at <= ? OR scheduler_leases.owner_id = ?)
 		AND scheduler_leases.generation > 0
 		AND (scheduler_leases.owner_id = ? OR scheduler_leases.generation < ?)`,
-		name, ownerID, now, expiresAt, now, now, ownerID, ownerID, maxLeaseGeneration)
+		name, ownerID, now, expiresAt, now, true, true, now, ownerID, ownerID, maxLeaseGeneration)
 	if err != nil {
 		return false, nil, err
 	}
@@ -1868,14 +1930,16 @@ func (s *SQLiteStore) tryAcquireSchedulerLeaseTermSQLite(ctx context.Context, na
 	}
 	var lease SchedulerLease
 	var storedGeneration int64
-	if err := tx.QueryRowContext(ctx, `SELECT name, owner_id, generation, acquired_at, expires_at, updated_at FROM scheduler_leases WHERE name = ? AND owner_id = ?`, name, ownerID).
-		Scan(&lease.Name, &lease.OwnerID, &storedGeneration, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt); err != nil {
+	var slotAware any
+	if err := tx.QueryRowContext(ctx, `SELECT name, owner_id, generation, acquired_at, expires_at, updated_at, COALESCE(slot_aware, 0) FROM scheduler_leases WHERE name = ? AND owner_id = ?`, name, ownerID).
+		Scan(&lease.Name, &lease.OwnerID, &storedGeneration, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt, &slotAware); err != nil {
 		return false, nil, err
 	}
 	if storedGeneration <= 0 {
 		return false, nil, fmt.Errorf("scheduler lease %q has invalid generation %d", name, storedGeneration)
 	}
 	lease.Generation = uint64(storedGeneration)
+	lease.SlotAware = sqlBool(slotAware)
 	lease.PreviousOwnerID, lease.PreviousOwnerKnown = previousOwner, true
 	if err := tx.Commit(); err != nil {
 		return false, nil, err
@@ -1904,7 +1968,11 @@ func (s *SQLiteStore) ReleaseSchedulerLeaseContext(ctx context.Context, name str
 	// Keep the row (and therefore its monotonic generation) while making it
 	// immediately eligible for takeover. A delayed release remains fenced by the
 	// exact owner predicate and cannot expire a successor's lease.
-	_, err := s.db.leasePoolFor(name).ExecContext(ctx, `UPDATE scheduler_leases SET expires_at = updated_at WHERE name = ? AND owner_id = ?`, name, ownerID)
+	query := `UPDATE scheduler_leases SET expires_at = updated_at WHERE name = ? AND owner_id = ?`
+	if s.db.dialect == storeDialectPostgres {
+		query += ` AND set_config('apexload.slot_aware', '1', true) = '1'`
+	}
+	_, err := s.db.leasePoolFor(name).ExecContext(ctx, query, name, ownerID)
 	return err
 }
 
@@ -1932,10 +2000,13 @@ func (s *SQLiteStore) SchedulerLeaseOwnerContext(ctx context.Context, name strin
 
 func (s *SQLiteStore) GetSchedulerLease(name string) (*SchedulerLease, error) {
 	var lease SchedulerLease
-	err := s.db.QueryRow(`SELECT name, owner_id, generation, acquired_at, expires_at, updated_at FROM scheduler_leases WHERE name = ?`, name).Scan(&lease.Name, &lease.OwnerID, &lease.Generation, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt)
+	var slotAware any
+	err := s.db.QueryRow(`SELECT name, owner_id, generation, acquired_at, expires_at, updated_at, COALESCE(slot_aware, 0) FROM scheduler_leases WHERE name = ?`, name).
+		Scan(&lease.Name, &lease.OwnerID, &lease.Generation, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt, &slotAware)
 	if err != nil {
 		return nil, err
 	}
+	lease.SlotAware = sqlBool(slotAware)
 	return &lease, nil
 }
 

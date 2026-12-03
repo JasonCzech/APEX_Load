@@ -390,7 +390,8 @@ func (s *SQLiteStore) UpdateCapacityReservationDetails(reservation *CapacityRese
 		// Enlarging or moving an approved reservation invalidates its approval
 		// and binding. Clear the test-side pointer in this same transaction so a
 		// concurrent launch cannot retain a reservation that no longer protects it.
-		if _, err := tx.Exec(`UPDATE tests SET timeslot_id = NULL, capacity_window_start_at = NULL, capacity_window_end_at = NULL WHERE timeslot_id = ?`, reservation.ID); err != nil {
+		if _, err := tx.Exec(`UPDATE tests SET timeslot_id = NULL, capacity_window_start_at = NULL, capacity_window_end_at = NULL WHERE timeslot_id = ? AND (execution_slot = 0 OR status IN `+terminalRunStatusIn+`)`,
+			joinArgs([]any{reservation.ID}, terminalRunStatusArgs)...); err != nil {
 			return err
 		}
 		return tx.Commit()
@@ -559,7 +560,8 @@ func (s *SQLiteStore) UpdateCapacityReservationApprovalState(id string, fromStat
 		return false, nil
 	}
 	if clearBinding {
-		if _, err := tx.Exec(`UPDATE tests SET timeslot_id = NULL, capacity_window_start_at = NULL, capacity_window_end_at = NULL WHERE timeslot_id = ?`, id); err != nil {
+		if _, err := tx.Exec(`UPDATE tests SET timeslot_id = NULL, capacity_window_start_at = NULL, capacity_window_end_at = NULL WHERE timeslot_id = ? AND (execution_slot = 0 OR status IN `+terminalRunStatusIn+`)`,
+			joinArgs([]any{id}, terminalRunStatusArgs)...); err != nil {
 			return false, err
 		}
 	}
@@ -570,7 +572,7 @@ func (s *SQLiteStore) UpdateCapacityReservationApprovalState(id string, fromStat
 }
 
 func rejectCapacityReservationActiveTestError(tx *storeTx, dialect storeDialect, reservationID string, boundTestID *string) error {
-	query := `SELECT id, COALESCE(status, '') FROM tests WHERE timeslot_id = ?`
+	query := `SELECT id, COALESCE(status, ''), COALESCE(execution_slot, 0) FROM tests WHERE timeslot_id = ?`
 	args := []any{reservationID}
 	if boundTestID != nil && strings.TrimSpace(*boundTestID) != "" {
 		query += ` OR id = ?`
@@ -587,10 +589,11 @@ func rejectCapacityReservationActiveTestError(tx *storeTx, dialect storeDialect,
 	defer rows.Close()
 	for rows.Next() {
 		var testID, status string
-		if err := rows.Scan(&testID, &status); err != nil {
+		var executionSlot int
+		if err := rows.Scan(&testID, &status, &executionSlot); err != nil {
 			return err
 		}
-		if activeTestStatusForDeletion(status) {
+		if activeTestStatusForDeletion(status) || (executionSlot >= 1 && !terminalTestStatusForDeletion(status)) {
 			return fmt.Errorf("%w: test %q is %s", ErrCapacityReservationBoundActiveTest, testID, status)
 		}
 	}
@@ -822,8 +825,14 @@ func (s *SQLiteStore) deleteRetainedCapacityReservations(filter string, cutoff t
 			SELECT 1 FROM tests bound_test
 			WHERE bound_test.id = reservation.bound_test_id
 			  AND COALESCE(bound_test.status, '') NOT IN ` + capacityReleasingRunStatusIn + `
-		))`
-	args := joinArgs([]any{cutoff}, capacityReleasingRunStatusArgs)
+		))
+		AND NOT EXISTS (
+			SELECT 1 FROM tests worker_test
+			WHERE (worker_test.timeslot_id = reservation.id OR worker_test.id = reservation.bound_test_id)
+			  AND worker_test.execution_slot >= 1
+			  AND (worker_test.status IS NULL OR worker_test.status NOT IN ` + terminalRunStatusIn + `)
+		)`
+	args := joinArgs([]any{cutoff}, capacityReleasingRunStatusArgs, terminalRunStatusArgs)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
@@ -858,7 +867,8 @@ func (s *SQLiteStore) deleteRetainedCapacityReservations(filter string, cutoff t
 // reservations eligible selects (over the alias reservation).
 func deleteCapacityReservationsTx(tx *storeTx, eligible string, args []any) (int64, error) {
 	if _, err := tx.Exec(`UPDATE tests SET timeslot_id = NULL, capacity_window_start_at = NULL, capacity_window_end_at = NULL
-		WHERE timeslot_id IN (SELECT reservation.id FROM capacity_reservations reservation WHERE `+eligible+`)`, args...); err != nil {
+		WHERE (execution_slot = 0 OR status IN `+terminalRunStatusIn+`) AND timeslot_id IN (SELECT reservation.id FROM capacity_reservations reservation WHERE `+eligible+`)`,
+		joinArgs(terminalRunStatusArgs, args)...); err != nil {
 		return 0, err
 	}
 	result, err := tx.Exec(`DELETE FROM capacity_reservations
@@ -951,7 +961,11 @@ func (s *SQLiteStore) DeleteCapacityReservation(id string) error {
 	if len(referenced.References) > 0 {
 		return referenced
 	}
-	if _, err := tx.Exec(`UPDATE tests SET timeslot_id = NULL, capacity_window_start_at = NULL, capacity_window_end_at = NULL WHERE timeslot_id = ?`, id); err != nil {
+	if err := rejectCapacityReservationActiveTestError(tx, s.db.dialect, id, boundTestID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE tests SET timeslot_id = NULL, capacity_window_start_at = NULL, capacity_window_end_at = NULL WHERE timeslot_id = ? AND (execution_slot = 0 OR status IN `+terminalRunStatusIn+`)`,
+		joinArgs([]any{id}, terminalRunStatusArgs)...); err != nil {
 		return err
 	}
 	result, err := tx.Exec(`DELETE FROM capacity_reservations WHERE id = ? AND bound_test_id IS NULL AND approval_state != 'approved'`, id)

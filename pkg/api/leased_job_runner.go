@@ -111,7 +111,7 @@ func (j *leasedJobRunner[T]) fill(s *Server, ctx context.Context) {
 // runNext claims the next queued job and runs it. claimed is called once a
 // job is held. It reports whether one ran.
 func (j *leasedJobRunner[T]) runNext(s *Server, ctx context.Context, claimed func()) (bool, error) {
-	if s.runner == nil || !s.runner.isExecutionLeader() {
+	if s.runner == nil || !s.runner.isExecutionLeader() || s.runner.runnerExecutionSlot() != 0 {
 		return false, nil
 	}
 	term, err := s.runner.captureExecutionLeaseTerm()
@@ -140,7 +140,7 @@ func (j *leasedJobRunner[T]) runNext(s *Server, ctx context.Context, claimed fun
 			case <-renewed:
 				return
 			case <-ticker.C:
-				if s.runner == nil || !s.runner.isExecutionLeader() {
+				if s.runner == nil || !s.runner.isPrimaryExecutionLeader() {
 					// Demoted: the fenced completion would not stand, so the
 					// work stops and the lease lapses for the new leader
 					// instead of being renewed by a controller that cannot
@@ -192,7 +192,7 @@ func (j *leasedJobRunner[T]) cancelRunning(id string) {
 // fencedLease returns the execution-lease fence a completion must hold.
 func (s *Server) fencedLease(term executionLeaseTerm) (string, string, uint64) {
 	if s.runner != nil && s.runner.durableExecutionFence {
-		return executionLeaseName, term.ownerID, term.generation
+		return s.runner.executionLeaseName(), term.ownerID, term.generation
 	}
 	return "", "", 0
 }

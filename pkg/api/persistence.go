@@ -703,7 +703,7 @@ func (tr *TestRunner) loadStoredTests() {
 	bootStartedAt := time.Now()
 	var head storage.RunChangeHead
 	headErr := errors.New("no run change log")
-	if reader != nil && !tr.holdsExecutionLeadership() {
+	if reader != nil && tr.leadership != nil {
 		head, headErr = reader.GetRunChangeHead()
 	}
 	tests, err := tr.testStore.ListTests(storage.AllProjects, nil)
@@ -712,7 +712,7 @@ func (tr *TestRunner) loadStoredTests() {
 	}
 	if headErr == nil {
 		defer func() {
-			if !tr.holdsExecutionLeadership() {
+			if tr.leadership != nil {
 				tr.runChangeSync = runChangeCursor{valid: true, revision: head.Revision, fullAt: bootStartedAt}
 			}
 		}()
@@ -881,7 +881,8 @@ type runChangeCursor struct {
 func (tr *TestRunner) refreshStoredTestsForFollowerLocked() error {
 	reader, ok := tr.testStore.(runChangeLogReader)
 	if !ok {
-		return tr.reloadStoredTestsLocked()
+		_, err := tr.reloadStoredTestSnapshotForReadRefreshLocked()
+		return err
 	}
 	if tr.runChangeSync.valid && time.Since(tr.runChangeSync.fullAt) < runChangeReconcileInterval {
 		applied, err := tr.applyRunChangesLocked(reader)
@@ -903,7 +904,7 @@ func (tr *TestRunner) reloadStoredTestsFromRunChangeHeadLocked(reader runChangeL
 	tr.runChangeSync = runChangeCursor{}
 	startedAt := time.Now()
 	head, headErr := reader.GetRunChangeHead()
-	deferred, err := tr.reloadStoredTestSnapshotDeferredLocked(false)
+	deferred, err := tr.reloadStoredTestSnapshotForReadRefreshLocked()
 	if err != nil {
 		return err
 	}
@@ -911,11 +912,9 @@ func (tr *TestRunner) reloadStoredTestsFromRunChangeHeadLocked(reader runChangeL
 		slog.Warn("failed to read the run change revision; the next refresh reloads every run", "error", headErr)
 		return nil
 	}
-	if !tr.holdsExecutionLeadership() {
-		// The runs the reload left alone are read again by the next refresh,
-		// as an incremental refresh's are.
-		tr.runChangeSync = runChangeCursor{valid: true, revision: head.Revision, fullAt: startedAt, retry: deferred}
-	}
+	// The runs the reload left alone are read again by the next refresh,
+	// as an incremental refresh's are.
+	tr.runChangeSync = runChangeCursor{valid: true, revision: head.Revision, fullAt: startedAt, retry: deferred}
 	return nil
 }
 
@@ -975,13 +974,10 @@ func (tr *TestRunner) applyRunChangesLocked(reader runChangeLogReader) (bool, er
 		return false, err
 	}
 	leaderAtStart := tr.holdsExecutionLeadership()
-	if leaderAtStart {
-		return false, nil
-	}
 	// A run whose row is gone (a delete entry, or a row deleted after its
 	// upsert entry) goes through the vanished-run handling; the by-id read
 	// is the confirmation.
-	deferred, err := tr.applyStoredTestRecordsLocked(records, storedTestApplyScope{limitDeletes: true, deleteCandidates: requested, missingConfirmed: true},
+	deferred, err := tr.applyStoredTestRecordsLocked(records, storedTestApplyScope{limitDeletes: true, deleteCandidates: requested, missingConfirmed: true, readRefresh: true},
 		leaderAtStart, tr.currentExecutionFenceToken())
 	if err != nil {
 		return false, err
@@ -1006,15 +1002,23 @@ func (tr *TestRunner) reloadStoredTestSnapshotLocked(activeOnly bool) error {
 // passive operation owned them (applyStoredTestRecordsLocked), so a follower
 // can read them again after a full reload.
 func (tr *TestRunner) reloadStoredTestSnapshotDeferredLocked(activeOnly bool) ([]string, error) {
+	return tr.reloadStoredTestSnapshotWithScopeLocked(activeOnly, false)
+}
+
+func (tr *TestRunner) reloadStoredTestSnapshotForReadRefreshLocked() ([]string, error) {
+	return tr.reloadStoredTestSnapshotWithScopeLocked(false, true)
+}
+
+func (tr *TestRunner) reloadStoredTestSnapshotWithScopeLocked(activeOnly bool, readRefresh bool) ([]string, error) {
 	if tr.testStore == nil {
 		return nil, nil
 	}
 	leaderAtStart := tr.holdsExecutionLeadership()
 	executionFenceAtStart := tr.currentExecutionFenceToken()
-	if leaderAtStart {
-		// A leader never refreshes from the run change log, so a cursor kept
-		// from an earlier follower term would skip whatever changed while
-		// this replica led: the next follower refresh reloads in full.
+	if leaderAtStart && !readRefresh {
+		// A leader never refreshes from the run change log during leadership
+		// reload, so a cursor kept from an earlier follower term would skip
+		// whatever changed while this replica led: the next refresh reloads in full.
 		tr.runChangeSync = runChangeCursor{}
 	}
 	var records []*storage.TestRecord
@@ -1035,7 +1039,7 @@ func (tr *TestRunner) reloadStoredTestSnapshotDeferredLocked(activeOnly bool) ([
 			return nil, err
 		}
 	}
-	return tr.applyStoredTestRecordsLocked(records, storedTestApplyScope{limitDeletes: activeOnly, deleteCandidates: staleActive}, leaderAtStart, executionFenceAtStart)
+	return tr.applyStoredTestRecordsLocked(records, storedTestApplyScope{limitDeletes: activeOnly, deleteCandidates: staleActive, readRefresh: readRefresh}, leaderAtStart, executionFenceAtStart)
 }
 
 // storedTestApplyScope says which in-memory runs an applied snapshot may
@@ -1048,6 +1052,9 @@ type storedTestApplyScope struct {
 	// missingConfirmed: the snapshot read every candidate by id, so a
 	// candidate it does not hold has no row and needs no second read.
 	missingConfirmed bool
+	// readRefresh updates foreign-slot/follower views while preserving the
+	// local leader's in-memory state for runs owned by its own execution slot.
+	readRefresh bool
 }
 
 // applyStoredTestRecordsLocked applies a durable snapshot of runs to the
@@ -1062,6 +1069,7 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 		}
 		return !tr.durableExecutionFence || tr.currentExecutionFenceToken() == executionFenceAtStart
 	}
+	ownSlot := tr.runnerExecutionSlot()
 	var deferred []string
 	seen := make(map[string]struct{}, len(records))
 	var prefetch *storedRunPrefetch
@@ -1071,7 +1079,7 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			// batch's runs that will be hydrated (not reused, not live here)
 			// set-based. An active run's window, and a run whose decision
 			// changes before its turn, read per row.
-			prefetch = tr.prefetchStoredRunHydration(tr.reloadHydrationCandidates(records[index:min(index+storedHydrationBatchSize, len(records))], executionFenceAtStart))
+			prefetch = tr.prefetchStoredRunHydration(tr.reloadHydrationCandidates(records[index:min(index+storedHydrationBatchSize, len(records))], executionFenceAtStart, scope.readRefresh && leaderAtStart, ownSlot))
 		}
 		if record == nil || strings.TrimSpace(record.ID) == "" {
 			continue
@@ -1084,6 +1092,19 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 		// a concurrent change is picked up by the next bounded refresh.
 		seen[record.ID] = struct{}{}
 		tr.mu.RLock()
+		existingForSlot := tr.tests[record.ID]
+		if scope.readRefresh && leaderAtStart && record.ExecutionSlot == ownSlot && existingForSlot != nil && existingForSlot.executionSlot == ownSlot && !isTerminalTestStatus(existingForSlot.Status) && !isTerminalTestStatus(record.Status) {
+			folderChanged := !stringPtrEqual(existingForSlot.FolderID, record.FolderID)
+			tr.mu.RUnlock()
+			if folderChanged {
+				tr.mu.Lock()
+				if cur := tr.tests[record.ID]; cur != nil && cur.executionSlot == ownSlot && !isTerminalTestStatus(cur.Status) && sameStoredTestIdentity(cur, record) {
+					cur.FolderID = cloneStringPtr(record.FolderID)
+				}
+				tr.mu.Unlock()
+			}
+			continue
+		}
 		decision := tr.storedTestReloadDecisionLocked(record, executionFenceAtStart)
 		tr.mu.RUnlock()
 		liveLocally, pendingStopProof := decision.liveLocally, decision.pendingStopProof
@@ -1104,7 +1125,7 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 		if isTerminalTestStatus(managedTest.Status) {
 			trimTerminalManagedTestRuntime(managedTest)
 		}
-		if leaderAtStart && sameExecutionEpoch() && !pendingStopProof {
+		if leaderAtStart && !scope.readRefresh && sameExecutionEpoch() && !pendingStopProof {
 			if err := tr.reconcileStoredActiveTestFrom(managedTest, prefetch); err != nil {
 				return nil, fmt.Errorf("reconcile stored active test %s: %w", managedTest.ID, err)
 			}
@@ -1134,6 +1155,10 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			return nil, fmt.Errorf("execution leadership changed while reloading tests")
 		}
 		current, currentOK := tr.tests[record.ID]
+		if scope.readRefresh && leaderAtStart && record.ExecutionSlot == ownSlot && currentOK && current != nil && current.executionSlot == ownSlot && !isTerminalTestStatus(current.Status) && !isTerminalTestStatus(record.Status) {
+			tr.mu.Unlock()
+			continue
+		}
 		if currentOK && current != nil && (liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) || current.passiveOperationToken != "" ||
 			runAdoptionPassInFlightLocked(current) || staleStoredTestRead(current, record)) {
 			// A Phase A pass owns the object, or the row predates a newer term
@@ -1225,7 +1250,9 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 		if scope.limitDeletes && !scope.deleteCandidates[id] {
 			continue
 		}
-		if liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) || runAdoptionPassInFlightLocked(current) {
+		if liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) ||
+			(current != nil && current.passiveOperationToken != "") ||
+			runAdoptionPassInFlightLocked(current) {
 			// A run gone from the snapshot that still runs here, or that a
 			// Phase A pass is adopting, is removed once its runtime or the pass
 			// ends: read it again then.
@@ -1252,7 +1279,9 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			tr.mu.Unlock()
 			continue
 		}
-		if liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) || runAdoptionPassInFlightLocked(current) {
+		if liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) ||
+			(current != nil && current.passiveOperationToken != "") ||
+			runAdoptionPassInFlightLocked(current) {
 			tr.mu.Unlock()
 			deferred = append(deferred, id)
 			continue
@@ -1261,11 +1290,14 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			tr.removeRefKeyLocked(current.RefKey)
 		}
 		tr.forgetRunSnapshotWriteStateLocked(id)
+		tr.archiveReadCaches().forgetRunArchiveCache(id)
+		deleteGroupMetricsHistoryCache(id)
 		if tr.storedHistoryCache != nil {
 			tr.storedHistoryCache.deleteTest(id)
 		}
 		tr.forgetEvacuationHold(id)
 		delete(tr.tests, id)
+		delete(tr.archives, id)
 		tr.phaseLogs.Delete(id)
 		tr.mu.Unlock()
 	}
@@ -1312,13 +1344,18 @@ func (tr *TestRunner) storedTestReloadDecisionLocked(record *storage.TestRecord,
 // reloadHydrationCandidates returns the rows of records a reload would hydrate
 // from the store as things stand: listed, not live here, not under a passive
 // operation, and not reusing the in-memory copy.
-func (tr *TestRunner) reloadHydrationCandidates(records []*storage.TestRecord, executionFence string) []*storage.TestRecord {
+func (tr *TestRunner) reloadHydrationCandidates(records []*storage.TestRecord, executionFence string, skipOwnSlot bool, ownSlot int) []*storage.TestRecord {
 	candidates := make([]*storage.TestRecord, 0, len(records))
 	tr.mu.RLock()
 	defer tr.mu.RUnlock()
 	for _, record := range records {
 		if record == nil || strings.TrimSpace(record.ID) == "" {
 			continue
+		}
+		if skipOwnSlot && record.ExecutionSlot == ownSlot {
+			if existing, ok := tr.tests[record.ID]; ok && existing != nil && existing.executionSlot == ownSlot && !isTerminalTestStatus(existing.Status) {
+				continue
+			}
 		}
 		decision := tr.storedTestReloadDecisionLocked(record, executionFence)
 		if decision.liveLocally || decision.passiveOperationInFlight || decision.reuseReplicaState {
@@ -1465,6 +1502,7 @@ func applyStoredManagedTestSnapshot(current, stored *ManagedTest) {
 	current.StartAuthorization = cloneQueuedStartAuthorization(stored.StartAuthorization)
 	current.ExecutionPlanApproval = cloneRunArchiveExecutionPlanApprovalSnapshot(stored.ExecutionPlanApproval)
 	current.ExecutionPlan = cloneTestExecutionPlanLink(stored.ExecutionPlan)
+	current.executionSlot = stored.executionSlot
 	current.durableExecutionGeneration = stored.durableExecutionGeneration
 	current.initialArchiveProvenance = decodeStoredInitialProvenance(stored.initialArchiveProvenance)
 	if current.initialArchiveProvenance != nil && current.initialArchiveProvenance.ImportedFrom != nil {
@@ -1483,6 +1521,9 @@ func (tr *TestRunner) reconcileStoredActiveTest(test *ManagedTest) error {
 // run it fails, the newest history point from prefetch when it covers the run.
 func (tr *TestRunner) reconcileStoredActiveTestFrom(test *ManagedTest, prefetch *storedRunPrefetch) error {
 	if test == nil {
+		return nil
+	}
+	if test.executionSlot != tr.runnerExecutionSlot() {
 		return nil
 	}
 	switch test.Status {
@@ -1695,6 +1736,7 @@ func managedTestFromRecord(record *storage.TestRecord) *ManagedTest {
 	if managedTest.initialArchiveProvenance != nil && managedTest.initialArchiveProvenance.ImportedFrom != nil {
 		managedTest.ImportedFrom = cloneRunArchiveImportProvenance(managedTest.initialArchiveProvenance.ImportedFrom)
 	}
+	managedTest.executionSlot = record.ExecutionSlot
 	managedTest.durableExecutionGeneration = record.ExecutionGeneration
 	managedTest.TelemetryAcceptancePolicyID = record.TelemetryAcceptancePolicyID
 	managedTest.TelemetryBudgetPolicyID = record.TelemetryBudgetPolicyID
@@ -1904,7 +1946,7 @@ func (tr *TestRunner) restoreManagedTestRuntimeAndRepair(test *ManagedTest) erro
 	if err := tr.restoreManagedTestRuntime(test); err != nil {
 		return err
 	}
-	if !test.runtimeSnapshotRepairRequired || !tr.holdsExecutionLeadership() {
+	if !test.runtimeSnapshotRepairRequired || !tr.holdsExecutionLeadership() || test.executionSlot != tr.runnerExecutionSlot() {
 		return nil
 	}
 	return tr.persistManagedTestRuntimeRepair(test)
@@ -1931,7 +1973,7 @@ func (tr *TestRunner) persistManagedTestRuntimeRepair(test *ManagedTest) error {
 		}
 		repaired, err = store.RepairTestRuntimeSnapshotIfLeaseHeld(
 			test.ID, test.ProjectID, test.MaterializationKey, test.CreatedAt,
-			groups, runtimeSettings, executionLeaseName, token,
+			groups, runtimeSettings, tr.executionLeaseName(), token,
 		)
 	} else {
 		repaired, err = store.RepairTestRuntimeSnapshot(
@@ -2778,6 +2820,7 @@ func buildManagedTestRecord(test *ManagedTest) *storage.TestRecord {
 		ExecutionPlanApproval:          test.ExecutionPlanApproval,
 		ExecutionPlan:                  executionPlanLinkForStorage(test.ExecutionPlan),
 		InitialProvenance:              initialProvenanceForStorage(test.initialArchiveProvenance),
+		ExecutionSlot:                  test.executionSlot,
 		ExecutionGeneration:            test.durableExecutionGeneration,
 		ExpectedProjectUpdatedAt:       test.expectedProjectUpdatedAt,
 		ExpectedApplicationUpdatedAt:   test.expectedApplicationUpdatedAt,
@@ -2957,7 +3000,7 @@ func (tr *TestRunner) persistManagedTestVUserScale(test *ManagedTest) error {
 		var updated bool
 		if err := tr.trackDurableWrite(func() error {
 			var err error
-			updated, err = store.UpdateTestVUserScaleIfLeaseHeld(update, executionLeaseName, fence)
+			updated, err = store.UpdateTestVUserScaleIfLeaseHeld(update, tr.executionLeaseName(), fence)
 			return err
 		}); err != nil {
 			return err
@@ -3042,7 +3085,7 @@ func (tr *TestRunner) saveManagedTestRecordSnapshot(record *storage.TestRecord, 
 			if strings.TrimSpace(executionFence) == "" {
 				return errNotExecutionLeader
 			}
-			leaseName = executionLeaseName
+			leaseName = tr.executionLeaseName()
 		}
 		if record.Status == "RUNNING" {
 			if err := tr.validateMonitorStorageAndSigning(record); err != nil {
@@ -3067,7 +3110,7 @@ func (tr *TestRunner) saveManagedTestRecordSnapshot(record *storage.TestRecord, 
 		if !ok {
 			return fmt.Errorf("test persistence does not support execution-lease fencing")
 		}
-		saved, err := store.SaveTestIfLeaseHeld(record, executionLeaseName, fence)
+		saved, err := store.SaveTestIfLeaseHeld(record, tr.executionLeaseName(), fence)
 		if err != nil {
 			return err
 		}
@@ -3183,7 +3226,7 @@ func (tr *TestRunner) persistInitialArchiveProvenance(test *ManagedTest, provena
 		if fenceErr != nil {
 			return RunArchiveProvenance{}, fenceErr
 		}
-		saved, err = store.SaveTestInitialProvenanceIfLeaseHeld(id, projectID, stored, executionLeaseName, fence)
+		saved, err = store.SaveTestInitialProvenanceIfLeaseHeld(id, projectID, stored, tr.executionLeaseName(), fence)
 	} else {
 		saved, err = store.SaveTestInitialProvenance(id, projectID, stored)
 	}
@@ -3318,7 +3361,7 @@ func (tr *TestRunner) deleteStoredTest(id string) (storage.LeaseFencedDeleteResu
 		var result storage.LeaseFencedDeleteResult
 		if err := tr.trackDurableWrite(func() error {
 			var err error
-			result, err = store.DeleteTestIfLeaseHeld(id, executionLeaseName, leaseOwnerID)
+			result, err = store.DeleteTestIfLeaseHeld(id, tr.executionLeaseName(), leaseOwnerID)
 			return err
 		}); err != nil {
 			return result, err
@@ -3509,10 +3552,11 @@ func (tr *TestRunner) persistStoredTestStatusWithSummary(testID string, executio
 		var result storage.TestStatusTransitionResult
 		if err := retryDurableTransition(func() error {
 			var err error
+			leaseName := tr.executionLeaseName()
 			if withSummary {
-				result, err = summaryStore.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(testID, status, endTime, errStr, summary, executionLeaseName, executionFence)
+				result, err = summaryStore.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(testID, status, endTime, errStr, summary, leaseName, executionFence)
 			} else {
-				result, err = store.UpdateTestStatusIfActiveAndLeaseHeld(testID, status, endTime, errStr, executionLeaseName, executionFence)
+				result, err = store.UpdateTestStatusIfActiveAndLeaseHeld(testID, status, endTime, errStr, leaseName, executionFence)
 			}
 			return err
 		}); err != nil {

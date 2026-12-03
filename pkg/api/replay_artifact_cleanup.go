@@ -21,7 +21,7 @@ func (s *Server) startReplayArtifactCleanup() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		sweep := func() {
-			if s.isExecutionLeader() {
+			if s.isPrimaryExecutionLeader() {
 				if err := s.replayArtifacts.Sweep(ctx); err != nil && ctx.Err() == nil {
 					slog.Warn("replay artifact cleanup remains pending")
 				}

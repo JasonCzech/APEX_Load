@@ -282,7 +282,7 @@ func (tr *TestRunner) beginRunEvacuationCheckpointFor(ctx context.Context, test 
 	var result storage.TestStatusTransitionResult
 	err = tr.trackDurableWrite(func() error {
 		var e error
-		result, e = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(test.ID, expected, string(encoded), executionLeaseName, owner)
+		result, e = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(test.ID, expected, string(encoded), tr.executionLeaseName(), owner)
 		return e
 	})
 	if err != nil {
@@ -517,7 +517,7 @@ func (tr *TestRunner) advanceRunEvacuationCheckpoint(ctx context.Context, test *
 	var result storage.TestStatusTransitionResult
 	err = tr.trackDurableWrite(func() error {
 		var e error
-		result, e = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(test.ID, raw, string(encoded), executionLeaseName, owner)
+		result, e = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(test.ID, raw, string(encoded), tr.executionLeaseName(), owner)
 		return e
 	})
 	if err != nil {
@@ -622,7 +622,7 @@ func (tr *TestRunner) promoteCommittedRunEvacuationCheckpoint(ctx context.Contex
 	var result storage.TestStatusTransitionResult
 	if err := tr.trackDurableWrite(func() error {
 		var writeErr error
-		result, writeErr = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(test.ID, raw, string(encoded), executionLeaseName, owner)
+		result, writeErr = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(test.ID, raw, string(encoded), tr.executionLeaseName(), owner)
 		return writeErr
 	}); err != nil {
 		return "", err

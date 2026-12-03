@@ -108,7 +108,7 @@ type retiredMonitoringStore interface {
 }
 
 func (tr *TestRunner) retireAppDynamicsMonitoring() error {
-	if !tr.isExecutionLeader() {
+	if !tr.isPrimaryExecutionLeader() {
 		return errNotExecutionLeader
 	}
 	store, ok := tr.testStore.(retiredMonitoringStore)

@@ -82,7 +82,7 @@ func (tr *TestRunner) adoptPodCapacityWithRows(ctx context.Context, testID strin
 		}
 	}
 	return tr.trackDurableWrite(func() error {
-		return adopter.AdoptPodCapacity(claims, executionLeaseName, owner, generation)
+		return adopter.AdoptPodCapacity(claims, tr.executionLeaseName(), owner, generation)
 	})
 }
 

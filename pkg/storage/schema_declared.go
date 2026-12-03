@@ -88,10 +88,47 @@ type declaredRoutine struct {
 	statement   string
 }
 
-// declaredSchemaRoutines are the baseline's functions (PostgreSQL) and
-// triggers on the dialect.
+// declaredSchemaRoutines are the schema's declared functions (PostgreSQL) and
+// triggers on the dialect up to head.
 func declaredSchemaRoutines(dialect storeDialect) []declaredRoutine {
-	return baselineDeclaredRoutines(dialect)
+	return declaredSchemaRoutinesUpTo(dialect, currentSchemaRelease(dialect).Version)
+}
+
+func declaredSchemaRoutinesUpTo(dialect storeDialect, maxVersion int) []declaredRoutine {
+	routines := baselineDeclaredRoutines(dialect)
+	routines = append(routines, migrationDeclaredRoutinesUpTo(dialect, maxVersion)...)
+	return routines
+}
+
+func hasRegisteredSchemaMigration(name string, maxVersion int) bool {
+	for _, migration := range schemaMigrations {
+		if migration.version <= maxVersion && migration.name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func migrationDeclaredRoutinesUpTo(dialect storeDialect, maxVersion int) []declaredRoutine {
+	if !hasRegisteredSchemaMigration(slotAwareOwnershipGuardsMigrationName, maxVersion) {
+		return nil
+	}
+	if dialect == storeDialectPostgres {
+		return []declaredRoutine{
+			{kind: "function", name: postgresTestsSlotGuardFunctionName, statement: postgresTestsSlotGuardFunctionSQL},
+			{kind: "trigger", name: postgresTestsSlotGuardTriggerName, table: "tests", statement: postgresTestsSlotGuardTriggerSQL},
+			{kind: "function", name: postgresLeaseSlotGuardFunctionName, statement: postgresLeaseSlotGuardFunctionSQL},
+			{kind: "trigger", name: postgresLeaseSlotGuardTriggerName, table: "scheduler_leases", statement: postgresLeaseSlotGuardTriggerSQL},
+			{kind: "trigger", name: postgresLeaseSlotAfterGuardTriggerName, table: "scheduler_leases", statement: postgresLeaseSlotAfterGuardTriggerSQL},
+		}
+	}
+	return []declaredRoutine{
+		{kind: "trigger", name: sqliteTestsSlotGuardInsertTriggerName, table: "tests", statement: sqliteTestsSlotGuardInsertTriggerSQL},
+		{kind: "trigger", name: sqliteTestsSlotGuardUpdateTriggerName, table: "tests", statement: sqliteTestsSlotGuardUpdateTriggerSQL},
+		{kind: "trigger", name: sqliteTestsSlotGuardDeleteTriggerName, table: "tests", statement: sqliteTestsSlotGuardDeleteTriggerSQL},
+		{kind: "trigger", name: sqliteLeaseSlotGuardInsertTriggerName, table: "scheduler_leases", statement: sqliteLeaseSlotGuardInsertTriggerSQL},
+		{kind: "trigger", name: sqliteLeaseSlotGuardUpdateTriggerName, table: "scheduler_leases", statement: sqliteLeaseSlotGuardUpdateTriggerSQL},
+	}
 }
 
 // baselineDeclaredRoutines are the baseline's functions (PostgreSQL) and

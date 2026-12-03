@@ -73,15 +73,16 @@ func sameCapacityVector(a, b protocol.CapacityVector) bool {
 }
 
 func (tr *TestRunner) reserveEvacuationPodLedger(store podCapacityStore, claims, expected []storage.PodCapacityReservation, owner string, generation uint64) error {
+	leaseName := tr.executionLeaseName()
 	if len(expected) == 0 {
-		return tr.reservePodLedger(store, claims, executionLeaseName, owner, generation)
+		return tr.reservePodLedger(store, claims, leaseName, owner, generation)
 	}
 	compare, ok := store.(podCapacityCompareStore)
 	if !ok {
 		return errors.New("capacity store cannot atomically activate standbys")
 	}
 	return tr.trackDurableWrite(func() error {
-		return compare.ReservePodCapacityIfUnchanged(claims, expected, executionLeaseName, owner, generation)
+		return compare.ReservePodCapacityIfUnchanged(claims, expected, leaseName, owner, generation)
 	})
 }
 
@@ -158,13 +159,14 @@ func (tr *TestRunner) rollbackEvacuationPodClaims(b *distributedExecutionBackend
 				failures = append(failures, errors.New("standby idle rollback remains unconfirmed"))
 				return
 			}
+			leaseName := tr.executionLeaseName()
 			if err := tr.trackDurableWrite(func() error {
-				return compare.ReservePodCapacityIfUnchanged([]storage.PodCapacityReservation{idle}, []storage.PodCapacityReservation{claim}, executionLeaseName, owner, generation)
+				return compare.ReservePodCapacityIfUnchanged([]storage.PodCapacityReservation{idle}, []storage.PodCapacityReservation{claim}, leaseName, owner, generation)
 			}); err != nil {
 				failures = append(failures, err)
 				return
 			}
-			if err := tr.transitionPodLedger(store, idle.Target, idle.TestID, idle.Incarnation, idle.ReservationID, "committed", executionLeaseName, owner, generation); err != nil {
+			if err := tr.transitionPodLedger(store, idle.Target, idle.TestID, idle.Incarnation, idle.ReservationID, "committed", leaseName, owner, generation); err != nil {
 				failures = append(failures, err)
 			}
 		}()

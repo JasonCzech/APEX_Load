@@ -128,6 +128,17 @@ func validateLivePayload(payload []byte, maximum int) error {
 	return nil
 }
 
+func resolveLiveTableExecutionSlot(term LiveTableExecutionTerm) (int, bool, error) {
+	if term == (LiveTableExecutionTerm{}) {
+		return 0, false, nil
+	}
+	slot, err := resolveFencedExecutionSlot(term.LeaseName)
+	if err != nil {
+		return 0, false, ErrLiveTableFenced
+	}
+	return slot, true, nil
+}
+
 func (s *SQLiteStore) beginLiveTableTx(ctx context.Context, term LiveTableExecutionTerm) (*storeTx, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -183,6 +194,10 @@ func (s *SQLiteStore) InitializeLiveTable(ctx context.Context, r LiveTableRecord
 	if r.ID == "" || r.TestID == "" || r.ProjectID == "" || r.RunIncarnation == "" || r.Alias == "" || r.SeedDigest == "" || len(r.SeedMetadata) > 1<<20 || (r.Profile != "native" && r.Profile != "vts" && r.Profile != "native_queue" && r.Profile != "vts_columns") || (r.Durability != "memory" && r.Durability != "durable") || (r.Durability == "durable" && term.Generation == 0) {
 		return nil, errors.New("invalid live table initialization")
 	}
+	expectedSlot, fencedSlot, err := resolveLiveTableExecutionSlot(term)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := s.beginLiveTableTx(ctx, term)
 	if err != nil {
 		return nil, err
@@ -191,12 +206,20 @@ func (s *SQLiteStore) InitializeLiveTable(ctx context.Context, r LiveTableRecord
 	if _, err := lockProjectForOwnedMutationContext(ctx, tx, r.ProjectID); err != nil {
 		return nil, err
 	}
+	testQuery := `SELECT project_id,status,execution_slot FROM tests WHERE id=?`
+	if tx.dialect == storeDialectPostgres {
+		testQuery += ` FOR UPDATE`
+	}
 	var projectID, status string
-	if err := tx.QueryRowContext(ctx, `SELECT project_id,status FROM tests WHERE id=?`, r.TestID).Scan(&projectID, &status); err != nil {
+	var actualSlot int
+	if err := tx.QueryRowContext(ctx, testQuery, r.TestID).Scan(&projectID, &status, &actualSlot); err != nil {
 		return nil, err
 	}
 	if normalizeProjectID(projectID) != r.ProjectID {
 		return nil, ErrLiveTableConflict
+	}
+	if fencedSlot && actualSlot != expectedSlot {
+		return nil, ErrLiveTableFenced
 	}
 	if status != "INITIALIZING" && status != "STARTING" && status != "RUNNING" && status != "PAUSED" && status != "QUEUED" {
 		return nil, ErrLiveTableClosed
@@ -240,6 +263,10 @@ func (s *SQLiteStore) ClaimLiveTable(ctx context.Context, id string, term LiveTa
 	if term.Generation == 0 {
 		return ErrLiveTableFenced
 	}
+	expectedSlot, _, err := resolveLiveTableExecutionSlot(term)
+	if err != nil {
+		return err
+	}
 	tx, err := s.beginLiveTableTx(ctx, term)
 	if err != nil {
 		return err
@@ -252,6 +279,11 @@ func (s *SQLiteStore) ClaimLiveTable(ctx context.Context, id string, term LiveTa
 	r, err := scanLiveTable(tx.QueryRowContext(ctx, query, id))
 	if err != nil {
 		return err
+	}
+	if exists, matched, slotErr := testMatchesExecutionSlotTx(tx, r.TestID, expectedSlot); slotErr != nil {
+		return slotErr
+	} else if (exists && !matched) || (!exists && expectedSlot != 0) {
+		return ErrLiveTableFenced
 	}
 	if (r.Durability != "durable" && r.State != "closed") || r.OwnerGeneration > term.Generation || (r.OwnerGeneration == term.Generation && r.OwnerID != term.OwnerID) {
 		return ErrLiveTableFenced

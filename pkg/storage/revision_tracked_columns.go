@@ -137,5 +137,5 @@ var (
 	// runChangeTrackedColumns and runChangeIgnoredColumns classify every
 	// tests column at head (TestRunChangeTrackedColumnsCoverTests).
 	runChangeTrackedColumns = slices.Clone(baselineRunChangeTrackedColumns[:])
-	runChangeIgnoredColumns = slices.Clone(baselineRunChangeIgnoredColumns[:])
+	runChangeIgnoredColumns = append(slices.Clone(baselineRunChangeIgnoredColumns[:]), "execution_slot")
 )

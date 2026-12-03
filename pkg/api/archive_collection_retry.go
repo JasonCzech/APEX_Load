@@ -68,7 +68,7 @@ func (tr *TestRunner) retryRunArchiveCollections(ctx context.Context, now time.T
 			if err != nil || holder == "" {
 				return errNotExecutionLeader
 			}
-			lease, owner = executionLeaseName, holder
+			lease, owner = tr.executionLeaseName(), holder
 		}
 		if err := tr.trackDurableWrite(func() error {
 			_, err := repair.ReconcileExhaustedRunArchiveFailures(lease, owner, 100)
@@ -166,7 +166,7 @@ func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distr
 	if err != nil {
 		return err
 	}
-	if row == nil || row.EndTime == nil || !isTerminalTestStatus(row.Status) || normalizeProjectID(row.ProjectID) != normalizeProjectID(intent.ProjectID) || !archiveRunTimestampMatches(row.StartTime, intent.StartTime, tr.testStore) {
+	if row == nil || row.ExecutionSlot != tr.runnerExecutionSlot() || row.EndTime == nil || !isTerminalTestStatus(row.Status) || normalizeProjectID(row.ProjectID) != normalizeProjectID(intent.ProjectID) || !archiveRunTimestampMatches(row.StartTime, intent.StartTime, tr.testStore) {
 		return nil
 	}
 	test := managedTestFromRecord(row)
@@ -179,7 +179,7 @@ func (tr *TestRunner) retryRunArchiveCollection(ctx context.Context, base *distr
 		if err != nil {
 			return err
 		}
-		lease = executionLeaseName
+		lease = tr.executionLeaseName()
 	}
 	final := intent.Attempts >= archiveCollectionNetworkAttempts || now.Sub(*row.EndTime) >= archiveCollectionTerminalDeadline
 	if !final || intent.Attempts == 0 {

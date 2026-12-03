@@ -60,7 +60,7 @@ func (tr *TestRunner) GetTestMetricsWindowContext(ctx context.Context, id string
 	tr.mu.RLock()
 	canonical := tr.tests[test.ID]
 	canonicalMatches := sameStoredTestHistoryIdentity(canonical, test)
-	if canonicalMatches {
+	if canonicalMatches && (isTerminalTestStatus(test.Status) || tr.isAdmittedOwnerOfSlot(test.executionSlot)) {
 		selected := selectLiveMetricsHistory(canonical.History, since, limit)
 		test.History = cloneLiveMetricsHistory(selected)
 		test.LiveMetrics = cloneRunLiveMetrics(canonical)
@@ -93,13 +93,15 @@ func (tr *TestRunner) GetTestMetricsWindowContext(ctx context.Context, id string
 			return nil, true, err
 		}
 		test.History = selectLiveMetricsHistory(test.History, since, 0)
-	} else if !isTerminalTestStatus(test.Status) && (!canonicalMatches || (!tr.isExecutionLeader() && len(test.History) == 0)) {
+	} else if !isTerminalTestStatus(test.Status) && (!canonicalMatches || (!tr.isAdmittedOwnerOfSlot(test.executionSlot) && len(test.History) == 0)) {
 		tr.mu.RLock()
 		liveStore := tr.liveState
 		tr.mu.RUnlock()
-		if test.LiveMetrics == nil && liveStore != nil {
+		gotLiveSnapshot := false
+		if liveStore != nil {
 			if snap, snapErr := liveStore.GetRunSnapshot(ctx, test.ID); snapErr == nil && snap != nil && snap.LiveMetrics != nil {
 				test.LiveMetrics = cloneLiveMetrics(snap.LiveMetrics)
+				gotLiveSnapshot = true
 			}
 		}
 		if tr.historyStore != nil {
@@ -114,7 +116,8 @@ func (tr *TestRunner) GetTestMetricsWindowContext(ctx context.Context, id string
 				return nil, true, loadErr
 			}
 			if loadErr == nil {
-				if test.LiveMetrics == nil && loaded.LiveMetrics != nil {
+				if !gotLiveSnapshot && loaded.LiveMetrics != nil &&
+					(test.LiveMetrics == nil || loaded.LiveMetrics.Timestamp.After(test.LiveMetrics.Timestamp)) {
 					test.LiveMetrics = cloneLiveMetrics(loaded.LiveMetrics)
 				}
 				merged := mergeStoredHistoryWithCanonicalTail(loaded.History, test.LiveMetrics)
@@ -133,6 +136,78 @@ func (tr *TestRunner) GetTestMetricsWindowContext(ctx context.Context, id string
 		scrubLiveTelemetry(test.History[i], scrubber)
 	}
 	return test, true, nil
+}
+
+func timePtrEqualMicro(a, b *time.Time) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.UTC().Truncate(time.Microsecond).Equal(b.UTC().Truncate(time.Microsecond))
+}
+
+func stringPtrEqual(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func cachedRunMetadataStale(current *ManagedTest, record *storage.TestRecord) bool {
+	if current == nil || record == nil {
+		return true
+	}
+	return current.Name != record.Name ||
+		current.RefKey != record.RefKey ||
+		current.ProjectID != normalizeProjectID(record.ProjectID) ||
+		!stringPtrEqual(current.FolderID, record.FolderID) ||
+		current.BaselinePinned != record.BaselinePinned ||
+		!timePtrEqualMicro(current.BaselinePinnedAt, record.BaselinePinnedAt)
+}
+
+func foreignSlotCachedTestStale(current *ManagedTest, record *storage.TestRecord) bool {
+	if current == nil || record == nil {
+		return true
+	}
+	return cachedRunMetadataStale(current, record) ||
+		current.Status != record.Status ||
+		!timePtrEqualMicro(current.EndedAt, record.EndTime) ||
+		current.Error != record.Error ||
+		current.executionSlot != record.ExecutionSlot ||
+		current.TotalVUsers != record.TotalVUsers ||
+		current.Duration != time.Duration(record.Duration)
+}
+
+func terminalOwnSlotMetadataStale(current *ManagedTest, record *storage.TestRecord) bool {
+	return current != nil && record != nil &&
+		isTerminalTestStatus(current.Status) &&
+		isTerminalTestStatus(record.Status) &&
+		cachedRunMetadataStale(current, record)
+}
+
+func (tr *TestRunner) populateForeignActiveLiveMetrics(managed *ManagedTest, includeHistory bool) {
+	if tr == nil || managed == nil || isTerminalTestStatus(managed.Status) || tr.isAdmittedOwnerOfSlot(managed.executionSlot) {
+		return
+	}
+	tr.mu.RLock()
+	liveStore := tr.liveState
+	tr.mu.RUnlock()
+	gotLiveSnapshot := false
+	if liveStore != nil {
+		if snap, snapErr := liveStore.GetRunSnapshot(context.Background(), managed.ID); snapErr == nil && snap != nil && snap.LiveMetrics != nil {
+			managed.LiveMetrics = cloneLiveMetrics(snap.LiveMetrics)
+			gotLiveSnapshot = true
+		}
+	}
+	if !gotLiveSnapshot && !includeHistory && tr.historyStore != nil {
+		latest := &ManagedTest{ID: managed.ID}
+		if loadErr := tr.loadStoredTestHistoryLimitContext(context.Background(), latest, 1); loadErr == nil && latest.LiveMetrics != nil &&
+			(managed.LiveMetrics == nil || latest.LiveMetrics.Timestamp.After(managed.LiveMetrics.Timestamp)) {
+			managed.LiveMetrics = cloneLiveMetrics(latest.LiveMetrics)
+		}
+	}
 }
 
 func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedTest, bool) {
@@ -168,13 +243,19 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 	if tr.leadership != nil {
 		tr.mu.Lock()
 		current := tr.tests[record.ID]
-		if same := sameStoredTestIdentity(current, record); same || cachedRunOutranksStoredRead(current, record) {
+		ownedSlot := tr.ownsExecutionSlot(record.ExecutionSlot)
+		stale := (!ownedSlot && foreignSlotCachedTestStale(current, record)) || (ownedSlot && terminalOwnSlotMetadataStale(current, record))
+		if same := sameStoredTestIdentity(current, record); (same && !stale) || cachedRunOutranksStoredReadForSlot(current, record, ownedSlot) {
 			bindingChanged := same && applyStoredCapacityBindingLocked(current, record)
+			if same && !stringPtrEqual(current.FolderID, record.FolderID) {
+				current.FolderID = cloneStringPtr(record.FolderID)
+			}
 			cloned := tr.cloneTestSnapshotLocked(current, includeHistory)
 			tr.mu.Unlock()
 			if includeHistory {
 				tr.attachStoredTerminalHistory(cloned)
 			}
+			tr.populateForeignActiveLiveMetrics(cloned, includeHistory)
 			if bindingChanged {
 				tr.broadcastCapacityBindingUpdated(cloned)
 			}
@@ -192,21 +273,10 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 	// A finished run's stored summary costs no read, so it is applied whether
 	// or not history was asked for.
 	if isTerminalTestStatus(managed.Status) {
+		trimTerminalManagedTestRuntime(managed)
 		tr.loadStoredTerminalTestSummary(managed)
 	} else if includeHistory {
 		tr.loadStoredTestHistory(managed)
-	} else if !tr.isExecutionLeader() {
-		tr.mu.RLock()
-		liveStore := tr.liveState
-		tr.mu.RUnlock()
-		if managed.LiveMetrics == nil && liveStore != nil {
-			if snap, snapErr := liveStore.GetRunSnapshot(context.Background(), managed.ID); snapErr == nil && snap != nil && snap.LiveMetrics != nil {
-				managed.LiveMetrics = cloneLiveMetrics(snap.LiveMetrics)
-			}
-		}
-		if managed.LiveMetrics == nil && tr.historyStore != nil {
-			_ = tr.loadStoredTestHistoryLimitContext(context.Background(), managed, 1)
-		}
 	}
 	// Do not publish an archive pointer until the durable identity has won the
 	// final cache race below. loadStoredTestArchive writes tr.archives eagerly and
@@ -220,10 +290,15 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 	current := tr.tests[managed.ID]
 	canonical := managed
 	bindingChanged := false
-	if same := sameStoredTestIdentity(current, record); same || cachedRunOutranksStoredRead(current, record) {
+	ownedSlot := tr.ownsExecutionSlot(record.ExecutionSlot)
+	stale := (!ownedSlot && foreignSlotCachedTestStale(current, record)) || (ownedSlot && terminalOwnSlotMetadataStale(current, record))
+	if same := sameStoredTestIdentity(current, record); (same && !stale) || cachedRunOutranksStoredReadForSlot(current, record, ownedSlot) {
 		canonical = current
 		bindingChanged = same && applyStoredCapacityBindingLocked(current, record)
-	} else if current == nil || (current.cancel == nil && current.executionCtx == nil && !runAdoptionPassInFlightLocked(current)) {
+		if same && !stringPtrEqual(current.FolderID, record.FolderID) {
+			current.FolderID = cloneStringPtr(record.FolderID)
+		}
+	} else if current == nil || (current.cancel == nil && current.executionCtx == nil && (!ownedSlot || !runAdoptionPassInFlightLocked(current))) {
 		if current != nil {
 			tr.removeRefKeyLocked(current.RefKey)
 			tr.forgetRunSnapshotWriteStateLocked(managed.ID)
@@ -249,6 +324,7 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 	if includeHistory {
 		tr.attachStoredTerminalHistory(cloned)
 	}
+	tr.populateForeignActiveLiveMetrics(cloned, includeHistory)
 	if bindingChanged {
 		tr.broadcastCapacityBindingUpdated(cloned)
 	}
@@ -267,7 +343,7 @@ func (tr *TestRunner) cloneTestSnapshotLocked(test *ManagedTest, includeHistory 
 }
 
 func (tr *TestRunner) refreshTestsForHARead() {
-	if tr == nil || tr.leadership == nil || tr.holdsExecutionLeadership() {
+	if tr == nil || tr.leadership == nil || tr.testStore == nil {
 		return
 	}
 	// A follower list/read used to reload every test, history, and archive for
@@ -1736,6 +1812,39 @@ type deletedTestRuntimeSecrets struct {
 	names         map[string]struct{}
 }
 
+type testSlotDeletePreflightStore interface {
+	CheckTestDeletionAllowedForSlot(id string, slot int) (storage.LeaseFencedDeleteResult, error)
+}
+
+func (tr *TestRunner) checkTestDeletionAllowedBeforeExternalSync(test *ManagedTest) error {
+	if tr == nil || test == nil {
+		return nil
+	}
+	if tr.leadership != nil && test.executionSlot != tr.runnerExecutionSlot() && (tr.runnerExecutionSlot() != 0 || !isTerminalTestStatus(test.Status)) {
+		return fmt.Errorf("%w: test %s belongs to execution slot %d", errWrongExecutionSlot, test.ID, test.executionSlot)
+	}
+	if tr.leadership != nil && tr.runnerExecutionSlot() == 0 && test.executionSlot > 0 {
+		if checker, ok := tr.testStore.(testSlotDeletePreflightStore); ok && checker != nil {
+			res, err := checker.CheckTestDeletionAllowedForSlot(test.ID, 0)
+			if err != nil {
+				return err
+			}
+			switch res {
+			case storage.LeaseFencedDeleteActive, storage.LeaseFencedDeleteFenced:
+				return fmt.Errorf("%w: test %s is active or has unfinished work on execution slot %d", errWrongExecutionSlot, test.ID, test.executionSlot)
+			}
+		}
+	}
+	return nil
+}
+
+func (tr *TestRunner) canSyncExternalBeforeDelete(test *ManagedTest) bool {
+	if tr == nil || test == nil || managedTestDeletionBlocked(test) {
+		return false
+	}
+	return tr.checkTestDeletionAllowedBeforeExternalSync(test) == nil
+}
+
 func (tr *TestRunner) deleteTestDurable(id string) (bool, deletedTestRuntimeSecrets, error) {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
@@ -1743,6 +1852,9 @@ func (tr *TestRunner) deleteTestDurable(id string) (bool, deletedTestRuntimeSecr
 	test, ok := tr.tests[id]
 	if !ok {
 		return false, deletedTestRuntimeSecrets{}, nil
+	}
+	if tr.leadership != nil && test.executionSlot != tr.runnerExecutionSlot() && (tr.runnerExecutionSlot() != 0 || !isTerminalTestStatus(test.Status)) {
+		return false, deletedTestRuntimeSecrets{}, fmt.Errorf("%w: test %s is assigned to execution slot %d", errWrongExecutionSlot, test.ID, test.executionSlot)
 	}
 	if managedTestDeletionBlocked(test) {
 		return false, deletedTestRuntimeSecrets{}, nil // Can't delete active tests
@@ -1752,7 +1864,12 @@ func (tr *TestRunner) deleteTestDurable(id string) (bool, deletedTestRuntimeSecr
 		return false, deletedTestRuntimeSecrets{}, err
 	}
 	switch result {
-	case storage.LeaseFencedDeleteMissing, storage.LeaseFencedDeleteActive:
+	case storage.LeaseFencedDeleteMissing:
+		return false, deletedTestRuntimeSecrets{}, nil
+	case storage.LeaseFencedDeleteActive:
+		if tr.leadership != nil && test.executionSlot != tr.runnerExecutionSlot() {
+			return false, deletedTestRuntimeSecrets{}, fmt.Errorf("%w: test %s is active or has pending work on execution slot %d", errWrongExecutionSlot, test.ID, test.executionSlot)
+		}
 		return false, deletedTestRuntimeSecrets{}, nil
 	case storage.LeaseFencedDeleteDeleted:
 		// Continue with replica-local index cleanup below.

@@ -759,7 +759,7 @@ func (tr *TestRunner) persistTelemetryCheckpointLocked(test *ManagedTest) {
 	cp := captureTelemetryCheckpointLocked(test)
 	w := storage.TelemetryCheckpointWrite{ID: test.ID, RunIncarnation: managedTestRunIncarnation(test), RefKey: test.RefKey, ProjectID: normalizeProjectID(test.ProjectID), StartTime: test.CreatedAt, Generation: test.executionGeneration, Revision: cp.Revision, LeaseOwnerID: test.executionFence}
 	if w.LeaseOwnerID != "" {
-		w.LeaseName = executionLeaseName
+		w.LeaseName = tr.executionLeaseName()
 	}
 	tr.mu.Unlock()
 	if !telemetryCheckpointWithinBounds(&cp) {

@@ -88,18 +88,29 @@ func (s *SQLiteStore) RecordRunArchiveCollectionReplacedSources(testID, token st
 		return false, err
 	}
 	defer tx.Rollback()
+	var expectedSlot *int
 	if leaseName != "" {
+		slot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return false, nil
+		}
+		expectedSlot = &slot
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, owner)
 		if err != nil || !held {
 			return false, err
 		}
 	}
 	query := `SELECT sources_json FROM run_archive_collection_intents WHERE test_id = ? AND intent_token = ? AND resolved = 0 AND exhausted = 0`
+	queryArgs := []any{testID, token}
+	if expectedSlot != nil {
+		query += ` AND EXISTS (SELECT 1 FROM tests t WHERE t.id = run_archive_collection_intents.test_id AND t.execution_slot = ?)`
+		queryArgs = append(queryArgs, *expectedSlot)
+	}
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}
 	var raw string
-	if err := tx.QueryRow(query, testID, token).Scan(&raw); err != nil {
+	if err := tx.QueryRow(query, queryArgs...).Scan(&raw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
@@ -250,7 +261,13 @@ func (s *SQLiteStore) PrepareRunArchiveCollection(testID, projectID string, star
 		return nil, false, err
 	}
 	defer tx.Rollback()
+	var expectedSlot *int
 	if leaseName != "" {
+		slot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return nil, false, nil
+		}
+		expectedSlot = &slot
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, owner)
 		if err != nil || !held {
 			return nil, false, err
@@ -259,17 +276,21 @@ func (s *SQLiteStore) PrepareRunArchiveCollection(testID, projectID string, star
 	if err := keyShareOwningProjectFirst(tx, projectID); err != nil {
 		return nil, false, err
 	}
-	query := `SELECT project_id, start_time, status FROM tests WHERE id = ?`
+	query := `SELECT project_id, start_time, status, execution_slot FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}
 	var storedProject, state string
 	var storedStart time.Time
-	if err := tx.QueryRow(query, testID).Scan(&storedProject, &storedStart, &state); err != nil {
+	var currentSlot int
+	if err := tx.QueryRow(query, testID).Scan(&storedProject, &storedStart, &state, &currentSlot); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, false, nil
 		}
 		return nil, false, err
+	}
+	if expectedSlot != nil && currentSlot != *expectedSlot {
+		return nil, false, nil
 	}
 	canonical := started
 	if s.db.dialect == storeDialectPostgres {
@@ -430,18 +451,30 @@ func (s *SQLiteStore) ClaimRunArchiveCollectionAttempt(testID, token string, att
 		return false, err
 	}
 	defer tx.Rollback()
+	var expectedSlot *int
 	if leaseName != "" {
+		slot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return false, nil
+		}
+		expectedSlot = &slot
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, owner)
 		if err != nil || !held {
 			return false, err
 		}
 	}
+	slotCond := ""
+	var slotArgs []any
+	if expectedSlot != nil {
+		slotCond = ` AND t.execution_slot = ?`
+		slotArgs = []any{*expectedSlot}
+	}
 	result, err := tx.Exec(`UPDATE run_archive_collection_intents SET attempts = attempts + 1, updated_at = ?
  WHERE test_id = ? AND intent_token = ? AND attempts = ? AND exhausted = 0 AND resolved = 0
  AND EXISTS(SELECT 1 FROM tests t WHERE t.id = run_archive_collection_intents.test_id AND t.start_time = run_archive_collection_intents.test_start_time
- AND t.project_id = run_archive_collection_intents.project_id AND t.status IN `+terminalRunStatusIn+` AND t.end_time IS NOT NULL)
+ AND t.project_id = run_archive_collection_intents.project_id`+slotCond+` AND t.status IN `+terminalRunStatusIn+` AND t.end_time IS NOT NULL)
  AND NOT EXISTS(SELECT 1 FROM run_archives a WHERE a.test_id = run_archive_collection_intents.test_id)
- AND NOT EXISTS(SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = run_archive_collection_intents.test_id)`, joinArgs([]any{time.Now().UTC(), testID, token, attempts}, terminalRunStatusArgs)...)
+ AND NOT EXISTS(SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = run_archive_collection_intents.test_id)`, joinArgs([]any{time.Now().UTC(), testID, token, attempts}, slotArgs, terminalRunStatusArgs)...)
 	if err != nil {
 		return false, err
 	}
@@ -464,16 +497,28 @@ func (s *SQLiteStore) ExhaustRunArchiveCollection(testID, token string, attempts
 		return false, err
 	}
 	defer tx.Rollback()
+	var expectedSlot *int
 	if leaseName != "" {
+		slot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return false, nil
+		}
+		expectedSlot = &slot
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, owner)
 		if err != nil || !held {
 			return false, err
 		}
 	}
+	slotCond := ""
+	var slotArgs []any
+	if expectedSlot != nil {
+		slotCond = ` AND t.execution_slot = ?`
+		slotArgs = []any{*expectedSlot}
+	}
 	result, err := tx.Exec(`UPDATE run_archive_collection_intents SET exhausted = 1, updated_at = ? WHERE test_id = ? AND intent_token = ? AND attempts = ? AND exhausted = 0 AND resolved = 0 AND EXISTS(SELECT 1 FROM tests t WHERE t.id = run_archive_collection_intents.test_id AND t.start_time = run_archive_collection_intents.test_start_time
- AND t.project_id = run_archive_collection_intents.project_id AND t.status IN `+terminalRunStatusIn+` AND t.end_time IS NOT NULL)
+ AND t.project_id = run_archive_collection_intents.project_id`+slotCond+` AND t.status IN `+terminalRunStatusIn+` AND t.end_time IS NOT NULL)
  AND NOT EXISTS(SELECT 1 FROM run_archives a WHERE a.test_id = run_archive_collection_intents.test_id)
- AND NOT EXISTS(SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = run_archive_collection_intents.test_id)`, joinArgs([]any{time.Now().UTC(), testID, token, attempts}, terminalRunStatusArgs)...)
+ AND NOT EXISTS(SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = run_archive_collection_intents.test_id)`, joinArgs([]any{time.Now().UTC(), testID, token, attempts}, slotArgs, terminalRunStatusArgs)...)
 	if err != nil {
 		return false, err
 	}
@@ -509,12 +554,26 @@ func (s *SQLiteStore) ReconcileExhaustedRunArchiveFailures(leaseName, owner stri
 		return 0, err
 	}
 	defer tx.Rollback()
+	var expectedSlot *int
 	if leaseName != "" {
+		slot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return 0, nil
+		}
+		expectedSlot = &slot
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, owner)
 		if err != nil || !held {
 			return 0, err
 		}
 	}
+	slotCond := ""
+	var args []any
+	args = append(args, RunArchiveFailureRemoteCollection, time.Now().UTC(), RunArchiveFailureUnconfirmed, RunArchiveFailureUnconfirmed)
+	if expectedSlot != nil {
+		slotCond = ` AND t.execution_slot = ?`
+		args = append(args, *expectedSlot)
+	}
+	args = append(args, limit)
 	result, err := tx.Exec(`UPDATE run_archive_failures SET reason = ?, recorded_at = ?
 		WHERE reason = ? AND test_id IN (
 			SELECT f.test_id FROM run_archive_failures f
@@ -524,12 +583,11 @@ func (s *SQLiteStore) ReconcileExhaustedRunArchiveFailures(leaseName, owner stri
 			AND c.project_id = f.project_id AND c.test_start_time = f.test_start_time
 			AND t.project_id = f.project_id
 			AND t.start_time = f.test_start_time
-			AND t.end_time = f.test_end_time AND t.status = f.test_status
+			AND t.end_time = f.test_end_time AND t.status = f.test_status`+slotCond+`
 			AND NOT EXISTS (SELECT 1 FROM run_archives a WHERE a.test_id = f.test_id)
 			AND NOT EXISTS (SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = f.test_id)
 			ORDER BY c.updated_at, f.test_id LIMIT ?
-		)`, RunArchiveFailureRemoteCollection, time.Now().UTC(), RunArchiveFailureUnconfirmed,
-		RunArchiveFailureUnconfirmed, limit)
+		)`, args...)
 	if err != nil {
 		return 0, err
 	}

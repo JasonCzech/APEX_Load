@@ -242,7 +242,7 @@ func resolveCIRunCreateProjectID(r *http.Request, _ storage.Store) (string, int,
 }
 
 func (s *Server) handleCreateCIRun(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	var req ciRunCreateRequest
@@ -872,6 +872,10 @@ func (s *Server) handleAbortCIRun(w http.ResponseWriter, r *http.Request) {
 	test, ok := s.runner.GetTest(r.PathValue("id"))
 	if !ok {
 		writeError(w, http.StatusNotFound, "CI run not found")
+		return
+	}
+	if err := s.runner.checkTestExecutionSlot(test.ID); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
 	metadata, err := decodeCIRunMetadata(test.MaterializationKey)

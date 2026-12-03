@@ -1528,7 +1528,7 @@ func lockProjectDeletionRows(tx *storeTx, dialect storeDialect, id string, rejec
 	// Lock every project test in deterministic order before deciding whether the
 	// graph is safe to delete. SaveTestIfLeaseHeld takes the execution lease first,
 	// so the fenced caller uses the same lock order and cannot deadlock a takeover.
-	lockQuery := `SELECT id, COALESCE(status, '') FROM tests WHERE project_id = ? ORDER BY id`
+	lockQuery := `SELECT id, COALESCE(status, ''), execution_slot FROM tests WHERE project_id = ? ORDER BY id`
 	if dialect == storeDialectPostgres {
 		lockQuery += ` FOR UPDATE`
 	}
@@ -1536,18 +1536,66 @@ func lockProjectDeletionRows(tx *storeTx, dialect storeDialect, id string, rejec
 	if err != nil {
 		return LeaseFencedDeleteFenced, err
 	}
-	defer lockedRows.Close()
+	type lockedProjectTest struct {
+		id     string
+		status string
+		slot   int
+	}
+	var workerSlotTests []lockedProjectTest
 	for lockedRows.Next() {
 		var testID, status string
-		if err := lockedRows.Scan(&testID, &status); err != nil {
+		var slot int
+		if err := lockedRows.Scan(&testID, &status, &slot); err != nil {
+			lockedRows.Close()
 			return LeaseFencedDeleteFenced, err
 		}
 		if rejectActive && activeTestStatusForDeletion(status) {
+			lockedRows.Close()
 			return LeaseFencedDeleteActive, nil
+		}
+		if rejectActive && slot >= 1 {
+			workerSlotTests = append(workerSlotTests, lockedProjectTest{id: testID, status: status, slot: slot})
 		}
 	}
 	if err := lockedRows.Err(); err != nil {
+		lockedRows.Close()
 		return LeaseFencedDeleteFenced, err
+	}
+	if err := lockedRows.Close(); err != nil {
+		return LeaseFencedDeleteFenced, err
+	}
+	if rejectActive {
+		workerAliveCache := make(map[int]bool)
+		for _, workerTest := range workerSlotTests {
+			needsWorkerCheck := !terminalTestStatusForDeletion(workerTest.status)
+			if !needsWorkerCheck {
+				unfinishedArchive, err := testHasUnfinishedArchiveWorkTx(tx, workerTest.id)
+				if err != nil {
+					return LeaseFencedDeleteFenced, err
+				}
+				needsWorkerCheck = unfinishedArchive
+			}
+			if !needsWorkerCheck {
+				continue
+			}
+			alive, cached := workerAliveCache[workerTest.slot]
+			if !cached {
+				workerLease, leaseErr := ExecutionLeaseNameForSlot(workerTest.slot)
+				if leaseErr != nil || workerLease == "" {
+					alive = false
+				} else {
+					var err error
+					alive, err = schedulerLeaseUnexpiredInTx(tx, dialect, workerLease)
+					if err != nil {
+						return LeaseFencedDeleteFenced, err
+					}
+				}
+				workerAliveCache[workerTest.slot] = alive
+			}
+			if alive {
+				return LeaseFencedDeleteActive, nil
+			}
+		}
 	}
 	return LeaseFencedDeleteDeleted, nil
 }
@@ -1586,6 +1634,10 @@ func (s *SQLiteStore) DeleteProjectIfLeaseHeld(id, leaseName, leaseOwnerID strin
 	leaseName, leaseOwnerID, err := validateLeaseFencedDelete(leaseName, leaseOwnerID)
 	if err != nil {
 		return LeaseFencedDeleteFenced, err
+	}
+	slot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil || slot != 0 {
+		return LeaseFencedDeleteFenced, nil
 	}
 	tx, err := s.db.Begin()
 	if err != nil {

@@ -61,6 +61,10 @@ func (s *SQLiteStore) RotateSchedulerLeaseTerm(ctx context.Context, name, owner 
 		ctx = context.Background()
 	}
 	name, owner, newOwner = strings.TrimSpace(name), strings.TrimSpace(owner), strings.TrimSpace(newOwner)
+	slot, err := resolveFencedExecutionSlot(name)
+	if err != nil {
+		return false, nil, leaseTermChangeNotCommitted(err)
+	}
 	if newOwner == "" || newOwner == owner {
 		return false, nil, leaseTermChangeNotCommitted(errors.New("scheduler lease rotation requires a new, different owner token"))
 	}
@@ -78,8 +82,8 @@ func (s *SQLiteStore) RotateSchedulerLeaseTerm(ctx context.Context, name, owner 
 	defer tx.Rollback()
 	// SCHEDULED and RESERVED runs hold no runtime yet: the new term takes them
 	// over like any successor would. They still block the idle release.
-	activeQuery := `SELECT EXISTS (SELECT 1 FROM tests WHERE (status IS NULL OR (status NOT IN ` + idleLeaseReleasableRunStatusIn + ` AND status NOT IN (?, ?)))`
-	args := append(append([]any(nil), idleLeaseReleasableRunStatusArgs...), "SCHEDULED", "RESERVED")
+	activeQuery := `SELECT EXISTS (SELECT 1 FROM tests WHERE execution_slot = ? AND (status IS NULL OR (status NOT IN ` + idleLeaseReleasableRunStatusIn + ` AND status NOT IN (?, ?)))`
+	args := joinArgs([]any{slot}, idleLeaseReleasableRunStatusArgs, []any{"SCHEDULED", "RESERVED"})
 	permitted := make([]any, 0, len(permittedActiveTestIDs))
 	seen := make(map[string]struct{}, len(permittedActiveTestIDs))
 	for _, id := range permittedActiveTestIDs {
@@ -109,9 +113,9 @@ func (s *SQLiteStore) RotateSchedulerLeaseTerm(ctx context.Context, name, owner 
 	if err != nil {
 		return false, nil, leaseTermChangeNotCommitted(fmt.Errorf("read scheduler database clock: %w", err))
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE scheduler_leases SET owner_id = ?, generation = generation + 1, acquired_at = ?, expires_at = ?, updated_at = ?
+	result, err := tx.ExecContext(ctx, `UPDATE scheduler_leases SET owner_id = ?, generation = generation + 1, acquired_at = ?, expires_at = ?, updated_at = ?, slot_aware = ?
 		WHERE name = ? AND owner_id = ? AND generation = ? AND expires_at > ? AND generation < ?`,
-		newOwner, now, now.Add(ttl), now, name, owner, int64(generation), now, maxLeaseGeneration)
+		newOwner, now, now.Add(ttl), now, true, name, owner, int64(generation), now, maxLeaseGeneration)
 	if err != nil {
 		return false, nil, leaseTermChangeNotCommitted(err)
 	}
@@ -124,14 +128,16 @@ func (s *SQLiteStore) RotateSchedulerLeaseTerm(ctx context.Context, name, owner 
 	}
 	var lease SchedulerLease
 	var storedGeneration int64
-	if err := tx.QueryRowContext(ctx, `SELECT name, owner_id, generation, acquired_at, expires_at, updated_at FROM scheduler_leases WHERE name = ? AND owner_id = ?`, name, newOwner).
-		Scan(&lease.Name, &lease.OwnerID, &storedGeneration, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt); err != nil {
+	var slotAware any
+	if err := tx.QueryRowContext(ctx, `SELECT name, owner_id, generation, acquired_at, expires_at, updated_at, COALESCE(slot_aware, 0) FROM scheduler_leases WHERE name = ? AND owner_id = ?`, name, newOwner).
+		Scan(&lease.Name, &lease.OwnerID, &storedGeneration, &lease.AcquiredAt, &lease.ExpiresAt, &lease.UpdatedAt, &slotAware); err != nil {
 		return false, nil, leaseTermChangeNotCommitted(err)
 	}
 	if storedGeneration <= 0 || uint64(storedGeneration) != generation+1 {
 		return false, nil, leaseTermChangeNotCommitted(fmt.Errorf("scheduler lease %q rotated to unexpected generation %d", name, storedGeneration))
 	}
 	lease.Generation = uint64(storedGeneration)
+	lease.SlotAware = sqlBool(slotAware)
 	if err := commitLeaseTermChange(tx); err != nil {
 		return false, nil, err
 	}

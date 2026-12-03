@@ -216,11 +216,14 @@ func (tr *TestRunner) retireRuntimeOverrideSecrets(projectID string, candidates 
 	if !secretstore.SupportsCreatedValueRollback(store) {
 		return
 	}
-	if resourceType == "scenario" && !tr.holdsExecutionLeadership() {
-		// Runs are created on the execution leader, which may have read the
-		// previous scenario version and not yet stored its run: a follower
-		// cannot see that reference, so it hands the names to the leader.
-		tr.deferRuntimeOverrideSecretRetirement(projectID, names, resourceID, auditActor)
+	if (resourceType == "scenario" && (!tr.holdsExecutionLeadership() || tr.runnerExecutionSlot() != 0)) ||
+		(resourceType == "test" && tr.runnerExecutionSlot() != 0) {
+		// Runs are created on primary slot 0, which holds the active
+		// retired-secret log checked during test creation. Neither a follower
+		// nor a worker slot may retire secrets locally where slot 0's
+		// in-process log cannot observe them, so they hand the names to
+		// slot 0 via the durable recovery journal.
+		tr.deferRuntimeOverrideSecretRetirementForResource(projectID, names, resourceType, resourceID, auditActor)
 		return
 	}
 	tr.retireRuntimeOverrideSecretNames(projectID, names, resourceType, resourceID, auditActor, trigger, keep)
@@ -267,8 +270,8 @@ func (tr *TestRunner) retireRuntimeOverrideSecretsFenced(projectID string, candi
 		return
 	}
 	sort.Strings(names)
-	if resourceType == "scenario" {
-		tr.deferRuntimeOverrideSecretRetirement(projectID, names, resourceID, auditActor)
+	if resourceType == "scenario" || (resourceType == "test" && tr.runnerExecutionSlot() != 0) {
+		tr.deferRuntimeOverrideSecretRetirementForResource(projectID, names, resourceType, resourceID, auditActor)
 		return
 	}
 	slog.Warn("governed runtime credential retirement skipped while the project stayed busy; the values are kept", "resource_type", resourceType, "resource_id", resourceID)
@@ -369,22 +372,30 @@ const runtimeOverrideSecretRetirementGrace = runtimeOverrideSecretRecoveryRetry
 // the names are kept: a leaked value is safe, a retired one a run still
 // needs is not.
 func (tr *TestRunner) deferRuntimeOverrideSecretRetirement(projectID string, names []string, scenarioID string, auditActor testCreationActor) {
+	tr.deferRuntimeOverrideSecretRetirementForResource(projectID, names, "scenario", scenarioID, auditActor)
+}
+
+func (tr *TestRunner) deferRuntimeOverrideSecretRetirementForResource(projectID string, names []string, resourceType, resourceID string, auditActor testCreationActor) {
 	if tr.secretAttemptStore == nil {
-		slog.Warn("governed runtime credential retirement skipped on a follower without a recovery journal", "scenario_id", scenarioID)
+		slog.Warn("governed runtime credential retirement skipped without a recovery journal", "resource_type", resourceType, "resource_id", resourceID)
 		return
 	}
 	auditActor = normalizeTestCreationActor(auditActor)
 	now := time.Now().UTC()
 	id := uuid.NewString()
+	actor := "runtime-retirement:" + id
+	if resourceType == "test" {
+		actor = "runtime-test-retirement:" + id
+	}
 	record := &storage.RuntimeSecretProvisioningAttempt{
 		ID: id, ProjectID: normalizeProjectID(projectID), ResourceType: "scenario_retirement",
-		TestID: "retire:" + id, RefKey: strings.TrimSpace(scenarioID), Actor: "runtime-retirement:" + id,
+		TestID: "retire:" + id, RefKey: strings.TrimSpace(resourceID), Actor: actor,
 		AuditActorType: auditActor.Type, AuditActorSubject: auditActor.Subject, AuditActorDisplayName: auditActor.DisplayName,
 		SecretNames:    append([]string(nil), names...),
 		LeaseExpiresAt: now.Add(runtimeOverrideSecretRetirementGrace), CreatedAt: now,
 	}
 	if created, err := tr.secretAttemptStore.CreateRuntimeSecretProvisioningAttempt(record); err != nil || !created {
-		slog.Warn("governed runtime credential retirement could not be handed to the leader; the values are kept", "scenario_id", scenarioID, "error", err)
+		slog.Warn("governed runtime credential retirement could not be handed to slot 0; the values are kept", "resource_type", resourceType, "resource_id", resourceID, "error", err)
 	}
 }
 

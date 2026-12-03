@@ -165,6 +165,9 @@ func (tr *TestRunner) isRunAdoptionCandidate(test *ManagedTest) bool {
 	if !tr.runAdoptionEnabled() || test == nil || !runAdoptionStatus(test.Status) {
 		return false
 	}
+	if test.executionSlot != tr.runnerExecutionSlot() {
+		return false
+	}
 	if effectiveFailoverPolicy(test.Assignment) != failoverPolicyContinue {
 		return false
 	}
@@ -294,10 +297,11 @@ func (tr *TestRunner) adoptOrphanedRuns() error {
 	// (runAdoptionPass), so the objects the pass prepares, claims and binds
 	// stay the ones in tr.tests. The marks are cleared when the pass returns.
 	pass := &runAdoptionPassMark{}
+	slot := tr.runnerExecutionSlot()
 	tr.mu.Lock()
 	tests := make([]*ManagedTest, 0)
 	for _, test := range tr.tests {
-		if test.executionCtx == nil && test.cancel == nil && test.adoptedResume == nil && test.runAdoptionPass == nil && tr.isRunAdoptionCandidate(test) {
+		if test.executionSlot == slot && test.executionCtx == nil && test.cancel == nil && test.adoptedResume == nil && test.runAdoptionPass == nil && tr.isRunAdoptionCandidate(test) {
 			test.runAdoptionPass = pass
 			tests = append(tests, test)
 		}
@@ -1063,10 +1067,13 @@ func (tr *TestRunner) holdDeferredRunAdoption(prep runAdoptionPrep, term executi
 // is why Phase A starts securing each run as soon as it is installed
 // (startSecuringAdoptedRun). Failures are recorded for Phase B to apply.
 func (tr *TestRunner) secureAdoptedRuns(b *distributedExecutionBackend) {
+	slot := tr.runnerExecutionSlot()
 	tr.mu.RLock()
 	tests := make([]*ManagedTest, 0)
 	for _, test := range tr.tests {
-		tests = append(tests, test)
+		if test != nil && test.executionSlot == slot {
+			tests = append(tests, test)
+		}
 	}
 	tr.mu.RUnlock()
 	var secures sync.WaitGroup
@@ -1228,11 +1235,12 @@ func (b *distributedExecutionBackend) retainAdoptionClient(ctx context.Context, 
 // A reverse generator has one physical tunnel. Let the epoch keeper share the
 // transport already established by adoption instead of waiting for a second one.
 func (tr *TestRunner) retainAdoptedEpochClients() map[string]generatorClient {
+	slot := tr.runnerExecutionSlot()
 	clients := make(map[string]generatorClient)
 	tr.mu.RLock()
 	defer tr.mu.RUnlock()
 	for _, test := range tr.tests {
-		if test.executionCtx == nil || len(test.continuityFailovers) == 0 || isTerminalTestStatus(test.Status) {
+		if test == nil || test.executionSlot != slot || test.executionCtx == nil || len(test.continuityFailovers) == 0 || isTerminalTestStatus(test.Status) {
 			continue
 		}
 		for target, client := range test.remoteClientsByTarget {
@@ -2183,10 +2191,11 @@ func (tr *TestRunner) resumeAdoptedRuns() {
 	if tr == nil {
 		return
 	}
+	slot := tr.runnerExecutionSlot()
 	tr.mu.RLock()
 	tests := make([]*ManagedTest, 0)
 	for _, test := range tr.tests {
-		if test.adoptedResume != nil {
+		if test != nil && test.executionSlot == slot && test.adoptedResume != nil {
 			tests = append(tests, test)
 		}
 	}

@@ -94,12 +94,16 @@ func validateAllocationQuantities(allocation *storage.PoolAllocation) error {
 	return nil
 }
 
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleUpdateFleetPoolAllocation(w http.ResponseWriter, r *http.Request) {
-	// Allocation mutates a live cluster, so it belongs to the execution leader
-	// exactly like scaling does. Cluster CRUD is not gated, being a CAS-guarded
-	// database write that is safe on any replica.
-	if s.runner == nil || !s.runner.isExecutionLeader() {
+	// Allocation mutates a live cluster, so it belongs to the primary execution
+	// leader exactly like scaling/pool CRUD does. Cluster CRUD is not gated,
+	// being a CAS-guarded database write that is safe on any replica.
+	if s.runner == nil {
 		writeNotExecutionLeader(w, "", nil)
+		return
+	}
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	pool, ok := s.loadFleetPoolForAllocation(w, r)

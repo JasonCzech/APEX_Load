@@ -68,6 +68,9 @@ func (service *testRunnerExecutionPlanService) StorageConfigured() bool {
 }
 
 func (service *testRunnerExecutionPlanService) CaptureMutationFence() (executionPlanMutationFence, error) {
+	if service != nil && service.runner != nil && service.runner.leadership != nil && service.runner.runnerExecutionSlot() != 0 {
+		return executionPlanMutationFence{}, errPrimarySlotRequired
+	}
 	term, err := service.runner.captureExecutionLeaseTerm()
 	return executionPlanMutationFence{leaseTerm: term}, err
 }

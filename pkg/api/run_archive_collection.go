@@ -110,7 +110,7 @@ func (tr *TestRunner) recordReplacedArchiveSources(test *ManagedTest, fenced, st
 		if err != nil {
 			return err
 		}
-		lease, owner = executionLeaseName, holder
+		lease, owner = tr.executionLeaseName(), holder
 	}
 	var saved bool
 	err = tr.trackDurableWrite(func() error {
@@ -275,7 +275,7 @@ func (tr *TestRunner) prepareRunArchiveSources(test *ManagedTest, targets []stri
 		if err != nil || current != generation {
 			return errNotExecutionLeader
 		}
-		lease, owner = executionLeaseName, holder
+		lease, owner = tr.executionLeaseName(), holder
 	}
 	var saved bool
 	var savedIntent *storage.RunArchiveCollectionIntent
@@ -475,7 +475,7 @@ func (tr *TestRunner) retractRolledBackArchiveSources(test *ManagedTest, rolledB
 				}
 				owner = holder
 			}
-			lease = executionLeaseName
+			lease = tr.executionLeaseName()
 		} else {
 			owner = ""
 		}
@@ -741,7 +741,7 @@ func (tr *TestRunner) unrecordReplacedArchiveSources(test *ManagedTest, targets 
 		if err != nil {
 			return err
 		}
-		lease, owner = executionLeaseName, holder
+		lease, owner = tr.executionLeaseName(), holder
 	}
 	var saved bool
 	err = tr.trackDurableWrite(func() error {

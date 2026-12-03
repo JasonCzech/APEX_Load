@@ -116,14 +116,14 @@ func (s *projectLiveTableService) ExecuteOperator(ctx context.Context, project, 
 			if err = rt.table.RetireOwnerScope(ctx, old.ClientScope); err != nil {
 				return err
 			}
-			if err = operatorStore.DeleteProjectLiveTableOperatorReceipt(ctx, old, rt.table.Stats().Revision, liveStorageTerm(rt.term)); err != nil {
+			if err = operatorStore.DeleteProjectLiveTableOperatorReceipt(ctx, old, rt.table.Stats().Revision, s.tr.liveStorageTerm(rt.term)); err != nil {
 				return err
 			}
 		}
 		request.ClientID = receipt.ClientScope + "command"
 		request.OwnerID = request.ClientID
 		request.Sequence = 1
-		operation := &projectOperatorCommit{store: operatorStore, term: liveStorageTerm(rt.term), cipher: rt.cipher, receipt: receipt, audit: audit, clientID: request.ClientID}
+		operation := &projectOperatorCommit{store: operatorStore, term: s.tr.liveStorageTerm(rt.term), cipher: rt.cipher, receipt: receipt, audit: audit, clientID: request.ClientID}
 		result, err := rt.table.Execute(context.WithValue(ctx, projectOperatorContextKey{}, operation), request)
 		if err != nil {
 			return err

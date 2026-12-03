@@ -1262,12 +1262,37 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 			analysis.jsonResponse = true
 			analysis.statuses[http.StatusConflict] = true
 			analysis.statuses[http.StatusServiceUnavailable] = true
-		case "writeNoUsableGenerator", "writeStartAdmissionTemporarilyUnavailable", "writePreparationStoreUnavailable", "writeExecutionTermEnded", "writeNotExecutionLeader":
+		case "writeNoUsableGenerator", "writeStartAdmissionTemporarilyUnavailable", "writePreparationStoreUnavailable", "writeExecutionTermEnded", "writeNotExecutionLeader", "requireExecutionLeader":
 			// Write a retryable refusal (503 with Retry-After: a start refused
 			// for now, or a replica that is not the execution leader) without
 			// being passed the request, so the call-graph walk never enters
 			// them.
 			analysis.jsonResponse = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
+		case "requirePrimaryExecutionLeader":
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusConflict] = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
+		case "writeControlSlotOrLeaderError":
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusConflict] = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
+			if len(call.Args) > 1 {
+				if status, ok := openAPIHTTPStatus(call.Args[1]); ok {
+					analysis.statuses[status] = true
+				}
+			}
+		case "writeStopError":
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusBadRequest] = true
+			analysis.statuses[http.StatusConflict] = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
+		case "writeScheduleOccurrenceResolutionError":
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusBadRequest] = true
+			analysis.statuses[http.StatusNotFound] = true
+			analysis.statuses[http.StatusConflict] = true
+			analysis.statuses[http.StatusInternalServerError] = true
 			analysis.statuses[http.StatusServiceUnavailable] = true
 		case "Error":
 			if len(call.Args) > 2 {

@@ -34,7 +34,7 @@ func (s *Server) startProviderMonitoring() {
 				return
 			case <-ticker.C:
 			}
-			if !s.runner.isExecutionLeader() {
+			if !s.isPrimaryExecutionLeader() {
 				continue
 			}
 			term, err := s.runner.captureExecutionLeaseTerm()

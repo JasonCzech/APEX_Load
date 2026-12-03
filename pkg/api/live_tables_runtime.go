@@ -110,11 +110,17 @@ func liveTableID(runID, alias string) string {
 func liveTableAAD(id, kind string, revision uint64) string {
 	return "apexload/live-table/v1/" + id + "/" + kind + "/" + strconv.FormatUint(revision, 10)
 }
-func liveStorageTerm(term executionLeaseTerm) storage.LiveTableExecutionTerm {
+func liveStorageTermForLease(leaseName string, term executionLeaseTerm) storage.LiveTableExecutionTerm {
 	if !term.valid() {
 		return storage.LiveTableExecutionTerm{}
 	}
-	return storage.LiveTableExecutionTerm{LeaseName: executionLeaseName, OwnerID: term.ownerID, Generation: term.generation}
+	return storage.LiveTableExecutionTerm{LeaseName: leaseName, OwnerID: term.ownerID, Generation: term.generation}
+}
+func liveStorageTerm(term executionLeaseTerm) storage.LiveTableExecutionTerm {
+	return liveStorageTermForLease(executionLeaseName, term)
+}
+func (tr *TestRunner) liveStorageTerm(term executionLeaseTerm) storage.LiveTableExecutionTerm {
+	return liveStorageTermForLease(tr.executionLeaseName(), term)
 }
 func (tr *TestRunner) liveStore() (storage.LiveTableStore, storage.LiveTableSeedStore, error) {
 	state, ok := tr.dataPoolStore.(storage.LiveTableStore)
@@ -429,7 +435,7 @@ func (tr *TestRunner) prepareLiveTables(ctx context.Context, test *ManagedTest) 
 		if err != nil {
 			return err
 		}
-		record, err := state.InitializeLiveTable(ctx, rt.record, sealed, liveStorageTerm(term))
+		record, err := state.InitializeLiveTable(ctx, rt.record, sealed, tr.liveStorageTerm(term))
 		if err != nil {
 			return err
 		}
@@ -459,7 +465,7 @@ func (tr *TestRunner) liveCommitter(rt *runLiveTable, term executionLeaseTerm) l
 		if err != nil {
 			return err
 		}
-		return state.AppendLiveTableEntry(ctx, storage.LiveTableEntry{TableID: e.TableID, Revision: e.Revision, PreviousRevision: e.PreviousRevision, At: e.At, Payload: payload}, liveStorageTerm(term))
+		return state.AppendLiveTableEntry(ctx, storage.LiveTableEntry{TableID: e.TableID, Revision: e.Revision, PreviousRevision: e.PreviousRevision, At: e.At, Payload: payload}, tr.liveStorageTerm(term))
 	})
 }
 func (tr *TestRunner) liveRun(id string) *runLiveTables {
@@ -566,7 +572,7 @@ func (tr *TestRunner) checkpointLiveTable(ctx context.Context, run *runLiveTable
 	if err != nil {
 		return err
 	}
-	err = state.PublishLiveTableCheckpoint(ctx, rt.record.ID, snapshot.Revision, payload, liveStorageTerm(run.term))
+	err = state.PublishLiveTableCheckpoint(ctx, rt.record.ID, snapshot.Revision, payload, tr.liveStorageTerm(run.term))
 	if err == nil {
 		rt.lastCheckpoint = snapshot.Revision
 		rt.pendingCheckpoint = nil
@@ -700,7 +706,7 @@ func (tr *TestRunner) restoreRunLiveTables(ctx context.Context, test *ManagedTes
 		if record.Durability != "durable" || (record.State != "active" && record.State != "closed") {
 			return unrecoverableLiveTableRestore(errors.New("live table is not recoverable"))
 		}
-		if err := state.ClaimLiveTable(ctx, record.ID, liveStorageTerm(term)); err != nil {
+		if err := state.ClaimLiveTable(ctx, record.ID, tr.liveStorageTerm(term)); err != nil {
 			return runAdoptionStoreError(err)
 		}
 		recovery, err := state.ReadLiveTableRecovery(ctx, record.ID, test.ProjectID)
@@ -908,7 +914,7 @@ func (tr *TestRunner) finalizeRunLiveTables(ctx context.Context, test *ManagedTe
 			if err := tr.checkpointLiveTable(ctx, run, rt, true); err != nil {
 				return err
 			}
-			if err := state.CloseLiveTable(ctx, rt.record.ID, rt.table.Stats().Revision, liveStorageTerm(run.term)); err != nil {
+			if err := state.CloseLiveTable(ctx, rt.record.ID, rt.table.Stats().Revision, tr.liveStorageTerm(run.term)); err != nil {
 				return err
 			}
 			rt.record.State = "closed"
@@ -971,7 +977,7 @@ func (tr *TestRunner) finalizeRunLiveTables(ctx context.Context, test *ManagedTe
 			pending("audit_unavailable")
 			return err
 		}
-		result, err := seedStore.FinalizeLiveTable(ctx, req, liveStorageTerm(run.term))
+		result, err := seedStore.FinalizeLiveTable(ctx, req, tr.liveStorageTerm(run.term))
 		if err != nil {
 			return err
 		}

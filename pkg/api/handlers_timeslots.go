@@ -682,7 +682,7 @@ func (s *Server) handleBindCapacityTimeslot(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusServiceUnavailable, "storage is not configured")
 		return
 	}
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	var req struct {

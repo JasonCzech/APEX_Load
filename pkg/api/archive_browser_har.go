@@ -485,7 +485,7 @@ func (tr *TestRunner) acceptRemoteHARReceipt(test *ManagedTest, targets map[stri
 	// transaction, that this controller still holds the run's lease term.
 	leaseName := ""
 	if tr.durableExecutionFence && owner != "" && generation > 0 {
-		leaseName = executionLeaseName
+		leaseName = tr.executionLeaseName()
 	} else {
 		owner = ""
 	}

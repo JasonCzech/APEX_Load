@@ -108,7 +108,7 @@ func (s *Server) pruneIntervalRowRetention(ctx context.Context, now time.Time) {
 		return
 	}
 	for _, testID := range pending {
-		if ctx.Err() != nil || !s.isExecutionLeader() {
+		if ctx.Err() != nil || !s.isPrimaryExecutionLeader() {
 			return
 		}
 		if err := s.runner.deletePrunedIntervalRows(ctx, store, testID); err != nil {
@@ -122,7 +122,7 @@ func (s *Server) pruneIntervalRowRetention(ctx context.Context, now time.Time) {
 	}
 	pruned := 0
 	for _, testID := range candidates {
-		if ctx.Err() != nil || !s.isExecutionLeader() {
+		if ctx.Err() != nil || !s.isPrimaryExecutionLeader() {
 			break
 		}
 		done, err := s.runner.pruneRunIntervalRows(ctx, store, testID, cutoff, now.UTC())
@@ -178,7 +178,7 @@ func (tr *TestRunner) pruneRunIntervalRows(parent context.Context, store storage
 	defer unlock()
 	ctx, cancel := tr.archiveOperationContext(parent)
 	defer cancel()
-	if !tr.isExecutionLeader() {
+	if !tr.isPrimaryExecutionLeader() {
 		return false, errNotExecutionLeader
 	}
 	if err := tr.verifyArchiveHoldsIntervalRows(ctx, store, testID); err != nil {
@@ -206,7 +206,7 @@ func (tr *TestRunner) deletePrunedIntervalRowsLocked(ctx context.Context, store 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !tr.isExecutionLeader() {
+		if !tr.isPrimaryExecutionLeader() {
 			return errNotExecutionLeader
 		}
 		deleted, err := store.DeletePrunedIntervalRows(ctx, testID, storage.IntervalRowDeleteBatch)

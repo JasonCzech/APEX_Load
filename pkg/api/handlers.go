@@ -42,6 +42,28 @@ func (s *Server) requireExecutionLeader(w http.ResponseWriter) bool {
 	return false
 }
 
+func (s *Server) requirePrimaryExecutionLeader(w http.ResponseWriter) bool {
+	if !s.requireExecutionLeader(w) {
+		return false
+	}
+	if s != nil && s.runner != nil && s.runner.runnerExecutionSlot() != 0 {
+		writeError(w, http.StatusConflict, errPrimarySlotRequired.Error())
+		return false
+	}
+	return true
+}
+
+func writeControlSlotOrLeaderError(w http.ResponseWriter, defaultStatus int, err error) {
+	switch {
+	case errors.Is(err, errNotExecutionLeader):
+		writeNotExecutionLeader(w, "", err)
+	case errors.Is(err, errWrongExecutionSlot), errors.Is(err, errPrimarySlotRequired):
+		writeError(w, http.StatusConflict, err.Error())
+	default:
+		writeError(w, defaultStatus, err.Error())
+	}
+}
+
 // notExecutionLeaderMessage is requireExecutionLeader's answer.
 const notExecutionLeaderMessage = "this controller replica is not the active execution leader; retry against the active controller"
 
@@ -85,7 +107,7 @@ func writeNotExecutionLeader(w http.ResponseWriter, testID string, cause error) 
 }
 
 func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	var req CreateTestRequest
@@ -516,6 +538,10 @@ func (s *Server) handleStartTest(w http.ResponseWriter, r *http.Request) {
 			writeStartAdmissionTemporarilyUnavailable(w, id, err)
 			return
 		}
+		if errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		if errors.Is(err, errPreparationInProgress) {
 			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "code": "preparation_in_progress", "test_id": id})
 			return
@@ -716,6 +742,8 @@ func writeStopError(w http.ResponseWriter, err error) {
 		writeRunStopRecordRetry(w, "", err)
 	case errors.Is(err, errNotExecutionLeader):
 		writeNotExecutionLeader(w, "", err)
+	case errors.Is(err, errWrongExecutionSlot), errors.Is(err, errPrimarySlotRequired):
+		writeError(w, http.StatusConflict, err.Error())
 	default:
 		writeError(w, http.StatusBadRequest, err.Error())
 	}
@@ -767,13 +795,14 @@ func (s *Server) handleAbortTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"status": status, "test_id": id, "abort_requested": true})
 }
 
+// OpenAPI-Responses: 400, 409, 503
 func (s *Server) handlePauseTest(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
 	}
 	id := r.PathValue("id")
 	if err := s.runner.PauseTest(id); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeControlSlotOrLeaderError(w, http.StatusBadRequest, err)
 		return
 	}
 	projectID := ""
@@ -784,13 +813,14 @@ func (s *Server) handlePauseTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "paused", "test_id": id})
 }
 
+// OpenAPI-Responses: 400, 409, 503
 func (s *Server) handleResumeTest(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
 	}
 	id := r.PathValue("id")
 	if err := s.runner.ResumeTest(id); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeControlSlotOrLeaderError(w, http.StatusBadRequest, err)
 		return
 	}
 	projectID := ""
@@ -801,6 +831,7 @@ func (s *Server) handleResumeTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "resumed", "test_id": id})
 }
 
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleDeleteTest(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
@@ -814,7 +845,15 @@ func (s *Server) handleDeleteTest(w http.ResponseWriter, r *http.Request) {
 		projectID = test.ProjectID
 		name = test.Name
 		status = test.Status
-		if metadata, metadataErr := decodeCIRunMetadata(test.MaterializationKey); metadataErr == nil && metadata.PublishCheck {
+		if err := s.runner.checkTestDeletionAllowedBeforeExternalSync(test); err != nil {
+			if errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {
+				writeError(w, http.StatusConflict, err.Error())
+				return
+			}
+			writeError(w, http.StatusServiceUnavailable, "failed to verify test deletion readiness: "+err.Error())
+			return
+		}
+		if metadata, metadataErr := decodeCIRunMetadata(test.MaterializationKey); metadataErr == nil && metadata.PublishCheck && s.runner.canSyncExternalBeforeDelete(test) {
 			response, responseErr := s.buildCIRunResponse(r.Context(), test)
 			if responseErr != nil {
 				writeError(w, http.StatusBadGateway, "failed to prepare the required GitHub Check before deletion: "+responseErr.Error())
@@ -834,6 +873,10 @@ func (s *Server) handleDeleteTest(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, errNotExecutionLeader) {
 			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {
+			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to delete test: "+err.Error())
@@ -1717,6 +1760,10 @@ func (s *Server) handleMoveTest(w http.ResponseWriter, r *http.Request) {
 	}
 	moved, err := s.runner.MoveTestDurable(id, req.FolderID)
 	if err != nil {
+		if errors.Is(err, storage.ErrMoveActiveWorkerTest) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to move test: "+err.Error())
 		return
 	}
@@ -1728,6 +1775,7 @@ func (s *Server) handleMoveTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "folder_id": req.FolderID})
 }
 
+// OpenAPI-Responses: 400, 409, 503
 func (s *Server) handleScaleVUsers(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
@@ -1781,7 +1829,7 @@ func (s *Server) handleScaleVUsers(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, engine.ErrInitialRampInProgress) || errors.Is(err, errTestLoadNotReady) || errors.Is(err, errDistributedTestActivating) {
 			status = http.StatusConflict
 		}
-		writeError(w, status, err.Error())
+		writeControlSlotOrLeaderError(w, status, err)
 		return
 	}
 	projectID := ""
@@ -1815,6 +1863,7 @@ func (s *Server) handleScaleVUsers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, payload)
 }
 
+// OpenAPI-Responses: 400, 409, 503
 func (s *Server) handleUpdateGoalTarget(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
@@ -1838,7 +1887,7 @@ func (s *Server) handleUpdateGoalTarget(w http.ResponseWriter, r *http.Request) 
 
 	update, err := s.runner.UpdateGoalTargetTPS(id, req.Group, req.TargetTPS)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeControlSlotOrLeaderError(w, http.StatusBadRequest, err)
 		return
 	}
 	projectID := ""
@@ -1857,6 +1906,7 @@ func (s *Server) handleUpdateGoalTarget(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, update)
 }
 
+// OpenAPI-Responses: 400, 409, 503
 func (s *Server) handleAdjustDuration(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
@@ -1880,7 +1930,7 @@ func (s *Server) handleAdjustDuration(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.runner.AdjustDuration(id, dur); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeControlSlotOrLeaderError(w, http.StatusBadRequest, err)
 		return
 	}
 	projectID := ""
@@ -1898,6 +1948,7 @@ func (s *Server) handleAdjustDuration(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// OpenAPI-Responses: 400, 409, 503
 func (s *Server) handlePreviewRuntimeAdjustment(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
@@ -1908,12 +1959,13 @@ func (s *Server) handlePreviewRuntimeAdjustment(w http.ResponseWriter, r *http.R
 	}
 	preview, err := s.runner.PreviewRuntimeAdjustment(r.PathValue("id"), req)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeControlSlotOrLeaderError(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, preview)
 }
 
+// OpenAPI-Responses: 400, 409, 503
 func (s *Server) handleApplyRuntimeAdjustment(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
@@ -1925,8 +1977,12 @@ func (s *Server) handleApplyRuntimeAdjustment(w http.ResponseWriter, r *http.Req
 	before, _ := s.runner.GetTest(r.PathValue("id"))
 	preview, err := s.runner.ApplyRuntimeAdjustment(r.PathValue("id"), req)
 	if err != nil {
+		if errors.Is(err, errNotExecutionLeader) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
 		status := http.StatusBadRequest
-		if preview != nil || strings.TrimSpace(req.ExpectedRevision) != "" {
+		if preview != nil || strings.TrimSpace(req.ExpectedRevision) != "" || errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {
 			status = http.StatusConflict
 		}
 		writeJSON(w, status, map[string]any{"error": err.Error(), "preview": preview})

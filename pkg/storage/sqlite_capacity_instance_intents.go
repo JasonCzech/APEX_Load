@@ -79,7 +79,13 @@ func (s *SQLiteStore) UpdateCapacityInstanceIntentIfUnchanged(intent *CapacityIn
 func (s *SQLiteStore) UpdateCapacityInstanceIntentIfAttemptAndLeaseTermHeld(intent *CapacityInstanceIntent, expected time.Time, requestID, attemptToken, leaseName, leaseOwnerID string, leaseGeneration uint64) (bool, error) {
 	var tx *storeTx
 	var err error
+	var expectedSlot *int
 	if leaseName != "" {
+		slot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return false, nil
+		}
+		expectedSlot = &slot
 		tx, err = s.beginExecutionLeaseTermTransaction(leaseName, leaseOwnerID, leaseGeneration)
 	} else {
 		tx, err = s.db.Begin()
@@ -94,6 +100,13 @@ func (s *SQLiteStore) UpdateCapacityInstanceIntentIfAttemptAndLeaseTermHeld(inte
 	}
 	if intent == nil || intent.ProvisioningRequestID != requestID {
 		return false, nil
+	}
+	if expectedSlot != nil && strings.TrimSpace(intent.TestID) != "" {
+		if exists, matched, slotErr := testMatchesExecutionSlotTx(tx, strings.TrimSpace(intent.TestID), *expectedSlot); slotErr != nil {
+			return false, slotErr
+		} else if (exists && !matched) || (!exists && *expectedSlot != 0) {
+			return false, nil
+		}
 	}
 	var storedRequestID string
 	if err := tx.QueryRow(`SELECT COALESCE(provisioning_request_id, '') FROM capacity_instance_intents WHERE id=?`, intent.ID).Scan(&storedRequestID); err != nil {

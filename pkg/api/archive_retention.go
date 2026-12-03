@@ -283,7 +283,7 @@ func (s *Server) handlePlanArchiveRetention(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleApplyArchiveRetention(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	var req ArchiveRetentionApplyRequest
@@ -400,7 +400,7 @@ func (s *Server) pruneRunArchive(ctx context.Context, record *storage.RunArchive
 		return fmt.Errorf("run archive record is required")
 	}
 	if s.runner != nil {
-		if !s.runner.isExecutionLeader() {
+		if !s.runner.isPrimaryExecutionLeader() {
 			return errNotExecutionLeader
 		}
 		unlock := s.runner.lockArchiveCommitFence(record.TestID)
@@ -436,7 +436,7 @@ func (s *Server) pruneRunArchiveUnderFence(ctx context.Context, record *storage.
 		return fmt.Errorf("conditional archive metadata deletion is not supported by the configured store")
 	}
 	if s.runner != nil {
-		if !s.runner.isExecutionLeader() {
+		if !s.runner.isPrimaryExecutionLeader() {
 			return errNotExecutionLeader
 		}
 		// Retention/cleanup is a durable cancellation of any publication that
@@ -478,7 +478,7 @@ func (s *Server) pruneRunArchiveUnderFence(ctx context.Context, record *storage.
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if s.runner != nil && !s.runner.isExecutionLeader() {
+	if s.runner != nil && !s.runner.isPrimaryExecutionLeader() {
 		return errNotExecutionLeader
 	}
 	if supportsConditionalDelete {

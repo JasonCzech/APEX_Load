@@ -33,20 +33,23 @@ type GeneratorLifecycleResponse struct {
 	Cordoned    bool   `json:"cordoned"`
 }
 
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleCordonGenerator(w http.ResponseWriter, r *http.Request) {
 	s.handleGeneratorLifecycle(w, r, "cordoned", "generator.cordon", "generator_cordoned")
 }
 
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleUncordonGenerator(w http.ResponseWriter, r *http.Request) {
 	s.handleGeneratorLifecycle(w, r, "active", "generator.uncordon", "generator_uncordoned")
 }
 
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleDrainGenerator(w http.ResponseWriter, r *http.Request) {
 	s.handleGeneratorLifecycle(w, r, "draining", "generator.drain", "generator_draining")
 }
 
 func (s *Server) handleGeneratorLifecycle(w http.ResponseWriter, r *http.Request, state string, auditAction string, eventType string) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	generatorID, target := s.resolveGeneratorIdentityFromPath(strings.TrimSpace(r.PathValue("id")))
@@ -79,8 +82,9 @@ func (s *Server) handleGeneratorLifecycle(w http.ResponseWriter, r *http.Request
 	})
 }
 
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleEvacuateGenerator(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	var req generatorEvacuateRequest
@@ -347,8 +351,12 @@ func (s *Server) activeTestsUsingGeneratorTarget(target string) []*ManagedTest {
 	s.runner.mu.RLock()
 	defer s.runner.mu.RUnlock()
 	out := make([]*ManagedTest, 0)
+	ownSlot := s.runner.runnerExecutionSlot()
 	for _, test := range s.runner.tests {
 		if test == nil || (test.Status != "RUNNING" && test.Status != "INITIALIZING") {
+			continue
+		}
+		if s.runner.leadership != nil && test.executionSlot != ownSlot {
 			continue
 		}
 		if test.remoteGroupShards == nil {

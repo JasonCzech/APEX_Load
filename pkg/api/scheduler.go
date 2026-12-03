@@ -267,7 +267,7 @@ func (s *scenarioScheduler) RunDueSchedules() (runErr error) {
 	// Followers are healthy standbys, but they did not perform a sweep. Do not
 	// overwrite the last leader sweep with a misleading successful timestamp;
 	// only advance the fixed-size readiness due-time index.
-	if !s.runner.isExecutionLeader() {
+	if !s.runner.isPrimaryExecutionLeader() {
 		if s.runner.leadership != nil {
 			if err := s.runner.refreshSchedulerContentForHASweep(); err != nil {
 				return fmt.Errorf("refresh standby scheduler content for readiness: %w", err)

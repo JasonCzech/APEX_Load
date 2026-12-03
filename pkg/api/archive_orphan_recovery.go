@@ -163,7 +163,7 @@ func (tr *TestRunner) recoverOrphanedLocalRunArchiveUnderSourceFence(ctx context
 	if err != nil {
 		return err
 	}
-	if !isTerminalTestStatus(row.Status) {
+	if !isTerminalTestStatus(row.Status) || row.ExecutionSlot != tr.runnerExecutionSlot() {
 		return nil
 	}
 	existing, err := tr.existingCollectedArchive(managedTestFromRecord(row))
@@ -224,7 +224,7 @@ func (tr *TestRunner) recoverOrphanedLocalRunArchiveUnderSourceFence(ctx context
 		if err != nil {
 			return err
 		}
-		lease, owner = executionLeaseName, holder
+		lease, owner = tr.executionLeaseName(), holder
 	}
 	if err := ctx.Err(); err != nil {
 		return err
