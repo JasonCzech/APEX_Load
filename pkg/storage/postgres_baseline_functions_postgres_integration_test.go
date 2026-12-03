@@ -72,7 +72,7 @@ func TestPostgresTriggerFunctionsPinTheirSchemaThenPgTemp(t *testing.T) {
 	admin, databaseURL := baselinePostgresAdmin(t)
 	schema := pgEdgeSchemaNamed(t, admin, "pin")
 	closePostgresStore(t, openPostgresBootStore(t, postgresURLWithSearchPath(t, databaseURL, schema+",public")))
-	for _, name := range postgresBaselineFunctionNames() {
+	for _, name := range postgresHeadFunctionNames() {
 		var config string
 		if err := admin.QueryRow(`SELECT array_to_string(proconfig, '|') FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1 AND proname = $2`, schema, name).Scan(&config); err != nil {
 			t.Fatal(err)
@@ -102,7 +102,7 @@ func TestPostgresRenamedSchemaIsRefusedUntilItsFunctionsArePinned(t *testing.T) 
 	if !strings.Contains(refusal.Detail, "apexload_bump_start_admission_revision") || !strings.Contains(refusal.Remedy, "ALTER FUNCTION") {
 		t.Fatalf("refusal = %q", refusal.Error())
 	}
-	for _, name := range postgresBaselineFunctionNames() {
+	for _, name := range postgresHeadFunctionNames() {
 		postgresEdgeExec(t, admin, "ALTER FUNCTION "+quotePostgresIdentifier(renamed)+"."+name+"() SET search_path = "+quotePostgresIdentifier(renamed)+", pg_temp")
 	}
 	store := openPostgresBootStore(t, renamedURL)

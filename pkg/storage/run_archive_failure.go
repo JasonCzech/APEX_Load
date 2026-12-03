@@ -45,7 +45,13 @@ func (s *SQLiteStore) SaveRunArchiveFailure(failure *RunArchiveFailure, leaseNam
 		return false, err
 	}
 	defer tx.Rollback()
+	var expectedSlot *int
 	if leaseName != "" {
+		slot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return false, nil
+		}
+		expectedSlot = &slot
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, leaseOwner)
 		if err != nil || !held {
 			return false, err
@@ -54,18 +60,22 @@ func (s *SQLiteStore) SaveRunArchiveFailure(failure *RunArchiveFailure, leaseNam
 	if err := keyShareOwningProjectFirst(tx, failure.ProjectID); err != nil {
 		return false, err
 	}
-	query := `SELECT project_id, start_time, end_time, status FROM tests WHERE id = ?`
+	query := `SELECT project_id, start_time, end_time, status, execution_slot FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}
 	var project, status string
 	var start time.Time
 	var end sql.NullTime
-	if err := tx.QueryRow(query, failure.TestID).Scan(&project, &start, &end, &status); err != nil {
+	var currentSlot int
+	if err := tx.QueryRow(query, failure.TestID).Scan(&project, &start, &end, &status, &currentSlot); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
 		return false, err
+	}
+	if expectedSlot != nil && currentSlot != *expectedSlot {
+		return false, nil
 	}
 	canonical := func(at time.Time) time.Time {
 		if s.db.dialect == storeDialectPostgres {

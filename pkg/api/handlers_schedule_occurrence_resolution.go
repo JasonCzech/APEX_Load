@@ -6,7 +6,7 @@ import (
 )
 
 func (s *Server) handleResolveScenarioScheduleOccurrence(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	var req ScheduleOccurrenceResolutionRequest
@@ -37,7 +37,7 @@ func (s *Server) handleResolveScenarioScheduleOccurrence(w http.ResponseWriter, 
 }
 
 func (s *Server) handleResolveExecutionPlanScheduleOccurrence(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	var req ScheduleOccurrenceResolutionRequest
@@ -71,7 +71,7 @@ func writeScheduleOccurrenceResolutionError(w http.ResponseWriter, err error, fo
 	switch {
 	case errors.Is(err, errNotExecutionLeader):
 		writeNotExecutionLeader(w, "", err)
-	case errors.Is(err, errScheduleConcurrentChange), errors.Is(err, errScheduleOccurrenceNotResolvable):
+	case errors.Is(err, errScheduleConcurrentChange), errors.Is(err, errScheduleOccurrenceNotResolvable), errors.Is(err, errPrimarySlotRequired):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errScheduleOccurrenceResolutionInvalid):
 		writeError(w, http.StatusBadRequest, err.Error())

@@ -224,7 +224,8 @@ func scanProjectRow(row scriptRowScanner) (*Project, error) {
 // --- tests ---
 
 // testRowColumnNames are the columns a full run write stores, in the order
-// of prepareTestSaveArgs.
+// of prepareTestSaveArgs. execution_slot and execution_generation are
+// deliberately excluded so full-row saves never overwrite controller ownership.
 var testRowColumnNames = []string{
 	"id", "ref_key", "materialization_key", "name", "status", "application_id", "release_id", "scenario_id", "project_id", "folder_id",
 	"scenario_mode", "termination_mode", "shakeout_enabled", "resource_baseline_enabled", "start_delay", "assignment_json",

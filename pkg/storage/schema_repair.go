@@ -207,7 +207,7 @@ func (s *SQLiteStore) requireTrackingFunctions() error {
 				reasons = append(reasons, function+": "+reason)
 			}
 		}
-		for trigger, target := range postgresExpectedTriggers() {
+		for trigger, target := range postgresExpectedTriggersUpTo(currentSchemaRelease(storeDialectPostgres).Version) {
 			if target[1] != function {
 				continue
 			}
@@ -583,8 +583,12 @@ func (s *SQLiteStore) repairSchema(live *SchemaCatalog) bool {
 	}
 	ctx := context.Background()
 	dialect := s.db.dialect
+	maxVersion := currentSchemaRelease(dialect).Version
+	if s.boot != nil {
+		maxVersion -= len(s.boot.pendingMigrations)
+	}
 	var items []repairItem
-	for _, routine := range declaredSchemaRoutines(dialect) {
+	for _, routine := range declaredSchemaRoutinesUpTo(dialect, maxVersion) {
 		switch routine.kind {
 		case "function":
 			if dialect != storeDialectPostgres || s.postgresFunctionExists(routine.name) {
@@ -609,10 +613,6 @@ func (s *SQLiteStore) repairSchema(live *SchemaCatalog) bool {
 		}
 	}
 	var builderTasks []onlineSchemaTask
-	maxVersion := currentSchemaRelease(dialect).Version
-	if s.boot != nil {
-		maxVersion -= len(s.boot.pendingMigrations)
-	}
 	for _, index := range declaredSchemaIndexesUpTo(dialect, maxVersion) {
 		table := live.Table(index.table)
 		if table == nil || table.Index(index.name) != nil {

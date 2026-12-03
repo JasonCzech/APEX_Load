@@ -58,9 +58,10 @@ func (tr *TestRunner) stopActiveTests(ctx context.Context) error {
 	if err := lockRWMutexWithContext(ctx, &tr.mu); err != nil {
 		return err
 	}
+	slot := tr.runnerExecutionSlot()
 	ids := make([]string, 0)
 	for id, test := range tr.tests {
-		if test == nil {
+		if test == nil || test.executionSlot != slot {
 			continue
 		}
 		if test.continuityHandoff {
@@ -160,11 +161,12 @@ func (tr *TestRunner) teardownActiveTestsAfterLeadershipLoss(ctx context.Context
 	if err := lockRWMutexWithContext(ctx, &tr.mu); err != nil {
 		return err
 	}
+	slot := tr.runnerExecutionSlot()
 	adoptable := tr.continuityHandoffPossible(lostGeneration)
 	handedOff := 0
 	runtimes := make([]leadershipLossRuntime, 0)
 	for _, test := range tr.tests {
-		if test == nil {
+		if test == nil || test.executionSlot != slot {
 			continue
 		}
 		// Decided under the same lock that detaches the run, so the run
@@ -379,8 +381,9 @@ func (tr *TestRunner) ownedActiveRuns() map[string]*ManagedTest {
 	}
 	tr.mu.RLock()
 	defer tr.mu.RUnlock()
+	slot := tr.runnerExecutionSlot()
 	for id, test := range tr.tests {
-		if test == nil || test.continuityHandoff || (test.cancel == nil && test.executionCtx == nil) {
+		if test == nil || test.executionSlot != slot || test.continuityHandoff || (test.cancel == nil && test.executionCtx == nil) {
 			continue
 		}
 		switch test.Status {
@@ -462,11 +465,16 @@ func (tr *TestRunner) markContinuityHandoff(generation uint64) int {
 	if !tr.continuityHandoffPossible(generation) {
 		return 0
 	}
+	slot := tr.runnerExecutionSlot()
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 	marked := 0
 	for _, test := range tr.tests {
 		if test == nil {
+			continue
+		}
+		if test.executionSlot != slot {
+			test.continuityHandoff = false
 			continue
 		}
 		test.continuityHandoff = continuityHandoffEligibleLocked(test, generation)

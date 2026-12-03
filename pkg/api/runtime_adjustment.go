@@ -211,6 +211,10 @@ func (tr *TestRunner) PreviewRuntimeAdjustment(id string, req RuntimeAdjustmentR
 		tr.mu.RUnlock()
 		return nil, fmt.Errorf("test not found: %s", id)
 	}
+	if err := tr.requireTestExecutionSlotLocked(current); err != nil {
+		tr.mu.RUnlock()
+		return nil, err
+	}
 	if current.Status != "RUNNING" {
 		status := current.Status
 		tr.mu.RUnlock()

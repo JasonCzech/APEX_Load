@@ -269,6 +269,9 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 		if normalizeProjectID(durableTest.ProjectID) != normalizeProjectID(job.ProjectID) {
 			return fmt.Errorf("archive finalization project %q does not match test project %q", job.ProjectID, durableTest.ProjectID)
 		}
+		if durableTest.ExecutionSlot != tr.runnerExecutionSlot() {
+			return nil
+		}
 		if !isTerminalTestStatus(durableTest.Status) {
 			return fmt.Errorf("test %s is not durably terminal yet", job.TestID)
 		}
@@ -276,6 +279,8 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 		// captured under tr.mu. Producer finalization passes the live ManagedTest
 		// pointer; reading its maps/slices while pause/stop/metrics mutate it races.
 		test = managedTestFromRecord(durableTest)
+	} else if tr.runnerExecutionSlot() != 0 {
+		return nil
 	}
 	test = tr.preferredArchiveFinalizationTestSnapshot(job.TestID, durableTest, test)
 	if test == nil {
@@ -504,6 +509,11 @@ func (tr *TestRunner) processArchiveRefreshJob(ctx context.Context, snapshot *st
 		if normalizeProjectID(durableTest.ProjectID) != normalizeProjectID(current.ProjectID) {
 			return fmt.Errorf("archive refresh project %q does not match test project %q", current.ProjectID, durableTest.ProjectID)
 		}
+		if durableTest.ExecutionSlot != tr.runnerExecutionSlot() {
+			return nil
+		}
+	} else if tr.runnerExecutionSlot() != 0 {
+		return nil
 	}
 
 	var record *storage.RunArchiveRecord
@@ -1039,7 +1049,11 @@ func (s *Server) startArchiveFinalizationRetry() {
 			}
 			sweepCtx, sweepCancel := context.WithTimeout(ctx, archiveFinalizationAttemptTimeout)
 			defer sweepCancel()
-			err := errors.Join(s.retryArchiveFinalizationJobs(sweepCtx), s.retryArchiveRefreshJobs(sweepCtx), s.retryConfluencePublications(sweepCtx))
+			retryErrs := []error{s.retryArchiveFinalizationJobs(sweepCtx), s.retryArchiveRefreshJobs(sweepCtx)}
+			if s.runner.runnerExecutionSlot() == 0 {
+				retryErrs = append(retryErrs, s.retryConfluencePublications(sweepCtx))
+			}
+			err := errors.Join(retryErrs...)
 			if err != nil && ctx.Err() == nil {
 				slog.Warn("archive finalization outbox retry incomplete", "error", err)
 			}

@@ -188,17 +188,28 @@ func (s *SQLiteStore) StampIntervalRowsPruned(ctx context.Context, testID string
 	if testID == "" {
 		return false, errors.New("interval row retention test id is required")
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("begin interval row retention stamp: %w", err)
+	}
+	defer tx.Rollback()
 	// One statement takes the run's row lock (the write lock on SQLite) and
 	// checks eligibility, so a refresh bump (which locks the row) cannot
 	// interleave.
 	eligible, statusArgs := intervalRowRetentionEligible("tests")
-	result, err := s.db.ExecContext(ctx, `UPDATE tests SET interval_rows_pruned_at = ? WHERE id = ? AND `+eligible+` AND `+intervalRowsPresent("tests"),
+	result, err := tx.ExecContext(ctx, `UPDATE tests SET interval_rows_pruned_at = ? WHERE id = ? AND `+eligible+` AND `+intervalRowsPresent("tests"),
 		joinArgs([]any{now.UTC(), testID}, statusArgs, []any{cutoff.UTC()})...)
 	if err != nil {
 		return false, fmt.Errorf("stamp interval row retention: %w", err)
 	}
 	affected, err := result.RowsAffected()
-	return affected > 0, err
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit interval row retention stamp: %w", err)
+	}
+	return affected > 0, nil
 }
 
 // pruneChunkQueries delete the oldest rows of a stamped run.
@@ -234,9 +245,17 @@ func (s *SQLiteStore) DeletePrunedIntervalRows(ctx context.Context, testID strin
 	}
 	// Nothing left: the deletion is finished, and the run leaves the finish
 	// list. Stamped rows gain no new interval rows (see above).
-	if _, err := s.db.ExecContext(ctx, `UPDATE tests SET interval_rows_deleted_at = ?
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin interval rows deleted stamp: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE tests SET interval_rows_deleted_at = ?
 		WHERE id = ? AND interval_rows_pruned_at IS NOT NULL AND interval_rows_deleted_at IS NULL`, time.Now().UTC(), testID); err != nil {
 		return 0, fmt.Errorf("record interval rows deleted: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit interval rows deleted stamp: %w", err)
 	}
 	return 0, nil
 }

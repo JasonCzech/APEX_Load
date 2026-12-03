@@ -50,7 +50,7 @@ func (s *Server) RunGeneratorPodTerminationWatcher(ctx context.Context, interval
 }
 
 func (s *Server) reconcileTerminatingGeneratorPods(ctx context.Context) {
-	if s == nil || !s.isExecutionLeader() || !s.k8sRestart.Enabled || s.kubeRestarter == nil {
+	if s == nil || !s.isPrimaryExecutionLeader() || !s.k8sRestart.Enabled || s.kubeRestarter == nil {
 		return
 	}
 	backend := s.runner.getExecutionBackend()

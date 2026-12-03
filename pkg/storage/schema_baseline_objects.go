@@ -170,6 +170,18 @@ func postgresBaselineFunctionNames() []string {
 	return names
 }
 
+// postgresHeadFunctionNames returns every trigger function declared by the
+// PostgreSQL baseline plus any migrations registered up to head.
+func postgresHeadFunctionNames() []string {
+	names := postgresBaselineFunctionNames()
+	for _, routine := range migrationDeclaredRoutinesUpTo(storeDialectPostgres, currentSchemaRelease(storeDialectPostgres).Version) {
+		if routine.kind == "function" {
+			names = append(names, routine.name)
+		}
+	}
+	return names
+}
+
 // baselineNameCollisions lists the objects of a database with none of the
 // baseline's tables that carry a name the baseline gives one of its own
 // objects ("name (kind)"). On PostgreSQL that covers relations of every kind
@@ -320,42 +332,79 @@ func (s *SQLiteStore) postgresTriggerFunctionRemedy(functions []string) string {
 	return strings.Join(statements, " ")
 }
 
-// postgresTriggerFunctionProblems lists each baseline trigger function of
-// the schema that is missing or differs from the baseline: its body, or its
-// search_path other than exactly this schema then pg_temp (the build's shape
-// probes, run again at every start at the baseline).
+// postgresTriggerFunctionProblems lists each trigger function up to head
+// that is missing or differs from its declared body or search_path.
 func (s *SQLiteStore) postgresTriggerFunctionProblems() ([]string, error) {
-	type expected struct{ name, body string }
+	return s.postgresTriggerFunctionProblemsUpTo(currentSchemaRelease(s.db.dialect).Version)
+}
+
+// postgresTriggerFunctionProblemsUpTo lists each baseline and applied-migration
+// trigger function up to maxVersion that is missing or differs from its
+// expected body or search_path (search_path = <schema>, pg_temp).
+func (s *SQLiteStore) postgresTriggerFunctionProblemsUpTo(maxVersion int) ([]string, error) {
+	type expected struct {
+		Name string `json:"name"`
+		Sig  string `json:"sig"`
+		Body string `json:"body"`
+	}
 	var functions []expected
 	for _, tracking := range postgresDeferredRevisionTrackings() {
 		body, ok := postgresFunctionBody(tracking.functionSQL)
 		if !ok {
 			return nil, fmt.Errorf("%s function has no dollar-quoted body", tracking.label)
 		}
-		functions = append(functions, expected{strings.TrimSuffix(tracking.function, "()"), body})
+		name := strings.TrimSuffix(tracking.function, "()")
+		functions = append(functions, expected{Name: name, Sig: name + "()", Body: body})
 	}
 	for _, function := range postgresScriptRevisionFunctions() {
-		functions = append(functions, expected{function.name, function.body})
+		functions = append(functions, expected{Name: function.name, Sig: function.name + "()", Body: function.body})
 	}
 	for _, function := range postgresScenarioRevisionFunctions() {
-		functions = append(functions, expected{function.name, function.body})
+		functions = append(functions, expected{Name: function.name, Sig: function.name + "()", Body: function.body})
+	}
+	for _, routine := range migrationDeclaredRoutinesUpTo(storeDialectPostgres, maxVersion) {
+		if routine.kind != "function" {
+			continue
+		}
+		body, ok := postgresFunctionBody(routine.statement)
+		if !ok {
+			return nil, fmt.Errorf("%s function has no dollar-quoted body", routine.name)
+		}
+		functions = append(functions, expected{Name: routine.name, Sig: routine.name + "()", Body: body})
+	}
+	if len(functions) == 0 {
+		return nil, nil
+	}
+	tuples := make([]string, 0, len(functions))
+	args := make([]any, 0, len(functions)*3)
+	for _, fn := range functions {
+		tuples = append(tuples, `(CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT))`)
+		args = append(args, fn.Name, fn.Sig, fn.Body)
+	}
+	rows, err := s.db.Query(`SELECT e.name, `+
+		`EXISTS (SELECT 1 FROM pg_proc WHERE oid=to_regprocedure(quote_ident(current_schema()) || '.' || e.sig) AND prosrc=e.body AND prorettype='trigger'::regtype AND prolang=(SELECT oid FROM pg_language WHERE lanname='plpgsql') AND pronargs=0 AND prokind='f' AND NOT proretset AND NOT prosecdef AND NOT proisstrict AND provolatile='v' AND proparallel='u' AND proconfig = ARRAY['search_path=' || quote_ident(current_schema()) || ', pg_temp']), `+
+		`COALESCE((SELECT array_to_string(proconfig, ' | ') FROM pg_proc WHERE oid = to_regprocedure(quote_ident(current_schema()) || '.' || e.sig)), ''), `+
+		`to_regprocedure(quote_ident(current_schema()) || '.' || e.sig) IS NULL `+
+		`FROM (VALUES `+strings.Join(tuples, ", ")+`) AS e(name, sig, body)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("inspect trigger functions: %w", err)
 	}
 	var problems []string
-	for _, function := range functions {
+	if err := collectRows(rows, func(rows *sql.Rows) error {
+		var name, config string
 		var current, absent bool
-		var config sql.NullString
-		if err := s.db.QueryRow(`SELECT `+contentRevisionFunctionProbeSQL+`,
-				(SELECT array_to_string(proconfig, ' | ') FROM pg_proc WHERE oid = to_regprocedure(quote_ident(current_schema()) || '.' || ?)),
-				to_regprocedure(quote_ident(current_schema()) || '.' || ?) IS NULL`,
-			function.name+"()", function.body, function.name+"()", function.name+"()").Scan(&current, &config, &absent); err != nil {
-			return nil, fmt.Errorf("inspect trigger function %s: %w", function.name, err)
+		if err := rows.Scan(&name, &current, &config, &absent); err != nil {
+			return err
 		}
 		switch {
 		case absent:
-			problems = append(problems, function.name+postgresTriggerFunctionMissing)
+			problems = append(problems, name+postgresTriggerFunctionMissing)
 		case !current:
-			problems = append(problems, fmt.Sprintf("%s (settings %q)", function.name, config.String))
+			problems = append(problems, fmt.Sprintf("%s (settings %q)", name, config))
 		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("inspect trigger functions: %w", err)
 	}
 	return problems, nil
 }

@@ -146,7 +146,7 @@ func (tr *TestRunner) bindArchiveFinalizationLease(identity *storage.ArchiveFina
 		if err != nil || owner == "" {
 			return errNotExecutionLeader
 		}
-		identity.LeaseName, identity.LeaseOwner = executionLeaseName, owner
+		identity.LeaseName, identity.LeaseOwner = tr.executionLeaseName(), owner
 	}
 	return nil
 }

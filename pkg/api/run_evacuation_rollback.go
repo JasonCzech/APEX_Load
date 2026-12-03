@@ -141,7 +141,7 @@ func (tr *TestRunner) swapRunContinuityCheckpoint(test *ManagedTest, expected, n
 	var result storage.TestStatusTransitionResult
 	if err := tr.trackDurableWrite(func() error {
 		var writeErr error
-		result, writeErr = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(test.ID, expected, next, executionLeaseName, owner)
+		result, writeErr = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(test.ID, expected, next, tr.executionLeaseName(), owner)
 		return writeErr
 	}); err != nil {
 		return err
@@ -867,8 +867,9 @@ func (tr *TestRunner) releaseRunEvacuationReplacementClaim(ctx context.Context, 
 	if !reflect.DeepEqual(journaled, claim) || (row.State != "pending" && row.State != "releasing") {
 		return errors.New("replacement reservation changed since the evacuation journal")
 	}
+	leaseName := tr.executionLeaseName()
 	if row.State == "pending" {
-		if err := tr.transitionPodLedger(store, row.Target, row.TestID, row.Incarnation, row.ReservationID, "releasing", executionLeaseName, owner, generation); err != nil {
+		if err := tr.transitionPodLedger(store, row.Target, row.TestID, row.Incarnation, row.ReservationID, "releasing", leaseName, owner, generation); err != nil {
 			return fmt.Errorf("mark replacement reservation releasing: %w", err)
 		}
 	}
@@ -894,18 +895,19 @@ func (tr *TestRunner) releaseRunEvacuationReplacementClaim(ctx context.Context, 
 	if err != nil || !podCapacityAckConfirms(ack, row.Incarnation) {
 		return fmt.Errorf("generator did not confirm the replacement release: %v %s", err, ack.GetErrorMessage())
 	}
-	if err := tr.transitionPodLedger(store, row.Target, row.TestID, row.Incarnation, row.ReservationID, "released", executionLeaseName, owner, generation); err != nil {
+	if err := tr.transitionPodLedger(store, row.Target, row.TestID, row.Incarnation, row.ReservationID, "released", leaseName, owner, generation); err != nil {
 		return fmt.Errorf("record replacement release: %w", err)
 	}
 	return nil
 }
 
 func (tr *TestRunner) restoreRunEvacuationStandby(ctx context.Context, store podCapacityStore, capacity podCapacityClient, row storage.PodCapacityReservation, present bool, standby storage.PodCapacityReservation, generation uint64, owner string) error {
+	leaseName := tr.executionLeaseName()
 	if !present {
 		row = standby
 		row.Generation = generation
 		row.State = "pending"
-		if err := tr.reservePodLedger(store, []storage.PodCapacityReservation{row}, executionLeaseName, owner, generation); err != nil {
+		if err := tr.reservePodLedger(store, []storage.PodCapacityReservation{row}, leaseName, owner, generation); err != nil {
 			return fmt.Errorf("reserve the standby idle again: %w", err)
 		}
 	}
@@ -930,7 +932,7 @@ func (tr *TestRunner) restoreRunEvacuationStandby(ctx context.Context, store pod
 	if err != nil || !podCapacityAckConfirms(ack, row.Incarnation) {
 		return fmt.Errorf("generator did not confirm the idle standby: %v %s", err, ack.GetErrorMessage())
 	}
-	if err := tr.transitionPodLedger(store, row.Target, row.TestID, row.Incarnation, row.ReservationID, "committed", executionLeaseName, owner, generation); err != nil {
+	if err := tr.transitionPodLedger(store, row.Target, row.TestID, row.Incarnation, row.ReservationID, "committed", leaseName, owner, generation); err != nil {
 		return fmt.Errorf("commit the idle standby: %w", err)
 	}
 	return nil

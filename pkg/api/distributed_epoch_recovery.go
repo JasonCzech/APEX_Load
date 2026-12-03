@@ -126,8 +126,9 @@ func (tr *TestRunner) withLapsedEpochRecoveryLocks(ctx context.Context, decide f
 // fleetIdleForExecutionTermReleaseLocked is the local half of the idle
 // release's gate. The caller holds tr.mu.
 func (tr *TestRunner) fleetIdleForExecutionTermReleaseLocked() bool {
+	slot := tr.runnerExecutionSlot()
 	for _, test := range tr.tests {
-		if test == nil {
+		if test == nil || test.executionSlot != slot {
 			continue
 		}
 		// Failed/aborted outcomes become durable before remote cleanup and
@@ -179,9 +180,10 @@ func (tr *TestRunner) termRotationRunsLocked(generation uint64, expired map[stri
 // preparedRunsWaitingLocked lists the prepared runs waiting in the ready loop
 // for their consume (INITIALIZING, preparedWaiting). The caller holds tr.mu.
 func (tr *TestRunner) preparedRunsWaitingLocked() []*ManagedTest {
+	slot := tr.runnerExecutionSlot()
 	waiting := make([]*ManagedTest, 0)
 	for _, test := range tr.tests {
-		if test != nil && test.Status == "INITIALIZING" && test.preparedWaiting {
+		if test != nil && test.executionSlot == slot && test.Status == "INITIALIZING" && test.preparedWaiting {
 			waiting = append(waiting, test)
 		}
 	}
@@ -203,12 +205,13 @@ func (tr *TestRunner) preparedRunsWaitingLocked() []*ManagedTest {
 // refused every rotation, so a later lapse left the fleet unusable until an
 // administrator attested it (re-review MEDIUM).
 func (tr *TestRunner) termRotationRunsWithPreparedLocked(generation uint64, expired map[string]struct{}) (handoff []*ManagedTest, permitted []string, held []string, prepared []*ManagedTest, touched bool, ok bool) {
+	slot := tr.runnerExecutionSlot()
 	handoff = make([]*ManagedTest, 0)
 	permitted = make([]string, 0)
 	held = make([]string, 0)
 	prepared = make([]*ManagedTest, 0)
 	for _, test := range tr.tests {
-		if test == nil {
+		if test == nil || test.executionSlot != slot {
 			continue
 		}
 		if test.Status == "INITIALIZING" && test.preparedWaiting {
@@ -305,7 +308,7 @@ func participantsAllOnLapsedGeneratorsLocked(test *ManagedTest, expired map[stri
 // a hold retry of this generation ends with the term, leaving the run to the
 // new term, as for a successor controller.
 func (tr *TestRunner) heldRunAwaitingProofLocked(test *ManagedTest, generation uint64) bool {
-	if test == nil || !runAdoptionStatus(test.Status) || test.cancel != nil || test.executionCtx != nil || test.multiEngine != nil ||
+	if test == nil || test.executionSlot != tr.runnerExecutionSlot() || !runAdoptionStatus(test.Status) || test.cancel != nil || test.executionCtx != nil || test.multiEngine != nil ||
 		test.adoptedResume != nil || test.runAdoptionPass != nil || test.remoteFinalizing ||
 		test.remoteClient != nil || len(test.remoteClientsByTarget) != 0 || len(test.remoteArchiveClientsByTarget) != 0 ||
 		test.remoteLifecycleCancel != nil {
@@ -380,9 +383,10 @@ func (tr *TestRunner) rotateLapsedExecutionTermLocked(ctx context.Context, gener
 	// Loss teardown reads continuityHandoff: a marked run keeps its generators
 	// and is only detached, so the new term's acquisition can adopt it. Every
 	// other run keeps the ordinary stop.
+	slot := tr.runnerExecutionSlot()
 	previous := make(map[*ManagedTest]bool, len(tr.tests))
 	for _, test := range tr.tests {
-		if test != nil {
+		if test != nil && test.executionSlot == slot {
 			previous[test] = test.continuityHandoff
 			test.continuityHandoff = false
 		}
@@ -442,7 +446,7 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 		// gives the term a fresh deadline (the caller retries).
 		return false
 	}
-	rotated, lease, err := store.RotateSchedulerLeaseTerm(rotationCtx, executionLeaseName, owner, generation, newOwner, l.ttl, permitted)
+	rotated, lease, err := store.RotateSchedulerLeaseTerm(rotationCtx, l.effectiveLeaseName(), owner, generation, newOwner, l.ttl, permitted)
 	cancel()
 	if errors.Is(err, storage.ErrLeaseTermChangeNotCommitted) {
 		// Rolled back before the commit: the old term is intact and stays in
@@ -557,7 +561,7 @@ func (l *executionLeadership) termRotatable(generation uint64, owner string) boo
 	if !current {
 		return false
 	}
-	remaining, known := l.localLeaseDeadlineRemaining(executionLeaseName, owner)
+	remaining, known := l.localLeaseDeadlineRemaining(l.effectiveLeaseName(), owner)
 	return known && remaining > 0
 }
 
@@ -571,7 +575,7 @@ func (l *executionLeadership) termRotatable(generation uint64, owner string) boo
 // always fires after the fence and a COMMIT refused at the fence is reported
 // as such (not committed) rather than as a client-side cancellation.
 func (l *executionLeadership) ownTermChangeContext(parent context.Context, owner string) (context.Context, context.CancelFunc, bool) {
-	remaining, known := l.localLeaseDeadlineRemaining(executionLeaseName, owner)
+	remaining, known := l.localLeaseDeadlineRemaining(l.effectiveLeaseName(), owner)
 	if !known || remaining <= 0 {
 		return nil, func() {}, false
 	}
@@ -628,7 +632,7 @@ func (l *executionLeadership) releaseIdleExecutionTerm(ctx context.Context, gene
 		// Inside the fence headroom; the next renewal gives the term room again.
 		return false
 	}
-	released, err := store.ReleaseSchedulerLeaseTermIfTestsIdle(releaseCtx, executionLeaseName, owner, generation)
+	released, err := store.ReleaseSchedulerLeaseTermIfTestsIdle(releaseCtx, l.effectiveLeaseName(), owner, generation)
 	cancel()
 	if !released && (err == nil || errors.Is(err, storage.ErrLeaseTermChangeNotCommitted)) {
 		// Refused, or rolled back before the commit: the term is intact. Keep

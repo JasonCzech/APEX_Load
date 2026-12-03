@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	pb "github.com/jasonczech/apexload/api/proto"
 	"github.com/jasonczech/apexload/pkg/runcontract"
 	"log/slog"
@@ -820,6 +821,7 @@ type ManagedTest struct {
 	multiEngine         *engine.MultiGroupEngine
 	executionCtx        context.Context
 	executionGeneration uint64
+	executionSlot       int
 	// durableExecutionGeneration identifies archived/read evidence, including on
 	// passive replicas. It never grants process-local execution ownership.
 	durableExecutionGeneration uint64
@@ -2266,6 +2268,9 @@ func WithExecutionLeadership(leadership *executionLeadership) TestRunnerOption {
 	return func(tr *TestRunner) {
 		tr.leadership = leadership
 		tr.durableExecutionFence = leadership != nil && sameStoreInstance(leadership.store, tr.testStore)
+		if distributed, ok := tr.execution.(*distributedExecutionBackend); ok && distributed != nil {
+			distributed.executionSlot = tr.runnerExecutionSlot
+		}
 	}
 }
 
@@ -2275,6 +2280,9 @@ func WithExecutionBackend(backend testExecutionBackend) TestRunnerOption {
 	return func(tr *TestRunner) {
 		if backend != nil {
 			tr.execution = backend
+			if distributed, ok := backend.(*distributedExecutionBackend); ok && distributed != nil {
+				distributed.executionSlot = tr.runnerExecutionSlot
+			}
 		}
 	}
 }
@@ -2492,7 +2500,9 @@ func NewTestRunner(maxTests int, hub *Hub, store storage.Store, opts ...TestRunn
 	tr.loadSystemSettings(maxTests)
 	tr.loadStoredScripts()
 	tr.loadStoredScenarios()
-	tr.scheduleRuntimeOverrideSecretAttemptReconciliation()
+	if tr.runnerExecutionSlot() == 0 {
+		tr.scheduleRuntimeOverrideSecretAttemptReconciliation()
+	}
 	tr.loadStoredTests()
 	tr.initRefKeys()
 	if tr.holdsExecutionLeadership() {
@@ -2527,6 +2537,9 @@ func (tr *TestRunner) setExecutionBackend(backend testExecutionBackend) {
 	}
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
+	if distributed, ok := backend.(*distributedExecutionBackend); ok && distributed != nil {
+		distributed.executionSlot = tr.runnerExecutionSlot
+	}
 	tr.execution = backend
 	tr.publishRuntimeReadinessLocked(time.Now().UTC())
 }
@@ -2560,6 +2573,14 @@ func (tr *TestRunner) activeMetricStreamCount() int {
 // an HTTP 503 so clients retry against the active leader.
 var errNotExecutionLeader = errors.New("controller is not the active execution leader")
 
+// errWrongExecutionSlot is returned when a controller holding slot S receives
+// a mutation or active-run control for a test assigned to another slot.
+var errWrongExecutionSlot = errors.New("test belongs to another controller execution slot")
+
+// errPrimarySlotRequired is returned when a global or slot-0-only operation
+// reaches a non-primary worker slot controller.
+var errPrimarySlotRequired = errors.New("this operation requires primary controller slot 0")
+
 type executionLeaseTermContextKey struct{}
 
 func executionLeaseTermFromContext(ctx context.Context) (executionLeaseTerm, bool) {
@@ -2582,6 +2603,31 @@ func (tr *TestRunner) isExecutionLeader() bool {
 	return tr.leadership.IsAdmitted()
 }
 
+// isPrimaryExecutionLeader reports whether this replica holds execution
+// leadership for primary slot 0.
+func (tr *TestRunner) isPrimaryExecutionLeader() bool {
+	return tr.isExecutionLeader() && tr.runnerExecutionSlot() == 0
+}
+
+// ownsExecutionSlot reports whether this replica holds the execution lease for
+// slot (including acquire-time recovery before admission opens). With no
+// leadership coordinator (single-node / tests), slot 0 is owned.
+func (tr *TestRunner) ownsExecutionSlot(slot int) bool {
+	if tr == nil || tr.leadership == nil {
+		return slot == 0
+	}
+	return tr.holdsExecutionLeadership() && tr.runnerExecutionSlot() == slot
+}
+
+// isAdmittedOwnerOfSlot reports whether this replica is the admitted execution
+// leader for slot. With no leadership coordinator, slot 0 is owned.
+func (tr *TestRunner) isAdmittedOwnerOfSlot(slot int) bool {
+	if tr == nil || tr.leadership == nil {
+		return slot == 0
+	}
+	return tr.isExecutionLeader() && tr.runnerExecutionSlot() == slot
+}
+
 // holdsExecutionLeadership reports whether this replica owns the current lease,
 // including the acquire-time recovery window before public mutation admission
 // opens. Recovery code must use this predicate; request paths must continue to
@@ -2591,6 +2637,20 @@ func (tr *TestRunner) holdsExecutionLeadership() bool {
 		return true
 	}
 	return tr.leadership.IsLeader()
+}
+
+func (tr *TestRunner) executionLeaseName() string {
+	if tr != nil && tr.leadership != nil {
+		return tr.leadership.effectiveLeaseName()
+	}
+	return executionLeaseName
+}
+
+func (tr *TestRunner) runnerExecutionSlot() int {
+	if tr != nil && tr.leadership != nil {
+		return tr.leadership.slot()
+	}
+	return 0
 }
 
 // executionOperationContext combines caller cancellation with the current
@@ -2613,7 +2673,46 @@ func (tr *TestRunner) currentExecutionFenceToken() string {
 	return tr.leadership.executionFenceToken()
 }
 
+func (tr *TestRunner) requireTestExecutionSlotLocked(test *ManagedTest) error {
+	if tr == nil || test == nil || tr.leadership == nil {
+		return nil
+	}
+	if test.executionSlot != tr.runnerExecutionSlot() {
+		return fmt.Errorf("%w: test %s is assigned to execution slot %d (this controller holds slot %d)", errWrongExecutionSlot, test.ID, test.executionSlot, tr.runnerExecutionSlot())
+	}
+	return nil
+}
+
+func (tr *TestRunner) checkTestExecutionSlot(id string) error {
+	if tr == nil || tr.leadership == nil {
+		return nil
+	}
+	ownSlot := tr.runnerExecutionSlot()
+	tr.mu.RLock()
+	resolvedID := tr.resolveRefKeyLocked(id)
+	test := tr.tests[resolvedID]
+	if test != nil {
+		slot := test.executionSlot
+		testID := test.ID
+		tr.mu.RUnlock()
+		if slot != ownSlot {
+			return fmt.Errorf("%w: test %s is assigned to execution slot %d (this controller holds slot %d)", errWrongExecutionSlot, testID, slot, ownSlot)
+		}
+		return nil
+	}
+	tr.mu.RUnlock()
+	if tr.testStore != nil {
+		if record, err := tr.testStore.GetTest(resolvedID); err == nil && record != nil && record.ExecutionSlot != ownSlot {
+			return fmt.Errorf("%w: test %s is assigned to execution slot %d (this controller holds slot %d)", errWrongExecutionSlot, record.ID, record.ExecutionSlot, ownSlot)
+		}
+	}
+	return nil
+}
+
 func (tr *TestRunner) claimTestExecutionFence(test *ManagedTest) error {
+	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+		return err
+	}
 	if tr == nil || test == nil || !tr.durableExecutionFence {
 		return nil
 	}
@@ -2641,6 +2740,9 @@ func (tr *TestRunner) claimTestExecutionFence(test *ManagedTest) error {
 // term happens to be current after a same-process leadership reacquisition.
 // Callers that use this for a start transition must hold tr.mu.
 func (tr *TestRunner) claimTestExecutionFenceWithTerm(test *ManagedTest, term executionLeaseTerm) error {
+	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+		return err
+	}
 	if tr == nil || test == nil || !tr.durableExecutionFence {
 		return nil
 	}

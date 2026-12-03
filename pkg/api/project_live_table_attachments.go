@@ -139,7 +139,7 @@ func (s *projectLiveTableService) attachRun(ctx context.Context, test *ManagedTe
 	if restore && len(used) != len(existing) {
 		return errors.New("project table recovery includes unbound attachments")
 	}
-	added, err := store.CreateProjectLiveTableAttachments(ctx, creates, liveStorageTerm(run.projectTerm))
+	added, err := store.CreateProjectLiveTableAttachments(ctx, creates, s.tr.liveStorageTerm(run.projectTerm))
 	if err != nil {
 		return runAdoptionStoreError(err)
 	}
@@ -250,7 +250,7 @@ func (s *projectLiveTableService) detachRun(ctx context.Context, run *runLiveTab
 	}
 	// Revoke admission durably before settling core leases. The core's actor
 	// authorization hook also rejects calls that passed the gateway earlier.
-	if err := store.DetachProjectLiveTableAttachments(ctx, run.projectID, run.testID, retireAfter, liveStorageTerm(run.projectTerm)); err != nil {
+	if err := store.DetachProjectLiveTableAttachments(ctx, run.projectID, run.testID, retireAfter, s.tr.liveStorageTerm(run.projectTerm)); err != nil {
 		return err
 	}
 	for id, a := range run.projectAttachments {
@@ -262,7 +262,7 @@ func (s *projectLiveTableService) detachRun(ctx context.Context, run *runLiveTab
 		if err := rt.table.RevokeOwnerScope(ctx, projectAttachmentPrefix(a.Incarnation)); err != nil {
 			return err
 		}
-		if err := store.MarkProjectLiveTableAttachmentSettled(ctx, a.ID, rt.table.Stats().Revision, liveStorageTerm(run.projectTerm)); err != nil {
+		if err := store.MarkProjectLiveTableAttachmentSettled(ctx, a.ID, rt.table.Stats().Revision, s.tr.liveStorageTerm(run.projectTerm)); err != nil {
 			return err
 		}
 		if err := s.checkpoint(ctx, rt, true); err != nil {

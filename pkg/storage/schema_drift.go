@@ -100,6 +100,11 @@ func (s *SQLiteStore) sqliteTrackingDrift() ([]string, error) {
 	for _, trigger := range sqliteScenarioRevisionTriggers() {
 		expected[trigger.name] = trigger.sql
 	}
+	for _, routine := range migrationDeclaredRoutinesUpTo(storeDialectSQLite, currentSchemaRelease(storeDialectSQLite).Version) {
+		if routine.kind == "trigger" {
+			expected[routine.name] = routine.statement
+		}
+	}
 	rows, err := s.db.Query(`SELECT name, COALESCE(sql, '') FROM sqlite_master WHERE type = 'trigger'`)
 	if err != nil {
 		return nil, fmt.Errorf("list triggers: %w", err)
@@ -148,6 +153,18 @@ func postgresExpectedTriggers() map[string][2]string {
 	return expected
 }
 
+// postgresExpectedTriggersUpTo maps baseline and migration-declared triggers
+// up to maxVersion to their table and function.
+func postgresExpectedTriggersUpTo(maxVersion int) map[string][2]string {
+	expected := postgresExpectedTriggers()
+	if hasRegisteredSchemaMigration(slotAwareOwnershipGuardsMigrationName, maxVersion) {
+		expected[postgresTestsSlotGuardTriggerName] = [2]string{"tests", postgresTestsSlotGuardFunctionName}
+		expected[postgresLeaseSlotGuardTriggerName] = [2]string{"scheduler_leases", postgresLeaseSlotGuardFunctionName}
+		expected[postgresLeaseSlotAfterGuardTriggerName] = [2]string{"scheduler_leases", postgresLeaseSlotGuardFunctionName}
+	}
+	return expected
+}
+
 func (s *SQLiteStore) postgresTrackingDrift() ([]string, error) {
 	rows, err := s.db.Query(`SELECT c.relname, t.tgname, t.tgenabled::text, pn.nspname, p.proname
 		FROM pg_trigger t
@@ -175,7 +192,7 @@ func (s *SQLiteStore) postgresTrackingDrift() ([]string, error) {
 		return nil, err
 	}
 	var drift []string
-	for name, want := range postgresExpectedTriggers() {
+	for name, want := range postgresExpectedTriggersUpTo(currentSchemaRelease(storeDialectPostgres).Version) {
 		got, ok := stored[name]
 		switch {
 		case !ok:

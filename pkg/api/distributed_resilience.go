@@ -775,7 +775,7 @@ sourceFenced:
 			if rows, err := store.ListPodCapacityReservations(); err == nil {
 				for _, r := range rows {
 					if r.TestID == testID && r.Target == target {
-						_ = tr.transitionPodLedger(store, r.Target, r.TestID, r.Incarnation, r.ReservationID, "releasing", executionLeaseName, executionLeaseOwnerID, executionGeneration)
+						_ = tr.transitionPodLedger(store, r.Target, r.TestID, r.Incarnation, r.ReservationID, "releasing", tr.executionLeaseName(), executionLeaseOwnerID, executionGeneration)
 					}
 				}
 			}
@@ -918,7 +918,7 @@ sourceFenced:
 	// durably committed; a crash between these writes remains fail-closed.
 	if store, ok := tr.testStore.(podCapacityStore); ok {
 		for _, claim := range podClaims {
-			if err := tr.transitionPodLedger(store, claim.Target, claim.TestID, claim.Incarnation, claim.ReservationID, "committed", executionLeaseName, executionLeaseOwnerID, executionGeneration); err != nil {
+			if err := tr.transitionPodLedger(store, claim.Target, claim.TestID, claim.Incarnation, claim.ReservationID, "committed", tr.executionLeaseName(), executionLeaseOwnerID, executionGeneration); err != nil {
 				closeUntouchedDialedClients(touchedTargets)
 				return impacts, b.failClosedUncertainEvacuationWithTopologyRelease(tr, test, &distributedEvacuationUncertainError{
 					testID:             testID,

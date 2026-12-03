@@ -109,7 +109,7 @@ func (s *Server) systemRestartCapabilities(r *http.Request) SystemRestartCapabil
 }
 
 func (s *Server) handleSystemRestart(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	caps := s.systemRestartCapabilities(r)

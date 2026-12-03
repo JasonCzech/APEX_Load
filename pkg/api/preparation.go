@@ -167,6 +167,10 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
 	}
+	if s.runner != nil && s.runner.runnerExecutionSlot() != 0 {
+		writeError(w, http.StatusConflict, "test preparations require primary execution slot 0")
+		return
+	}
 	if r.Method == http.MethodDelete {
 		p, err := store.LatestPreparation(id)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -222,6 +226,11 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 	if test == nil {
 		s.runner.mu.RUnlock()
 		writeError(w, 404, "test not found")
+		return
+	}
+	if test.executionSlot != 0 {
+		s.runner.mu.RUnlock()
+		writeError(w, http.StatusConflict, "test preparations require primary execution slot 0")
 		return
 	}
 	assignment := cloneGeneratorAssignmentSettings(test.Assignment)
@@ -791,7 +800,7 @@ func (tr *TestRunner) awaitPreparedStart(test *ManagedTest) error {
 				continue
 			}
 			expiresAt = current.ExpiresAt
-			if !tr.isExecutionLeader() {
+			if !tr.isPrimaryExecutionLeader() {
 				return errNotExecutionLeader
 			}
 			if current.State == "consumed" {
@@ -841,7 +850,7 @@ func (tr *TestRunner) preparedReadyReadFailure(test *ManagedTest, err error, exp
 	if !preparationStoreFailureTransient(err) {
 		return err
 	}
-	if !tr.isExecutionLeader() {
+	if !tr.isPrimaryExecutionLeader() {
 		return errNotExecutionLeader
 	}
 	if lapseErr := tr.preparedRunGeneratorLapse(test); lapseErr != nil {
@@ -863,7 +872,7 @@ func (tr *TestRunner) consumePreparation(id string, opts StartTestOptions) error
 	if err := tr.validateRetiredExecution(id, opts.PreparationID); err != nil {
 		return err
 	}
-	if !tr.isExecutionLeader() {
+	if !tr.isPrimaryExecutionLeader() {
 		return errNotExecutionLeader
 	}
 	store, ok := tr.testStore.(storage.PreparationStore)
@@ -921,7 +930,7 @@ func (tr *TestRunner) consumePreparation(id string, opts StartTestOptions) error
 }
 
 func (tr *TestRunner) preparationReservationValid(id string, p *storage.Preparation) bool {
-	if p == nil || !tr.isExecutionLeader() {
+	if p == nil || !tr.isPrimaryExecutionLeader() {
 		return false
 	}
 	if tr.durableExecutionFence && tr.currentExecutionFenceToken() != p.OwnerFence {
@@ -929,7 +938,7 @@ func (tr *TestRunner) preparationReservationValid(id string, p *storage.Preparat
 	}
 	tr.mu.RLock()
 	test := tr.tests[id]
-	if test == nil || test.Status != "INITIALIZING" || test.preparationID != p.ID || test.executionFence != p.OwnerFence || test.executionCtx == nil || test.executionCtx.Err() != nil || !preparationAllocationMatches(test, p) {
+	if test == nil || test.executionSlot != 0 || test.Status != "INITIALIZING" || test.preparationID != p.ID || test.executionFence != p.OwnerFence || test.executionCtx == nil || test.executionCtx.Err() != nil || !preparationAllocationMatches(test, p) {
 		tr.mu.RUnlock()
 		return false
 	}
@@ -1139,7 +1148,7 @@ func (tr *TestRunner) watchPreparation(preparation, id string) {
 				tr.cancelPreparationExecution(id, preparation)
 				return
 			}
-			if !tr.isExecutionLeader() || (tr.durableExecutionFence && tr.currentExecutionFenceToken() != p.OwnerFence) {
+			if !tr.isPrimaryExecutionLeader() || (tr.durableExecutionFence && tr.currentExecutionFenceToken() != p.OwnerFence) {
 				tr.cancelPreparationExecution(id, preparation)
 				return
 			}

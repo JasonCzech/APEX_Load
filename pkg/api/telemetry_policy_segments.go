@@ -204,9 +204,6 @@ func telemetryIntervalPolicyLocked(test *ManagedTest, from, to time.Time) teleme
 // err is that read's failure (the run may have changed).
 func (tr *TestRunner) TelemetryPolicySegments(testID string) ([]TelemetryPolicySegmentReceipt, bool, error) {
 	tr.refreshTestsForHARead()
-	// Not yet a leader that has adopted its runs (whose segments it installs
-	// on adoption) reads them from the store too.
-	follower := !tr.isExecutionLeader()
 	tr.mu.RLock()
 	testID = tr.resolveRefKeyLocked(testID)
 	test, ok := tr.tests[testID]
@@ -214,6 +211,9 @@ func (tr *TestRunner) TelemetryPolicySegments(testID string) ([]TelemetryPolicyS
 		tr.mu.RUnlock()
 		return nil, false, nil
 	}
+	// Not yet an admitted owner of this run's slot (a follower, a leader still
+	// recovering, or another slot's controller) reads segments from the store too.
+	follower := !tr.isAdmittedOwnerOfSlot(test.executionSlot)
 	segments := telemetryPolicySegmentsListedLocked(test)
 	// A run with an invalid stored receipt already lists every stored
 	// segment (re-reading cannot repair it).
@@ -278,6 +278,10 @@ func (tr *TestRunner) AppendTelemetryPolicySegment(testID string, req TelemetryP
 	if !ok {
 		tr.mu.RUnlock()
 		return nil, false, sql.ErrNoRows
+	}
+	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+		tr.mu.RUnlock()
+		return nil, false, err
 	}
 	projectID := normalizeProjectID(test.ProjectID)
 	status := test.Status
@@ -397,7 +401,7 @@ func (tr *TestRunner) AppendTelemetryPolicySegment(testID string, req TelemetryP
 		if executionFence == "" {
 			return nil, false, fmt.Errorf("%w: test %s has no claimed execution epoch", errNotExecutionLeader, testID)
 		}
-		leaseName, leaseOwner = executionLeaseName, executionFence
+		leaseName, leaseOwner = tr.executionLeaseName(), executionFence
 	}
 	// The boundary is taken under the runner lock, so no interval is
 	// classified by the old segment past it; it is pending until the write

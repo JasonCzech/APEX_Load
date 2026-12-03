@@ -30,7 +30,7 @@ const defaultFleetListLimit = 100
 // ---- fleet pools ---------------------------------------------------------
 
 func (s *Server) handleCreateFleetPool(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	if s.store == nil {
@@ -152,7 +152,7 @@ type fleetPoolUpdateRequest struct {
 }
 
 func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	if s.store == nil {
@@ -264,7 +264,7 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteFleetPool(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	if s.store == nil {
@@ -452,7 +452,7 @@ func (s *Server) handleListGeneratorMetadata(w http.ResponseWriter, r *http.Requ
 // metadata, creating the record if it does not yet exist. Patch semantics: an
 // omitted field is unchanged; for fleet_pool_id an empty string clears membership.
 func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	if s.store == nil {
@@ -561,7 +561,7 @@ func (s *Server) handlePatchGeneratorMetadata(w http.ResponseWriter, r *http.Req
 // pooled generator's metadata carries its cordon and pool state, so it must
 // leave the fleet (and its pool) before its record can go.
 func (s *Server) handleDeleteGeneratorMetadata(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	if s.store == nil {
@@ -889,7 +889,7 @@ func ownerScaleContext(parent context.Context, owner *capacityOperationOwner) (c
 }
 
 func (s *Server) handleCreateProvisioningRequest(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	if s.store == nil {
@@ -1164,7 +1164,7 @@ func (s *Server) handleListProvisioningRequestInstances(w http.ResponseWriter, r
 }
 
 func (s *Server) handleCancelProvisioningRequest(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	operationCtx, operationCancel := s.runner.executionOperationContext(r.Context())
@@ -1270,7 +1270,7 @@ func (s *Server) handleCancelProvisioningRequest(w http.ResponseWriter, r *http.
 }
 
 func (s *Server) handleRetryProvisioningRequest(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	if s.store == nil {
@@ -1412,7 +1412,7 @@ func (s *Server) executeProvisioningScale(ctx context.Context, req *storage.Prov
 // provisioning state when a controller lost execution leadership. The CAS
 // transition makes this safe when a takeover races with another worker.
 func (s *Server) reconcileProvisioningRequests(ctx context.Context) error {
-	if s.store == nil || s.runner == nil || !s.runner.holdsExecutionLeadership() {
+	if s.store == nil || s.runner == nil || !s.runner.holdsExecutionLeadership() || s.runner.runnerExecutionSlot() != 0 {
 		return nil
 	}
 	ctx, cancel := s.runner.executionOperationContext(ctx)

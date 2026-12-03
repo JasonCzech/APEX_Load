@@ -250,7 +250,7 @@ func (s *Server) startTelemetryNotificationWorker() {
 			if ctx.Err() != nil {
 				return
 			}
-			if s.isExecutionLeader() {
+			if s.isPrimaryExecutionLeader() {
 				s.reconcileTelemetryNotifications(ctx)
 			}
 			select {

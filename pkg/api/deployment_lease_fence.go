@@ -100,7 +100,7 @@ func (tr *TestRunner) saveManagedTestStartSnapshot(snapshot managedTestStartPers
 			return fmt.Errorf("%w: test has no claimed execution epoch", errNotExecutionLeader)
 		}
 		saved, err := store.SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(
-			snapshot.record, executionLeaseName, snapshot.executionFence, storage.DefaultDeploymentLeaseName,
+			snapshot.record, tr.executionLeaseName(), snapshot.executionFence, storage.DefaultDeploymentLeaseName,
 			snapshot.authorizedDeploymentOwnerID, snapshot.authorizedDeploymentTokenHash,
 		)
 		if err != nil {

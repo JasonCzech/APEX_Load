@@ -64,7 +64,13 @@ func (s *SQLiteStore) AppendTelemetryPolicySegmentIfLeaseHeld(segment TelemetryP
 		return TelemetryPolicySegment{}, false, err
 	}
 	defer tx.Rollback()
+	var expectedSlot *int
 	if leaseName != "" {
+		slot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return TelemetryPolicySegment{}, false, ErrTelemetryPolicySegmentLease
+		}
+		expectedSlot = &slot
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, leaseOwnerID)
 		if err != nil {
 			return TelemetryPolicySegment{}, false, err
@@ -75,17 +81,39 @@ func (s *SQLiteStore) AppendTelemetryPolicySegmentIfLeaseHeld(segment TelemetryP
 	}
 	existing, err := scanTelemetryPolicySegment(tx.QueryRow(telemetryPolicySegmentSelect+` WHERE test_id = ? AND request_id = ?`, segment.TestID, segment.RequestID))
 	if err == nil {
+		if expectedSlot != nil {
+			exists, matched, slotErr := testMatchesExecutionSlotTx(tx, segment.TestID, *expectedSlot)
+			if slotErr != nil {
+				return TelemetryPolicySegment{}, false, slotErr
+			}
+			if !exists || !matched {
+				return TelemetryPolicySegment{}, false, ErrTelemetryPolicySegmentLease
+			}
+		}
 		return existing, true, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return TelemetryPolicySegment{}, false, err
 	}
-	var exists int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM tests WHERE id = ?`, segment.TestID).Scan(&exists); err != nil {
-		return TelemetryPolicySegment{}, false, err
-	}
-	if exists == 0 {
-		return TelemetryPolicySegment{}, false, sql.ErrNoRows
+	if expectedSlot != nil {
+		exists, matched, slotErr := testMatchesExecutionSlotTx(tx, segment.TestID, *expectedSlot)
+		if slotErr != nil {
+			return TelemetryPolicySegment{}, false, slotErr
+		}
+		if !exists {
+			return TelemetryPolicySegment{}, false, sql.ErrNoRows
+		}
+		if !matched {
+			return TelemetryPolicySegment{}, false, ErrTelemetryPolicySegmentLease
+		}
+	} else {
+		var exists int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM tests WHERE id = ?`, segment.TestID).Scan(&exists); err != nil {
+			return TelemetryPolicySegment{}, false, err
+		}
+		if exists == 0 {
+			return TelemetryPolicySegment{}, false, sql.ErrNoRows
+		}
 	}
 	var latest sql.NullInt64
 	if err := tx.QueryRow(`SELECT MAX(sequence) FROM test_telemetry_policy_segments WHERE test_id = ?`, segment.TestID).Scan(&latest); err != nil {

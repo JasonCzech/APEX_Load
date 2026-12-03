@@ -187,7 +187,7 @@ func (s *Server) collectDirectDynatrace(parent context.Context, job storage.RunM
 			client.SetScanHook(func(attempt string, bytes int64) error {
 				name, owner, generation := "", "", uint64(0)
 				if s.runner.durableExecutionFence {
-					name, owner, generation = executionLeaseName, term.ownerID, term.generation
+					name, owner, generation = s.runner.executionLeaseName(), term.ownerID, term.generation
 				}
 				allowed, e := scans.ReserveDynatraceScanFenced(job.ProjectID, job.ID, attempt, bytes, time.Now().UTC(), name, owner, generation)
 				if e != nil || !allowed {
@@ -263,7 +263,7 @@ func (s *Server) cancelAbandonedDirectDynatrace(parent context.Context, store dy
 	}
 	name, owner, generation := "", "", uint64(0)
 	if s.runner.durableExecutionFence {
-		name, owner, generation = executionLeaseName, term.ownerID, term.generation
+		name, owner, generation = s.runner.executionLeaseName(), term.ownerID, term.generation
 	}
 	_, _ = store.ClearDynatraceCancellationCursorFenced(job.ProjectID, job.ID, job.ProviderCursor, name, owner, generation)
 }

@@ -270,8 +270,8 @@ func (s *Server) runOrphanBootAudit(ctx context.Context, auditor storage.OrphanA
 		return
 	case <-timer.C:
 	}
-	if !s.isExecutionLeader() {
-		logger.Info("orphan audit skipped at boot: this controller is not the execution leader")
+	if !s.isPrimaryExecutionLeader() {
+		logger.Info("orphan audit skipped at boot: this controller is not the primary execution leader")
 		return
 	}
 	if !s.orphanAudit.TryLock() {

@@ -320,7 +320,7 @@ func (tr *TestRunner) writeRunContinuity(ctx context.Context, test *ManagedTest,
 	var result storage.TestStatusTransitionResult
 	if err := tr.trackDurableWrite(func() error {
 		var writeErr error
-		result, writeErr = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(testID, expected, string(encoded), executionLeaseName, leaseOwnerID)
+		result, writeErr = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(testID, expected, string(encoded), tr.executionLeaseName(), leaseOwnerID)
 		return writeErr
 	}); err != nil {
 		return fmt.Errorf("persist checkpoint: %w", err)

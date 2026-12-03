@@ -258,7 +258,15 @@ func (s *SQLiteStore) saveTestStartIfNoDeploymentLease(test *TestRecord, executi
 	if lease.Active && !authorized {
 		return ErrDeploymentLeaseActive
 	}
+	var fencedSlot int
+	hasFencedSlot := false
 	if requireExecutionLease {
+		var slotErr error
+		fencedSlot, slotErr = resolveFencedExecutionSlot(executionLeaseName)
+		if slotErr != nil {
+			return errExecutionLeaseNotHeld
+		}
+		hasFencedSlot = true
 		var held bool
 		if test.ExecutionGeneration > 0 {
 			// The generation stamped below must be the lease's real term.
@@ -346,15 +354,30 @@ func (s *SQLiteStore) saveTestStartIfNoDeploymentLease(test *TestRecord, executi
 			return err
 		}
 	}
-	if err := s.writePreparedTestWithExecutor(tx, test, preparedArgs); err != nil {
-		return err
+	if hasFencedSlot {
+		if err := s.writePreparedTestForExecutionSlotWithExecutor(tx, test, preparedArgs, &fencedSlot); err != nil {
+			return err
+		}
+	} else {
+		if err := s.writePreparedTestWithExecutor(tx, test, preparedArgs); err != nil {
+			return err
+		}
 	}
 	if requireExecutionLease && test.ExecutionGeneration > 0 {
 		// The full-row write never touches this column; only Start and adoption
 		// record which execution term runs the row, and only forward.
-		if _, err := tx.Exec(`UPDATE tests SET execution_generation = ? WHERE id = ? AND COALESCE(execution_generation, 0) <= ?`,
-			int64(test.ExecutionGeneration), test.ID, int64(test.ExecutionGeneration)); err != nil {
+		res, err := tx.Exec(`UPDATE tests SET execution_generation = ? WHERE id = ? AND execution_slot = ? AND COALESCE(execution_generation, 0) <= ?`,
+			int64(test.ExecutionGeneration), test.ID, fencedSlot, int64(test.ExecutionGeneration))
+		if err != nil {
 			return fmt.Errorf("record start execution generation: %w", err)
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("record start execution generation rows affected: %w", err)
+		}
+		if affected != 1 {
+			return fmt.Errorf("%w: start execution generation stamp matched %d rows for test %q on slot %d",
+				errExecutionLeaseNotHeld, affected, test.ID, fencedSlot)
 		}
 	}
 	// Read the exact CASE winner while the same transaction owns the test row.

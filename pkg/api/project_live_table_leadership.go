@@ -8,11 +8,16 @@ import (
 	"github.com/google/uuid"
 )
 
+var errProjectLiveTablesPrimaryOnly = errors.New("project live tables are hosted on primary controller slot 0 in this release")
+
 // Project persistence always uses a real database lease. Single-controller
 // deployments use a separate coordinator without changing run HA admission or
 // enabling controller continuation. Old run attachments retain their old term
 // and fail closed when the local coordinator reacquires another epoch.
 func (tr *TestRunner) captureProjectLiveTableTerm() (executionLeaseTerm, error) {
+	if tr != nil && tr.runnerExecutionSlot() != 0 {
+		return executionLeaseTerm{}, errProjectLiveTablesPrimaryOnly
+	}
 	if tr.durableExecutionFence {
 		return tr.captureExecutionLeaseTerm()
 	}

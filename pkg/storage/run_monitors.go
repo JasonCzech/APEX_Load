@@ -38,7 +38,13 @@ func (s *SQLiteStore) SaveTestWithRunMonitors(test *TestRecord, leaseName, lease
 		return false, err
 	}
 	defer tx.Rollback()
+	var expectedSlot *int
 	if leaseName != "" {
+		slot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return false, nil
+		}
+		expectedSlot = &slot
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, leaseOwner)
 		if err != nil || !held {
 			return false, err
@@ -47,7 +53,10 @@ func (s *SQLiteStore) SaveTestWithRunMonitors(test *TestRecord, leaseName, lease
 	if _, err = lockProjectForOwnedMutation(tx, test.ProjectID); err != nil {
 		return false, err
 	}
-	if err = s.saveTestWithExecutor(tx, test); err != nil {
+	if err = s.saveTestForExecutionSlotWithExecutor(tx, test, expectedSlot); err != nil {
+		if errors.Is(err, errExecutionLeaseNotHeld) {
+			return false, nil
+		}
 		return false, err
 	}
 	if (test.Status == "RUNNING" || test.Status == "PAUSED") && test.StartedAt != nil {

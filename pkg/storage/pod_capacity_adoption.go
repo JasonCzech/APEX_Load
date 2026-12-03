@@ -15,6 +15,10 @@ func (s *SQLiteStore) AdoptPodCapacity(expected []PodCapacityReservation, leaseN
 	if len(expected) == 0 {
 		return errors.New("empty capacity adoption")
 	}
+	fencedSlot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil {
+		return errors.New("pod reservation execution slot fenced")
+	}
 	tx, err := s.beginExecutionLeaseTermTransaction(leaseName, owner, generation)
 	if err != nil {
 		return err
@@ -25,6 +29,11 @@ func (s *SQLiteStore) AdoptPodCapacity(expected []PodCapacityReservation, leaseN
 	defer tx.Rollback()
 	if err := acquireCapacitySettingsFence(tx, time.Now()); err != nil {
 		return err
+	}
+	if exists, matched, slotErr := testMatchesExecutionSlotTx(tx, expected[0].TestID, fencedSlot); slotErr != nil {
+		return slotErr
+	} else if (exists && !matched) || (!exists && fencedSlot != 0) {
+		return errors.New("pod reservation execution slot fenced")
 	}
 	seen := map[string]bool{}
 	for _, before := range expected {

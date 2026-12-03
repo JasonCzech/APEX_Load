@@ -212,7 +212,13 @@ func (s *SQLiteStore) saveArchiveFinalizationJobIfOrphan(job *ArchiveFinalizatio
 		return false, err
 	}
 	defer tx.Rollback()
+	var expectedSlot *int
 	if lease != "" {
+		slot, slotErr := resolveFencedExecutionSlot(lease)
+		if slotErr != nil {
+			return false, nil
+		}
+		expectedSlot = &slot
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, lease, owner)
 		if err != nil || !held {
 			return false, err
@@ -221,7 +227,7 @@ func (s *SQLiteStore) saveArchiveFinalizationJobIfOrphan(job *ArchiveFinalizatio
 	if err := keyShareOwningProjectFirst(tx, job.ProjectID); err != nil {
 		return false, err
 	}
-	projectQuery := `SELECT project_id, start_time, end_time, status, COALESCE(initial_provenance_json, ''), COALESCE(execution_generation, 0) FROM tests WHERE id = ?`
+	projectQuery := `SELECT project_id, start_time, end_time, status, COALESCE(initial_provenance_json, ''), COALESCE(execution_generation, 0), execution_slot FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		projectQuery += ` FOR UPDATE`
 	}
@@ -229,11 +235,15 @@ func (s *SQLiteStore) saveArchiveFinalizationJobIfOrphan(job *ArchiveFinalizatio
 	var durableStart time.Time
 	var durableEnd sql.NullTime
 	var durableExecutionGeneration uint64
-	if err := tx.QueryRow(projectQuery, job.TestID).Scan(&projectID, &durableStart, &durableEnd, &durableStatus, &initialProvenance, &durableExecutionGeneration); err != nil {
+	var currentSlot int
+	if err := tx.QueryRow(projectQuery, job.TestID).Scan(&projectID, &durableStart, &durableEnd, &durableStatus, &initialProvenance, &durableExecutionGeneration, &currentSlot); err != nil {
 		if status != "" && errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
 		return false, err
+	}
+	if expectedSlot != nil && currentSlot != *expectedSlot {
+		return false, nil
 	}
 	if status != "" {
 		incarnation, err := testRunIncarnationJSON(initialProvenance)
@@ -551,7 +561,13 @@ func (s *SQLiteStore) completeArchiveFinalization(testID string, intentToken str
 		return false, err
 	}
 	defer tx.Rollback()
+	var expectedSlot *int
 	if identity != nil && identity.LeaseName != "" {
+		slot, slotErr := resolveFencedExecutionSlot(identity.LeaseName)
+		if slotErr != nil {
+			return false, nil
+		}
+		expectedSlot = &slot
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, identity.LeaseName, identity.LeaseOwner)
 		if err != nil || !held {
 			return false, err
@@ -560,7 +576,7 @@ func (s *SQLiteStore) completeArchiveFinalization(testID string, intentToken str
 	if err := keyShareRunProjectFirst(tx, testID); err != nil {
 		return false, err
 	}
-	testQuery := `SELECT project_id, start_time, end_time, status, COALESCE(initial_provenance_json, ''), COALESCE(execution_generation, 0) FROM tests WHERE id = ?`
+	testQuery := `SELECT project_id, start_time, end_time, status, COALESCE(initial_provenance_json, ''), COALESCE(execution_generation, 0), execution_slot FROM tests WHERE id = ?`
 	jobQuery := `SELECT COALESCE(intent_token, ''), project_id, archive_record_json FROM archive_finalization_jobs WHERE test_id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		testQuery += ` FOR UPDATE`
@@ -570,10 +586,14 @@ func (s *SQLiteStore) completeArchiveFinalization(testID string, intentToken str
 	var durableStart time.Time
 	var durableEnd sql.NullTime
 	var durableExecutionGeneration uint64
-	if err := tx.QueryRow(testQuery, testID).Scan(&durableProjectID, &durableStart, &durableEnd, &durableStatus, &initialProvenance, &durableExecutionGeneration); errors.Is(err, sql.ErrNoRows) {
+	var currentSlot int
+	if err := tx.QueryRow(testQuery, testID).Scan(&durableProjectID, &durableStart, &durableEnd, &durableStatus, &initialProvenance, &durableExecutionGeneration, &currentSlot); errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	} else if err != nil {
 		return false, err
+	}
+	if expectedSlot != nil && currentSlot != *expectedSlot {
+		return false, nil
 	}
 	if identity != nil {
 		incarnation, err := testRunIncarnationJSON(initialProvenance)

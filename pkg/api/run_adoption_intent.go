@@ -277,7 +277,7 @@ func (tr *TestRunner) advanceAdoptedRunExecutionGeneration(test *ManagedTest, ge
 	var advanced bool
 	err := tr.trackDurableWrite(func() error {
 		var writeErr error
-		advanced, writeErr = store.AdvanceTestExecutionGenerationIfLeaseTermHeld(test.ID, executionLeaseName, owner, generation)
+		advanced, writeErr = store.AdvanceTestExecutionGenerationIfLeaseTermHeld(test.ID, tr.executionLeaseName(), owner, generation)
 		return writeErr
 	})
 	if err != nil {
@@ -308,7 +308,7 @@ func (tr *TestRunner) persistRunAdoptionIntent(test *ManagedTest, expected strin
 	var result storage.TestStatusTransitionResult
 	err = tr.trackDurableWrite(func() error {
 		var writeErr error
-		result, writeErr = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(test.ID, expected, string(encoded), executionLeaseName, owner)
+		result, writeErr = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(test.ID, expected, string(encoded), tr.executionLeaseName(), owner)
 		return writeErr
 	})
 	if err != nil {
@@ -379,7 +379,7 @@ func (tr *TestRunner) persistRunAdoptionStoppedTarget(test *ManagedTest, target 
 	var result storage.TestStatusTransitionResult
 	if err := tr.trackDurableWrite(func() error {
 		var writeErr error
-		result, writeErr = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(test.ID, raw, string(encoded), executionLeaseName, owner)
+		result, writeErr = store.CompareAndSwapTestContinuityCheckpointIfLeaseHeld(test.ID, raw, string(encoded), tr.executionLeaseName(), owner)
 		return writeErr
 	}); err != nil {
 		return err

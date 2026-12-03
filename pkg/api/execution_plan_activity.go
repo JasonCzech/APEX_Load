@@ -678,6 +678,9 @@ func (tr *TestRunner) StopExecutionPlanRun(planID, runID string, actor testCreat
 	if !tr.isExecutionLeader() {
 		return nil, errNotExecutionLeader
 	}
+	if tr.runnerExecutionSlot() != 0 {
+		return nil, errPrimarySlotRequired
+	}
 	if tr.execPlanRunStore == nil {
 		return nil, errors.New("execution-plan run storage is not configured")
 	}

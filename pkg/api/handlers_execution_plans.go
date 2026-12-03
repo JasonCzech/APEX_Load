@@ -39,15 +39,22 @@ func validExecutionRunMode(mode string) bool {
 // release or application removed meanwhile) answers 409 (writeError,
 // storage.ErrReferenceConflict).
 //
-// OpenAPI-Responses: 409
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleCreateExecutionPlan(w http.ResponseWriter, r *http.Request) {
 	service := s.executionPlanDomainService()
 	if !service.StorageConfigured() {
 		writeError(w, http.StatusServiceUnavailable, "storage is not configured")
 		return
 	}
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	fence, err := service.CaptureMutationFence()
 	if err != nil {
+		if errors.Is(err, errPrimarySlotRequired) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		writeNotExecutionLeader(w, "", nil)
 		return
 	}
@@ -86,6 +93,10 @@ func (s *Server) handleCreateExecutionPlan(w http.ResponseWriter, r *http.Reques
 	if err := service.Create(&plan, fence); err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
 			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errPrimarySlotRequired) {
+			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
 		if writeScenarioDeletedConflict(w, err) || writeTimeslotRefusal(w, err) {
@@ -151,15 +162,22 @@ func (s *Server) handleGetExecutionPlan(w http.ResponseWriter, r *http.Request) 
 // release or application removed meanwhile) answers 409 (writeError,
 // storage.ErrReferenceConflict).
 //
-// OpenAPI-Responses: 409
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleUpdateExecutionPlan(w http.ResponseWriter, r *http.Request) {
 	service := s.executionPlanDomainService()
 	if !service.StorageConfigured() {
 		writeError(w, http.StatusServiceUnavailable, "storage is not configured")
 		return
 	}
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	fence, err := service.CaptureMutationFence()
 	if err != nil {
+		if errors.Is(err, errPrimarySlotRequired) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		writeNotExecutionLeader(w, "", nil)
 		return
 	}
@@ -217,6 +235,10 @@ func (s *Server) handleUpdateExecutionPlan(w http.ResponseWriter, r *http.Reques
 			writeNotExecutionLeader(w, "", err)
 			return
 		}
+		if errors.Is(err, errPrimarySlotRequired) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		if errors.Is(err, errExecutionPlanRevisionConflict) {
 			writeError(w, http.StatusConflict, "execution plan was modified by another request; reload and retry")
 			return
@@ -231,14 +253,22 @@ func (s *Server) handleUpdateExecutionPlan(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, req)
 }
 
+// OpenAPI-Responses: 409, 503
 func (s *Server) handleDeleteExecutionPlan(w http.ResponseWriter, r *http.Request) {
 	service := s.executionPlanDomainService()
 	if !service.StorageConfigured() {
 		writeError(w, http.StatusServiceUnavailable, "storage is not configured")
 		return
 	}
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	fence, err := service.CaptureMutationFence()
 	if err != nil {
+		if errors.Is(err, errPrimarySlotRequired) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		writeNotExecutionLeader(w, "", nil)
 		return
 	}
@@ -247,6 +277,10 @@ func (s *Server) handleDeleteExecutionPlan(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
 			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errPrimarySlotRequired) {
+			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -326,6 +360,9 @@ func (tr *TestRunner) materializeAndRunExecutionPlan(plan *storage.ExecutionPlan
 // variant. A non-empty runIDOverride is anchored before test side effects and is
 // reused on occurrence replay after a controller crash.
 func (tr *TestRunner) materializeAndRunExecutionPlanWithRunID(plan *storage.ExecutionPlan, attribSubject, attribDisplayName, runNameOverride, runIDOverride string, actors ...testCreationActor) (*ExecutionPlanMaterializeResult, error) {
+	if tr != nil && tr.runnerExecutionSlot() != 0 {
+		return nil, errPrimarySlotRequired
+	}
 	leaseTerm, err := tr.captureExecutionLeaseTerm()
 	if err != nil {
 		return nil, err
@@ -1253,7 +1290,7 @@ func (s *Server) handleMaterializeAndRunExecutionPlan(w http.ResponseWriter, r *
 	// records, creates/starts tests, broadcasts lifecycle events). On an HA
 	// follower it must return 503 like every other execution-mutating handler,
 	// rather than persisting a junk run and emitting misleading WebSocket events.
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	service := s.executionPlanDomainService()
@@ -1277,6 +1314,10 @@ func (s *Server) handleMaterializeAndRunExecutionPlan(w http.ResponseWriter, r *
 	if err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
 			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errPrimarySlotRequired) {
+			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
 		if errors.Is(err, errExecutionPlanRunPersistence) {
@@ -1355,7 +1396,7 @@ func (s *Server) handleListExecutionPlanRuns(w http.ResponseWriter, r *http.Requ
 // handleStopExecutionPlanRun stops a plan run: entries not started yet are
 // skipped and the runs it started are stopped.
 func (s *Server) handleStopExecutionPlanRun(w http.ResponseWriter, r *http.Request) {
-	if !s.requireExecutionLeader(w) {
+	if !s.requirePrimaryExecutionLeader(w) {
 		return
 	}
 	service := s.executionPlanDomainService()
@@ -1373,6 +1414,9 @@ func (s *Server) handleStopExecutionPlanRun(w http.ResponseWriter, r *http.Reque
 	switch {
 	case errors.Is(err, errNotExecutionLeader):
 		writeNotExecutionLeader(w, "", err)
+		return
+	case errors.Is(err, errPrimarySlotRequired):
+		writeError(w, http.StatusConflict, err.Error())
 		return
 	case errors.Is(err, errExecutionPlanRunNotFound), errors.Is(err, sql.ErrNoRows):
 		writeError(w, http.StatusNotFound, "execution plan run not found")

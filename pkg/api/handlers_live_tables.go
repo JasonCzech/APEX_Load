@@ -447,6 +447,10 @@ func (s *Server) handleFinalizeLiveTable(w http.ResponseWriter, r *http.Request)
 		writeError(w, 409, "live table output can be saved only after the run stops")
 		return
 	}
+	if s.runner.leadership != nil && test.executionSlot != s.runner.runnerExecutionSlot() {
+		writeError(w, http.StatusConflict, errWrongExecutionSlot.Error())
+		return
+	}
 	if !s.requireDomainFeatureForProject(w, test.ProjectID, "data.live_tables") {
 		return
 	}
@@ -507,7 +511,7 @@ func (s *Server) handleFinalizeLiveTable(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if term.valid() {
-		if err := state.ClaimLiveTable(r.Context(), id, liveStorageTerm(term)); err != nil {
+		if err := state.ClaimLiveTable(r.Context(), id, s.runner.liveStorageTerm(term)); err != nil {
 			writeError(w, 409, "live table owner changed")
 			return
 		}
@@ -533,7 +537,7 @@ func (s *Server) handleFinalizeLiveTable(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if err != nil || result == nil || result.State != "complete" {
-		result, err = seedStore.FinalizeLiveTable(r.Context(), input, liveStorageTerm(term))
+		result, err = seedStore.FinalizeLiveTable(r.Context(), input, s.runner.liveStorageTerm(term))
 	}
 	if err != nil {
 		_ = s.completeRequiredAuditOperation(r, audit, "live_table.finalize", "failed", "conflict", "live_table", id, test.ProjectID, nil)

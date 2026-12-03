@@ -67,7 +67,7 @@ func (tr *TestRunner) recoverSequentialExecutionPlanRuns() error {
 }
 
 func (tr *TestRunner) recoverSequentialExecutionPlanRunsWithTerm(leaseTerm executionLeaseTerm) error {
-	if tr == nil || tr.execPlanRunStore == nil {
+	if tr == nil || tr.execPlanRunStore == nil || tr.runnerExecutionSlot() != 0 {
 		return nil
 	}
 	if !tr.holdsExecutionLeadership() || !tr.executionLeaseTermCurrent(leaseTerm) {

@@ -335,6 +335,7 @@ type distributedExecutionBackend struct {
 	runSupervisionRenew   time.Duration
 	ensureRunCapacity     func(context.Context, *ManagedTest) error
 	releaseRunCapacity    func(*ManagedTest, bool)
+	executionSlot         func() int
 	// clockProbeInterval re-measures generator clocks during a run; zero
 	// means clockProbeInterval() (30 s by default). Tests shorten it before
 	// starting a run.
@@ -1894,7 +1895,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 	if len(podClaims) > 0 {
 		store := tr.testStore.(podCapacityStore)
 		for _, claim := range podClaims {
-			_ = tr.transitionPodLedger(store, claim.Target, claim.TestID, claim.Incarnation, claim.ReservationID, "committed", executionLeaseName, executionLeaseOwnerID, executionGeneration)
+			_ = tr.transitionPodLedger(store, claim.Target, claim.TestID, claim.Incarnation, claim.ReservationID, "committed", tr.executionLeaseName(), executionLeaseOwnerID, executionGeneration)
 		}
 		go func() {
 			<-remoteLifecycleCtx.Done()

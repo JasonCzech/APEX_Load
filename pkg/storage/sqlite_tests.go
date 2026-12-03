@@ -62,6 +62,13 @@ func (s *SQLiteStore) CreateTestIfAbsentIfLeaseHeld(test *TestRecord, leaseName,
 	if test == nil {
 		return false, fmt.Errorf("test is required")
 	}
+	slot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil {
+		return false, nil
+	}
+	if slot != 0 {
+		return false, nil
+	}
 	committed := false
 	defer keepScenarioIDUnlessCommitted(test, &committed)()
 	created, err := s.withLeaseOwnerTx(leaseName, leaseOwnerID, func(tx *storeTx) (bool, error) {
@@ -74,6 +81,13 @@ func (s *SQLiteStore) CreateTestIfAbsentIfLeaseHeld(test *TestRecord, leaseName,
 func (s *SQLiteStore) CreateTestIfAbsentIfLeaseTermHeld(test *TestRecord, leaseName, leaseOwnerID string, leaseGeneration uint64) (bool, error) {
 	if test == nil {
 		return false, fmt.Errorf("test is required")
+	}
+	slot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil {
+		return false, nil
+	}
+	if slot != 0 {
+		return false, nil
 	}
 	committed := false
 	defer keepScenarioIDUnlessCommitted(test, &committed)()
@@ -96,6 +110,10 @@ const (
 )
 
 func (s *SQLiteStore) saveTestWithExecutor(executor testSaveExecutor, test *TestRecord) error {
+	return s.saveTestForExecutionSlotWithExecutor(executor, test, nil)
+}
+
+func (s *SQLiteStore) saveTestForExecutionSlotWithExecutor(executor testSaveExecutor, test *TestRecord, expectedSlot *int) error {
 	// Normalize and validate first: placement reads the normalized fields.
 	if _, err := prepareTestSaveArgs(test); err != nil {
 		return err
@@ -108,7 +126,7 @@ func (s *SQLiteStore) saveTestWithExecutor(executor testSaveExecutor, test *Test
 	if err != nil {
 		return err
 	}
-	return s.writePreparedTestWithExecutor(executor, test, args)
+	return s.writePreparedTestForExecutionSlotWithExecutor(executor, test, args, expectedSlot)
 }
 
 // validateTestSavePlacement acquires every tenant/content row needed by the
@@ -148,9 +166,23 @@ func (s *SQLiteStore) validateExistingTestStartPlacement(executor testSaveExecut
 // without the matching create/update or existing-start placement validator in
 // the same transaction.
 func (s *SQLiteStore) writePreparedTestWithExecutor(executor testSaveExecutor, test *TestRecord, args []any) error {
+	return s.writePreparedTestForExecutionSlotWithExecutor(executor, test, args, nil)
+}
+
+func (s *SQLiteStore) writePreparedTestForExecutionSlotWithExecutor(executor testSaveExecutor, test *TestRecord, args []any, expectedSlot *int) error {
 	allowMaterializedPrelaunchAbort := false
 	terminal := isTerminalRunStatus(test.Status)
 	previousStatus := ""
+	if expectedSlot != nil && *expectedSlot != 0 {
+		var existingSlot int
+		err := executor.QueryRow(`SELECT execution_slot FROM tests WHERE id = ?`, test.ID).Scan(&existingSlot)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && existingSlot != *expectedSlot) {
+			return errExecutionLeaseNotHeld
+		}
+		if err != nil {
+			return fmt.Errorf("verify test execution slot before write: %w", err)
+		}
+	}
 	if terminal {
 		err := executor.QueryRow(`SELECT COALESCE(status, '') FROM tests WHERE id = ?`, test.ID).Scan(&previousStatus)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -163,8 +195,13 @@ func (s *SQLiteStore) writePreparedTestWithExecutor(executor testSaveExecutor, t
 			  VALUES (` + testRowPlaceholders + `)
 			  ON CONFLICT(id) DO UPDATE SET ` + testRowFromExcluded + `
 			  WHERE tests.project_id=excluded.project_id`
+	execArgs := args
+	if expectedSlot != nil {
+		query += ` AND tests.execution_slot = ?`
+		execArgs = append(append([]any(nil), args...), *expectedSlot)
+	}
 
-	result, err := executor.Exec(query, args...)
+	result, err := executor.Exec(query, execArgs...)
 	if err != nil {
 		return err
 	}
@@ -173,6 +210,12 @@ func (s *SQLiteStore) writePreparedTestWithExecutor(executor testSaveExecutor, t
 		return err
 	}
 	if affected != 1 {
+		if expectedSlot != nil {
+			var existingSlot int
+			if scanErr := executor.QueryRow(`SELECT execution_slot FROM tests WHERE id = ?`, test.ID).Scan(&existingSlot); scanErr == nil && existingSlot != *expectedSlot {
+				return errExecutionLeaseNotHeld
+			}
+		}
 		return fmt.Errorf("test %q project ownership changed concurrently", test.ID)
 	}
 	// A full-row save that moves the run to a terminal status (a pre-start
@@ -611,10 +654,17 @@ func (s *SQLiteStore) SaveTestIfLeaseHeld(test *TestRecord, leaseName, leaseOwne
 	if test == nil {
 		return false, fmt.Errorf("test is required")
 	}
+	slot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil {
+		return false, nil
+	}
 	committed := false
 	defer keepScenarioIDUnlessCommitted(test, &committed)()
 	saved, err := s.withLeaseOwnerTx(leaseName, leaseOwnerID, func(tx *storeTx) (bool, error) {
-		if err := s.saveTestWithExecutor(tx, test); err != nil {
+		if err := s.saveTestForExecutionSlotWithExecutor(tx, test, &slot); err != nil {
+			if errors.Is(err, errExecutionLeaseNotHeld) {
+				return false, nil
+			}
 			return false, err
 		}
 		return true, nil
@@ -627,18 +677,34 @@ func (s *SQLiteStore) SaveTestIfLeaseHeld(test *TestRecord, leaseName, leaseOwne
 // It deliberately avoids a full-row UPSERT so a startup callback cannot replay
 // stale lifecycle/configuration fields over concurrent control-plane updates.
 func (s *SQLiteStore) SaveTestInitialProvenance(id, projectID string, provenance any) (bool, error) {
-	return saveTestInitialProvenanceWithExecutor(s.db, id, projectID, provenance)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	saved, err := saveTestInitialProvenanceWithExecutor(tx, id, projectID, provenance, nil)
+	if err != nil || !saved {
+		return saved, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // SaveTestInitialProvenanceIfLeaseHeld combines the targeted write and HA
 // execution-lease check in one transaction.
 func (s *SQLiteStore) SaveTestInitialProvenanceIfLeaseHeld(id, projectID string, provenance any, leaseName, leaseOwnerID string) (bool, error) {
+	slot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil {
+		return false, slotErr
+	}
 	return s.withLeaseOwnerTx(leaseName, leaseOwnerID, func(tx *storeTx) (bool, error) {
-		return saveTestInitialProvenanceWithExecutor(tx, id, projectID, provenance)
+		return saveTestInitialProvenanceWithExecutor(tx, id, projectID, provenance, &slot)
 	})
 }
 
-func saveTestInitialProvenanceWithExecutor(executor testSaveExecutor, id, projectID string, provenance any) (bool, error) {
+func saveTestInitialProvenanceWithExecutor(executor testSaveExecutor, id, projectID string, provenance any, expectedSlot *int) (bool, error) {
 	id = strings.TrimSpace(id)
 	if id == "" || provenance == nil {
 		return false, errors.New("test id and initial provenance are required")
@@ -647,10 +713,16 @@ func saveTestInitialProvenanceWithExecutor(executor testSaveExecutor, id, projec
 	if err != nil {
 		return false, err
 	}
-	result, err := executor.Exec(`UPDATE tests SET initial_provenance_json = CASE
+	query := `UPDATE tests SET initial_provenance_json = CASE
 		WHEN initial_provenance_json IS NULL OR TRIM(initial_provenance_json) IN ('', 'null') THEN ?
 		ELSE initial_provenance_json END
-		WHERE id = ? AND project_id = ?`, encoded, id, normalizeProjectID(projectID))
+		WHERE id = ? AND project_id = ?`
+	args := []any{encoded, id, normalizeProjectID(projectID)}
+	if expectedSlot != nil {
+		query += ` AND execution_slot = ?`
+		args = append(args, *expectedSlot)
+	}
+	result, err := executor.Exec(query, args...)
 	if err != nil {
 		return false, err
 	}
@@ -670,7 +742,7 @@ func (s *SQLiteStore) RepairTestRuntimeSnapshot(id, projectID, materializationKe
 		return false, err
 	}
 	defer tx.Rollback()
-	repaired, err := repairTestRuntimeSnapshotWithExecutor(tx, id, projectID, materializationKey, startTime, groups, runtimeSettings)
+	repaired, err := repairTestRuntimeSnapshotWithExecutor(tx, id, projectID, materializationKey, startTime, groups, runtimeSettings, nil)
 	if err != nil || !repaired {
 		return repaired, err
 	}
@@ -684,12 +756,16 @@ func (s *SQLiteStore) RepairTestRuntimeSnapshot(id, projectID, materializationKe
 // the execution-epoch fence. A standby or stale leader therefore cannot scrub a
 // replacement row or mutate the active leader's durable snapshot.
 func (s *SQLiteStore) RepairTestRuntimeSnapshotIfLeaseHeld(id, projectID, materializationKey string, startTime time.Time, groups, runtimeSettings any, leaseName, leaseOwnerID string) (bool, error) {
+	slot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil {
+		return false, slotErr
+	}
 	return s.withLeaseOwnerTx(leaseName, leaseOwnerID, func(tx *storeTx) (bool, error) {
-		return repairTestRuntimeSnapshotWithExecutor(tx, id, projectID, materializationKey, startTime, groups, runtimeSettings)
+		return repairTestRuntimeSnapshotWithExecutor(tx, id, projectID, materializationKey, startTime, groups, runtimeSettings, &slot)
 	})
 }
 
-func repairTestRuntimeSnapshotWithExecutor(executor testSaveExecutor, id, projectID, materializationKey string, startTime time.Time, groups, runtimeSettings any) (bool, error) {
+func repairTestRuntimeSnapshotWithExecutor(executor testSaveExecutor, id, projectID, materializationKey string, startTime time.Time, groups, runtimeSettings any, expectedSlot *int) (bool, error) {
 	id = strings.TrimSpace(id)
 	projectID = normalizeProjectID(projectID)
 	materializationKey = strings.TrimSpace(materializationKey)
@@ -704,14 +780,20 @@ func repairTestRuntimeSnapshotWithExecutor(executor testSaveExecutor, id, projec
 	if err != nil {
 		return false, err
 	}
-	result, err := executor.Exec(`
+	query := `
 		UPDATE tests
 		SET groups_json = ?, runtime_settings_json = ?
 		WHERE id = ?
 		  AND project_id = ?
 		  AND COALESCE(materialization_key, '') = ?
 		  AND start_time = ?
-	`, groupsJSON, runtimeSettingsJSON, id, projectID, materializationKey, startTime)
+	`
+	args := []any{groupsJSON, runtimeSettingsJSON, id, projectID, materializationKey, startTime}
+	if expectedSlot != nil {
+		query += ` AND execution_slot = ?`
+		args = append(args, *expectedSlot)
+	}
+	result, err := executor.Exec(query, args...)
 	if err != nil {
 		return false, err
 	}
@@ -731,7 +813,7 @@ func (s *SQLiteStore) UpdateTestVUserScale(update TestVUserScaleUpdate) (bool, e
 		return false, err
 	}
 	defer tx.Rollback()
-	updated, err := updateTestVUserScaleWithExecutor(tx, update)
+	updated, err := updateTestVUserScaleWithExecutor(tx, update, nil)
 	if err != nil || !updated {
 		return updated, err
 	}
@@ -745,12 +827,16 @@ func (s *SQLiteStore) UpdateTestVUserScale(update TestVUserScaleUpdate) (bool, e
 // UpdateTestVUserScale. A controller that has lost the execution epoch can no
 // longer publish workload changes for a run it used to own.
 func (s *SQLiteStore) UpdateTestVUserScaleIfLeaseHeld(update TestVUserScaleUpdate, leaseName, leaseOwnerID string) (bool, error) {
+	slot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil {
+		return false, slotErr
+	}
 	return s.withLeaseOwnerTx(leaseName, leaseOwnerID, func(tx *storeTx) (bool, error) {
-		return updateTestVUserScaleWithExecutor(tx, update)
+		return updateTestVUserScaleWithExecutor(tx, update, &slot)
 	})
 }
 
-func updateTestVUserScaleWithExecutor(executor testSaveExecutor, update TestVUserScaleUpdate) (bool, error) {
+func updateTestVUserScaleWithExecutor(executor testSaveExecutor, update TestVUserScaleUpdate, expectedSlot *int) (bool, error) {
 	id := strings.TrimSpace(update.ID)
 	if id == "" {
 		return false, errors.New("test id is required for a VUser scale update")
@@ -762,11 +848,17 @@ func updateTestVUserScaleWithExecutor(executor testSaveExecutor, update TestVUse
 	if err != nil {
 		return false, err
 	}
-	result, err := executor.Exec(`
+	query := `
 		UPDATE tests
 		SET total_vusers = ?, groups_json = ?
 		WHERE id = ?
-	`, update.TotalVUsers, groupsJSON, id)
+	`
+	args := []any{update.TotalVUsers, groupsJSON, id}
+	if expectedSlot != nil {
+		query += ` AND execution_slot = ?`
+		args = append(args, *expectedSlot)
+	}
+	result, err := executor.Exec(query, args...)
 	if err != nil {
 		return false, err
 	}
@@ -899,7 +991,7 @@ func (s *SQLiteStore) ListTestCapacityBindings(testIDs []string) ([]TestCapacity
 }
 
 func testSelectColumns() string {
-	return `SELECT id, COALESCE(ref_key, ''), COALESCE(materialization_key, ''), name, status, COALESCE(application_id, ''), COALESCE(release_id, ''), COALESCE(scenario_id, ''), project_id, folder_id, COALESCE(scenario_mode, ''), COALESCE(termination_mode, 'duration'), COALESCE(shakeout_enabled, 0), COALESCE(resource_baseline_enabled, 0), COALESCE(start_delay, ''), COALESCE(assignment_json, ''), total_vusers, duration_ns, start_time, scheduled_start_at, started_at, pending_since, paused_at, COALESCE(cumulative_pause_ns, 0), capacity_window_start_at, capacity_window_end_at, COALESCE(baseline_pinned, 0), baseline_pinned_at, end_time, error, COALESCE(created_by_subject, ''), COALESCE(created_by_display_name, ''), COALESCE(started_by_subject, ''), COALESCE(started_by_display_name, ''), COALESCE(stopped_by_subject, ''), COALESCE(stopped_by_display_name, ''), groups_json, COALESCE(data_pools_json, ''), COALESCE(runtime_settings_json, ''), COALESCE(goal_config_json, ''), COALESCE(traffic_profile_json, ''), COALESCE(elk_capture_json, ''), COALESCE(dynatrace_capture_json, ''), COALESCE(start_authorization_json, ''), COALESCE(execution_plan_approval_json, ''), COALESCE(execution_plan_json, ''), COALESCE(initial_provenance_json, ''), timeslot_id, COALESCE(continuity_checkpoint_json, ''), COALESCE(monitor_bindings_json,''), COALESCE(trace_context_json, ''), COALESCE(joint_evidence_json, ''), COALESCE(analysis_policy_selections_json, ''), COALESCE(execution_generation, 0), COALESCE(telemetry_acceptance_policy_id, ''), COALESCE(telemetry_budget_policy_id, ''), COALESCE(scenario_auto_assigned, 0), COALESCE(terminal_summary_json, '')`
+	return `SELECT id, COALESCE(ref_key, ''), COALESCE(materialization_key, ''), name, status, COALESCE(application_id, ''), COALESCE(release_id, ''), COALESCE(scenario_id, ''), project_id, folder_id, COALESCE(scenario_mode, ''), COALESCE(termination_mode, 'duration'), COALESCE(shakeout_enabled, 0), COALESCE(resource_baseline_enabled, 0), COALESCE(start_delay, ''), COALESCE(assignment_json, ''), total_vusers, duration_ns, start_time, scheduled_start_at, started_at, pending_since, paused_at, COALESCE(cumulative_pause_ns, 0), capacity_window_start_at, capacity_window_end_at, COALESCE(baseline_pinned, 0), baseline_pinned_at, end_time, error, COALESCE(created_by_subject, ''), COALESCE(created_by_display_name, ''), COALESCE(started_by_subject, ''), COALESCE(started_by_display_name, ''), COALESCE(stopped_by_subject, ''), COALESCE(stopped_by_display_name, ''), groups_json, COALESCE(data_pools_json, ''), COALESCE(runtime_settings_json, ''), COALESCE(goal_config_json, ''), COALESCE(traffic_profile_json, ''), COALESCE(elk_capture_json, ''), COALESCE(dynatrace_capture_json, ''), COALESCE(start_authorization_json, ''), COALESCE(execution_plan_approval_json, ''), COALESCE(execution_plan_json, ''), COALESCE(initial_provenance_json, ''), timeslot_id, COALESCE(continuity_checkpoint_json, ''), COALESCE(monitor_bindings_json,''), COALESCE(trace_context_json, ''), COALESCE(joint_evidence_json, ''), COALESCE(analysis_policy_selections_json, ''), COALESCE(execution_generation, 0), COALESCE(execution_slot, 0), COALESCE(telemetry_acceptance_policy_id, ''), COALESCE(telemetry_budget_policy_id, ''), COALESCE(scenario_auto_assigned, 0), COALESCE(terminal_summary_json, '')`
 }
 
 // rowScanner abstracts *sql.Row and *sql.Rows so scan helpers work with both
@@ -914,7 +1006,7 @@ func scanTest(scanner rowScanner) (TestRecord, error) {
 	var test TestRecord
 	var groupsJSON, dataPoolsJSON, assignmentJSON, runtimeSettingsJSON, goalConfigJSON, trafficProfileJSON, elkCaptureJSON, dynatraceCaptureJSON, startAuthorizationJSON, executionPlanApprovalJSON, executionPlanJSON, initialProvenanceJSON, monitorBindingsJSON, traceContextJSON, jointEvidenceJSON, analysisPolicySelectionsJSON string
 	var executionGeneration int64
-	if err := scanner.Scan(&test.ID, &test.RefKey, &test.MaterializationKey, &test.Name, &test.Status, &test.ApplicationID, &test.ReleaseID, &test.ScenarioID, &test.ProjectID, &test.FolderID, &test.ScenarioMode, &test.TerminationMode, &test.ScriptShakeout, &test.ResourceBaseline, &test.StartDelay, &assignmentJSON, &test.TotalVUsers, &test.Duration, &test.StartTime, &test.ScheduledStartAt, &test.StartedAt, &test.PendingSince, &test.PausedAt, &test.CumulativePause, &test.CapacityWindowStartAt, &test.CapacityWindowEndAt, &test.BaselinePinned, &test.BaselinePinnedAt, &test.EndTime, &test.Error, &test.CreatedBySubject, &test.CreatedByDisplayName, &test.StartedBySubject, &test.StartedByDisplayName, &test.StoppedBySubject, &test.StoppedByDisplayName, &groupsJSON, &dataPoolsJSON, &runtimeSettingsJSON, &goalConfigJSON, &trafficProfileJSON, &elkCaptureJSON, &dynatraceCaptureJSON, &startAuthorizationJSON, &executionPlanApprovalJSON, &executionPlanJSON, &initialProvenanceJSON, &test.TimeslotID, &test.ContinuityCheckpoint, &monitorBindingsJSON, &traceContextJSON, &jointEvidenceJSON, &analysisPolicySelectionsJSON, &executionGeneration, &test.TelemetryAcceptancePolicyID, &test.TelemetryBudgetPolicyID, &test.ScenarioAutoAssigned, &test.TerminalSummaryJSON); err != nil {
+	if err := scanner.Scan(&test.ID, &test.RefKey, &test.MaterializationKey, &test.Name, &test.Status, &test.ApplicationID, &test.ReleaseID, &test.ScenarioID, &test.ProjectID, &test.FolderID, &test.ScenarioMode, &test.TerminationMode, &test.ScriptShakeout, &test.ResourceBaseline, &test.StartDelay, &assignmentJSON, &test.TotalVUsers, &test.Duration, &test.StartTime, &test.ScheduledStartAt, &test.StartedAt, &test.PendingSince, &test.PausedAt, &test.CumulativePause, &test.CapacityWindowStartAt, &test.CapacityWindowEndAt, &test.BaselinePinned, &test.BaselinePinnedAt, &test.EndTime, &test.Error, &test.CreatedBySubject, &test.CreatedByDisplayName, &test.StartedBySubject, &test.StartedByDisplayName, &test.StoppedBySubject, &test.StoppedByDisplayName, &groupsJSON, &dataPoolsJSON, &runtimeSettingsJSON, &goalConfigJSON, &trafficProfileJSON, &elkCaptureJSON, &dynatraceCaptureJSON, &startAuthorizationJSON, &executionPlanApprovalJSON, &executionPlanJSON, &initialProvenanceJSON, &test.TimeslotID, &test.ContinuityCheckpoint, &monitorBindingsJSON, &traceContextJSON, &jointEvidenceJSON, &analysisPolicySelectionsJSON, &executionGeneration, &test.ExecutionSlot, &test.TelemetryAcceptancePolicyID, &test.TelemetryBudgetPolicyID, &test.ScenarioAutoAssigned, &test.TerminalSummaryJSON); err != nil {
 		return test, err
 	}
 	if executionGeneration > 0 {
@@ -1186,8 +1278,21 @@ func (s *SQLiteStore) UpdateTestStatusWithSummary(id string, status string, endT
 		return err
 	}
 	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
-	if _, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?`+summarySet+` WHERE id = ?`, joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id})...); err != nil {
+	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?`+summarySet+` WHERE id = ? AND execution_slot = 0`, joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id})...)
+	if err != nil {
 		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		var slot int
+		if err := tx.QueryRow(`SELECT COALESCE(execution_slot, 0) FROM tests WHERE id = ?`, id).Scan(&slot); err == nil && slot != 0 {
+			return fmt.Errorf("test %q belongs to execution slot %d and requires a slot-fenced status update", id, slot)
+		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 	}
 	if strings.EqualFold(strings.TrimSpace(status), "FAILED") {
 		failedAt := time.Time{}
@@ -1226,7 +1331,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveWithSummary(id string, status stri
 	}
 	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
 	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?`+summarySet+`
-		WHERE id = ? AND (status = ? OR status IN `+activeRunStatusIn+`)`, joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, status}, activeRunStatusArgs)...)
+		WHERE id = ? AND execution_slot = 0 AND (status = ? OR status IN `+activeRunStatusIn+`)`, joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, status}, activeRunStatusArgs)...)
 	if err != nil {
 		return "", err
 	}
@@ -1254,11 +1359,15 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveWithSummary(id string, status stri
 		return TestStatusTransitionUpdated, nil
 	}
 	var current string
-	if err := tx.QueryRow(`SELECT status FROM tests WHERE id = ?`, id).Scan(&current); err != nil {
+	var currentSlot int
+	if err := tx.QueryRow(`SELECT status, COALESCE(execution_slot, 0) FROM tests WHERE id = ?`, id).Scan(&current, &currentSlot); err != nil {
 		if err == sql.ErrNoRows {
 			return TestStatusTransitionMissing, nil
 		}
 		return "", err
+	}
+	if currentSlot != 0 {
+		return TestStatusTransitionFenced, nil
 	}
 	if current == status {
 		if strings.EqualFold(strings.TrimSpace(status), "FAILED") {
@@ -1310,7 +1419,8 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(i
 	if err := keyShareTerminalRunProjectFirst(tx, id, status); err != nil {
 		return "", err
 	}
-	result, err := updateMaterializationTestStatus(tx, id, materializationKey, status, endTime, errStr, summary)
+	slot0 := 0
+	result, err := updateMaterializationTestStatus(tx, id, materializationKey, status, endTime, errStr, summary, &slot0)
 	if err != nil {
 		return "", err
 	}
@@ -1339,19 +1449,25 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyWithSummary(i
 // sees Updated (PostgreSQL re-checks the predicate on the row the first
 // committed), and a call that read the row before the other's commit cannot
 // mistake it for its own transition.
-func updateMaterializationTestStatus(tx *storeTx, id, materializationKey, status string, endTime *time.Time, errStr, summary string) (TestStatusTransitionResult, error) {
+func updateMaterializationTestStatus(tx *storeTx, id, materializationKey, status string, endTime *time.Time, errStr, summary string, expectedSlot *int) (TestStatusTransitionResult, error) {
 	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
 	update := `UPDATE tests SET status = ?, end_time = ?, error = ?` + summarySet + `
 		WHERE id = ? AND TRIM(COALESCE(materialization_key, '')) = ?`
-	result, err := tx.Exec(update+` AND status IN `+activeRunStatusIn,
-		joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, materializationKey}, activeRunStatusArgs)...)
+	slotPredicate := ""
+	var slotArgs []any
+	if expectedSlot != nil {
+		slotPredicate = ` AND execution_slot = ?`
+		slotArgs = []any{*expectedSlot}
+	}
+	result, err := tx.Exec(update+slotPredicate+` AND status IN `+activeRunStatusIn,
+		joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, materializationKey}, slotArgs, activeRunStatusArgs)...)
 	if err != nil {
 		return "", err
 	}
 	if affected, err := result.RowsAffected(); err != nil || affected == 1 {
 		return TestStatusTransitionUpdated, err
 	}
-	result, err = tx.Exec(update+` AND status = ?`, joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, materializationKey, status})...)
+	result, err = tx.Exec(update+slotPredicate+` AND status = ?`, joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, materializationKey}, slotArgs, []any{status})...)
 	if err != nil {
 		return "", err
 	}
@@ -1380,6 +1496,10 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 	if materializationKey == "" || leaseName == "" || leaseOwnerID == "" || leaseGeneration == 0 {
 		return TestStatusTransitionFenced, nil
 	}
+	slot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil {
+		return TestStatusTransitionFenced, nil
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return "", err
@@ -1395,7 +1515,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 	if err := keyShareTerminalRunProjectFirst(tx, id, status); err != nil {
 		return "", err
 	}
-	result, err := updateMaterializationTestStatus(tx, id, materializationKey, status, endTime, errStr, summary)
+	result, err := updateMaterializationTestStatus(tx, id, materializationKey, status, endTime, errStr, summary, &slot)
 	if err != nil {
 		return "", err
 	}
@@ -1410,13 +1530,14 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 		return result, nil
 	}
 	var currentStatus, currentKey string
-	if err := tx.QueryRow(`SELECT status, COALESCE(materialization_key, '') FROM tests WHERE id = ?`, id).Scan(&currentStatus, &currentKey); err != nil {
+	var currentSlot int
+	if err := tx.QueryRow(`SELECT status, COALESCE(materialization_key, ''), execution_slot FROM tests WHERE id = ?`, id).Scan(&currentStatus, &currentKey, &currentSlot); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return TestStatusTransitionMissing, nil
 		}
 		return "", err
 	}
-	if strings.TrimSpace(currentKey) != materializationKey {
+	if strings.TrimSpace(currentKey) != materializationKey || currentSlot != slot {
 		return TestStatusTransitionFenced, nil
 	}
 	if currentStatus == status {
@@ -1427,13 +1548,14 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndMaterializationKeyAndLeaseTermH
 
 func (s *SQLiteStore) classifyMaterializationStatusTransition(id, materializationKey, status string) (TestStatusTransitionResult, error) {
 	var currentStatus, currentKey string
-	if err := s.db.QueryRow(`SELECT status, COALESCE(materialization_key, '') FROM tests WHERE id = ?`, id).Scan(&currentStatus, &currentKey); err != nil {
+	var currentSlot int
+	if err := s.db.QueryRow(`SELECT status, COALESCE(materialization_key, ''), COALESCE(execution_slot, 0) FROM tests WHERE id = ?`, id).Scan(&currentStatus, &currentKey, &currentSlot); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return TestStatusTransitionMissing, nil
 		}
 		return "", err
 	}
-	if strings.TrimSpace(currentKey) != strings.TrimSpace(materializationKey) {
+	if strings.TrimSpace(currentKey) != strings.TrimSpace(materializationKey) || currentSlot != 0 {
 		return TestStatusTransitionFenced, nil
 	}
 	if currentStatus == status {
@@ -1461,6 +1583,10 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id string,
 	if leaseName == "" || leaseOwnerID == "" {
 		return TestStatusTransitionFenced, nil
 	}
+	slot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil {
+		return TestStatusTransitionFenced, nil
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return "", err
@@ -1480,7 +1606,7 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id string,
 
 	summarySet, summaryArgs := terminalSummaryStatusAssignment(status, summary)
 	result, err := tx.Exec(`UPDATE tests SET status = ?, end_time = ?, error = ?`+summarySet+`
-		WHERE id = ? AND (status = ? OR status IN `+activeRunStatusIn+`)`, joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, status}, activeRunStatusArgs)...)
+		WHERE id = ? AND execution_slot = ? AND (status = ? OR status IN `+activeRunStatusIn+`)`, joinArgs([]any{status, endTime, errStr}, summaryArgs, []any{id, slot, status}, activeRunStatusArgs)...)
 	if err != nil {
 		return "", err
 	}
@@ -1508,11 +1634,15 @@ func (s *SQLiteStore) UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id string,
 		return TestStatusTransitionUpdated, nil
 	}
 	var current string
-	if err := tx.QueryRow(`SELECT status FROM tests WHERE id = ?`, id).Scan(&current); err != nil {
+	var currentSlot int
+	if err := tx.QueryRow(`SELECT status, execution_slot FROM tests WHERE id = ?`, id).Scan(&current, &currentSlot); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return TestStatusTransitionMissing, nil
 		}
 		return "", err
+	}
+	if currentSlot != slot {
+		return TestStatusTransitionFenced, nil
 	}
 	if current == status {
 		if strings.EqualFold(strings.TrimSpace(status), "FAILED") {
@@ -1585,9 +1715,13 @@ func (s *SQLiteStore) AdvanceTestExecutionGenerationIfLeaseTermHeld(id, leaseNam
 	if strings.TrimSpace(id) == "" || leaseName == "" || leaseOwnerID == "" || generation == 0 {
 		return false, errors.New("test id and a complete execution lease term are required")
 	}
+	slot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil {
+		return false, slotErr
+	}
 	return s.withLeaseTermTx(leaseName, leaseOwnerID, generation, func(tx *storeTx) (bool, error) {
-		result, err := tx.Exec(`UPDATE tests SET execution_generation = ? WHERE id = ? AND status IN `+executingRunStatusIn+` AND COALESCE(execution_generation, 0) <= ?`,
-			joinArgs([]any{int64(generation), id}, executingRunStatusArgs, []any{int64(generation)})...)
+		result, err := tx.Exec(`UPDATE tests SET execution_generation = ? WHERE id = ? AND execution_slot = ? AND status IN `+executingRunStatusIn+` AND COALESCE(execution_generation, 0) <= ?`,
+			joinArgs([]any{int64(generation), id, slot}, executingRunStatusArgs, []any{int64(generation)})...)
 		if err != nil {
 			return false, err
 		}
@@ -1602,6 +1736,10 @@ func (s *SQLiteStore) updateTestContinuityCheckpointIfLeaseHeld(id string, expec
 	if leaseName == "" || leaseOwnerID == "" {
 		return TestStatusTransitionFenced, nil
 	}
+	slot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil {
+		return TestStatusTransitionFenced, nil
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return "", err
@@ -1614,8 +1752,8 @@ func (s *SQLiteStore) updateTestContinuityCheckpointIfLeaseHeld(id string, expec
 	if !held {
 		return TestStatusTransitionFenced, nil
 	}
-	query := `UPDATE tests SET continuity_checkpoint_json = ? WHERE id = ?`
-	args := []any{nil, id}
+	query := `UPDATE tests SET continuity_checkpoint_json = ? WHERE id = ? AND execution_slot = ?`
+	args := []any{nil, id, slot}
 	if strings.TrimSpace(checkpoint) != "" {
 		args[0] = checkpoint
 		query += ` AND status IN ` + executingRunStatusIn
@@ -1634,12 +1772,15 @@ func (s *SQLiteStore) updateTestContinuityCheckpointIfLeaseHeld(id string, expec
 		return "", err
 	}
 	if affected == 0 {
-		var exists int
-		if err := tx.QueryRow(`SELECT 1 FROM tests WHERE id = ?`, id).Scan(&exists); err != nil {
+		var currentSlot int
+		if err := tx.QueryRow(`SELECT execution_slot FROM tests WHERE id = ?`, id).Scan(&currentSlot); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return TestStatusTransitionMissing, nil
 			}
 			return "", err
+		}
+		if currentSlot != slot {
+			return TestStatusTransitionFenced, nil
 		}
 		// The run is no longer active: nothing to arm.
 		return TestStatusTransitionUnchanged, nil
@@ -2059,6 +2200,10 @@ func (s *SQLiteStore) DeleteTestIfLeaseHeld(id, leaseName, leaseOwnerID string) 
 	if err != nil {
 		return LeaseFencedDeleteFenced, err
 	}
+	slot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil {
+		return LeaseFencedDeleteFenced, nil
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return LeaseFencedDeleteFenced, err
@@ -2091,19 +2236,21 @@ func (s *SQLiteStore) DeleteTestIfLeaseHeld(id, leaseName, leaseOwnerID string) 
 		}
 	}
 
-	query := `SELECT project_id, COALESCE(status, '') FROM tests WHERE id = ?`
+	query := `SELECT project_id, COALESCE(status, ''), execution_slot FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}
 	var projectID, testStatus string
-	if err := tx.QueryRow(query, id).Scan(&projectID, &testStatus); err != nil {
+	var currentSlot int
+	if err := tx.QueryRow(query, id).Scan(&projectID, &testStatus, &currentSlot); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return LeaseFencedDeleteMissing, nil
 		}
 		return LeaseFencedDeleteFenced, err
 	}
-	if activeTestStatusForDeletion(testStatus) {
-		return LeaseFencedDeleteActive, nil
+	result, err := evaluateTestDeletionAllowedTx(tx, s.db.dialect, id, slot, currentSlot, testStatus)
+	if err != nil || result != LeaseFencedDeleteDeleted {
+		return result, err
 	}
 	if err := deleteTestGraphTx(tx, id, projectID); err != nil {
 		return LeaseFencedDeleteFenced, err
@@ -2112,6 +2259,107 @@ func (s *SQLiteStore) DeleteTestIfLeaseHeld(id, leaseName, leaseOwnerID string) 
 		return LeaseFencedDeleteFenced, err
 	}
 	return LeaseFencedDeleteDeleted, nil
+}
+
+// CheckTestDeletionAllowedForSlot performs a read-only check matching
+// DeleteTestIfLeaseHeld's cross-slot and active-run readiness rules before
+// an external pre-delete side effect runs.
+func (s *SQLiteStore) CheckTestDeletionAllowedForSlot(id string, slot int) (LeaseFencedDeleteResult, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return LeaseFencedDeleteFenced, err
+	}
+	defer tx.Rollback()
+
+	var testStatus string
+	var currentSlot int
+	if err := tx.QueryRow(`SELECT COALESCE(status, ''), execution_slot FROM tests WHERE id = ?`, id).Scan(&testStatus, &currentSlot); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return LeaseFencedDeleteMissing, nil
+		}
+		return LeaseFencedDeleteFenced, err
+	}
+	return evaluateTestDeletionAllowedTx(tx, s.db.dialect, id, slot, currentSlot, testStatus)
+}
+
+func evaluateTestDeletionAllowedTx(tx *storeTx, dialect storeDialect, id string, expectedSlot, currentSlot int, testStatus string) (LeaseFencedDeleteResult, error) {
+	if currentSlot != expectedSlot && (expectedSlot != 0 || currentSlot <= 0) {
+		return LeaseFencedDeleteFenced, nil
+	}
+	if activeTestStatusForDeletion(testStatus) {
+		return LeaseFencedDeleteActive, nil
+	}
+	if currentSlot != expectedSlot {
+		// Slot 0 may also delete finished worker-slot runs once their archive
+		// work has completed, or any non-active worker-slot run once that
+		// worker slot lease has expired.
+		terminalClean := false
+		if terminalTestStatusForDeletion(testStatus) {
+			unfinishedArchive, err := testHasUnfinishedArchiveWorkTx(tx, id)
+			if err != nil {
+				return LeaseFencedDeleteFenced, err
+			}
+			terminalClean = !unfinishedArchive
+		}
+		if !terminalClean {
+			workerLease, leaseErr := ExecutionLeaseNameForSlot(currentSlot)
+			if leaseErr != nil {
+				return LeaseFencedDeleteFenced, leaseErr
+			}
+			if workerLease == "" {
+				return LeaseFencedDeleteFenced, nil
+			}
+			workerAlive, err := schedulerLeaseUnexpiredInTx(tx, dialect, workerLease)
+			if err != nil {
+				return LeaseFencedDeleteFenced, err
+			}
+			if workerAlive {
+				return LeaseFencedDeleteActive, nil
+			}
+		}
+	}
+	return LeaseFencedDeleteDeleted, nil
+}
+
+func schedulerLeaseUnexpiredInTx(tx *storeTx, dialect storeDialect, leaseName string) (bool, error) {
+	if leaseName == "" {
+		return false, nil
+	}
+	if dialect == storeDialectPostgres {
+		var unexpired bool
+		if err := tx.QueryRow(`SELECT expires_at > clock_timestamp() FROM scheduler_leases WHERE name = ?`, leaseName).Scan(&unexpired); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return false, nil
+			}
+			return false, err
+		}
+		return unexpired, nil
+	}
+	var expiresAt time.Time
+	if err := tx.QueryRow(`SELECT expires_at FROM scheduler_leases WHERE name = ?`, leaseName).Scan(&expiresAt); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	now, err := preciseDatabaseTimeContext(context.Background(), tx, dialect)
+	if err != nil {
+		return false, err
+	}
+	return expiresAt.After(now), nil
+}
+
+func testHasUnfinishedArchiveWorkTx(tx *storeTx, testID string) (bool, error) {
+	var unfinished int
+	err := tx.QueryRow(`SELECT CASE WHEN
+		EXISTS (SELECT 1 FROM archive_finalization_jobs WHERE test_id = ?)
+		OR EXISTS (SELECT 1 FROM archive_refresh_jobs WHERE test_id = ?)
+		OR EXISTS (SELECT 1 FROM run_archive_collection_intents WHERE test_id = ? AND resolved = 0 AND exhausted = 0)
+		THEN 1 ELSE 0 END`, testID, testID, testID).Scan(&unfinished)
+	if err != nil {
+		return false, err
+	}
+	return unfinished != 0, nil
 }
 
 // lockCapacityReservationsForTestMutation preserves the global PostgreSQL row
@@ -2282,9 +2530,76 @@ func deleteTestGraphTx(tx *storeTx, id, projectID string) error {
 	return lockPostgresRevisionSingletonsBeforeCommit(tx)
 }
 
+// ErrMoveActiveWorkerTest is returned when MoveTest attempts to relocate a
+// non-terminal test owned by a worker execution slot without slot fencing.
+var ErrMoveActiveWorkerTest = errors.New("test belongs to an active worker execution slot and cannot be moved while non-terminal")
+
 func (s *SQLiteStore) MoveTest(id string, folderID *string) error {
-	_, err := s.db.Exec(`UPDATE tests SET folder_id = ? WHERE id = ?`, folderID, id)
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec(`UPDATE tests SET folder_id = ? WHERE id = ? AND (execution_slot = 0 OR status IN `+terminalRunStatusIn+`)`,
+		joinArgs([]any{folderID, id}, terminalRunStatusArgs)...)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		var slot int
+		var status string
+		if err := tx.QueryRow(`SELECT COALESCE(execution_slot, 0), COALESCE(status, '') FROM tests WHERE id = ?`, id).Scan(&slot, &status); err == nil && slot != 0 && !terminalTestStatusForDeletion(status) {
+			return ErrMoveActiveWorkerTest
+		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func testMatchesExecutionSlotTx(tx *storeTx, testID string, expectedSlot int) (exists bool, matched bool, err error) {
+	var slot int
+	err = tx.QueryRow(`SELECT execution_slot FROM tests WHERE id = ?`, testID).Scan(&slot)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	return true, slot == expectedSlot, nil
+}
+
+// SetTestExecutionSlot sets tests.execution_slot directly for slot ownership
+// assignment and tests. Full-row SaveTest never modifies execution_slot.
+func (s *SQLiteStore) SetTestExecutionSlot(ctx context.Context, id string, slot int) (bool, error) {
+	id = strings.TrimSpace(id)
+	if id == "" || slot < 0 {
+		return false, fmt.Errorf("valid test id and non-negative slot are required")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE tests SET execution_slot = ? WHERE id = ?`, slot, id)
+	if err != nil {
+		return false, err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return affected == 1, nil
 }
 
 // HistoryBatchItem is a single run interval history write queued for atomic

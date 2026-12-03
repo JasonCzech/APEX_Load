@@ -35,11 +35,12 @@ func (tr *TestRunner) recoverQueuedCIRuns() error {
 		scenarioID string
 		projectID  string
 	}
+	slot := tr.runnerExecutionSlot()
 	tr.mu.RLock()
 	ciCandidates := make([]recoveryCandidate, 0)
 	scheduled := make([]scheduledCandidate, 0)
 	for id, test := range tr.tests {
-		if !queuedCIStartupRecoveryEligible(test) {
+		if test == nil || test.executionSlot != slot || !queuedCIStartupRecoveryEligible(test) {
 			continue
 		}
 		if _, err := decodeCIRunMetadata(test.MaterializationKey); err == nil {

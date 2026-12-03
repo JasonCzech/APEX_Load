@@ -396,7 +396,7 @@ func (tr *TestRunner) commitRunEvacuationRollForwardCapacity(ctx context.Context
 		if err != nil || !podCapacityAckConfirms(ack, row.Incarnation) {
 			return fmt.Errorf("%s: generator did not confirm the replacement reservation: %v %s", target, err, ack.GetErrorMessage())
 		}
-		if err := tr.transitionPodLedger(store, row.Target, row.TestID, row.Incarnation, row.ReservationID, "committed", executionLeaseName, owner, generation); err != nil {
+		if err := tr.transitionPodLedger(store, row.Target, row.TestID, row.Incarnation, row.ReservationID, "committed", tr.executionLeaseName(), owner, generation); err != nil {
 			return fmt.Errorf("%s: commit the replacement reservation: %w", target, err)
 		}
 	}

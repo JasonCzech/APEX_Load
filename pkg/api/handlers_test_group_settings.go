@@ -448,11 +448,15 @@ func requireTestGroupSettingsRevision(expected string, runtimeSettings *RuntimeS
 }
 
 func (tr *TestRunner) durableTestGroupSettingsSnapshotForHARead(id string) (*ManagedTest, bool, error) {
-	if tr == nil || tr.leadership == nil || tr.holdsExecutionLeadership() || tr.testStore == nil {
+	if tr == nil || tr.leadership == nil || tr.testStore == nil {
 		return nil, false, nil
 	}
 	tr.mu.RLock()
 	resolvedID := tr.resolveRefKeyLocked(id)
+	if cached := tr.tests[resolvedID]; cached != nil && tr.isAdmittedOwnerOfSlot(cached.executionSlot) {
+		tr.mu.RUnlock()
+		return nil, false, nil
+	}
 	tr.mu.RUnlock()
 	record, err := tr.testStore.GetTest(resolvedID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -642,6 +646,10 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	tr.mu.RLock()
 	var quotaProjectID, quotaPoolID string
 	if current := tr.tests[id]; current != nil {
+		if err := tr.requireTestExecutionSlotLocked(current); err != nil {
+			tr.mu.RUnlock()
+			return nil, err
+		}
 		quotaProjectID = current.ProjectID
 		quotaPoolID = testAssignedPoolID(current)
 	}
@@ -654,6 +662,9 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	test, ok := tr.tests[id]
 	if !ok {
 		return nil, errTestGroupSettingsTestNotFound
+	}
+	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+		return nil, err
 	}
 	if !testGroupSettingsEditableStatus(test.Status) {
 		return nil, &testGroupSettingsNotEditableError{status: test.Status}
@@ -1009,6 +1020,9 @@ func (tr *TestRunner) UpdateTestGroupParameters(id string, groupName string, exp
 	test, ok := tr.tests[id]
 	if !ok {
 		return nil, errTestGroupSettingsTestNotFound
+	}
+	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+		return nil, err
 	}
 	if !testGroupSettingsEditableStatus(test.Status) {
 		return nil, &testGroupSettingsNotEditableError{status: test.Status}
@@ -2381,6 +2395,8 @@ func writeTestGroupSettingsError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": scrubClientErrorMessage(err.Error()), "code": testGroupSettingsCodeRevisionConflict})
 	case errors.Is(err, errNotExecutionLeader):
 		writeNotExecutionLeader(w, "", err)
+	case errors.Is(err, errWrongExecutionSlot):
+		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errTestGroupSettingsPersist), errors.Is(err, errTestGroupSettingsInternal):
 		writeError(w, http.StatusInternalServerError, err.Error())
 	default:
@@ -2403,6 +2419,8 @@ func testGroupSettingsFailureReason(err error) string {
 		return testGroupSettingsCodeRevisionConflict
 	case errors.Is(err, errNotExecutionLeader):
 		return "not_execution_leader"
+	case errors.Is(err, errWrongExecutionSlot):
+		return "wrong_execution_slot"
 	case errors.Is(err, errTestGroupSettingsPersist):
 		return "persist_failed"
 	case errors.Is(err, errTestGroupSettingsInternal):
@@ -2461,6 +2479,10 @@ func (s *Server) handleUpdateTestGroupRuntimeSettings(w http.ResponseWriter, r *
 	req.Fields = normalizedFields
 	auditView, err := s.runner.GetTestGroupRuntimeSettingsView(r.PathValue("id"), r.PathValue("group"))
 	if err != nil {
+		writeTestGroupSettingsError(w, err)
+		return
+	}
+	if err := s.runner.checkTestExecutionSlot(auditView.TestID); err != nil {
 		writeTestGroupSettingsError(w, err)
 		return
 	}
@@ -2555,6 +2577,10 @@ func (s *Server) handleUpdateTestGroupParameters(w http.ResponseWriter, r *http.
 	}
 	auditView, err := s.runner.GetTestGroupParametersView(r.PathValue("id"), r.PathValue("group"))
 	if err != nil {
+		writeTestGroupSettingsError(w, err)
+		return
+	}
+	if err := s.runner.checkTestExecutionSlot(auditView.TestID); err != nil {
 		writeTestGroupSettingsError(w, err)
 		return
 	}

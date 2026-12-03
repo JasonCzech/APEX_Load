@@ -854,6 +854,9 @@ func (tr *TestRunner) CreateTest(req CreateTestRequest) (*ManagedTest, error) {
 // immediately; plan materialization passes false and publishes only after its
 // run entry (including the generated test ID) commits.
 func (tr *TestRunner) createTest(req CreateTestRequest, broadcast bool) (*ManagedTest, error) {
+	if tr != nil && tr.runnerExecutionSlot() != 0 {
+		return nil, errPrimarySlotRequired
+	}
 	leaseTerm, err := tr.captureExecutionLeaseTerm()
 	if err != nil {
 		return nil, err
@@ -961,10 +964,13 @@ func (tr *TestRunner) createTestWithIDAndTermAttempt(req CreateTestRequest, broa
 		return nil, err
 	}
 	defer unlockControl()
-	// Tests must be created on the execution leader so the in-memory queue stays
-	// coherent with the replica that will actually run them.
+	// Tests must be created on primary slot 0 so queue, quota, and ID/secret
+	// provisioning stay coherent.
 	if !tr.isExecutionLeader() || !tr.executionLeaseTermCurrent(leaseTerm) {
 		return nil, errNotExecutionLeader
+	}
+	if tr.runnerExecutionSlot() != 0 {
+		return nil, errPrimarySlotRequired
 	}
 	executionFence := leaseTerm.ownerID
 	if tr.durableExecutionFence && !leaseTerm.valid() {

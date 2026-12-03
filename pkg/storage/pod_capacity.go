@@ -39,6 +39,10 @@ func (s *SQLiteStore) reservePodCapacity(claims, expected []PodCapacityReservati
 	if len(claims) == 0 {
 		return errors.New("empty pod reservation placement")
 	}
+	fencedSlot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil {
+		return errors.New("pod reservation execution slot fenced")
+	}
 	tx, err := s.beginExecutionLeaseTermTransaction(leaseName, owner, generation)
 	if err != nil {
 		return err
@@ -72,6 +76,11 @@ func (s *SQLiteStore) reservePodCapacity(claims, expected []PodCapacityReservati
 	for _, claim := range claims {
 		if claim.ReservationID == "" || claim.Target == "" || claim.TestID == "" || claim.Incarnation == "" || claim.Generation != generation || claim.ModelVersion != protocol.CapacityReservationModel || seen[claim.Target] {
 			return errors.New("invalid pod reservation identity")
+		}
+		if exists, matched, slotErr := testMatchesExecutionSlotTx(tx, claim.TestID, fencedSlot); slotErr != nil {
+			return slotErr
+		} else if (exists && !matched) || (!exists && fencedSlot != 0) {
+			return errors.New("pod reservation execution slot fenced")
 		}
 		seen[claim.Target] = true
 		if err := validatePodCapacityRecoveryPlacement(claim); err != nil {
@@ -185,6 +194,10 @@ func (s *SQLiteStore) TransitionPodCapacity(target, testID, incarnation, reserva
 	if state != "committed" && state != "releasing" && state != "released" {
 		return errors.New("invalid pod reservation state")
 	}
+	fencedSlot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil {
+		return errors.New("pod reservation execution slot fenced")
+	}
 	tx, err := s.beginExecutionLeaseTermTransaction(leaseName, owner, generation)
 	if err != nil {
 		return err
@@ -195,6 +208,11 @@ func (s *SQLiteStore) TransitionPodCapacity(target, testID, incarnation, reserva
 	defer tx.Rollback()
 	if err := acquireCapacitySettingsFence(tx, time.Now()); err != nil {
 		return err
+	}
+	if exists, matched, slotErr := testMatchesExecutionSlotTx(tx, testID, fencedSlot); slotErr != nil {
+		return slotErr
+	} else if (exists && !matched) || (!exists && fencedSlot != 0) {
+		return errors.New("pod reservation execution slot fenced")
 	}
 	var raw string
 	if err := tx.QueryRow(`SELECT reservation_json FROM pod_capacity_reservations WHERE target=? AND test_id=? AND incarnation=?`, target, testID, incarnation).Scan(&raw); err != nil {

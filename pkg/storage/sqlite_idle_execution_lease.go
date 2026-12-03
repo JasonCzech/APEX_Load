@@ -22,23 +22,51 @@ func (s *SQLiteStore) ReleaseSchedulerLeaseTermIfTestsIdle(ctx context.Context, 
 		ctx = context.Background()
 	}
 	name, owner = strings.TrimSpace(name), strings.TrimSpace(owner)
+	slot, err := resolveFencedExecutionSlot(name)
+	if err != nil {
+		return false, leaseTermChangeNotCommitted(err)
+	}
 	tx, err := s.beginExecutionLeaseTermTransactionContext(ctx, name, owner, generation)
 	if err != nil || tx == nil {
 		return false, leaseTermChangeNotCommitted(err)
 	}
 	defer tx.Rollback()
 	var busy bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tests WHERE status IS NULL OR status NOT IN `+idleLeaseReleasableRunStatusIn+`)`, idleLeaseReleasableRunStatusArgs...).Scan(&busy); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tests WHERE execution_slot = ? AND (status IS NULL OR status NOT IN `+idleLeaseReleasableRunStatusIn+`))`,
+		joinArgs([]any{slot}, idleLeaseReleasableRunStatusArgs)...).Scan(&busy); err != nil {
 		return false, leaseTermChangeNotCommitted(err)
 	}
 	if busy {
 		return false, nil
 	}
-	// An idle test may still own unpublished files on this leader's private
+	// An idle test may still own unpublished files on this lease holder's private
 	// staging volume. Do not move collection/publication to a different replica
 	// until that work is resolved (or collection explicitly exhausts its budget).
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM archive_finalization_jobs)
-		OR EXISTS (SELECT 1`+currentArchiveCollection+` AND c.resolved = 0 AND c.exhausted = 0)`).Scan(&busy); err != nil {
+	// Primary (slot 0) also guards orphan finalization jobs whose tests row is
+	// gone; worker slots guard only jobs belonging to their slot.
+	archiveQuery := `SELECT EXISTS (
+			SELECT 1 FROM archive_finalization_jobs j
+			JOIN tests t ON t.id = j.test_id
+			WHERE t.execution_slot = ?
+		) OR EXISTS (
+			SELECT 1 FROM archive_refresh_jobs r
+			JOIN tests t ON t.id = r.test_id
+			WHERE t.execution_slot = ?
+		) OR EXISTS (SELECT 1` + currentArchiveCollection + ` AND t.execution_slot = ? AND c.resolved = 0 AND c.exhausted = 0)`
+	archiveArgs := []any{slot, slot, slot}
+	if slot == 0 {
+		archiveQuery = `SELECT EXISTS (
+				SELECT 1 FROM archive_finalization_jobs j
+				LEFT JOIN tests t ON t.id = j.test_id
+				WHERE t.id IS NULL OR t.execution_slot = 0
+			) OR EXISTS (
+				SELECT 1 FROM archive_refresh_jobs r
+				LEFT JOIN tests t ON t.id = r.test_id
+				WHERE t.id IS NULL OR t.execution_slot = 0
+			) OR EXISTS (SELECT 1` + currentArchiveCollection + ` AND t.execution_slot = 0 AND c.resolved = 0 AND c.exhausted = 0)`
+		archiveArgs = nil
+	}
+	if err := tx.QueryRowContext(ctx, archiveQuery, archiveArgs...).Scan(&busy); err != nil {
 		return false, leaseTermChangeNotCommitted(err)
 	}
 	if busy {

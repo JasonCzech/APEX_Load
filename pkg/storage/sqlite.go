@@ -140,15 +140,17 @@ const postgresLeasePoolConns = 2
 const ExecutionLeaseName = "controller-execution-leader"
 
 // leasePoolFor is the pool the scheduler lease calls for lease name use: the
-// reserved lease pool for the execution lease when there is one, else this
-// pool. Only the execution lease is reserved: other leases (the scenario
-// scheduler, secret-reference mutations) may wait on a row lock without a
-// deadline and must not take the connections the execution lease renewal
-// needs. SQLite has a single connection, which every statement shares, so
-// there is nothing to reserve there.
+// reserved lease pool for the execution leases (primary slot 0 or worker
+// slots) when there is one, else this pool. Only the execution leases are
+// reserved: other leases (the scenario scheduler, secret-reference mutations)
+// may wait on a row lock without a deadline and must not take the connections
+// execution lease renewals need. SQLite has a single connection, which every
+// statement shares, so there is nothing to reserve there.
 func (db *storeDB) leasePoolFor(name string) *storeDB {
-	if db != nil && db.leaseDB != nil && name == ExecutionLeaseName {
-		return db.leaseDB
+	if db != nil && db.leaseDB != nil {
+		if _, isExecutionLease := ExecutionSlotForLeaseName(name); isExecutionLease {
+			return db.leaseDB
+		}
 	}
 	return db
 }
@@ -164,6 +166,10 @@ type storeTxHandle interface {
 type storeTx struct {
 	tx      storeTxHandle
 	dialect storeDialect
+	// readOnly records sql.TxOptions{ReadOnly: true} so read transactions skip
+	// slot-awareness GUC initialization on PostgreSQL.
+	readOnly          bool
+	slotAwareDeclared bool
 	// ended is set by the first Commit or Rollback, so only that one is
 	// reported to the query observer (observedTxEnd).
 	ended atomic.Bool
@@ -685,7 +691,43 @@ func (db *storeDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*storeTx, 
 		cancel()
 		return nil, err
 	}
-	return &storeTx{tx: tx, dialect: db.dialect, localFences: db.localFences, cancel: cancel}, nil
+	return &storeTx{
+		tx:          tx,
+		dialect:     db.dialect,
+		readOnly:    opts != nil && opts.ReadOnly,
+		localFences: db.localFences,
+		cancel:      cancel,
+	}, nil
+}
+
+// ensureSlotAware declares apexload.slot_aware = '1' transaction-locally on
+// PostgreSQL before the first mutating statement touching a slot-guarded table.
+// PostgreSQL triggers read current_setting('apexload.slot_aware', true) to
+// reject pre-WP2.1 builds that do not honor multi-controller slot ownership.
+func (tx *storeTx) ensureSlotAware(ctx context.Context, query string) error {
+	if tx == nil || tx.dialect != storeDialectPostgres || tx.readOnly || tx.slotAwareDeclared {
+		return nil
+	}
+	if !statementTouchesSlotGuardedTable(query) {
+		return nil
+	}
+	if _, err := observedExecContext(tx.statementContext(ctx), tx.tx, tx.dialect, `SELECT set_config('apexload.slot_aware', '1', true)`); err != nil {
+		return err
+	}
+	tx.slotAwareDeclared = true
+	return nil
+}
+
+func statementTouchesSlotGuardedTable(query string) bool {
+	cleaned := sqlCodeOnly(query)
+	return postgresDMLStatement.MatchString(cleaned) && postgresSlotGuardedTables.MatchString(cleaned)
+}
+
+// statementHasReturning reports whether query carries a top-level RETURNING
+// clause so read-write transactions running INSERT/UPDATE/DELETE ... RETURNING
+// via QueryContext/QueryRowContext also declare slot awareness first.
+func statementHasReturning(query string) bool {
+	return postgresReturningClause.MatchString(sqlCodeOnly(query))
 }
 
 func (db *storeDB) Close() error {
@@ -707,6 +749,9 @@ func (tx *storeTx) Exec(query string, args ...any) (sql.Result, error) {
 }
 
 func (tx *storeTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if err := tx.ensureSlotAware(ctx, query); err != nil {
+		return nil, tx.leaseDeadlineError(err)
+	}
 	result, err := observedExecContext(tx.statementContext(ctx), tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
 	return result, tx.leaseDeadlineError(err)
 }
@@ -716,6 +761,11 @@ func (tx *storeTx) Query(query string, args ...any) (*sql.Rows, error) {
 }
 
 func (tx *storeTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if tx.dialect == storeDialectPostgres && !tx.readOnly && !tx.slotAwareDeclared && statementHasReturning(query) {
+		if err := tx.ensureSlotAware(ctx, query); err != nil {
+			return nil, tx.leaseDeadlineError(err)
+		}
+	}
 	rows, err := observedQueryContext(tx.statementContext(ctx), tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
 	return rows, tx.leaseDeadlineError(err)
 }
@@ -725,6 +775,13 @@ func (tx *storeTx) QueryRow(query string, args ...any) *sql.Row {
 }
 
 func (tx *storeTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if tx.dialect == storeDialectPostgres && !tx.readOnly && !tx.slotAwareDeclared && statementHasReturning(query) {
+		if err := tx.ensureSlotAware(ctx, query); err != nil {
+			failedCtx, cancel := context.WithCancelCause(tx.statementContext(ctx))
+			cancel(err)
+			return observedQueryRowContext(failedCtx, tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
+		}
+	}
 	return observedQueryRowContext(tx.statementContext(ctx), tx.tx, tx.dialect, rewriteSQL(query, tx.dialect), args...)
 }
 
@@ -800,8 +857,14 @@ var (
 		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)baseline_pinned\s*,\s*0\s*\)`), "COALESCE(${1}baseline_pinned, FALSE)"},
 		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)base_missing\s*,\s*0\s*\)`), "COALESCE(${1}base_missing, FALSE)"},
 		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)scenario_auto_assigned\s*,\s*0\s*\)`), "COALESCE(${1}scenario_auto_assigned, FALSE)"},
+		// scheduler_leases.slot_aware (migration 105), bound as a Go bool.
+		{regexp.MustCompile(`(?i)\bslot_aware\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+0\b`), "slot_aware BOOLEAN NOT NULL DEFAULT FALSE"},
+		{regexp.MustCompile(`(?i)\bCOALESCE\s*\(\s*((?:[a-z_][a-z0-9_]*\s*\.\s*)?)slot_aware\s*,\s*0\s*\)`), "COALESCE(${1}slot_aware, FALSE)"},
 		{regexp.MustCompile(`(?i)\bactive\s*=\s*1\b`), "active = TRUE"},
 	}
+	postgresReturningClause   = regexp.MustCompile(`(?i)\bRETURNING\b`)
+	postgresDMLStatement      = regexp.MustCompile(`(?i)\b(INSERT|UPDATE|DELETE)\b`)
+	postgresSlotGuardedTables = regexp.MustCompile(`(?i)\b(tests|scheduler_leases|projects|capacity_reservations)\b`)
 	// postgresDDLIntegerType widens every remaining DDL INTEGER to BIGINT. SQLite
 	// INTEGER is a 64-bit type, so the schema freely stores int64 values in it
 	// (duration_ns, cumulative_pause_ns, byte sizes, unix-ms stamps, lease

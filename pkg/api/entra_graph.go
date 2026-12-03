@@ -311,7 +311,7 @@ func (s *Server) refreshEntraGraph(parent context.Context, now time.Time) {
 		if err != nil || holder == "" {
 			return
 		}
-		lease, owner, term = executionLeaseName, holder, sequence
+		lease, owner, term = s.runner.executionLeaseName(), holder, sequence
 	}
 	directory := entraDirectory(settings, generation)
 	users, err := store.ListEntraGraphWork(ctx, directory, now, entraGraphInterval(settings), 100)

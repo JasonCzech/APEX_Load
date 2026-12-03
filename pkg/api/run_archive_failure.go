@@ -56,7 +56,7 @@ func (tr *TestRunner) recordInterruptedEvacuationArchiveFailure(test *ManagedTes
 	}
 	leaseName, leaseOwner := "", ""
 	if tr.durableExecutionFence {
-		leaseName, leaseOwner = executionLeaseName, test.executionFence
+		leaseName, leaseOwner = tr.executionLeaseName(), test.executionFence
 		if leaseOwner == "" {
 			return errNotExecutionLeader
 		}
@@ -114,7 +114,7 @@ func (tr *TestRunner) recordRunArchiveFailure(test *ManagedTest, reason string) 
 		if leaseOwner == "" {
 			return false
 		}
-		leaseName = executionLeaseName
+		leaseName = tr.executionLeaseName()
 	} else {
 		leaseOwner = ""
 	}

@@ -104,6 +104,10 @@ func (s *SQLiteStore) createTestAndBindCapacityReservationWithTerm(test *TestRec
 	if reservationID == "" {
 		return CapacityBindingReservationMissing, fmt.Errorf("capacity reservation id is required")
 	}
+	fencedSlot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil || fencedSlot != 0 {
+		return CapacityBindingFenced, nil
+	}
 	tx, err := s.beginExecutionLeaseTermTransaction(leaseName, leaseOwnerID, leaseGeneration)
 	if err != nil || tx == nil {
 		return CapacityBindingFenced, err
@@ -137,7 +141,10 @@ func (s *SQLiteStore) createTestAndBindCapacityReservationWithTerm(test *TestRec
 	if err := lockActiveReleaseForNewTest(tx, test); err != nil {
 		return CapacityBindingFenced, err
 	}
-	if err := s.saveTestWithExecutor(tx, test); err != nil {
+	if err := s.saveTestForExecutionSlotWithExecutor(tx, test, &fencedSlot); err != nil {
+		if errors.Is(err, errExecutionLeaseNotHeld) {
+			return CapacityBindingFenced, nil
+		}
 		return CapacityBindingFenced, err
 	}
 	result, err := tx.Exec(`UPDATE capacity_reservations SET bound_test_id=?, bound_test_status=?, updated_at=? WHERE id=? AND approval_state='approved' AND bound_test_id IS NULL`, test.ID, test.Status, boundAt.UTC(), reservation.ID)
@@ -168,12 +175,18 @@ func (s *SQLiteStore) createTestAndBindCapacityReservation(test *TestRecord, res
 	if reservationID == "" {
 		return CapacityBindingReservationMissing, fmt.Errorf("capacity reservation id is required")
 	}
+	var expectedSlot *int
 	if requireLease {
 		leaseName = strings.TrimSpace(leaseName)
 		leaseOwnerID = strings.TrimSpace(leaseOwnerID)
 		if leaseName == "" || leaseOwnerID == "" {
 			return CapacityBindingFenced, fmt.Errorf("lease name and owner token are required")
 		}
+		fencedSlot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil || fencedSlot != 0 {
+			return CapacityBindingFenced, nil
+		}
+		expectedSlot = &fencedSlot
 	}
 
 	tx, err := s.db.Begin()
@@ -223,7 +236,10 @@ func (s *SQLiteStore) createTestAndBindCapacityReservation(test *TestRecord, res
 	if err := lockActiveReleaseForNewTest(tx, test); err != nil {
 		return CapacityBindingFenced, err
 	}
-	if err := s.saveTestWithExecutor(tx, test); err != nil {
+	if err := s.saveTestForExecutionSlotWithExecutor(tx, test, expectedSlot); err != nil {
+		if errors.Is(err, errExecutionLeaseNotHeld) {
+			return CapacityBindingFenced, nil
+		}
 		return CapacityBindingFenced, err
 	}
 	result, err := tx.Exec(`UPDATE capacity_reservations
@@ -272,12 +288,18 @@ func (s *SQLiteStore) bindCapacityReservationToTest(reservationID, testID string
 	if testID == "" {
 		return CapacityBindingTestMissing, fmt.Errorf("test id is required")
 	}
+	var expectedSlot *int
 	if requireLease {
 		leaseName = strings.TrimSpace(leaseName)
 		leaseOwnerID = strings.TrimSpace(leaseOwnerID)
 		if leaseName == "" || leaseOwnerID == "" {
 			return CapacityBindingFenced, fmt.Errorf("lease name and owner token are required")
 		}
+		fencedSlot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return CapacityBindingFenced, nil
+		}
+		expectedSlot = &fencedSlot
 	}
 
 	tx, err := s.db.Begin()
@@ -311,6 +333,9 @@ func (s *SQLiteStore) bindCapacityReservationToTest(reservationID, testID string
 			return CapacityBindingTestMissing, nil
 		}
 		return CapacityBindingFenced, err
+	}
+	if expectedSlot != nil && test.ExecutionSlot != *expectedSlot {
+		return CapacityBindingFenced, nil
 	}
 	requestedWindow := !windowStartAt.IsZero() || !windowEndAt.IsZero()
 	if requestedWindow {
@@ -555,12 +580,18 @@ func (s *SQLiteStore) clearCapacityReservationBindingAndTest(reservationID, test
 	if reservationID == "" || testID == "" {
 		return CapacityBindingAlreadyReleased, nil
 	}
+	var expectedSlot *int
 	if requireLease {
 		leaseName = strings.TrimSpace(leaseName)
 		leaseOwnerID = strings.TrimSpace(leaseOwnerID)
 		if leaseName == "" || leaseOwnerID == "" {
 			return CapacityBindingReleaseFenced, fmt.Errorf("lease name and owner token are required")
 		}
+		slot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return CapacityBindingReleaseFenced, nil
+		}
+		expectedSlot = &slot
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -582,8 +613,17 @@ func (s *SQLiteStore) clearCapacityReservationBindingAndTest(reservationID, test
 	if _, err := capacityReservationForUpdate(tx, s.db.dialect, reservationID); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return CapacityBindingReleaseFenced, err
 	}
-	if _, err := testForCapacityBindingUpdate(tx, s.db.dialect, testID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	testRow, err := testForCapacityBindingUpdate(tx, s.db.dialect, testID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return CapacityBindingReleaseFenced, err
+	}
+	if expectedSlot != nil {
+		if testRow == nil && *expectedSlot != 0 {
+			return CapacityBindingReleaseFenced, nil
+		}
+		if testRow != nil && testRow.ExecutionSlot != *expectedSlot {
+			return CapacityBindingReleaseFenced, nil
+		}
 	}
 	changed := false
 	result, err := tx.Exec(`UPDATE capacity_reservations
@@ -597,7 +637,13 @@ func (s *SQLiteStore) clearCapacityReservationBindingAndTest(reservationID, test
 	} else if affected > 0 {
 		changed = true
 	}
-	result, err = tx.Exec(`UPDATE tests SET timeslot_id = NULL, capacity_window_start_at = NULL, capacity_window_end_at = NULL WHERE id = ? AND timeslot_id = ?`, testID, reservationID)
+	testUpdateQuery := `UPDATE tests SET timeslot_id = NULL, capacity_window_start_at = NULL, capacity_window_end_at = NULL WHERE id = ? AND timeslot_id = ?`
+	testUpdateArgs := []any{testID, reservationID}
+	if expectedSlot != nil {
+		testUpdateQuery += ` AND execution_slot = ?`
+		testUpdateArgs = append(testUpdateArgs, *expectedSlot)
+	}
+	result, err = tx.Exec(testUpdateQuery, testUpdateArgs...)
 	if err != nil {
 		return CapacityBindingReleaseFenced, err
 	}
@@ -639,10 +685,11 @@ func (s *SQLiteStore) RepairCapacityReservationBindingsIfLeaseHeld(leaseName, le
 var errCapacityBindingRepairFenced = errors.New("capacity binding repair fenced")
 
 type capacityBindingRepairTest struct {
-	id        string
-	projectID string
-	status    string
-	timeslot  *string
+	id            string
+	projectID     string
+	status        string
+	timeslot      *string
+	executionSlot int
 }
 
 func (s *SQLiteStore) repairCapacityReservationBindings(leaseName, leaseOwnerID string, requireLease bool) (int64, error) {
@@ -650,6 +697,14 @@ func (s *SQLiteStore) repairCapacityReservationBindings(leaseName, leaseOwnerID 
 	// batch is independently transactional and (in HA) rechecks the lease, so a
 	// takeover can stop repair between batches without exposing a half-repaired
 	// pair inside any committed batch.
+	var fencedSlot int
+	if requireLease {
+		var slotErr error
+		fencedSlot, slotErr = resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return 0, errCapacityBindingRepairFenced
+		}
+	}
 	const batchSize = 200
 	var totalChanged int64
 	testCursor := ""
@@ -664,17 +719,19 @@ func (s *SQLiteStore) repairCapacityReservationBindings(leaseName, leaseOwnerID 
 		}
 		testCursor = nextCursor
 	}
-	reservationCursor := ""
-	for {
-		changed, processed, nextCursor, err := s.repairOrphanCapacityReservationBatch(reservationCursor, batchSize, leaseName, leaseOwnerID, requireLease)
-		totalChanged += changed
-		if err != nil {
-			return totalChanged, err
+	if !requireLease || fencedSlot == 0 {
+		reservationCursor := ""
+		for {
+			changed, processed, nextCursor, err := s.repairOrphanCapacityReservationBatch(reservationCursor, batchSize, leaseName, leaseOwnerID, requireLease)
+			totalChanged += changed
+			if err != nil {
+				return totalChanged, err
+			}
+			if processed == 0 {
+				break
+			}
+			reservationCursor = nextCursor
 		}
-		if processed == 0 {
-			break
-		}
-		reservationCursor = nextCursor
 	}
 	return totalChanged, nil
 }
@@ -685,7 +742,13 @@ func (s *SQLiteStore) repairCapacityBindingTestBatch(afterID string, limit int, 
 		return 0, 0, afterID, err
 	}
 	defer tx.Rollback()
+	var expectedSlot *int
 	if requireLease {
+		slot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return 0, 0, afterID, errCapacityBindingRepairFenced
+		}
+		expectedSlot = &slot
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, leaseOwnerID)
 		if err != nil {
 			return 0, 0, afterID, err
@@ -698,10 +761,18 @@ func (s *SQLiteStore) repairCapacityBindingTestBatch(afterID string, limit int, 
 	// Discover a bounded page without row locks, then take locks in the global
 	// reservation -> test order used by bind/reject/reset. The execution lease
 	// serializes HA writers; the fresh locked reads below remain authoritative.
-	idRows, err := tx.Query(`SELECT id FROM tests t
+	idQuery := `SELECT id FROM tests t
 		WHERE id > ? AND (timeslot_id IS NOT NULL OR EXISTS (
 			SELECT 1 FROM capacity_reservations r WHERE r.bound_test_id = t.id
-		)) ORDER BY id LIMIT ?`, afterID, limit)
+		))`
+	idArgs := []any{afterID}
+	if expectedSlot != nil {
+		idQuery += ` AND t.execution_slot = ?`
+		idArgs = append(idArgs, *expectedSlot)
+	}
+	idQuery += ` ORDER BY id LIMIT ?`
+	idArgs = append(idArgs, limit)
+	idRows, err := tx.Query(idQuery, idArgs...)
 	if err != nil {
 		return 0, 0, afterID, err
 	}
@@ -767,7 +838,7 @@ func (s *SQLiteStore) repairCapacityBindingTestBatch(afterID string, limit int, 
 	for index, id := range testIDs {
 		testArgs[index] = id
 	}
-	testQuery := `SELECT id, project_id, COALESCE(status, ''), timeslot_id
+	testQuery := `SELECT id, project_id, COALESCE(status, ''), timeslot_id, COALESCE(execution_slot, 0)
 		FROM tests WHERE id IN (` + placeholders + `) ORDER BY id`
 	if s.db.dialect == storeDialectPostgres {
 		testQuery += ` FOR UPDATE`
@@ -784,9 +855,12 @@ func (s *SQLiteStore) repairCapacityBindingTestBatch(afterID string, limit int, 
 	tests := make(map[string]*capacityBindingRepairTest, len(testIDs))
 	for testRows.Next() {
 		test := &capacityBindingRepairTest{}
-		if err := testRows.Scan(&test.id, &test.projectID, &test.status, &test.timeslot); err != nil {
+		if err := testRows.Scan(&test.id, &test.projectID, &test.status, &test.timeslot, &test.executionSlot); err != nil {
 			testRows.Close()
 			return 0, 0, afterID, err
+		}
+		if expectedSlot != nil && test.executionSlot != *expectedSlot {
+			continue
 		}
 		tests[test.id] = test
 	}
@@ -898,7 +972,13 @@ func (s *SQLiteStore) repairCapacityBindingTestBatch(afterID string, limit int, 
 		if desiredTimeslot != "" {
 			desiredTimeslotArg = desiredTimeslot
 		}
-		result, err := tx.Exec(`UPDATE tests SET timeslot_id = ? WHERE id = ?`, desiredTimeslotArg, testID)
+		updateTestQuery := `UPDATE tests SET timeslot_id = ? WHERE id = ?`
+		updateTestArgs := []any{desiredTimeslotArg, testID}
+		if expectedSlot != nil {
+			updateTestQuery += ` AND execution_slot = ?`
+			updateTestArgs = append(updateTestArgs, *expectedSlot)
+		}
+		result, err := tx.Exec(updateTestQuery, updateTestArgs...)
 		if err != nil {
 			return 0, 0, afterID, err
 		}
@@ -921,6 +1001,10 @@ func (s *SQLiteStore) repairOrphanCapacityReservationBatch(afterID string, limit
 	}
 	defer tx.Rollback()
 	if requireLease {
+		slot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil || slot != 0 {
+			return 0, 0, afterID, errCapacityBindingRepairFenced
+		}
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, leaseName, leaseOwnerID)
 		if err != nil {
 			return 0, 0, afterID, err

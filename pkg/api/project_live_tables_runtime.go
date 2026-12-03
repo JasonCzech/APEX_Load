@@ -186,7 +186,7 @@ func (s *projectLiveTableService) Create(ctx context.Context, input ProjectLiveT
 		copy.ProjectID = input.ProjectID
 		audit = &copy
 	}
-	return store.CreateProjectLiveTable(ctx, storage.ProjectLiveTableCreate{Definition: d, Instance: i, Checkpoint: sealed, Audit: audit}, liveStorageTerm(term))
+	return store.CreateProjectLiveTable(ctx, storage.ProjectLiveTableCreate{Definition: d, Instance: i, Checkpoint: sealed, Audit: audit}, s.tr.liveStorageTerm(term))
 }
 func (s *projectLiveTableService) reserve(project string, budget int64) error {
 	s.tr.liveTablesMu.Lock()
@@ -355,7 +355,7 @@ func (s *projectLiveTableService) acquire(ctx context.Context, project, id, expe
 	// The reservation lives in the recovery counters until ready; budget zero on
 	// the map entry avoids charging it twice during that bounded interval.
 	loadErr := func() error {
-		if err := store.ClaimProjectLiveTableInstance(ctx, project, d.CurrentInstanceID, liveStorageTerm(term)); err != nil {
+		if err := store.ClaimProjectLiveTableInstance(ctx, project, d.CurrentInstanceID, s.tr.liveStorageTerm(term)); err != nil {
 			return runAdoptionStoreError(err)
 		}
 		recovery, err := store.ReadProjectLiveTableRecovery(ctx, project, d.CurrentInstanceID)
@@ -498,7 +498,7 @@ func (s *projectLiveTableService) committer(rt *projectLiveTableRuntime) livetab
 		if e.Outcome != nil && entry.AttachmentID == "" {
 			return storage.ErrLiveTableFenced
 		}
-		return store.AppendProjectLiveTableEntry(ctx, entry, liveStorageTerm(rt.term))
+		return store.AppendProjectLiveTableEntry(ctx, entry, s.tr.liveStorageTerm(rt.term))
 	})
 }
 func (s *projectLiveTableService) checkpoint(ctx context.Context, rt *projectLiveTableRuntime, force bool) error {
@@ -529,7 +529,7 @@ func (s *projectLiveTableService) checkpoint(ctx context.Context, rt *projectLiv
 	if err != nil {
 		return err
 	}
-	if err := store.PublishProjectLiveTableCheckpoint(ctx, rt.instance.ID, snapshot.Revision, payload, liveStorageTerm(rt.term)); err != nil {
+	if err := store.PublishProjectLiveTableCheckpoint(ctx, rt.instance.ID, snapshot.Revision, payload, s.tr.liveStorageTerm(rt.term)); err != nil {
 		return err
 	}
 	rt.lastCheckpoint = snapshot.Revision
@@ -580,7 +580,7 @@ func (s *projectLiveTableService) ChangeLifecycle(ctx context.Context, input Pro
 		default:
 			return errors.New("unsupported project table lifecycle action")
 		}
-		out, err = store.TransitionProjectLiveTable(ctx, storage.ProjectLiveTableLifecycle{ProjectID: input.ProjectID, TableID: input.TableID, ExpectedDefinitionRevision: input.ExpectedDefinitionRevision, ExpectedInstanceID: input.ExpectedInstanceID, ExpectedRevision: input.ExpectedRevision, State: state, Reason: input.Reason, Audit: input.Audit}, liveStorageTerm(rt.term))
+		out, err = store.TransitionProjectLiveTable(ctx, storage.ProjectLiveTableLifecycle{ProjectID: input.ProjectID, TableID: input.TableID, ExpectedDefinitionRevision: input.ExpectedDefinitionRevision, ExpectedInstanceID: input.ExpectedInstanceID, ExpectedRevision: input.ExpectedRevision, State: state, Reason: input.Reason, Audit: input.Audit}, s.tr.liveStorageTerm(rt.term))
 		if err != nil {
 			return err
 		}
@@ -612,7 +612,7 @@ func (s *projectLiveTableService) completeQuiesce(ctx context.Context, rt *proje
 	if err != nil {
 		return nil, err
 	}
-	d, err := store.TransitionProjectLiveTable(ctx, storage.ProjectLiveTableLifecycle{ProjectID: rt.definition.ProjectID, TableID: rt.definition.ID, ExpectedDefinitionRevision: rt.definition.Revision, ExpectedInstanceID: rt.instance.ID, ExpectedRevision: rt.table.Stats().Revision, State: "quiesced", Reason: reason, Audit: &storage.AuditEvent{ID: uuid.NewString(), Action: "project_live_table.quiesced", ActorType: "system", ActorSubject: "project-table-lifecycle", ProjectID: rt.projectID, ResourceType: "project_live_table", ResourceID: rt.definition.ID, Status: "success", Details: map[string]any{"instance_id": rt.instanceID, "reason": "attachments_settled"}, CreatedAt: time.Now().UTC()}}, liveStorageTerm(rt.term))
+	d, err := store.TransitionProjectLiveTable(ctx, storage.ProjectLiveTableLifecycle{ProjectID: rt.definition.ProjectID, TableID: rt.definition.ID, ExpectedDefinitionRevision: rt.definition.Revision, ExpectedInstanceID: rt.instance.ID, ExpectedRevision: rt.table.Stats().Revision, State: "quiesced", Reason: reason, Audit: &storage.AuditEvent{ID: uuid.NewString(), Action: "project_live_table.quiesced", ActorType: "system", ActorSubject: "project-table-lifecycle", ProjectID: rt.projectID, ResourceType: "project_live_table", ResourceID: rt.definition.ID, Status: "success", Details: map[string]any{"instance_id": rt.instanceID, "reason": "attachments_settled"}, CreatedAt: time.Now().UTC()}}, s.tr.liveStorageTerm(rt.term))
 	if err != nil {
 		return nil, err
 	}
@@ -653,7 +653,7 @@ func (s *projectLiveTableService) Reset(ctx context.Context, input ProjectLiveTa
 			return err
 		}
 		digest := sha256.Sum256(snapshot.Payload)
-		out, err = store.ReplaceProjectLiveTableInstance(ctx, storage.ProjectLiveTableReset{ProjectLiveTableLifecycle: storage.ProjectLiveTableLifecycle{ProjectID: input.ProjectID, TableID: input.TableID, ExpectedDefinitionRevision: input.ExpectedDefinitionRevision, ExpectedInstanceID: input.ExpectedInstanceID, ExpectedRevision: input.ExpectedRevision, Reason: input.Reason, Audit: input.Audit}, Instance: storage.ProjectLiveTableInstance{ID: id, TableID: input.TableID, ProjectID: input.ProjectID, SeedDigest: hex.EncodeToString(digest[:]), SeedMetadata: string(metadata)}, Checkpoint: sealed}, liveStorageTerm(rt.term))
+		out, err = store.ReplaceProjectLiveTableInstance(ctx, storage.ProjectLiveTableReset{ProjectLiveTableLifecycle: storage.ProjectLiveTableLifecycle{ProjectID: input.ProjectID, TableID: input.TableID, ExpectedDefinitionRevision: input.ExpectedDefinitionRevision, ExpectedInstanceID: input.ExpectedInstanceID, ExpectedRevision: input.ExpectedRevision, Reason: input.Reason, Audit: input.Audit}, Instance: storage.ProjectLiveTableInstance{ID: id, TableID: input.TableID, ProjectID: input.ProjectID, SeedDigest: hex.EncodeToString(digest[:]), SeedMetadata: string(metadata)}, Checkpoint: sealed}, s.tr.liveStorageTerm(rt.term))
 		if err == nil {
 			rt.definition = *out
 			rt.instance.State = "retired"

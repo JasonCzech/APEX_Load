@@ -36,7 +36,7 @@ func (s *Server) startElasticCleanup(ctx context.Context) {
 				return
 			case <-ticker.C:
 			}
-			if !s.runner.isExecutionLeader() {
+			if !s.isPrimaryExecutionLeader() {
 				continue
 			}
 			s.resumeElasticInspectionCleanup(ctx)
@@ -81,7 +81,7 @@ func (s *Server) closeDirectElasticContinuation(parent context.Context, store el
 	if clear && (err == nil || alreadyGone || expired) && s.runner.executionLeaseTermCurrent(term) {
 		name, owner, generation := "", "", uint64(0)
 		if term.ownerID != "" {
-			name, owner, generation = executionLeaseName, term.ownerID, term.generation
+			name, owner, generation = s.runner.executionLeaseName(), term.ownerID, term.generation
 		}
 		_, _ = store.ClearElasticContinuation(job.ProjectID, job.ID, job.ElasticContinuation, name, owner, generation)
 	}

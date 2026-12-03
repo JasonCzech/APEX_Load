@@ -341,6 +341,9 @@ func (b *distributedExecutionBackend) generatorEpochKeeperTargets() []string {
 	if b == nil {
 		return nil
 	}
+	if b.executionSlot != nil && b.executionSlot() >= 1 {
+		return nil
+	}
 	// Keep cordoned/draining targets process-fenced too. Run-scoped loss fences
 	// are renewed independently and must never interrupt unrelated assignments.
 	unique := make(map[string]struct{})

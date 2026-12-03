@@ -112,7 +112,7 @@ func (l *executionLeadership) observeLease(ctx context.Context) ExecutionLeaseOb
 	if !ok {
 		return observation
 	}
-	row, found, err := store.SchedulerLeaseStateContext(ctx, executionLeaseName)
+	row, found, err := store.SchedulerLeaseStateContext(ctx, l.effectiveLeaseName())
 	if err != nil {
 		slog.Debug("could not read the execution lease to report its holder", "err", err)
 		return observation

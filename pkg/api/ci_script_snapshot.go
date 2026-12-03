@@ -121,7 +121,7 @@ func (tr *TestRunner) releasePrivateCIScriptSnapshot(id string) {
 // script snapshot in groups_json, so deletion does not compromise queued-run
 // recovery. Callers run this after stored tests have been hydrated.
 func (tr *TestRunner) cleanupLeakedCIScriptSnapshots() error {
-	if tr == nil {
+	if tr == nil || tr.runnerExecutionSlot() != 0 {
 		return nil
 	}
 	type leakedSnapshot struct {

@@ -482,7 +482,8 @@ func (s *SQLiteStore) inspectSchemaStart() (schemaStart, error) {
 		}
 	}
 	if s.db.dialect == storeDialectPostgres {
-		problems, err := s.postgresTriggerFunctionProblems()
+		appliedMaxVersion := currentSchemaRelease(s.db.dialect).Version - len(pending)
+		problems, err := s.postgresTriggerFunctionProblemsUpTo(appliedMaxVersion)
 		if err != nil {
 			return 0, err
 		}
@@ -668,7 +669,7 @@ func (b *schemaBuildTx) savepoint(ctx context.Context, dialect storeDialect) (*s
 	if _, err := observedExecContext(ctx, b.runner, dialect, "SAVEPOINT "+name); err != nil {
 		return nil, err
 	}
-	return &storeTx{tx: &schemaSavepoint{runner: b.runner, name: name}, dialect: dialect}, nil
+	return &storeTx{tx: &schemaSavepoint{runner: b.runner, name: name}, dialect: dialect, slotAwareDeclared: true}, nil
 }
 
 // schemaSavepoint is a store transaction inside the baseline build. Commit
@@ -974,7 +975,7 @@ func (s *SQLiteStore) requireTriggerFunctionsInCurrentSchema() error {
 // whose function lives in another schema.
 func (s *SQLiteStore) postgresTriggersCallingOtherSchemas() ([]string, error) {
 	var names []string
-	for name := range postgresExpectedTriggers() {
+	for name := range postgresExpectedTriggersUpTo(currentSchemaRelease(s.db.dialect).Version) {
 		names = append(names, name)
 	}
 	sort.Strings(names)

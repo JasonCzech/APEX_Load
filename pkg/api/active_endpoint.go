@@ -50,7 +50,7 @@ type ExecutionReadinessResponse struct {
 // traffic, while the active EndpointSlice and operators can verify that only an
 // admitted leader is eligible for CI/execution mutations.
 func (s *Server) handleExecutionReadiness(w http.ResponseWriter, r *http.Request) {
-	leader := s.isExecutionLeader()
+	leader := s.isPrimaryExecutionLeader()
 	configured, published := s.activeExecutionEndpointState()
 	ready := leader && (!configured || published)
 	response := ExecutionReadinessResponse{
@@ -179,7 +179,7 @@ func (s *Server) publishActiveExecutionEndpoint() {
 // can finish. Execution mutations still require admission at their handlers.
 func (s *Server) publishExecutionEndpoint(recovering bool) {
 	if s == nil || s.activeEndpointPublisher == nil || s.leadership == nil ||
-		!s.BoundAddrReady() || !s.leadership.IsLeader() || (!recovering && !s.isExecutionLeader()) {
+		!s.BoundAddrReady() || !s.leadership.IsLeader() || (s.runner != nil && s.runner.runnerExecutionSlot() != 0) || (!recovering && !s.isPrimaryExecutionLeader()) {
 		return
 	}
 	ownerID, generation := s.leadership.executionLeaseTerm()
@@ -200,7 +200,7 @@ func (s *Server) publishExecutionEndpoint(recovering bool) {
 		return
 	}
 	currentOwner, currentGeneration := s.leadership.executionLeaseTerm()
-	if ctx.Err() != nil || !s.leadership.IsLeader() || (!recovering && !s.isExecutionLeader()) || currentOwner != ownerID || currentGeneration != generation {
+	if ctx.Err() != nil || !s.leadership.IsLeader() || (!recovering && !s.isPrimaryExecutionLeader()) || currentOwner != ownerID || currentGeneration != generation {
 		// The publisher's generation fence prevents this old success from
 		// overwriting a successor. Keep local readiness closed as well.
 		s.setActiveExecutionEndpointState(ownerID, generation, false)
@@ -230,11 +230,11 @@ func (s *Server) runActiveExecutionEndpointPublisher(ctx context.Context) {
 		return
 	}
 	reconcile := func() {
-		if s.isExecutionLeader() {
+		if s.isPrimaryExecutionLeader() {
 			s.publishActiveExecutionEndpoint()
 			return
 		}
-		if s.leadership != nil && s.leadership.IsLeader() {
+		if s.leadership != nil && s.leadership.IsLeader() && (s.runner == nil || s.runner.runnerExecutionSlot() == 0) {
 			return // preserve a recovery endpoint until admission or lease loss
 		}
 		s.clearActiveExecutionEndpoint()

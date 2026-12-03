@@ -120,10 +120,11 @@ type leadershipCallbackEvent struct {
 // test default, so behavior is unchanged unless HA election is explicitly
 // enabled.
 type executionLeadership struct {
-	store   executionLeaseStore
-	ownerID string
-	ttl     time.Duration
-	renew   time.Duration
+	store     executionLeaseStore
+	leaseName string
+	ownerID   string
+	ttl       time.Duration
+	renew     time.Duration
 	// now must keep Go's monotonic clock reading (do not call UTC/In/Round on
 	// its results): every local lease deadline is compared on the monotonic
 	// clock, so a wall-clock step can neither extend nor shorten a lease.
@@ -422,10 +423,19 @@ func (l *executionLeadership) setContendGate(gate func() bool) {
 }
 
 func newExecutionLeadership(store executionLeaseStore, ownerID string) *executionLeadership {
+	return newSlotExecutionLeadership(store, ownerID, 0)
+}
+
+func newSlotExecutionLeadership(store executionLeaseStore, ownerID string, slot int) *executionLeadership {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
+	leaseName, err := storage.ExecutionLeaseNameForSlot(slot)
+	if err != nil {
+		leaseName = executionLeaseName
+	}
 	l := &executionLeadership{
 		store:           store,
+		leaseName:       leaseName,
 		ownerID:         ownerID,
 		ttl:             defaultExecutionLeaseTTL,
 		renew:           defaultExecutionLeaseRenew,
@@ -436,6 +446,21 @@ func newExecutionLeadership(store executionLeaseStore, ownerID string) *executio
 	}
 	l.lossDone = sync.NewCond(&l.mu)
 	return l
+}
+
+func (l *executionLeadership) effectiveLeaseName() string {
+	if l == nil || strings.TrimSpace(l.leaseName) == "" {
+		return executionLeaseName
+	}
+	return l.leaseName
+}
+
+func (l *executionLeadership) slot() int {
+	slot, ok := storage.ExecutionSlotForLeaseName(l.effectiveLeaseName())
+	if !ok {
+		return 0
+	}
+	return slot
 }
 
 func newExecutionLeaseProcessNonce() string {
@@ -725,8 +750,9 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 		if !wasLeader {
 			connectCtx = storage.WithSchedulerLeaseConnectWithinDeadline(connectCtx)
 		}
+		leaseName := l.effectiveLeaseName()
 		callCtx, cancel := context.WithDeadline(connectCtx, callDeadline)
-		acquired, leaseTerm, err = contextStore.TryAcquireSchedulerLeaseTermContext(callCtx, executionLeaseName, leaseOwnerID, requestStartedAt, l.ttl)
+		acquired, leaseTerm, err = contextStore.TryAcquireSchedulerLeaseTermContext(callCtx, leaseName, leaseOwnerID, requestStartedAt, l.ttl)
 		callTimedOut = err != nil && callCtx.Err() != nil
 		// An acquisition's token is minted for this attempt, so one whose
 		// call failed opening a connection never wrote under it
@@ -735,12 +761,14 @@ func (l *executionLeadership) tick() (retrySoon bool) {
 		mayHaveLanded = callTimedOut && (wasLeader || !errors.Is(err, storage.ErrSchedulerLeaseNotConnected))
 		cancel()
 	} else if termStore, ok := l.store.(executionLeaseTermStore); ok {
-		acquired, leaseTerm, err = termStore.TryAcquireSchedulerLeaseTerm(executionLeaseName, leaseOwnerID, requestStartedAt, l.ttl)
+		leaseName := l.effectiveLeaseName()
+		acquired, leaseTerm, err = termStore.TryAcquireSchedulerLeaseTerm(leaseName, leaseOwnerID, requestStartedAt, l.ttl)
 	} else {
-		acquired, err = l.store.TryAcquireSchedulerLease(executionLeaseName, leaseOwnerID, requestStartedAt, l.ttl)
+		leaseName := l.effectiveLeaseName()
+		acquired, err = l.store.TryAcquireSchedulerLease(leaseName, leaseOwnerID, requestStartedAt, l.ttl)
 		if acquired {
 			leaseTerm = &storage.SchedulerLease{
-				Name:      executionLeaseName,
+				Name:      leaseName,
 				OwnerID:   leaseOwnerID,
 				ExpiresAt: requestStartedAt.Add(l.ttl),
 				UpdatedAt: requestStartedAt,
@@ -1226,7 +1254,7 @@ func (l *executionLeadership) registerLocalLeaseDeadline() {
 //   - any other token (another replica's, or one of ours that never acquired
 //     the lease): unknown, and the database check alone decides.
 func (l *executionLeadership) localLeaseDeadlineRemaining(leaseName, ownerID string) (time.Duration, bool) {
-	if l == nil || leaseName != executionLeaseName || ownerID == "" {
+	if l == nil || leaseName != l.effectiveLeaseName() || ownerID == "" {
 		return 0, false
 	}
 	now := l.clock()
@@ -1307,10 +1335,10 @@ func (l *executionLeadership) releaseLeaseToken(ownerID string) error {
 		// call named (the store keeps it), as tick's dials do.
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		return store.ReleaseSchedulerLeaseContext(ctx, executionLeaseName, ownerID)
+		return store.ReleaseSchedulerLeaseContext(ctx, l.effectiveLeaseName(), ownerID)
 	}
 	if store, ok := l.store.(executionLeaseReleaseStore); ok {
-		return store.ReleaseSchedulerLease(executionLeaseName, ownerID)
+		return store.ReleaseSchedulerLease(l.effectiveLeaseName(), ownerID)
 	}
 	return nil
 }
@@ -1332,7 +1360,7 @@ func (l *executionLeadership) leaseHolderIsPeer(deadline time.Time) (peer, known
 	// A connection opened for it gets the connect bound the tick's lease call
 	// named (the store keeps the last one).
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
-	holder, found, err := store.SchedulerLeaseOwnerContext(ctx, executionLeaseName)
+	holder, found, err := store.SchedulerLeaseOwnerContext(ctx, l.effectiveLeaseName())
 	cancel()
 	if err != nil {
 		slog.Warn("could not read the execution lease holder to decide on a refusal of this controller's wrapping key seen while it led; deciding at the next attempt", "err", err)

@@ -153,11 +153,15 @@ func (s *SQLiteStore) CreatePreparation(p Preparation) (*Preparation, error) {
 		return nil, err
 	}
 	var owner, status string
-	if err = tx.QueryRow(`SELECT project_id,status FROM tests WHERE id=?`, p.TestID).Scan(&owner, &status); err != nil {
+	var executionSlot int
+	if err = tx.QueryRow(`SELECT project_id,status,COALESCE(execution_slot,0) FROM tests WHERE id=?`, p.TestID).Scan(&owner, &status, &executionSlot); err != nil {
 		return nil, err
 	}
 	if owner != p.ProjectID {
 		return nil, &preparationRefusedError{message: "preparation project mismatch"}
+	}
+	if executionSlot != 0 {
+		return nil, &preparationRefusedError{message: "prepared runs require primary execution slot 0"}
 	}
 	var existingID string
 	err = tx.QueryRow(`SELECT id FROM preparations WHERE test_id=? AND idempotency_key=?`, p.TestID, p.IdempotencyKey).Scan(&existingID)
@@ -361,7 +365,7 @@ func (s *SQLiteStore) transitionPreparation(id, from, to string, revision int64,
 		}
 	}
 	if actor != nil {
-		result, err := tx.Exec(`UPDATE tests SET started_by_subject=?,started_by_display_name=? WHERE id=? AND project_id=? AND status='INITIALIZING'`, actor[0], actor[1], p.TestID, p.ProjectID)
+		result, err := tx.Exec(`UPDATE tests SET started_by_subject=?,started_by_display_name=? WHERE id=? AND project_id=? AND execution_slot=0 AND status='INITIALIZING'`, actor[0], actor[1], p.TestID, p.ProjectID)
 		if err != nil {
 			return nil, err
 		}

@@ -635,7 +635,7 @@ type scriptRecordingLeadershipRepairStore interface {
 }
 
 func (s *Server) repairScriptRecordingsOnLeadershipAcquire() error {
-	if s == nil || s.store == nil {
+	if s == nil || s.store == nil || (s.runner != nil && s.runner.runnerExecutionSlot() != 0) {
 		return nil
 	}
 	repairStore, ok := s.store.(scriptRecordingLeadershipRepairStore)
@@ -2751,7 +2751,7 @@ func (s *Server) startLeaderPeriodicTaskContext(interval time.Duration, step fun
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if s.isExecutionLeader() {
+				if s.isPrimaryExecutionLeader() {
 					step(ctx, time.Now().UTC())
 				}
 			}
@@ -3074,7 +3074,7 @@ func (s *Server) startUsageAccountingSnapshotCadence() {
 			case <-ctx.Done():
 				return
 			case now := <-ticker.C:
-				if !s.isExecutionLeader() {
+				if !s.isPrimaryExecutionLeader() {
 					wasLeader = false
 					continue
 				}
@@ -3198,14 +3198,16 @@ func (s *Server) refreshGeneratorInventory(ctx context.Context) {
 		// operator touching the queue. Wake the coalesced, term-bound promotion
 		// worker after refreshing its evidence; it rechecks every admission gate
 		// outside this inventory probe and never starts an unrequested QUEUED row.
-		if probeCtx.Err() == nil {
-			if term, err := s.runner.captureExecutionLeaseTerm(); err == nil {
-				s.runner.enqueuePendingPromotionRetryWithTerm(term)
+		if s.runner.isPrimaryExecutionLeader() {
+			if probeCtx.Err() == nil {
+				if term, err := s.runner.captureExecutionLeaseTerm(); err == nil {
+					s.runner.enqueuePendingPromotionRetryWithTerm(term)
+				}
 			}
+			alerts := buildFleetAlerts(inventory, s.runner.GetSystemSettings().Thresholds)
+			s.applyFleetAlertAcknowledgements(alerts)
+			s.routeFleetAlertNotifications(alerts)
 		}
-		alerts := buildFleetAlerts(inventory, s.runner.GetSystemSettings().Thresholds)
-		s.applyFleetAlertAcknowledgements(alerts)
-		s.routeFleetAlertNotifications(alerts)
 	}
 }
 
@@ -3324,4 +3326,13 @@ func (s *Server) isExecutionLeader() bool {
 		return true
 	}
 	return s.runner.isExecutionLeader()
+}
+
+// isPrimaryExecutionLeader reports whether this replica holds execution
+// leadership for primary slot 0.
+func (s *Server) isPrimaryExecutionLeader() bool {
+	if s == nil {
+		return true
+	}
+	return s.runner.isPrimaryExecutionLeader()
 }
