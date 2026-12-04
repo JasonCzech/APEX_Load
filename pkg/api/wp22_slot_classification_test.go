@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"go/ast"
 	"go/parser"
@@ -279,6 +280,20 @@ func (m *multiSlotMemoryLeaseStore) SchedulerLeaseStateContext(ctx context.Conte
 		ExpiresAt:  row.ExpiresAt,
 		Expired:    !row.ExpiresAt.After(time.Now().UTC()),
 	}, true, nil
+}
+
+func (m *multiSlotMemoryLeaseStore) GetSchedulerLease(name string) (*storage.SchedulerLease, error) {
+	if name == storage.ExecutionLeaseName {
+		return m.SQLiteStore.GetSchedulerLease(name)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row, ok := m.leases[name]
+	if !ok {
+		return nil, sql.ErrNoRows
+	}
+	copyLease := row
+	return &copyLease, nil
 }
 
 func TestWP22ClassificationCoversAllLeaseAndPredicateFiles(t *testing.T) {

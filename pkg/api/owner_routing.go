@@ -1312,6 +1312,12 @@ func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Reques
 		s.handleInternalPromotionWake(w, r)
 	case "stop-test":
 		s.handleInternalStopTest(w, r)
+	case "execute-start-grant":
+		s.handleInternalExecuteStartGrant(w, r)
+	case "grant-wake":
+		s.handleInternalGrantWake(w, r)
+	case "slot-inventory":
+		s.handleInternalSlotInventory(w, r)
 	default:
 		writeError(w, http.StatusNotFound, "unknown internal peer command")
 	}

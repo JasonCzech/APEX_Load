@@ -222,6 +222,14 @@ func (s *Server) handleInternalPromotionWake(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
+	if req.ExecutionSlot > 0 {
+		s.runner.clearSlotGeneratorWaitBackoff(req.ExecutionSlot)
+	} else {
+		s.runner.clearSlotGeneratorWaitBackoff(-1)
+	}
+	if strings.TrimSpace(req.TestID) != "" {
+		s.runner.refreshTestProjectionFromStore(strings.TrimSpace(req.TestID))
+	}
 	s.runner.haTestRefresh.expire()
 	s.wakeTestMirror()
 	if s.runner.isPrimaryExecutionLeader() {

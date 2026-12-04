@@ -653,6 +653,9 @@ func (s *Server) waitForStartResponseState(id string) (*ManagedTest, bool) {
 		if !ok {
 			return nil, false
 		}
+		if s.runner != nil && s.runner.scaleOutEnabled && test.executionSlot != s.runner.runnerExecutionSlot() && managedTestEffectivePlacementState(test) == "in_window" {
+			return test, true
+		}
 		if test.Status != "INITIALIZING" || time.Now().After(deadline) {
 			return test, true
 		}

@@ -931,7 +931,9 @@ func (tr *TestRunner) refreshPendingQueueMetadataWithTimeslotsLocked(now time.Ti
 // launchable even though the next promotion attempt will reject it again.
 func pendingPromotionReasonMustRemainVisible(reason string) bool {
 	reason = strings.TrimSpace(reason)
-	return strings.HasPrefix(reason, "pending test promotion ") || strings.HasPrefix(reason, "waiting for peak pod capacity:")
+	return strings.HasPrefix(reason, "pending test promotion ") ||
+		strings.HasPrefix(reason, "waiting for peak pod capacity:") ||
+		reason == "waiting for controller capacity"
 }
 
 func buildCapacityShortfallStartError(id string, advisory *CapacityAdvisory, opts StartTestOptions) error {

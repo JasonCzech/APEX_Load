@@ -16,6 +16,11 @@ type deploymentLeaseTestStartPersistence interface {
 	SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(test *storage.TestRecord, executionLeaseName, executionLeaseOwnerID, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash string) (bool, error)
 }
 
+type grantTestStartPersistence interface {
+	SaveTestStartWithGrantAcceptance(test *storage.TestRecord, executionLeaseName, executionLeaseOwnerID string, grant storage.TestStartGrantAcceptance, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash string) (bool, error)
+	SaveTestStartInlineShakeoutLaunch(test *storage.TestRecord, executionLeaseName, executionLeaseOwnerID string, inlineLaunch storage.TestStartInlineShakeoutLaunch, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash string) (bool, error)
+}
+
 type managedTestStartPersistenceSnapshot struct {
 	record                        *storage.TestRecord
 	testID                        string
@@ -23,6 +28,8 @@ type managedTestStartPersistenceSnapshot struct {
 	executionGeneration           uint64
 	authorizedDeploymentOwnerID   string
 	authorizedDeploymentTokenHash string
+	grantAcceptance               *storage.TestStartGrantAcceptance
+	inlineShakeoutLaunch          *storage.TestStartInlineShakeoutLaunch
 }
 
 func newManagedTestStartPersistenceSnapshot(test *ManagedTest) managedTestStartPersistenceSnapshot {
@@ -36,6 +43,14 @@ func newManagedTestStartPersistenceSnapshot(test *ManagedTest) managedTestStartP
 		snapshot.testID = test.ID
 		snapshot.executionFence = test.executionFence
 		snapshot.executionGeneration = test.executionGeneration
+		if test.pendingGrantAcceptance != nil {
+			ga := *test.pendingGrantAcceptance
+			snapshot.grantAcceptance = &ga
+		}
+		if test.pendingInlineShakeoutLaunch != nil {
+			il := *test.pendingInlineShakeoutLaunch
+			snapshot.inlineShakeoutLaunch = &il
+		}
 		if snapshot.record != nil {
 			// The fenced Start commit stamps this term on the durable row.
 			snapshot.record.ExecutionGeneration = test.executionGeneration
@@ -99,10 +114,34 @@ func (tr *TestRunner) saveManagedTestStartSnapshot(snapshot managedTestStartPers
 		if snapshot.executionFence == "" {
 			return fmt.Errorf("%w: test has no claimed execution epoch", errNotExecutionLeader)
 		}
-		saved, err := store.SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(
-			snapshot.record, tr.executionLeaseName(), snapshot.executionFence, storage.DefaultDeploymentLeaseName,
-			snapshot.authorizedDeploymentOwnerID, snapshot.authorizedDeploymentTokenHash,
+		var (
+			saved bool
+			err   error
 		)
+		if snapshot.inlineShakeoutLaunch != nil {
+			grantStore, ok := tr.testStore.(grantTestStartPersistence)
+			if !ok {
+				return fmt.Errorf("inline shakeout grant launch persistence is unavailable for the configured test store")
+			}
+			saved, err = grantStore.SaveTestStartInlineShakeoutLaunch(
+				snapshot.record, tr.executionLeaseName(), snapshot.executionFence, *snapshot.inlineShakeoutLaunch,
+				storage.DefaultDeploymentLeaseName, snapshot.authorizedDeploymentOwnerID, snapshot.authorizedDeploymentTokenHash,
+			)
+		} else if snapshot.grantAcceptance != nil {
+			grantStore, ok := tr.testStore.(grantTestStartPersistence)
+			if !ok {
+				return fmt.Errorf("grant acceptance persistence is unavailable for the configured test store")
+			}
+			saved, err = grantStore.SaveTestStartWithGrantAcceptance(
+				snapshot.record, tr.executionLeaseName(), snapshot.executionFence, *snapshot.grantAcceptance,
+				storage.DefaultDeploymentLeaseName, snapshot.authorizedDeploymentOwnerID, snapshot.authorizedDeploymentTokenHash,
+			)
+		} else {
+			saved, err = store.SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(
+				snapshot.record, tr.executionLeaseName(), snapshot.executionFence, storage.DefaultDeploymentLeaseName,
+				snapshot.authorizedDeploymentOwnerID, snapshot.authorizedDeploymentTokenHash,
+			)
+		}
 		if err != nil {
 			if errors.Is(err, storage.ErrTestProjectRevisionChanged) || errors.Is(err, storage.ErrTestStartAdmissionRevisionChanged) {
 				return errStartAdmissionEvidenceStale

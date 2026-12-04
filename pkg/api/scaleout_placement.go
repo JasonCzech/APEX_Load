@@ -1,13 +1,284 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/storage"
 )
+
+type slotPlacementCandidate struct {
+	Slot           int
+	ControllerID   string
+	OwnerID        string
+	Generation     uint64
+	LoadScoreMilli int64
+}
+
+const generatorWaitBackoffDuration = 3 * time.Second
+
+func (tr *TestRunner) setSlotGeneratorWaitBackoff(slot int) {
+	if tr == nil || slot < 0 {
+		return
+	}
+	tr.slotPlacementMu.Lock()
+	if tr.generatorWaitBackoffUntil == nil {
+		tr.generatorWaitBackoffUntil = make(map[int]time.Time)
+	}
+	tr.generatorWaitBackoffUntil[slot] = time.Now().UTC().Add(generatorWaitBackoffDuration)
+	tr.slotPlacementMu.Unlock()
+}
+
+func (tr *TestRunner) clearSlotGeneratorWaitBackoff(slot int) {
+	if tr == nil {
+		return
+	}
+	tr.slotPlacementMu.Lock()
+	if slot < 0 {
+		tr.generatorWaitBackoffUntil = make(map[int]time.Time)
+	} else if tr.generatorWaitBackoffUntil != nil {
+		delete(tr.generatorWaitBackoffUntil, slot)
+	}
+	tr.slotPlacementMu.Unlock()
+}
+
+func (tr *TestRunner) isSlotInGeneratorWaitBackoff(slot int, now time.Time) bool {
+	if tr == nil {
+		return false
+	}
+	tr.slotPlacementMu.Lock()
+	defer tr.slotPlacementMu.Unlock()
+	if tr.generatorWaitBackoffUntil == nil {
+		return false
+	}
+	until, ok := tr.generatorWaitBackoffUntil[slot]
+	if !ok {
+		return false
+	}
+	if !now.Before(until) {
+		delete(tr.generatorWaitBackoffUntil, slot)
+		return false
+	}
+	return true
+}
+
+func (s *Server) listSlotPlacementCandidates(ctx context.Context) ([]slotPlacementCandidate, int, error) {
+	if s == nil || s.runner == nil {
+		return nil, 0, nil
+	}
+	maxSlots := s.scaleOutMaxSlots
+	if maxSlots < 1 {
+		maxSlots = 1
+	}
+	placementThreshold := s.runner.GetSystemSettings().ControllerScaling.PlacementThreshold
+	if placementThreshold <= 0 {
+		placementThreshold = defaultControllerScalingSettings().PlacementThreshold
+	}
+	type instanceReader interface {
+		ListLiveControllerInstancesContext(ctx context.Context) ([]storage.ControllerInstanceRecord, error)
+	}
+	type leaseReader interface {
+		SchedulerLeaseStateContext(ctx context.Context, name string) (storage.SchedulerLeaseState, bool, error)
+	}
+	var instances []storage.ControllerInstanceRecord
+	if reader, ok := s.store.(instanceReader); ok && reader != nil {
+		loaded, err := reader.ListLiveControllerInstancesContext(ctx)
+		if err != nil {
+			return nil, 0, err
+		}
+		instances = loaded
+	}
+
+	candidates := make([]slotPlacementCandidate, 0, len(instances)+1)
+	maxOccupiedSlot := 0
+	sawSlotZeroInstance := false
+	leaseStore, hasLeaseReader := s.store.(leaseReader)
+
+	for _, inst := range instances {
+		if inst.ExecutionSlot == nil || *inst.ExecutionSlot < 0 || *inst.ExecutionSlot >= maxSlots {
+			continue
+		}
+		slot := *inst.ExecutionSlot
+		if slot == 0 {
+			sawSlotZeroInstance = true
+		}
+		if slot > maxOccupiedSlot {
+			maxOccupiedSlot = slot
+		}
+		state := strings.TrimSpace(inst.State)
+		if state != "accepting" {
+			continue
+		}
+		if !instanceWrappingKeyHealthyForSessions(inst.WrappingKeyStatus) {
+			continue
+		}
+		if float64(inst.LoadScoreMilli)/1000.0 >= placementThreshold {
+			continue
+		}
+		leaseName, err := storage.ExecutionLeaseNameForSlot(slot)
+		if err != nil {
+			continue
+		}
+		var (
+			ownerID string
+			gen     uint64
+		)
+		if slot == 0 && s.runner.isPrimaryExecutionLeader() {
+			if term, termErr := s.runner.captureExecutionLeaseTerm(); termErr == nil {
+				ownerID = term.ownerID
+				gen = term.generation
+			}
+		} else if hasLeaseReader {
+			leaseState, found, leaseErr := leaseStore.SchedulerLeaseStateContext(ctx, leaseName)
+			if leaseErr != nil || !found || leaseState.Expired || strings.TrimSpace(leaseState.OwnerID) == "" || leaseState.Generation == 0 {
+				continue
+			}
+			if !strings.HasPrefix(leaseState.OwnerID, inst.ID+"/") && leaseState.OwnerID != inst.ID {
+				continue
+			}
+			ownerID = leaseState.OwnerID
+			gen = leaseState.Generation
+		}
+		target, ownerOK := s.resolveSlotOwner(ctx, slot, false)
+		if !ownerOK {
+			continue
+		}
+		if slot > 0 && (target.ControllerID != inst.ID || !validatePeerInternalAddr(target.PeerAddr)) {
+			continue
+		}
+		if ownerID == "" {
+			continue
+		}
+		candidates = append(candidates, slotPlacementCandidate{
+			Slot:           slot,
+			ControllerID:   inst.ID,
+			OwnerID:        ownerID,
+			Generation:     gen,
+			LoadScoreMilli: inst.LoadScoreMilli,
+		})
+	}
+
+	// Single-node or unit-test fallback: when no live controller_instances row
+	// is registered for slot 0, use Primary's local health & load directly.
+	if !sawSlotZeroInstance && s.runner.isPrimaryExecutionLeader() && s.localWrappingKeyHealthyForSessions() {
+		snap := s.sampleControllerLoad()
+		if snap.State == "accepting" && snap.Score < placementThreshold {
+			if term, termErr := s.runner.captureExecutionLeaseTerm(); termErr == nil {
+				candidates = append(candidates, slotPlacementCandidate{
+					Slot:           0,
+					ControllerID:   s.controllerID,
+					OwnerID:        term.ownerID,
+					Generation:     term.generation,
+					LoadScoreMilli: int64(snap.Score * 1000),
+				})
+			}
+		}
+	}
+
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].Slot != candidates[j].Slot {
+			return candidates[i].Slot < candidates[j].Slot
+		}
+		return candidates[i].ControllerID < candidates[j].ControllerID
+	})
+	return candidates, maxOccupiedSlot, nil
+}
+
+type slotSelectionResult struct {
+	Candidate               *slotPlacementCandidate
+	PinnedSlot              *int
+	IntendedSlot            int
+	ControllerCapacityWait  bool
+	AllCandidatesInBackoff  bool
+}
+
+func (tr *TestRunner) selectEligibleSlotForTest(ctx context.Context, testID string, opts StartTestOptions, skipBackoffSlots bool) (slotSelectionResult, error) {
+	if tr == nil || !tr.scaleOutEnabled {
+		c := slotPlacementCandidate{Slot: 0}
+		if term, err := tr.captureExecutionLeaseTerm(); err == nil {
+			c.OwnerID = term.ownerID
+			c.Generation = term.generation
+		}
+		return slotSelectionResult{Candidate: &c}, nil
+	}
+	pinnedSlot, err := tr.resolveTestSlotConstraint(testID)
+	if err != nil {
+		return slotSelectionResult{}, err
+	}
+	if opts.prepareOnly && pinnedSlot != nil && *pinnedSlot != 0 {
+		return slotSelectionResult{}, fmt.Errorf("%w: test preparations require primary execution slot 0", errSlotPlacementConflict)
+	}
+	if opts.prepareOnly {
+		s := 0
+		pinnedSlot = &s
+	}
+
+	var (
+		candidates      []slotPlacementCandidate
+		maxOccupiedSlot int
+	)
+	if tr.slotCandidateProvider != nil {
+		candidates, maxOccupiedSlot, err = tr.slotCandidateProvider(ctx)
+		if err != nil {
+			return slotSelectionResult{}, errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("list slot placement candidates: %w", err))
+		}
+	} else {
+		if term, termErr := tr.captureExecutionLeaseTerm(); termErr == nil {
+			candidates = []slotPlacementCandidate{{Slot: 0, OwnerID: term.ownerID, Generation: term.generation}}
+		}
+	}
+
+	maxSlots := tr.scaleOutMaxSlots
+	if maxSlots < 1 {
+		maxSlots = 1
+	}
+	defaultIntended := maxOccupiedSlot + 1
+	if defaultIntended >= maxSlots {
+		defaultIntended = maxSlots - 1
+	}
+	if defaultIntended < 0 {
+		defaultIntended = 0
+	}
+	if pinnedSlot != nil {
+		defaultIntended = *pinnedSlot
+	}
+
+	now := time.Now().UTC()
+	sawMatchingWithoutBackoff := false
+	for i := range candidates {
+		c := candidates[i]
+		if pinnedSlot != nil && c.Slot != *pinnedSlot {
+			continue
+		}
+		sawMatchingWithoutBackoff = true
+		if skipBackoffSlots && tr.isSlotInGeneratorWaitBackoff(c.Slot, now) {
+			continue
+		}
+		chosen := c
+		return slotSelectionResult{
+			Candidate:    &chosen,
+			PinnedSlot:   pinnedSlot,
+			IntendedSlot: chosen.Slot,
+		}, nil
+	}
+	if skipBackoffSlots && sawMatchingWithoutBackoff {
+		return slotSelectionResult{
+			PinnedSlot:             pinnedSlot,
+			IntendedSlot:           defaultIntended,
+			AllCandidatesInBackoff: true,
+		}, nil
+	}
+	return slotSelectionResult{
+		PinnedSlot:             pinnedSlot,
+		IntendedSlot:           defaultIntended,
+		ControllerCapacityWait: true,
+	}, nil
+}
 
 var errSlotPlacementConflict = errors.New("slot placement conflict")
 

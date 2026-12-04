@@ -192,7 +192,7 @@ func (s *SQLiteStore) writePreparedTestForExecutionSlotWithExecutor(executor tes
 				if existingSlot != *expectedSlot || existingPlacement != "in_window" {
 					return errExecutionLeaseNotHeld
 				}
-			} else if existingPlacement == "granted" || (existingSlot >= 1 && existingPlacement == "in_window") {
+			} else if (!terminal && existingPlacement == "granted") || (existingSlot >= 1 && existingPlacement == "in_window") {
 				return errExecutionLeaseNotHeld
 			}
 		}
@@ -227,6 +227,8 @@ func (s *SQLiteStore) writePreparedTestForExecutionSlotWithExecutor(executor tes
 		if *expectedSlot != 0 {
 			query += ` AND tests.execution_slot = ? AND COALESCE(tests.placement_state, 'unbound') = 'in_window'`
 			execArgs = append(append([]any(nil), args...), *expectedSlot)
+		} else if terminal {
+			query += ` AND (tests.execution_slot = 0 OR COALESCE(tests.placement_state, 'unbound') <> 'in_window')`
 		} else {
 			query += ` AND COALESCE(tests.placement_state, 'unbound') <> 'granted' AND (tests.execution_slot = 0 OR COALESCE(tests.placement_state, 'unbound') <> 'in_window')`
 		}
@@ -246,7 +248,7 @@ func (s *SQLiteStore) writePreparedTestForExecutionSlotWithExecutor(executor tes
 			var curPlacement string
 			if scanErr := executor.QueryRow(`SELECT execution_slot, COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`, test.ID).Scan(&existingSlot, &curPlacement); scanErr == nil {
 				if (*expectedSlot != 0 && (existingSlot != *expectedSlot || curPlacement != "in_window")) ||
-					(*expectedSlot == 0 && (curPlacement == "granted" || (existingSlot >= 1 && curPlacement == "in_window"))) {
+					(*expectedSlot == 0 && ((!terminal && curPlacement == "granted") || (existingSlot >= 1 && curPlacement == "in_window"))) {
 					return errExecutionLeaseNotHeld
 				}
 			}

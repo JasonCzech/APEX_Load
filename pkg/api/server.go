@@ -259,6 +259,7 @@ type Server struct {
 	providerMonitoringCancel          context.CancelFunc
 	archiveFinalizationCancel         context.CancelFunc
 	testMirrorWakeCh                  chan struct{}
+	grantWakeCh                       chan struct{}
 	testMirrorCancel                  context.CancelFunc
 	archiveFinalizationWake           chan struct{}
 	archiveOrphanWake                 chan struct{}
@@ -914,6 +915,8 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	runner.latencyRouteProbeSlots = s.semaphores.latencyRouteProbeSlots
 	runner.scaleOutEnabled = cfg.ScaleOutEnabled
+	runner.scaleOutMaxSlots = cfg.ScaleOutMaxSlots
+	runner.slotCandidateProvider = s.listSlotPlacementCandidates
 	runner.peerCommandCaller = s.postInternalPeerCommand
 	s.wrappingKey.configErr = wrappingConfigErr
 	s.configureReplaySessionReservations()
@@ -3139,12 +3142,25 @@ func (s *Server) wakeTestMirror() {
 	}
 }
 
+func (s *Server) wakeGrantRunner() {
+	if s == nil || s.grantWakeCh == nil {
+		return
+	}
+	select {
+	case s.grantWakeCh <- struct{}{}:
+	default:
+	}
+}
+
 func (s *Server) startTestMirrorCadence() {
 	if s == nil || s.runner == nil || s.leadership == nil || s.testMirrorCancel != nil {
 		return
 	}
 	if s.testMirrorWakeCh == nil {
 		s.testMirrorWakeCh = make(chan struct{}, 1)
+	}
+	if s.grantWakeCh == nil {
+		s.grantWakeCh = make(chan struct{}, 1)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	if !s.launchBackground(func() {
@@ -3156,8 +3172,16 @@ func (s *Server) startTestMirrorCadence() {
 				return
 			case <-ticker.C:
 				s.runner.refreshTestsForHARead()
+				if s.scaleOutEnabled {
+					s.sweepGrantPlacementCycle(ctx, false)
+				}
 			case <-s.testMirrorWakeCh:
 				s.runner.refreshTestsForHARead()
+			case <-s.grantWakeCh:
+				s.runner.refreshTestsForHARead()
+				if s.scaleOutEnabled {
+					s.sweepGrantPlacementCycle(ctx, true)
+				}
 			}
 		}
 	}) {

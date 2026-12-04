@@ -2595,6 +2595,9 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 				}
 				status = "queued"
 			case "INITIALIZING":
+				if tr.isRecoveredRemoteWorkerRunAliveLocked(recovered) {
+					break
+				}
 				cause := fmt.Errorf("correlated scheduled test %s was left initializing after occurrence materialization", recovered.ID)
 				return true, nil, nil, tr.failRecoveredScenarioSchedulePreparationLocked(schedule, existing, recovered, now, "recovery_interrupted", cause.Error(), cause, leaseTerm)
 			case "FAILED", "ABORTED":
@@ -2631,58 +2634,64 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 		if recovered := tr.tests[existing.TestID]; recovered == nil {
 			return false, cloneScenarioScheduleOccurrence(existing), nil, nil
 		} else if recovered.Status == "QUEUED" {
-			// The prior controller persisted the test but crashed before preparing
-			// its execution context. Resume that exact row and return it to the
-			// scheduler's normal post-lock launch path.
-			prepared, releaseLifecycle, err := tr.prepareTestStartForScheduleSweepLockedWithTerm(recovered.ID, StartTestOptions{
-				SkipLaunchWindowPreflight:        true,
-				deferPostShakeoutRecoveryEnqueue: true,
-			}, leaseTerm)
-			releaseRecoveredLifecycle = releaseLifecycle
-			if err != nil {
-				if scenarioScheduleStartRetryableAfterOneShot(recovered, err) {
-					markScenarioScheduleOccurrenceStartRetrying(existing, recovered, err)
+			if managedTestEffectivePlacementState(recovered) == "granted" && recovered.grantSlot >= 1 && recovered.grantID != "" {
+				tr.sendBestEffortGrantWake(recovered.grantSlot, recovered.ID, recovered.grantID)
+			} else {
+				// The prior controller persisted the test but crashed before preparing
+				// its execution context. Resume that exact row and return it to the
+				// scheduler's normal post-lock launch path.
+				prepared, releaseLifecycle, err := tr.prepareTestStartForScheduleSweepLockedWithTerm(recovered.ID, StartTestOptions{
+					SkipLaunchWindowPreflight:        true,
+					deferPostShakeoutRecoveryEnqueue: true,
+				}, leaseTerm)
+				releaseRecoveredLifecycle = releaseLifecycle
+				if err != nil {
+					if scenarioScheduleStartRetryableAfterOneShot(recovered, err) {
+						markScenarioScheduleOccurrenceStartRetrying(existing, recovered, err)
+						existing.UpdatedAt = now
+						if saveErr := tr.saveScenarioScheduleOccurrenceForSweepLocked(existing, leaseTerm); saveErr != nil {
+							return true, nil, nil, errors.Join(err, saveErr)
+						}
+						status = "queued"
+						deferredStartRecoveryTest = recovered
+					} else {
+						existing.Status = "failed"
+						existing.ReasonCode = "start_failed"
+						if errors.Is(err, errAnalysisPolicySelectionUnavailable) {
+							existing.ReasonCode = "analysis_policy_unavailable"
+						}
+						existing.ConflictSummary = err.Error()
+						existing.UpdatedAt = now
+						saveErr := tr.saveScenarioScheduleOccurrenceForSweepLocked(existing, leaseTerm)
+						releaseRecoveredStartLifecycle()
+						failErr := tr.failScheduledTestBeforeLaunchLocked(recovered, now, "resume correlated scheduled test: "+err.Error())
+						return true, nil, nil, errors.Join(fmt.Errorf("resume correlated scheduled test %s: %w", recovered.ID, err), saveErr, failErr)
+					}
+				}
+				recoveredPrepared = prepared
+				if prepared == nil && recovered.Status == "PENDING" {
+					markScenarioScheduleOccurrenceQueued(existing, recovered)
 					existing.UpdatedAt = now
-					if saveErr := tr.saveScenarioScheduleOccurrenceForSweepLocked(existing, leaseTerm); saveErr != nil {
-						return true, nil, nil, errors.Join(err, saveErr)
+					if err := tr.saveScenarioScheduleOccurrenceForSweepLocked(existing, leaseTerm); err != nil {
+						return true, nil, nil, err
 					}
 					status = "queued"
-					deferredStartRecoveryTest = recovered
-				} else {
-					existing.Status = "failed"
-					existing.ReasonCode = "start_failed"
-					if errors.Is(err, errAnalysisPolicySelectionUnavailable) {
-						existing.ReasonCode = "analysis_policy_unavailable"
-					}
-					existing.ConflictSummary = err.Error()
-					existing.UpdatedAt = now
-					saveErr := tr.saveScenarioScheduleOccurrenceForSweepLocked(existing, leaseTerm)
-					releaseRecoveredStartLifecycle()
-					failErr := tr.failScheduledTestBeforeLaunchLocked(recovered, now, "resume correlated scheduled test: "+err.Error())
-					return true, nil, nil, errors.Join(fmt.Errorf("resume correlated scheduled test %s: %w", recovered.ID, err), saveErr, failErr)
 				}
 			}
-			recoveredPrepared = prepared
-			if prepared == nil && recovered.Status == "PENDING" {
-				markScenarioScheduleOccurrenceQueued(existing, recovered)
+		} else if recovered.Status == "SHAKEOUT" {
+			if !tr.isRecoveredRemoteWorkerRunAliveLocked(recovered) {
+				if recovered.pendingScriptShakeoutOutcome == nil {
+					cause := fmt.Errorf("correlated scheduled test %s lost process-private shakeout outcome before recovery", recovered.ID)
+					return true, nil, nil, tr.failRecoveredScenarioSchedulePreparationLocked(schedule, existing, recovered, now, "recovery_shakeout_evidence_lost", cause.Error(), cause, leaseTerm)
+				}
+				markScenarioScheduleOccurrenceStartRetrying(existing, recovered, errStartAdmissionEvidenceStale)
 				existing.UpdatedAt = now
 				if err := tr.saveScenarioScheduleOccurrenceForSweepLocked(existing, leaseTerm); err != nil {
 					return true, nil, nil, err
 				}
 				status = "queued"
+				deferredStartRecoveryTest = recovered
 			}
-		} else if recovered.Status == "SHAKEOUT" {
-			if recovered.pendingScriptShakeoutOutcome == nil {
-				cause := fmt.Errorf("correlated scheduled test %s lost process-private shakeout outcome before recovery", recovered.ID)
-				return true, nil, nil, tr.failRecoveredScenarioSchedulePreparationLocked(schedule, existing, recovered, now, "recovery_shakeout_evidence_lost", cause.Error(), cause, leaseTerm)
-			}
-			markScenarioScheduleOccurrenceStartRetrying(existing, recovered, errStartAdmissionEvidenceStale)
-			existing.UpdatedAt = now
-			if err := tr.saveScenarioScheduleOccurrenceForSweepLocked(existing, leaseTerm); err != nil {
-				return true, nil, nil, err
-			}
-			status = "queued"
-			deferredStartRecoveryTest = recovered
 		} else if recovered.Status == "PENDING" {
 			// The quota transition committed before the prior controller could
 			// update its materializing occurrence. Converge without re-preparing.
@@ -2693,13 +2702,15 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 			}
 			status = "queued"
 		} else if recovered.Status == "INITIALIZING" {
-			// There is no safe commit point from which an INITIALIZING test can be
-			// resumed: after restart its execution context is gone, while in this
-			// process it may be the residue of a failed occurrence/schedule write.
-			// Fail it closed instead of converting the occurrence to materialized
-			// and either stranding or launching an ambiguously prepared run.
-			cause := fmt.Errorf("correlated scheduled test %s was left initializing before schedule recovery committed", recovered.ID)
-			return true, nil, nil, tr.failRecoveredScenarioSchedulePreparationLocked(schedule, existing, recovered, now, "recovery_initializing_test", cause.Error(), cause, leaseTerm)
+			if !tr.isRecoveredRemoteWorkerRunAliveLocked(recovered) {
+				// There is no safe commit point from which an INITIALIZING test can be
+				// resumed: after restart its execution context is gone, while in this
+				// process it may be the residue of a failed occurrence/schedule write.
+				// Fail it closed instead of converting the occurrence to materialized
+				// and either stranding or launching an ambiguously prepared run.
+				cause := fmt.Errorf("correlated scheduled test %s was left initializing before schedule recovery committed", recovered.ID)
+				return true, nil, nil, tr.failRecoveredScenarioSchedulePreparationLocked(schedule, existing, recovered, now, "recovery_initializing_test", cause.Error(), cause, leaseTerm)
+			}
 		} else if recovered.Status == "FAILED" || recovered.Status == "ABORTED" {
 			// A prior recovery attempt may have durably failed the test but lost the
 			// occurrence update. Repair that half-written state idempotently.
@@ -4226,6 +4237,21 @@ func (tr *TestRunner) prepareTestStartForScheduleSweepLocked(id string, opts Sta
 	return prepared, err
 }
 
+func (tr *TestRunner) isRecoveredRemoteWorkerRunAliveLocked(recovered *ManagedTest) bool {
+	if tr == nil || !tr.scaleOutEnabled || recovered == nil || recovered.executionSlot < 1 || recovered.executionSlot == tr.runnerExecutionSlot() {
+		return false
+	}
+	if managedTestEffectivePlacementState(recovered) != "in_window" {
+		return false
+	}
+	slot := recovered.executionSlot
+	recoveredID := recovered.ID
+	tr.mu.Unlock()
+	alive := tr.isRemoteWorkerInWindowLeaseActive(context.Background(), slot)
+	tr.mu.Lock()
+	return alive && tr.tests[recoveredID] == recovered
+}
+
 func (tr *TestRunner) prepareTestStartForScheduleSweepLockedWithTerm(id string, opts StartTestOptions, leaseTerm executionLeaseTerm) (*ManagedTest, func(), error) {
 	if !tr.executionLeaseTermCurrent(leaseTerm) {
 		return nil, nil, errNotExecutionLeader
@@ -4235,25 +4261,19 @@ func (tr *TestRunner) prepareTestStartForScheduleSweepLockedWithTerm(id string, 
 		return nil, nil, fmt.Errorf("test not found: %s", id)
 	}
 	tr.mu.Unlock()
-	// Refuse before admission while no generator accepts this term (HA-20);
-	// the occurrence is left start-retrying (scenarioScheduleStartRetryableAfterOneShot).
-	if gateErr := tr.startGeneratorAvailabilityError(); gateErr != nil {
-		tr.mu.Lock()
-		return nil, nil, gateErr
+	if !tr.scaleOutEnabled || tr.runnerExecutionSlot() != 0 {
+		// Refuse before admission while no generator accepts this term (HA-20);
+		// the occurrence is left start-retrying (scenarioScheduleStartRetryableAfterOneShot).
+		if gateErr := tr.startGeneratorAvailabilityError(); gateErr != nil {
+			tr.mu.Lock()
+			return nil, nil, gateErr
+		}
 	}
 	unlockLifecycle, err := tr.lockTestLifecycleControl(context.Background(), id)
 	if err != nil {
 		tr.mu.Lock()
 		return nil, nil, err
 	}
-	prepared, prepareErr := tr.prepareTestForExecutionWithOptionsAndExpectedTerm(id, opts, &leaseTerm)
-	// Preserve lifecycle -> runner lock order through validation. Releasing the
-	// lifecycle gate first lets Stop/Abort acquire it and mutate the same object
-	// before the occurrence and parent schedule record that preparation succeeded.
-	// The returned idempotent closure deliberately keeps the gate owned through
-	// those correlation commits. Callers must invoke it while they still hold
-	// tr.mu, so a waiting Stop becomes the next writer before backend dispatch.
-	tr.mu.Lock()
 	var releaseOnce sync.Once
 	releaseLifecycle := func() {
 		releaseOnce.Do(func() {
@@ -4263,6 +4283,71 @@ func (tr *TestRunner) prepareTestStartForScheduleSweepLockedWithTerm(id string, 
 			unlockLifecycle()
 		})
 	}
+	if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 {
+		selection, selErr := tr.selectEligibleSlotForTest(context.Background(), id, opts, false)
+		if selErr != nil {
+			tr.mu.Lock()
+			return nil, releaseLifecycle, selErr
+		}
+		if selection.ControllerCapacityWait || selection.Candidate == nil {
+			markErr := tr.markTestWaitingForControllerCapacity(id, selection.IntendedSlot, &leaseTerm)
+			tr.mu.Lock()
+			if !tr.executionLeaseTermCurrent(leaseTerm) {
+				return nil, releaseLifecycle, errNotExecutionLeader
+			}
+			current := tr.tests[id]
+			if current != candidate {
+				return nil, releaseLifecycle, fmt.Errorf("scheduled test %s identity changed while capacity-wait persistence was in flight", id)
+			}
+			if markErr != nil {
+				return nil, releaseLifecycle, markErr
+			}
+			if current.Status != "PENDING" {
+				return nil, releaseLifecycle, fmt.Errorf("scheduled test %s changed while pending start persistence was in flight", id)
+			}
+			return nil, releaseLifecycle, nil
+		}
+		if selection.Candidate.Slot == 0 {
+			if gateErr := tr.startGeneratorAvailabilityErrorFor(id); gateErr != nil {
+				tr.setTestIntendedSlotBestEffort(context.Background(), id, 0, leaseTerm)
+				tr.mu.Lock()
+				return nil, releaseLifecycle, gateErr
+			}
+		} else {
+			grantReq, grantedTest, grantErr := tr.issueGrantForRemoteSlot(context.Background(), id, *selection.Candidate, opts, leaseTerm)
+			tr.mu.Lock()
+			if !tr.executionLeaseTermCurrent(leaseTerm) {
+				return nil, releaseLifecycle, errNotExecutionLeader
+			}
+			current := tr.tests[id]
+			if current != candidate {
+				return nil, releaseLifecycle, fmt.Errorf("scheduled test %s identity changed while grant persistence was in flight", id)
+			}
+			if grantErr != nil {
+				return nil, releaseLifecycle, grantErr
+			}
+			if grantReq == nil {
+				if current.Status != "PENDING" {
+					return nil, releaseLifecycle, fmt.Errorf("scheduled test %s changed while pending start persistence was in flight", id)
+				}
+				return nil, releaseLifecycle, nil
+			}
+			if grantedTest != current || managedTestEffectivePlacementState(current) != "granted" {
+				return nil, releaseLifecycle, fmt.Errorf("scheduled test %s did not retain granted state", id)
+			}
+			grantReq.AsyncDispatch = true
+			current.pendingRemoteGrant = grantReq
+			return current, releaseLifecycle, nil
+		}
+	}
+	prepared, prepareErr := tr.prepareTestForExecutionWithOptionsAndExpectedTerm(id, opts, &leaseTerm)
+	// Preserve lifecycle -> runner lock order through validation. Releasing the
+	// lifecycle gate first lets Stop/Abort acquire it and mutate the same object
+	// before the occurrence and parent schedule record that preparation succeeded.
+	// The returned idempotent closure deliberately keeps the gate owned through
+	// those correlation commits. Callers must invoke it while they still hold
+	// tr.mu, so a waiting Stop becomes the next writer before backend dispatch.
+	tr.mu.Lock()
 	if !tr.executionLeaseTermCurrent(leaseTerm) {
 		if prepared != nil && prepared.cancel != nil {
 			prepared.cancel()

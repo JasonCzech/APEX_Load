@@ -135,8 +135,13 @@ func (tr *TestRunner) StartTest(id string) error {
 func (tr *TestRunner) StartTestWithOptions(id string, opts StartTestOptions) error {
 	// Refuse before any admission work while no generator accepts this term,
 	// so the test stays startable instead of being recorded FAILED (HA-20).
-	if err := tr.startGeneratorAvailabilityErrorFor(id); err != nil {
-		return err
+	// On a scale-out Primary, startTestViaPrimaryPlacement checks local
+	// generator availability only when slot 0 itself is chosen so a Primary
+	// without local generators can still route runs to healthy Worker slots.
+	if tr == nil || !tr.scaleOutEnabled || tr.runnerExecutionSlot() != 0 || opts.PreparationID != "" || opts.prepareOnly {
+		if err := tr.startGeneratorAvailabilityErrorFor(id); err != nil {
+			return err
+		}
 	}
 	if opts.PreparationID != "" {
 		return tr.consumePreparation(id, opts)
@@ -232,6 +237,9 @@ func (tr *TestRunner) startTestWithOptionsAndExpectedTerm(id string, opts StartT
 			return err
 		}
 		expectedTerm = &capturedTerm
+	}
+	if tr != nil && tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && opts.PreparationID == "" && !opts.prepareOnly {
+		return tr.startTestViaPrimaryPlacement(id, opts, expectedTerm)
 	}
 	return tr.startTestWithOptionsAndExpectedTermCore(id, opts, expectedTerm)
 }
@@ -2960,6 +2968,11 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 		return errNotExecutionLeader
 	}
 	if requireLeadership {
+		if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && tr.peerCommandCaller != nil {
+			if relayed, relayErr := tr.tryRelayRemoteStopFromPrimary(ctx, id, abortReason, actor, forceAbort); relayed {
+				return relayErr
+			}
+		}
 		if err := tr.checkTestExecutionSlot(id); err != nil {
 			return err
 		}
@@ -3101,6 +3114,11 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 				restoreTestStoppedByActor(test, actorSnapshot)
 			}
 			tr.mu.Unlock()
+			if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && tr.peerCommandCaller != nil {
+				if relayed, relayErr := tr.tryRelayRemoteStopFromPrimary(ctx, id, abortReason, actor, forceAbort); relayed {
+					return relayErr
+				}
+			}
 			return fmt.Errorf("persist aborted test state: %w", err)
 		}
 		tr.noteTestAbortOriginLocked(test, actor)
@@ -6320,11 +6338,47 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 	if err != nil {
 		return
 	}
-	tr.mu.RLock()
+	tr.mu.Lock()
 	current := tr.tests[test.ID]
+	var pendingGrant *executeStartGrantRequest
+	if current == test && test.pendingRemoteGrant != nil && tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 {
+		pendingGrant = test.pendingRemoteGrant
+		test.pendingRemoteGrant = nil
+	}
+	if pendingGrant != nil {
+		tr.mu.Unlock()
+		if !tr.executionLeaseTermCurrent(leaseTerm) {
+			unlockLifecycle()
+			return
+		}
+		unlockLifecycle()
+		dispatchErr := tr.dispatchRemoteStartGrantAndHandleVerdict(context.Background(), pendingGrant, leaseTerm)
+		if dispatchErr != nil {
+			if errors.Is(dispatchErr, errNoUsableGenerator) || startAdmissionTemporarilyUnavailable(dispatchErr) {
+				tr.mu.Lock()
+				latest := tr.tests[test.ID]
+				if latest == test && strings.EqualFold(strings.TrimSpace(latest.Status), "QUEUED") {
+					ps := managedTestEffectivePlacementState(latest)
+					if ps == "unbound" || ps == "bound_idle" {
+						_ = tr.markTestPendingLockedWithExpectedTerm(latest, dispatchErr.Error(), &leaseTerm)
+					}
+				}
+				tr.mu.Unlock()
+				tr.ReconcilePendingTests()
+			} else {
+				var gateErr *ScriptShakeoutGateError
+				if !errors.As(dispatchErr, &gateErr) && !errors.Is(dispatchErr, errNotExecutionLeader) {
+					tr.mu.Lock()
+					_, _ = tr.failScheduledTestBeforeLaunchIfStatusAndTermLocked(test, time.Now().UTC(), "remote worker refused scheduled start: "+dispatchErr.Error(), "QUEUED", &leaseTerm)
+					tr.mu.Unlock()
+				}
+			}
+		}
+		return
+	}
 	startable := current == test && test.executionGeneration == leaseTerm.generation &&
 		test.executionCtx != nil && test.executionCtx.Err() == nil
-	tr.mu.RUnlock()
+	tr.mu.Unlock()
 	if !startable || !tr.executionLeaseTermCurrent(leaseTerm) {
 		unlockLifecycle()
 		return
@@ -6874,6 +6928,9 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 		tr.broadcastEvent("test_failed", eventSnapshot)
 		if promotePending {
 			tr.promotePendingTests()
+			if tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 {
+				tr.notifyPrimaryPromotionWake(test.ID, "test_terminal")
+			}
 		}
 		if err := tr.advanceExecutionPlanForTest(test, finalStatus); err != nil {
 			slog.Error("failed to durably advance execution plan after terminal test failure", "test_id", test.ID, "error", err)
@@ -6888,6 +6945,9 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 	}
 	if promotePending {
 		tr.promotePendingTests()
+		if tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 {
+			tr.notifyPrimaryPromotionWake(test.ID, "test_terminal")
+		}
 	}
 	if err := tr.advanceExecutionPlanForTest(test, finalStatus); err != nil {
 		slog.Error("failed to durably advance execution plan after terminal test completion", "test_id", test.ID, "error", err)
@@ -7031,8 +7091,10 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 		// that placement can only fail. Finishing a retained shakeout outcome
 		// above admits nothing, and must not wait: its SHAKEOUT row would block
 		// the term rotation that reopens this gate.
-		if gateErr := tr.startGeneratorAvailabilityError(); gateErr != nil {
-			return errors.Join(errStartAdmissionEvidenceStale, gateErr)
+		if !tr.scaleOutEnabled || tr.runnerExecutionSlot() != 0 {
+			if gateErr := tr.startGeneratorAvailabilityError(); gateErr != nil {
+				return errors.Join(errStartAdmissionEvidenceStale, gateErr)
+			}
 		}
 		tr.mu.RLock()
 		selectionState := tr.pendingQueueMetadataStateLocked()
@@ -7109,6 +7171,112 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				return terminalErr
 			}
 			continue
+		}
+		if tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 {
+			selection, selErr := tr.selectEligibleSlotForTest(context.Background(), pendingID, StartTestOptions{}, true)
+			if selErr != nil {
+				if errors.Is(selErr, errSlotPlacementConflict) {
+					if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, selErr.Error(), leaseTerm); terminalErr != nil {
+						return terminalErr
+					}
+					continue
+				}
+				return selErr
+			}
+			if selection.AllCandidatesInBackoff {
+				deferredPending[pendingID] = struct{}{}
+				tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+				continue
+			}
+			if selection.ControllerCapacityWait || selection.Candidate == nil {
+				if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, "waiting for controller capacity", leaseTerm); deferErr != nil {
+					return deferErr
+				}
+				tr.setTestIntendedSlotBestEffort(context.Background(), pendingID, selection.IntendedSlot, leaseTerm)
+				deferredPending[pendingID] = struct{}{}
+				continue
+			}
+			if selection.Candidate.Slot == 0 {
+				if gateErr := tr.startGeneratorAvailabilityErrorFor(pendingID); gateErr != nil {
+					tr.setSlotGeneratorWaitBackoff(0)
+					deferredPending[pendingID] = struct{}{}
+					tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+					continue
+				}
+			} else {
+				if _, err := tr.validateScriptShakeoutPassForStart(pendingID, StartTestOptions{}, &leaseTerm); err != nil {
+					var gateErr *ScriptShakeoutGateError
+					if errors.As(err, &gateErr) || retryableStartSecretRequirement(err) {
+						messagePrefix := pendingScriptShakeoutManualReviewReasonPrefix
+						if retryableStartSecretRequirement(err) {
+							messagePrefix = pendingRetryableShakeoutEvidenceReasonPrefix
+						}
+						message := messagePrefix + " " + err.Error()
+						if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, message, leaseTerm); deferErr != nil {
+							return deferErr
+						}
+						deferredPending[pendingID] = struct{}{}
+						continue
+					}
+					return err
+				}
+				grantReq, _, grantErr := tr.issueGrantForRemoteSlot(context.Background(), pendingID, *selection.Candidate, StartTestOptions{}, leaseTerm)
+				if grantErr != nil {
+					if errors.Is(grantErr, errNotExecutionLeader) || errors.Is(grantErr, errStartAdmissionEvidenceStale) {
+						return grantErr
+					}
+					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, grantErr.Error(), leaseTerm); deferErr != nil {
+						return deferErr
+					}
+					deferredPending[pendingID] = struct{}{}
+					continue
+				}
+				if grantReq == nil {
+					deferredPending[pendingID] = struct{}{}
+					continue
+				}
+				grantReq.FromPromotion = true
+				verdictErr := tr.dispatchRemoteStartGrantAndHandleVerdict(context.Background(), grantReq, leaseTerm)
+				if verdictErr == nil {
+					tr.mu.RLock()
+					cur := tr.tests[pendingID]
+					stillPending := cur != nil && strings.EqualFold(strings.TrimSpace(cur.Status), "PENDING")
+					tr.mu.RUnlock()
+					if stillPending {
+						deferredPending[pendingID] = struct{}{}
+					}
+					continue
+				}
+				if errors.Is(verdictErr, errNoUsableGenerator) {
+					tr.setSlotGeneratorWaitBackoff(selection.Candidate.Slot)
+					if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, verdictErr.Error(), leaseTerm); deferErr != nil {
+						return deferErr
+					}
+					deferredPending[pendingID] = struct{}{}
+					tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+					continue
+				}
+				var gateErr *ScriptShakeoutGateError
+				if errors.As(verdictErr, &gateErr) {
+					tr.mu.RLock()
+					pCur := tr.tests[pendingID]
+					tr.mu.RUnlock()
+					if pCur != nil {
+						tr.recordSystemTestAudit("test.script_shakeout.review", "blocked", pCur, map[string]any{"report": gateErr.Report})
+					}
+					continue
+				}
+				if startAdmissionTemporarilyUnavailable(verdictErr) {
+					deferredPending[pendingID] = struct{}{}
+					tr.enqueuePendingPromotionRetryWithTerm(leaseTerm)
+					continue
+				}
+				if deferErr := tr.deferPendingPromotionGateWithTerm(pendingID, verdictErr.Error(), leaseTerm); deferErr != nil {
+					return deferErr
+				}
+				deferredPending[pendingID] = struct{}{}
+				continue
+			}
 		}
 		if _, err := tr.validateScriptShakeoutPassForStart(pendingID, StartTestOptions{}, &leaseTerm); err != nil {
 			var gateErr *ScriptShakeoutGateError

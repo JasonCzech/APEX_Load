@@ -299,6 +299,13 @@ type TestRunner struct {
 	systemSettingsRaw        string
 	settingsRevision         uint64
 	scaleOutEnabled          bool
+	scaleOutMaxSlots         int
+	slotPlacementMu           sync.Mutex
+	generatorWaitBackoffUntil map[int]time.Time
+	grantFirstSeenAt          map[string]time.Time
+	wokenGrantIDs             map[string]struct{}
+	inFlightGrants            map[string]struct{}
+	slotCandidateProvider    func(ctx context.Context) ([]slotPlacementCandidate, int, error)
 	peerCommandCaller        func(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error)
 	// allowRetainedCredentialTransportEdits mirrors
 	// settings.ScriptImports.AllowRetainedCredentialTransportEdits for writers
@@ -833,6 +840,9 @@ type ManagedTest struct {
 	grantGeneration     uint64
 	grantID             string
 	reservedVUsers      int
+	pendingGrantAcceptance      *storage.TestStartGrantAcceptance
+	pendingInlineShakeoutLaunch *storage.TestStartInlineShakeoutLaunch
+	pendingRemoteGrant          *executeStartGrantRequest
 	// durableExecutionGeneration identifies archived/read evidence, including on
 	// passive replicas. It never grants process-local execution ownership.
 	durableExecutionGeneration uint64

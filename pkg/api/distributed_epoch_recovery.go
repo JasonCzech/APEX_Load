@@ -126,6 +126,9 @@ func (tr *TestRunner) withLapsedEpochRecoveryLocks(ctx context.Context, decide f
 // fleetIdleForExecutionTermReleaseLocked is the local half of the idle
 // release's gate. The caller holds tr.mu.
 func (tr *TestRunner) fleetIdleForExecutionTermReleaseLocked() bool {
+	if len(tr.inFlightGrants) > 0 {
+		return false
+	}
 	slot := tr.runnerExecutionSlot()
 	for _, test := range tr.tests {
 		if test == nil {
@@ -963,8 +966,10 @@ func (l *executionLeadership) fencedStreamTerm(generation uint64, owner string) 
 // errNoUsableGenerator, which those callers keep retrying instead of failing
 // the run.
 func (tr *TestRunner) startTestUnlessNoUsableGenerator(id string, opts StartTestOptions, expectedTerm *executionLeaseTerm) error {
-	if err := tr.startGeneratorAvailabilityError(); err != nil {
-		return err
+	if tr == nil || !tr.scaleOutEnabled || tr.runnerExecutionSlot() != 0 {
+		if err := tr.startGeneratorAvailabilityError(); err != nil {
+			return err
+		}
 	}
 	return tr.startTestWithOptionsAndExpectedTerm(id, opts, expectedTerm)
 }
