@@ -922,7 +922,7 @@ export default function Sidebar({
                   setCollapsed(false)
                 }}
               >
-                <span aria-hidden="true">DEV</span>
+                <span className="dev-view-toggle-badge" aria-hidden="true" />
                 {!collapsed && <span>Preview permissions</span>}
               </TooltipButton>
               {devViewOpen && !collapsed && (

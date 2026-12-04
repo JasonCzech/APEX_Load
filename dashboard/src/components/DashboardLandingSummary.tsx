@@ -46,21 +46,38 @@ export default function DashboardLandingSummary({ compact = false, releaseName, 
       </button>
     </div>
   )
+  const countsList = Object.entries(counts).filter(([label, count]) => label !== 'Loading' || count > 0)
+  const acceptanceToneClass = (label: string, count: number) => {
+    if (count === 0) return 'is-zero'
+    if (label === 'Pass') return 'tone-success'
+    if (label === 'Fail') return 'tone-danger'
+    if (label === 'Inconclusive') return 'tone-warning'
+    return ''
+  }
   const body = (
     <section className="dashboard-landing-summary" aria-label="Release readiness and attention">
-      <div className="dashboard-readiness">
+      <div className="dashboard-readiness" data-help-topic="summary-release-quality">
         <div className="dashboard-summary-heading"><h2>{releaseName} · Release quality</h2><a className="btn btn-secondary btn-sm" href={preserveWorkspaceScopeHref('#/results', typeof window !== 'undefined' ? window.location.hash : '')} onClick={event => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return; event.preventDefault(); onResults() }}>Review results</a></div>
-        <p>Execution completion does not establish performance acceptance.</p>
-        <dl className="dashboard-acceptance-counts" aria-label="Acceptance outcomes">
-          {Object.entries(counts).filter(([label, count]) => label !== 'Loading' || count > 0).map(([label, count]) => <div key={label}><dt>{label === 'Pass' ? 'Passed' : label === 'Fail' ? 'Failed' : label === 'Unavailable' ? 'Assessment unavailable' : label}</dt><dd>{count}</dd></div>)}
+        <p className="dashboard-readiness-lead">Execution completion does not establish performance acceptance.</p>
+        <dl className="dashboard-acceptance-counts" aria-label="Acceptance outcomes" data-help-topic="summary-acceptance">
+          {countsList.map(([label, count]) => (
+            <div key={label} className={acceptanceToneClass(label, count)}>
+              <dt>{label === 'Pass' ? 'Passed' : label === 'Fail' ? 'Failed' : label === 'Unavailable' ? 'Assessment unavailable' : label}</dt>
+              <dd>{count}</dd>
+            </div>
+          ))}
         </dl>
-        <p>Archive evidence available for <strong>{archived} of {completed.length}</strong> completed runs (including failed and aborted).</p>
-        <p>{latest ? `Latest completed run: ${latest.name} · ${runReference(latest)}` : 'No completed runs in this release.'}</p>
-        {latest && <p>{latestReportLoading ? 'Loading latest report completeness and comparison baseline…' : `Latest report completeness: ${completenessLabel} · ${baselineLabel}`}</p>}
-        <div className="dashboard-workload-state"><span>{activeCount ? `${activeCount} active (running or paused)` : 'Idle — no active runs'}</span>{queuedCount > 0 && <button type="button" className="btn btn-secondary btn-sm" onClick={onQueue}>View queued tests ({queuedCount})</button>}</div>
-        <p className="dashboard-freshness">Run data: {stale ? 'Stale · ' : ''}{updatedAt ? `last updated ${formatTimeOfDay(updatedAt)}` : 'No successful update yet'}</p>
+        <div className="dashboard-readiness-meta">
+          <p>Archive evidence available for <strong>{archived} of {completed.length}</strong> completed runs (including failed and aborted).</p>
+          <p>{latest ? `Latest completed run: ${latest.name} · ${runReference(latest)}` : 'No completed runs in this release.'}</p>
+          {latest && <p>{latestReportLoading ? 'Loading latest report completeness and comparison baseline…' : `Latest report completeness: ${completenessLabel} · ${baselineLabel}`}</p>}
+        </div>
+        <div className="dashboard-workload-row">
+          <div className="dashboard-workload-state"><span>{activeCount ? `${activeCount} active (running or paused)` : 'Idle — no active runs'}</span>{queuedCount > 0 && <button type="button" className="btn btn-secondary btn-sm" onClick={onQueue}>View queued tests ({queuedCount})</button>}</div>
+          <p className="dashboard-freshness">Run data: {stale ? 'Stale · ' : ''}{updatedAt ? `last updated ${formatTimeOfDay(updatedAt)}` : 'No successful update yet'}</p>
+        </div>
       </div>
-      <div className="dashboard-priority" aria-label="Needs attention">
+      <div className={`dashboard-priority${attention.length === 0 && !attentionLoading ? ' is-empty' : ''}`} aria-label="Needs attention" data-help-topic="summary-needs-attention">
         <h2>Needs attention <span>({attention.length})</span></h2>
         {attentionLoading && <p role="status">Checking completed runs' reports…</p>}
         {attention.length === 0 ? !attentionLoading && <p>No current attention items. Acceptance and evidence coverage are shown separately.</p> : <>
@@ -70,5 +87,5 @@ export default function DashboardLandingSummary({ compact = false, releaseName, 
       </div>
     </section>
   )
-  return compact ? <details className="analysis-readiness"><summary>{releaseName} · {archived}/{completed.length} archives · {counts['Fail'] || 0} acceptance failures · {attention.length} attention items · Expand release context</summary>{body}</details> : body
+  return compact ? <details className="analysis-readiness" data-help-topic="summary-release-quality"><summary>{releaseName} · {archived}/{completed.length} archives · {counts['Fail'] || 0} acceptance failures · {attention.length} attention items · Expand release context</summary>{body}</details> : body
 }
