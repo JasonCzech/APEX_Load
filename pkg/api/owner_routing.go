@@ -969,11 +969,12 @@ func (s *Server) forwardRequestToPeer(w http.ResponseWriter, r *http.Request, ta
 // 409 X-APEXLoad-Owner-Mismatch response is intercepted before headers/body
 // hit the wire and X-APEXLoad-Owner-Mismatch is never leaked to clients.
 type ownerRoutingResponseWriter struct {
-	w           http.ResponseWriter
-	wrote       bool
-	suppressing bool
-	intercepted bool
-	hijacked    bool
+	w               http.ResponseWriter
+	wrote           bool
+	suppressing     bool
+	intercepted     bool
+	hijacked        bool
+	stripHeaderOnly bool
 }
 
 func (rw *ownerRoutingResponseWriter) Header() http.Header {
@@ -984,7 +985,7 @@ func (rw *ownerRoutingResponseWriter) WriteHeader(code int) {
 	if rw.wrote || rw.suppressing {
 		return
 	}
-	if code == http.StatusConflict && rw.w.Header().Get(ownerMismatchHeader) == "1" {
+	if !rw.stripHeaderOnly && code == http.StatusConflict && rw.w.Header().Get(ownerMismatchHeader) == "1" {
 		rw.suppressing = true
 		rw.intercepted = true
 		return
@@ -1111,7 +1112,7 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 
 		if s == nil || !s.scaleOutEnabled || spec.Class == routeClassAny {
 			if _, isPeer := verifiedPeerFromContext(r.Context()); !isPeer {
-				wrapped := &ownerRoutingResponseWriter{w: w}
+				wrapped := &ownerRoutingResponseWriter{w: w, stripHeaderOnly: true}
 				next.ServeHTTP(wrapped, r)
 				return
 			}

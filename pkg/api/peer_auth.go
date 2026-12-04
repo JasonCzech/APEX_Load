@@ -97,13 +97,14 @@ func requestOriginalRemoteAddr(r *http.Request) string {
 }
 
 type peerKeyRingStore struct {
-	path        string
-	mu          sync.Mutex
-	ring        config.PeerKeyRing
-	hasRing     bool
-	lastCheck   time.Time
-	lastModTime time.Time
-	lastSize    int64
+	path           string
+	mu             sync.Mutex
+	ring           config.PeerKeyRing
+	hasRing        bool
+	lastCheck      time.Time
+	lastForceCheck time.Time
+	lastModTime    time.Time
+	lastSize       int64
 }
 
 func newPeerKeyRingStore(path string) *peerKeyRingStore {
@@ -128,6 +129,10 @@ func (p *peerKeyRingStore) forceReload() (config.PeerKeyRing, bool) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.hasRing && time.Since(p.lastForceCheck) < peerKeyReloadThrottle {
+		return p.ring, true
+	}
+	p.lastForceCheck = time.Now()
 	ring, err := p.reloadLocked(true)
 	return ring, err == nil
 }
@@ -225,6 +230,18 @@ func peerKeyForID(ring config.PeerKeyRing, keyID string) []byte {
 	default:
 		return nil
 	}
+}
+
+func verifyPeerSignatureWithRing(ring config.PeerKeyRing, keyID, canonical, signatureHex string) bool {
+	if verifyPeerCanonicalSignature(peerKeyForID(ring, keyID), canonical, signatureHex) {
+		return true
+	}
+	// An unrotated peer always stamps X-APEXLoad-Peer-Key-ID=active while signing
+	// with its active key, which becomes ring.Previous on receivers that rotated first.
+	if keyID == peerKeyIDActive && len(ring.Previous) > 0 {
+		return verifyPeerCanonicalSignature(ring.Previous, canonical, signatureHex)
+	}
+	return false
 }
 
 func (s *Server) signPeerRequest(req *http.Request, origRemoteAddr, origProto string, now time.Time) error {
@@ -359,10 +376,10 @@ func (s *Server) ensurePeerVerified(w http.ResponseWriter, r *http.Request) (*ht
 	}
 	canonical := peerCanonicalMessage(r.Method, urlPathAndQuery(r.URL), hop, tsStr, keyID, sourceController, origRemoteAddr, origProto)
 	ring, ringErr := s.peerKeyRing.currentRing()
-	verified := ringErr == nil && verifyPeerCanonicalSignature(peerKeyForID(ring, keyID), canonical, sig)
+	verified := ringErr == nil && verifyPeerSignatureWithRing(ring, keyID, canonical, sig)
 	if !verified {
 		if reloaded, ok := s.peerKeyRing.forceReload(); ok {
-			verified = verifyPeerCanonicalSignature(peerKeyForID(reloaded, keyID), canonical, sig)
+			verified = verifyPeerSignatureWithRing(reloaded, keyID, canonical, sig)
 		}
 	}
 	if !verified {

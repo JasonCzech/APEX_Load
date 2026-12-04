@@ -170,7 +170,7 @@ func setupWP24PrimaryAndStandbyWithSettings(t *testing.T, configureAuth func(*Au
 
 func TestWP24InternalCommandsAndPeerEnvelopeSecurity(t *testing.T) {
 	_, keyPath, key1, key2, primary, standby := setupWP24PrimaryAndStandby(t)
-	_ = key1
+	_ = key2
 
 	// Unsigned / spoofed / smuggled direct requests to internal commands must fail closed with 401.
 	for _, tc := range []struct {
@@ -241,20 +241,36 @@ func TestWP24InternalCommandsAndPeerEnvelopeSecurity(t *testing.T) {
 		t.Fatalf("unknown command status = %d, want 404", resp2.StatusCode)
 	}
 
-	// Key rotation: primary rotates to active=key3, previous=key2 -> signed with key2 ("previous") succeeds via forceReload.
+	// Key rotation: primary reloads active=key3, previous=key1 -> unrotated peer (standby still holding
+	// active=key1 and sending X-APEXLoad-Peer-Key-ID=active) AND explicit previous-key pings both succeed.
 	key3 := bytes.Repeat([]byte{0x53}, 32)
-	writeWP24KeyRingFile(t, keyPath, key3, key2)
+	writeWP24KeyRingFile(t, keyPath, key3, key1)
+	if reloaded, ok := primary.srv.peerKeyRing.forceReload(); !ok || !bytes.Equal(reloaded.Active, key3) {
+		t.Fatalf("forceReload primary key3 failed: ok=%v", ok)
+	}
+	unrotatedPeerReq, _ := http.NewRequest(http.MethodPost, primary.http.URL+"/internal/v1/commands/ping", strings.NewReader("{}"))
+	if err := standby.srv.signPeerRequest(unrotatedPeerReq, "10.0.0.9", "http", time.Now().UTC()); err != nil {
+		t.Fatalf("sign unrotated peer ping: %v", err)
+	}
+	unrotatedResp, err := http.DefaultClient.Do(unrotatedPeerReq)
+	if err != nil {
+		t.Fatalf("unrotated-peer active-header ping error: %v", err)
+	}
+	_ = unrotatedResp.Body.Close()
+	if unrotatedResp.StatusCode != http.StatusOK {
+		t.Fatalf("unrotated-peer active-header ping status = %d, want 200", unrotatedResp.StatusCode)
+	}
+
 	prevReq, _ := http.NewRequest(http.MethodPost, primary.http.URL+"/internal/v1/commands/ping", strings.NewReader("{}"))
-	canonical := peerCanonicalMessage(http.MethodPost, "/internal/v1/commands/ping", "1", strconv.FormatInt(time.Now().UTC().Unix(), 10), peerKeyIDPrevious, "ctrl-standby", "10.0.0.9", "http")
 	prevTS := strconv.FormatInt(time.Now().UTC().Unix(), 10)
-	canonical = peerCanonicalMessage(http.MethodPost, "/internal/v1/commands/ping", "1", prevTS, peerKeyIDPrevious, "ctrl-standby", "10.0.0.9", "http")
+	canonical := peerCanonicalMessage(http.MethodPost, "/internal/v1/commands/ping", "1", prevTS, peerKeyIDPrevious, "ctrl-standby", "10.0.0.9", "http")
 	prevReq.Header.Set(peerHopHeader, "1")
 	prevReq.Header.Set(peerTimestampHeader, prevTS)
 	prevReq.Header.Set(peerKeyIDHeader, peerKeyIDPrevious)
 	prevReq.Header.Set(peerSourceControllerHeader, "ctrl-standby")
 	prevReq.Header.Set(peerOrigRemoteAddrHeader, "10.0.0.9")
 	prevReq.Header.Set(peerOrigProtoHeader, "http")
-	prevReq.Header.Set(peerSignatureHeader, signPeerCanonicalMessage(key2, canonical))
+	prevReq.Header.Set(peerSignatureHeader, signPeerCanonicalMessage(key1, canonical))
 	prevResp, err := http.DefaultClient.Do(prevReq)
 	if err != nil {
 		t.Fatalf("previous-key ping error: %v", err)
@@ -276,6 +292,32 @@ func TestWP24InternalCommandsAndPeerEnvelopeSecurity(t *testing.T) {
 	_ = expResp.Body.Close()
 	if expResp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expired peer envelope status = %d, want 401", expResp.StatusCode)
+	}
+
+	// Repeated forged signatures within peerKeyReloadThrottle must NOT trigger repeated file reads/reloads.
+	key4 := bytes.Repeat([]byte{0x54}, 32)
+	writeWP24KeyRingFile(t, keyPath, key4, key3)
+	forgedReq, _ := http.NewRequest(http.MethodPost, primary.http.URL+"/internal/v1/commands/ping", strings.NewReader("{}"))
+	forgedReq.Header.Set(peerHopHeader, "1")
+	forgedReq.Header.Set(peerTimestampHeader, strconv.FormatInt(time.Now().UTC().Unix(), 10))
+	forgedReq.Header.Set(peerKeyIDHeader, peerKeyIDActive)
+	forgedReq.Header.Set(peerSourceControllerHeader, "ctrl-attacker")
+	forgedReq.Header.Set(peerOrigRemoteAddrHeader, "10.0.0.9")
+	forgedReq.Header.Set(peerOrigProtoHeader, "http")
+	forgedReq.Header.Set(peerSignatureHeader, "0000")
+	forgedResp, err := http.DefaultClient.Do(forgedReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = forgedResp.Body.Close()
+	if forgedResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("forged peer envelope status = %d, want 401", forgedResp.StatusCode)
+	}
+	primary.srv.peerKeyRing.mu.Lock()
+	stillActiveKey3 := bytes.Equal(primary.srv.peerKeyRing.ring.Active, key3)
+	primary.srv.peerKeyRing.mu.Unlock()
+	if !stillActiveKey3 {
+		t.Fatal("expected throttled forceReload after recent reload not to re-read key4 on forged signature")
 	}
 }
 

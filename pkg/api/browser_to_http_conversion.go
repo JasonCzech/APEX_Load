@@ -18,6 +18,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/convert/sample"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/protocol"
+	"github.com/jasonczech/apexload/pkg/recordbridge"
 )
 
 const browserToHTTPSchemaVersion = "apexload.browser_to_http_preview.v1"
@@ -175,8 +176,10 @@ func (s *Server) handlePreviewBrowserToHTTP(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var replaySession *BrowserReplaySession
-	if replayID := strings.TrimSpace(req.ReplaySessionID); replayID != "" && s.browserReplay != nil {
-		replaySession, _ = s.browserReplay.Get(replayID)
+	if replayID := strings.TrimSpace(req.ReplaySessionID); replayID != "" {
+		if s.browserReplay != nil {
+			replaySession, _ = s.browserReplay.Get(replayID)
+		}
 		// The route is authorized against the declared/source project before the
 		// handler runs. Treat a session from any other project exactly like an
 		// unknown ID so the body reference cannot be used as an existence oracle.
@@ -185,8 +188,22 @@ func (s *Server) handlePreviewBrowserToHTTP(w http.ResponseWriter, r *http.Reque
 			sourceProjectID = req.SourceBrowserScript.ProjectID
 		}
 		requestProjectID, projectErr := reconcileProjectIDCandidates(req.ProjectID, sourceProjectID)
-		if projectErr == nil && replaySession != nil && normalizeProjectID(replaySession.ProjectID) != normalizeProjectID(requestProjectID) {
-			replaySession = nil
+		if projectErr == nil {
+			normalizedProject := normalizeProjectID(requestProjectID)
+			if replaySession != nil && normalizeProjectID(replaySession.ProjectID) != normalizedProject {
+				replaySession = nil
+			} else if (replaySession == nil || replaySession.ArtifactDurability() == "durable") && s.recordingHTTPService() != nil {
+				retained, retErr := s.recordingHTTPService().ReplaySessionFor(r.Context(), replayID, normalizedProject)
+				switch {
+				case retErr == nil:
+					replaySession = retained
+				case errors.Is(retErr, recordbridge.ErrRetainedReplayNotFound):
+					// Leave replaySession nil when missing from durable storage too.
+				default:
+					s.recordingHTTPService().WriteRetainedReplayError(w, retErr)
+					return
+				}
+			}
 		}
 	}
 	if err := s.bindBrowserToHTTPProject(&req, replaySession); err != nil {

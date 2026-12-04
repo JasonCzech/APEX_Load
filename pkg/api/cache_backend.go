@@ -1029,12 +1029,19 @@ redis.call("ZREMRANGEBYSCORE", KEYS[3], "-inf", rateCutoffMs)
 if redis.call("ZCARD", KEYS[3]) >= rateLimit then
   return {429, "AI agent request rate limit exceeded; retry in a minute"}
 end
+local function ensureMinTTL(key, minTTLMs)
+  local cur = tonumber(redis.call("PTTL", key)) or -1
+  if cur < 0 or cur < minTTLMs then
+    redis.call("PEXPIRE", key, minTTLMs)
+  end
+end
+
 redis.call("ZADD", KEYS[1], expireMs, token)
-redis.call("PEXPIRE", KEYS[1], slotTTLMs)
+ensureMinTTL(KEYS[1], slotTTLMs)
 redis.call("ZADD", KEYS[2], expireMs, token)
-redis.call("PEXPIRE", KEYS[2], slotTTLMs)
+ensureMinTTL(KEYS[2], slotTTLMs)
 redis.call("ZADD", KEYS[3], nowMs, token)
-redis.call("PEXPIRE", KEYS[3], rateWindowMs)
+ensureMinTTL(KEYS[3], rateWindowMs)
 return {0, ""}
 `)
 

@@ -716,6 +716,29 @@ func TestWP25HostLossRetainedFallbackSweepCapsAndRecorderPinning(t *testing.T) {
 			t.Fatalf("GET retained %s status = %d, want 200", tc.suffix, rResp.StatusCode)
 		}
 	}
+	// Retained durable browser-replay session is also loaded locally by browser-to-http/preview
+	// (never failing with "browser replay session not found" or 410).
+	retPreviewReq, _ := http.NewRequest(http.MethodPost, standby.http.URL+"/api/v1/scripts/browser-to-http/preview", strings.NewReader(fmt.Sprintf(`{"project_id":%q,"replay_session_id":"wp25-retained-br"}`, projectID)))
+	retPreviewReq.Header.Set("Content-Type", "application/json")
+	retPreviewReq.Header.Set("X-Auth-User", "editor@example.com")
+	retPreviewResp, err := http.DefaultClient.Do(retPreviewReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retPreviewRaw, _ := io.ReadAll(retPreviewResp.Body)
+	_ = retPreviewResp.Body.Close()
+	if retPreviewResp.StatusCode == http.StatusGone || strings.Contains(string(retPreviewRaw), "browser replay session not found") || !strings.Contains(string(retPreviewRaw), "requires replay network entries") {
+		t.Fatalf("POST browser-to-http/preview on retained session = %d %s, expected retained resolution", retPreviewResp.StatusCode, retPreviewRaw)
+	}
+
+	// Finding #4 (Round 2): ownerRoutingResponseWriter in stripHeaderOnly mode preserves 409 status
+	// while stripping X-APEXLoad-Owner-Mismatch.
+	rec409 := httptest.NewRecorder()
+	stripWriter := &ownerRoutingResponseWriter{w: rec409, stripHeaderOnly: true}
+	writeOwnerSlotMismatchConflict(stripWriter, "conflict still surfaces")
+	if rec409.Code != http.StatusConflict || rec409.Header().Get(ownerMismatchHeader) != "" || !strings.Contains(rec409.Body.String(), "conflict still surfaces") {
+		t.Fatalf("stripHeaderOnly 409 writer = code:%d hdr:%q body:%q", rec409.Code, rec409.Header().Get(ownerMismatchHeader), rec409.Body.String())
+	}
 
 	// Finding #6: unauthorized HAR export on a dead worker session must return 404 (not 403 or 410),
 	// while an authorized editor receives 410 session_host_lost.

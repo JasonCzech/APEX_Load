@@ -336,3 +336,39 @@ func TestMemoryCacheSweepsExpiredUniqueKeys(t *testing.T) {
 		t.Fatalf("cache sizes after sweep = entries:%d rate:%d", len(cache.entries), len(cache.rateLimits))
 	}
 }
+
+func TestRedisAcquireAIAgentSlotExtendsTTLMonotonically(t *testing.T) {
+	server := miniredis.RunT(t)
+	cache, err := newCacheBackend(cacheRuntimeConfig{
+		Backend:      cacheBackendRedis,
+		RedisURL:     "redis://" + server.Addr() + "/0",
+		KeyPrefix:    "apexload-test",
+		Timeout:      time.Second,
+		DialTimeout:  time.Second,
+		ReadTimeout:  time.Second,
+		WriteTimeout: time.Second,
+	})
+	if err != nil {
+		t.Fatalf("new redis cache: %v", err)
+	}
+	defer cache.Close()
+
+	ctx := context.Background()
+	tokLong, st, _, err := cache.AcquireAIAgentSlot(ctx, "actor-long", 4, 1, 20, time.Minute, 5*time.Minute)
+	if err != nil || st != 0 || tokLong == "" {
+		t.Fatalf("acquire long slot: tok=%q st=%d err=%v", tokLong, st, err)
+	}
+	defer func() { _ = cache.ReleaseAIAgentSlot(ctx, "actor-long", tokLong) }()
+
+	// Shorter slotTTL on a second caller must NEVER shrink the shared global-slots key TTL.
+	tokShort, st2, _, err := cache.AcquireAIAgentSlot(ctx, "actor-short", 4, 1, 20, time.Minute, 30*time.Second)
+	if err != nil || st2 != 0 || tokShort == "" {
+		t.Fatalf("acquire short slot: tok=%q st=%d err=%v", tokShort, st2, err)
+	}
+	defer func() { _ = cache.ReleaseAIAgentSlot(ctx, "actor-short", tokShort) }()
+
+	globalTTL := server.TTL("apexload-test:ai-agent:{ai-agent}:global-slots")
+	if globalTTL < 4*time.Minute {
+		t.Fatalf("global-slots TTL shrunk by shorter acquire: got %v, want >= 4m", globalTTL)
+	}
+}
