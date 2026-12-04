@@ -180,6 +180,48 @@ func aiAgentRequestActorKey(r *http.Request) string {
 	return "dev-local"
 }
 
+func (s *Server) acquireAIAgentSlot(ctx context.Context, actorKey string, timeoutSeconds int) (func(), int, string) {
+	if s == nil {
+		return func() {}, 0, ""
+	}
+	releaseLocal, localStatus, localReason := s.aiAgentRequests.acquire(actorKey)
+	if localStatus != 0 {
+		return nil, localStatus, localReason
+	}
+	if s.cache == nil {
+		return releaseLocal, 0, ""
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if timeoutSeconds < 60 {
+		timeoutSeconds = 60
+	}
+	slotTTL := time.Duration(timeoutSeconds)*time.Second + 15*time.Second
+	cacheCtx, cancel := context.WithTimeout(ctx, defaultCacheWriteTimeout)
+	token, cacheStatus, cacheReason, err := s.cache.AcquireAIAgentSlot(cacheCtx, actorKey, aiAgentMaxConcurrentRequests, 1, aiAgentUserRateLimitCount, aiAgentUserRateLimitWindow, slotTTL)
+	cancel()
+	if err != nil {
+		logCacheUnavailable("ai_agent:acquire", "shared cache AI agent limiter unavailable; enforcing on this controller", "err", err)
+		return releaseLocal, 0, ""
+	}
+	if cacheStatus != 0 {
+		releaseLocal()
+		return nil, cacheStatus, cacheReason
+	}
+	var releaseOnce sync.Once
+	return func() {
+		releaseOnce.Do(func() {
+			releaseLocal()
+			relCtx, relCancel := context.WithTimeout(context.Background(), defaultCacheWriteTimeout)
+			defer relCancel()
+			if relErr := s.cache.ReleaseAIAgentSlot(relCtx, actorKey, token); relErr != nil {
+				logCacheUnavailable("ai_agent:release", "shared cache AI agent slot release failed", "err", relErr)
+			}
+		})
+	}, 0, ""
+}
+
 func (s *Server) evaluateAIAgentStatus(ctx context.Context, projectID string) AIAgentStatusResponse {
 	settings := normalizeAIAgentSettings(s.systemSettingsDomainService().Get().AIAgent)
 	resp := AIAgentStatusResponse{
@@ -380,7 +422,7 @@ func (s *Server) handleAIAgentChat(w http.ResponseWriter, r *http.Request) {
 
 	// Take the per-user rate limit and the concurrency cap before the KMS
 	// unwrap and the script projection, so a throttled caller costs neither.
-	release, limitStatus, limitReason := s.aiAgentRequests.acquire(aiAgentRequestActorKey(r))
+	release, limitStatus, limitReason := s.acquireAIAgentSlot(r.Context(), aiAgentRequestActorKey(r), settings.TimeoutSeconds)
 	if limitStatus != 0 {
 		writeError(w, limitStatus, limitReason)
 		return

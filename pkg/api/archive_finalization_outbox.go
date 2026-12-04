@@ -1009,7 +1009,7 @@ func (s *Server) startArchiveFinalizationRetry() {
 			ticker := time.NewTicker(archiveFinalizationRetryInterval)
 			defer ticker.Stop()
 			recoverOrphans := func() {
-				if !s.isExecutionLeader() {
+				if !s.isPrimaryExecutionLeader() {
 					s.runner.closeOrphanArchiveScanner()
 					return
 				}
@@ -1044,7 +1044,7 @@ func (s *Server) startArchiveFinalizationRetry() {
 			if sourceErr != nil && ctx.Err() == nil {
 				slog.Warn("archive source retirement incomplete", "error", sourceErr)
 			}
-			if !s.isExecutionLeader() {
+			if !s.isPrimaryExecutionLeader() {
 				return
 			}
 			sweepCtx, sweepCancel := context.WithTimeout(ctx, archiveFinalizationAttemptTimeout)

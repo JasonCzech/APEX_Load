@@ -39,6 +39,12 @@ func (s *Server) recoverExecutionLeadership() {
 	if leadership == nil || runner == nil {
 		return
 	}
+	if runner.runnerExecutionSlot() != 0 {
+		// In Phase 2 worker slots (slot >= 1) host interactive sessions only
+		// and do not reconcile tests or claim generators.
+		s.executionRecovery.finish()
+		return
+	}
 	_, generation := leadership.executionLeaseTerm()
 	// Gate provider launches until the post-admission sweep covers each pool on slot 0.
 	if runner.runnerExecutionSlot() == 0 {

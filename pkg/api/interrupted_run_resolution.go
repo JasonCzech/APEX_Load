@@ -666,8 +666,10 @@ func (s *Server) handleResolveInterruptedRun(w http.ResponseWriter, r *http.Requ
 	sameLeaderEvacuation := evacuation && (test.cancel != nil || test.executionCtx != nil)
 	eligible := evacuation || interruptedDistributedRunLocked(test)
 	projectID := ""
+	testStatus := ""
 	if test != nil {
 		projectID = test.ProjectID
+		testStatus = test.Status
 	}
 	s.runner.mu.RUnlock()
 	if test == nil {
@@ -675,7 +677,11 @@ func (s *Server) handleResolveInterruptedRun(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if wrongSlot {
-		writeError(w, http.StatusConflict, "test belongs to another controller execution slot")
+		if slotMismatchShouldStampHeader(s.runner, testStatus) {
+			writeOwnerSlotMismatchConflict(w, "test belongs to another controller execution slot")
+		} else {
+			writeError(w, http.StatusConflict, "test belongs to another controller execution slot")
+		}
 		return
 	}
 	if !eligible {

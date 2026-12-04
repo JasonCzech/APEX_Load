@@ -110,25 +110,51 @@ func hasRegisteredSchemaMigration(name string, maxVersion int) bool {
 }
 
 func migrationDeclaredRoutinesUpTo(dialect storeDialect, maxVersion int) []declaredRoutine {
-	if !hasRegisteredSchemaMigration(slotAwareOwnershipGuardsMigrationName, maxVersion) {
+	var routines []declaredRoutine
+	has105 := hasRegisteredSchemaMigration(slotAwareOwnershipGuardsMigrationName, maxVersion)
+	has106 := hasRegisteredSchemaMigration(replaySessionLeasesExecutionSlotMigrationName, maxVersion)
+	if !has105 && !has106 {
 		return nil
 	}
 	if dialect == storeDialectPostgres {
-		return []declaredRoutine{
-			{kind: "function", name: postgresTestsSlotGuardFunctionName, statement: postgresTestsSlotGuardFunctionSQL},
-			{kind: "trigger", name: postgresTestsSlotGuardTriggerName, table: "tests", statement: postgresTestsSlotGuardTriggerSQL},
-			{kind: "function", name: postgresLeaseSlotGuardFunctionName, statement: postgresLeaseSlotGuardFunctionSQL},
-			{kind: "trigger", name: postgresLeaseSlotGuardTriggerName, table: "scheduler_leases", statement: postgresLeaseSlotGuardTriggerSQL},
-			{kind: "trigger", name: postgresLeaseSlotAfterGuardTriggerName, table: "scheduler_leases", statement: postgresLeaseSlotAfterGuardTriggerSQL},
+		if has105 {
+			leaseFnSQL := postgresLeaseSlotGuardFunctionSQL
+			if has106 {
+				leaseFnSQL = postgresLeaseSlotGuardV106FunctionSQL
+			}
+			routines = append(routines,
+				declaredRoutine{kind: "function", name: postgresTestsSlotGuardFunctionName, statement: postgresTestsSlotGuardFunctionSQL},
+				declaredRoutine{kind: "trigger", name: postgresTestsSlotGuardTriggerName, table: "tests", statement: postgresTestsSlotGuardTriggerSQL},
+				declaredRoutine{kind: "function", name: postgresLeaseSlotGuardFunctionName, statement: leaseFnSQL},
+				declaredRoutine{kind: "trigger", name: postgresLeaseSlotGuardTriggerName, table: "scheduler_leases", statement: postgresLeaseSlotGuardTriggerSQL},
+				declaredRoutine{kind: "trigger", name: postgresLeaseSlotAfterGuardTriggerName, table: "scheduler_leases", statement: postgresLeaseSlotAfterGuardTriggerSQL},
+			)
 		}
+		if has106 {
+			routines = append(routines,
+				declaredRoutine{kind: "function", name: postgresReplaySessionSlotGuardFunctionName, statement: postgresReplaySessionSlotGuardFunctionSQL},
+				declaredRoutine{kind: "trigger", name: postgresReplaySessionSlotGuardTriggerName, table: "replay_session_leases", statement: postgresReplaySessionSlotGuardTriggerSQL},
+			)
+		}
+		return routines
 	}
-	return []declaredRoutine{
-		{kind: "trigger", name: sqliteTestsSlotGuardInsertTriggerName, table: "tests", statement: sqliteTestsSlotGuardInsertTriggerSQL},
-		{kind: "trigger", name: sqliteTestsSlotGuardUpdateTriggerName, table: "tests", statement: sqliteTestsSlotGuardUpdateTriggerSQL},
-		{kind: "trigger", name: sqliteTestsSlotGuardDeleteTriggerName, table: "tests", statement: sqliteTestsSlotGuardDeleteTriggerSQL},
-		{kind: "trigger", name: sqliteLeaseSlotGuardInsertTriggerName, table: "scheduler_leases", statement: sqliteLeaseSlotGuardInsertTriggerSQL},
-		{kind: "trigger", name: sqliteLeaseSlotGuardUpdateTriggerName, table: "scheduler_leases", statement: sqliteLeaseSlotGuardUpdateTriggerSQL},
+	if has105 {
+		routines = append(routines,
+			declaredRoutine{kind: "trigger", name: sqliteTestsSlotGuardInsertTriggerName, table: "tests", statement: sqliteTestsSlotGuardInsertTriggerSQL},
+			declaredRoutine{kind: "trigger", name: sqliteTestsSlotGuardUpdateTriggerName, table: "tests", statement: sqliteTestsSlotGuardUpdateTriggerSQL},
+			declaredRoutine{kind: "trigger", name: sqliteTestsSlotGuardDeleteTriggerName, table: "tests", statement: sqliteTestsSlotGuardDeleteTriggerSQL},
+			declaredRoutine{kind: "trigger", name: sqliteLeaseSlotGuardInsertTriggerName, table: "scheduler_leases", statement: sqliteLeaseSlotGuardInsertTriggerSQL},
+			declaredRoutine{kind: "trigger", name: sqliteLeaseSlotGuardUpdateTriggerName, table: "scheduler_leases", statement: sqliteLeaseSlotGuardUpdateTriggerSQL},
+		)
 	}
+	if has106 {
+		routines = append(routines,
+			declaredRoutine{kind: "trigger", name: sqliteReplaySessionSlotGuardInsertTriggerName, table: "replay_session_leases", statement: sqliteReplaySessionSlotGuardInsertTriggerSQL},
+			declaredRoutine{kind: "trigger", name: sqliteReplaySessionSlotGuardUpdateTriggerName, table: "replay_session_leases", statement: sqliteReplaySessionSlotGuardUpdateTriggerSQL},
+			declaredRoutine{kind: "trigger", name: sqliteReplaySessionSlotGuardDeleteTriggerName, table: "replay_session_leases", statement: sqliteReplaySessionSlotGuardDeleteTriggerSQL},
+		)
+	}
+	return routines
 }
 
 // baselineDeclaredRoutines are the baseline's functions (PostgreSQL) and

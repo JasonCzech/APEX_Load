@@ -100,7 +100,7 @@ test('editor and viewer monitoring, schedules and new-test pages ask only for wh
   })
   for (const persona of ['dev', 'user']) {
     await login(page, persona)
-    for (const route of ['/#/monitoring', '/#/monitoring?category=telemetry', '/#/monitoring?category=alerts', '/#/fleet', '/#/schedules', '/#/new-test']) {
+    for (const route of ['/#/monitoring', '/#/monitoring?category=telemetry', '/#/monitoring?category=alerts', '/#/fleet', '/#/schedules', '/#/new-test', '/#/settings?setting=controllers']) {
       await page.goto(route)
       await expect(page.locator('main')).toBeVisible()
       await page.waitForLoadState('networkidle')

@@ -4759,7 +4759,48 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     }
   }, [activeReplaySessionId, replayStartPending, adoptNativeReplayEvents, finalizeNativeReplay, admitRuntimeSession, publishRuntimeAdmission, setActiveReplaySessionId, setBrowserReplaySession, setConcurrencyProgress, setDebugBreakpoints, setDebugDetailCollapsed, setExpandedReplayBrowserArtifacts, setExpandedReplayEvent, setReplayActivity, setReplayOptions, setReplayReport, setReplaying])
 
+  const activeDebugStreamId = activeReplaySessionId && replaying && !replayStartPending ? activeReplaySessionId : null
   useWebSocket({ onMessage: handleReplaySocketMessage, projectId })
+  useWebSocket({
+    debugSessionId: activeDebugStreamId ?? undefined,
+    projectId,
+    enabled: Boolean(activeDebugStreamId),
+    onMessage: handleReplaySocketMessage,
+  })
+
+  const retireLostDebugSession = useCallback((detail?: string) => {
+    debugMutationSequenceRef.current += 1
+    activeConcurrencyModeRef.current = false
+    setConcurrencyProgress(null)
+    setActiveReplaySessionId(null)
+    setBrowserReplaySession(prev => prev ? {
+      ...prev,
+      status: 'stopped',
+      ...(prev.concurrency ? { concurrency: { ...prev.concurrency, progress: undefined } } : {}),
+    } : null)
+    setReplaying(false)
+    setSuccess('')
+    const message = detail
+      ? `Session host controller lost — ${detail}`
+      : 'Session host controller lost. Start a new debug run to continue.'
+    setError(message)
+    setReplayActivity(prev => upsertReplayActivity(prev, {
+      id: 'host-lost',
+      kind: 'error',
+      title: 'Session host controller lost',
+      detail: message,
+      timestamp: new Date().toISOString(),
+      success: false,
+    }))
+  }, [setActiveReplaySessionId, setBrowserReplaySession, setConcurrencyProgress, setError, setReplayActivity, setReplaying, setSuccess])
+
+  const handleSessionHostLostError = useCallback((err: unknown): boolean => {
+    if (err instanceof ApiError && (err.status === 410 || err.code === 'session_host_lost')) {
+      retireLostDebugSession(err.message || undefined)
+      return true
+    }
+    return false
+  }, [retireLostDebugSession])
 
   const updateField = (path: string, value: unknown) => {
     if (structuralEditBlocked()) return
@@ -7047,7 +7088,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         await performDebugMutation(() => api.stopScriptDebugSession(sid))
         setError('')
       } catch (e: unknown) {
-        setError(getErrorMessage(e, 'Failed to stop debugger'))
+        if (!handleSessionHostLostError(e)) {
+          setError(getErrorMessage(e, 'Failed to stop debugger'))
+        }
       }
       return
     }
@@ -7103,7 +7146,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         nativeReplayStopInFlightRef.current = null
       }
     }
-  }, [adoptNativeReplayEvents, api, finalizeNativeReplay, performDebugMutation, readLiveReplayShortcutRuntime, setError, setSuccess])
+  }, [adoptNativeReplayEvents, api, finalizeNativeReplay, handleSessionHostLostError, performDebugMutation, readLiveReplayShortcutRuntime, setError, setSuccess])
 
   const handlePauseResumeReplay = useCallback(async () => {
     const rt = readLiveReplayShortcutRuntime()
@@ -7116,9 +7159,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setError('')
       setSuccess('')
     } catch (e: unknown) {
-      setError(getErrorMessage(e, 'Failed to update debugger state'))
+      if (!handleSessionHostLostError(e)) {
+        setError(getErrorMessage(e, 'Failed to update debugger state'))
+      }
     }
-  }, [api, performDebugMutation, readLiveReplayShortcutRuntime, setError, setSuccess])
+  }, [api, handleSessionHostLostError, performDebugMutation, readLiveReplayShortcutRuntime, setError, setSuccess])
 
   const handleStepReplay = useCallback(async (mode: ScriptDebugStepMode = 'into') => {
     const rt = readLiveReplayShortcutRuntime()
@@ -7138,9 +7183,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setError('')
       setSuccess('')
     } catch (e: unknown) {
-      setError(getErrorMessage(e, 'Failed to step debugger'))
+      if (!handleSessionHostLostError(e)) {
+        setError(getErrorMessage(e, 'Failed to step debugger'))
+      }
     }
-  }, [api, handleReplay, openReplayDebugger, performDebugMutation, readLiveReplayShortcutRuntime, setError, setSuccess])
+  }, [api, handleReplay, handleSessionHostLostError, openReplayDebugger, performDebugMutation, readLiveReplayShortcutRuntime, setError, setSuccess])
 
   const clearDebugBreakpoints = async () => {
     setDebugBreakpoints([])
@@ -8517,6 +8564,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       } catch (e: unknown) {
         if (cancelled || !runtimeRequestIsCurrent(runtimeAdmissionRef.current, request)) return
         invalidateRuntimeAuthority('Current state unavailable: the controller could not confirm this session.')
+        if (handleSessionHostLostError(e)) {
+          return
+        }
         const unconfirmedStart = replayStartAttemptRef.current?.sessionId === activeReplaySessionId && Boolean(replayStartAttemptRef.current?.awaitingReconciliation)
         // While a start is unconfirmed every failed check counts toward the
         // bounded window, not just 404s: otherwise a controller that keeps
@@ -8566,7 +8616,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     void reconcile()
     const timer = window.setInterval(reconcile, 1200)
     return () => { cancelled = true; window.clearInterval(timer) }
-  }, [activeReplaySessionId, replaying, replayStartPending, api, admitRuntimeSession, invalidateRuntimeAuthority, runtimeRequest, setActiveReplaySessionId, setBrowserReplaySession, setConcurrencyProgress, setDebuggerBottomTab, setError, setExpandedReplayEvent, setReplayActivity, setReplayReport, setReplaying])
+  }, [activeReplaySessionId, replaying, replayStartPending, api, admitRuntimeSession, handleSessionHostLostError, invalidateRuntimeAuthority, runtimeRequest, setActiveReplaySessionId, setBrowserReplaySession, setConcurrencyProgress, setDebuggerBottomTab, setError, setExpandedReplayEvent, setReplayActivity, setReplayReport, setReplaying])
 
   // Reconcile native browser replay sessions in ScriptEditor itself so workspace
   // switches away from Debug (which unmount BrowserReplayProgress) cannot strand
@@ -10741,7 +10791,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       if (!updated) return
       if (updated.session) setDebugBreakpoints(updated.session.breakpoints || [])
       await performDebugMutation(() => api.resumeScriptDebugSession(sid))
-    } catch (cause) { setError(getErrorMessage(cause, 'Could not run to the selected action')) }
+    } catch (cause) {
+      if (!handleSessionHostLostError(cause)) {
+        setError(getErrorMessage(cause, 'Could not run to the selected action'))
+      }
+    }
   }
   const topbarActions = {
     tab: activateWorkspaceTab,

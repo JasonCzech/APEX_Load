@@ -106,6 +106,12 @@ controller:
     # EndpointSlice address family for the leader-only controller Service.
     # Set IPv6 for IPv6-only clusters.
     endpointAddressType: IPv4
+  scaleOut:
+    enabled: false
+    maxSlots: 8
+    peerSecretName: apexload-controller-peer
+    peerSecretKey: peer.key
+    peerScheme: ""
   # Startup probe on /api/v1/system/health (the liveness endpoint). Until it
   # succeeds, Kubernetes runs neither the liveness nor the readiness probe.
   # The first start on an empty PostgreSQL schema builds the whole baseline in

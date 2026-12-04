@@ -586,6 +586,15 @@ func TestControllerInternalAddressPodIPFallback(t *testing.T) {
 	if got := s.controllerInternalAddress(); got != "[fd00::9]:9090" {
 		t.Fatalf("controllerInternalAddress(0.0.0.0:9090) = %q, want [fd00::9]:9090", got)
 	}
+	t.Setenv("APEXLOAD_POD_IP", "")
+	s.setBoundAddr(":8080")
+	if got := s.controllerInternalAddress(); got != "127.0.0.1:8080" {
+		t.Fatalf("controllerInternalAddress(:8080 without POD_IP) = %q, want 127.0.0.1:8080", got)
+	}
+	s.setBoundAddr("0.0.0.0:9090")
+	if got := s.controllerInternalAddress(); got != "127.0.0.1:9090" {
+		t.Fatalf("controllerInternalAddress(0.0.0.0:9090 without POD_IP) = %q, want 127.0.0.1:9090", got)
+	}
 	t.Setenv("APEXLOAD_CONTROLLER_INTERNAL_ADDR", "ctrl-1.internal:8080")
 	if got := s.controllerInternalAddress(); got != "ctrl-1.internal:8080" {
 		t.Fatalf("explicit APEXLOAD_CONTROLLER_INTERNAL_ADDR = %q", got)

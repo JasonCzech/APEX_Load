@@ -1273,6 +1273,9 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 			analysis.jsonResponse = true
 			analysis.statuses[http.StatusConflict] = true
 			analysis.statuses[http.StatusServiceUnavailable] = true
+		case "writeOwnerSlotMismatchConflict":
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusConflict] = true
 		case "writeControlSlotOrLeaderError":
 			analysis.jsonResponse = true
 			analysis.statuses[http.StatusConflict] = true
@@ -1282,10 +1285,26 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 					analysis.statuses[status] = true
 				}
 			}
-		case "writeStopError":
+		case "writeControlSlotOrLeaderErrorForTest":
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusConflict] = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
+			if len(call.Args) > 3 {
+				if status, ok := openAPIHTTPStatus(call.Args[3]); ok {
+					analysis.statuses[status] = true
+				}
+			}
+		case "writeStopError", "writeStopErrorForTest":
 			analysis.jsonResponse = true
 			analysis.statuses[http.StatusBadRequest] = true
 			analysis.statuses[http.StatusConflict] = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
+		case "writeTestGroupSettingsErrorForTest":
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusBadRequest] = true
+			analysis.statuses[http.StatusNotFound] = true
+			analysis.statuses[http.StatusConflict] = true
+			analysis.statuses[http.StatusInternalServerError] = true
 			analysis.statuses[http.StatusServiceUnavailable] = true
 		case "writeScheduleOccurrenceResolutionError":
 			analysis.jsonResponse = true

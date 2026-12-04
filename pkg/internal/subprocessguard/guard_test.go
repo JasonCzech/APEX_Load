@@ -85,3 +85,16 @@ func TestCredentialExposureRejectsSamePodKubernetesExecution(t *testing.T) {
 		t.Fatalf("file findings = %v, want none", paths)
 	}
 }
+
+func TestCredentialExposureRejectsControllerPeerKeyFile(t *testing.T) {
+	peerPath := "/var/run/secrets/apexload-peer/peer.key"
+	environment, paths := credentialExposure([]string{
+		"APEXLOAD_CONTROLLER_PEER_KEY_FILE=" + peerPath,
+	}, func(path string) bool { return path == peerPath })
+	if !slices.Equal(environment, []string{"APEXLOAD_CONTROLLER_PEER_KEY_FILE"}) {
+		t.Fatalf("environment findings = %v", environment)
+	}
+	if !slices.Equal(paths, []string{peerPath}) {
+		t.Fatalf("file findings = %v", paths)
+	}
+}

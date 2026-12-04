@@ -106,7 +106,9 @@ type BrowserRecordingStartRequest struct {
 	// ScrubSensitive opts into live recording scrubbing for typed values, URLs,
 	// and WebSocket frame payloads. Defaults to false so captured operator
 	// recordings remain unredacted unless explicitly enabled.
-	ScrubSensitive bool `json:"scrub_sensitive,omitempty"`
+	ScrubSensitive          bool               `json:"scrub_sensitive,omitempty"`
+	ExecutionContext        context.Context    `json:"-"`
+	ReleaseExecutionContext context.CancelFunc `json:"-"`
 }
 
 // ValidBrowserRecordingQUICMode reports whether mode is an accepted QUIC mode.
@@ -158,9 +160,13 @@ type BrowserRecordingSession struct {
 	// it did not, without any captured value.
 	HARFinalization *recbrowser.HARFinalization `json:"har_finalization,omitempty"`
 
-	mu      sync.RWMutex
-	backend RecorderBackend
-	final   *recbrowser.Session
+	mu             sync.RWMutex
+	backend        RecorderBackend
+	final          *recbrowser.Session
+	reservation    *sessionLease
+	releaseID      func()
+	leaseCancel    context.CancelFunc
+	releaseExecCtx context.CancelFunc
 	// curated is set once an operator edits the stopped artifact (delete step,
 	// exclude, mark, promote selector). A late-arriving backend artifact must not
 	// clobber those edits.
@@ -170,15 +176,18 @@ type BrowserRecordingSession struct {
 // BrowserRecordingManager owns the controller's headed-browser recordings: one
 // live session at a time, lifecycle transitions, and hub broadcasts.
 type BrowserRecordingManager struct {
-	hub            EventSink
-	mu             sync.RWMutex
-	sessions       map[string]*BrowserRecordingSession
-	activeID       string
-	factory        RecorderFactory
-	stopTimeout    time.Duration
-	retention      time.Duration
-	harArtifactDir string
-	janitorCancel  context.CancelFunc
+	hub                   EventSink
+	mu                    sync.RWMutex
+	sessions              map[string]*BrowserRecordingSession
+	activeID              string
+	closed                bool
+	factory               RecorderFactory
+	stopTimeout           time.Duration
+	retention             time.Duration
+	harArtifactDir        string
+	janitorCancel         context.CancelFunc
+	reserveID             SessionIDReserver
+	executionContextError error
 }
 
 func NewBrowserRecordingManager(hub EventSink, options ...RecordingManagerOptions) *BrowserRecordingManager {
@@ -202,8 +211,24 @@ func NewBrowserRecordingManager(hub EventSink, options ...RecordingManagerOption
 		if option.Retention > 0 {
 			manager.retention = option.Retention
 		}
+		if option.ReserveID != nil {
+			manager.reserveID = option.ReserveID
+		}
+		if option.ExecutionContextError != nil {
+			manager.executionContextError = option.ExecutionContextError
+		}
 	}
 	return manager
+}
+
+// SetSessionIDReserver configures the durable session lease reserver for controller-hosted recordings.
+func (m *BrowserRecordingManager) SetSessionIDReserver(reserve SessionIDReserver) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.reserveID = reserve
+	m.mu.Unlock()
 }
 
 func (m *BrowserRecordingManager) SetHARArtifactDir(dir string) {
@@ -262,6 +287,92 @@ func (m *BrowserRecordingManager) StartJanitor(ctx context.Context) {
 	}()
 }
 
+type browserRecordingCleanup struct {
+	leaseCancel    context.CancelFunc
+	releaseExecCtx context.CancelFunc
+	reservation    *sessionLease
+	releaseID      func()
+	retainedOnly   bool
+}
+
+func (s *BrowserRecordingSession) takeLiveStopCleanupLocked(retain bool) browserRecordingCleanup {
+	cleanup := browserRecordingCleanup{
+		leaseCancel:    s.leaseCancel,
+		releaseExecCtx: s.releaseExecCtx,
+		retainedOnly:   false,
+	}
+	s.leaseCancel = nil
+	s.releaseExecCtx = nil
+	if !retain {
+		cleanup.reservation = s.reservation
+		cleanup.releaseID = s.releaseID
+		s.reservation = nil
+		s.releaseID = nil
+	} else {
+		cleanup.reservation = s.reservation
+		cleanup.releaseID = s.releaseID
+	}
+	return cleanup
+}
+
+func (s *BrowserRecordingSession) takeRemovalCleanupLocked() browserRecordingCleanup {
+	cleanup := browserRecordingCleanup{
+		leaseCancel:    s.leaseCancel,
+		releaseExecCtx: s.releaseExecCtx,
+		reservation:    s.reservation,
+		releaseID:      s.releaseID,
+		retainedOnly:   true,
+	}
+	s.leaseCancel = nil
+	s.releaseExecCtx = nil
+	s.reservation = nil
+	s.releaseID = nil
+	return cleanup
+}
+
+func (c browserRecordingCleanup) finishLiveStop(retention time.Duration) {
+	if c.leaseCancel != nil {
+		c.leaseCancel()
+	}
+	if c.releaseExecCtx != nil {
+		c.releaseExecCtx()
+	}
+	if c.reservation != nil && retention > 0 {
+		if err := c.reservation.retainForTerminal(retention); err != nil {
+			c.reservation.releaseAll()
+			if c.releaseID != nil {
+				c.releaseID()
+			}
+		}
+		return
+	}
+	if c.reservation != nil {
+		c.reservation.releaseAll()
+	}
+	if c.releaseID != nil {
+		c.releaseID()
+	}
+}
+
+func (c browserRecordingCleanup) releaseNow() {
+	if c.leaseCancel != nil {
+		c.leaseCancel()
+	}
+	if c.releaseExecCtx != nil {
+		c.releaseExecCtx()
+	}
+	if c.reservation != nil {
+		if c.retainedOnly {
+			c.reservation.releaseRetainedID()
+		} else {
+			c.reservation.releaseAll()
+		}
+	}
+	if c.releaseID != nil {
+		c.releaseID()
+	}
+}
+
 // Close stops the janitor and closes the browser of every live recording, so a
 // controller or agent that shuts down does not leave a recording browser to
 // crash when Playwright's driver exits with the process.
@@ -270,18 +381,21 @@ func (m *BrowserRecordingManager) Close() {
 		return
 	}
 	m.mu.Lock()
+	m.closed = true
 	cancel := m.janitorCancel
 	m.janitorCancel = nil
 	var backends []RecorderBackend
+	var cleanups []browserRecordingCleanup
 	for _, session := range m.sessions {
-		if !session.isLive() {
-			continue
-		}
-		session.mu.RLock()
-		if session.backend != nil {
+		live := session.isLive()
+		session.mu.Lock()
+		if live && session.backend != nil {
 			backends = append(backends, session.backend)
 		}
-		session.mu.RUnlock()
+		cleanup := session.takeRemovalCleanupLocked()
+		cleanup.retainedOnly = false
+		cleanups = append(cleanups, cleanup)
+		session.mu.Unlock()
 	}
 	m.mu.Unlock()
 	if cancel != nil {
@@ -296,6 +410,9 @@ func (m *BrowserRecordingManager) Close() {
 		}(backend)
 	}
 	group.Wait()
+	for _, cleanup := range cleanups {
+		cleanup.releaseNow()
+	}
 }
 
 // Start launches a headed recording browser. It blocks until the browser is up
@@ -333,10 +450,63 @@ func (m *BrowserRecordingManager) Start(req BrowserRecordingStartRequest) (*Brow
 		}
 	}
 
+	executionCtx := req.ExecutionContext
+	if executionCtx == nil {
+		executionCtx = context.Background()
+	}
+	releaseExecutionContext := req.ReleaseExecutionContext
+	if releaseExecutionContext == nil {
+		releaseExecutionContext = func() {}
+	}
+	if err := executionCtx.Err(); err != nil {
+		releaseExecutionContext()
+		if m.executionContextError != nil {
+			return nil, m.executionContextError
+		}
+		return nil, err
+	}
+
+	m.mu.RLock()
+	closed := m.closed
+	activeLive := false
+	if m.activeID != "" {
+		if active, ok := m.sessions[m.activeID]; ok && active.isLive() {
+			activeLive = true
+		}
+	}
+	reserveID := m.reserveID
+	harArtifactDir := m.harArtifactDir
+	m.mu.RUnlock()
+	if closed {
+		releaseExecutionContext()
+		return nil, errors.New("browser recording manager closed")
+	}
+	if activeLive {
+		releaseExecutionContext()
+		return nil, ErrBrowserRecordingActive
+	}
+
+	projectID := normalizeProjectID(req.ProjectID)
+	sessionID := uuid.New().String()
+	releaseReservation := func() {}
+	var leaseSignal *sessionLease
+	if reserveID != nil {
+		reservedID, release, signal, err := reserveID(executionCtx, "", projectID)
+		if err != nil {
+			releaseExecutionContext()
+			return nil, err
+		}
+		sessionID = reservedID
+		releaseReservation = release
+		leaseSignal = wrapSessionLease(signal)
+	}
+	workerCtx, workerCancel := context.WithCancel(executionCtx)
+	watchReplaySessionLease(workerCtx, workerCancel, leaseSignal)
+
 	session := &BrowserRecordingSession{
-		ID:             uuid.New().String(),
+		ID:             sessionID,
 		Name:           name,
-		ProjectID:      normalizeProjectID(req.ProjectID),
+		ProjectID:      projectID,
 		Status:         BrowserRecordingActive,
 		StartURL:       strings.TrimSpace(req.StartURL),
 		CaptureHAR:     captureHAR,
@@ -346,16 +516,34 @@ func (m *BrowserRecordingManager) Start(req BrowserRecordingStartRequest) (*Brow
 		CurrentURL:     strings.TrimSpace(req.StartURL),
 		Section:        recbrowserNormalizeSection(req.Section),
 		DeviceProfile:  deviceName,
+		reservation:    leaseSignal,
+		releaseID:      releaseReservation,
+		leaseCancel:    workerCancel,
+		releaseExecCtx: releaseExecutionContext,
 	}
 
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		workerCancel()
+		releaseExecutionContext()
+		leaseSignal.releaseAll()
+		releaseReservation()
+		return nil, errors.New("browser recording manager closed")
+	}
 	if m.activeID != "" {
 		if active, ok := m.sessions[m.activeID]; ok && active.isLive() {
 			m.mu.Unlock()
+			workerCancel()
+			releaseExecutionContext()
+			leaseSignal.releaseAll()
+			releaseReservation()
 			return nil, ErrBrowserRecordingActive
 		}
 	}
-	harArtifactDir := m.harArtifactDir
+	if m.harArtifactDir != "" {
+		harArtifactDir = m.harArtifactDir
+	}
 	m.activeID = session.ID
 	m.sessions[session.ID] = session
 	m.mu.Unlock()
@@ -408,12 +596,17 @@ func (m *BrowserRecordingManager) Start(req BrowserRecordingStartRequest) (*Brow
 		session.Status = BrowserRecordingFailed
 		session.Error = err.Error()
 		session.StoppedAt = &now
+		cleanup := session.takeLiveStopCleanupLocked(false)
 		session.mu.Unlock()
 		m.clearActive(session.ID)
+		cleanup.releaseNow()
 		m.broadcast("browser_recording_failed", session, nil)
 		return nil, err
 	}
 
+	if leaseSignal != nil || req.ExecutionContext != nil {
+		go m.watchRecordingLease(workerCtx, session, leaseSignal)
+	}
 	go m.watchDone(session)
 	m.broadcast("browser_recording_started", session, nil)
 	return session.fullSnapshot(), nil
@@ -467,11 +660,16 @@ func (m *BrowserRecordingManager) Delete(id string) (*BrowserRecordingSession, b
 		return session.fullSnapshot(), true, fmt.Errorf("recording is live; stop it before deleting")
 	}
 	snapshot := session.fullSnapshot()
+	var cleanup browserRecordingCleanup
 	m.mu.Lock()
 	if current := m.sessions[id]; current == session && m.activeID != id {
+		session.mu.Lock()
+		cleanup = session.takeRemovalCleanupLocked()
+		session.mu.Unlock()
 		delete(m.sessions, id)
 	}
 	m.mu.Unlock()
+	cleanup.releaseNow()
 	m.broadcast("browser_recording_deleted", session, nil)
 	return snapshot, true, nil
 }
@@ -485,21 +683,28 @@ func (m *BrowserRecordingManager) PruneExpired(now time.Time) int {
 	}
 	cutoff := now.Add(-retention)
 	removed := 0
+	var cleanups []browserRecordingCleanup
 	m.mu.Lock()
 	for id, session := range m.sessions {
 		if m.activeID == id {
 			continue
 		}
-		session.mu.RLock()
+		session.mu.Lock()
 		status := session.Status
 		stoppedAt := session.StoppedAt
-		session.mu.RUnlock()
 		if (status == BrowserRecordingStopped || status == BrowserRecordingFailed) && stoppedAt != nil && stoppedAt.Before(cutoff) {
+			cleanups = append(cleanups, session.takeRemovalCleanupLocked())
+			session.mu.Unlock()
 			delete(m.sessions, id)
 			removed++
+			continue
 		}
+		session.mu.Unlock()
 	}
 	m.mu.Unlock()
+	for _, cleanup := range cleanups {
+		cleanup.releaseNow()
+	}
 	return removed
 }
 
@@ -1005,22 +1210,55 @@ func (m *BrowserRecordingManager) finishStop(session *BrowserRecordingSession) {
 		return
 	}
 	session.StoppedAt = &now
+	var cleanup browserRecordingCleanup
 	if err != nil {
 		session.Status = BrowserRecordingFailed
 		session.Error = err.Error()
+		cleanup = session.takeLiveStopCleanupLocked(m.retention > 0)
 	} else {
 		session.Status = BrowserRecordingStopped
 		session.final = final
 		reconcileBrowserRecordingArtifactCountsLocked(session, final)
+		cleanup = session.takeLiveStopCleanupLocked(m.retention > 0)
 	}
 	session.mu.Unlock()
 	m.clearActive(session.ID)
+	cleanup.finishLiveStop(m.retention)
 
 	if err != nil {
 		m.broadcast("browser_recording_failed", session, nil)
 		return
 	}
 	m.broadcast("browser_recording_stopped", session, nil)
+}
+
+func (m *BrowserRecordingManager) watchRecordingLease(workerCtx context.Context, session *BrowserRecordingSession, lease *sessionLease) {
+	if workerCtx == nil || session == nil {
+		return
+	}
+	<-workerCtx.Done()
+	reason := lease.failureOrExpired(time.Now())
+	if reason == nil {
+		reason = m.executionContextError
+	}
+	if reason == nil {
+		reason = context.Canceled
+	}
+	now := time.Now()
+	session.mu.Lock()
+	if session.Status != BrowserRecordingActive && session.Status != BrowserRecordingPaused && session.Status != BrowserRecordingStopping {
+		session.mu.Unlock()
+		return
+	}
+	session.Status = BrowserRecordingFailed
+	session.Error = reason.Error()
+	session.StoppedAt = &now
+	cleanup := session.takeLiveStopCleanupLocked(false)
+	session.mu.Unlock()
+	m.clearActive(session.ID)
+	session.forceStopBackend()
+	cleanup.releaseNow()
+	m.broadcast("browser_recording_failed", session, nil)
 }
 
 func (m *BrowserRecordingManager) forceStopSession(session *BrowserRecordingSession, warning string) *BrowserRecordingSession {
@@ -1044,9 +1282,11 @@ func (m *BrowserRecordingManager) forceStopSession(session *BrowserRecordingSess
 		session.final = artifact
 		reconcileBrowserRecordingArtifactCountsLocked(session, artifact)
 	}
+	cleanup := session.takeLiveStopCleanupLocked(m.retention > 0)
 	session.mu.Unlock()
 	m.clearActive(session.ID)
 	session.forceStopBackend()
+	cleanup.finishLiveStop(m.retention)
 	m.broadcast("browser_recording_force_stopped", session, nil)
 	return session.fullSnapshot()
 }

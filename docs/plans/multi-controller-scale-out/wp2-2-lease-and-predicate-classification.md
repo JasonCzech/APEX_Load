@@ -1,0 +1,128 @@
+# WP2.2 — Execution Lease Name & Leader Predicate Classification
+
+Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLeaseName`, `executionLeaseName`, `isExecutionLeader`, `isPrimaryExecutionLeader`, `holdsExecutionLeadership`, `requireExecutionLeader`, or `requirePrimaryExecutionLeader` is classified below by scope:
+
+- **`primary`**: slot `0` (`controller-execution-leader`) only — global orchestration, quota, fleet/pool admin, schedules, CI checks, retention/cleanup sweeps, proxy recorder (`P6`), and prepared starts (`A4`).
+- **`slot`**: bound to the active instance's held execution slot (`0` or `>= 1`), gated in Phase 2 to slot `0` where run execution is not yet enabled on worker slots.
+- **`session`**: interactive replay/debug/browser-recording session lifecycle (hosted on `0` or worker slot `>= 1` via `executionOperationContext`).
+- **`infra`**: lease plumbing / observation / test-runner leadership abstraction itself.
+
+| File | Symbols | Classification | Notes |
+| --- | --- | --- | --- |
+| `pkg/api/active_endpoint.go` | `isPrimaryExecutionLeader` | `primary` | Slot 0 `apexload-controller-active` EndpointSlice publisher and `/api/v1/system/execution-readiness`. |
+| `pkg/api/archive_browser_har.go` | `executionLeaseName` | `slot` | Slot-scoped browser HAR archive write fence. |
+| `pkg/api/archive_cleanup_outbox.go` | `isPrimaryExecutionLeader` | `primary` | Global archive cleanup outbox worker. |
+| `pkg/api/archive_collection_cache.go` | `executionLeaseName` | `slot` | Slot-fenced archive collection state. |
+| `pkg/api/archive_collection_retry.go` | `executionLeaseName`, `isExecutionLeader` | `slot` | Retry loop checks slot ownership per run. |
+| `pkg/api/archive_finalization_identity.go` | `executionLeaseName` | `slot` | Fenced finalization identity write. |
+| `pkg/api/archive_finalization_outbox.go` | `isExecutionLeader`, `isPrimaryExecutionLeader` | `primary` / `slot` | Phase 2 sweeps gated to `isPrimaryExecutionLeader`; write fences carry slot lease name. |
+| `pkg/api/archive_orphan_recovery.go` | `executionLeaseName`, `isExecutionLeader` | `slot` | Orphan archive recovery scoped to held slot (`Phase 3 WP3.3`). |
+| `pkg/api/archive_published_recovery.go` | `isExecutionLeader` | `slot` | Published archive recovery scoped to held slot. |
+| `pkg/api/archive_retention.go` | `isPrimaryExecutionLeader`, `requirePrimaryExecutionLeader` | `primary` | Installation-wide retention policy enforcement. |
+| `pkg/api/capacity_operation_owner.go` | `executionLeaseName` | `slot` | Capacity operation owner claim fenced by holding slot. |
+| `pkg/api/capacity_operations.go` | `holdsExecutionLeadership` | `slot` | Capacity operation worker scoped by slot. |
+| `pkg/api/ci_checks.go` | `isPrimaryExecutionLeader` | `primary` | Global GitHub CI check synchronization loop. |
+| `pkg/api/ci_recovery.go` | `holdsExecutionLeadership` | `slot` | Queued CI recovery scoped to own slot in `WP3.1`. |
+| `pkg/api/ci_runs.go` | `requireExecutionLeader`, `requirePrimaryExecutionLeader` | `primary` / `slot` | `POST /api/v1/ci/runs` is `primary`; `POST /api/v1/ci/runs/{id}/abort` is `run` (`slot` via test). |
+| `pkg/api/deployment_lease_fence.go` | `executionLeaseName` | `slot` | Fenced deployment/test writes carry held slot lease name. |
+| `pkg/api/distributed_archive.go` | `isExecutionLeader` | `slot` | Distributed generator archive collection scoped to owning slot. |
+| `pkg/api/distributed_control.go` | `isExecutionLeader` | `slot` | Distributed run control gated by active slot leadership. |
+| `pkg/api/distributed_execution_backend.go` | `executionLeaseName`, `isExecutionLeader` | `slot` | Generator capacity/control under owning slot term. |
+| `pkg/api/distributed_resilience.go` | `executionLeaseName` | `slot` | Generator resilience checkpoint fenced by held slot. |
+| `pkg/api/distributed_stream.go` | `isExecutionLeader` | `slot` | Streaming run execution metric/event loop on owning slot. |
+| `pkg/api/dynatrace_ingestion.go` | `executionLeaseName` | `slot` | Per-run Dynatrace metric ingestion fenced by owning slot. |
+| `pkg/api/dynatrace_native.go` | `executionLeaseName`, `isPrimaryExecutionLeader` | `primary` | Global Dynatrace inspection / config check on slot 0. |
+| `pkg/api/dynatrace_trace_correlation.go` | `executionLeaseName` | `slot` | Per-run Dynatrace trace correlation fenced by owning slot. |
+| `pkg/api/elastic_cleanup.go` | `executionLeaseName`, `isPrimaryExecutionLeader` | `primary` | Global Elastic inspection cleanup on slot 0. |
+| `pkg/api/elastic_inspections.go` | `isPrimaryExecutionLeader` | `primary` | Elastic telemetry connection inspection on slot 0. |
+| `pkg/api/elastic_monitoring.go` | `executionLeaseName` | `slot` | Per-run Elastic monitoring loop fenced by owning slot. |
+| `pkg/api/entra_graph.go` | `executionLeaseName` | `primary` | Global Entra Graph group membership refresh fenced on slot 0 (`runnerExecutionSlot() == 0` guard in loop). |
+| `pkg/api/execution_leadership.go` | `ExecutionLeaseName`, `executionLeaseName` | `infra` | Multi-slot lease contender (`0..maxSlots-1`) & local deadline provider. |
+| `pkg/api/execution_lease_observation.go` | `ExecutionLeaseName`, `isExecutionLeader` | `infra` | Primary lease observation for `/api/v1/system/execution-readiness` and Prometheus metrics. |
+| `pkg/api/execution_plan_activity.go` | `isExecutionLeader` | `slot` | Plan-triggered test control gated by execution slot ownership. |
+| `pkg/api/execution_plan_fencing.go` | `executionLeaseName` | `infra` | `executionLeaseTerm` capture and durable state check per lease name. |
+| `pkg/api/execution_plan_orchestrator.go` | `executionLeaseName`, `isPrimaryExecutionLeader` | `primary` | Global execution plan orchestration on slot 0. |
+| `pkg/api/execution_plan_recovery.go` | `holdsExecutionLeadership`, `isExecutionLeader` | `primary` | Execution plan recovery on slot 0. |
+| `pkg/api/execution_plan_scheduler.go` | `executionLeaseName` | `primary` | Scheduled execution plan dispatches fenced by slot 0. |
+| `pkg/api/execution_recovery.go` | `isPrimaryExecutionLeader` | `infra` / `slot` | Phase 2 skips test recovery on `slot >= 1`; slot 0 recovers slot 0 tests and capacity sweeps. |
+| `pkg/api/generator_gateway.go` | `holdsExecutionLeadership` | `slot` | Reverse generator gateway rejects `slot >= 1` in Phase 2 (`runnerExecutionSlot() == 0`). |
+| `pkg/api/generator_pod_watcher.go` | `isPrimaryExecutionLeader` | `primary` | Pod termination watcher on slot 0 (slot-scoped in Phase 3). |
+| `pkg/api/handlers.go` | `isExecutionLeader`, `requireExecutionLeader`, `requirePrimaryExecutionLeader` | `primary` / `slot` | `handleCreateTest` -> `primary`; per-run controls -> `slot` (`run` route class). |
+| `pkg/api/handlers_browser_replay.go` | `requireExecutionLeader` | `session` | Browser replay session start/control allowed on accepting slot (`0` or `>= 1`). |
+| `pkg/api/handlers_database_orphans.go` | `isPrimaryExecutionLeader` | `primary` | Database orphan inspection/cleanup on slot 0. |
+| `pkg/api/handlers_execution_plan_approvals.go` | `requirePrimaryExecutionLeader` | `primary` | Execution plan approvals on slot 0. |
+| `pkg/api/handlers_execution_plan_schedules.go` | `requirePrimaryExecutionLeader` | `primary` | Execution plan schedule CRUD on slot 0. |
+| `pkg/api/handlers_execution_plans.go` | `requirePrimaryExecutionLeader` | `primary` | Execution plan CRUD and control on slot 0. |
+| `pkg/api/handlers_fleet.go` | `isPrimaryExecutionLeader`, `requirePrimaryExecutionLeader` | `primary` | Legacy fleet inspection/management on slot 0. |
+| `pkg/api/handlers_fleet_allocation.go` | `requirePrimaryExecutionLeader` | `primary` | Fleet capacity allocation API on slot 0. |
+| `pkg/api/handlers_fleet_evacuate.go` | `requirePrimaryExecutionLeader` | `primary` | Generator drain/evacuation API on slot 0. |
+| `pkg/api/handlers_fleet_management.go` | `holdsExecutionLeadership`, `requirePrimaryExecutionLeader` | `primary` | Pool/generator lifecycle management API on slot 0. |
+| `pkg/api/handlers_live_tables.go` | `isExecutionLeader`, `requireExecutionLeader` | `slot` | Terminal run live-table finalization on owning slot or slot 0 dead-worker adoption. |
+| `pkg/api/handlers_live_transactions.go` | `requireExecutionLeader` | `slot` | Active live transaction detail read gated to owning slot. |
+| `pkg/api/handlers_projects.go` | `executionLeaseName`, `isExecutionLeader`, `isPrimaryExecutionLeader`, `requirePrimaryExecutionLeader` | `primary` | Project delete (`DeleteProjectIfLeaseHeld`) and live table routes gated to slot 0 (`A4`). |
+| `pkg/api/handlers_recorder.go` | `requirePrimaryExecutionLeader` | `primary` | Proxy recorder start pinned to slot 0 (`P6`; standalone bridge unaffected). |
+| `pkg/api/handlers_recorder_import.go` | `requireExecutionLeader` | `session` | Recorder conversion replay allowed on held slot. |
+| `pkg/api/handlers_replay.go` | `requireExecutionLeader` | `session` | Scripted HTTP replay allowed on held slot (`0` or `>= 1`). |
+| `pkg/api/handlers_schedule_occurrence_resolution.go` | `requirePrimaryExecutionLeader` | `primary` | Schedule occurrence resolution on slot 0. |
+| `pkg/api/handlers_script_debug.go` | `requireExecutionLeader` | `session` | Interactive script debug/concurrency preflight allowed on held slot (`0` or `>= 1`). |
+| `pkg/api/handlers_system_restart.go` | `requirePrimaryExecutionLeader` | `primary` | System controller/generator restart on slot 0. |
+| `pkg/api/handlers_test_group_settings.go` | `isExecutionLeader`, `requireExecutionLeader` | `slot` | Per-test group settings mutations on owning slot. |
+| `pkg/api/handlers_timeslots.go` | `requirePrimaryExecutionLeader` | `primary` | Reserved timeslot CRUD on slot 0. |
+| `pkg/api/interrupted_run_resolution.go` | `isExecutionLeader`, `requireExecutionLeader` | `slot` | Interrupted run resolution gated by slot ownership. |
+| `pkg/api/interval_row_retention.go` | `isPrimaryExecutionLeader` | `primary` | Global interval metric row retention on slot 0. |
+| `pkg/api/leased_job_runner.go` | `executionLeaseName`, `isExecutionLeader`, `isPrimaryExecutionLeader` | `primary` | RCA v2 & Eval async job runners on slot 0. |
+| `pkg/api/live_tables_runtime.go` | `executionLeaseName` | `slot` | Per-run live table flush fenced by owning slot. |
+| `pkg/api/monitor_json.go` | `isExecutionLeader` | `slot` | JSON monitor runtime gated to owning slot. |
+| `pkg/api/monitor_retirement.go` | `executionLeaseName`, `isPrimaryExecutionLeader` | `primary` | Retired monitor cleanup on slot 0. |
+| `pkg/api/object_ref_self_heal.go` | `executionLeaseName` | `session` | Object repository selector self-heal writeback fenced by owning slot. |
+| `pkg/api/openapi_contract_infer.go` | `requireExecutionLeader`, `requirePrimaryExecutionLeader` | `infra` | OpenAPI status code inference from handler guards. |
+| `pkg/api/owner_routing.go` | `isExecutionLeader` | `infra` | 1-hop owner resolution and `isExecutionLeader` shortcut for held slots. |
+| `pkg/api/persistence.go` | `executionLeaseName`, `holdsExecutionLeadership`, `isExecutionLeader` | `slot` | Test state reload, persistence, and stale-re-read scoped to own slot. |
+| `pkg/api/pod_capacity.go` | `executionLeaseName` | `slot` | Pod capacity allocation fenced by owning slot. |
+| `pkg/api/pod_capacity_adoption.go` | `executionLeaseName` | `slot` | Pod capacity adoption fenced by owning slot. |
+| `pkg/api/pod_capacity_resize.go` | `executionLeaseName` | `slot` | Pod capacity resize fenced by owning slot. |
+| `pkg/api/pod_capacity_standby_evacuation.go` | `executionLeaseName` | `slot` | Standby evacuation pod rebalance fenced by owning slot. |
+| `pkg/api/preparation.go` | `isPrimaryExecutionLeader`, `requireExecutionLeader` | `primary` | Prepared starts require slot `0` (`A4`/`Q4`). |
+| `pkg/api/prometheus_connections_inspections.go` | `isPrimaryExecutionLeader` | `primary` | Prometheus connection inspection on slot 0. |
+| `pkg/api/provider_monitor_data.go` | `executionLeaseName` | `slot` | Per-run provider monitor persistence fenced by owning slot. |
+| `pkg/api/provider_monitor_scheduler.go` | `isPrimaryExecutionLeader` | `primary` | Provider monitor scheduler on slot 0. |
+| `pkg/api/rca_auto_admission.go` | `isPrimaryExecutionLeader` | `primary` | Automatic RCA job admission on slot 0. |
+| `pkg/api/recordbridge_conversion.go` | `requireExecutionLeader` | `session` | Recorder conversion port gated by active slot leadership. |
+| `pkg/api/replay_artifact_cleanup.go` | `isPrimaryExecutionLeader` | `primary` | Global replay artifact storage sweep on slot 0. |
+| `pkg/api/run_adoption_intent.go` | `executionLeaseName` | `slot` | Run adoption intent records fenced by owning slot. |
+| `pkg/api/run_archive_collection.go` | `executionLeaseName` | `slot` | Run archive collection state fenced by owning slot. |
+| `pkg/api/run_archive_failure.go` | `executionLeaseName` | `slot` | Run archive failure metadata fenced by owning slot. |
+| `pkg/api/run_continuity.go` | `executionLeaseName` | `slot` | Run continuity state fenced by owning slot. |
+| `pkg/api/run_dataset_import.go` | `requirePrimaryExecutionLeader` | `primary` | Dataset import on slot 0. |
+| `pkg/api/run_evacuation_checkpoint.go` | `executionLeaseName` | `slot` | Evacuation checkpoint fenced by owning slot. |
+| `pkg/api/run_evacuation_rollback.go` | `executionLeaseName` | `slot` | Evacuation rollback fenced by owning slot. |
+| `pkg/api/run_evacuation_rollforward.go` | `executionLeaseName` | `slot` | Evacuation rollforward fenced by owning slot. |
+| `pkg/api/runner.go` | `executionLeaseName`, `holdsExecutionLeadership`, `isExecutionLeader`, `isPrimaryExecutionLeader` | `infra` | `TestRunner` leadership and slot helper predicates. |
+| `pkg/api/runtime_adjustment.go` | `isExecutionLeader` | `slot` | Live runtime adjustment gated by owning slot. |
+| `pkg/api/runtime_secret_attempt_recovery.go` | `holdsExecutionLeadership` | `slot` | Runtime secret attempt recovery scoped by slot. |
+| `pkg/api/runtime_secret_retirement.go` | `holdsExecutionLeadership` | `slot` | Runtime secret retirement scoped by slot. |
+| `pkg/api/schedule_occurrence_resolution.go` | `executionLeaseName` | `primary` | Global schedule occurrence resolution on slot 0. |
+| `pkg/api/scheduler.go` | `executionLeaseName`, `isPrimaryExecutionLeader` | `primary` | Scenario scheduler & due schedule triggers on slot 0. |
+| `pkg/api/scheduling_service.go` | `isExecutionLeader` | `infra` | Scheduling health leader flag report. |
+| `pkg/api/server.go` | `isExecutionLeader`, `isPrimaryExecutionLeader` | `infra` | Admit/loss hooks, periodic primary tasks, inventory refresh (`isPrimaryExecutionLeader` in Phase 2). |
+| `pkg/api/start_generator_availability.go` | `requireExecutionLeader` | `infra` | Shared start-refusal helper doc reference. |
+| `pkg/api/telemetry_checkpoint.go` | `executionLeaseName`, `holdsExecutionLeadership` | `slot` | Per-run telemetry checkpoint fenced by owning slot. |
+| `pkg/api/telemetry_client_render.go` | `requireExecutionLeader` | `slot` | Browser client render telemetry ingestion on owning run's slot. |
+| `pkg/api/telemetry_notification_runtime.go` | `isPrimaryExecutionLeader` | `primary` | Telemetry webhook notification worker on slot 0. |
+| `pkg/api/telemetry_policy_segments.go` | `executionLeaseName` | `slot` | Telemetry policy segment persistence fenced by owning slot. |
+| `pkg/api/telemetry_policy_segments_handlers.go` | `requireExecutionLeader` | `slot` | Telemetry policy segment mutation handler on owning slot. |
+| `pkg/api/test_notes.go` | `isExecutionLeader` | `slot` | Test notes annotation worker gated by leadership. |
+| `pkg/api/testcreation.go` | `holdsExecutionLeadership`, `isExecutionLeader` | `primary` / `slot` | Test creation & CI materialization on slot 0. |
+| `pkg/api/testexecution.go` | `ExecutionLeaseName`, `executionLeaseName`, `holdsExecutionLeadership`, `isExecutionLeader` | `slot` | Test start, queue promotion, ramp, reconciliation under owning slot. |
+| `pkg/api/tests.go` | `isExecutionLeader` | `slot` | Run summary / stop guards scoped to owning slot. |
+| `pkg/api/timeslot_reservation.go` | `executionLeaseName`, `isExecutionLeader` | `primary` / `slot` | Timeslot acquisition & release on slot 0 (`WP3.3` specifies slot binding write). |
+| `pkg/api/traffic_profile_runtime.go` | `isExecutionLeader` | `slot` | Runtime traffic profile updates gated to owning slot. |
+| `pkg/storage/deployment_lease.go` | `executionLeaseName` | `infra` | Slot-matching parameter for fenced storage mutations. |
+| `pkg/storage/live_tables.go` | `ExecutionLeaseName` | `slot` | Live table `ClaimLiveTable` dead-worker slot-0 adoption & revived-worker reclaim. |
+| `pkg/storage/preparations.go` | `ExecutionLeaseName` | `primary` | Preparations explicitly fence on slot `0` (`execution_slot = 0` check + update). |
+| `pkg/storage/scaleout_state.go` | `ExecutionLeaseName` | `primary` | Startup guard rejecting scale-out disable while worker state exists. |
+| `pkg/storage/sqlite.go` | `ExecutionLeaseName` | `infra` | Canonical constant definition and reserved `leaseDB` routing. |
+| `pkg/storage/sqlite_schedules.go` | `ExecutionLeaseName` | `infra` | `ExecutionLeaseNameForSlot` / `ExecutionSlotForLeaseName` canonical mapping. |
+| `pkg/storage/storage.go` | `ExecutionLeaseName` | `infra` | Transition option field definitions. |
+| `pkg/storage/test_pending_transition.go` | `ExecutionLeaseName` | `infra` | Pending transition checks parameter `ExecutionLeaseName` matches row's slot. |
+| `pkg/storage/test_shakeout_transition.go` | `ExecutionLeaseName` | `infra` | Shakeout transition checks parameter `ExecutionLeaseName` matches row's slot. |

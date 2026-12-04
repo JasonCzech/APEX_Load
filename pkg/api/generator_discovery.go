@@ -103,11 +103,13 @@ func generatorDiscoveryInterval() time.Duration {
 // generatorDiscovery periodically re-resolves dns:// generator entries and
 // pushes the merged fleet into the distributed execution backend.
 type generatorDiscovery struct {
-	static   []string
-	specs    []generatorDiscoverySpec
-	resolver generatorHostResolver
-	backend  *distributedExecutionBackend
-	interval time.Duration
+	static    []string
+	specs     []generatorDiscoverySpec
+	resolver  generatorHostResolver
+	backend   *distributedExecutionBackend
+	interval  time.Duration
+	shouldRun func() bool
+	wake      chan struct{}
 
 	mu          sync.Mutex
 	lastApplied string
@@ -120,6 +122,17 @@ func newGeneratorDiscovery(static []string, specs []generatorDiscoverySpec, back
 		resolver: net.DefaultResolver,
 		backend:  backend,
 		interval: generatorDiscoveryInterval(),
+		wake:     make(chan struct{}, 1),
+	}
+}
+
+func (d *generatorDiscovery) trigger() {
+	if d == nil || d.wake == nil {
+		return
+	}
+	select {
+	case d.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -166,6 +179,9 @@ func (d *generatorDiscovery) resolveTargets(ctx context.Context) ([]string, bool
 // failure) never shrink an already-applied fleet — transient DNS errors must
 // not drop generators mid-run.
 func (d *generatorDiscovery) runOnce(ctx context.Context) {
+	if d.shouldRun != nil && !d.shouldRun() {
+		return
+	}
 	targets, complete := d.resolveTargets(ctx)
 	applied := strings.Join(targets, "\n")
 
@@ -191,6 +207,8 @@ func (d *generatorDiscovery) loop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			d.runOnce(ctx)
+		case <-d.wake:
 			d.runOnce(ctx)
 		}
 	}

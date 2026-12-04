@@ -772,10 +772,6 @@ func (s *Server) handleDeleteScenarioSchedule(w http.ResponseWriter, r *http.Req
 			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
-		if errors.Is(err, errNotExecutionLeader) {
-			writeNotExecutionLeader(w, "", err)
-			return
-		}
 		writeError(w, http.StatusInternalServerError, "failed to delete scenario schedule")
 		return
 	}

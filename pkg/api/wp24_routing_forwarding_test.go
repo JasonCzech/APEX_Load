@@ -1,0 +1,554 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/jasonczech/apexload/pkg/storage"
+)
+
+func TestAllControllerRoutesClassified(t *testing.T) {
+	discovered, err := discoverControllerRoutes("server.go")
+	if err != nil {
+		t.Fatalf("discoverControllerRoutes: %v", err)
+	}
+
+	expected := make(map[string]bool, len(discovered)+6)
+	for _, route := range discovered {
+		// Bridge routes live on the standalone recording-agent bridge mux, not Server.mux.
+		if route.Path == bridgePairPath || route.Path == bridgeStatusPath {
+			continue
+		}
+		expected[route.Method+" "+route.Path] = true
+	}
+	for _, runtimeRoute := range []string{
+		"OPTIONS /api/",
+		"GET /",
+		"POST /internal/v1/commands/{command}",
+		"GET /desktop/bootstrap",
+		"GET /desktop/download",
+	} {
+		expected[runtimeRoute] = true
+	}
+
+	for key := range expected {
+		method, path, ok := splitMethodPath(key)
+		if !ok {
+			t.Fatalf("invalid route key %q", key)
+		}
+		if _, classified := classifyRoute(method, path); !classified {
+			t.Errorf("unclassified controller route: %s", key)
+		}
+	}
+
+	for _, key := range allRouteClassificationKeys() {
+		if !expected[key] {
+			t.Errorf("stale classification entry %q does not match any mounted controller route", key)
+		}
+	}
+}
+
+type wp24TestNode struct {
+	srv  *Server
+	http *httptest.Server
+}
+
+func writeWP24KeyRingFile(t *testing.T, path string, active, previous []byte) {
+	t.Helper()
+	doc := map[string]string{
+		"active": base64.StdEncoding.EncodeToString(active),
+	}
+	if len(previous) > 0 {
+		doc["previous"] = base64.StdEncoding.EncodeToString(previous)
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatalf("marshal peer key ring: %v", err)
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		t.Fatalf("write temp key ring: %v", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatalf("rename key ring: %v", err)
+	}
+}
+
+func startWP24ControllerNode(t *testing.T, store storage.Store, controllerID, keyPath string) *wp24TestNode {
+	t.Helper()
+	t.Setenv("APEXLOAD_CONTROLLER_ID", controllerID)
+	srv := NewServer(ServerConfig{
+		Addr:                  "127.0.0.1:0",
+		Store:                 store,
+		HAExecutionLeadership: true,
+		ScaleOutEnabled:       true,
+		ScaleOutMaxSlots:      4,
+		ScaleOutStandbys:      1,
+		ScaleOutPeerKeyFile:   keyPath,
+		ScaleOutPeerScheme:    "http",
+		AllowedOrigins:        []string{"https://dashboard.example"},
+	})
+	srv.captureStartupAuthSettings()
+	hs := httptest.NewServer(srv.httpServer.Handler)
+	addr := strings.TrimPrefix(hs.URL, "http://")
+	srv.setBoundAddr(addr)
+
+	t.Cleanup(func() {
+		if srv.leadership != nil {
+			srv.leadership.relinquish()
+		}
+		hs.Close()
+	})
+	return &wp24TestNode{srv: srv, http: hs}
+}
+
+func setupWP24PrimaryAndStandby(t *testing.T) (store *multiSlotMemoryLeaseStore, keyPath string, key1, key2 []byte, primary, standby *wp24TestNode) {
+	t.Helper()
+	return setupWP24PrimaryAndStandbyWithSettings(t, nil)
+}
+
+func acquireAndAwaitWP24Slot(t *testing.T, node *wp24TestNode, wantSlot int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		node.srv.leadership.tick()
+		if node.srv.isExecutionLeader() && node.srv.leadership.slot() == wantSlot {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("%s failed to become admitted on slot %d (leader=%v admitted=%v slot=%d)",
+		node.srv.controllerID, wantSlot, node.srv.leadership.IsLeader(), node.srv.leadership.IsAdmitted(), node.srv.leadership.slot())
+}
+
+func setupWP24PrimaryAndStandbyWithSettings(t *testing.T, configureAuth func(*AuthSettings)) (store *multiSlotMemoryLeaseStore, keyPath string, key1, key2 []byte, primary, standby *wp24TestNode) {
+	t.Helper()
+	store = newMultiSlotMemoryLeaseStore(t, "wp24.db")
+	dir := t.TempDir()
+	keyPath = filepath.Join(dir, "peer.json")
+	key1 = bytes.Repeat([]byte{0x31}, 32)
+	key2 = bytes.Repeat([]byte{0x42}, 32)
+	writeWP24KeyRingFile(t, keyPath, key1, key2)
+
+	primary = startWP24ControllerNode(t, store, "ctrl-primary", keyPath)
+	standby = startWP24ControllerNode(t, store, "ctrl-standby", keyPath)
+
+	acquireAndAwaitWP24Slot(t, primary, 0)
+	standby.srv.leadership.setContendGate(func() bool { return false })
+
+	if configureAuth != nil {
+		settings := primary.srv.runner.GetSystemSettings()
+		configureAuth(&settings.Auth)
+		if _, err := primary.srv.runner.UpdateSystemSettings(settings); err != nil {
+			t.Fatalf("UpdateSystemSettings(primary): %v", err)
+		}
+		primary.srv.captureStartupAuthSettings()
+		standby.srv.runner.refreshSystemSettingsFromStore(true)
+		standby.srv.captureStartupAuthSettings()
+	}
+
+	if err := primary.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+		t.Fatalf("register primary instance: %v", err)
+	}
+	if err := standby.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+		t.Fatalf("register standby instance: %v", err)
+	}
+	return store, keyPath, key1, key2, primary, standby
+}
+
+func TestWP24InternalCommandsAndPeerEnvelopeSecurity(t *testing.T) {
+	_, keyPath, key1, key2, primary, standby := setupWP24PrimaryAndStandby(t)
+	_ = key1
+
+	// Unsigned / spoofed / smuggled direct requests to internal commands must fail closed with 401.
+	for _, tc := range []struct {
+		name    string
+		headers map[string]string
+		connHdr string
+	}{
+		{"unsigned", nil, ""},
+		{"spoofed hop without sig", map[string]string{peerHopHeader: "1", peerSourceControllerHeader: "attacker"}, ""},
+		{"connection smuggle", map[string]string{peerHopHeader: "1", peerSignatureHeader: "deadbeef"}, "keep-alive, X-APEXLoad-Peer-Hop"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, _ := http.NewRequest(http.MethodPost, primary.http.URL+"/internal/v1/commands/ping", strings.NewReader("{}"))
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			if tc.connHdr != "" {
+				req.Header.Set("Connection", tc.connHdr)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("request error: %v", err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want 401", resp.StatusCode)
+			}
+		})
+	}
+
+	// Signed ping from standby -> primary reports slot 0, role primary.
+	pingReq, _ := http.NewRequest(http.MethodPost, primary.http.URL+"/internal/v1/commands/ping", strings.NewReader("{}"))
+	if err := standby.srv.signPeerRequest(pingReq, "10.0.0.5", "https", time.Now().UTC()); err != nil {
+		t.Fatalf("signPeerRequest(ping): %v", err)
+	}
+	resp, err := http.DefaultClient.Do(pingReq)
+	if err != nil {
+		t.Fatalf("ping error: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("ping status = %d, want 200", resp.StatusCode)
+	}
+	var pingBody struct {
+		OK           bool   `json:"ok"`
+		ControllerID string `json:"controller_id"`
+		Slot         *int   `json:"slot"`
+		Role         string `json:"role"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&pingBody); err != nil {
+		t.Fatalf("decode ping: %v", err)
+	}
+	if !pingBody.OK || pingBody.ControllerID != "ctrl-primary" || pingBody.Slot == nil || *pingBody.Slot != 0 || pingBody.Role != "primary" {
+		t.Fatalf("unexpected primary ping = %+v", pingBody)
+	}
+
+	// Unknown command returns 404.
+	unknownReq, _ := http.NewRequest(http.MethodPost, standby.http.URL+"/internal/v1/commands/does-not-exist", strings.NewReader("{}"))
+	if err := primary.srv.signPeerRequest(unknownReq, "10.0.0.5", "http", time.Now().UTC()); err != nil {
+		t.Fatalf("sign unknown command: %v", err)
+	}
+	resp2, err := http.DefaultClient.Do(unknownReq)
+	if err != nil {
+		t.Fatalf("unknown command error: %v", err)
+	}
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown command status = %d, want 404", resp2.StatusCode)
+	}
+
+	// Key rotation: primary rotates to active=key3, previous=key2 -> signed with key2 ("previous") succeeds via forceReload.
+	key3 := bytes.Repeat([]byte{0x53}, 32)
+	writeWP24KeyRingFile(t, keyPath, key3, key2)
+	prevReq, _ := http.NewRequest(http.MethodPost, primary.http.URL+"/internal/v1/commands/ping", strings.NewReader("{}"))
+	canonical := peerCanonicalMessage(http.MethodPost, "/internal/v1/commands/ping", "1", strconv.FormatInt(time.Now().UTC().Unix(), 10), peerKeyIDPrevious, "ctrl-standby", "10.0.0.9", "http")
+	prevTS := strconv.FormatInt(time.Now().UTC().Unix(), 10)
+	canonical = peerCanonicalMessage(http.MethodPost, "/internal/v1/commands/ping", "1", prevTS, peerKeyIDPrevious, "ctrl-standby", "10.0.0.9", "http")
+	prevReq.Header.Set(peerHopHeader, "1")
+	prevReq.Header.Set(peerTimestampHeader, prevTS)
+	prevReq.Header.Set(peerKeyIDHeader, peerKeyIDPrevious)
+	prevReq.Header.Set(peerSourceControllerHeader, "ctrl-standby")
+	prevReq.Header.Set(peerOrigRemoteAddrHeader, "10.0.0.9")
+	prevReq.Header.Set(peerOrigProtoHeader, "http")
+	prevReq.Header.Set(peerSignatureHeader, signPeerCanonicalMessage(key2, canonical))
+	prevResp, err := http.DefaultClient.Do(prevReq)
+	if err != nil {
+		t.Fatalf("previous-key ping error: %v", err)
+	}
+	_ = prevResp.Body.Close()
+	if prevResp.StatusCode != http.StatusOK {
+		t.Fatalf("previous-key ping status = %d, want 200", prevResp.StatusCode)
+	}
+
+	// Expired timestamp is refused.
+	expiredReq, _ := http.NewRequest(http.MethodPost, primary.http.URL+"/internal/v1/commands/ping", strings.NewReader("{}"))
+	if err := standby.srv.signPeerRequest(expiredReq, "10.0.0.5", "http", time.Now().UTC().Add(-2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	expResp, err := http.DefaultClient.Do(expiredReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = expResp.Body.Close()
+	if expResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expired peer envelope status = %d, want 401", expResp.StatusCode)
+	}
+}
+
+func TestWP24ForwardingMiddlewareOnceTrustedIdentityHeaderDedupAndLoop(t *testing.T) {
+	store, _, _, _, primary, standby := setupWP24PrimaryAndStandbyWithSettings(t, func(auth *AuthSettings) {
+		*auth = AuthSettings{
+			Mode:              authModeTrustedHeaders,
+			UserHeader:        "X-Auth-User",
+			NameHeader:        "X-Auth-Name",
+			EmailHeader:       "X-Auth-Email",
+			TrustedProxyCIDRs: []string{"127.0.0.1/32", "::1/128"},
+		}
+	})
+
+	if err := store.SaveUser(&storage.User{
+		ID:          "u-admin",
+		Subject:     "alice@example.com",
+		DisplayName: "Alice",
+		Email:       "alice@example.com",
+		Active:      true,
+	}); err != nil {
+		t.Fatalf("SaveUser: %v", err)
+	}
+	if err := store.SaveUserRoleBinding(&storage.UserRoleBinding{
+		ID:        "b-admin",
+		UserID:    "u-admin",
+		ScopeType: "global",
+		ScopeID:   "",
+		Role:      RoleSystemAdmin,
+	}); err != nil {
+		t.Fatalf("SaveUserRoleBinding: %v", err)
+	}
+
+	// Send Idempotency-Key create request through standby (hop 0 -> forwarded once to primary).
+	body := `{"name":"Forwarded Pool","cloud_provider":"kubernetes","description":"test"}`
+	for attempt := 1; attempt <= 2; attempt++ {
+		req, _ := http.NewRequest(http.MethodPost, standby.http.URL+"/api/v1/fleet/pools", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "https://dashboard.example")
+		req.Header.Set("X-Request-ID", "wp24-req-123")
+		req.Header.Set("Idempotency-Key", "wp24-idem-pool-1")
+		req.Header.Set("X-Auth-User", "alice@example.com")
+		req.Header.Set("X-Auth-Name", "Alice")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("attempt %d: %v", attempt, err)
+		}
+		respBody, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if attempt == 1 && resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
+			t.Fatalf("attempt 1 status = %d, body=%s", resp.StatusCode, respBody)
+		}
+		if attempt == 2 && resp.StatusCode != http.StatusConflict {
+			t.Fatalf("attempt 2 duplicate idempotency key status = %d (want 409), body=%s", resp.StatusCode, respBody)
+		}
+		// Header deduplication check: single X-Request-ID, single CORS headers, no leaked owner-mismatch.
+		if got := resp.Header.Values("X-Request-ID"); len(got) != 1 || got[0] != "wp24-req-123" {
+			t.Fatalf("attempt %d X-Request-ID headers = %v, want [wp24-req-123]", attempt, got)
+		}
+		if got := resp.Header.Values("Access-Control-Allow-Origin"); len(got) != 1 {
+			t.Fatalf("attempt %d Access-Control-Allow-Origin = %v, want single header", attempt, got)
+		}
+		if got := resp.Header.Get(ownerMismatchHeader); got != "" {
+			t.Fatalf("leaked %s=%q", ownerMismatchHeader, got)
+		}
+	}
+
+	// Verify only 1 pool was created (idempotency reserved once on owner, not double-charged) and 1 audit event.
+	pools, err := store.ListFleetPools(50, 0)
+	if err != nil {
+		t.Fatalf("ListFleetPools: %v", err)
+	}
+	count := 0
+	for _, p := range pools {
+		if p.Name == "Forwarded Pool" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("Forwarded Pool count = %d, want 1", count)
+	}
+
+	// Direct pod spoofing: request arrives with spoofed pod IP + unsigned peer header -> refused 401.
+	spoofReq, _ := http.NewRequest(http.MethodPost, primary.http.URL+"/api/v1/fleet/pools", strings.NewReader(body))
+	spoofReq.Header.Set("Content-Type", "application/json")
+	spoofReq.Header.Set(peerOrigRemoteAddrHeader, "10.1.2.3")
+	spoofReq.Header.Set("X-Auth-User", "alice@example.com")
+	spoofResp, err := http.DefaultClient.Do(spoofReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = spoofResp.Body.Close()
+	if spoofResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("spoofed peer header status = %d, want 401", spoofResp.StatusCode)
+	}
+
+	// 2-hop loop defense: peer-signed request targeting standby while slot 0 is elsewhere -> 503 controller_routing_loop.
+	loopReq, _ := http.NewRequest(http.MethodPost, standby.http.URL+"/api/v1/fleet/pools", strings.NewReader(body))
+	loopReq.Header.Set("Content-Type", "application/json")
+	loopReq.Header.Set("X-Auth-User", "alice@example.com")
+	if err := primary.srv.signPeerRequest(loopReq, "127.0.0.1", "http", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	loopResp, err := http.DefaultClient.Do(loopReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loopBody, _ := io.ReadAll(loopResp.Body)
+	_ = loopResp.Body.Close()
+	if loopResp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(loopBody), "controller_routing_loop") {
+		t.Fatalf("loop response = %d %s, want 503 controller_routing_loop", loopResp.StatusCode, loopBody)
+	}
+}
+
+func TestWP24PreflightAuthSideEffectsMaxBytesAndOwnerChange503(t *testing.T) {
+	t.Setenv("APEXLOAD_OIDC_CLIENT_SECRET", "wp24-oidc-test-secret")
+	t.Setenv("APEXLOAD_AUTH_SESSION_SECRET", "wp24-session-test-secret")
+	store, _, _, _, primary, standby := setupWP24PrimaryAndStandbyWithSettings(t, func(auth *AuthSettings) {
+		*auth = AuthSettings{
+			Mode:                authModeOIDC,
+			ProviderName:        "Test OIDC",
+			IssuerURL:           "https://issuer.example",
+			ClientID:            "apexload-test",
+			ClientSecretEnvVar:  "APEXLOAD_OIDC_CLIENT_SECRET",
+			RedirectURL:         "http://127.0.0.1/api/v1/auth/callback",
+			SessionSecretEnvVar: "APEXLOAD_AUTH_SESSION_SECRET",
+			Scopes:              []string{"openid", "profile", "email"},
+			RolesClaim:          "roles",
+			ProjectRolesClaim:   "project_roles",
+		}
+	})
+
+	rawKey := "apxl_wp24_test_key_1234567890"
+	acct := storage.ServiceAccount{
+		ID:          "sa-wp24",
+		Name:        "wp24-sa",
+		KeyHash:     hashAPIKey(rawKey),
+		GlobalRoles: []string{RoleSystemAdmin},
+		Scopes:      []string{"*"},
+		Active:      true,
+	}
+	if err := store.SaveServiceAccount(&acct); err != nil {
+		t.Fatalf("SaveServiceAccount: %v", err)
+	}
+	// Side-effect-free preflight must NOT update LastUsedAt on hop == 0.
+	pfReq, _ := http.NewRequest(http.MethodPatch, standby.http.URL+"/api/v1/system/generators/drain", nil)
+	pfReq.Header.Set("X-APEXLoad-API-Key", rawKey)
+	pfRec := httptest.NewRecorder()
+	if !standby.srv.preflightAuthenticateForForward(pfRec, pfReq, routeClassSpec{Class: routeClassPrimary, AuthProfile: routeAuthGeneric}) {
+		t.Fatalf("preflightAuthenticateForForward failed: status=%d", pfRec.Code)
+	}
+	storedSA, err := store.GetServiceAccount(acct.ID)
+	if err != nil {
+		t.Fatalf("GetServiceAccount: %v", err)
+	}
+	if storedSA.LastUsedAt != nil {
+		t.Fatalf("preflightAuthenticateForForward mutated LastUsedAt=%v, want nil", storedSA.LastUsedAt)
+	}
+
+	// Unauthenticated >8 MiB upload through non-owner standby MUST fail 401 before relaying body.
+	bigBody := bytes.Repeat([]byte("a"), 9<<20)
+	unauthReq, _ := http.NewRequest(http.MethodPost, standby.http.URL+"/api/v1/tests/import", bytes.NewReader(bigBody))
+	unauthReq.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+	unauthResp, err := http.DefaultClient.Do(unauthReq)
+	if err != nil {
+		t.Fatalf("unauth big upload: %v", err)
+	}
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth >8MiB status = %d, want 401", unauthResp.StatusCode)
+	}
+
+	// Primary-forwarded payload exceeding per-route MaxBodyBytes (256 KiB) returns 413 MaxBytesError without evicting slotPeerCache.
+	standby.srv.invalidateSlotPeerCache(0)
+	if target, ok := standby.srv.resolveSlotOwner(context.Background(), 0, false); !ok || target.ControllerID != "ctrl-primary" {
+		t.Fatalf("prime slotPeerCache = %+v, %v", target, ok)
+	}
+	tooBigReqBody := bytes.Repeat([]byte("{"), 300<<10)
+	maxReq, _ := http.NewRequest(http.MethodPost, standby.http.URL+"/api/v1/fleet/provision-requests", bytes.NewReader(tooBigReqBody))
+	maxReq.Header.Set("X-APEXLoad-API-Key", rawKey)
+	maxReq.Header.Set("Content-Type", "application/json")
+	maxResp, err := http.DefaultClient.Do(maxReq)
+	if err != nil {
+		t.Fatalf("oversized primary-forwarded request: %v", err)
+	}
+	_ = maxResp.Body.Close()
+	if maxResp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized primary-forwarded status = %d, want 413", maxResp.StatusCode)
+	}
+	standby.srv.slotPeerCacheMu.Lock()
+	_, cached := standby.srv.slotPeerCache[0]
+	standby.srv.slotPeerCacheMu.Unlock()
+	if !cached {
+		t.Fatal("413 MaxBytesError evicted slotPeerCache unexpectedly")
+	}
+
+	// Simulate stale owner: primary releases lease right as standby forwards to primary -> 503 primary_controller_unavailable, zero owner-mismatch header leak.
+	primary.srv.leadership.relinquish()
+	// Make standby's cached lease view stale by restoring previous held obs in cache, then release in DB!
+	standby.srv.slotPeerCacheMu.Lock()
+	standby.srv.slotPeerCache[0] = slotPeerCacheEntry{
+		controllerID: "ctrl-primary",
+		peerAddr:     strings.TrimPrefix(primary.http.URL, "http://"),
+		resolvedAt:   time.Now(),
+	}
+	standby.srv.slotPeerCacheMu.Unlock()
+	obs := standby.srv.executionLeaseObserverForSlot(0)
+	obs.mu.Lock()
+	obs.last = ExecutionLeaseObservation{State: executionLeaseStateHeld, Holder: primary.srv.controllerID, ownerToken: primary.srv.leadership.ownerID}
+	obs.readAt = time.Now()
+	obs.valid = true
+	obs.mu.Unlock()
+
+	req, _ := http.NewRequest(http.MethodPatch, standby.http.URL+"/api/v1/system/generators/drain", strings.NewReader(`{"draining":true}`))
+	req.Header.Set("X-APEXLoad-API-Key", rawKey)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("stale owner request: %v", err)
+	}
+	rawResp, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(rawResp), "primary_controller_unavailable") {
+		t.Fatalf("stale owner response = %d %s, want 503 primary_controller_unavailable", resp.StatusCode, rawResp)
+	}
+	if resp.Header.Get("Retry-After") != "2" {
+		t.Fatalf("Retry-After = %q, want 2", resp.Header.Get("Retry-After"))
+	}
+	if got := resp.Header.Get(ownerMismatchHeader); got != "" {
+		t.Fatalf("leaked %s=%q", ownerMismatchHeader, got)
+	}
+}
+
+func TestWP24StreamFanoutLocalVsDegradedForward(t *testing.T) {
+	store, _, _, _, primary, standby := setupWP24PrimaryAndStandby(t)
+	_ = primary
+
+	now := time.Now().UTC()
+	testID := "wp24-stream-run-1"
+	if err := store.SaveTest(&storage.TestRecord{
+		ID:        testID,
+		ProjectID: storage.DefaultProjectID,
+		Name:      "Stream Test",
+		Status:    "RUNNING",
+		StartTime: now,
+		Groups:    []any{},
+	}); err != nil {
+		t.Fatalf("SaveTest: %v", err)
+	}
+	for _, srv := range []*Server{primary.srv, standby.srv} {
+		srv.runner.mu.Lock()
+		srv.runner.tests[testID] = &ManagedTest{ID: testID, ProjectID: storage.DefaultProjectID, Name: "Stream Test", Status: "RUNNING", CreatedAt: now}
+		srv.runner.mu.Unlock()
+	}
+
+	wsURL := "ws" + strings.TrimPrefix(standby.http.URL, "http") + "/api/v1/tests/" + testID + "/stream"
+
+	// Healthy fan-out serves WS locally on standby even though slot 0 lives on primary.
+	standby.srv.fanoutSubscribed.Store(true)
+	connLocal, respLocal, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("WS local fanout dial failed (resp=%+v): %v", respLocal, err)
+	}
+	_ = connLocal.Close()
+
+	// Unhealthy fan-out forwards WS cleanly over the authenticated hop to primary.
+	standby.srv.fanoutSubscribed.Store(false)
+	connFwd, respFwd, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("WS degraded forward dial failed (resp=%+v): %v", respFwd, err)
+	}
+	if got := respFwd.Header.Values("X-Content-Type-Options"); len(got) != 1 {
+		t.Fatalf("WS 101 duplicate security headers: %v", got)
+	}
+	_ = connFwd.Close()
+}

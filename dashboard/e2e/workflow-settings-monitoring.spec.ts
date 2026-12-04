@@ -533,3 +533,14 @@ test('settings right companion rail provides contextual help, configured list se
   await expect(rail).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
+
+test('system administrator views live controller instances in Settings', async ({ page }) => {
+  const workspace = await createWorkspace(page.context().request)
+  await page.goto(`/#/settings?setting=controllers&${scopeQuery(workspace)}`)
+  await expect(page.getByRole('heading', { name: 'Controllers', exact: true })).toBeVisible()
+  const region = page.getByRole('region', { name: 'Controller instances', exact: true })
+  await expect(region).toBeVisible()
+  await expect(region.getByRole('cell', { name: 'Primary', exact: true })).toBeVisible()
+  await region.getByRole('button', { name: 'Refresh controllers', exact: true }).click()
+  await expect(region.getByRole('cell', { name: 'Primary', exact: true })).toBeVisible()
+})

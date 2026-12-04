@@ -20,9 +20,11 @@ type EventSink interface {
 // RecordingManagerOptions supplies a recording backend and lifecycle budgets.
 // A nil factory uses the native browser recorder; zero budgets use defaults.
 type RecordingManagerOptions struct {
-	RecorderFactory RecorderFactory
-	StopTimeout     time.Duration
-	Retention       time.Duration
+	RecorderFactory       RecorderFactory
+	StopTimeout           time.Duration
+	Retention             time.Duration
+	ReserveID             SessionIDReserver
+	ExecutionContextError error
 }
 
 // SessionLease is the durable session-ID ownership boundary. Implementations

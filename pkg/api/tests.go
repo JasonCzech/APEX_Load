@@ -1825,7 +1825,12 @@ func (tr *TestRunner) checkTestDeletionAllowedBeforeExternalSync(test *ManagedTe
 	}
 	if tr.leadership != nil && tr.runnerExecutionSlot() == 0 && test.executionSlot > 0 {
 		if checker, ok := tr.testStore.(testSlotDeletePreflightStore); ok && checker != nil {
-			res, err := checker.CheckTestDeletionAllowedForSlot(test.ID, 0)
+			var res storage.LeaseFencedDeleteResult
+			err := tr.trackDurableWrite(func() error {
+				var checkErr error
+				res, checkErr = checker.CheckTestDeletionAllowedForSlot(test.ID, 0)
+				return checkErr
+			})
 			if err != nil {
 				return err
 			}

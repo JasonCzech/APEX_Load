@@ -73,7 +73,7 @@ func evaluateOriginPolicyWithAuth(allowedOrigins []string, r *http.Request, auth
 	// allow-list also contains the separate Wails webview origins.
 	parsed, parseErr := url.Parse(origin)
 	requestScheme := "http"
-	if r.TLS != nil {
+	if requestDirectOrPeerTLS(r) {
 		requestScheme = "https"
 	}
 	if r.URL != nil && (r.URL.Scheme == "http" || r.URL.Scheme == "https") {

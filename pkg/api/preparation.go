@@ -168,7 +168,7 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.runner != nil && s.runner.runnerExecutionSlot() != 0 {
-		writeError(w, http.StatusConflict, "test preparations require primary execution slot 0")
+		writeOwnerSlotMismatchConflict(w, "test preparations require primary execution slot 0")
 		return
 	}
 	if r.Method == http.MethodDelete {

@@ -66,7 +66,7 @@ func apexloadRunURL(r *http.Request, settings PowerBISettings, testID string) st
 		return ""
 	}
 	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+	if requestDirectOrPeerTLS(r) || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		scheme = "https"
 	}
 	return fmt.Sprintf("%s://%s/tests/%s/report", scheme, host, url.PathEscape(testID))

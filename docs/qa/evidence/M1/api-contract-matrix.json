@@ -5,13 +5,13 @@
     "source": "pkg/api/server.go"
   },
   "totals": {
-    "routes": 845,
+    "routes": 847,
     "public": 31,
-    "protected": 814,
-    "rbac": 809,
+    "protected": 816,
+    "rbac": 811,
     "handler_authenticated": 5,
     "role_metadata_missing": 0,
-    "green": 845,
+    "green": 847,
     "partial": 0,
     "missing": 0
   },
@@ -10830,6 +10830,31 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/replay/sessions/{session_id}/events",
+      "operation_id": "handleScriptDebugSessionEvents",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "specialized resource authentication middleware and shared access profile",
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: read",
+      "anonymous_assertion": "route is registered with handler-specific auth middleware",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "editor",
+          "project_admin",
+          "system_admin"
+        ],
+        "project": [
+          "editor",
+          "project_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "read"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/replay/sessions/{session_id}/export",
       "operation_id": "handleExportScriptDebugSession",
       "public": false,
@@ -12154,6 +12179,31 @@
       },
       "denied_role": "qa_contract_unlisted",
       "service_account_scope": "write"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/script-debug/sessions/{session_id}/events",
+      "operation_id": "handleScriptDebugSessionEvents_2",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "specialized resource authentication middleware and shared access profile",
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: read",
+      "anonymous_assertion": "route is registered with handler-specific auth middleware",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "editor",
+          "project_admin",
+          "system_admin"
+        ],
+        "project": [
+          "editor",
+          "project_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "read"
     },
     {
       "method": "GET",

@@ -65,37 +65,131 @@ type ExecutionLeaseObservation struct {
 	// ObservedAt is when the lease row was read (reads are shared for up to
 	// a second).
 	ObservedAt time.Time `json:"observed_at"`
+	// ownerToken is the full durable scheduler_leases.owner_id for exact holder
+	// fencing checks within this controller process.
+	ownerToken string
 }
 
 // executionLeaseObserver shares one bounded lease read among the callers of
 // one second, so a store outage costs every caller at most one read's
 // timeout and the store at most one read a second.
 type executionLeaseObserver struct {
-	mu     sync.Mutex
-	last   ExecutionLeaseObservation
-	readAt time.Time
-	valid  bool
+	mu        sync.Mutex
+	leaseName string
+	last      ExecutionLeaseObservation
+	readAt    time.Time
+	valid     bool
 }
 
 // observeExecutionLease reports the execution lease as the lease store records
 // it, or nil when HA execution leadership is off.
 func (s *Server) observeExecutionLease() *ExecutionLeaseObservation {
-	if s == nil || s.leadership == nil {
+	return s.observeExecutionLeaseForSlot(0)
+}
+
+func (s *Server) executionLeaseObserverForSlot(slot int) *executionLeaseObserver {
+	if s == nil {
 		return nil
 	}
-	observation := s.executionLeaseView.observe(s.leadership)
+	if slot <= 0 {
+		return &s.executionLeaseView
+	}
+	s.executionLeaseViewsMu.Lock()
+	defer s.executionLeaseViewsMu.Unlock()
+	if s.executionLeaseViews == nil {
+		s.executionLeaseViews = make(map[int]*executionLeaseObserver)
+	}
+	obs, ok := s.executionLeaseViews[slot]
+	if !ok {
+		obs = &executionLeaseObserver{}
+		s.executionLeaseViews[slot] = obs
+	}
+	return obs
+}
+
+func (s *Server) observeExecutionLeaseForSlotWithFresh(slot int, forceFresh bool) *ExecutionLeaseObservation {
+	if s == nil || s.leadership == nil || slot < 0 {
+		return nil
+	}
+	leaseName, err := storage.ExecutionLeaseNameForSlot(slot)
+	if err != nil {
+		return nil
+	}
+	observer := s.executionLeaseObserverForSlot(slot)
+	if observer == nil {
+		return nil
+	}
+	var observation ExecutionLeaseObservation
+	if forceFresh {
+		observation = observer.observeLeaseFresh(s.leadership, leaseName)
+	} else {
+		observation = observer.observeLease(s.leadership, leaseName)
+	}
 	return &observation
 }
 
+func (s *Server) observeExecutionLeaseForSlot(slot int) *ExecutionLeaseObservation {
+	return s.observeExecutionLeaseForSlotWithFresh(slot, false)
+}
+
+func (s *Server) observeExecutionLeaseForSlotFresh(slot int) *ExecutionLeaseObservation {
+	return s.observeExecutionLeaseForSlotWithFresh(slot, true)
+}
+
+func (s *Server) invalidateExecutionLeaseForSlot(slot int) {
+	if s == nil || slot < 0 {
+		return
+	}
+	if observer := s.executionLeaseObserverForSlot(slot); observer != nil {
+		observer.invalidate()
+	}
+}
+
+func (s *Server) slotHasLiveHolder(slot int) bool {
+	obs := s.observeExecutionLeaseForSlot(slot)
+	return obs != nil && obs.State == executionLeaseStateHeld
+}
+
+func (s *Server) slotHasLiveHolderFresh(slot int) bool {
+	obs := s.observeExecutionLeaseForSlotFresh(slot)
+	return obs != nil && obs.State == executionLeaseStateHeld
+}
+
 func (o *executionLeaseObserver) observe(l *executionLeadership) ExecutionLeaseObservation {
+	leaseName := storage.ExecutionLeaseName
+	if l != nil {
+		leaseName = l.effectiveLeaseName()
+	}
+	return o.observeLease(l, leaseName)
+}
+
+func (o *executionLeaseObserver) invalidate() {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	o.valid = false
+	o.mu.Unlock()
+}
+
+func (o *executionLeaseObserver) observeLease(l *executionLeadership, leaseName string) ExecutionLeaseObservation {
+	return o.observeLeaseWithFresh(l, leaseName, false)
+}
+
+func (o *executionLeaseObserver) observeLeaseFresh(l *executionLeadership, leaseName string) ExecutionLeaseObservation {
+	return o.observeLeaseWithFresh(l, leaseName, true)
+}
+
+func (o *executionLeaseObserver) observeLeaseWithFresh(l *executionLeadership, leaseName string, forceFresh bool) ExecutionLeaseObservation {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.valid && time.Since(o.readAt) < executionLeaseObservationMaxAge {
+	if !forceFresh && o.valid && (o.leaseName == "" || o.leaseName == leaseName) && time.Since(o.readAt) < executionLeaseObservationMaxAge {
 		return o.last
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), executionLeaseObservationTimeout)
 	defer cancel()
-	o.last = l.observeLease(ctx)
+	o.last = l.observeLeaseForName(ctx, leaseName)
+	o.leaseName = leaseName
 	o.readAt = time.Now()
 	o.valid = true
 	return o.last
@@ -104,6 +198,10 @@ func (o *executionLeaseObserver) observe(l *executionLeadership) ExecutionLeaseO
 // observeLease reads the execution lease row, bounded by ctx. A store that
 // cannot be read, or cannot answer the question, is reported unavailable.
 func (l *executionLeadership) observeLease(ctx context.Context) ExecutionLeaseObservation {
+	return l.observeLeaseForName(ctx, l.effectiveLeaseName())
+}
+
+func (l *executionLeadership) observeLeaseForName(ctx context.Context, leaseName string) ExecutionLeaseObservation {
 	observation := ExecutionLeaseObservation{State: executionLeaseStateUnavailable, ObservedAt: time.Now().UTC()}
 	if l == nil {
 		return observation
@@ -112,7 +210,7 @@ func (l *executionLeadership) observeLease(ctx context.Context) ExecutionLeaseOb
 	if !ok {
 		return observation
 	}
-	row, found, err := store.SchedulerLeaseStateContext(ctx, l.effectiveLeaseName())
+	row, found, err := store.SchedulerLeaseStateContext(ctx, leaseName)
 	if err != nil {
 		slog.Debug("could not read the execution lease to report its holder", "err", err)
 		return observation
@@ -126,6 +224,7 @@ func (l *executionLeadership) observeLease(ctx context.Context) ExecutionLeaseOb
 		observation.State = executionLeaseStateExpired
 	}
 	observation.Holder = executionLeaseHolderIdentity(row.OwnerID)
+	observation.ownerToken = strings.TrimSpace(row.OwnerID)
 	observation.Generation = row.Generation
 	if !row.AcquiredAt.IsZero() {
 		acquiredAt := row.AcquiredAt
@@ -154,6 +253,7 @@ func (o ExecutionLeaseObservation) withoutHolder() ExecutionLeaseObservation {
 	o.HolderIsSelf = nil
 	o.AcquiredAt = nil
 	o.ExpiresAt = nil
+	o.ownerToken = ""
 	return o
 }
 

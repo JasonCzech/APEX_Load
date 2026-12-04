@@ -136,39 +136,78 @@ func requestCarriesCredentialMaterial(r *http.Request, settings AuthSettings) bo
 	return header != "" && strings.TrimSpace(r.Header.Get(header)) != ""
 }
 
+type activeEndpointSlotState struct {
+	published   bool
+	ownerID     string
+	generation  uint64
+	lastAttempt time.Time
+}
+
+func (s *Server) activeExecutionEndpointSlotState(slot int) *activeEndpointSlotState {
+	if s.activeEndpointSlots == nil {
+		s.activeEndpointSlots = make(map[int]*activeEndpointSlotState)
+	}
+	state := s.activeEndpointSlots[slot]
+	if state == nil {
+		state = &activeEndpointSlotState{}
+		s.activeEndpointSlots[slot] = state
+	}
+	return state
+}
+
 func (s *Server) activeExecutionEndpointState() (configured bool, published bool) {
+	return s.activeExecutionEndpointStateForSlot(0)
+}
+
+func (s *Server) activeExecutionEndpointStateForSlot(slot int) (configured bool, published bool) {
 	if s == nil || s.activeEndpointPublisher == nil {
 		return false, false
 	}
 	s.activeEndpointMu.RLock()
 	defer s.activeEndpointMu.RUnlock()
-	return true, s.activeEndpointPublished
+	if state := s.activeEndpointSlots[slot]; state != nil {
+		return true, state.published
+	}
+	return true, false
 }
 
 func (s *Server) setActiveExecutionEndpointState(ownerID string, generation uint64, published bool) {
+	s.setActiveExecutionEndpointStateForSlot(0, ownerID, generation, published)
+}
+
+func (s *Server) setActiveExecutionEndpointStateForSlot(slot int, ownerID string, generation uint64, published bool) {
 	if s == nil || ownerID == "" || generation == 0 {
 		return
 	}
 	s.activeEndpointMu.Lock()
-	if generation < s.activeEndpointGeneration ||
-		(generation == s.activeEndpointGeneration && s.activeEndpointOwnerID != "" && s.activeEndpointOwnerID != ownerID) {
+	state := s.activeExecutionEndpointSlotState(slot)
+	if generation < state.generation ||
+		(generation == state.generation && state.ownerID != "" && state.ownerID != ownerID) {
 		s.activeEndpointMu.Unlock()
 		return
 	}
-	s.activeEndpointPublished = published
-	s.activeEndpointOwnerID = ownerID
-	s.activeEndpointGeneration = generation
-	s.activeEndpointLastAttempt = time.Now().UTC()
+	state.published = published
+	state.ownerID = ownerID
+	state.generation = generation
+	state.lastAttempt = time.Now().UTC()
 	s.activeEndpointMu.Unlock()
 }
 
 func (s *Server) activeExecutionEndpointTerm() (string, uint64) {
+	return s.activeExecutionEndpointTermForSlot(0)
+}
+
+func (s *Server) activeExecutionEndpointTermForSlot(slot int) (string, uint64) {
 	if s == nil {
 		return "", 0
 	}
 	s.activeEndpointMu.RLock()
 	defer s.activeEndpointMu.RUnlock()
-	return s.activeEndpointOwnerID, s.activeEndpointGeneration
+	state := s.activeEndpointSlots[slot]
+	if state == nil {
+		return "", 0
+	}
+	return state.ownerID, state.generation
 }
 
 func (s *Server) publishActiveExecutionEndpoint() {

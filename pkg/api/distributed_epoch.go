@@ -262,6 +262,12 @@ func (b *distributedExecutionBackend) maintainGeneratorExecutionEpoch(ctx contex
 		return
 	}
 	for {
+		if tr.runnerExecutionSlot() != 0 {
+			if !waitForGeneratorEpochKeeper(ctx, generatorEpochKeeperFollowerPoll) {
+				return
+			}
+			continue
+		}
 		generation, leaseOwnerID, _, err := tr.generatorExecutionClaim()
 		if err != nil {
 			if !waitForGeneratorEpochKeeper(ctx, generatorEpochKeeperFollowerPoll) {

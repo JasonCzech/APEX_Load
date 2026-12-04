@@ -680,6 +680,15 @@ func (o *sqliteStoreOverlay) CheckBrowserAcceptanceDependencies(a0 *storage.Feat
 	return o.base().CheckBrowserAcceptanceDependencies(a0)
 }
 
+func (o *sqliteStoreOverlay) CheckScaleOutDisableBlockersContext(a0 context.Context) (storage.ScaleOutDisableBlockers, error) {
+	if fake, ok := o.fake.(interface {
+		CheckScaleOutDisableBlockersContext(context.Context) (storage.ScaleOutDisableBlockers, error)
+	}); ok {
+		return fake.CheckScaleOutDisableBlockersContext(a0)
+	}
+	return o.base().CheckScaleOutDisableBlockersContext(a0)
+}
+
 func (o *sqliteStoreOverlay) CheckTestDeletionAllowedForSlot(a0 string, a1 int) (storage.LeaseFencedDeleteResult, error) {
 	if fake, ok := o.fake.(interface {
 		CheckTestDeletionAllowedForSlot(string, int) (storage.LeaseFencedDeleteResult, error)
@@ -6228,6 +6237,24 @@ func (o *sqliteStoreOverlay) LookupReplayArtifactScope(a0 context.Context, a1 st
 	return o.base().LookupReplayArtifactScope(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) LookupReplaySessionLeaseContext(a0 context.Context, a1 string) (storage.ReplaySessionLeaseRoutingInfo, error) {
+	if fake, ok := o.fake.(interface {
+		LookupReplaySessionLeaseContext(context.Context, string) (storage.ReplaySessionLeaseRoutingInfo, error)
+	}); ok {
+		return fake.LookupReplaySessionLeaseContext(a0, a1)
+	}
+	return o.base().LookupReplaySessionLeaseContext(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) LookupTestRoutingInfoContext(a0 context.Context, a1 string) (storage.TestRoutingInfo, error) {
+	if fake, ok := o.fake.(interface {
+		LookupTestRoutingInfoContext(context.Context, string) (storage.TestRoutingInfo, error)
+	}); ok {
+		return fake.LookupTestRoutingInfoContext(a0, a1)
+	}
+	return o.base().LookupTestRoutingInfoContext(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) MarkArchiveCleanupJobFailed(a0 string, a1 error, a2 time.Time) error {
 	if fake, ok := o.fake.(interface {
 		MarkArchiveCleanupJobFailed(string, error, time.Time) error
@@ -8441,6 +8468,15 @@ func (o *sqliteStoreOverlay) StopRunMonitors(a0 string, a1 string, a2 time.Time)
 	return o.base().StopRunMonitors(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) SweepDeadSlotReplaySessionLeasesContext(a0 context.Context) (int64, error) {
+	if fake, ok := o.fake.(interface {
+		SweepDeadSlotReplaySessionLeasesContext(context.Context) (int64, error)
+	}); ok {
+		return fake.SweepDeadSlotReplaySessionLeasesContext(a0)
+	}
+	return o.base().SweepDeadSlotReplaySessionLeasesContext(a0)
+}
+
 func (o *sqliteStoreOverlay) SweepManagementPollRetention(a0 context.Context, a1 time.Time, a2 int) (int64, int64, error) {
 	if fake, ok := o.fake.(interface {
 		SweepManagementPollRetention(context.Context, time.Time, int) (int64, int64, error)
@@ -8561,6 +8597,15 @@ func (o *sqliteStoreOverlay) TryAcquireReplaySessionLease(a0 context.Context, a1
 		return fake.TryAcquireReplaySessionLease(a0, a1, a2, a3, a4, a5, a6)
 	}
 	return o.base().TryAcquireReplaySessionLease(a0, a1, a2, a3, a4, a5, a6)
+}
+
+func (o *sqliteStoreOverlay) TryAcquireReplaySessionLeaseWithSlot(a0 context.Context, a1 string, a2 string, a3 string, a4 time.Duration, a5 int, a6 int, a7 int, a8 string) (storage.ReplaySessionLeaseAcquireResult, error) {
+	if fake, ok := o.fake.(interface {
+		TryAcquireReplaySessionLeaseWithSlot(context.Context, string, string, string, time.Duration, int, int, int, string) (storage.ReplaySessionLeaseAcquireResult, error)
+	}); ok {
+		return fake.TryAcquireReplaySessionLeaseWithSlot(a0, a1, a2, a3, a4, a5, a6, a7, a8)
+	}
+	return o.base().TryAcquireReplaySessionLeaseWithSlot(a0, a1, a2, a3, a4, a5, a6, a7, a8)
 }
 
 func (o *sqliteStoreOverlay) TryAcquireSchedulerLease(a0 string, a1 string, a2 time.Time, a3 time.Duration) (bool, error) {

@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
-  "version": 105,
-  "fingerprint": "ca735f495a2006063e5e6cb8911f5c433ed40d677023b1803eb2b0de4c59c9e7",
+  "version": 106,
+  "fingerprint": "69d8e40b50a64aeece93a3fe1c9505effbb3e73df0b362e44ab50e60c7304d74",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3065,6 +3065,8 @@
       "name": "replay_session_leases",
       "primary_key": ["session_id"],
       "columns": [
+        {"name":"execution_lease_owner","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"execution_slot","type":"INTEGER","not_null":true,"default":"0"},
         {"name":"expires_at","type":"DATETIME","not_null":true},
         {"name":"generation","type":"BIGINT","not_null":true,"default":"1"},
         {"name":"owner_token","type":"TEXT","not_null":true},
@@ -3074,14 +3076,21 @@
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
       "indexes": [
+        {"name":"idx_replay_session_leases_execution_slot_expires_at","columns":["execution_slot","expires_at"],"origin":"index"},
         {"name":"idx_replay_session_leases_expiry","columns":["expires_at"],"origin":"index"},
         {"name":"idx_replay_session_leases_project_state_expiry","columns":["project_id","state","expires_at"],"origin":"index"},
         {"name":"idx_replay_session_leases_state_expiry","columns":["state","expires_at"],"origin":"index"},
         {"name":"sqlite_autoindex_replay_session_leases_1","columns":["session_id"],"unique":true,"origin":"primary_key"}
       ],
       "checks": [
+        "CHECK (execution_slot >= 0)",
         "CHECK (generation > 0)",
         "CHECK (state IN ('active', 'retained'))"
+      ],
+      "triggers": [
+        {"name":"apexload_replay_session_leases_slot_guard_delete","definition":"CREATE TRIGGER apexload_replay_session_leases_slot_guard_delete BEFORE DELETE ON replay_session_leases WHEN OLD.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot interactive sessions require PostgreSQL'); END"},
+        {"name":"apexload_replay_session_leases_slot_guard_insert","definition":"CREATE TRIGGER apexload_replay_session_leases_slot_guard_insert BEFORE INSERT ON replay_session_leases WHEN NEW.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot interactive sessions require PostgreSQL'); END"},
+        {"name":"apexload_replay_session_leases_slot_guard_update","definition":"CREATE TRIGGER apexload_replay_session_leases_slot_guard_update BEFORE UPDATE ON replay_session_leases WHEN NEW.execution_slot <> 0 OR OLD.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot interactive sessions require PostgreSQL'); END"}
       ]
     },
     {

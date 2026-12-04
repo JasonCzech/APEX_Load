@@ -162,6 +162,9 @@ func postgresExpectedTriggersUpTo(maxVersion int) map[string][2]string {
 		expected[postgresLeaseSlotGuardTriggerName] = [2]string{"scheduler_leases", postgresLeaseSlotGuardFunctionName}
 		expected[postgresLeaseSlotAfterGuardTriggerName] = [2]string{"scheduler_leases", postgresLeaseSlotGuardFunctionName}
 	}
+	if hasRegisteredSchemaMigration(replaySessionLeasesExecutionSlotMigrationName, maxVersion) {
+		expected[postgresReplaySessionSlotGuardTriggerName] = [2]string{"replay_session_leases", postgresReplaySessionSlotGuardFunctionName}
+	}
 	return expected
 }
 

@@ -41,6 +41,7 @@ const apiMock = {
   getSystemSettings: vi.fn(),
   getHealth: vi.fn(),
   getSystemInventory: vi.fn(),
+  getControllerInstances: vi.fn(),
   getUsageAccounting: vi.fn(),
   listUsageAccountingSnapshots: vi.fn(),
   captureUsageAccountingSnapshot: vi.fn(),
@@ -893,6 +894,51 @@ describe('SettingsPage', () => {
     const search = container.querySelector('#settings-task-navigation input[type="search"]') as HTMLInputElement
     await setFieldValue(search, 'database')
     expect(navEntries()).not.toContain('Database browser')
+  })
+
+  it('opens the Controllers view for system admins and hides it from everyone else', async () => {
+    apiMock.getControllerInstances.mockResolvedValue({
+      generated_at: '2026-12-03T18:00:00Z',
+      controllers: [{
+        id: 'ctrl-1',
+        internal_addr: '127.0.0.1:8080',
+        build_version: 'dev',
+        build_commit: 'abc1234',
+        execution_slot: 0,
+        state: 'accepting',
+        wrapping_key_status: 'healthy',
+        load_score: 0.1,
+        started_at: '2026-12-03T17:00:00Z',
+        heartbeat_at: '2026-12-03T18:00:00Z',
+        expires_at: '2026-12-03T18:00:20Z',
+      }],
+    })
+    const navEntries = () => [...container.querySelectorAll('#settings-task-navigation button')].map(item => item.textContent?.trim())
+    await act(async () => root.render(<SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="controllers" />))
+    await flushPromises()
+    expect(container.textContent).toContain('ctrl-1')
+    expect(navEntries()).toContain('Controllers')
+    expect(container.textContent).not.toContain('Return to Fleet monitoring')
+    expect(container.textContent).toContain('Read only (system admin)')
+    act(() => root.unmount())
+
+    apiMock.getControllerInstances.mockClear()
+    apiMock.getAuthEffectiveAccess.mockResolvedValue({
+      enabled: true, authenticated: true, project_id: 'project-1',
+      resources: [{ id: 'system_configuration', name: 'System Configuration', description: '', operations: [
+        { id: 'view_system', label: 'View settings and inventory', allowed: true, grant_source: 'global' },
+        { id: 'manage_system', label: 'Update system settings', allowed: false },
+      ] }],
+    })
+    root = createRoot(container)
+    await act(async () => root.render(<SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="controllers" />))
+    await flushPromises()
+    expect(apiMock.getControllerInstances).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Only system administrators can view live controller instances.')
+    expect(navEntries()).not.toContain('Controllers')
+    const search = container.querySelector('#settings-task-navigation input[type="search"]') as HTMLInputElement
+    await setFieldValue(search, 'controller')
+    expect(navEntries()).not.toContain('Controllers')
   })
 
   it('edits and deletes a project from the catalog with confirmation', async () => {

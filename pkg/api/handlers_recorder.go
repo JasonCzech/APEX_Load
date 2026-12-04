@@ -16,6 +16,11 @@ import (
 )
 
 func (s *Server) handleStartRecording(w http.ResponseWriter, r *http.Request) {
+	if s != nil && !s.bridgeMode && s.runner != nil {
+		if !s.requirePrimaryExecutionLeader(w) {
+			return
+		}
+	}
 	var req struct {
 		Name                  string   `json:"name"`
 		ProjectID             string   `json:"project_id,omitempty"`
@@ -516,6 +521,9 @@ func recorderProxyAvailability(proxy recorder.ProxyState, localClient bool) map[
 func (s *Server) recorderClientIsLocal(r *http.Request) bool {
 	if s.desktopMode {
 		return true
+	}
+	if _, forwarded := verifiedPeerFromContext(r.Context()); forwarded {
+		return false
 	}
 	if !recorderHostIsLoopback(r.RemoteAddr) || !recorderHostIsLoopback(r.Host) {
 		return false

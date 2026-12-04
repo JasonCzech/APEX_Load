@@ -740,7 +740,7 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 	}()
 	if !s.runner.isPrimaryExecutionLeader() {
 		if s.runner != nil && s.runner.isExecutionLeader() && s.runner.runnerExecutionSlot() != 0 {
-			writeError(w, http.StatusConflict, errPrimarySlotRequired.Error())
+			writeOwnerSlotMismatchConflict(w, errPrimarySlotRequired.Error())
 			return
 		}
 		writeNotExecutionLeader(w, "", nil)
@@ -759,6 +759,10 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
 			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errPrimarySlotRequired) {
+			writeOwnerSlotMismatchConflict(w, err.Error())
 			return
 		}
 		if storage.IsGitHubScriptSyncBusy(err) {

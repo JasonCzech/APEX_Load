@@ -149,6 +149,7 @@ import { useSectionListKeys } from './ux/useSectionListKeys'
 
 // Loaded only when a system administrator opens it, to keep it out of the Settings chunk.
 const DatabaseBrowserPage = lazy(() => import('./DatabaseBrowserPage'))
+const ControllersPage = lazy(() => import('./ControllersPage'))
 const AdminSupportSettingsPanel = lazy(() => import('./AdminSupportSettingsPanel'))
 
 const NOTIFICATION_FORMAT_OPTIONS = [
@@ -3480,7 +3481,7 @@ export default function SettingsPage({
     selectDestination(entry.destinationId, { preserveDraft: true, jumpControl: `configured-jump:${entry.id}` })
   }
 
-  const rightRailAccessText = currentDestination.id === 'database'
+  const rightRailAccessText = currentDestination.id === 'database' || currentDestination.id === 'controllers'
     ? (canManageSystem ? 'Read only (system admin)' : 'System administrators only')
     : currentDestination.scope === 'browser'
     ? 'Saved per user in this browser'
@@ -3536,6 +3537,8 @@ export default function SettingsPage({
     ? 'Preferences apply immediately in this browser.'
     : currentDestination.id === 'database'
       ? 'Nothing here changes data: the browser only reads, and every table view is audited.'
+    : currentDestination.id === 'controllers'
+      ? 'Read-only live view of registered controller instances, execution slots, and load scores.'
     : currentDestination.id === 'entitlements'
       ? 'Entitlements reflect the active license and usage headroom for this deployment.'
     : persistenceMode === 'readonly'
@@ -3699,7 +3702,7 @@ export default function SettingsPage({
             <>
               {(() => {
                 const canSearchDestination = (item: (typeof SETTINGS_DESTINATIONS)[number]) => {
-                  if (item.id === 'features' || item.id === 'database') return canManageSystem
+                  if (item.id === 'features' || item.id === 'database' || item.id === 'controllers') return canManageSystem
                   if (item.id === 'audit') return canViewAudit || canViewUserActivity
                   if (settingsOwner(item.id) === 'access') return effectiveAuthAccessLoading || canViewSecurityPolicies
                   return true
@@ -3722,7 +3725,7 @@ export default function SettingsPage({
           ) : (
             <>
               {SETTINGS_RAIL_GROUPS.filter(group => effectiveAuthAccessLoading || canManageSystem || !DEPLOYMENT_READONLY_RAIL_GROUPS.has(group)).map(group => {
-                const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && settingsOwner(item.id) === 'settings' && (item.id !== 'database' || canManageSystem))
+                const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && settingsOwner(item.id) === 'settings' && ((item.id !== 'database' && item.id !== 'controllers') || canManageSystem))
                 return entries.length ? <div key={group}><h3>{group}</h3>{entries.map(item => <button type="button" key={item.id} aria-current={currentDestination.id === item.id ? 'page' : undefined} onClick={() => selectDestination(item.id)}>{item.title}{(() => {
                   const count = settingsIssuesForDestination(validationIssues, item).length
                   return count ? <span className="settings-nav-issue-count" aria-label={`${count} validation issue${count === 1 ? '' : 's'}`}>{count}</span> : null
@@ -3736,7 +3739,7 @@ export default function SettingsPage({
                 >
                   <summary>Deployment defaults (view only)</summary>
                   {SETTINGS_RAIL_GROUPS.filter(group => DEPLOYMENT_READONLY_RAIL_GROUPS.has(group)).map(group => {
-                    const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && settingsOwner(item.id) === 'settings' && (item.id !== 'database' || canManageSystem))
+                    const entries = SETTINGS_DESTINATIONS.filter(item => item.group === group && settingsOwner(item.id) === 'settings' && ((item.id !== 'database' && item.id !== 'controllers') || canManageSystem))
                     return entries.length ? <div key={group}><h3>{group}</h3>{entries.map(item => <button type="button" key={item.id} aria-current={currentDestination.id === item.id ? 'page' : undefined} onClick={() => selectDestination(item.id)}>{item.title}{(() => {
                       const count = settingsIssuesForDestination(validationIssues, item).length
                       return count ? <span className="settings-nav-issue-count" aria-label={`${count} validation issue${count === 1 ? '' : 's'}`}>{count}</span> : null
@@ -3811,12 +3814,19 @@ export default function SettingsPage({
           <ReturnBanner returnTo={returnTo} owner={accessSettings ? 'access' : 'settings'} />
           {currentDestination.id === 'preferences' && <section aria-label="Personal preferences"><PersonalSettings theme={theme} onThemeChange={onThemeChange} authStatus={authStatus} /></section>}
           {destination?.resource && <section className="settings-resource-editor">
-            {destination.resource !== 'database' && !returnTo && <button type="button" className="btn btn-secondary" onClick={() => onNavigate?.('fleet')}>Return to Fleet monitoring</button>}
+            {destination.resource !== 'database' && destination.resource !== 'controllers' && !returnTo && <button type="button" className="btn btn-secondary" onClick={() => onNavigate?.('fleet')}>Return to Fleet monitoring</button>}
             {destination.resource === 'cloud' && <ComputeInfrastructureCard canManage={canManageSystem} />}
             {destination.resource === 'clusters' && <ClustersCard resourceId={resourceId} canManage={canManageSystem} />}
             {destination.resource === 'pools' && <FleetPoolsCard resourceId={resourceId} canManage={canManageSystem} />}
             {destination.resource === 'allocation' && <PoolAllocationCard resourceId={resourceId} canManage={canManageSystem} />}
             {destination.resource === 'generators' && <FleetGeneratorsCard canManage={canManageSystem} />}
+            {destination.resource === 'controllers' && (
+              <LazyLoadBoundary title="The controllers view could not be loaded.">
+                <Suspense fallback={<p className="settings-notice" role="status">Loading controller instances…</p>}>
+                  <ControllersPage canManage={!effectiveAuthAccessLoading && canManageSystem} />
+                </Suspense>
+              </LazyLoadBoundary>
+            )}
             {/* The open table is written to the address without a navigation: it is a view of a read-only page, not a new history step, and must not trip the unsaved-settings guard. */}
             {destination.resource === 'database' && (
               <LazyLoadBoundary title="The database browser view could not be loaded.">

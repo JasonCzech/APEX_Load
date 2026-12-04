@@ -30,6 +30,7 @@ var javaOptionEnvironmentNames = map[string]struct{}{
 }
 
 var sensitiveEnvironmentNames = map[string]struct{}{
+	"APEXLOAD_CONTROLLER_PEER_KEY_FILE":   {},
 	"APEXLOAD_GRPC_AUTH_TOKEN":            {},
 	"APEXLOAD_GRPC_TLS_KEY":               {},
 	"APEXLOAD_POSTGRES_DSN":               {},
@@ -157,7 +158,7 @@ func credentialFileEnvironmentName(name string) bool {
 	if name == "APEXLOAD_GRPC_TLS_KEY" || name == "GOOGLE_APPLICATION_CREDENTIALS" || name == "KUBECONFIG" {
 		return true
 	}
-	return strings.HasSuffix(name, "_TOKEN_FILE") || strings.HasSuffix(name, "_CREDENTIAL_FILE") || strings.HasSuffix(name, "_PRIVATE_KEY_FILE")
+	return strings.HasSuffix(name, "_TOKEN_FILE") || strings.HasSuffix(name, "_CREDENTIAL_FILE") || strings.HasSuffix(name, "_PRIVATE_KEY_FILE") || strings.HasSuffix(name, "_PEER_KEY_FILE")
 }
 
 func regularFileExists(path string) bool {

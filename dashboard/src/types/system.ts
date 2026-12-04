@@ -372,3 +372,23 @@ export interface UsageAccountingSnapshotsResponse {
   limit: number
   offset: number
 }
+
+export interface ControllerInstanceView {
+  id: string
+  internal_addr: string
+  build_version: string
+  build_commit: string
+  execution_slot: number | null
+  state: string
+  wrapping_key_status: string
+  load_score: number
+  load_components?: Record<string, number>
+  started_at: string
+  heartbeat_at: string
+  expires_at: string
+}
+
+export interface ControllerInstancesResponse {
+  generated_at: string
+  controllers: ControllerInstanceView[]
+}

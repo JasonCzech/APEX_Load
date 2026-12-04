@@ -8,6 +8,7 @@ export type WebSocketConnectionState = 'connecting' | 'connected' | 'disconnecte
 
 interface UseWebSocketOptions {
   testId?: string
+  debugSessionId?: string
   projectId?: string
   enabled?: boolean
   onMessage?: (msg: WSMessage) => void
@@ -27,7 +28,7 @@ const RECONNECT_MAX_DELAY_MS = 30000
 // dashboard backs off on the identical schedule and retries in lockstep.
 const RECONNECT_JITTER_MS = 1000
 
-export function useWebSocket({ testId, projectId, enabled = true, onMessage, onOpen, bridge }: UseWebSocketOptions = {}) {
+export function useWebSocket({ testId, debugSessionId, projectId, enabled = true, onMessage, onOpen, bridge }: UseWebSocketOptions = {}) {
   const { mode: devViewMode } = useDevView()
   const socketPreviewMode = !testId && !bridge ? devViewMode : 'admin'
   const previewProjectId = socketPreviewMode === 'user' ? readDevPreviewContext().projectId : ''
@@ -45,6 +46,7 @@ export function useWebSocket({ testId, projectId, enabled = true, onMessage, onO
   const connectionScopeKey = [
     enabled ? 'enabled' : 'disabled',
     testId || '',
+    debugSessionId || '',
     projectId || '',
     socketPreviewMode,
     previewProjectId,
@@ -73,7 +75,7 @@ export function useWebSocket({ testId, projectId, enabled = true, onMessage, onO
     if (wsRef.current) return
 
     const params = new URLSearchParams()
-    if (!testId && projectId) params.set('project_id', projectId)
+    if (!testId && !debugSessionId && projectId) params.set('project_id', projectId)
     // Browsers cannot send the preview headers used by fetch. This hint only
     // narrows the simulated identity; the controller ignores it outside its
     // non-production development mode. Never send it to a recorder bridge.
@@ -82,8 +84,12 @@ export function useWebSocket({ testId, projectId, enabled = true, onMessage, onO
       if (previewProjectId) params.set('apexload_dev_project', previewProjectId)
     }
     const query = params.size ? `?${params.toString()}` : ''
-    const path = testId ? `/api/v1/tests/${testId}/stream` : `/api/v1/ws${query}`
-    const url = bridge && !testId ? bridgeWsUrl(bridge, path) : wsUrl(path)
+    const path = testId
+      ? `/api/v1/tests/${encodeURIComponent(testId)}/stream`
+      : debugSessionId
+        ? `/api/v1/script-debug/sessions/${encodeURIComponent(debugSessionId)}/events${query}`
+        : `/api/v1/ws${query}`
+    const url = bridge && !testId && !debugSessionId ? bridgeWsUrl(bridge, path) : wsUrl(path)
 
     setConnectionState('connecting')
     const connectionGeneration = connectionScopeRef.current.generation
@@ -134,7 +140,7 @@ export function useWebSocket({ testId, projectId, enabled = true, onMessage, onO
     ws.onerror = () => {
       ws.close()
     }
-  }, [bridge, enabled, previewProjectId, projectId, socketPreviewMode, testId])
+  }, [bridge, debugSessionId, enabled, previewProjectId, projectId, socketPreviewMode, testId])
 
   useEffect(() => {
     shouldReconnectRef.current = true
@@ -143,7 +149,11 @@ export function useWebSocket({ testId, projectId, enabled = true, onMessage, onO
 
     let debounceTimer: number | null = null
     if (enabled) {
-      debounceTimer = window.setTimeout(connect, CONNECT_DEBOUNCE_MS)
+      if (debugSessionId) {
+        connect()
+      } else {
+        debounceTimer = window.setTimeout(connect, CONNECT_DEBOUNCE_MS)
+      }
     }
 
     return () => {
@@ -165,7 +175,7 @@ export function useWebSocket({ testId, projectId, enabled = true, onMessage, onO
         ws.close()
       }
     }
-  }, [connect, enabled])
+  }, [connect, debugSessionId, enabled])
 
   // The socket is intentionally kept open while the tab is in the background so
   // live metrics keep streaming (and the graphs don't develop a gap the length
@@ -191,7 +201,7 @@ export function useWebSocket({ testId, projectId, enabled = true, onMessage, onO
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [connect, enabled])
+  }, [connect, debugSessionId, enabled])
 
   return { connected: connectionState === 'connected', connectionState }
 }

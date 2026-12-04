@@ -1,0 +1,75 @@
+# PREREQUISITE — inherits EFS RWX PVC requirements from ../eks-ha (see
+# ../eks-ha/kustomization.yaml before applying).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: apexload
+resources:
+  - ../eks-ha
+patches:
+  - target:
+      kind: Deployment
+      name: apexload-controller
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: APEXLOAD_CONTROLLER_SCALE_OUT
+          value: "true"
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: APEXLOAD_CONTROLLER_MAX_SLOTS
+          value: "8"
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: APEXLOAD_CONTROLLER_PEER_KEY_FILE
+          value: /var/run/secrets/apexload-peer/peer.key
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value:
+          name: controller-peer-key
+          mountPath: /var/run/secrets/apexload-peer
+          readOnly: true
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: controller-peer-key
+          secret:
+            secretName: apexload-controller-peer
+            defaultMode: 256
+            items:
+              - key: peer.key
+                path: peer.key
+  - target:
+      kind: Ingress
+      name: apexload-controller
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/http/paths
+        value:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller
+                port:
+                  name: http
+  - target:
+      kind: NetworkPolicy
+      name: apexload-controller-ingress
+    patch: |-
+      - op: add
+        path: /spec/ingress/-
+        value:
+          from:
+            - podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: apexload-controller
+                  app.kubernetes.io/component: controller
+          ports:
+            - protocol: TCP
+              port: 8080

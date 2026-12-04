@@ -52,7 +52,7 @@ func (s *Server) handleCreateExecutionPlan(w http.ResponseWriter, r *http.Reques
 	fence, err := service.CaptureMutationFence()
 	if err != nil {
 		if errors.Is(err, errPrimarySlotRequired) {
-			writeError(w, http.StatusConflict, err.Error())
+			writeOwnerSlotMismatchConflict(w, err.Error())
 			return
 		}
 		writeNotExecutionLeader(w, "", nil)
@@ -96,7 +96,7 @@ func (s *Server) handleCreateExecutionPlan(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		if errors.Is(err, errPrimarySlotRequired) {
-			writeError(w, http.StatusConflict, err.Error())
+			writeOwnerSlotMismatchConflict(w, err.Error())
 			return
 		}
 		if writeScenarioDeletedConflict(w, err) || writeTimeslotRefusal(w, err) {
@@ -175,7 +175,7 @@ func (s *Server) handleUpdateExecutionPlan(w http.ResponseWriter, r *http.Reques
 	fence, err := service.CaptureMutationFence()
 	if err != nil {
 		if errors.Is(err, errPrimarySlotRequired) {
-			writeError(w, http.StatusConflict, err.Error())
+			writeOwnerSlotMismatchConflict(w, err.Error())
 			return
 		}
 		writeNotExecutionLeader(w, "", nil)
@@ -236,7 +236,7 @@ func (s *Server) handleUpdateExecutionPlan(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		if errors.Is(err, errPrimarySlotRequired) {
-			writeError(w, http.StatusConflict, err.Error())
+			writeOwnerSlotMismatchConflict(w, err.Error())
 			return
 		}
 		if errors.Is(err, errExecutionPlanRevisionConflict) {
@@ -266,7 +266,7 @@ func (s *Server) handleDeleteExecutionPlan(w http.ResponseWriter, r *http.Reques
 	fence, err := service.CaptureMutationFence()
 	if err != nil {
 		if errors.Is(err, errPrimarySlotRequired) {
-			writeError(w, http.StatusConflict, err.Error())
+			writeOwnerSlotMismatchConflict(w, err.Error())
 			return
 		}
 		writeNotExecutionLeader(w, "", nil)
@@ -280,7 +280,7 @@ func (s *Server) handleDeleteExecutionPlan(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		if errors.Is(err, errPrimarySlotRequired) {
-			writeError(w, http.StatusConflict, err.Error())
+			writeOwnerSlotMismatchConflict(w, err.Error())
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -1317,7 +1317,7 @@ func (s *Server) handleMaterializeAndRunExecutionPlan(w http.ResponseWriter, r *
 			return
 		}
 		if errors.Is(err, errPrimarySlotRequired) {
-			writeError(w, http.StatusConflict, err.Error())
+			writeOwnerSlotMismatchConflict(w, err.Error())
 			return
 		}
 		if errors.Is(err, errExecutionPlanRunPersistence) {
@@ -1416,7 +1416,7 @@ func (s *Server) handleStopExecutionPlanRun(w http.ResponseWriter, r *http.Reque
 		writeNotExecutionLeader(w, "", err)
 		return
 	case errors.Is(err, errPrimarySlotRequired):
-		writeError(w, http.StatusConflict, err.Error())
+		writeOwnerSlotMismatchConflict(w, err.Error())
 		return
 	case errors.Is(err, errExecutionPlanRunNotFound), errors.Is(err, sql.ErrNoRows):
 		writeError(w, http.StatusNotFound, "execution plan run not found")

@@ -37,9 +37,10 @@ type ConversionPorts struct {
 	WriteImportResponse     func(http.ResponseWriter, int, map[string]any)
 	ProjectRecordingProfile func(string, string) (*recordingprofile.Profile, error)
 	SessionRecordingProfile func(*recorder.Session, string) (*recordingprofile.Profile, error)
-	RequireExecutionLeader  func(http.ResponseWriter) bool
-	ExecutionContext        func() (context.Context, context.CancelFunc)
-	WriteReplayStartError   func(http.ResponseWriter, error)
+	RequireExecutionLeader        func(http.ResponseWriter) bool
+	ExecutionContext              func() (context.Context, context.CancelFunc)
+	WriteReplayStartError         func(http.ResponseWriter, error)
+	WriteSessionReservationError  func(http.ResponseWriter, error) bool
 }
 
 func (s *Service) importResponse(r *http.Request, opts importreview.ScriptImportResponseOptions) map[string]any {
