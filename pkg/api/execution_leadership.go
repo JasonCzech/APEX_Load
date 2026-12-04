@@ -126,8 +126,8 @@ type executionLeadership struct {
 	targetSlot     atomic.Int32
 	maxSlots       int
 	ownerID        string
-	ttl       time.Duration
-	renew     time.Duration
+	ttl            time.Duration
+	renew          time.Duration
 	// now must keep Go's monotonic clock reading (do not call UTC/In/Round on
 	// its results): every local lease deadline is compared on the monotonic
 	// clock, so a wall-clock step can neither extend nor shorten a lease.

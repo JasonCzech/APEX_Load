@@ -454,10 +454,10 @@ func (s *Server) pickSessionCreateTarget(ctx context.Context, isPeer bool, force
 		ListLiveControllerInstancesContext(ctx context.Context) ([]storage.ControllerInstanceRecord, error)
 	}
 	type candidate struct {
-		slot        int
-		accepting   bool
-		loadMilli   int64
-		target      slotOwnerTarget
+		slot      int
+		accepting bool
+		loadMilli int64
+		target    slotOwnerTarget
 	}
 
 	var candidates []candidate

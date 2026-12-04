@@ -16,8 +16,8 @@ type scaleOutDoc struct {
 		Name string `yaml:"name"`
 	} `yaml:"metadata"`
 	Spec struct {
-		Replicas *int     `yaml:"replicas"`
-		Selector any      `yaml:"selector"`
+		Replicas *int `yaml:"replicas"`
+		Selector any  `yaml:"selector"`
 		Rules    []struct {
 			HTTP struct {
 				Paths []struct {
@@ -90,12 +90,12 @@ func decodeScaleOutDocs(t *testing.T, data []byte) []scaleOutDoc {
 func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas int, wantScheme string) {
 	t.Helper()
 	var (
-		sawController      bool
-		sawActiveService   bool
-		sawEndpointSlice   bool
-		sawIngress         bool
-		sawNetworkPolicy   bool
-		sawControllerPeer  bool
+		sawController     bool
+		sawActiveService  bool
+		sawEndpointSlice  bool
+		sawIngress        bool
+		sawNetworkPolicy  bool
+		sawControllerPeer bool
 	)
 	for _, doc := range docs {
 		switch {

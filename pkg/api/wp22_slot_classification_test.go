@@ -33,9 +33,9 @@ type multiSlotSessionLeaseEntry struct {
 
 type multiSlotMemoryLeaseStore struct {
 	*storage.SQLiteStore
-	mu            sync.Mutex
-	leases        map[string]storage.SchedulerLease
-	sessionSlots  map[string]multiSlotSessionLeaseEntry
+	mu           sync.Mutex
+	leases       map[string]storage.SchedulerLease
+	sessionSlots map[string]multiSlotSessionLeaseEntry
 }
 
 func newMultiSlotMemoryLeaseStore(t *testing.T, dbName string) *multiSlotMemoryLeaseStore {
