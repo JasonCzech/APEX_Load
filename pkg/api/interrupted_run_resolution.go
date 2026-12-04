@@ -353,7 +353,7 @@ func (tr *TestRunner) interruptedDistributedRunsLocked() []*ManagedTest {
 	slot := tr.runnerExecutionSlot()
 	runs := make([]*ManagedTest, 0)
 	for _, test := range tr.tests {
-		if interruptedDistributedRunLocked(test) && test.executionSlot == slot {
+		if interruptedDistributedRunLocked(test) && test.executionSlot == slot && managedTestEffectivePlacementState(test) == "in_window" {
 			runs = append(runs, test)
 		}
 	}

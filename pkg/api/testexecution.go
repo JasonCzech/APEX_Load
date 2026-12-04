@@ -2844,13 +2844,13 @@ func (tr *TestRunner) reloadAndReconcile() error {
 		}
 		tr.markRunAdoptionDone(generation)
 	}
-	if err := tr.repairCapacityReservationBindings(); err != nil {
-		return fmt.Errorf("repair capacity timeslot bindings: %w", err)
-	}
-	if err := tr.reconcileExpiredRuntimeOverrideSecretAttempts(time.Now().UTC()); err != nil {
-		return fmt.Errorf("recover runtime credential provisioning: %w", err)
-	}
 	if tr.runnerExecutionSlot() == 0 {
+		if err := tr.repairCapacityReservationBindings(); err != nil {
+			return fmt.Errorf("repair capacity timeslot bindings: %w", err)
+		}
+		if err := tr.reconcileExpiredRuntimeOverrideSecretAttempts(time.Now().UTC()); err != nil {
+			return fmt.Errorf("recover runtime credential provisioning: %w", err)
+		}
 		tr.scheduleRuntimeOverrideSecretAttemptReconciliation()
 	}
 	if err := tr.reloadStoredScripts(); err != nil {
@@ -2865,11 +2865,13 @@ func (tr *TestRunner) reloadAndReconcile() error {
 		}
 		tr.markRunAdoptionDone(generation)
 	}
-	if err := tr.cleanupLeakedCIScriptSnapshots(); err != nil {
-		return fmt.Errorf("clean up leaked CI script snapshots: %w", err)
-	}
-	if err := tr.recoverQueuedCIRuns(); err != nil {
-		return fmt.Errorf("recover queued CI runs: %w", err)
+	if tr.runnerExecutionSlot() == 0 {
+		if err := tr.cleanupLeakedCIScriptSnapshots(); err != nil {
+			return fmt.Errorf("clean up leaked CI script snapshots: %w", err)
+		}
+		if err := tr.recoverQueuedCIRuns(); err != nil {
+			return fmt.Errorf("recover queued CI runs: %w", err)
+		}
 	}
 	if err := tr.reloadStoredScenarios(); err != nil {
 		return fmt.Errorf("reload scenarios: %w", err)

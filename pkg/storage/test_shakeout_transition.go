@@ -131,7 +131,7 @@ func (s *SQLiteStore) TransitionTestFromShakeout(transition TestShakeoutTransiti
 		return TestStatusTransitionFenced, nil
 	}
 	if leaseRequested {
-		if durableSlot != fencedSlot || placementState != "in_window" {
+		if durableSlot != fencedSlot || (fencedSlot != 0 && placementState != "in_window") {
 			return TestStatusTransitionFenced, nil
 		}
 	}

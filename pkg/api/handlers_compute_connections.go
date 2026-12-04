@@ -343,6 +343,7 @@ type ExecutionTargetRequest struct {
 	StandingOwner            string                                     `json:"standing_owner"`
 	BurstOwner               string                                     `json:"burst_owner"`
 	ArchiveMode              string                                     `json:"archive_mode"`
+	ExecutionSlot            *int                                       `json:"execution_slot,omitempty"`
 	EnrollmentToken          *string                                    `json:"enrollment_token,omitempty"`
 	EnrollmentTokenExpiresAt *time.Time                                 `json:"enrollment_token_expires_at,omitempty"`
 	AzureContainerApps       *storage.AzureContainerAppsTargetSpec      `json:"azure_container_apps,omitempty"`
@@ -371,7 +372,32 @@ func (s *Server) requireExecutionTargetStore(w http.ResponseWriter) (storage.Exe
 	return s.executionTargetStore, true
 }
 
+func (s *Server) validateExecutionTargetSlotRequest(reqSlot *int) error {
+	if reqSlot == nil {
+		return nil
+	}
+	if *reqSlot < 0 {
+		return errors.New("execution_slot must be non-negative")
+	}
+	if *reqSlot > 0 {
+		if !s.scaleOutEnabled {
+			return errors.New("worker execution_slot requires controller scale-out mode")
+		}
+		maxSlots := s.scaleOutMaxSlots
+		if maxSlots < 1 {
+			maxSlots = 1
+		}
+		if *reqSlot >= maxSlots {
+			return fmt.Errorf("execution_slot %d exceeds configured controller slot limit (%d)", *reqSlot, maxSlots)
+		}
+	}
+	return nil
+}
+
 func (s *Server) handleCreateExecutionTarget(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	store, ok := s.requireExecutionTargetStore(w)
 	if !ok {
 		return
@@ -379,6 +405,10 @@ func (s *Server) handleCreateExecutionTarget(w http.ResponseWriter, r *http.Requ
 	var req ExecutionTargetRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid execution target payload")
+		return
+	}
+	if err := s.validateExecutionTargetSlotRequest(req.ExecutionSlot); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	targetID, err := executionTargetIDForCreate(req.ID)
@@ -452,6 +482,9 @@ func (s *Server) handleGetExecutionTarget(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	store, ok := s.requireExecutionTargetStore(w)
 	if !ok {
 		return
@@ -463,6 +496,10 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 	var req ExecutionTargetRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid execution target payload")
+		return
+	}
+	if err := s.validateExecutionTargetSlotRequest(req.ExecutionSlot); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if req.UpdatedAt.IsZero() {
@@ -501,6 +538,9 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleDeleteExecutionTarget(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	store, ok := s.requireExecutionTargetStore(w)
 	if !ok {
 		return
@@ -554,6 +594,9 @@ func applyExecutionTargetRequest(target *storage.ExecutionTarget, req ExecutionT
 	target.StandingOwner = strings.TrimSpace(req.StandingOwner)
 	target.BurstOwner = strings.TrimSpace(req.BurstOwner)
 	target.ArchiveMode = strings.TrimSpace(req.ArchiveMode)
+	if req.ExecutionSlot != nil {
+		target.ExecutionSlot = *req.ExecutionSlot
+	}
 	if req.EnrollmentToken != nil {
 		target.EnrollmentToken = strings.TrimSpace(*req.EnrollmentToken)
 	}
@@ -622,6 +665,9 @@ func (s *Server) handleGetExecutionTargetCapabilities(w http.ResponseWriter, r *
 }
 
 func (s *Server) handleTestExecutionTarget(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	target, ok := s.loadExecutionTarget(w, r.PathValue("id"))
 	if !ok {
 		return

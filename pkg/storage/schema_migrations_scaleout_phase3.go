@@ -251,7 +251,7 @@ func buildPostgresLeaseSlotGuardV107To110(includePoolsTargets, includeIntents bo
 					WHERE name LIKE 'controller-execution-slot-%' AND expires_at > clock_timestamp()
 				) OR EXISTS (
 					SELECT 1 FROM tests
-					WHERE (execution_slot >= 1 OR grant_slot > 0 OR placement_state IN ('bound_idle', 'granted', 'in_window'))
+					WHERE (execution_slot >= 1 OR grant_slot > 0)
 					  AND placement_state <> 'completed'
 					  AND (status IS NULL OR status NOT IN ` + terminalIn + ` OR placement_state = 'in_window')
 				) OR EXISTS (

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -315,6 +316,9 @@ func (s *Server) requireClusterStore(w http.ResponseWriter) (storage.ClusterConn
 }
 
 func (s *Server) handleCreateClusterConnection(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	store, ok := s.requireClusterStore(w)
 	if !ok {
 		return
@@ -367,6 +371,9 @@ func (s *Server) handleGetClusterConnection(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleUpdateClusterConnection(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	store, ok := s.requireClusterStore(w)
 	if !ok {
 		return
@@ -411,14 +418,44 @@ func (s *Server) handleUpdateClusterConnection(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleDeleteClusterConnection(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	store, ok := s.requireClusterStore(w)
 	if !ok {
 		return
 	}
 	id := r.PathValue("id")
-	deleted, err := store.DeleteClusterConnectionIfUnreferenced(id)
+	var deleted bool
+	var err error
+	if s.runner != nil && s.runner.durableExecutionFence {
+		fencedStore, ok := store.(interface {
+			DeleteClusterConnectionIfLeaseHeld(string, string, string) (bool, bool, error)
+		})
+		if !ok {
+			writeError(w, http.StatusServiceUnavailable, "cluster connection store does not support execution-lease fencing")
+			return
+		}
+		leaseOwner, leaseErr := s.runner.requireCurrentExecutionFenceToken()
+		if leaseErr != nil {
+			writeNotExecutionLeader(w, "", leaseErr)
+			return
+		}
+		var leaseHeld bool
+		leaseHeld, deleted, err = fencedStore.DeleteClusterConnectionIfLeaseHeld(id, s.runner.executionLeaseName(), leaseOwner)
+		if err == nil && !leaseHeld {
+			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			return
+		}
+	} else {
+		deleted, err = store.DeleteClusterConnectionIfUnreferenced(id)
+	}
 	if err != nil {
-		writeError(w, http.StatusNotFound, "cluster connection not found")
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "cluster connection not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to delete cluster connection")
 		return
 	}
 	if !deleted {
@@ -442,6 +479,9 @@ func (s *Server) handleDeleteClusterConnection(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleTestClusterConnection(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	store, ok := s.requireClusterStore(w)
 	if !ok {
 		return

@@ -204,11 +204,18 @@ func (s *SQLiteStore) writePreparedTestForExecutionSlotWithExecutor(executor tes
 	insertCols := testRowColumns
 	insertPlaceholders := testRowPlaceholders
 	updateSet := testRowFromExcluded
-	if insertedNew && terminal {
-		insertCols += `, placement_state`
-		insertPlaceholders += `, 'completed'`
-	}
-	if !insertedNew && terminal && !strings.EqualFold(canonicalTestStatus(previousStatus), canonicalTestStatus(test.Status)) {
+	activeStatus := runcontract.LoadGeneratingRunStatuses.Contains(test.Status)
+	if insertedNew {
+		if activeStatus {
+			insertCols += `, placement_state`
+			insertPlaceholders += `, 'in_window'`
+		} else if terminal {
+			insertCols += `, placement_state`
+			insertPlaceholders += `, 'completed'`
+		}
+	} else if activeStatus && existingPlacement != "in_window" {
+		updateSet += `, placement_state = 'in_window'`
+	} else if terminal && !strings.EqualFold(canonicalTestStatus(previousStatus), canonicalTestStatus(test.Status)) {
 		updateSet += terminalPlacementStatusAssignment(test.Status)
 	}
 	query := `INSERT INTO tests (` + insertCols + `)
@@ -2499,7 +2506,7 @@ func evaluateTestDeletionAllowedWithPlacementTx(tx *storeTx, dialect storeDialec
 		if activeTestStatusForDeletion(testStatus) {
 			return LeaseFencedDeleteActive, nil
 		}
-		if placementState == "completed" {
+		if placementState != "in_window" {
 			return LeaseFencedDeleteFenced, nil
 		}
 		return LeaseFencedDeleteDeleted, nil
@@ -2510,7 +2517,7 @@ func evaluateTestDeletionAllowedWithPlacementTx(tx *storeTx, dialect storeDialec
 		return LeaseFencedDeleteActive, nil
 	}
 	if currentSlot >= 1 {
-		needsWorkerCheck := !terminalTestStatusForDeletion(testStatus) || placementState == "in_window"
+		needsWorkerCheck := placementState == "in_window"
 		if !needsWorkerCheck {
 			var err error
 			needsWorkerCheck, err = testHasUnfinishedArchiveWorkTx(tx, id)
@@ -2736,6 +2743,9 @@ func deleteTestGraphTx(tx *storeTx, id, projectID string) error {
 	// Pure children of the run (test_history, test_notes,
 	// test_interval_summaries, test_telemetry_policy_segments,
 	// grafana_dashboard_snapshots) go with it by their cascading keys.
+	if _, err := tx.Exec(`DELETE FROM test_quota_reservations WHERE test_id = ?`, id); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM tests WHERE id = ?`, id); err != nil {
 		return err
 	}

@@ -451,7 +451,7 @@ func (tr *TestRunner) resumeInterruptedRunEvacuations() {
 	tr.mu.RLock()
 	tests := make([]*ManagedTest, 0)
 	for _, test := range tr.tests {
-		if test != nil && test.executionSlot == slot && (test.Status == "STOPPING" || test.Status == "FAILED") && interruptedRunEvacuation(test.continuityCheckpoint) {
+		if test != nil && test.executionSlot == slot && managedTestEffectivePlacementState(test) == "in_window" && (test.Status == "STOPPING" || test.Status == "FAILED") && interruptedRunEvacuation(test.continuityCheckpoint) {
 			tests = append(tests, test)
 		}
 	}

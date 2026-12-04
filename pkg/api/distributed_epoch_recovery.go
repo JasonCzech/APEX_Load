@@ -128,7 +128,14 @@ func (tr *TestRunner) withLapsedEpochRecoveryLocks(ctx context.Context, decide f
 func (tr *TestRunner) fleetIdleForExecutionTermReleaseLocked() bool {
 	slot := tr.runnerExecutionSlot()
 	for _, test := range tr.tests {
-		if test == nil || test.executionSlot != slot {
+		if test == nil {
+			continue
+		}
+		ps := managedTestEffectivePlacementState(test)
+		if ps == "granted" && test.grantSlot == slot {
+			return false
+		}
+		if test.executionSlot != slot {
 			continue
 		}
 		// Failed/aborted outcomes become durable before remote cleanup and
@@ -136,6 +143,12 @@ func (tr *TestRunner) fleetIdleForExecutionTermReleaseLocked() bool {
 		if test.remoteClient != nil || len(test.remoteClientsByTarget) != 0 ||
 			len(test.remoteArchiveClientsByTarget) != 0 || test.remoteLifecycleCancel != nil {
 			return false
+		}
+		if ps == "in_window" {
+			return false
+		}
+		if ps == "bound_idle" || ps == "completed" {
+			continue
 		}
 		switch test.Status {
 		case "DRAFT", "PENDING", "QUEUED", "SHAKEOUT_REVIEW", "COMPLETE", "FAILED", "ABORTED":
@@ -212,6 +225,12 @@ func (tr *TestRunner) termRotationRunsWithPreparedLocked(generation uint64, expi
 	prepared = make([]*ManagedTest, 0)
 	for _, test := range tr.tests {
 		if test == nil || test.executionSlot != slot {
+			continue
+		}
+		ps := managedTestEffectivePlacementState(test)
+		if (ps == "bound_idle" || ps == "completed") &&
+			test.remoteClient == nil && len(test.remoteClientsByTarget) == 0 &&
+			len(test.remoteArchiveClientsByTarget) == 0 && test.remoteLifecycleCancel == nil {
 			continue
 		}
 		if test.Status == "INITIALIZING" && test.preparedWaiting {

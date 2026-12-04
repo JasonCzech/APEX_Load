@@ -754,9 +754,12 @@ func (tr *TestRunner) reserveUnreflectedJavaVuserCapacityLocked(candidate *Manag
 		return
 	}
 	active := make([]*ManagedTest, 0)
+	ownSlot := tr.runnerExecutionSlot()
 	for _, test := range tr.tests {
 		if test == nil || test == candidate ||
 			(candidate != nil && strings.TrimSpace(test.ID) != "" && test.ID == candidate.ID) ||
+			test.executionSlot != ownSlot ||
+			managedTestEffectivePlacementState(test) != "in_window" ||
 			!testReservesRuntimeCapacity(test) ||
 			!groupsUseJavaVuserProtocol(test.Groups) {
 			continue

@@ -1093,12 +1093,12 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 		seen[record.ID] = struct{}{}
 		tr.mu.RLock()
 		existingForSlot := tr.tests[record.ID]
-		if scope.readRefresh && leaderAtStart && record.ExecutionSlot == ownSlot && existingForSlot != nil && existingForSlot.executionSlot == ownSlot && !isTerminalTestStatus(existingForSlot.Status) && !isTerminalTestStatus(record.Status) {
+		if scope.readRefresh && leaderAtStart && recordExclusivelyOwnedBySlot(record, ownSlot) && managedTestExclusivelyOwnedBySlot(existingForSlot, ownSlot) {
 			folderChanged := !stringPtrEqual(existingForSlot.FolderID, record.FolderID)
 			tr.mu.RUnlock()
 			if folderChanged {
 				tr.mu.Lock()
-				if cur := tr.tests[record.ID]; cur != nil && cur.executionSlot == ownSlot && !isTerminalTestStatus(cur.Status) && sameStoredTestIdentity(cur, record) {
+				if cur := tr.tests[record.ID]; cur != nil && managedTestExclusivelyOwnedBySlot(cur, ownSlot) && sameStoredTestIdentity(cur, record) {
 					cur.FolderID = cloneStringPtr(record.FolderID)
 				}
 				tr.mu.Unlock()
@@ -1155,7 +1155,7 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			return nil, fmt.Errorf("execution leadership changed while reloading tests")
 		}
 		current, currentOK := tr.tests[record.ID]
-		if scope.readRefresh && leaderAtStart && record.ExecutionSlot == ownSlot && currentOK && current != nil && current.executionSlot == ownSlot && !isTerminalTestStatus(current.Status) && !isTerminalTestStatus(record.Status) {
+		if scope.readRefresh && leaderAtStart && recordExclusivelyOwnedBySlot(record, ownSlot) && currentOK && managedTestExclusivelyOwnedBySlot(current, ownSlot) {
 			tr.mu.Unlock()
 			continue
 		}
@@ -1352,8 +1352,8 @@ func (tr *TestRunner) reloadHydrationCandidates(records []*storage.TestRecord, e
 		if record == nil || strings.TrimSpace(record.ID) == "" {
 			continue
 		}
-		if skipOwnSlot && record.ExecutionSlot == ownSlot {
-			if existing, ok := tr.tests[record.ID]; ok && existing != nil && existing.executionSlot == ownSlot && !isTerminalTestStatus(existing.Status) {
+		if skipOwnSlot && recordExclusivelyOwnedBySlot(record, ownSlot) {
+			if existing, ok := tr.tests[record.ID]; ok && managedTestExclusivelyOwnedBySlot(existing, ownSlot) {
 				continue
 			}
 		}
@@ -1503,6 +1503,13 @@ func applyStoredManagedTestSnapshot(current, stored *ManagedTest) {
 	current.ExecutionPlanApproval = cloneRunArchiveExecutionPlanApprovalSnapshot(stored.ExecutionPlanApproval)
 	current.ExecutionPlan = cloneTestExecutionPlanLink(stored.ExecutionPlan)
 	current.executionSlot = stored.executionSlot
+	current.placementState = stored.placementState
+	current.intendedSlot = stored.intendedSlot
+	current.grantSlot = stored.grantSlot
+	current.grantOwnerID = stored.grantOwnerID
+	current.grantGeneration = stored.grantGeneration
+	current.grantID = stored.grantID
+	current.reservedVUsers = stored.reservedVUsers
 	current.durableExecutionGeneration = stored.durableExecutionGeneration
 	current.initialArchiveProvenance = decodeStoredInitialProvenance(stored.initialArchiveProvenance)
 	if current.initialArchiveProvenance != nil && current.initialArchiveProvenance.ImportedFrom != nil {
@@ -1523,7 +1530,7 @@ func (tr *TestRunner) reconcileStoredActiveTestFrom(test *ManagedTest, prefetch 
 	if test == nil {
 		return nil
 	}
-	if test.executionSlot != tr.runnerExecutionSlot() {
+	if test.executionSlot != tr.runnerExecutionSlot() || managedTestEffectivePlacementState(test) != "in_window" {
 		return nil
 	}
 	switch test.Status {
@@ -1621,12 +1628,24 @@ func (tr *TestRunner) reconcileStoredActiveTestFrom(test *ManagedTest, prefetch 
 	previousQueuePosition := test.QueuePosition
 	previousEndedAt := cloneTimePtr(test.EndedAt)
 	previousError := test.Error
+	previousPlacementState := test.placementState
+	previousGrantSlot := test.grantSlot
+	previousGrantOwnerID := test.grantOwnerID
+	previousGrantGeneration := test.grantGeneration
+	previousGrantID := test.grantID
+	previousReservedVUsers := test.reservedVUsers
 	now := atMicrosecond(time.Now().UTC())
 	test.Status = "FAILED"
 	test.PendingSince = nil
 	test.PendingReason = ""
 	test.QueuePosition = 0
 	test.EndedAt = &now
+	test.placementState = "completed"
+	test.grantSlot = 0
+	test.grantOwnerID = ""
+	test.grantGeneration = 0
+	test.grantID = ""
+	test.reservedVUsers = 0
 	if test.Error == "" {
 		if previousStatus == "SHAKEOUT" {
 			test.Error = "controller execution ownership was interrupted after script shakeout began; its outcome is ambiguous, so external shakeout actions were not replayed"
@@ -1645,6 +1664,12 @@ func (tr *TestRunner) reconcileStoredActiveTestFrom(test *ManagedTest, prefetch 
 		test.QueuePosition = previousQueuePosition
 		test.EndedAt = previousEndedAt
 		test.Error = previousError
+		test.placementState = previousPlacementState
+		test.grantSlot = previousGrantSlot
+		test.grantOwnerID = previousGrantOwnerID
+		test.grantGeneration = previousGrantGeneration
+		test.grantID = previousGrantID
+		test.reservedVUsers = previousReservedVUsers
 		// The run stays active and loads its own window later; the point
 		// read for the summary must not be counted twice.
 		test.LiveMetrics, test.History = previousLiveMetrics, previousHistory
@@ -1737,6 +1762,13 @@ func managedTestFromRecord(record *storage.TestRecord) *ManagedTest {
 		managedTest.ImportedFrom = cloneRunArchiveImportProvenance(managedTest.initialArchiveProvenance.ImportedFrom)
 	}
 	managedTest.executionSlot = record.ExecutionSlot
+	managedTest.placementState = recordEffectivePlacementState(record)
+	managedTest.intendedSlot = record.IntendedSlot
+	managedTest.grantSlot = record.GrantSlot
+	managedTest.grantOwnerID = record.GrantOwnerID
+	managedTest.grantGeneration = record.GrantGeneration
+	managedTest.grantID = record.GrantID
+	managedTest.reservedVUsers = record.ReservedVUsers
 	managedTest.durableExecutionGeneration = record.ExecutionGeneration
 	managedTest.TelemetryAcceptancePolicyID = record.TelemetryAcceptancePolicyID
 	managedTest.TelemetryBudgetPolicyID = record.TelemetryBudgetPolicyID
@@ -2821,6 +2853,13 @@ func buildManagedTestRecord(test *ManagedTest) *storage.TestRecord {
 		ExecutionPlan:                  executionPlanLinkForStorage(test.ExecutionPlan),
 		InitialProvenance:              initialProvenanceForStorage(test.initialArchiveProvenance),
 		ExecutionSlot:                  test.executionSlot,
+		PlacementState:                 normalizeTestPlacementState(test.placementState),
+		IntendedSlot:                   test.intendedSlot,
+		GrantSlot:                      test.grantSlot,
+		GrantOwnerID:                   test.grantOwnerID,
+		GrantGeneration:                test.grantGeneration,
+		GrantID:                        test.grantID,
+		ReservedVUsers:                 test.reservedVUsers,
 		ExecutionGeneration:            test.durableExecutionGeneration,
 		ExpectedProjectUpdatedAt:       test.expectedProjectUpdatedAt,
 		ExpectedApplicationUpdatedAt:   test.expectedApplicationUpdatedAt,
@@ -3367,7 +3406,10 @@ func (tr *TestRunner) deleteStoredTest(id string) (storage.LeaseFencedDeleteResu
 			return result, err
 		}
 		if result == storage.LeaseFencedDeleteFenced {
-			return result, errNotExecutionLeader
+			if !tr.durableExecutionLeaseStillHeld(tr.executionLeaseName(), leaseOwnerID) {
+				return result, errNotExecutionLeader
+			}
+			return result, errWrongExecutionSlot
 		}
 		return result, nil
 	}
@@ -3398,7 +3440,7 @@ func (tr *TestRunner) saveLiveMetricsHistory(testID string, timestamp time.Time,
 		activeRuns := 0
 		tr.mu.RLock()
 		for _, candidate := range tr.tests {
-			if candidate != nil && !isTerminalTestStatus(candidate.Status) {
+			if candidate != nil && candidate.executionCtx != nil && !isTerminalTestStatus(candidate.Status) {
 				activeRuns++
 				if activeRuns >= 2 {
 					break

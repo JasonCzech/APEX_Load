@@ -43184,6 +43184,16 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "default": {
         content?: never;
       };
@@ -44799,6 +44809,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "aws_ecs_fargate";
           "labels"?: Record<string, string>;
@@ -44836,6 +44847,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "azure_container_apps";
           "labels"?: Record<string, string>;
@@ -44873,6 +44885,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "azure_container_instances";
           "labels"?: Record<string, string>;
@@ -44903,6 +44916,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "kubernetes";
           "labels"?: Record<string, string>;
@@ -44933,6 +44947,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "static";
           "labels"?: Record<string, string>;
@@ -45006,6 +45021,7 @@ export interface operations {
             "enrollment_token"?: string;
             "enrollment_token_configured": boolean;
             "enrollment_token_expires_at"?: (string) | null;
+            "execution_slot": number;
             "id": string;
             "kind": string;
             "labels"?: Record<string, string>;
@@ -45047,6 +45063,16 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -45159,6 +45185,7 @@ export interface operations {
           "description"?: string;
           "desired_size"?: number;
           "domain_id"?: string;
+          "execution_slot"?: number;
           "execution_target_id"?: string;
           "id"?: string;
           "idle_grace_seconds"?: number;
@@ -46044,6 +46071,7 @@ export interface operations {
             "request_id"?: string;
             "timestamp"?: string;
           }) | null>;
+          "execution_slot"?: number;
           "execution_target_id"?: string;
           "failed_count"?: number;
           "fleet_pool_id"?: string;
@@ -65014,6 +65042,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "413": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
@@ -65656,6 +65689,16 @@ export interface operations {
         };
       };
       "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -66333,6 +66376,11 @@ export interface operations {
         };
       };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -67352,6 +67400,11 @@ export interface operations {
         };
       };
       "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -85217,6 +85270,7 @@ export interface operations {
             "enrollment_token"?: string;
             "enrollment_token_configured": boolean;
             "enrollment_token_expires_at"?: (string) | null;
+            "execution_slot": number;
             "id": string;
             "kind": string;
             "labels"?: Record<string, string>;
@@ -85534,6 +85588,7 @@ export interface operations {
             "description"?: string;
             "desired_size"?: number;
             "domain_id"?: string;
+            "execution_slot": number;
             "execution_target_id"?: string;
             "id": string;
             "idle_grace_seconds"?: number;
@@ -156903,6 +156958,16 @@ export interface operations {
         };
       };
       "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -231070,7 +231135,17 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "429": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -231381,6 +231456,16 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -238859,6 +238944,16 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "default": {
         content?: never;
       };
@@ -241201,6 +241296,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "default": {
         content?: never;
       };
@@ -242354,6 +242454,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "aws_ecs_fargate";
           "labels"?: Record<string, string>;
@@ -242391,6 +242492,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "azure_container_apps";
           "labels"?: Record<string, string>;
@@ -242428,6 +242530,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "azure_container_instances";
           "labels"?: Record<string, string>;
@@ -242458,6 +242561,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "kubernetes";
           "labels"?: Record<string, string>;
@@ -242488,6 +242592,7 @@ export interface operations {
           "description"?: string;
           "enrollment_token"?: (string) | null;
           "enrollment_token_expires_at"?: (string) | null;
+          "execution_slot"?: (number) | null;
           "id"?: string;
           "kind"?: "static";
           "labels"?: Record<string, string>;
@@ -242561,6 +242666,7 @@ export interface operations {
             "enrollment_token"?: string;
             "enrollment_token_configured": boolean;
             "enrollment_token_expires_at"?: (string) | null;
+            "execution_slot": number;
             "id": string;
             "kind": string;
             "labels"?: Record<string, string>;
@@ -242611,6 +242717,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "default": {
         content?: never;
       };
@@ -242648,6 +242759,7 @@ export interface operations {
           "description"?: string;
           "desired_size"?: number;
           "domain_id"?: (string) | null;
+          "execution_slot"?: number;
           "execution_target_id"?: (string) | null;
           "id"?: string;
           "idle_grace_seconds"?: (number) | null;

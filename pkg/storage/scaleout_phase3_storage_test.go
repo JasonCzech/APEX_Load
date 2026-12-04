@@ -250,3 +250,74 @@ func TestPhase3TerminateExpiredSchedulerLeaseTermSQLite(t *testing.T) {
 		t.Fatalf("unexpected lease state after termination: %+v (prev gen %d)", after, term.Generation)
 	}
 }
+
+func TestPhase3CapacityInstanceIntentLeaseTermFencingSQLite(t *testing.T) {
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "phase3_intents.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	pool := &FleetPool{ID: "pool-slot0", Name: "Pool Slot 0", Status: "active", DesiredSize: 1}
+	if err := store.SaveFleetPool(pool); err != nil {
+		t.Fatalf("SaveFleetPool: %v", err)
+	}
+	req := &ProvisioningRequest{
+		ID:           "req-slot0",
+		FleetPoolID:  pool.ID,
+		Revision:     1,
+		AttemptToken: "attempt-1",
+		Status:       "provisioning",
+		DesiredCount: 1,
+	}
+	if err := store.SaveProvisioningRequest(req); err != nil {
+		t.Fatalf("SaveProvisioningRequest: %v", err)
+	}
+	acquired, term0, err := store.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "owner-0", now, time.Minute)
+	if err != nil || !acquired {
+		t.Fatalf("TryAcquireSchedulerLeaseTerm: (%v, %v)", acquired, err)
+	}
+
+	intent := &CapacityInstanceIntent{
+		ID:                    "intent-lease-fence-1",
+		ExecutionTargetID:     "target-0",
+		FleetPoolID:           pool.ID,
+		ProvisioningRequestID: req.ID,
+		ClientToken:           "client-1",
+		LaunchNonce:           "nonce-1",
+		GeneratorID:           "gen-fence-1",
+		State:                 CapacityIntentPlanned,
+	}
+	// Wrong generation must fence create.
+	created, err := store.CreateCapacityInstanceIntentIfLeaseTermHeld(intent, req.ID, req.AttemptToken, ExecutionLeaseName, term0.OwnerID, term0.Generation+1)
+	if err != nil || created {
+		t.Fatalf("expected stale generation create to be fenced, got (%v, %v)", created, err)
+	}
+	// Missing fleet pool must fence create.
+	missingPoolIntent := *intent
+	missingPoolIntent.FleetPoolID = "missing-pool"
+	created, err = store.CreateCapacityInstanceIntentIfLeaseTermHeld(&missingPoolIntent, req.ID, req.AttemptToken, ExecutionLeaseName, term0.OwnerID, term0.Generation)
+	if err != nil || created {
+		t.Fatalf("expected missing pool create to be fenced, got (%v, %v)", created, err)
+	}
+	// Valid lease term + pool slot creates intent.
+	created, err = store.CreateCapacityInstanceIntentIfLeaseTermHeld(intent, req.ID, req.AttemptToken, ExecutionLeaseName, term0.OwnerID, term0.Generation)
+	if err != nil || !created {
+		t.Fatalf("CreateCapacityInstanceIntentIfLeaseTermHeld: (%v, %v)", created, err)
+	}
+
+	// UpdateCapacityInstanceIntentIfLeaseTermHeld rejects stale lease generation and accepts valid generation.
+	stale := *intent
+	stale.State = CapacityIntentTerminating
+	updated, err := store.UpdateCapacityInstanceIntentIfLeaseTermHeld(&stale, intent.UpdatedAt, ExecutionLeaseName, term0.OwnerID, term0.Generation+1)
+	if err != nil || updated {
+		t.Fatalf("expected stale generation update to be fenced, got (%v, %v)", updated, err)
+	}
+	valid := *intent
+	valid.State = CapacityIntentTerminating
+	updated, err = store.UpdateCapacityInstanceIntentIfLeaseTermHeld(&valid, intent.UpdatedAt, ExecutionLeaseName, term0.OwnerID, term0.Generation)
+	if err != nil || !updated {
+		t.Fatalf("UpdateCapacityInstanceIntentIfLeaseTermHeld: (%v, %v)", updated, err)
+	}
+}

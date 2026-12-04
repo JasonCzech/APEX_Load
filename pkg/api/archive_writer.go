@@ -25,13 +25,17 @@ import (
 )
 
 func newRunArchiveWriter(test *ManagedTest, provenance RunArchiveProvenance) (*runArchiveWriter, error) {
+	return newRunArchiveWriterInRoot(resolveArchiveRoot(), test, provenance)
+}
+
+func newRunArchiveWriterInRoot(archiveRoot string, test *ManagedTest, provenance RunArchiveProvenance) (*runArchiveWriter, error) {
 	if test == nil {
 		return nil, fmt.Errorf("test is required")
 	}
 	if err := validateArchiveRunID(test.ID); err != nil {
 		return nil, err
 	}
-	rootDir, err := resolveArchiveDirectoryRoot(resolveArchiveRoot(), true)
+	rootDir, err := resolveArchiveDirectoryRoot(archiveRoot, true)
 	if err != nil {
 		return nil, fmt.Errorf("prepare archive root: %w", err)
 	}

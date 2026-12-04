@@ -453,7 +453,7 @@ func (tr *TestRunner) durableTestGroupSettingsSnapshotForHARead(id string) (*Man
 	}
 	tr.mu.RLock()
 	resolvedID := tr.resolveRefKeyLocked(id)
-	if cached := tr.tests[resolvedID]; cached != nil && tr.isAdmittedOwnerOfSlot(cached.executionSlot) {
+	if cached := tr.tests[resolvedID]; cached != nil && tr.isAdmittedOwnerOfSlot(managedTestEffectiveOwnerSlot(cached)) {
 		tr.mu.RUnlock()
 		return nil, false, nil
 	}
@@ -666,7 +666,7 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
 		return nil, err
 	}
-	if !testGroupSettingsEditableStatus(test.Status) {
+	if !testGroupSettingsEditableStatus(test.Status) || managedTestEffectivePlacementState(test) == "granted" || managedTestEffectivePlacementState(test) == "in_window" {
 		return nil, &testGroupSettingsNotEditableError{status: test.Status}
 	}
 	index, err := tr.testGroupIndexLocked(test, groupName)
@@ -1024,7 +1024,7 @@ func (tr *TestRunner) UpdateTestGroupParameters(id string, groupName string, exp
 	if err := tr.requireTestExecutionSlotLocked(test); err != nil {
 		return nil, err
 	}
-	if !testGroupSettingsEditableStatus(test.Status) {
+	if !testGroupSettingsEditableStatus(test.Status) || managedTestEffectivePlacementState(test) == "granted" || managedTestEffectivePlacementState(test) == "in_window" {
 		return nil, &testGroupSettingsNotEditableError{status: test.Status}
 	}
 	index, err := tr.testGroupIndexLocked(test, groupName)

@@ -8876,6 +8876,15 @@ func (o *sqliteStoreOverlay) UpdateCapacityInstanceIntentIfAttemptAndLeaseTermHe
 	return o.base().UpdateCapacityInstanceIntentIfAttemptAndLeaseTermHeld(a0, a1, a2, a3, a4, a5, a6)
 }
 
+func (o *sqliteStoreOverlay) UpdateCapacityInstanceIntentIfLeaseTermHeld(a0 *storage.CapacityInstanceIntent, a1 time.Time, a2 string, a3 string, a4 uint64) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateCapacityInstanceIntentIfLeaseTermHeld(*storage.CapacityInstanceIntent, time.Time, string, string, uint64) (bool, error)
+	}); ok {
+		return fake.UpdateCapacityInstanceIntentIfLeaseTermHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpdateCapacityInstanceIntentIfLeaseTermHeld(a0, a1, a2, a3, a4)
+}
+
 func (o *sqliteStoreOverlay) UpdateCapacityInstanceIntentIfUnchanged(a0 *storage.CapacityInstanceIntent, a1 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		UpdateCapacityInstanceIntentIfUnchanged(*storage.CapacityInstanceIntent, time.Time) (bool, error)

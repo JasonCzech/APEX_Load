@@ -1412,9 +1412,10 @@ func (s *Server) executeProvisioningScale(ctx context.Context, req *storage.Prov
 // provisioning state when a controller lost execution leadership. The CAS
 // transition makes this safe when a takeover races with another worker.
 func (s *Server) reconcileProvisioningRequests(ctx context.Context) error {
-	if s.store == nil || s.runner == nil || !s.runner.holdsExecutionLeadership() || s.runner.runnerExecutionSlot() != 0 {
+	if s.store == nil || s.runner == nil || !s.runner.holdsExecutionLeadership() {
 		return nil
 	}
+	ownSlot := s.runner.runnerExecutionSlot()
 	ctx, cancel := s.runner.executionOperationContext(ctx)
 	defer cancel()
 	const pageSize = 250
@@ -1431,7 +1432,7 @@ func (s *Server) reconcileProvisioningRequests(ctx context.Context) error {
 			if req != nil {
 				status = strings.ToLower(strings.TrimSpace(req.Status))
 			}
-			if req == nil || (status != "provisioning" && status != "waiting_ready" && status != "cancelling") || !s.runner.holdsExecutionLeadership() {
+			if req == nil || req.ExecutionSlot != ownSlot || (status != "provisioning" && status != "waiting_ready" && status != "cancelling") || !s.runner.holdsExecutionLeadership() {
 				continue
 			}
 			if s.fleetProvisioningAttemptActive(req.ID) {

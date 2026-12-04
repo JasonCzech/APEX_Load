@@ -336,7 +336,7 @@ func newRunArtifacts(tr *TestRunner, test *ManagedTest, saveRecord func(record *
 	if err != nil {
 		return nil, fmt.Errorf("persist initial archive provenance: %w", err)
 	}
-	recorder, err := newRunArchiveWriter(test, authoritativeInitial)
+	recorder, err := newRunArchiveWriterInRoot(tr.runnerArchiveRoot(), test, authoritativeInitial)
 	if err != nil {
 		return nil, err
 	}

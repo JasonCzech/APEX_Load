@@ -328,6 +328,9 @@ func (tr *TestRunner) liveMetricsSnapshot() []testLiveMetrics {
 		if t == nil || t.LiveMetrics == nil || prometheusTerminalTestStatus(t.Status) {
 			continue
 		}
+		if tr.leadership != nil && (!tr.isAdmittedOwnerOfSlot(t.executionSlot) || managedTestEffectivePlacementState(t) != "in_window") {
+			continue
+		}
 		distributed := t.remoteTarget != "" || t.remoteMetricsStream != nil || len(t.remoteClientsByTarget) > 0 || len(t.remoteMetricsStreamsByTarget) > 0 || len(t.remoteMetricsBatchesByTarget) > 0
 		out = append(out, testLiveMetrics{testID: t.ID, status: t.Status, distributed: distributed, metrics: t.LiveMetrics})
 	}

@@ -367,6 +367,14 @@ func cloneManagedTestCapacitySnapshotLocked(test *ManagedTest) *ManagedTest {
 		ExecutionPlanApproval:        cloneRunArchiveExecutionPlanApprovalSnapshot(test.ExecutionPlanApproval),
 		ExecutionPlan:                cloneTestExecutionPlanLink(test.ExecutionPlan),
 		ScenarioMode:                 test.ScenarioMode,
+		executionSlot:                test.executionSlot,
+		placementState:               managedTestEffectivePlacementState(test),
+		intendedSlot:                 test.intendedSlot,
+		grantSlot:                    test.grantSlot,
+		grantOwnerID:                 test.grantOwnerID,
+		grantGeneration:              test.grantGeneration,
+		grantID:                      test.grantID,
+		reservedVUsers:               test.reservedVUsers,
 	}
 }
 
@@ -1840,6 +1848,7 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		CreatedBySubject:             creationActor.Subject,
 		CreatedByDisplayName:         creationActor.DisplayName,
 		ScheduledStartAt:             cloneTimePtr(req.ScheduledStartAt),
+		placementState:               "unbound",
 		groupSpecs:                   engineGroups,
 		pinnedSecrets:                &runPinnedSecretState{},
 	}

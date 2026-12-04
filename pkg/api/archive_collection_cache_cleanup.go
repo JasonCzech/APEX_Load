@@ -113,7 +113,10 @@ func (tr *TestRunner) retirePublishedCollectionCaches(ctx context.Context) error
 	if tr == nil || tr.archiveCollectionStore() == nil || tr.archiveStore == nil || tr.testStore == nil {
 		return nil
 	}
-	path, err := resolveArchiveDirectoryRoot(resolveArchiveRoot(), false)
+	if tr.leadership != nil && !tr.isExecutionLeader() {
+		return nil
+	}
+	path, err := resolveArchiveDirectoryRoot(tr.runnerArchiveRoot(), false)
 	if os.IsNotExist(err) {
 		tr.forgetGoneCollectionCacheVerdicts(nil)
 		return nil
@@ -169,8 +172,9 @@ func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *
 	if intent == nil || intent.IntentToken != candidate.token {
 		return tr.reclaimOrphanCollectionCache(ctx, root, candidate)
 	}
+	archiveRoot := tr.runnerArchiveRoot()
 	lockCtx, cancel := context.WithTimeout(ctx, time.Second)
-	release, err := lockArchivePublicationSource(lockCtx, candidate.testID)
+	release, err := lockArchivePublicationSourceInRoot(lockCtx, archiveRoot, candidate.testID)
 	cancel()
 	if errors.Is(err, context.DeadlineExceeded) && collectionCacheCleanupContextError(ctx) == nil {
 		return nil
@@ -213,7 +217,7 @@ func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *
 	if !os.SameFile(info, candidate.identity) {
 		return errors.New("collection cache directory changed after discovery")
 	}
-	pruned, err := pruneUnanchoredCollectionTargets(ctx, tokenRoot, intent)
+	pruned, err := pruneUnanchoredCollectionTargets(ctx, archiveRoot, tokenRoot, intent)
 	if err != nil {
 		return err
 	}
@@ -283,7 +287,7 @@ func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *
 			// load) is never read again and is removed. Any other source's
 			// copy may hold evidence the archive lacks and is kept.
 			if slices.Contains(intent.ReplacedSources, target) {
-				if err := removeUncollectedCollectionCopy(ctx, tokenRoot, target, intent.CachedSources[target]); err != nil {
+				if err := removeUncollectedCollectionCopy(ctx, archiveRoot, tokenRoot, target, intent.CachedSources[target]); err != nil {
 					return err
 				}
 			}
@@ -305,7 +309,7 @@ func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *
 			return err
 		}
 		relative := filepath.Join(candidate.testID, candidate.token, sha256BytesHex([]byte(target)), intent.CachedSources[target].ReceiptSHA256)
-		unlock, err := lockArchiveNamespace(ctx, "_collection_locks", "capacity.lock")
+		unlock, err := lockArchiveNamespaceInRoot(ctx, archiveRoot, "_collection_locks", "capacity.lock")
 		if err != nil {
 			return err
 		}
@@ -332,7 +336,7 @@ func (tr *TestRunner) retirePublishedCollectionCache(ctx context.Context, root *
 // then its test directory, each only when empty, under the cache capacity
 // lock.
 func (tr *TestRunner) removeEmptyCollectionDirectories(ctx context.Context, root *os.Root, candidate collectionCacheCleanupCandidate) error {
-	unlock, err := lockArchiveNamespace(ctx, "_collection_locks", "capacity.lock")
+	unlock, err := lockArchiveNamespaceInRoot(ctx, tr.runnerArchiveRoot(), "_collection_locks", "capacity.lock")
 	if err != nil {
 		return err
 	}
@@ -345,7 +349,7 @@ func (tr *TestRunner) removeEmptyCollectionDirectories(ctx context.Context, root
 // removeUncollectedCollectionCopy removes this root's copies of target, an
 // anchored source the confirmed publication did not collect, under the cache
 // capacity lock. The caller holds the run's publication source lock.
-func removeUncollectedCollectionCopy(ctx context.Context, tokenRoot *os.Root, target string, anchor storage.RunArchiveCollectionSource) error {
+func removeUncollectedCollectionCopy(ctx context.Context, archiveRoot string, tokenRoot *os.Root, target string, anchor storage.RunArchiveCollectionSource) error {
 	name := sha256BytesHex([]byte(target))
 	info, err := tokenRoot.Lstat(filepath.Join(name, anchor.ReceiptSHA256))
 	if os.IsNotExist(err) {
@@ -357,7 +361,7 @@ func removeUncollectedCollectionCopy(ctx context.Context, tokenRoot *os.Root, ta
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return errors.New("anchored collection source is not a directory")
 	}
-	unlock, err := lockArchiveNamespace(ctx, "_collection_locks", "capacity.lock")
+	unlock, err := lockArchiveNamespaceInRoot(ctx, archiveRoot, "_collection_locks", "capacity.lock")
 	if err != nil {
 		return err
 	}
@@ -399,8 +403,9 @@ func (tr *TestRunner) reclaimOrphanCollectionCache(ctx context.Context, root *os
 	if orphaned, err := tr.collectionCacheOrphaned(candidate); err != nil || !orphaned {
 		return err
 	}
+	archiveRoot := tr.runnerArchiveRoot()
 	lockCtx, cancel := context.WithTimeout(ctx, time.Second)
-	release, err := lockArchivePublicationSource(lockCtx, candidate.testID)
+	release, err := lockArchivePublicationSourceInRoot(lockCtx, archiveRoot, candidate.testID)
 	cancel()
 	if errors.Is(err, context.DeadlineExceeded) && collectionCacheCleanupContextError(ctx) == nil {
 		return nil
@@ -431,7 +436,7 @@ func (tr *TestRunner) reclaimOrphanCollectionCache(ctx context.Context, root *os
 	if !os.SameFile(info, candidate.identity) {
 		return errors.New("collection cache directory changed after discovery")
 	}
-	unlock, err := lockArchiveNamespace(ctx, "_collection_locks", "capacity.lock")
+	unlock, err := lockArchiveNamespaceInRoot(ctx, archiveRoot, "_collection_locks", "capacity.lock")
 	if err != nil {
 		return err
 	}
@@ -460,7 +465,7 @@ func (tr *TestRunner) reclaimOrphanCollectionCache(ctx context.Context, root *os
 // run is in progress here; removal also takes the cache capacity lock, so no
 // usage walk sees an entry vanish part way.
 // It reports whether it removed anything.
-func pruneUnanchoredCollectionTargets(ctx context.Context, tokenRoot *os.Root, intent *storage.RunArchiveCollectionIntent) (bool, error) {
+func pruneUnanchoredCollectionTargets(ctx context.Context, archiveRoot string, tokenRoot *os.Root, intent *storage.RunArchiveCollectionIntent) (bool, error) {
 	anchored := make(map[string]bool, len(intent.CachedSources))
 	for target := range intent.CachedSources {
 		anchored[sha256BytesHex([]byte(target))] = true
@@ -492,7 +497,7 @@ func pruneUnanchoredCollectionTargets(ctx context.Context, tokenRoot *os.Root, i
 	if len(prune) == 0 {
 		return false, nil
 	}
-	unlock, err := lockArchiveNamespace(ctx, "_collection_locks", "capacity.lock")
+	unlock, err := lockArchiveNamespaceInRoot(ctx, archiveRoot, "_collection_locks", "capacity.lock")
 	if err != nil {
 		return false, err
 	}

@@ -117,16 +117,23 @@ func (s *SQLiteStore) CreateCapacityInstanceIntentIfLeaseTermHeld(intent *Capaci
 		return false, err
 	}
 	defer tx.Rollback()
+	poolQuery := `SELECT COALESCE(execution_slot, 0) FROM fleet_pools WHERE id=?`
+	if s.db.dialect == storeDialectPostgres {
+		poolQuery += ` FOR KEY SHARE`
+	}
+	var poolSlot int
+	if err := tx.QueryRow(poolQuery, strings.TrimSpace(intent.FleetPoolID)).Scan(&poolSlot); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if poolSlot != slot {
+		return false, nil
+	}
 	held, err := capacityAttemptHeldInTransactionForSlot(tx, s.db.dialect, requestID, attemptToken, &slot)
 	if err != nil || !held {
 		return false, err
-	}
-	if strings.TrimSpace(intent.TestID) != "" {
-		if exists, matched, slotErr := testMatchesExecutionSlotTx(tx, strings.TrimSpace(intent.TestID), slot); slotErr != nil {
-			return false, slotErr
-		} else if (exists && !matched) || (!exists && slot != 0) {
-			return false, nil
-		}
 	}
 	claimed, err := claimReverseGeneratorIdentityTx(tx, strings.TrimSpace(intent.ExecutionTargetID), strings.TrimSpace(intent.GeneratorID))
 	if err != nil {
@@ -180,20 +187,67 @@ func (s *SQLiteStore) UpdateCapacityInstanceIntentIfAttemptAndLeaseTermHeld(inte
 	if intent == nil || intent.ProvisioningRequestID != requestID {
 		return false, nil
 	}
-	if expectedSlot != nil && strings.TrimSpace(intent.TestID) != "" {
-		if exists, matched, slotErr := testMatchesExecutionSlotTx(tx, strings.TrimSpace(intent.TestID), *expectedSlot); slotErr != nil {
-			return false, slotErr
-		} else if (exists && !matched) || (!exists && *expectedSlot != 0) {
-			return false, nil
-		}
-	}
 	var storedRequestID string
 	var storedSlot int
-	if err := tx.QueryRow(`SELECT COALESCE(provisioning_request_id, ''), COALESCE(execution_slot, 0) FROM capacity_instance_intents WHERE id=?`, intent.ID).Scan(&storedRequestID, &storedSlot); err != nil {
+	intentQuery := `SELECT COALESCE(provisioning_request_id, ''), COALESCE(execution_slot, 0) FROM capacity_instance_intents WHERE id=?`
+	if s.db.dialect == storeDialectPostgres {
+		intentQuery += ` FOR UPDATE`
+	}
+	if err := tx.QueryRow(intentQuery, intent.ID).Scan(&storedRequestID, &storedSlot); err != nil {
 		return false, err
 	}
 	if storedRequestID != requestID || (expectedSlot != nil && storedSlot != *expectedSlot) {
 		return false, nil
+	}
+	changed, err := updateCapacityInstanceIntentWithExecutor(tx, intent, expected)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return changed, nil
+}
+
+// UpdateCapacityInstanceIntentIfLeaseTermHeld fences orphan-sweep and cleanup
+// mutations against the owning execution lease term when no active attempt
+// token exists, enforcing execution-slot ownership on the intent row itself.
+func (s *SQLiteStore) UpdateCapacityInstanceIntentIfLeaseTermHeld(intent *CapacityInstanceIntent, expected time.Time, leaseName, leaseOwnerID string, leaseGeneration uint64) (bool, error) {
+	if intent == nil || strings.TrimSpace(intent.ID) == "" || expected.IsZero() {
+		return false, errors.New("capacity intent id and expected updated_at are required")
+	}
+	var tx *storeTx
+	var err error
+	var expectedSlot *int
+	if strings.TrimSpace(leaseName) != "" {
+		slot, slotErr := resolveFencedExecutionSlot(leaseName)
+		if slotErr != nil {
+			return false, nil
+		}
+		expectedSlot = &slot
+		tx, err = s.beginExecutionLeaseTermTransaction(leaseName, leaseOwnerID, leaseGeneration)
+	} else {
+		tx, err = s.db.Begin()
+	}
+	if err != nil || tx == nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if expectedSlot != nil {
+		var storedSlot int
+		intentQuery := `SELECT COALESCE(execution_slot, 0) FROM capacity_instance_intents WHERE id=?`
+		if s.db.dialect == storeDialectPostgres {
+			intentQuery += ` FOR UPDATE`
+		}
+		if err := tx.QueryRow(intentQuery, strings.TrimSpace(intent.ID)).Scan(&storedSlot); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return false, nil
+			}
+			return false, err
+		}
+		if storedSlot != *expectedSlot {
+			return false, nil
+		}
 	}
 	changed, err := updateCapacityInstanceIntentWithExecutor(tx, intent, expected)
 	if err != nil {

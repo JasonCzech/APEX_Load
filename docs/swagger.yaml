@@ -77084,6 +77084,9 @@ paths:
                   format: int64
                 domain_id:
                   type: string
+                execution_slot:
+                  type: integer
+                  format: int64
                 execution_target_id:
                   type: string
                 id:
@@ -77333,6 +77336,9 @@ paths:
                     format: int64
                   domain_id:
                     type: string
+                  execution_slot:
+                    type: integer
+                    format: int64
                   execution_target_id:
                     type: string
                   id:
@@ -77398,6 +77404,7 @@ paths:
                 required:
                   - cloud_provider
                   - created_at
+                  - execution_slot
                   - id
                   - name
                   - status
@@ -77502,6 +77509,9 @@ paths:
                 domain_id:
                   type: string
                   nullable: true
+                execution_slot:
+                  type: integer
+                  format: int64
                 execution_target_id:
                   type: string
                   nullable: true
@@ -78070,6 +78080,9 @@ paths:
                         type: string
                         format: date-time
                     nullable: true
+                execution_slot:
+                  type: integer
+                  format: int64
                 execution_target_id:
                   type: string
                 failed_count:
@@ -463975,6 +463988,18 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
@@ -464013,6 +464038,18 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "409":
           description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -464348,6 +464385,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
@@ -464583,8 +464626,20 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "429":
           description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -466404,6 +466459,10 @@ paths:
                       type: string
                       format: date-time
                       nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
+                      nullable: true
                     id:
                       type: string
                     kind:
@@ -466494,6 +466553,10 @@ paths:
                     enrollment_token_expires_at:
                       type: string
                       format: date-time
+                      nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
                       nullable: true
                     id:
                       type: string
@@ -466586,6 +466649,10 @@ paths:
                       type: string
                       format: date-time
                       nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
+                      nullable: true
                     id:
                       type: string
                     kind:
@@ -466663,6 +466730,10 @@ paths:
                       type: string
                       format: date-time
                       nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
+                      nullable: true
                     id:
                       type: string
                     kind:
@@ -466739,6 +466810,10 @@ paths:
                     enrollment_token_expires_at:
                       type: string
                       format: date-time
+                      nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
                       nullable: true
                     id:
                       type: string
@@ -466921,6 +466996,9 @@ paths:
                     type: string
                     format: date-time
                     nullable: true
+                  execution_slot:
+                    type: integer
+                    format: int64
                   id:
                     type: string
                   kind:
@@ -467002,6 +467080,7 @@ paths:
                   - connectivity_mode
                   - created_at
                   - enrollment_token_configured
+                  - execution_slot
                   - id
                   - kind
                   - name
@@ -467030,6 +467109,18 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
@@ -467074,6 +467165,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -467210,6 +467307,9 @@ paths:
                     type: string
                     format: date-time
                     nullable: true
+                  execution_slot:
+                    type: integer
+                    format: int64
                   id:
                     type: string
                   kind:
@@ -467291,6 +467391,7 @@ paths:
                   - connectivity_mode
                   - created_at
                   - enrollment_token_configured
+                  - execution_slot
                   - id
                   - kind
                   - name
@@ -467379,6 +467480,10 @@ paths:
                     enrollment_token_expires_at:
                       type: string
                       format: date-time
+                      nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
                       nullable: true
                     id:
                       type: string
@@ -467471,6 +467576,10 @@ paths:
                       type: string
                       format: date-time
                       nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
+                      nullable: true
                     id:
                       type: string
                     kind:
@@ -467562,6 +467671,10 @@ paths:
                       type: string
                       format: date-time
                       nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
+                      nullable: true
                     id:
                       type: string
                     kind:
@@ -467639,6 +467752,10 @@ paths:
                       type: string
                       format: date-time
                       nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
+                      nullable: true
                     id:
                       type: string
                     kind:
@@ -467715,6 +467832,10 @@ paths:
                     enrollment_token_expires_at:
                       type: string
                       format: date-time
+                      nullable: true
+                    execution_slot:
+                      type: integer
+                      format: int64
                       nullable: true
                     id:
                       type: string
@@ -467897,6 +468018,9 @@ paths:
                     type: string
                     format: date-time
                     nullable: true
+                  execution_slot:
+                    type: integer
+                    format: int64
                   id:
                     type: string
                   kind:
@@ -467978,6 +468102,7 @@ paths:
                   - connectivity_mode
                   - created_at
                   - enrollment_token_configured
+                  - execution_slot
                   - id
                   - kind
                   - name
@@ -468008,6 +468133,12 @@ paths:
                 error: Insufficient permissions for this operation.
         "409":
           description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -468280,6 +468411,18 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: settings:manage'
@@ -607220,6 +607363,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin'
@@ -630875,6 +631030,18 @@ paths:
                 error: Insufficient permissions for this operation.
         "404":
           description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -690001,6 +690168,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "413":
           description: Request Entity Too Large
           content:
@@ -690063,6 +690236,12 @@ paths:
                 error: Insufficient permissions for this operation.
         "404":
           description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
           content:
             application/json:
               schema:

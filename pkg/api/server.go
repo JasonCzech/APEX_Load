@@ -258,6 +258,8 @@ type Server struct {
 	archiveCleanupDone                chan struct{}
 	providerMonitoringCancel          context.CancelFunc
 	archiveFinalizationCancel         context.CancelFunc
+	testMirrorWakeCh                  chan struct{}
+	testMirrorCancel                  context.CancelFunc
 	archiveFinalizationWake           chan struct{}
 	archiveOrphanWake                 chan struct{}
 	archiveFinalizationDone           chan struct{}
@@ -934,16 +936,18 @@ func NewServer(cfg ServerConfig) *Server {
 		})
 		leadership.setOnAcquire(s.recoverExecutionLeadership)
 		leadership.setOnAdmit(func() {
-			if runner.runnerExecutionSlot() != 0 {
-				return
-			}
 			// Restore adopted runtimes before publishing normal execution readiness.
 			runner.resumeAdoptedRuns()
-			s.publishActiveExecutionEndpoint()
-			s.generatorDiscovery.trigger()
+			isPrimary := runner.runnerExecutionSlot() == 0
+			if isPrimary {
+				s.publishActiveExecutionEndpoint()
+				s.generatorDiscovery.trigger()
+			}
 			_, generation := leadership.executionLeaseTerm()
 			s.launchBackground(func() {
-				runner.ReconcilePendingTests()
+				if isPrimary {
+					runner.ReconcilePendingTests()
+				}
 				s.wakeArchiveFinalizationRetry()
 			})
 			s.launchBackground(func() {
@@ -2047,6 +2051,7 @@ func (s *Server) Start() (startErr error) {
 	s.startAuthoringReceiptOutcomeJanitor()
 	s.startProtectedSourceSecretSessionJanitor()
 	s.startCacheFanout()
+	s.startTestMirrorCadence()
 	s.startGeneratorDiscovery()
 
 	if err := s.startRecorderProxy(); err != nil {
@@ -2705,6 +2710,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 		&s.entraGraphRefreshCancel,
 		&s.ciChecksCancel,
 		&s.fanoutCancel,
+		&s.testMirrorCancel,
 		&s.discoveryCancel,
 		&s.generatorInventoryCancel,
 	)
@@ -3113,7 +3119,50 @@ func (s *Server) relayCacheFanoutPayload(payload []byte) {
 		broadcast.projectID = envelope.ProjectID
 		broadcast.broadcastAll = envelope.BroadcastAll && envelope.TestID == "" && envelope.ProjectID == ""
 	}
+	if envelope.TestID != "" || envelope.BroadcastAll {
+		s.wakeTestMirror()
+	}
 	s.hub.broadcastLocal(broadcast)
+}
+
+const testMirrorCadenceInterval = time.Second
+
+func (s *Server) wakeTestMirror() {
+	if s == nil || s.testMirrorWakeCh == nil {
+		return
+	}
+	select {
+	case s.testMirrorWakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Server) startTestMirrorCadence() {
+	if s == nil || s.runner == nil || s.leadership == nil || s.testMirrorCancel != nil {
+		return
+	}
+	if s.testMirrorWakeCh == nil {
+		s.testMirrorWakeCh = make(chan struct{}, 1)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if !s.launchBackground(func() {
+		ticker := time.NewTicker(testMirrorCadenceInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.runner.refreshTestsForHARead()
+			case <-s.testMirrorWakeCh:
+				s.runner.refreshTestsForHARead()
+			}
+		}
+	}) {
+		cancel()
+		return
+	}
+	s.testMirrorCancel = cancel
 }
 
 func (s *Server) startUsageAccountingSnapshotCadence() {

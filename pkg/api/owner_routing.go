@@ -28,9 +28,10 @@ import (
 const (
 	ownerMismatchHeader = "X-APEXLoad-Owner-Mismatch"
 
-	slotPeerCacheTTL            = time.Second
-	forwardedPeerWriteMinWindow = 5*time.Minute + 15*time.Second
-	internalCommandMaxBodyBytes = 64 << 10
+	slotPeerCacheTTL                  = time.Second
+	forwardedPeerWriteMinWindow       = 5*time.Minute + 15*time.Second
+	internalCommandMaxBodyBytes       = 64 << 10
+	executeStartGrantMaxResponseBytes = 256 << 10
 )
 
 var (
@@ -341,20 +342,26 @@ func (s *Server) lookupTestRoutingInfo(ctx context.Context, idOrRefKey string) (
 	if reader, ok := s.store.(testContextReader); ok {
 		if rec, err := reader.GetTestContext(ctx, idOrRefKey); err == nil && rec != nil {
 			return storage.TestRoutingInfo{
-				ID:            rec.ID,
-				ExecutionSlot: rec.ExecutionSlot,
-				Status:        rec.Status,
-				Exists:        true,
+				ID:             rec.ID,
+				ExecutionSlot:  rec.ExecutionSlot,
+				Status:         rec.Status,
+				PlacementState: rec.PlacementState,
+				GrantSlot:      rec.GrantSlot,
+				IntendedSlot:   rec.IntendedSlot,
+				Exists:         true,
 			}, nil
 		}
 		return storage.TestRoutingInfo{}, nil
 	}
 	if rec, err := s.store.GetTest(idOrRefKey); err == nil && rec != nil {
 		return storage.TestRoutingInfo{
-			ID:            rec.ID,
-			ExecutionSlot: rec.ExecutionSlot,
-			Status:        rec.Status,
-			Exists:        true,
+			ID:             rec.ID,
+			ExecutionSlot:  rec.ExecutionSlot,
+			Status:         rec.Status,
+			PlacementState: rec.PlacementState,
+			GrantSlot:      rec.GrantSlot,
+			IntendedSlot:   rec.IntendedSlot,
+			Exists:         true,
 		}, nil
 	}
 	return storage.TestRoutingInfo{}, nil
@@ -397,7 +404,11 @@ func (s *Server) resolveRouteOwnerTarget(ctx context.Context, r *http.Request, s
 		if err != nil || !info.Exists {
 			return s.resolveTargetForSlot(ctx, 0, false, false, forceFresh)
 		}
+		ps := effectivePlacementState(info.PlacementState, info.Status, info.ExecutionSlot)
 		if !isTerminalTestStatus(info.Status) {
+			if ps != "in_window" {
+				return s.resolveTargetForSlot(ctx, 0, false, false, forceFresh)
+			}
 			if spec.DirectFanoutIfHealthy && s.isFanoutHealthy() {
 				return slotOwnerTarget{Local: true, ControllerID: s.controllerID, Slot: info.ExecutionSlot}
 			}
@@ -414,7 +425,10 @@ func (s *Server) resolveRouteOwnerTarget(ctx context.Context, r *http.Request, s
 		case terminalTestPreferSlotFallbackPrimary:
 			return s.resolveTargetForSlot(ctx, info.ExecutionSlot, true, false, forceFresh)
 		default:
-			return s.resolveTargetForSlot(ctx, info.ExecutionSlot, true, false, forceFresh)
+			if ps == "in_window" {
+				return s.resolveTargetForSlot(ctx, info.ExecutionSlot, false, false, forceFresh)
+			}
+			return s.resolveTargetForSlot(ctx, 0, false, false, forceFresh)
 		}
 	default:
 		return slotOwnerTarget{Local: true, ControllerID: s.controllerID}
@@ -1279,7 +1293,93 @@ func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Reques
 			"slot":          activeSlotPtr,
 			"role":          s.controllerInstanceRole(),
 		})
+	case "mirror-wake":
+		if s.runner != nil {
+			s.runner.haTestRefresh.expire()
+		}
+		s.wakeTestMirror()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":            true,
+			"controller_id": s.controllerID,
+		})
 	default:
 		writeError(w, http.StatusNotFound, "unknown internal peer command")
 	}
+}
+
+func (s *Server) postInternalPeerCommand(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error) {
+	if s == nil || !s.scaleOutEnabled {
+		return http.StatusServiceUnavailable, errors.New("scale-out routing unavailable")
+	}
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return http.StatusBadRequest, errors.New("internal peer command is required")
+	}
+	target := s.resolveTargetForSlot(ctx, targetSlot, false, false, true)
+	if target.Unavailable || target.Local || strings.TrimSpace(target.PeerAddr) == "" {
+		return http.StatusServiceUnavailable, fmt.Errorf("slot %d peer unavailable", targetSlot)
+	}
+	if s.peerKeyRing == nil {
+		return http.StatusServiceUnavailable, errors.New("peer key ring unavailable")
+	}
+	ring, ringErr := s.peerKeyRing.currentRing()
+	if ringErr != nil || len(ring.Active) == 0 {
+		return http.StatusServiceUnavailable, fmt.Errorf("active peer key unavailable: %w", ringErr)
+	}
+	tr, trErr := s.getPeerHTTPTransport()
+	if trErr != nil {
+		return http.StatusServiceUnavailable, trErr
+	}
+	var bodyBytes []byte
+	if reqBody != nil {
+		var err error
+		bodyBytes, err = json.Marshal(reqBody)
+		if err != nil {
+			return http.StatusBadRequest, fmt.Errorf("marshal internal peer command %s: %w", command, err)
+		}
+	}
+	targetURL := &url.URL{
+		Scheme: s.effectivePeerScheme(),
+		Host:   target.PeerAddr,
+		Path:   "/internal/v1/commands/" + url.PathEscape(command),
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL.String(), bytes.NewReader(bodyBytes))
+	if err != nil {
+		return http.StatusInternalServerError, err
+	}
+	req.GetBody = func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(bodyBytes)), nil
+	}
+	if len(bodyBytes) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	origRemote := strings.TrimSpace(s.controllerInternalAddress())
+	if origRemote == "" {
+		origRemote = "127.0.0.1"
+	}
+	_ = s.signPeerRequestWithActiveKey(req, ring.Active, origRemote, s.effectivePeerScheme(), time.Now().UTC())
+	client := &http.Client{Transport: tr}
+	res, err := client.Do(req)
+	if err != nil {
+		s.evictSlotPeerIfController(target.Slot, target.ControllerID)
+		return http.StatusServiceUnavailable, err
+	}
+	defer res.Body.Close()
+	if maxRespBytes <= 0 {
+		maxRespBytes = internalCommandMaxBodyBytes
+	}
+	limited := io.LimitReader(res.Body, maxRespBytes+1)
+	rawResp, readErr := io.ReadAll(limited)
+	if readErr != nil {
+		return res.StatusCode, readErr
+	}
+	if int64(len(rawResp)) > maxRespBytes {
+		return http.StatusBadGateway, fmt.Errorf("internal peer command %s response exceeded %d bytes", command, maxRespBytes)
+	}
+	if respOut != nil && len(bytes.TrimSpace(rawResp)) > 0 {
+		if err := json.Unmarshal(rawResp, respOut); err != nil {
+			return res.StatusCode, fmt.Errorf("decode internal peer command %s response: %w", command, err)
+		}
+	}
+	return res.StatusCode, nil
 }

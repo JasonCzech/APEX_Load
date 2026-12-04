@@ -695,30 +695,50 @@ func browserDensityGateAuditDetails(advisory *CapacityAdvisory) map[string]any {
 	return details
 }
 
+func (s *Server) writeComparisonBaselineError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errNotExecutionLeader) {
+		writeNotExecutionLeader(w, "", err)
+		return
+	}
+	if errors.Is(err, errPrimarySlotRequired) {
+		writeOwnerSlotMismatchConflict(w, err.Error())
+		return
+	}
+	if errors.Is(err, errWrongExecutionSlot) || strings.Contains(err.Error(), "post-window completed placement state") {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if strings.Contains(err.Error(), "test not found") {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeError(w, http.StatusBadRequest, err.Error())
+}
+
+// OpenAPI-Responses: 400, 404, 409, 503
 func (s *Server) handlePinComparisonBaseline(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	id := r.PathValue("id")
 	test, err := s.runner.PinComparisonBaseline(id)
 	if err != nil {
-		if strings.Contains(err.Error(), "test not found") {
-			writeError(w, http.StatusNotFound, err.Error())
-			return
-		}
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.writeComparisonBaselineError(w, err)
 		return
 	}
 	s.recordAuditEvent(r, "test.comparison_baseline.pin", "success", "test", id, test.ProjectID, map[string]any{"name": test.Name, "scenario_id": test.ScenarioID, "baseline_pinned": test.BaselinePinned})
 	writeJSON(w, http.StatusOK, maskManagedTest(test))
 }
 
+// OpenAPI-Responses: 400, 404, 409, 503
 func (s *Server) handleUnpinComparisonBaseline(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	id := r.PathValue("id")
 	test, err := s.runner.UnpinComparisonBaseline(id)
 	if err != nil {
-		if strings.Contains(err.Error(), "test not found") {
-			writeError(w, http.StatusNotFound, err.Error())
-			return
-		}
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.writeComparisonBaselineError(w, err)
 		return
 	}
 	s.recordAuditEvent(r, "test.comparison_baseline.unpin", "success", "test", id, test.ProjectID, map[string]any{"name": test.Name, "scenario_id": test.ScenarioID, "baseline_pinned": test.BaselinePinned})
@@ -864,6 +884,10 @@ func (s *Server) handleDeleteTest(w http.ResponseWriter, r *http.Request) {
 		testSlot = test.executionSlot
 		terminal = isTerminalTestStatus(test.Status)
 		if err := s.runner.checkTestDeletionAllowedBeforeExternalSync(test); err != nil {
+			if errors.Is(err, errTestCurrentlyActive) {
+				writeError(w, http.StatusNotFound, "test not found or currently active")
+				return
+			}
 			if errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {
 				if s.runner.runnerExecutionSlot() == 0 && terminal && testSlot > 0 {
 					writeError(w, http.StatusConflict, err.Error())
@@ -1783,6 +1807,7 @@ func (s *Server) handleMoveScript(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "folder_id": req.FolderID})
 }
 
+// OpenAPI-Responses: 400, 404, 409, 503
 func (s *Server) handleMoveTest(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
@@ -1793,8 +1818,9 @@ func (s *Server) handleMoveTest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "test not found")
 		return
 	}
+	ownerSlot := managedTestEffectiveOwnerSlot(test)
 	exemptSlotZeroTerminal := s.runner.runnerExecutionSlot() == 0 && isTerminalTestStatus(test.Status)
-	if s.runner.leadership != nil && !exemptSlotZeroTerminal && test.executionSlot != s.runner.runnerExecutionSlot() {
+	if s.runner.leadership != nil && !exemptSlotZeroTerminal && ownerSlot != s.runner.runnerExecutionSlot() {
 		writeOwnerSlotMismatchConflict(w, errWrongExecutionSlot.Error())
 		return
 	}
@@ -1806,6 +1832,14 @@ func (s *Server) handleMoveTest(w http.ResponseWriter, r *http.Request) {
 	}
 	moved, err := s.runner.MoveTestDurable(id, req.FolderID)
 	if err != nil {
+		if errors.Is(err, errNotExecutionLeader) {
+			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errWrongExecutionSlot) {
+			writeOwnerSlotMismatchConflict(w, err.Error())
+			return
+		}
 		if errors.Is(err, storage.ErrMoveActiveWorkerTest) {
 			writeError(w, http.StatusConflict, err.Error())
 			return

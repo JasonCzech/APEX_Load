@@ -60,7 +60,7 @@ func (tr *TestRunner) GetTestMetricsWindowContext(ctx context.Context, id string
 	tr.mu.RLock()
 	canonical := tr.tests[test.ID]
 	canonicalMatches := sameStoredTestHistoryIdentity(canonical, test)
-	if canonicalMatches && (isTerminalTestStatus(test.Status) || tr.isAdmittedOwnerOfSlot(test.executionSlot)) {
+	if canonicalMatches && (isTerminalTestStatus(test.Status) || tr.isAdmittedOwnerOfSlot(managedTestEffectiveOwnerSlot(test))) {
 		selected := selectLiveMetricsHistory(canonical.History, since, limit)
 		test.History = cloneLiveMetricsHistory(selected)
 		test.LiveMetrics = cloneRunLiveMetrics(canonical)
@@ -93,7 +93,7 @@ func (tr *TestRunner) GetTestMetricsWindowContext(ctx context.Context, id string
 			return nil, true, err
 		}
 		test.History = selectLiveMetricsHistory(test.History, since, 0)
-	} else if !isTerminalTestStatus(test.Status) && (!canonicalMatches || (!tr.isAdmittedOwnerOfSlot(test.executionSlot) && len(test.History) == 0)) {
+	} else if !isTerminalTestStatus(test.Status) && (!canonicalMatches || (!tr.isAdmittedOwnerOfSlot(managedTestEffectiveOwnerSlot(test)) && len(test.History) == 0)) {
 		tr.mu.RLock()
 		liveStore := tr.liveState
 		tr.mu.RUnlock()
@@ -167,11 +167,26 @@ func cachedRunMetadataStale(current *ManagedTest, record *storage.TestRecord) bo
 		!timePtrEqualMicro(current.BaselinePinnedAt, record.BaselinePinnedAt)
 }
 
+func cachedRunPlacementStale(current *ManagedTest, record *storage.TestRecord) bool {
+	if current == nil || record == nil {
+		return true
+	}
+	return managedTestEffectivePlacementState(current) != recordEffectivePlacementState(record) ||
+		current.intendedSlot != record.IntendedSlot ||
+		current.grantSlot != record.GrantSlot ||
+		current.grantOwnerID != record.GrantOwnerID ||
+		current.grantGeneration != record.GrantGeneration ||
+		current.grantID != record.GrantID ||
+		current.reservedVUsers != record.ReservedVUsers ||
+		!timePtrEqualMicro(current.CapacityWindowEndAt, record.CapacityWindowEndAt)
+}
+
 func foreignSlotCachedTestStale(current *ManagedTest, record *storage.TestRecord) bool {
 	if current == nil || record == nil {
 		return true
 	}
 	return cachedRunMetadataStale(current, record) ||
+		cachedRunPlacementStale(current, record) ||
 		current.Status != record.Status ||
 		!timePtrEqualMicro(current.EndedAt, record.EndTime) ||
 		current.Error != record.Error ||
@@ -184,11 +199,17 @@ func terminalOwnSlotMetadataStale(current *ManagedTest, record *storage.TestReco
 	return current != nil && record != nil &&
 		isTerminalTestStatus(current.Status) &&
 		isTerminalTestStatus(record.Status) &&
-		cachedRunMetadataStale(current, record)
+		(cachedRunMetadataStale(current, record) || cachedRunPlacementStale(current, record))
+}
+
+func ownSlotNonRunningPlacementStale(current *ManagedTest, record *storage.TestRecord) bool {
+	return current != nil && record != nil &&
+		current.cancel == nil && current.executionCtx == nil &&
+		cachedRunPlacementStale(current, record)
 }
 
 func (tr *TestRunner) populateForeignActiveLiveMetrics(managed *ManagedTest, includeHistory bool) {
-	if tr == nil || managed == nil || isTerminalTestStatus(managed.Status) || tr.isAdmittedOwnerOfSlot(managed.executionSlot) {
+	if tr == nil || managed == nil || isTerminalTestStatus(managed.Status) || tr.isAdmittedOwnerOfSlot(managedTestEffectiveOwnerSlot(managed)) {
 		return
 	}
 	tr.mu.RLock()
@@ -243,8 +264,8 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 	if tr.leadership != nil {
 		tr.mu.Lock()
 		current := tr.tests[record.ID]
-		ownedSlot := tr.ownsExecutionSlot(record.ExecutionSlot)
-		stale := (!ownedSlot && foreignSlotCachedTestStale(current, record)) || (ownedSlot && terminalOwnSlotMetadataStale(current, record))
+		ownedSlot := tr.ownsExecutionSlot(recordEffectiveOwnerSlot(record))
+		stale := (!ownedSlot && foreignSlotCachedTestStale(current, record)) || (ownedSlot && (terminalOwnSlotMetadataStale(current, record) || ownSlotNonRunningPlacementStale(current, record)))
 		if same := sameStoredTestIdentity(current, record); (same && !stale) || cachedRunOutranksStoredReadForSlot(current, record, ownedSlot) {
 			bindingChanged := same && applyStoredCapacityBindingLocked(current, record)
 			if same && !stringPtrEqual(current.FolderID, record.FolderID) {
@@ -290,15 +311,16 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 	current := tr.tests[managed.ID]
 	canonical := managed
 	bindingChanged := false
-	ownedSlot := tr.ownsExecutionSlot(record.ExecutionSlot)
-	stale := (!ownedSlot && foreignSlotCachedTestStale(current, record)) || (ownedSlot && terminalOwnSlotMetadataStale(current, record))
+	ownedRecordSlot := tr.ownsExecutionSlot(record.ExecutionSlot)
+	ownedSlot := tr.ownsExecutionSlot(recordEffectiveOwnerSlot(record))
+	stale := (!ownedSlot && foreignSlotCachedTestStale(current, record)) || (ownedSlot && (terminalOwnSlotMetadataStale(current, record) || ownSlotNonRunningPlacementStale(current, record)))
 	if same := sameStoredTestIdentity(current, record); (same && !stale) || cachedRunOutranksStoredReadForSlot(current, record, ownedSlot) {
 		canonical = current
 		bindingChanged = same && applyStoredCapacityBindingLocked(current, record)
 		if same && !stringPtrEqual(current.FolderID, record.FolderID) {
 			current.FolderID = cloneStringPtr(record.FolderID)
 		}
-	} else if current == nil || (current.cancel == nil && current.executionCtx == nil && (!ownedSlot || !runAdoptionPassInFlightLocked(current))) {
+	} else if current == nil || (current.cancel == nil && current.executionCtx == nil && (!ownedRecordSlot || !runAdoptionPassInFlightLocked(current))) {
 		if current != nil {
 			tr.removeRefKeyLocked(current.RefKey)
 			tr.forgetRunSnapshotWriteStateLocked(managed.ID)
@@ -502,6 +524,14 @@ type scopedBaselinePersistence interface {
 	SetTestComparisonBaseline(id string, pinnedAt *time.Time) ([]storage.TestBaselineState, error)
 }
 
+type fencedBaselinePersistence interface {
+	SetTestComparisonBaselineIfLeaseHeld(id string, pinnedAt *time.Time, leaseName, leaseOwnerID string) (bool, []storage.TestBaselineState, error)
+}
+
+type fencedTestMovePersistence interface {
+	MoveTestIfLeaseHeld(id string, folderID *string, leaseName, leaseOwnerID string) (bool, error)
+}
+
 func (tr *TestRunner) applyDurableBaselineStatesLocked(states []storage.TestBaselineState) {
 	for _, state := range states {
 		if test := tr.tests[state.ID]; test != nil {
@@ -511,10 +541,6 @@ func (tr *TestRunner) applyDurableBaselineStatesLocked(states []storage.TestBase
 	}
 }
 
-// persistBaselineChanges is called with tr.mu write-locked (see
-// PinComparisonBaseline/UnpinComparisonBaseline), so its store call must be
-// published to the panic backstop's in-flight gauge like every other lock-held
-// durable write; see trackDurableWrite.
 func (tr *TestRunner) persistBaselineChanges(changes map[string]*time.Time) error {
 	if store, ok := tr.testStore.(baselinePersistence); ok {
 		return tr.trackDurableWrite(func() error {
@@ -534,79 +560,123 @@ func (tr *TestRunner) persistBaselineChanges(changes map[string]*time.Time) erro
 }
 
 func (tr *TestRunner) PinComparisonBaseline(id string) (*ManagedTest, error) {
-	tr.refreshTestsForHARead()
-	tr.mu.Lock()
-	defer tr.mu.Unlock()
-	id = tr.resolveRefKeyLocked(id)
-
-	test, ok := tr.tests[id]
-	if !ok {
-		return nil, fmt.Errorf("test not found: %s", id)
-	}
-	if !canPinComparisonBaseline(test) {
-		return nil, fmt.Errorf("comparison baseline pinning requires a completed, failed, or aborted test")
-	}
-	pinnedAt := time.Now().UTC()
-	if store, ok := tr.testStore.(scopedBaselinePersistence); ok {
-		var states []storage.TestBaselineState
-		err := tr.trackDurableWrite(func() error {
-			var writeErr error
-			states, writeErr = store.SetTestComparisonBaseline(test.ID, &pinnedAt)
-			return writeErr
-		})
-		if err != nil {
-			return nil, fmt.Errorf("persist comparison baseline: %w", err)
-		}
-		tr.applyDurableBaselineStatesLocked(states)
-		cloned := cloneManagedTestForReadLocked(test)
-		cloned.ComparisonBaseline = tr.buildRunComparisonBaselineLocked(test)
-		return cloned, nil
-	}
-	previousPinned, previousAt := test.BaselinePinned, cloneTimePtr(test.BaselinePinnedAt)
-	test.BaselinePinned, test.BaselinePinnedAt = true, &pinnedAt
-	if err := tr.persistBaselineChanges(map[string]*time.Time{test.ID: &pinnedAt}); err != nil {
-		test.BaselinePinned, test.BaselinePinnedAt = previousPinned, previousAt
-		return nil, fmt.Errorf("persist comparison baseline: %w", err)
-	}
-
-	cloned := cloneManagedTestForReadLocked(test)
-	cloned.ComparisonBaseline = tr.buildRunComparisonBaselineLocked(test)
-	return cloned, nil
+	now := time.Now().UTC()
+	return tr.setComparisonBaseline(id, &now)
 }
 
 func (tr *TestRunner) UnpinComparisonBaseline(id string) (*ManagedTest, error) {
+	return tr.setComparisonBaseline(id, nil)
+}
+
+func (tr *TestRunner) setComparisonBaseline(id string, pinnedAt *time.Time) (*ManagedTest, error) {
 	tr.refreshTestsForHARead()
 	tr.mu.Lock()
-	defer tr.mu.Unlock()
-	id = tr.resolveRefKeyLocked(id)
-
-	test, ok := tr.tests[id]
+	resolvedID := tr.resolveRefKeyLocked(id)
+	test, ok := tr.tests[resolvedID]
 	if !ok {
+		tr.mu.Unlock()
 		return nil, fmt.Errorf("test not found: %s", id)
 	}
-	if store, ok := tr.testStore.(scopedBaselinePersistence); ok {
-		var states []storage.TestBaselineState
+	if tr.leadership != nil && tr.runnerExecutionSlot() != 0 {
+		tr.mu.Unlock()
+		return nil, errPrimarySlotRequired
+	}
+	if !canPinComparisonBaseline(test) {
+		tr.mu.Unlock()
+		if pinnedAt != nil {
+			return nil, fmt.Errorf("comparison baseline pinning requires a completed, failed, or aborted test")
+		}
+		return nil, fmt.Errorf("comparison baseline removal requires a completed, failed, or aborted test")
+	}
+	if ps := managedTestEffectivePlacementState(test); ps == "in_window" || ps == "granted" {
+		tr.mu.Unlock()
+		return nil, fmt.Errorf("%w: comparison baseline selection requires post-window completed placement state, got %q", errWrongExecutionSlot, ps)
+	}
+	durableFence := tr.durableExecutionFence
+	leaseName := tr.executionLeaseName()
+	tr.mu.Unlock()
+
+	errPrefix := "persist comparison baseline"
+	if pinnedAt == nil {
+		errPrefix = "persist comparison baseline removal"
+	}
+
+	var states []storage.TestBaselineState
+	handledDurably := false
+	if durableFence {
+		fencedStore, ok := tr.testStore.(fencedBaselinePersistence)
+		if !ok {
+			return nil, fmt.Errorf("%s: baseline persistence does not support execution-lease fencing", errPrefix)
+		}
+		leaseOwnerID, leaseErr := tr.requireCurrentExecutionFenceToken()
+		if leaseErr != nil {
+			return nil, leaseErr
+		}
+		var held bool
 		err := tr.trackDurableWrite(func() error {
 			var writeErr error
-			states, writeErr = store.SetTestComparisonBaseline(test.ID, nil)
+			held, states, writeErr = fencedStore.SetTestComparisonBaselineIfLeaseHeld(resolvedID, pinnedAt, leaseName, leaseOwnerID)
 			return writeErr
 		})
 		if err != nil {
-			return nil, fmt.Errorf("persist comparison baseline removal: %w", err)
+			if strings.Contains(err.Error(), "post-window completed placement state") {
+				return nil, fmt.Errorf("%w: %v", errWrongExecutionSlot, err)
+			}
+			return nil, fmt.Errorf("%s: %w", errPrefix, err)
 		}
-		tr.applyDurableBaselineStatesLocked(states)
-		cloned := cloneManagedTestForReadLocked(test)
-		cloned.ComparisonBaseline = tr.buildRunComparisonBaselineLocked(test)
-		return cloned, nil
+		if !held {
+			if !tr.durableExecutionLeaseStillHeld(leaseName, leaseOwnerID) {
+				return nil, errNotExecutionLeader
+			}
+			return nil, errPrimarySlotRequired
+		}
+		handledDurably = true
+	} else if store, ok := tr.testStore.(scopedBaselinePersistence); ok {
+		err := tr.trackDurableWrite(func() error {
+			var writeErr error
+			states, writeErr = store.SetTestComparisonBaseline(resolvedID, pinnedAt)
+			return writeErr
+		})
+		if err != nil {
+			if strings.Contains(err.Error(), "post-window completed placement state") {
+				return nil, fmt.Errorf("%w: %v", errWrongExecutionSlot, err)
+			}
+			return nil, fmt.Errorf("%s: %w", errPrefix, err)
+		}
+		handledDurably = true
+	} else if bulkStore, ok := tr.testStore.(baselinePersistence); ok {
+		err := tr.trackDurableWrite(func() error {
+			return bulkStore.UpdateTestBaselines(map[string]*time.Time{resolvedID: pinnedAt})
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", errPrefix, err)
+		}
+		handledDurably = true
 	}
-	previousPinned := test.BaselinePinned
-	previousPinnedAt := cloneTimePtr(test.BaselinePinnedAt)
-	test.BaselinePinned = false
-	test.BaselinePinnedAt = nil
-	if err := tr.persistBaselineChanges(map[string]*time.Time{test.ID: nil}); err != nil {
-		test.BaselinePinned = previousPinned
-		test.BaselinePinnedAt = previousPinnedAt
-		return nil, fmt.Errorf("persist comparison baseline removal: %w", err)
+
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	test, ok = tr.tests[resolvedID]
+	if !ok {
+		return nil, fmt.Errorf("test not found: %s", id)
+	}
+	if handledDurably {
+		if len(states) > 0 {
+			tr.applyDurableBaselineStatesLocked(states)
+		} else {
+			test.BaselinePinned = pinnedAt != nil
+			test.BaselinePinnedAt = cloneTimePtr(pinnedAt)
+		}
+	} else {
+		previousPinned, previousAt := test.BaselinePinned, cloneTimePtr(test.BaselinePinnedAt)
+		test.BaselinePinned = pinnedAt != nil
+		test.BaselinePinnedAt = cloneTimePtr(pinnedAt)
+		if tr.testStore != nil {
+			if err := tr.saveManagedTestRecord(test); err != nil {
+				test.BaselinePinned, test.BaselinePinnedAt = previousPinned, previousAt
+				return nil, fmt.Errorf("%s: %w", errPrefix, err)
+			}
+		}
 	}
 	cloned := cloneManagedTestForReadLocked(test)
 	cloned.ComparisonBaseline = tr.buildRunComparisonBaselineLocked(test)
@@ -897,40 +967,50 @@ func cloneOperationalTestProjectionLocked(test *ManagedTest) *ManagedTest {
 		return nil
 	}
 	projection := &ManagedTest{
-		ID:                   test.ID,
-		RefKey:               test.RefKey,
-		Name:                 test.Name,
-		Status:               test.Status,
-		ApplicationID:        test.ApplicationID,
-		ReleaseID:            test.ReleaseID,
-		ScenarioID:           test.ScenarioID,
-		ScenarioAutoAssigned: test.ScenarioAutoAssigned,
-		ProjectID:            test.ProjectID,
-		FolderID:             cloneStringPtr(test.FolderID),
-		Groups:               cloneArchiveTestGroups(test.Groups),
-		Assignment:           cloneGeneratorAssignmentSettings(test.Assignment),
-		ScenarioMode:         test.ScenarioMode,
-		ResourceBaseline:     test.ResourceBaseline,
-		StartDelay:           test.StartDelay,
-		TotalVUsers:          test.TotalVUsers,
-		GeneratorShards:      cloneGeneratorShardSummaries(test.GeneratorShards),
-		Duration:             test.Duration,
-		DurationStr:          test.DurationStr,
-		CreatedAt:            test.CreatedAt,
-		ScheduledStartAt:     cloneTimePtr(test.ScheduledStartAt),
-		StartedAt:            cloneTimePtr(test.StartedAt),
-		PausedAt:             cloneTimePtr(test.PausedAt),
-		CumulativePause:      test.CumulativePause,
-		EndedAt:              cloneTimePtr(test.EndedAt),
-		CreatedBySubject:     test.CreatedBySubject,
-		CreatedByDisplayName: test.CreatedByDisplayName,
-		StartedBySubject:     test.StartedBySubject,
-		StartedByDisplayName: test.StartedByDisplayName,
-		StoppedBySubject:     test.StoppedBySubject,
-		StoppedByDisplayName: test.StoppedByDisplayName,
-		Archive:              cloneRunArchiveRecord(test.Archive),
-		ScriptID:             test.ScriptID,
-		ScriptName:           test.ScriptName,
+		ID:                    test.ID,
+		RefKey:                test.RefKey,
+		Name:                  test.Name,
+		Status:                test.Status,
+		ApplicationID:         test.ApplicationID,
+		ReleaseID:             test.ReleaseID,
+		ScenarioID:            test.ScenarioID,
+		ScenarioAutoAssigned:  test.ScenarioAutoAssigned,
+		ProjectID:             test.ProjectID,
+		FolderID:              cloneStringPtr(test.FolderID),
+		Groups:                cloneArchiveTestGroups(test.Groups),
+		Assignment:            cloneGeneratorAssignmentSettings(test.Assignment),
+		ScenarioMode:          test.ScenarioMode,
+		ResourceBaseline:      test.ResourceBaseline,
+		StartDelay:            test.StartDelay,
+		TotalVUsers:           test.TotalVUsers,
+		GeneratorShards:       cloneGeneratorShardSummaries(test.GeneratorShards),
+		Duration:              test.Duration,
+		DurationStr:           test.DurationStr,
+		CreatedAt:             test.CreatedAt,
+		ScheduledStartAt:      cloneTimePtr(test.ScheduledStartAt),
+		StartedAt:             cloneTimePtr(test.StartedAt),
+		PausedAt:              cloneTimePtr(test.PausedAt),
+		CumulativePause:       test.CumulativePause,
+		CapacityWindowStartAt: cloneTimePtr(test.CapacityWindowStartAt),
+		CapacityWindowEndAt:   cloneTimePtr(test.CapacityWindowEndAt),
+		EndedAt:               cloneTimePtr(test.EndedAt),
+		executionSlot:         test.executionSlot,
+		placementState:        test.placementState,
+		intendedSlot:          test.intendedSlot,
+		grantSlot:             test.grantSlot,
+		grantOwnerID:          test.grantOwnerID,
+		grantGeneration:       test.grantGeneration,
+		grantID:               test.grantID,
+		reservedVUsers:        test.reservedVUsers,
+		CreatedBySubject:      test.CreatedBySubject,
+		CreatedByDisplayName:  test.CreatedByDisplayName,
+		StartedBySubject:      test.StartedBySubject,
+		StartedByDisplayName:  test.StartedByDisplayName,
+		StoppedBySubject:      test.StoppedBySubject,
+		StoppedByDisplayName:  test.StoppedByDisplayName,
+		Archive:               cloneRunArchiveRecord(test.Archive),
+		ScriptID:              test.ScriptID,
+		ScriptName:            test.ScriptName,
 	}
 	for index := range projection.Groups {
 		// cloneArchiveTestGroups preserves the complete public run-calendar
@@ -1507,23 +1587,62 @@ func (tr *TestRunner) MoveTest(id string, folderID *string) bool {
 }
 
 func (tr *TestRunner) MoveTestDurable(id string, folderID *string) (bool, error) {
+	tr.refreshTestsForHARead()
 	tr.mu.Lock()
-	defer tr.mu.Unlock()
-	id = tr.resolveRefKeyLocked(id)
-	test, ok := tr.tests[id]
+	resolvedID := tr.resolveRefKeyLocked(id)
+	test, ok := tr.tests[resolvedID]
 	if !ok {
+		tr.mu.Unlock()
 		return false, nil
 	}
-	if tr.testStore != nil {
-		// tr.mu is held across this store call, so publish it to the panic
-		// backstop's in-flight gauge (see trackDurableWrite).
+	if tr.leadership != nil && tr.runnerExecutionSlot() != 0 {
+		tr.mu.Unlock()
+		return false, storage.ErrMoveActiveWorkerTest
+	}
+	ps := managedTestEffectivePlacementState(test)
+	if ps == "granted" || (test.executionSlot != 0 && ps == "in_window") {
+		tr.mu.Unlock()
+		return false, storage.ErrMoveActiveWorkerTest
+	}
+	durableFence := tr.durableExecutionFence
+	leaseName := tr.executionLeaseName()
+	tr.mu.Unlock()
+
+	if durableFence {
+		fencedStore, ok := tr.testStore.(fencedTestMovePersistence)
+		if !ok {
+			return false, fmt.Errorf("test persistence does not support execution-lease-fenced move")
+		}
+		leaseOwnerID, leaseErr := tr.requireCurrentExecutionFenceToken()
+		if leaseErr != nil {
+			return false, leaseErr
+		}
+		var held bool
 		if err := tr.trackDurableWrite(func() error {
-			return tr.testStore.MoveTest(id, folderID)
+			var moveErr error
+			held, moveErr = fencedStore.MoveTestIfLeaseHeld(resolvedID, folderID, leaseName, leaseOwnerID)
+			return moveErr
+		}); err != nil {
+			return false, err
+		}
+		if !held {
+			if !tr.durableExecutionLeaseStillHeld(leaseName, leaseOwnerID) {
+				return false, errNotExecutionLeader
+			}
+			return false, errWrongExecutionSlot
+		}
+	} else if tr.testStore != nil {
+		if err := tr.trackDurableWrite(func() error {
+			return tr.testStore.MoveTest(resolvedID, folderID)
 		}); err != nil {
 			return false, err
 		}
 	}
-	test.FolderID = folderID
+	tr.mu.Lock()
+	if cur := tr.tests[resolvedID]; cur != nil {
+		cur.FolderID = cloneStringPtr(folderID)
+	}
+	tr.mu.Unlock()
 	return true, nil
 }
 
@@ -1816,26 +1935,38 @@ type testSlotDeletePreflightStore interface {
 	CheckTestDeletionAllowedForSlot(id string, slot int) (storage.LeaseFencedDeleteResult, error)
 }
 
+var errTestCurrentlyActive = errors.New("test is currently active")
+
 func (tr *TestRunner) checkTestDeletionAllowedBeforeExternalSync(test *ManagedTest) error {
 	if tr == nil || test == nil {
 		return nil
 	}
-	if tr.leadership != nil && test.executionSlot != tr.runnerExecutionSlot() && (tr.runnerExecutionSlot() != 0 || !isTerminalTestStatus(test.Status)) {
-		return fmt.Errorf("%w: test %s belongs to execution slot %d", errWrongExecutionSlot, test.ID, test.executionSlot)
+	ownSlot := tr.runnerExecutionSlot()
+	ownerSlot := managedTestEffectiveOwnerSlot(test)
+	if tr.leadership != nil && ownerSlot != ownSlot && (ownSlot != 0 || !isTerminalTestStatus(test.Status)) {
+		return fmt.Errorf("%w: test %s belongs to execution slot %d", errWrongExecutionSlot, test.ID, ownerSlot)
 	}
-	if tr.leadership != nil && tr.runnerExecutionSlot() == 0 && test.executionSlot > 0 {
+	if managedTestDeletionBlocked(test) {
+		return nil
+	}
+	if tr.leadership != nil && ((ownSlot == 0 && (test.executionSlot > 0 || managedTestEffectivePlacementState(test) == "in_window")) || (ownSlot > 0 && test.executionSlot == ownSlot)) {
 		if checker, ok := tr.testStore.(testSlotDeletePreflightStore); ok && checker != nil {
 			var res storage.LeaseFencedDeleteResult
 			err := tr.trackDurableWrite(func() error {
 				var checkErr error
-				res, checkErr = checker.CheckTestDeletionAllowedForSlot(test.ID, 0)
+				res, checkErr = checker.CheckTestDeletionAllowedForSlot(test.ID, ownSlot)
 				return checkErr
 			})
 			if err != nil {
 				return err
 			}
 			switch res {
-			case storage.LeaseFencedDeleteActive, storage.LeaseFencedDeleteFenced:
+			case storage.LeaseFencedDeleteFenced:
+				return fmt.Errorf("%w: test %s is active or has unfinished work on execution slot %d", errWrongExecutionSlot, test.ID, test.executionSlot)
+			case storage.LeaseFencedDeleteActive:
+				if ownSlot > 0 || test.executionSlot == 0 {
+					return errTestCurrentlyActive
+				}
 				return fmt.Errorf("%w: test %s is active or has unfinished work on execution slot %d", errWrongExecutionSlot, test.ID, test.executionSlot)
 			}
 		}
@@ -1851,6 +1982,7 @@ func (tr *TestRunner) canSyncExternalBeforeDelete(test *ManagedTest) bool {
 }
 
 func (tr *TestRunner) deleteTestDurable(id string) (bool, deletedTestRuntimeSecrets, error) {
+	tr.refreshTestsForHARead()
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 	id = tr.resolveRefKeyLocked(id)
@@ -1858,8 +1990,10 @@ func (tr *TestRunner) deleteTestDurable(id string) (bool, deletedTestRuntimeSecr
 	if !ok {
 		return false, deletedTestRuntimeSecrets{}, nil
 	}
-	if tr.leadership != nil && test.executionSlot != tr.runnerExecutionSlot() && (tr.runnerExecutionSlot() != 0 || !isTerminalTestStatus(test.Status)) {
-		return false, deletedTestRuntimeSecrets{}, fmt.Errorf("%w: test %s is assigned to execution slot %d", errWrongExecutionSlot, test.ID, test.executionSlot)
+	ownSlot := tr.runnerExecutionSlot()
+	ownerSlot := managedTestEffectiveOwnerSlot(test)
+	if tr.leadership != nil && ownerSlot != ownSlot && (ownSlot != 0 || !isTerminalTestStatus(test.Status)) {
+		return false, deletedTestRuntimeSecrets{}, fmt.Errorf("%w: test %s is assigned to execution slot %d", errWrongExecutionSlot, test.ID, ownerSlot)
 	}
 	if managedTestDeletionBlocked(test) {
 		return false, deletedTestRuntimeSecrets{}, nil // Can't delete active tests
