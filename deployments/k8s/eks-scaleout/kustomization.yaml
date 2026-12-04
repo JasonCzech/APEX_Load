@@ -51,6 +51,13 @@ patches:
       - op: replace
         path: /spec/rules/0/http/paths
         value:
+          - path: /api/v1/generator-gateway
+            pathType: Prefix
+            backend:
+              service:
+                name: apexload-controller-active
+                port:
+                  name: http
           - path: /
             pathType: Prefix
             backend:

@@ -263,7 +263,7 @@ var routeClassificationTable = map[string]routeClassSpec{
 	"POST /api/v1/script-debug/sessions/{session_id}/save":                {Class: routeClassSessionOwner, AuthProfile: routeAuthSpecialized},
 	"POST /api/v1/script-debug/sessions/{session_id}/step":                {Class: routeClassSessionOwner, AuthProfile: routeAuthSpecialized},
 	"POST /api/v1/script-debug/sessions/{session_id}/stop":                {Class: routeClassSessionOwner, AuthProfile: routeAuthSpecialized},
-	"POST /api/v1/scripts/browser-to-http/preview":                        {Class: routeClassSessionOwner, AuthProfile: routeAuthGeneric, PeeksReplaySessionID: true},
+	"POST /api/v1/scripts/browser-to-http/preview":                        {Class: routeClassSessionOwner, AuthProfile: routeAuthGeneric, PeeksReplaySessionID: true, RetainedReadLocalFallback: true},
 	"POST /api/v1/scripts/{id}/diagnose-replay":                           {Class: routeClassSessionOwner, AuthProfile: routeAuthGeneric, PeeksReplaySessionID: true},
 	"POST /api/v1/support/requests":                                       {Class: routeClassSessionOwner, AuthProfile: routeAuthGeneric, PeeksReplaySessionID: true},
 }

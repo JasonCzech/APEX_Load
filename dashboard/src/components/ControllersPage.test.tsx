@@ -63,7 +63,7 @@ describe('ControllersPage', () => {
             state: 'accepting',
             wrapping_key_status: 'healthy',
             load_score: 0.24,
-            load_components: { hosted_sessions: 1, active_metric_streams: 2 },
+            load_components: { sessions: 0.25, metric_streams: 0.5, websocket_clients: 0.1 },
             started_at: '2026-12-03T17:00:00Z',
             heartbeat_at: '2026-12-03T17:59:58Z',
             expires_at: '2026-12-03T18:00:18Z',
@@ -77,7 +77,7 @@ describe('ControllersPage', () => {
             state: 'saturated',
             wrapping_key_status: 'healthy',
             load_score: 0.87,
-            load_components: { hosted_sessions: 4 },
+            load_components: { sessions: 0.9 },
             started_at: '2026-12-03T17:01:00Z',
             heartbeat_at: '2026-12-03T17:59:59Z',
             expires_at: '2026-12-03T18:00:19Z',
@@ -130,6 +130,8 @@ describe('ControllersPage', () => {
     expect(text).toContain('Standby')
     expect(text).toContain('24%')
     expect(text).toContain('87%')
+    expect(text).toContain('sessions: 25% · streams: 50% · ws: 10%')
+    expect(text).toContain('sessions: 90%')
     expect(text).toContain('—')
     expect(text).toMatch(/3 live controllers \(1 primary, 1 worker, 1 standby, 1 saturated\)/i)
 

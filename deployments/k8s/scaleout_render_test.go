@@ -169,10 +169,28 @@ func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas i
 			if len(doc.Spec.Rules) == 0 || len(doc.Spec.Rules[0].HTTP.Paths) == 0 {
 				t.Fatal("Ingress has no HTTP paths")
 			}
+			sawGeneratorGateway := false
+			sawRootCatchAll := false
 			for _, p := range doc.Spec.Rules[0].HTTP.Paths {
+				if p.Path == "/api/v1/generator-gateway" {
+					if sawRootCatchAll {
+						t.Fatal("scale-out Ingress places / before /api/v1/generator-gateway")
+					}
+					if p.Backend.Service.Name != "apexload-controller-active" {
+						t.Fatalf("scale-out Ingress path %q routes to %q, want apexload-controller-active", p.Path, p.Backend.Service.Name)
+					}
+					sawGeneratorGateway = true
+					continue
+				}
+				if p.Path == "/" {
+					sawRootCatchAll = true
+				}
 				if p.Backend.Service.Name != "apexload-controller" {
 					t.Fatalf("scale-out Ingress path %q routes to %q, want apexload-controller", p.Path, p.Backend.Service.Name)
 				}
+			}
+			if !sawGeneratorGateway {
+				t.Fatal("scale-out Ingress missing /api/v1/generator-gateway route to apexload-controller-active")
 			}
 		case doc.Kind == "NetworkPolicy" && doc.Metadata.Name == "apexload-controller-ingress":
 			sawNetworkPolicy = true

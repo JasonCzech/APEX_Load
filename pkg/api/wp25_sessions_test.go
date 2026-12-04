@@ -717,6 +717,158 @@ func TestWP25HostLossRetainedFallbackSweepCapsAndRecorderPinning(t *testing.T) {
 		}
 	}
 
+	// Finding #6: unauthorized HAR export on a dead worker session must return 404 (not 403 or 410),
+	// while an authorized editor receives 410 session_host_lost.
+	harViewerReq, _ := http.NewRequest(http.MethodGet, standby.http.URL+"/api/v1/script-debug/sessions/"+workerSID+"/export?format=har", nil)
+	harViewerReq.Header.Set("X-Auth-User", "viewer@example.com")
+	harViewerResp, err := http.DefaultClient.Do(harViewerReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = harViewerResp.Body.Close()
+	if harViewerResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("viewer dead-worker HAR export = %d, want 404 (masked)", harViewerResp.StatusCode)
+	}
+	harEdReq, _ := http.NewRequest(http.MethodGet, standby.http.URL+"/api/v1/script-debug/sessions/"+workerSID+"/export?format=har", nil)
+	harEdReq.Header.Set("X-Auth-User", "editor@example.com")
+	harEdResp, err := http.DefaultClient.Do(harEdReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	harEdBody, _ := io.ReadAll(harEdResp.Body)
+	_ = harEdResp.Body.Close()
+	if harEdResp.StatusCode != http.StatusGone || !strings.Contains(string(harEdBody), `"session_host_lost"`) {
+		t.Fatalf("editor dead-worker HAR export = %d %s, want 410 session_host_lost", harEdResp.StatusCode, harEdBody)
+	}
+
+	// Finding #2: /browser-recorder/sessions/{id}/storage-state requires browserRecordingSessionEditAuth (editor+);
+	// a viewer must receive 403 while an editor receives 410 session_host_lost.
+	const deadRecSID = "wp25-dead-rec-storage"
+	if res, lErr := store.TryAcquireReplaySessionLeaseWithSlot(context.Background(), deadRecSID, "dead-rec-owner", projectID, time.Minute, maxReplaySessionReservations, maxReplaySessionReservationsPerProject, 1, wantWorkerOwner); lErr != nil || res != storage.ReplaySessionLeaseAcquired {
+		t.Fatalf("seed dead browser recorder lease = (%v, %v), want Acquired", res, lErr)
+	}
+	ssViewerReq, _ := http.NewRequest(http.MethodGet, standby.http.URL+"/api/v1/browser-recorder/sessions/"+deadRecSID+"/storage-state", nil)
+	ssViewerReq.Header.Set("X-Auth-User", "viewer@example.com")
+	ssViewerResp, err := http.DefaultClient.Do(ssViewerReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ssViewerResp.Body.Close()
+	if ssViewerResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("viewer dead-worker recorder storage-state = %d, want 403", ssViewerResp.StatusCode)
+	}
+	ssEdReq, _ := http.NewRequest(http.MethodGet, standby.http.URL+"/api/v1/browser-recorder/sessions/"+deadRecSID+"/storage-state", nil)
+	ssEdReq.Header.Set("X-Auth-User", "editor@example.com")
+	ssEdResp, err := http.DefaultClient.Do(ssEdReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ssEdBody, _ := io.ReadAll(ssEdResp.Body)
+	_ = ssEdResp.Body.Close()
+	if ssEdResp.StatusCode != http.StatusGone || !strings.Contains(string(ssEdBody), `"session_host_lost"`) {
+		t.Fatalf("editor dead-worker recorder storage-state = %d %s, want 410 session_host_lost", ssEdResp.StatusCode, ssEdBody)
+	}
+	if _, relErr := store.ReleaseReplaySessionLease(context.Background(), deadRecSID, "dead-rec-owner", projectID); relErr != nil {
+		t.Fatalf("release dead recorder lease: %v", relErr)
+	}
+
+	// Finding #3: POST /api/v1/support/requests must fall back locally on dead-worker replay_session_id
+	// (no 410 block and no cross-project 410/403 oracle).
+	supportBody := fmt.Sprintf(`{"title":"Need help","description":"Worker died","category":"bug","replay_session_id":%q}`, workerSID)
+	supportSpec, _ := classifyRoute("POST", "/api/v1/support/requests")
+	supportProbeReq, _ := http.NewRequest(http.MethodPost, standby.http.URL+"/api/v1/support/requests", strings.NewReader(supportBody))
+	supportTarget := standby.srv.resolveSessionOwnerTarget(context.Background(), withPeekedReplaySessionID(supportProbeReq, workerSID), supportSpec, true)
+	if !supportTarget.Local || supportTarget.SessionHostLost {
+		t.Fatalf("support/requests dead-worker target = %+v, want Local=true SessionHostLost=false", supportTarget)
+	}
+	supportHTTPReq, _ := http.NewRequest(http.MethodPost, standby.http.URL+"/api/v1/support/requests", strings.NewReader(supportBody))
+	supportHTTPReq.Header.Set("Content-Type", "application/json")
+	supportHTTPReq.Header.Set("X-Auth-User", "editor@example.com")
+	supportHTTPResp, err := http.DefaultClient.Do(supportHTTPReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = supportHTTPResp.Body.Close()
+	if supportHTTPResp.StatusCode == http.StatusGone || supportHTTPResp.StatusCode == http.StatusForbidden {
+		t.Fatalf("POST support/requests dead-worker status = %d, must not return 410 or 403", supportHTTPResp.StatusCode)
+	}
+
+	// Finding #4: PeeksReplaySessionID routes authorize against the request/script project, never the
+	// leaked session's project, and cross-project dead session IDs behave identically to nonexistent ones.
+	const otherProjectID = "proj-wp25-other"
+	now := time.Now().UTC()
+	if err := store.SaveProject(&storage.Project{ID: otherProjectID, Name: "Other WP25 Project", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatalf("SaveProject(other): %v", err)
+	}
+	if err := store.SaveUser(&storage.User{ID: "u-wp25-other-ed", Subject: "other-editor@example.com", DisplayName: "other-editor", Email: "other-editor@example.com", Active: true, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatalf("SaveUser(other): %v", err)
+	}
+	if err := store.SaveUserRoleBinding(&storage.UserRoleBinding{ID: "bind-wp25-other-ed", UserID: "u-wp25-other-ed", ScopeType: "project", ScopeID: otherProjectID, Role: RoleEditor, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatalf("SaveUserRoleBinding(other): %v", err)
+	}
+	saveScriptForProj := func(id, proj string) *StoredScript {
+		stored, sErr := primary.srv.runner.StoreScriptDurable(&dsl.Script{
+			ID:        id,
+			Name:      id,
+			Version:   "1.0.0",
+			Protocol:  "http",
+			ProjectID: proj,
+			Config:    dsl.ScriptConfig{BaseURL: targetSrv.URL},
+			Actions:   []dsl.Action{{Name: "one", Type: "request", Method: "GET", Target: "/one"}},
+		})
+		if sErr != nil {
+			t.Fatalf("StoreScriptDurable(%s): %v", id, sErr)
+		}
+		standby.srv.runner.mu.Lock()
+		standby.srv.runner.scripts[stored.ID] = stored
+		standby.srv.runner.mu.Unlock()
+		return stored
+	}
+	sameScript := saveScriptForProj("wp25-sec-same-script", projectID)
+	otherScript := saveScriptForProj("wp25-sec-other-script", otherProjectID)
+
+	doPeekReq := func(subject, urlStr, body string) (int, string) {
+		req, _ := http.NewRequest(http.MethodPost, urlStr, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Auth-User", subject)
+		resp, reqErr := http.DefaultClient.Do(req)
+		if reqErr != nil {
+			t.Fatal(reqErr)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp.StatusCode, string(raw)
+	}
+
+	diagWorkerBody := fmt.Sprintf(`{"replay_session_id":%q}`, workerSID)
+	diagMissingBody := `{"replay_session_id":"nonexistent-wp25-session"}`
+	if stCross, rawCross := doPeekReq("other-editor@example.com", standby.http.URL+"/api/v1/scripts/"+otherScript.ID+"/diagnose-replay", diagWorkerBody); stCross != http.StatusNotFound {
+		t.Fatalf("cross-project diagnose-replay on dead session = %d %s, want 404 (no 403/410 oracle)", stCross, rawCross)
+	} else if stMiss, _ := doPeekReq("other-editor@example.com", standby.http.URL+"/api/v1/scripts/"+otherScript.ID+"/diagnose-replay", diagMissingBody); stCross != stMiss {
+		t.Fatalf("cross-project diagnose-replay status=%d differed from nonexistent=%d", stCross, stMiss)
+	}
+	if stViewer, _ := doPeekReq("viewer@example.com", standby.http.URL+"/api/v1/scripts/"+sameScript.ID+"/diagnose-replay", diagWorkerBody); stViewer != http.StatusForbidden {
+		t.Fatalf("same-project viewer diagnose-replay = %d, want 403", stViewer)
+	}
+	if stEd, rawEd := doPeekReq("editor@example.com", standby.http.URL+"/api/v1/scripts/"+sameScript.ID+"/diagnose-replay", diagWorkerBody); stEd != http.StatusGone || !strings.Contains(rawEd, `"session_host_lost"`) {
+		t.Fatalf("same-project editor diagnose-replay = %d %s, want 410 session_host_lost", stEd, rawEd)
+	}
+
+	previewCrossBody := fmt.Sprintf(`{"project_id":%q,"replay_session_id":%q}`, otherProjectID, workerSID)
+	previewMissingBody := fmt.Sprintf(`{"project_id":%q,"replay_session_id":"nonexistent-wp25-session"}`, otherProjectID)
+	previewSameBody := fmt.Sprintf(`{"project_id":%q,"replay_session_id":%q}`, projectID, workerSID)
+	if stCross, rawCross := doPeekReq("other-editor@example.com", standby.http.URL+"/api/v1/scripts/browser-to-http/preview", previewCrossBody); stCross != http.StatusBadRequest {
+		t.Fatalf("cross-project browser-to-http/preview on dead session = %d %s, want 400 (no 403/410 oracle)", stCross, rawCross)
+	} else if stMiss, _ := doPeekReq("other-editor@example.com", standby.http.URL+"/api/v1/scripts/browser-to-http/preview", previewMissingBody); stCross != stMiss {
+		t.Fatalf("cross-project browser-to-http/preview status=%d differed from nonexistent=%d", stCross, stMiss)
+	}
+	if stViewer, _ := doPeekReq("viewer@example.com", standby.http.URL+"/api/v1/scripts/browser-to-http/preview", previewSameBody); stViewer != http.StatusForbidden {
+		t.Fatalf("same-project viewer browser-to-http/preview = %d, want 403", stViewer)
+	}
+	if stEd, rawEd := doPeekReq("editor@example.com", standby.http.URL+"/api/v1/scripts/browser-to-http/preview", previewSameBody); stEd != http.StatusGone || !strings.Contains(rawEd, `"session_host_lost"`) {
+		t.Fatalf("same-project editor browser-to-http/preview = %d %s, want 410 session_host_lost", stEd, rawEd)
+	}
+
 	// Primary's dead-slot sweep frees dead worker's session ID while leaving primary's live session untouched.
 	swept, sweepErr := primary.srv.sweepDeadSlotReplaySessionLeases(context.Background())
 	if sweepErr != nil || swept != 1 {

@@ -590,6 +590,9 @@ func (s *Server) resolveSessionOwnerTarget(ctx context.Context, r *http.Request,
 	if hostAlive {
 		return s.resolveTargetForSlot(ctx, info.ExecutionSlot, false, false, forceFresh)
 	}
+	if r != nil && r.URL != nil && r.URL.Path == "/api/v1/support/requests" {
+		return slotOwnerTarget{Local: true, ControllerID: s.controllerID, Slot: info.ExecutionSlot}
+	}
 
 	if spec.RetainedReadLocalFallback {
 		if info.State == "retained" {
@@ -615,7 +618,7 @@ func writeSessionHostLost(w http.ResponseWriter) {
 	})
 }
 
-func (s *Server) handleSessionHostLost(w http.ResponseWriter, r *http.Request, method, path string, spec routeClassSpec, projectID string) {
+func (s *Server) handleSessionHostLost(w http.ResponseWriter, r *http.Request, method, path string, spec routeClassSpec, projectID string, next http.Handler) {
 	lostHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeSessionHostLost(w)
 	})
@@ -629,7 +632,11 @@ func (s *Server) handleSessionHostLost(w http.ResponseWriter, r *http.Request, m
 	}
 	switch {
 	case strings.HasPrefix(path, "/api/v1/script-debug/sessions/") || strings.HasPrefix(path, "/api/v1/replay/sessions/"):
-		s.specializedProjectScopedAuth("scriptDebugSessionViewAuth", lookup, "", withDebugAuthSettings(s.debugHTTPAuthSettings))(lostHandler).ServeHTTP(w, r)
+		h := s.specializedProjectScopedAuth("scriptDebugSessionViewAuth", lookup, "", withDebugAuthSettings(s.debugHTTPAuthSettings))(lostHandler)
+		if method == http.MethodGet && strings.HasSuffix(path, "/export") {
+			h = hideHARAccessDenials(h)
+		}
+		h.ServeHTTP(w, r)
 	case strings.HasPrefix(path, "/api/v1/browser-replay/sessions/"):
 		profile := "browserReplaySessionEditAuth"
 		if method == http.MethodGet && !strings.HasSuffix(path, "/har") && !strings.HasSuffix(path, "/evidence") {
@@ -638,10 +645,46 @@ func (s *Server) handleSessionHostLost(w http.ResponseWriter, r *http.Request, m
 		s.specializedProjectScopedAuth(profile, lookup, "")(lostHandler).ServeHTTP(w, r)
 	case strings.HasPrefix(path, "/api/v1/browser-recorder/sessions/"):
 		profile := "browserRecordingSessionEditAuth"
-		if method == http.MethodGet {
+		if method == http.MethodGet && !strings.HasSuffix(path, "/storage-state") {
 			profile = "browserRecordingSessionViewAuth"
 		}
 		s.specializedProjectScopedAuth(profile, lookup, "script_builder.browser_recording")(lostHandler).ServeHTTP(w, r)
+	case path == "/api/v1/scripts/browser-to-http/preview" || (strings.HasPrefix(path, "/api/v1/scripts/") && strings.HasSuffix(path, "/diagnose-replay")):
+		requestLookup := resolveScriptProjectID
+		if path == "/api/v1/scripts/browser-to-http/preview" {
+			requestLookup = resolveBrowserToHTTPPreviewProjectID
+		}
+		reqProjectID, lookupStatus, _ := requestLookup(r, s.store)
+		if r.GetBody != nil {
+			if fresh, err := r.GetBody(); err == nil {
+				if r.Body != nil {
+					_ = r.Body.Close()
+				}
+				r.Body = fresh
+			}
+		}
+		if lookupStatus != 0 || normalizeProjectID(reqProjectID) != normalizedProject {
+			if next != nil {
+				next.ServeHTTP(w, r)
+				return
+			}
+			writeError(w, http.StatusNotFound, "script not found")
+			return
+		}
+		base := projectScopedAuthMiddleware(
+			s.authSettingsForRequest,
+			s.store,
+			s.cache,
+			[]string{RoleEditor, RoleProjectAdmin, RoleSystemAdmin},
+			[]string{RoleEditor, RoleProjectAdmin},
+			func(req *http.Request) (string, int, string) {
+				return requestLookup(req, s.store)
+			},
+			withAuthAuditRecorder(s),
+			withLocalAuthGeneration(s.activeLocalAuthGeneration),
+			withRateLimitFallback(s.allowLocalRateLimit),
+		)
+		s.projectMutationCoordinatedAuth(base)(lostHandler).ServeHTTP(w, r)
 	case path == "/api/v1/support/requests":
 		baseAuth := authMiddleware(s.authSettingsForRequest, s.store, s.cache, withAuthAuditRecorder(s), withLocalAuthGeneration(s.activeLocalAuthGeneration), withDebugAuthSettings(s.debugHTTPAuthSettings), withRateLimitFallback(s.allowLocalRateLimit))
 		s.projectMutationCoordinatedAuth(baseAuth)(lostHandler).ServeHTTP(w, r)
@@ -1088,7 +1131,7 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 			}
 			target := s.resolveRouteOwnerTarget(r.Context(), r, spec, true)
 			if target.SessionHostLost {
-				s.handleSessionHostLost(w, r, method, path, spec, target.SessionProjectID)
+				s.handleSessionHostLost(w, r, method, path, spec, target.SessionProjectID, next)
 				return
 			}
 			if target.Unavailable {
@@ -1122,7 +1165,7 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 		preAttemptHeaders := w.Header().Clone()
 		resolveAndExecute := func(target slotOwnerTarget, forceLocalDirect bool) (mismatch bool, done bool) {
 			if target.SessionHostLost {
-				s.handleSessionHostLost(w, r, method, path, spec, target.SessionProjectID)
+				s.handleSessionHostLost(w, r, method, path, spec, target.SessionProjectID, next)
 				return false, true
 			}
 			if target.Unavailable {

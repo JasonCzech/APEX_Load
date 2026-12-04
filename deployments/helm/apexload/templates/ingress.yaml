@@ -172,7 +172,7 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: {{ $activeOrAnyService }}
+                name: apexload-controller-active
                 port:
                   name: http
           # Replay/debug progress is broadcast from the owning controller's

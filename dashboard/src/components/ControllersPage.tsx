@@ -24,14 +24,14 @@ function controllerLoadSummary(inst: ControllerInstanceView): string {
   const parts: string[] = []
   const components = inst.load_components
   if (components) {
-    if (typeof components.hosted_sessions === 'number') {
-      parts.push(`sessions: ${Math.round(components.hosted_sessions)}`)
+    if (typeof components.sessions === 'number') {
+      parts.push(`sessions: ${controllerLoadScoreLabel(components.sessions)}`)
     }
-    if (typeof components.active_metric_streams === 'number') {
-      parts.push(`streams: ${Math.round(components.active_metric_streams)}`)
+    if (typeof components.metric_streams === 'number') {
+      parts.push(`streams: ${controllerLoadScoreLabel(components.metric_streams)}`)
     }
     if (typeof components.websocket_clients === 'number') {
-      parts.push(`ws: ${Math.round(components.websocket_clients)}`)
+      parts.push(`ws: ${controllerLoadScoreLabel(components.websocket_clients)}`)
     }
   }
   return parts.length > 0 ? parts.join(' · ') : '—'
