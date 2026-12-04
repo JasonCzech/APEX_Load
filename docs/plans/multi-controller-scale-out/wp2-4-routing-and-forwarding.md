@@ -156,8 +156,8 @@ Whenever `hop == 0` determines a request must be **forwarded** to another pod (O
     where `lenPrefixed(s) = fmt.Sprintf("%d:%s\n", len(s), s)`.
 - **Key Ring Hot-Reload & Scheme Config (`C2`, `M-R2-3`)**:
   - Add `PeerScheme string` (`""`, `"http"`, `"https"`, from `APEXLOAD_CONTROLLER_PEER_SCHEME`) to `config.ControllerScaleOutConfig` (`pkg/config/scaleout.go`), wired via `cmd/controller/main.go` -> `api.ServerConfig`.
-  - Add `listenerTLS atomic.Bool` on `Server` as forward-wiring (`false` today since `server.go:2052` binds plain TCP HTTP). Peer scheme defaults to `cfg.ScaleOutPeerScheme`, else `"https"` if `s.listenerTLS.Load()`, else `"http"`. If `PeerScheme=https` is explicitly configured in-cluster, internal peer certificates must carry the pod IP SAN matching `controller_instances.internal_addr` (plus optional system trust roots / `APEXLOAD_CONTROLLER_PEER_CA_FILE` when configured).
-  - `peerKeyRingStore`: stats `PeerKeyFile` (throttled `1s` or immediately on HMAC miss) and reloads `Active` + `Previous` cleanly via `config.ReadPeerKeyRingFile`, retaining previous valid ring on transient atomic-rename read errors.
+  - Peer scheme defaults to `cfg.ScaleOutPeerScheme` (`APEXLOAD_CONTROLLER_PEER_SCHEME`), else `"http"`. If `PeerScheme=https` is explicitly configured in-cluster, internal peer certificates must carry the pod IP SAN matching `controller_instances.internal_addr` (plus optional system trust roots / `APEXLOAD_CONTROLLER_PEER_CA_FILE` when configured).
+  - `peerKeyRingStore`: stats `PeerKeyFile` (throttled `1s` on normal lookups and `1s` on HMAC-miss `forceReload`) and reloads `Active` + `Previous` cleanly via `config.ReadPeerKeyRingFile`, retaining previous valid ring on transient atomic-rename read errors (while accepting unrotated peers stamping `keyID=active` with `ring.Previous`).
 
 ---
 

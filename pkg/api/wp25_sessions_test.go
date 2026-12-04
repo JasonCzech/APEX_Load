@@ -822,8 +822,27 @@ func TestWP25HostLossRetainedFallbackSweepCapsAndRecorderPinning(t *testing.T) {
 			t.Fatalf("%s %s on retained non-durable dead session = %d %s, want 410 session_host_lost", tc.method, tc.path, resp.StatusCode, raw)
 		}
 	}
-	if _, relErr := store.ReleaseReplaySessionLease(context.Background(), deadRecSID, "dead-rec-owner", projectID); relErr != nil {
-		t.Fatalf("release dead recorder lease: %v", relErr)
+	if released, relErr := store.ReleaseRetainedReplaySessionLease(context.Background(), deadRecSID, "dead-rec-owner", projectID); relErr != nil || !released {
+		t.Fatalf("release dead retained recorder lease = (%v, %v), want (true, nil)", released, relErr)
+	}
+
+	// Finding #1 (Round 4): transient GetReplayArtifactReceipt errors on a retained dead-worker
+	// session return retryable 503 (never 410 or 404).
+	if standby.srv.replayArtifacts != nil {
+		origReceiptStore := standby.srv.replayArtifacts.store
+		standby.srv.replayArtifacts.store = &unavailableArtifactReceiptTestStore{replayArtifactRuntimeStore: origReceiptStore}
+		standby.srv.invalidateSlotPeerCache(1)
+		artReq, _ := http.NewRequest(http.MethodGet, standby.http.URL+"/api/v1/browser-replay/sessions/wp25-retained-br", nil)
+		artReq.Header.Set("X-Auth-User", "viewer@example.com")
+		artResp, artErr := http.DefaultClient.Do(artReq)
+		standby.srv.replayArtifacts.store = origReceiptStore
+		if artErr != nil {
+			t.Fatal(artErr)
+		}
+		_ = artResp.Body.Close()
+		if artResp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("transient GetReplayArtifactReceipt error = %d, want 503", artResp.StatusCode)
+		}
 	}
 
 	// Finding #3: POST /api/v1/support/requests must fall back locally on dead-worker replay_session_id
@@ -999,4 +1018,12 @@ type unavailableSchedulerLeaseTestStore struct {
 
 func (s *unavailableSchedulerLeaseTestStore) SchedulerLeaseStateContext(_ context.Context, _ string) (storage.SchedulerLeaseState, bool, error) {
 	return storage.SchedulerLeaseState{}, false, errors.New("simulated database timeout")
+}
+
+type unavailableArtifactReceiptTestStore struct {
+	replayArtifactRuntimeStore
+}
+
+func (s *unavailableArtifactReceiptTestStore) GetReplayArtifactReceipt(_ context.Context, _, _ string) (*storage.ReplayArtifactReceipt, error) {
+	return nil, errors.New("simulated artifact receipt timeout")
 }
