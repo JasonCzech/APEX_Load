@@ -31,7 +31,7 @@ const (
 	slotPeerCacheTTL                  = time.Second
 	forwardedPeerWriteMinWindow       = 5*time.Minute + 15*time.Second
 	internalCommandMaxBodyBytes       = 64 << 10
-	executeStartGrantMaxResponseBytes = 256 << 10
+	executeStartGrantMaxResponseBytes = 4 << 20
 )
 
 var (
@@ -88,6 +88,8 @@ func writeControlSlotOrLeaderErrorForTest(w http.ResponseWriter, tr *TestRunner,
 	switch {
 	case errors.Is(err, errNotExecutionLeader):
 		writeNotExecutionLeader(w, "", err)
+	case errors.Is(err, errPrimaryControllerUnavailable):
+		writeScaleOutUnavailable(w, true, "", 0, err.Error())
 	case errors.Is(err, errWrongExecutionSlot), errors.Is(err, errPrimarySlotRequired):
 		if slotMismatchShouldStampHeader(tr, testStatus) {
 			writeOwnerSlotMismatchConflict(w, err.Error())
@@ -1302,6 +1304,14 @@ func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Reques
 			"ok":            true,
 			"controller_id": s.controllerID,
 		})
+	case "reserve-run-quota":
+		s.handleInternalReserveRunQuota(w, r)
+	case "release-run-quota":
+		s.handleInternalReleaseRunQuota(w, r)
+	case "promotion-wake":
+		s.handleInternalPromotionWake(w, r)
+	case "stop-test":
+		s.handleInternalStopTest(w, r)
 	default:
 		writeError(w, http.StatusNotFound, "unknown internal peer command")
 	}

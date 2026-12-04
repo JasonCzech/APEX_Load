@@ -3571,10 +3571,16 @@ func (tr *TestRunner) ScaleVUsersWithOptions(id string, groupName string, target
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
 	}
+	unlockScaleQuota := tr.lockTestScaleQuota(id)
+	defer unlockScaleQuota()
+	return tr.scaleVUsersWithOptionsLockedScaleQuota(id, groupName, targetVUsers, opts)
+}
+
+func (tr *TestRunner) scaleVUsersWithOptionsLockedScaleQuota(id string, groupName string, targetVUsers int, opts ScaleVUsersOptions) error {
 	if opts.RampDuration <= 0 {
-		return tr.scaleVUsersNow(id, groupName, targetVUsers, true)
+		return tr.scaleVUsersNowLockedScaleQuota(id, groupName, targetVUsers, true)
 	}
-	return tr.scheduleVUserScaleRamp(id, groupName, targetVUsers, opts.RampDuration)
+	return tr.scheduleVUserScaleRampLockedScaleQuota(id, groupName, targetVUsers, opts.RampDuration)
 }
 
 func (tr *TestRunner) UpdateGoalTargetTPS(id string, groupName string, targetTPS float64) (*GoalTargetUpdate, error) {
@@ -3742,11 +3748,23 @@ func (tr *TestRunner) updateGoalTargetTPS(id string, groupName string, targetTPS
 }
 
 func (tr *TestRunner) scheduleVUserScaleRamp(id string, groupName string, targetVUsers int, rampDuration time.Duration) error {
-	_, err := tr.startVUserScaleRamp(context.Background(), id, groupName, targetVUsers, rampDuration)
+	unlockScaleQuota := tr.lockTestScaleQuota(id)
+	defer unlockScaleQuota()
+	return tr.scheduleVUserScaleRampLockedScaleQuota(id, groupName, targetVUsers, rampDuration)
+}
+
+func (tr *TestRunner) scheduleVUserScaleRampLockedScaleQuota(id string, groupName string, targetVUsers int, rampDuration time.Duration) error {
+	_, err := tr.startVUserScaleRampLockedScaleQuota(context.Background(), id, groupName, targetVUsers, rampDuration)
 	return err
 }
 
 func (tr *TestRunner) startVUserScaleRamp(parent context.Context, id string, groupName string, targetVUsers int, rampDuration time.Duration) (*vuserScaleRamp, error) {
+	unlockScaleQuota := tr.lockTestScaleQuota(id)
+	defer unlockScaleQuota()
+	return tr.startVUserScaleRampLockedScaleQuota(parent, id, groupName, targetVUsers, rampDuration)
+}
+
+func (tr *TestRunner) startVUserScaleRampLockedScaleQuota(parent context.Context, id string, groupName string, targetVUsers int, rampDuration time.Duration) (*vuserScaleRamp, error) {
 	if targetVUsers < 0 {
 		return nil, fmt.Errorf("target vusers must be non-negative")
 	}
@@ -3802,9 +3820,72 @@ func (tr *TestRunner) startVUserScaleRamp(parent context.Context, id string, gro
 	// target here as well so an impossible ramp is rejected synchronously rather
 	// than being accepted and failing minutes later. Concurrent capacity changes
 	// are still caught by the per-step recheck.
-	if _, err := tr.vuserScaleProposalWithEvidenceLocked(test, groupName, targetVUsers, now, evidence); err != nil {
+	proposal, err := tr.buildVUserScaleProposalLocked(test, groupName, targetVUsers, now, evidence)
+	if err != nil {
 		tr.mu.Unlock()
 		return nil, err
+	}
+	proposedCeiling := admissionVUserCeiling(proposal)
+	previousReserved := test.reservedVUsers
+	previousWindowEnd := cloneTimePtr(test.CapacityWindowEndAt)
+	needQuotaReserve := (tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(test, proposal, now)) ||
+		(tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && proposedCeiling > previousReserved)
+	if !needQuotaReserve {
+		if _, err := tr.validateVUserScaleProposalLocked(test, proposal, now, evidence); err != nil {
+			tr.mu.Unlock()
+			return nil, err
+		}
+	} else {
+		tr.mu.Unlock()
+		quotaCtx := parent
+		if quotaCtx == nil {
+			quotaCtx = context.Background()
+		}
+		quotaAdj, quotaErr := tr.reserveRuntimeQuotaOffLock(quotaCtx, id, previousReserved, previousWindowEnd, proposedCeiling, nil)
+		if quotaErr != nil {
+			return nil, quotaErr
+		}
+		tr.mu.Lock()
+		if !tr.isExecutionLeader() {
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, 0)
+			return nil, errNotExecutionLeader
+		}
+		test, ok = tr.tests[id]
+		if !ok {
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, 0)
+			return nil, fmt.Errorf("test not found: %s", id)
+		}
+		if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, 0)
+			return nil, err
+		}
+		if test.remoteFinalizing || test.Status != "RUNNING" {
+			floor := activeAndRampFloorVUsersLocked(test)
+			status := test.Status
+			finalizing := test.remoteFinalizing
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			if finalizing {
+				return nil, fmt.Errorf("test is finalizing and cannot be scaled")
+			}
+			return nil, fmt.Errorf("test is %s, must be RUNNING to scale", status)
+		}
+		currentVUsers, found = testGroupVUsers(test, groupName)
+		if !found {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			return nil, fmt.Errorf("group not found: %s", groupName)
+		}
+		if _, err := tr.vuserScaleProposalWithEvidenceLocked(test, groupName, targetVUsers, now, evidence); err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			return nil, err
+		}
 	}
 	tr.cancelVUserScaleRampLocked(test, groupName)
 	if currentVUsers == targetVUsers {
@@ -3881,7 +3962,8 @@ func (tr *TestRunner) runVUserScaleRamp(ctx context.Context, ramp *vuserScaleRam
 		}
 
 		for {
-			err := tr.scaleVUsersNowWithAdmissionGuard(id, groupName, nextTarget, false, func(current *ManagedTest) error {
+			unlockStepQuota := tr.lockTestScaleQuota(id)
+			err := tr.scaleVUsersNowWithAdmissionGuardLockedScaleQuota(id, groupName, nextTarget, false, func(current *ManagedTest) error {
 				// Cancellation may arrive while this step waits for another group
 				// control or admission read. Check ownership at the commit boundary,
 				// after those waits, so a replaced ramp cannot override its successor.
@@ -3893,6 +3975,7 @@ func (tr *TestRunner) runVUserScaleRamp(ctx context.Context, ramp *vuserScaleRam
 				}
 				return nil
 			})
+			unlockStepQuota()
 			if err == nil {
 				break
 			}
@@ -4472,15 +4555,28 @@ func runtimeGroupAcceptsStagesLocked(test *ManagedTest, groupName string) bool {
 type vuserScaleAdmissionGuard func(current *ManagedTest) error
 
 func (tr *TestRunner) scaleVUsersNow(id string, groupName string, targetVUsers int, cancelExistingRamp bool) error {
-	return tr.scaleVUsersNowWithAdmissionGuard(id, groupName, targetVUsers, cancelExistingRamp, nil)
+	unlockScaleQuota := tr.lockTestScaleQuota(id)
+	defer unlockScaleQuota()
+	return tr.scaleVUsersNowLockedScaleQuota(id, groupName, targetVUsers, cancelExistingRamp)
 }
 
-// scaleVUsersNowWithAdmissionGuard lets an autonomous controller bind its
-// decision to the exact managed run state that produced it. The guard executes
-// under tr.mu after the per-group/topology control gate is acquired and
+func (tr *TestRunner) scaleVUsersNowLockedScaleQuota(id string, groupName string, targetVUsers int, cancelExistingRamp bool) error {
+	return tr.scaleVUsersNowWithAdmissionGuardLockedScaleQuota(id, groupName, targetVUsers, cancelExistingRamp, nil)
+}
+
+func (tr *TestRunner) scaleVUsersNowWithAdmissionGuard(id string, groupName string, targetVUsers int, cancelExistingRamp bool, guard vuserScaleAdmissionGuard) error {
+	unlockScaleQuota := tr.lockTestScaleQuota(id)
+	defer unlockScaleQuota()
+	return tr.scaleVUsersNowWithAdmissionGuardLockedScaleQuota(id, groupName, targetVUsers, cancelExistingRamp, guard)
+}
+
+// scaleVUsersNowWithAdmissionGuardLockedScaleQuota lets an autonomous controller
+// bind its decision to the exact managed run state that produced it. The guard
+// executes under tr.mu after the per-group/topology control gate is acquired and
 // immediately before the durable VUser reservation, so a replacement run or a
 // newer topology/metrics publication cannot inherit a stale decision.
-func (tr *TestRunner) scaleVUsersNowWithAdmissionGuard(id string, groupName string, targetVUsers int, cancelExistingRamp bool, guard vuserScaleAdmissionGuard) error {
+// Caller holds scaleQuotaMu for id.
+func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardLockedScaleQuota(id string, groupName string, targetVUsers int, cancelExistingRamp bool, guard vuserScaleAdmissionGuard) error {
 	tr.mu.RLock()
 	resolvedID := tr.resolveRefKeyLocked(id)
 	tr.mu.RUnlock()
@@ -4498,6 +4594,7 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuard(id string, groupName stri
 		return err
 	}
 
+	var quotaAdj runtimeQuotaAdjustment
 	tr.mu.Lock()
 	id = tr.resolveRefKeyLocked(id)
 	if err := tr.requireTestExecutionSlotLocked(tr.tests[id]); err != nil {
@@ -4510,9 +4607,45 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuard(id string, groupName stri
 			return err
 		}
 	}
-	reservation, err := tr.reserveVUserScaleLockedWithEvidence(id, groupName, targetVUsers, now, evidence)
+	preTest := tr.tests[id]
+	proposal, err := tr.buildVUserScaleProposalLocked(preTest, groupName, targetVUsers, now, evidence)
 	if err != nil {
 		tr.mu.Unlock()
+		return err
+	}
+	proposedCeiling := admissionVUserCeiling(proposal)
+	previousReserved := preTest.reservedVUsers
+	previousWindowEnd := cloneTimePtr(preTest.CapacityWindowEndAt)
+	needQuotaReserve := (tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(preTest, proposal, now)) ||
+		(tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && proposedCeiling > previousReserved)
+	if needQuotaReserve {
+		tr.mu.Unlock()
+		var quotaErr error
+		quotaAdj, quotaErr = tr.reserveRuntimeQuotaOffLock(context.Background(), id, previousReserved, previousWindowEnd, proposedCeiling, nil)
+		if quotaErr != nil {
+			return quotaErr
+		}
+		tr.mu.Lock()
+		id = tr.resolveRefKeyLocked(id)
+		if err := tr.requireTestExecutionSlotLocked(tr.tests[id]); err != nil {
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, 0)
+			return err
+		}
+		if guard != nil {
+			if err := guard(tr.tests[id]); err != nil {
+				floor := activeAndRampFloorVUsersLocked(tr.tests[id])
+				tr.mu.Unlock()
+				tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+				return err
+			}
+		}
+	}
+	reservation, err := tr.reserveVUserScaleLockedWithEvidence(id, groupName, targetVUsers, now, evidence)
+	if err != nil {
+		floor := activeAndRampFloorVUsersLocked(tr.tests[id])
+		tr.mu.Unlock()
+		tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
 		return err
 	}
 	test := reservation.test
@@ -4554,6 +4687,12 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuard(id string, groupName stri
 		if rollbackErr := tr.rollbackVUserScaleReservation(reservation); rollbackErr != nil {
 			controlErr := errors.Join(scaleErr, fmt.Errorf("rollback VUser scale reservation: %w", rollbackErr))
 			return tr.failClosedUncertainVUserScale(reservation, backend, controlErr)
+		}
+		if quotaAdj.applied {
+			tr.mu.RLock()
+			floor := activeAndRampFloorVUsersLocked(tr.tests[id])
+			tr.mu.RUnlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
 		}
 		return scaleErr
 	}
@@ -4609,11 +4748,12 @@ func (tr *TestRunner) failClosedUncertainVUserScale(reservation *vuserScaleReser
 	tr.refreshCapacityAdvisoryLocked(test)
 	test.Status = "STOPPING"
 	test.Error = "remote VUser state is uncertain: " + controlErr.Error()
-	persistErr := retryDurableTransition(func() error { return tr.saveManagedTestRecord(test) })
+	recordSnap := tr.prepareManagedTestRecordSaveLocked(test)
 	tr.cancelAllVUserScaleRampsLocked(test)
 	cancel := test.cancel
 	eventSnapshot := cloneManagedTestFieldsLocked(test)
 	tr.mu.Unlock()
+	persistErr := retryDurableTransition(func() error { return tr.persistPreparedManagedTestRecordSave(recordSnap) })
 	tr.broadcastEvent("test_stopping", eventSnapshot)
 
 	var stopErr error
@@ -4651,7 +4791,7 @@ type vuserScaleReservation struct {
 	oldAdvisory *CapacityAdvisory
 }
 
-func (tr *TestRunner) vuserScaleProposalWithEvidenceLocked(test *ManagedTest, groupName string, targetVUsers int, now time.Time, evidence launchWindowEvidence) (*ManagedTest, error) {
+func (tr *TestRunner) buildVUserScaleProposalLocked(test *ManagedTest, groupName string, targetVUsers int, now time.Time, evidence launchWindowEvidence) (*ManagedTest, error) {
 	if test == nil {
 		return nil, fmt.Errorf("test is required")
 	}
@@ -4708,17 +4848,14 @@ func (tr *TestRunner) vuserScaleProposalWithEvidenceLocked(test *ManagedTest, gr
 	proposal.TotalVUsers = capacityVUsersForGroups(proposal.Groups)
 	tr.refreshCapacityAdvisoryLocked(&proposal)
 	projectQuota, quotaOK := evidence.projectQuota.quotaFor(&proposal)
-	if !quotaOK {
+	bypassMirror := tr.workerBypassesMirrorQuotaLocked(test, &proposal, now)
+	if !bypassMirror && !quotaOK {
 		return nil, fmt.Errorf("project quota evidence changed while VUser scale admission was evaluated; retry")
 	}
-	if err := enforceTestQuotaWithProjectQuota(projectQuota, managedTestCapacityVUsers(&proposal), proposal.Duration, proposal.Status); err != nil {
-		return nil, err
-	}
-	if blocked, reason := tr.evaluateQuotaBlockWithLaunchEvidenceLocked(&proposal, test.ID, now, evidence); blocked {
-		return nil, fmt.Errorf("VUser scale admission blocked: %s", reason)
-	}
-	if err := tr.launchTimeslotRevalidationErrorWithEvidenceLocked(&proposal, now, evidence); err != nil {
-		return nil, err
+	if quotaOK {
+		if err := enforceTestQuotaWithProjectQuota(projectQuota, managedTestCapacityVUsers(&proposal), proposal.Duration, proposal.Status); err != nil {
+			return nil, err
+		}
 	}
 	// Persisted tests created by the normal API always carry an advisory. Some
 	// legacy/restored records (and lightweight backend adapters) predate it; do
@@ -4728,10 +4865,37 @@ func (tr *TestRunner) vuserScaleProposalWithEvidenceLocked(test *ManagedTest, gr
 			return nil, err
 		}
 	}
-	if err := tr.runtimeAdjustmentWindowErrorWithEvidenceLocked(&proposal, now, evidence); err != nil {
+	return &proposal, nil
+}
+
+func (tr *TestRunner) validateVUserScaleProposalLocked(test, proposal *ManagedTest, now time.Time, evidence launchWindowEvidence) (*ManagedTest, error) {
+	if proposal == nil {
+		return nil, fmt.Errorf("test is required")
+	}
+	if tr.workerBypassesMirrorQuotaLocked(test, proposal, now) {
+		if blocked, reason := tr.evaluateLocalPodPlacementBlockLocked(proposal); blocked {
+			return nil, fmt.Errorf("VUser scale admission blocked: %s", reason)
+		}
+		return proposal, nil
+	}
+	if blocked, reason := tr.evaluateQuotaBlockWithLaunchEvidenceLocked(proposal, test.ID, now, evidence); blocked {
+		return nil, fmt.Errorf("VUser scale admission blocked: %s", reason)
+	}
+	if err := tr.launchTimeslotRevalidationErrorWithEvidenceLocked(proposal, now, evidence); err != nil {
 		return nil, err
 	}
-	return &proposal, nil
+	if err := tr.runtimeAdjustmentWindowErrorWithEvidenceLocked(proposal, now, evidence); err != nil {
+		return nil, err
+	}
+	return proposal, nil
+}
+
+func (tr *TestRunner) vuserScaleProposalWithEvidenceLocked(test *ManagedTest, groupName string, targetVUsers int, now time.Time, evidence launchWindowEvidence) (*ManagedTest, error) {
+	proposal, err := tr.buildVUserScaleProposalLocked(test, groupName, targetVUsers, now, evidence)
+	if err != nil {
+		return nil, err
+	}
+	return tr.validateVUserScaleProposalLocked(test, proposal, now, evidence)
 }
 
 func capacityVUsersForGroups(groups []TestGroup) int {
@@ -4992,13 +5156,22 @@ func (tr *TestRunner) applyResume(test *ManagedTest, multiEngine *engine.MultiGr
 	return pausable.ResumeTest(tr, test)
 }
 
-// rollbackDurationReservationLocked restores the controller's pre-adjustment
-// duration after a remote adjustment was rejected or compensated. The caller
-// holds tr.mu. A different duration means another authoritative transition has
+// rollbackDurationReservation restores the controller's pre-adjustment
+// duration after a remote adjustment was rejected or compensated, persisting
+// off tr.mu. A different duration means another authoritative transition has
 // already superseded this request and must not be overwritten.
-func (tr *TestRunner) rollbackDurationReservationLocked(test *ManagedTest, appliedDuration, oldDuration time.Duration, oldDurationStr string, oldAdvisory *CapacityAdvisory) error {
+func (tr *TestRunner) rollbackDurationReservation(test *ManagedTest, appliedDuration, oldDuration time.Duration, oldDurationStr string, oldAdvisory *CapacityAdvisory, quotaAdj runtimeQuotaAdjustment) error {
+	if test == nil {
+		return nil
+	}
+	tr.mu.Lock()
+	if tr.tests[test.ID] != test {
+		tr.mu.Unlock()
+		return nil
+	}
 	test.durationAdjustmentPrevious = 0
 	if test.Duration != appliedDuration {
+		tr.mu.Unlock()
 		return nil
 	}
 	currentDuration := test.Duration
@@ -5007,16 +5180,39 @@ func (tr *TestRunner) rollbackDurationReservationLocked(test *ManagedTest, appli
 	test.Duration = oldDuration
 	test.DurationStr = oldDurationStr
 	test.CapacityAdvisory = cloneCapacityAdvisory(oldAdvisory)
-	if err := retryDurableTransition(func() error { return tr.saveManagedTestRecord(test) }); err != nil {
-		test.Duration = currentDuration
-		test.DurationStr = currentDurationStr
-		test.CapacityAdvisory = currentAdvisory
+	recordSnap := tr.prepareManagedTestRecordSaveLocked(test)
+	floorVUsers := activeAndRampFloorVUsersLocked(test)
+	tr.mu.Unlock()
+
+	if err := retryDurableTransition(func() error { return tr.persistPreparedManagedTestRecordSave(recordSnap) }); err != nil {
+		tr.mu.Lock()
+		if tr.tests[test.ID] == test && test.Duration == oldDuration {
+			test.Duration = currentDuration
+			test.DurationStr = currentDurationStr
+			test.CapacityAdvisory = currentAdvisory
+		}
+		tr.mu.Unlock()
 		return err
+	}
+	if quotaAdj.applied {
+		tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floorVUsers)
 	}
 	return nil
 }
 
 func (tr *TestRunner) AdjustDuration(id string, newDuration time.Duration) error {
+	if err := tr.rejectIterationControl(id); err != nil {
+		return err
+	}
+	if !tr.isExecutionLeader() {
+		return errNotExecutionLeader
+	}
+	unlockScaleQuota := tr.lockTestScaleQuota(id)
+	defer unlockScaleQuota()
+	return tr.adjustDurationLockedScaleQuota(id, newDuration)
+}
+
+func (tr *TestRunner) adjustDurationLockedScaleQuota(id string, newDuration time.Duration) error {
 	if err := tr.rejectIterationControl(id); err != nil {
 		return err
 	}
@@ -5052,6 +5248,40 @@ func (tr *TestRunner) AdjustDuration(id string, newDuration time.Duration) error
 		return err
 	}
 
+	buildProposalLocked := func(test *ManagedTest) (*ManagedTest, error) {
+		if test.remoteFinalizing {
+			return nil, fmt.Errorf("test is finalizing and cannot adjust duration")
+		}
+		if test.Status != "RUNNING" {
+			return nil, fmt.Errorf("test is %s, must be RUNNING to adjust duration", test.Status)
+		}
+		if err := tr.distributedActivationErrorLocked(test); err != nil {
+			return nil, err
+		}
+		proposal := *test
+		proposal.Groups = append([]TestGroup(nil), test.Groups...)
+		proposal.Duration = newDuration
+		proposal.DurationStr = newDuration.String()
+		tr.refreshCapacityAdvisoryLocked(&proposal)
+		projectQuota, quotaOK := evidence.projectQuota.quotaFor(&proposal)
+		bypassMirror := tr.workerBypassesMirrorQuotaLocked(test, &proposal, now)
+		if !bypassMirror && !quotaOK {
+			return nil, fmt.Errorf("project quota evidence changed while duration admission was evaluated; retry")
+		}
+		if quotaOK {
+			if err := enforceTestQuotaWithProjectQuota(projectQuota, managedTestCapacityVUsers(&proposal), proposal.Duration, proposal.Status); err != nil {
+				return nil, err
+			}
+		}
+		if test.CapacityAdvisory != nil {
+			if err := buildStartGovernanceError(test.ID, proposal.CapacityAdvisory, StartTestOptions{}); err != nil {
+				return nil, err
+			}
+		}
+		return &proposal, nil
+	}
+
+	var quotaAdj runtimeQuotaAdjustment
 	tr.mu.Lock()
 	test, ok := tr.tests[id]
 	if !ok {
@@ -5062,50 +5292,73 @@ func (tr *TestRunner) AdjustDuration(id string, newDuration time.Duration) error
 		tr.mu.Unlock()
 		return err
 	}
-	status := test.Status
-	finalizing := test.remoteFinalizing
 	oldDuration := test.Duration
 	oldDurationStr := test.DurationStr
 	oldAdvisory := cloneCapacityAdvisory(test.CapacityAdvisory)
-	if finalizing {
-		tr.mu.Unlock()
-		return fmt.Errorf("test is finalizing and cannot adjust duration")
-	}
-	if status != "RUNNING" {
-		tr.mu.Unlock()
-		return fmt.Errorf("test is %s, must be RUNNING to adjust duration", status)
-	}
-	if err := tr.distributedActivationErrorLocked(test); err != nil {
+	proposal, err := buildProposalLocked(test)
+	if err != nil {
 		tr.mu.Unlock()
 		return err
 	}
-	proposal := *test
-	proposal.Groups = append([]TestGroup(nil), test.Groups...)
-	proposal.Duration = newDuration
-	proposal.DurationStr = newDuration.String()
-	tr.refreshCapacityAdvisoryLocked(&proposal)
-	projectQuota, quotaOK := evidence.projectQuota.quotaFor(&proposal)
-	if !quotaOK {
-		tr.mu.Unlock()
-		return fmt.Errorf("project quota evidence changed while duration admission was evaluated; retry")
+	start := calendarTestStart(proposal)
+	if start.IsZero() {
+		start = now
 	}
-	if err := enforceTestQuotaWithProjectQuota(projectQuota, managedTestCapacityVUsers(&proposal), proposal.Duration, proposal.Status); err != nil {
+	proposedWindowEnd := launchWindowForTestAt(proposal, start, now).EndAt.UTC()
+	proposedCeiling := admissionVUserCeiling(proposal)
+	previousReserved := test.reservedVUsers
+	previousWindowEnd := cloneTimePtr(test.CapacityWindowEndAt)
+	needQuotaReserve := (tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(test, proposal, now)) ||
+		(tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && (proposedCeiling > previousReserved || (previousWindowEnd == nil && newDuration > oldDuration) || (previousWindowEnd != nil && proposedWindowEnd.After(*previousWindowEnd))))
+	if needQuotaReserve {
 		tr.mu.Unlock()
-		return err
-	}
-	if err := tr.launchTimeslotRevalidationErrorWithEvidenceLocked(&proposal, now, evidence); err != nil {
-		tr.mu.Unlock()
-		return err
-	}
-	if test.CapacityAdvisory != nil {
-		if err := buildStartGovernanceError(test.ID, proposal.CapacityAdvisory, StartTestOptions{}); err != nil {
+		var quotaErr error
+		quotaAdj, quotaErr = tr.reserveRuntimeQuotaOffLock(context.Background(), id, previousReserved, previousWindowEnd, proposedCeiling, &proposedWindowEnd)
+		if quotaErr != nil {
+			return quotaErr
+		}
+		tr.mu.Lock()
+		if !tr.isExecutionLeader() {
 			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, 0)
+			return errNotExecutionLeader
+		}
+		test, ok = tr.tests[id]
+		if !ok {
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, 0)
+			return fmt.Errorf("test not found: %s", id)
+		}
+		if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			return err
+		}
+		oldDuration = test.Duration
+		oldDurationStr = test.DurationStr
+		oldAdvisory = cloneCapacityAdvisory(test.CapacityAdvisory)
+		proposal, err = buildProposalLocked(test)
+		if err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
 			return err
 		}
 	}
-	if err := tr.runtimeAdjustmentWindowErrorWithEvidenceLocked(&proposal, now, evidence); err != nil {
-		tr.mu.Unlock()
-		return err
+	if !tr.workerBypassesMirrorQuotaLocked(test, proposal, now) {
+		if err := tr.launchTimeslotRevalidationErrorWithEvidenceLocked(proposal, now, evidence); err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			return err
+		}
+		if err := tr.runtimeAdjustmentWindowErrorWithEvidenceLocked(proposal, now, evidence); err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			return err
+		}
 	}
 	test.Duration = newDuration
 	test.DurationStr = newDuration.String()
@@ -5115,17 +5368,24 @@ func (tr *TestRunner) AdjustDuration(id string, newDuration time.Duration) error
 	} else {
 		test.CapacityAdvisory = nil
 	}
-	if err := tr.saveManagedTestRecord(test); err != nil {
-		test.Duration = oldDuration
-		test.DurationStr = oldDurationStr
-		test.CapacityAdvisory = oldAdvisory
-		tr.mu.Unlock()
-		return fmt.Errorf("persist duration reservation: %w", err)
-	}
+	recordSnap := tr.prepareManagedTestRecordSaveLocked(test)
+	floorAfter := activeAndRampFloorVUsersLocked(test)
 	multiEngine := test.multiEngine
 	backend := tr.resolveBackend(test)
 	projectID := normalizeProjectID(test.ProjectID)
 	tr.mu.Unlock()
+	if err := tr.persistPreparedManagedTestRecordSave(recordSnap); err != nil {
+		tr.mu.Lock()
+		if cur := tr.tests[id]; cur == test && cur.Duration == newDuration {
+			cur.Duration = oldDuration
+			cur.DurationStr = oldDurationStr
+			cur.CapacityAdvisory = oldAdvisory
+			cur.durationAdjustmentPrevious = 0
+		}
+		tr.mu.Unlock()
+		tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floorAfter)
+		return fmt.Errorf("persist duration reservation: %w", err)
+	}
 	if err := tr.applyDurationAdjustment(test, multiEngine, backend, newDuration); err != nil {
 		var uncertain *distributedDurationUncertainError
 		if errors.As(err, &uncertain) {
@@ -5138,10 +5398,7 @@ func (tr *TestRunner) AdjustDuration(id string, newDuration time.Duration) error
 			}
 			return tr.failClosedUncertainDurationAdjustment(test, backend, reserveDuration, err)
 		}
-		tr.mu.Lock()
-		rollbackErr := tr.rollbackDurationReservationLocked(test, newDuration, oldDuration, oldDurationStr, oldAdvisory)
-		tr.mu.Unlock()
-		if rollbackErr != nil {
+		if rollbackErr := tr.rollbackDurationReservation(test, newDuration, oldDuration, oldDurationStr, oldAdvisory, quotaAdj); rollbackErr != nil {
 			controlErr := errors.Join(err, fmt.Errorf("rollback duration reservation: %w", rollbackErr))
 			reserveDuration := max(oldDuration, newDuration)
 			return tr.failClosedUncertainDurationAdjustment(test, backend, reserveDuration, controlErr)
@@ -5156,7 +5413,7 @@ func (tr *TestRunner) AdjustDuration(id string, newDuration time.Duration) error
 	tr.mu.Lock()
 	lostLeadership := !tr.isExecutionLeader()
 	currentStatus := test.Status
-	finalizing = test.remoteFinalizing
+	finalizing := test.remoteFinalizing
 	if !lostLeadership && currentStatus == "RUNNING" && !finalizing {
 		test.durationAdjustmentPrevious = 0
 		tr.mu.Unlock()
@@ -5193,10 +5450,7 @@ func (tr *TestRunner) AdjustDuration(id string, newDuration time.Duration) error
 			// leader must not rewrite it after its remote compensation succeeds.
 			return stateErr
 		}
-		tr.mu.Lock()
-		rollbackErr := tr.rollbackDurationReservationLocked(test, newDuration, oldDuration, oldDurationStr, oldAdvisory)
-		tr.mu.Unlock()
-		if rollbackErr != nil {
+		if rollbackErr := tr.rollbackDurationReservation(test, newDuration, oldDuration, oldDurationStr, oldAdvisory, quotaAdj); rollbackErr != nil {
 			return errors.Join(stateErr, fmt.Errorf("rollback duration reservation: %w", rollbackErr))
 		}
 		return stateErr
@@ -5225,11 +5479,12 @@ func (tr *TestRunner) failClosedUncertainDurationAdjustment(test *ManagedTest, b
 	tr.refreshCapacityAdvisoryLocked(test)
 	test.Status = "STOPPING"
 	test.Error = "remote duration state is uncertain: " + controlErr.Error()
-	persistErr := retryDurableTransition(func() error { return tr.saveManagedTestRecord(test) })
+	recordSnap := tr.prepareManagedTestRecordSaveLocked(test)
 	tr.cancelAllVUserScaleRampsLocked(test)
 	cancel := test.cancel
 	eventSnapshot := cloneManagedTestFieldsLocked(test)
 	tr.mu.Unlock()
+	persistErr := retryDurableTransition(func() error { return tr.persistPreparedManagedTestRecordSave(recordSnap) })
 	tr.broadcastEvent("test_stopping", eventSnapshot)
 
 	var stopErr error
@@ -5347,10 +5602,15 @@ func (tr *TestRunner) PauseTest(id string) error {
 	test.Status = "PAUSED"
 	test.PausedAt = &pausedAt
 	test.earlyStopBreachStartedAt = nil
-	if err := tr.saveManagedTestRecord(test); err != nil {
-		test.Status = "RUNNING"
-		test.PausedAt = nil
-		test.earlyStopBreachStartedAt = previousEarlyStopBreachStartedAt
+	recordSnap := tr.prepareManagedTestRecordSaveLocked(test)
+	tr.mu.Unlock()
+	if err := tr.persistPreparedManagedTestRecordSave(recordSnap); err != nil {
+		tr.mu.Lock()
+		if cur := tr.tests[id]; cur == test && cur.Status == "PAUSED" {
+			cur.Status = "RUNNING"
+			cur.PausedAt = nil
+			cur.earlyStopBreachStartedAt = previousEarlyStopBreachStartedAt
+		}
 		tr.mu.Unlock()
 		if rollbackErr := tr.applyResume(test, multiEngine, backend); rollbackErr != nil {
 			controlErr := errors.Join(fmt.Errorf("persist paused test state: %w", err), fmt.Errorf("resume backend after persistence failure: %w", rollbackErr))
@@ -5358,6 +5618,7 @@ func (tr *TestRunner) PauseTest(id string) error {
 		}
 		return fmt.Errorf("persist paused test state: %w", err)
 	}
+	tr.mu.Lock()
 	if test.LiveMetrics != nil {
 		updated := cloneLiveMetrics(test.LiveMetrics)
 		updated.ActiveVUsers = 0
@@ -5380,6 +5641,8 @@ func (tr *TestRunner) ResumeTest(id string) error {
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
 	}
+	unlockScaleQuota := tr.lockTestScaleQuota(id)
+	defer unlockScaleQuota()
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)
 	tr.mu.RUnlock()
@@ -5419,6 +5682,42 @@ func (tr *TestRunner) ResumeTest(id string) error {
 		return err
 	}
 
+	buildResumeProposalLocked := func(test *ManagedTest) (*ManagedTest, time.Duration, error) {
+		if test.remoteFinalizing {
+			return nil, 0, fmt.Errorf("test is finalizing and cannot be resumed")
+		}
+		if !testexec.AllowsLifecycleControl(test.Status, testexec.ControlResume) {
+			return nil, 0, fmt.Errorf("test is %s, must be PAUSED to resume", test.Status)
+		}
+		if err := tr.distributedActivationErrorLocked(test); err != nil {
+			return nil, 0, err
+		}
+		pausedAt := now
+		if test.PausedAt != nil && !test.PausedAt.IsZero() {
+			pausedAt = test.PausedAt.UTC()
+		}
+		if test.StartedAt != nil && pausedAt.Before(test.StartedAt.UTC()) {
+			pausedAt = test.StartedAt.UTC()
+		}
+		pauseDelta := now.Sub(pausedAt)
+		if pauseDelta < 0 {
+			pauseDelta = 0
+		}
+		proposal := *test
+		proposal.Groups = append([]TestGroup(nil), test.Groups...)
+		proposal.Status = "RUNNING"
+		proposal.CumulativePause += pauseDelta
+		proposal.PausedAt = nil
+		tr.refreshCapacityAdvisoryLocked(&proposal)
+		if test.CapacityAdvisory != nil {
+			if err := buildStartGovernanceError(test.ID, proposal.CapacityAdvisory, StartTestOptions{}); err != nil {
+				return nil, 0, err
+			}
+		}
+		return &proposal, pauseDelta, nil
+	}
+
+	var quotaAdj runtimeQuotaAdjustment
 	tr.mu.Lock()
 	test, ok := tr.tests[id]
 	if !ok {
@@ -5429,59 +5728,84 @@ func (tr *TestRunner) ResumeTest(id string) error {
 		tr.mu.Unlock()
 		return err
 	}
-	status := test.Status
-	finalizing := test.remoteFinalizing
-	if finalizing {
-		tr.mu.Unlock()
-		return fmt.Errorf("test is finalizing and cannot be resumed")
-	}
-	if !testexec.AllowsLifecycleControl(status, testexec.ControlResume) {
-		tr.mu.Unlock()
-		return fmt.Errorf("test is %s, must be PAUSED to resume", status)
-	}
-	if err := tr.distributedActivationErrorLocked(test); err != nil {
+	proposal, pauseDelta, err := buildResumeProposalLocked(test)
+	if err != nil {
 		tr.mu.Unlock()
 		return err
 	}
-	pausedAt := now
-	if test.PausedAt != nil && !test.PausedAt.IsZero() {
-		pausedAt = test.PausedAt.UTC()
+	start := calendarTestStart(proposal)
+	if start.IsZero() {
+		start = now
 	}
-	if test.StartedAt != nil && pausedAt.Before(test.StartedAt.UTC()) {
-		pausedAt = test.StartedAt.UTC()
-	}
-	pauseDelta := now.Sub(pausedAt)
-	if pauseDelta < 0 {
-		pauseDelta = 0
-	}
-	proposal := *test
-	proposal.Groups = append([]TestGroup(nil), test.Groups...)
-	proposal.Status = "RUNNING"
-	proposal.CumulativePause += pauseDelta
-	proposal.PausedAt = nil
-	tr.refreshCapacityAdvisoryLocked(&proposal)
-	if err := tr.launchTimeslotRevalidationErrorWithEvidenceLocked(&proposal, now, evidence); err != nil {
+	proposedWindowEnd := launchWindowForTestAt(proposal, start, now).EndAt.UTC()
+	proposedCeiling := admissionVUserCeiling(proposal)
+	previousReserved := test.reservedVUsers
+	previousWindowEnd := cloneTimePtr(test.CapacityWindowEndAt)
+	needQuotaReserve := pauseDelta > 0 && ((tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(test, proposal, now)) ||
+		(tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && (previousWindowEnd == nil || proposedWindowEnd.After(*previousWindowEnd))))
+	if needQuotaReserve {
 		tr.mu.Unlock()
-		return err
-	}
-	if test.CapacityAdvisory != nil {
-		if err := buildStartGovernanceError(test.ID, proposal.CapacityAdvisory, StartTestOptions{}); err != nil {
+		var quotaErr error
+		quotaAdj, quotaErr = tr.reserveRuntimeQuotaOffLock(context.Background(), id, previousReserved, previousWindowEnd, proposedCeiling, &proposedWindowEnd)
+		if quotaErr != nil {
+			return quotaErr
+		}
+		tr.mu.Lock()
+		if !tr.isExecutionLeader() {
 			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, 0)
+			return errNotExecutionLeader
+		}
+		test, ok = tr.tests[id]
+		if !ok {
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, 0)
+			return fmt.Errorf("test not found: %s", id)
+		}
+		if err := tr.requireTestExecutionSlotLocked(test); err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			return err
+		}
+		proposal, pauseDelta, err = buildResumeProposalLocked(test)
+		if err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
 			return err
 		}
 	}
-	if blocked, reason := tr.evaluateQuotaBlockWithLaunchEvidenceLocked(&proposal, test.ID, now, evidence); blocked {
-		tr.mu.Unlock()
-		return fmt.Errorf("resume admission blocked: %s", reason)
-	}
-	if err := tr.runtimeAdjustmentWindowErrorWithEvidenceLocked(&proposal, now, evidence); err != nil {
-		tr.mu.Unlock()
-		return err
+	if !tr.workerBypassesMirrorQuotaLocked(test, proposal, now) {
+		if err := tr.launchTimeslotRevalidationErrorWithEvidenceLocked(proposal, now, evidence); err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			return err
+		}
+		if blocked, reason := tr.evaluateQuotaBlockWithLaunchEvidenceLocked(proposal, test.ID, now, evidence); blocked {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			return fmt.Errorf("resume admission blocked: %s", reason)
+		}
+		if err := tr.runtimeAdjustmentWindowErrorWithEvidenceLocked(proposal, now, evidence); err != nil {
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.Unlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			return err
+		}
 	}
 	multiEngine := test.multiEngine
 	backend := tr.resolveBackend(test)
 	tr.mu.Unlock()
 	if err := tr.applyResume(test, multiEngine, backend); err != nil {
+		if quotaAdj.applied {
+			tr.mu.RLock()
+			floor := activeAndRampFloorVUsersLocked(test)
+			tr.mu.RUnlock()
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+		}
 		var uncertain *distributedPauseUncertainError
 		if errors.As(err, &uncertain) {
 			return tr.failClosedUncertainPauseControl(test, "PAUSED", backend, err)
@@ -5501,7 +5825,11 @@ func (tr *TestRunner) ResumeTest(id string) error {
 	if test.Status != "PAUSED" || test.remoteFinalizing {
 		currentStatus := test.Status
 		finalizing := test.remoteFinalizing
+		floor := activeAndRampFloorVUsersLocked(test)
 		tr.mu.Unlock()
+		if quotaAdj.applied {
+			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+		}
 		if rollbackErr := tr.applyPause(test, multiEngine, backend); rollbackErr != nil {
 			controlErr := errors.Join(fmt.Errorf("test changed while resume was being applied"), fmt.Errorf("pause backend: %w", rollbackErr))
 			if currentStatus == "RUNNING" || currentStatus == "PAUSED" {
@@ -5521,18 +5849,27 @@ func (tr *TestRunner) ResumeTest(id string) error {
 	test.PausedAt = nil
 	test.CumulativePause = proposal.CumulativePause
 	refreshRuntimeGroupEffectiveEndsLocked(test, calendarTestStart(test))
-	if err := tr.saveManagedTestRecord(test); err != nil {
-		test.Status = "PAUSED"
-		test.PausedAt = previousPausedAt
-		test.CumulativePause = previousCumulativePause
-		test.Groups = previousGroups
+	recordSnap := tr.prepareManagedTestRecordSaveLocked(test)
+	floorAfter := activeAndRampFloorVUsersLocked(test)
+	tr.mu.Unlock()
+
+	if err := tr.persistPreparedManagedTestRecordSave(recordSnap); err != nil {
+		tr.mu.Lock()
+		if cur := tr.tests[id]; cur == test && cur.Status == "RUNNING" {
+			cur.Status = "PAUSED"
+			cur.PausedAt = previousPausedAt
+			cur.CumulativePause = previousCumulativePause
+			cur.Groups = previousGroups
+		}
 		tr.mu.Unlock()
+		tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floorAfter)
 		if rollbackErr := tr.applyPause(test, multiEngine, backend); rollbackErr != nil {
 			controlErr := errors.Join(fmt.Errorf("persist resumed test state: %w", err), fmt.Errorf("pause backend after persistence failure: %w", rollbackErr))
 			return tr.failClosedUncertainPauseControl(test, "PAUSED", backend, controlErr)
 		}
 		return fmt.Errorf("persist resumed test state: %w", err)
 	}
+	tr.mu.Lock()
 	// Goal-control timestamps are wall-clock instants. Shift them by the
 	// completed pause so breach windows and scale cooldowns advance only on the
 	// run's active clock; otherwise the first post-resume sample can stop or
@@ -5571,12 +5908,13 @@ func (tr *TestRunner) failClosedUncertainPauseControl(test *ManagedTest, expecte
 	}
 	test.Status = "STOPPING"
 	test.Error = "pause/resume state is uncertain: " + controlErr.Error()
-	persistErr := retryDurableTransition(func() error { return tr.saveManagedTestRecord(test) })
+	recordSnap := tr.prepareManagedTestRecordSaveLocked(test)
 	tr.cancelAllVUserScaleRampsLocked(test)
 	cancel := test.cancel
 	multiEngine := test.multiEngine
 	eventSnapshot := cloneManagedTestFieldsLocked(test)
 	tr.mu.Unlock()
+	persistErr := retryDurableTransition(func() error { return tr.persistPreparedManagedTestRecordSave(recordSnap) })
 	tr.broadcastEvent("test_stopping", eventSnapshot)
 
 	var stopErr error

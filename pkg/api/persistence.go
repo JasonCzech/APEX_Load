@@ -2919,6 +2919,59 @@ func (tr *TestRunner) trackDurableWrite(write func() error) error {
 	return write()
 }
 
+type managedTestRecordSaveSnapshot struct {
+	record            *storage.TestRecord
+	trimmed           bool
+	executionFence    string
+	expectedProjectID string
+	expectedStart     time.Time
+	expectedExecGen   uint64
+}
+
+func (tr *TestRunner) prepareManagedTestRecordSaveLocked(test *ManagedTest) *managedTestRecordSaveSnapshot {
+	if test == nil {
+		return nil
+	}
+	record := buildManagedTestRecord(test)
+	return &managedTestRecordSaveSnapshot{
+		record:            record,
+		trimmed:           test.terminalGroupRuntimeTrimmed,
+		executionFence:    test.executionFence,
+		expectedProjectID: normalizeProjectID(test.ProjectID),
+		expectedStart:     test.CreatedAt.UTC().Truncate(time.Microsecond),
+		expectedExecGen:   test.durableExecutionGeneration,
+	}
+}
+
+func (tr *TestRunner) persistPreparedManagedTestRecordSave(snap *managedTestRecordSaveSnapshot) error {
+	if tr == nil || snap == nil || snap.record == nil || tr.testStore == nil {
+		return nil
+	}
+	return tr.trackDurableWrite(func() error {
+		record := snap.record
+		if snap.trimmed {
+			durable, err := tr.testStore.GetTest(record.ID)
+			if err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return fmt.Errorf("%w: test %s", errStoredTestMissing, record.ID)
+				}
+				return fmt.Errorf("load terminal runtime snapshot for test %s: %w", record.ID, err)
+			}
+			if durable == nil {
+				return fmt.Errorf("%w: test %s", errStoredTestMissing, record.ID)
+			}
+			storedStart := durable.StartTime.UTC().Truncate(time.Microsecond)
+			if durable.ExecutionGeneration != snap.expectedExecGen ||
+				normalizeProjectID(durable.ProjectID) != snap.expectedProjectID ||
+				!storedStart.Equal(snap.expectedStart) {
+				return fmt.Errorf("%w: test %s changed before compatibility save", errStoredTestTransitionFenced, record.ID)
+			}
+			record.Groups = durable.Groups
+		}
+		return tr.saveManagedTestRecordSnapshot(record, snap.executionFence)
+	})
+}
+
 // beginLockHeldDurableWrite / endLockHeldDurableWrite bracket a critical section
 // that issues durable I/O to a store other than the test store while tr.mu is
 // held - scripts, scenarios, settings and archives.

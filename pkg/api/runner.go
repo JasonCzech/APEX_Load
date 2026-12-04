@@ -284,6 +284,8 @@ type TestRunner struct {
 	schedulerContentStale    atomic.Bool // set under mu when the cache diverged from the sweep's token; see invalidateScenarioContentTokensLocked
 	activeStopMu             sync.Mutex
 	runtimeAdjustmentMu      sync.Mutex
+	scaleQuotaLocksMu        sync.Mutex
+	scaleQuotaLocks          map[string]*scaleQuotaLockGate
 	remoteControlMu          sync.Mutex
 	remoteControlGates       map[string]*distributedControlGate
 	hub                      *Hub
@@ -296,6 +298,8 @@ type TestRunner struct {
 	settingsRefreshInFlight  chan struct{}
 	systemSettingsRaw        string
 	settingsRevision         uint64
+	scaleOutEnabled          bool
+	peerCommandCaller        func(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error)
 	// allowRetainedCredentialTransportEdits mirrors
 	// settings.ScriptImports.AllowRetainedCredentialTransportEdits for writers
 	// that already hold mu, where reading the settings snapshot would deadlock.
@@ -2460,6 +2464,7 @@ func NewTestRunner(maxTests int, hub *Hub, store storage.Store, opts ...TestRunn
 		seqPlanRetrying:              make(map[string]struct{}),
 		ciRecoveryRetrying:           make(map[string]queuedCIRecoveryRetryState),
 		ciRecoveryRetryWake:          make(chan struct{}, 1),
+		scaleQuotaLocks:              make(map[string]*scaleQuotaLockGate),
 		dynatraceOAuthTokens:         make(map[string]dynatraceOAuthToken),
 		scriptShakeoutFingerprintKey: newScriptShakeoutFingerprintKey(),
 		terminalRetrying:             make(map[string]struct{}),
@@ -2821,6 +2826,84 @@ func (tr *TestRunner) requireTestExecutionSlotLocked(test *ManagedTest) error {
 		return fmt.Errorf("%w: test %s is owned by execution slot %d (this controller holds slot %d)", errWrongExecutionSlot, test.ID, ownerSlot, tr.runnerExecutionSlot())
 	}
 	return nil
+}
+
+type scaleQuotaLockGate struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func (tr *TestRunner) lockTestScaleQuota(id string) func() {
+	if tr == nil {
+		return func() {}
+	}
+	tr.mu.RLock()
+	resolvedID := tr.resolveRefKeyLocked(id)
+	tr.mu.RUnlock()
+	if strings.TrimSpace(resolvedID) == "" {
+		return func() {}
+	}
+	tr.scaleQuotaLocksMu.Lock()
+	if tr.scaleQuotaLocks == nil {
+		tr.scaleQuotaLocks = make(map[string]*scaleQuotaLockGate)
+	}
+	gate := tr.scaleQuotaLocks[resolvedID]
+	if gate == nil {
+		gate = &scaleQuotaLockGate{}
+		tr.scaleQuotaLocks[resolvedID] = gate
+	}
+	gate.refs++
+	tr.scaleQuotaLocksMu.Unlock()
+
+	gate.mu.Lock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			gate.mu.Unlock()
+			tr.scaleQuotaLocksMu.Lock()
+			gate.refs--
+			if gate.refs <= 0 && tr.scaleQuotaLocks[resolvedID] == gate {
+				delete(tr.scaleQuotaLocks, resolvedID)
+			}
+			tr.scaleQuotaLocksMu.Unlock()
+		})
+	}
+}
+
+func activeAndRampFloorVUsersLocked(test *ManagedTest) int {
+	if test == nil {
+		return 0
+	}
+	floor := admissionVUserCeiling(test)
+	for groupName, ramp := range test.VUserRamps {
+		if ramp.TargetVUsers <= 0 || len(test.Groups) == 0 {
+			continue
+		}
+		proposal := *test
+		proposal.Groups = append([]TestGroup(nil), test.Groups...)
+		matched := false
+		for i := range proposal.Groups {
+			if proposal.Groups[i].Name != groupName {
+				continue
+			}
+			matched = true
+			if proposal.Groups[i].stageDriven {
+				if ramp.TargetVUsers > proposal.Groups[i].currentVUsers {
+					proposal.Groups[i].currentVUsers = ramp.TargetVUsers
+				}
+			} else if ramp.TargetVUsers > proposal.Groups[i].VUsers {
+				proposal.Groups[i].VUsers = ramp.TargetVUsers
+			}
+			break
+		}
+		if matched {
+			proposal.TotalVUsers = capacityVUsersForGroups(proposal.Groups)
+			if candidate := admissionVUserCeiling(&proposal); candidate > floor {
+				floor = candidate
+			}
+		}
+	}
+	return floor
 }
 
 func (tr *TestRunner) checkTestExecutionSlot(id string) error {

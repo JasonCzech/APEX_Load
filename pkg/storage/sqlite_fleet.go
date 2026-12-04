@@ -46,6 +46,9 @@ func (s *SQLiteStore) SaveFleetPool(pool *FleetPool) error {
 	if pool == nil {
 		return fmt.Errorf("fleet pool is required")
 	}
+	if pool.ExecutionSlot < 0 {
+		return errors.New("fleet pool execution_slot cannot be negative")
+	}
 	if pool.Status == "" {
 		pool.Status = "active"
 	}
@@ -70,10 +73,11 @@ func (s *SQLiteStore) SaveFleetPool(pool *FleetPool) error {
 	}
 	if existing == 1 {
 		var currentExecutionTargetID string
-		if err := tx.QueryRow(`SELECT COALESCE(execution_target_id, '') FROM fleet_pools WHERE id = ?`, pool.ID).Scan(&currentExecutionTargetID); err != nil {
+		var currentExecutionSlot int
+		if err := tx.QueryRow(`SELECT COALESCE(execution_target_id, ''), COALESCE(execution_slot, 0) FROM fleet_pools WHERE id = ?`, pool.ID).Scan(&currentExecutionTargetID, &currentExecutionSlot); err != nil {
 			return err
 		}
-		if strings.TrimSpace(currentExecutionTargetID) != strings.TrimSpace(pool.ExecutionTargetID) {
+		if strings.TrimSpace(currentExecutionTargetID) != strings.TrimSpace(pool.ExecutionTargetID) || currentExecutionSlot != pool.ExecutionSlot {
 			if err := requireFleetPoolCapacityReleasedTx(tx, pool.ID); err != nil {
 				return err
 			}
@@ -98,15 +102,15 @@ func (s *SQLiteStore) SaveFleetPool(pool *FleetPool) error {
 	}
 	_, err = tx.Exec(`INSERT INTO fleet_pools (
 			id, name, description, cloud_provider, region, min_size, max_size, desired_size, status, tags_json,
-			cluster_id, execution_target_id, allocation_json, domain_id, lifecycle_mode, warm_floor,
+			cluster_id, execution_target_id, execution_slot, allocation_json, domain_id, lifecycle_mode, warm_floor,
 			readiness_timeout_seconds, idle_grace_seconds, runtime_profile_id, capacity_admission, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name=excluded.name, description=excluded.description, cloud_provider=excluded.cloud_provider,
 			region=excluded.region, min_size=excluded.min_size, max_size=excluded.max_size,
 			desired_size=excluded.desired_size, status=excluded.status, tags_json=excluded.tags_json,
 			cluster_id=excluded.cluster_id, execution_target_id=excluded.execution_target_id,
-			allocation_json=excluded.allocation_json, domain_id=excluded.domain_id,
+			execution_slot=excluded.execution_slot, allocation_json=excluded.allocation_json, domain_id=excluded.domain_id,
 			lifecycle_mode=excluded.lifecycle_mode, warm_floor=excluded.warm_floor,
 			readiness_timeout_seconds=excluded.readiness_timeout_seconds,
 			idle_grace_seconds=excluded.idle_grace_seconds, runtime_profile_id=excluded.runtime_profile_id,
@@ -114,7 +118,7 @@ func (s *SQLiteStore) SaveFleetPool(pool *FleetPool) error {
 			updated_at=excluded.updated_at`,
 		pool.ID, pool.Name, pool.Description, pool.CloudProvider, pool.Region, pool.MinSize, pool.MaxSize,
 		pool.DesiredSize, pool.Status, marshalTags(pool.Tags), pool.ClusterID, pool.ExecutionTargetID,
-		marshalAllocation(pool.Allocation), pool.DomainID, pool.LifecycleMode, pool.WarmFloor,
+		pool.ExecutionSlot, marshalAllocation(pool.Allocation), pool.DomainID, pool.LifecycleMode, pool.WarmFloor,
 		pool.ReadinessTimeoutSeconds, pool.IdleGraceSeconds, pool.RuntimeProfileID, pool.CapacityAdmission,
 		pool.CreatedAt, pool.UpdatedAt)
 	if err != nil {

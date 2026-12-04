@@ -1521,6 +1521,11 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	if err != nil {
 		return nil, err
 	}
+	if hasProjectLiveTables(req.DataPools) && resolvedAssignment != nil && strings.TrimSpace(resolvedAssignment.PoolID) != "" && tr.fleetStore != nil {
+		if pool, poolErr := tr.fleetStore.GetFleetPool(strings.TrimSpace(resolvedAssignment.PoolID)); poolErr == nil && pool != nil && pool.ExecutionSlot != 0 {
+			return nil, fmt.Errorf("%w: project-scoped live tables require a primary-slot (slot 0) fleet pool", errSlotPlacementConflict)
+		}
+	}
 	req.Assignment = resolvedAssignment
 
 	dur, err := parseTerminationDuration(req.Duration, req.TerminationMode)

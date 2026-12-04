@@ -913,6 +913,8 @@ func NewServer(cfg ServerConfig) *Server {
 		semaphores:              newServerSemaphores(),
 	}
 	runner.latencyRouteProbeSlots = s.semaphores.latencyRouteProbeSlots
+	runner.scaleOutEnabled = cfg.ScaleOutEnabled
+	runner.peerCommandCaller = s.postInternalPeerCommand
 	s.wrappingKey.configErr = wrappingConfigErr
 	s.configureReplaySessionReservations()
 	s.configureSavedScriptDebugRunPruner(cfg.Store)

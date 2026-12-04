@@ -228,9 +228,9 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "test not found")
 		return
 	}
-	if test.executionSlot != 0 {
+	if test.executionSlot != 0 || managedTestEffectivePlacementState(test) != "unbound" {
 		s.runner.mu.RUnlock()
-		writeError(w, http.StatusConflict, "test preparations require primary execution slot 0")
+		writeError(w, http.StatusConflict, "test preparations require primary execution slot 0 in unbound placement")
 		return
 	}
 	assignment := cloneGeneratorAssignmentSettings(test.Assignment)
@@ -241,6 +241,12 @@ func (s *Server) handlePreparation(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.runner.mu.RUnlock()
+	if assignment != nil && strings.TrimSpace(assignment.PoolID) != "" && s.store != nil {
+		if pool, loadErr := s.store.GetFleetPool(strings.TrimSpace(assignment.PoolID)); loadErr == nil && pool != nil && pool.ExecutionSlot != 0 {
+			writeError(w, http.StatusConflict, "test preparations require a primary-slot (slot 0) fleet pool")
+			return
+		}
+	}
 	if err := s.runner.validateRetiredExecution(id, req.PreparationID); err != nil {
 		if startAdmissionTemporarilyUnavailable(err) {
 			writeStartAdmissionTemporarilyUnavailable(w, id, err)

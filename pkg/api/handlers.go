@@ -187,7 +187,7 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusServiceUnavailable, "analysis policy store unavailable")
 			return
 		}
-		if errors.Is(err, errRunPolicyConfiguration) {
+		if errors.Is(err, errRunPolicyConfiguration) || errors.Is(err, errSlotPlacementConflict) {
 			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
@@ -295,7 +295,7 @@ func (s *Server) handlePreflightTest(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusServiceUnavailable, "analysis policy store unavailable")
 			return
 		}
-		if errors.Is(err, errRunPolicyConfiguration) {
+		if errors.Is(err, errRunPolicyConfiguration) || errors.Is(err, errSlotPlacementConflict) {
 			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
@@ -574,6 +574,10 @@ func (s *Server) handleStartTest(w http.ResponseWriter, r *http.Request) {
 			// The term this start captured ended while it was evaluated (a
 			// rotation, an idle term release, a lost lease): not a bad request.
 			writeExecutionTermEnded(w, s.runner.leadership, id)
+			return
+		}
+		if errors.Is(err, errSlotPlacementConflict) {
+			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -919,6 +923,10 @@ func (s *Server) handleDeleteTest(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, errNotExecutionLeader) {
 			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errPrimaryControllerUnavailable) {
+			writeScaleOutUnavailable(w, true, "", 0, err.Error())
 			return
 		}
 		if errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {
@@ -1836,6 +1844,10 @@ func (s *Server) handleMoveTest(w http.ResponseWriter, r *http.Request) {
 			writeNotExecutionLeader(w, "", err)
 			return
 		}
+		if errors.Is(err, errPrimaryControllerUnavailable) {
+			writeScaleOutUnavailable(w, true, "", 0, err.Error())
+			return
+		}
 		if errors.Is(err, errWrongExecutionSlot) {
 			writeOwnerSlotMismatchConflict(w, err.Error())
 			return
@@ -2061,6 +2073,10 @@ func (s *Server) handleApplyRuntimeAdjustment(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
 			writeNotExecutionLeader(w, "", err)
+			return
+		}
+		if errors.Is(err, errPrimaryControllerUnavailable) {
+			writeScaleOutUnavailable(w, true, "", 0, err.Error())
 			return
 		}
 		status := http.StatusBadRequest

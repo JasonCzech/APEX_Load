@@ -53,7 +53,7 @@ func (tr *TestRunner) countActiveVUsersForProjectLocked(projectID string) int {
 			continue
 		}
 		if testReservesRuntimeCapacity(test) {
-			total = saturatingAddNonNegative(total, managedTestCapacityVUsers(test))
+			total = saturatingAddNonNegative(total, reservedRuntimeCapacityVUsers(test))
 		}
 	}
 	return total
@@ -67,10 +67,12 @@ func testReservesRuntimeCapacity(test *ManagedTest) bool {
 	case "SHAKEOUT", "STARTING", "INITIALIZING", "RUNNING", "PAUSED", "STOPPING":
 		return true
 	case "QUEUED":
-		return testHasShakeoutAdmissionReservation(test)
+		if testHasShakeoutAdmissionReservation(test) {
+			return true
+		}
 	default:
-		return false
 	}
+	return !isTerminalTestStatus(test.Status) && managedTestEffectivePlacementState(test) == "granted"
 }
 
 func testHasShakeoutAdmissionReservation(test *ManagedTest) bool {
@@ -111,7 +113,7 @@ func (tr *TestRunner) countActiveVUsersOnPoolForProjectLocked(poolID, projectID 
 			continue
 		}
 		if testReservesRuntimeCapacity(test) {
-			total = saturatingAddNonNegative(total, managedTestCapacityVUsers(test))
+			total = saturatingAddNonNegative(total, reservedRuntimeCapacityVUsers(test))
 		}
 	}
 	return total
@@ -131,7 +133,7 @@ func (tr *TestRunner) evaluatePoolQuotaBlockWithQuotaLocked(test *ManagedTest, e
 		if existing, ok := tr.tests[excludeTestID]; ok && testReservesRuntimeCapacity(existing) &&
 			testAssignedPoolID(existing) == poolID && normalizeProjectID(existing.ProjectID) == normalizeProjectID(test.ProjectID) {
 			activeTests--
-			activeVUsers -= managedTestCapacityVUsers(existing)
+			activeVUsers -= reservedRuntimeCapacityVUsers(existing)
 		}
 	}
 	if quota.MaxConcurrentTests > 0 && activeTests >= quota.MaxConcurrentTests {
@@ -228,13 +230,30 @@ func (e projectQuotaEvidence) quotaForProject(projectID string) (projectQuotaSna
 	return e.quota, e.loaded && e.err == nil && (!e.storeConfigured || e.projectResolved) && e.projectID == normalizeProjectID(projectID)
 }
 
-func (tr *TestRunner) evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test *ManagedTest, excludeTestID string, now time.Time, activeSlots []*storage.CapacityReservation, reservationErr error, quota projectQuotaSnapshot) (bool, string) {
+func (tr *TestRunner) evaluateLocalPodPlacementBlockLocked(test *ManagedTest) (bool, string) {
 	if test == nil {
 		return false, ""
 	}
 	if recoverySpareVUsers(test) > 0 || tr.settings.CapacityPlanning.PodReservationsEnabled || (test.Assignment != nil && test.Assignment.SharingMode == "dedicated") {
 		if _, warnings := tr.previewPodPlacementLocked(test); len(warnings) > 0 {
 			return true, "waiting for peak pod capacity: " + warnings[0]
+		}
+	}
+	return false, ""
+}
+
+func (tr *TestRunner) evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test *ManagedTest, excludeTestID string, now time.Time, activeSlots []*storage.CapacityReservation, reservationErr error, quota projectQuotaSnapshot) (bool, string) {
+	includeLocalPodPlacement := !tr.scaleOutEnabled || managedTestEffectiveOwnerSlot(test) == tr.runnerExecutionSlot()
+	return tr.evaluateQuotaBlockWithTimeslotsAndProjectQuotaForPlacementLocked(test, excludeTestID, now, activeSlots, reservationErr, quota, includeLocalPodPlacement)
+}
+
+func (tr *TestRunner) evaluateQuotaBlockWithTimeslotsAndProjectQuotaForPlacementLocked(test *ManagedTest, excludeTestID string, now time.Time, activeSlots []*storage.CapacityReservation, reservationErr error, quota projectQuotaSnapshot, includeLocalPodPlacement bool) (bool, string) {
+	if test == nil {
+		return false, ""
+	}
+	if includeLocalPodPlacement {
+		if blocked, reason := tr.evaluateLocalPodPlacementBlockLocked(test); blocked {
+			return true, reason
 		}
 	}
 	globalActiveTests := tr.countActiveTestsLocked()
@@ -244,7 +263,7 @@ func (tr *TestRunner) evaluateQuotaBlockWithTimeslotsAndProjectQuotaLocked(test 
 		if existing, ok := tr.tests[excludeTestID]; ok && testReservesRuntimeCapacity(existing) {
 			globalActiveTests--
 			projectActiveTests--
-			projectActiveVUsers -= managedTestCapacityVUsers(existing)
+			projectActiveVUsers -= reservedRuntimeCapacityVUsers(existing)
 		}
 	}
 	maxConcurrent := tr.settings.General.MaxConcurrentTests
