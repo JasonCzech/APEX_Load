@@ -361,17 +361,22 @@ describe('DashboardPage', () => {
     expect(container.querySelectorAll('.dash-health-card')).toHaveLength(0)
     expect(container.textContent).not.toContain('API Server')
     expect(container.textContent).not.toContain('Active Runs')
-    expect(container.querySelector('.dash-release-panel.is-open')).toBeTruthy()
+    expect(container.querySelector('[data-testid="dashboard-right-rail"]')).toBeTruthy()
     expect(container.querySelector('button[aria-label="Collapse Release snapshot"]')?.getAttribute('aria-expanded')).toBe('true')
     expect(container.textContent).toContain('Operations activity')
     expect(container.textContent).toContain('Load generators ready')
     expect(container.querySelector('.dash-attention')).toBeNull()
-    expect(container.querySelectorAll('.release-panel-stat-grid.shared .release-panel-stat')).toHaveLength(6)
-    const releaseOptions = Array.from(container.querySelectorAll<HTMLButtonElement>('.dash-release-option'))
-    expect(releaseOptions.map(button => button.textContent?.trim())).toEqual(['Sprint 24', 'Sprint 23', 'Sprint 22', 'Sprint 21', 'Sprint 20', 'Sprint 19'])
-    expect(releaseOptions.find(button => button.textContent?.trim() === 'Sprint 24')?.className).toContain('active')
+    expect(container.querySelectorAll('#dashboard-release-snapshot-panel > .settings-companion-card:nth-child(2) > .dash-snapshot-stat, #dashboard-release-snapshot-panel > .settings-companion-card:nth-child(2) > .dash-snapshot-kpi-grid > .dash-snapshot-stat')).toHaveLength(6)
+    const releaseSelector = container.querySelector<HTMLSelectElement>('select[aria-label="Dashboard release selector"]')
+    expect(releaseSelector).toBeTruthy()
+    const releaseOptions = Array.from(releaseSelector!.options)
+    expect(releaseOptions.map(option => option.textContent?.trim())).toEqual(['Sprint 24', 'Sprint 23', 'Sprint 22', 'Sprint 21', 'Sprint 20', 'Sprint 19'])
+    expect(releaseSelector!.value).toBe('rel-1')
     expect(container.textContent).not.toContain('Archived Sprint')
-    clickButtonByText('Sprint 23')
+    await act(async () => {
+      releaseSelector!.value = 'rel-2'
+      releaseSelector!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
     expect(applicationState.setActiveRelease).toHaveBeenCalledWith(expect.objectContaining({ id: 'rel-2', name: 'Sprint 23' }))
     const dashboardTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('.dash-tab'))
     expect(dashboardTabs.map(tab => tab.textContent?.trim())).toEqual([
@@ -411,6 +416,10 @@ describe('DashboardPage', () => {
     expect(container.querySelector('[data-testid="release-trend-panel"]')).toBeTruthy()
     expect(container.textContent).toContain('No archived runs yet for this release.')
 
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[aria-label="Expand Release snapshot"]')?.click()
+    })
+
     clickButtonByText('API health')
     expect(onNavigate).toHaveBeenCalledWith('monitoring')
 
@@ -444,7 +453,7 @@ describe('DashboardPage', () => {
 
     clickButtonByText('Active tests')
     expect(getTabByText('Active tests').getAttribute('aria-selected')).toBe('true')
-    expect(container.querySelector('.dash-release-panel.is-open')).toBeTruthy()
+    expect(container.querySelector('[data-testid="dashboard-right-rail"]')).toBeTruthy()
     expect(container.textContent).toContain('iphone_se · Portrait · Touch enabled · Headed')
 
     clickButtonByText('Aggregate TPS (active tests)')
@@ -538,16 +547,15 @@ describe('DashboardPage', () => {
 
     const panel = container.querySelector<HTMLElement>('#dashboard-release-snapshot-panel')
     expect(panel).toBeTruthy()
-    expect(panel?.hidden).toBe(false)
 
     act(() => { container.querySelector<HTMLButtonElement>('[aria-label="Collapse Release snapshot"]')!.click() })
-    expect(panel?.hidden).toBe(true)
-    const railButton = getButtonByText('Release snapshot')
-    expect(railButton.getAttribute('aria-expanded')).toBe('false')
-    expect(container.querySelector('.dash-release-panel.is-collapsed')).toBeTruthy()
+    expect(container.querySelector('#dashboard-release-snapshot-panel')).toBeNull()
+    const railButton = container.querySelector<HTMLButtonElement>('[aria-label="Expand Release snapshot"]')
+    expect(railButton).toBeTruthy()
+    expect(railButton?.getAttribute('aria-expanded')).toBe('false')
 
-    clickButtonByText('Release snapshot')
-    expect(panel?.hidden).toBe(false)
+    act(() => { railButton!.click() })
+    expect(container.querySelector('#dashboard-release-snapshot-panel')).toBeTruthy()
     expect(container.querySelector('button[aria-label="Collapse Release snapshot"]')?.getAttribute('aria-expanded')).toBe('true')
   })
 
@@ -817,7 +825,8 @@ describe('DashboardPage', () => {
     expect(panelText).toContain('Avg completeness')
     expect(panelText).toContain('Peak VUsers')
     expect(panelText).toContain('Telemetry breaches')
-    expect(panelText).toContain('Max memory')
+    expect(panelText).toContain('Max CPU / memory')
+    expect(panelText).toContain('64.2% · 512 MB')
     expect(panelText).toContain('Latest outcome')
     expect(panelText).not.toContain('Operations activity')
     expect(panelText).not.toContain('Load generators ready')
@@ -829,14 +838,12 @@ describe('DashboardPage', () => {
     const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
     const stylesheet = readFileSync(`${cwd}/src/components/DashboardPage.css`, 'utf8') as string
     const dashboardControlCss = [
-      stylesheet.match(/\.release-panel-header \{[\s\S]*?\n\}/)?.[0] ?? '',
-      stylesheet.match(/\.dash-release-option\.active \{[\s\S]*?\n\}/)?.[0] ?? '',
+      stylesheet.match(/\.dash-snapshot-stat\.is-featured \{[\s\S]*?\n\}/)?.[0] ?? '',
       stylesheet.match(/\.dash-tab\.active \{[\s\S]*?\n\}/)?.[0] ?? '',
     ].join('\n')
 
     expect(stylesheet).not.toContain('.dash-health-card')
     expect(dashboardControlCss).toContain('color-mix(in srgb, var(--accent)')
-    expect(dashboardControlCss).toContain('var(--accent-border)')
     expect(dashboardControlCss).not.toContain('rgba(14, 165, 233')
     expect(dashboardControlCss).not.toContain('rgba(125, 211, 252')
   })
@@ -862,34 +869,21 @@ describe('DashboardPage', () => {
     expect(segmentedCss).toContain('var(--text-primary)')
   })
 
-  it('keeps the dashboard snapshot in a right-side panel layout', async () => {
+  it('keeps the dashboard snapshot in the shared right-side companion rail layout', async () => {
     // @ts-expect-error Vitest runs in Node, but the dashboard app tsconfig intentionally omits Node types.
     const { readFileSync } = await import('node:fs')
     const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
+    const pageSource = readFileSync(`${cwd}/src/components/DashboardPage.tsx`, 'utf8') as string
+    const railCss = readFileSync(`${cwd}/src/components/ux/WorkspaceCompanionRail.css`, 'utf8') as string
     const stylesheet = readFileSync(`${cwd}/src/components/DashboardPage.css`, 'utf8') as string
-    const layoutCss = [
-      stylesheet.match(/\.dash-dashboard-layout \{[\s\S]*?\n\}/)?.[0] ?? '',
-      stylesheet.match(/\.dash-dashboard-layout\.snapshot-collapsed \{[\s\S]*?\n\}/)?.[0] ?? '',
-      stylesheet.match(/\.dash-main-column \{[\s\S]*?\n\}/)?.[0] ?? '',
-      stylesheet.match(/@media \(width <= 980px\) \{[\s\S]*?\.dash-main-column \{[\s\S]*?\n\s{2}\}/)?.[0] ?? '',
-      stylesheet.match(/\.dash-release-panel \{[\s\S]*?\n\}/)?.[0] ?? '',
-      stylesheet.match(/\.release-panel-card \{[\s\S]*?\n\}/)?.[0] ?? '',
-      stylesheet.match(/\.release-panel-rail \{[\s\S]*?writing-mode: vertical-rl[\s\S]*?\n\}/)?.[0] ?? '',
-      stylesheet.match(/\.trend-table-wrap \{[\s\S]*?\n\}/)?.[0] ?? '',
-    ].join('\n')
+    const trendTableRule = stylesheet.match(/\.trend-table-wrap \{[\s\S]*?\n\}/)?.[0] ?? ''
 
-    expect(layoutCss).toContain('grid-template-columns: minmax(0, 1fr) minmax(320px, 360px)')
-    expect(layoutCss).toContain('grid-template-areas: "main snapshot"')
-    expect(layoutCss).toContain('grid-template-columns: minmax(0, 1fr) 58px')
-    expect(layoutCss).toContain('grid-area: main')
-    expect(layoutCss).toContain('flex-direction: column')
-    expect(layoutCss).toContain('display: contents')
-    expect(layoutCss).toContain('position: sticky')
-    expect(layoutCss).toContain('max-height: calc(100vh / var(--dashboard-zoom, 1) - 112px)')
-    expect(layoutCss).toContain('max-height: calc(100dvh / var(--dashboard-zoom, 1) - 112px)')
+    expect(pageSource).toContain('workspace-companion-layout')
+    expect(pageSource).toContain('<DashboardRightRail')
+    expect(railCss).toContain('grid-template-columns: minmax(0, 1fr) 320px')
+    expect(railCss).toContain('position: sticky')
     expect(stylesheet).not.toContain('grid-template-columns: minmax(0, 1fr) 54px')
-    expect(layoutCss).toContain('writing-mode: vertical-rl')
-    expect(layoutCss).toContain('max-height: var(--dashboard-table-max-height, none)')
+    expect(trendTableRule).toContain('max-height: var(--dashboard-table-max-height, none)')
     expect(stylesheet).not.toContain('max-height: 260px')
     expect(stylesheet).not.toContain('max-height: 430px')
   })
@@ -939,7 +933,7 @@ describe('DashboardPage', () => {
     expect(getTabByText('Recent runs').textContent).toContain('3')
     expect(getTabByText('Release trend analysis').textContent).toContain('2')
     expect(getTabByText('Recent runs').getAttribute('aria-selected')).toBe('true')
-    expect(container.querySelector('.dash-release-panel')).toBeTruthy()
+    expect(container.querySelector('[data-testid="dashboard-right-rail"]')).toBeTruthy()
 
     clickButtonByText('Load comparison')
     expect(getTabByText('Load comparison').getAttribute('aria-selected')).toBe('true')
@@ -958,7 +952,7 @@ describe('DashboardPage', () => {
 
     clickButtonByText('Recent runs')
     expect(getTabByText('Recent runs').getAttribute('aria-selected')).toBe('true')
-    expect(container.querySelector('.dash-release-panel')).toBeTruthy()
+    expect(container.querySelector('[data-testid="dashboard-right-rail"]')).toBeTruthy()
     expect(currentTableRunNames()).toEqual(['Payments Failure Drill', 'Release Smoke', 'Checkout Archive'])
 
     clickSortButton('Date / time')
@@ -1896,12 +1890,105 @@ describe('DashboardPage', () => {
   }
 
   function releasePanelText() {
-    const panel = container.querySelector('#dashboard-release-snapshot-panel')
+    const panel = container.querySelector('[data-testid="dashboard-right-rail"]')
     if (!panel) {
       throw new Error('Missing release snapshot panel')
     }
     return panel.textContent || ''
   }
+
+  it('switches right-rail Snapshot and Contextual help tabs, updates topics per tab and focused field, and matches live error parity', async () => {
+    const defaultListResult = await apiMock.listTests({ application_id: 'app-1' }) as { tests: Array<{ id: string; [key: string]: unknown }> }
+    apiMock.listTests.mockResolvedValue({
+      ...defaultListResult,
+      tests: defaultListResult.tests.map(test => (
+        test.id === 'test-active'
+          ? {
+              ...test,
+              live_metrics: {
+                active_vusers: 8,
+                tps: 25,
+                avg_response_ms: 120,
+                error_pct: 0.4,
+                run_total_requests: 200,
+                run_request_errors: 12,
+              },
+            }
+          : test
+      )),
+    })
+
+    await act(async () => {
+      root.render(
+        <DashboardPage
+          testStatuses={{}}
+          metricsHistory={{
+            'test-active': [
+              { time: '8:00:00 PM', vusers: 12, tps: 45, avgMs: 120, errorPct: 0.4, p50: 100, p90: 140, p99: 180, transactions: 200, errors: 12 },
+            ],
+          }}
+          connectionState="connected"
+          onSelectTest={onSelectTest}
+          onNavigate={onNavigate}
+        />,
+      )
+    })
+
+    await flushDashboard()
+
+    const attentionText = container.querySelector('.dashboard-priority')?.textContent || ''
+    expect(attentionText).toContain('6.00% current error rate')
+
+    const helpTab = getTabByText('Contextual help')
+    act(() => { helpTab.click() })
+    expect(helpTab.getAttribute('aria-selected')).toBe('true')
+    const helpBody = container.querySelector('[data-testid="dashboard-right-rail-help"]')
+    expect(helpBody?.textContent).toContain('Evaluate release readiness & completed runs')
+
+    const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]')
+    expect(searchInput).toBeTruthy()
+    act(() => {
+      searchInput!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(helpBody?.textContent).toContain('Find a run')
+
+    clickButtonByText('Show overview guide')
+    expect(helpBody?.textContent).toContain('Evaluate release readiness & completed runs')
+
+    clickButtonByText('Load comparison')
+    await flushDashboard()
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[aria-label="Expand Release snapshot"]')?.click()
+    })
+    const perfHelpTab = getTabByText('Contextual help')
+    act(() => { perfHelpTab.click() })
+    const perfHelpBody = container.querySelector('[data-testid="dashboard-right-rail-help"]')
+    expect(perfHelpBody?.textContent).toContain('Compare latency, throughput & errors by load level')
+
+    const popSelect = Array.from(container.querySelectorAll('label'))
+      .find(node => node.textContent?.includes('Metric population'))
+      ?.querySelector('select')
+    expect(popSelect).toBeTruthy()
+    act(() => {
+      popSelect!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+    expect(perfHelpBody?.textContent).toContain('Metric population')
+
+    clickButtonByText('Release trend analysis')
+    await flushDashboard()
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[aria-label="Expand Release snapshot"]')?.click()
+    })
+    const trendHelpTab = getTabByText('Contextual help')
+    act(() => { trendHelpTab.click() })
+    const trendHelpBody = container.querySelector('[data-testid="dashboard-right-rail-help"]')
+    expect(trendHelpBody?.textContent).toContain('Track regression trajectories across release runs')
+
+    const snapshotTab = getTabByText('Snapshot')
+    act(() => { snapshotTab.click() })
+    expect(snapshotTab.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('#dashboard-release-snapshot-panel')).toBeTruthy()
+  })
 })
 
 function scopedTest(id: string, name: string, applicationId: string, releaseId: string) {

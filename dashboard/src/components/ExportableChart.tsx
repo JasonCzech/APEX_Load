@@ -6,6 +6,7 @@ import { buildChartCSV, buildChartSVG, type ChartExportColumn } from './exportab
 
 interface Props<T> {
   hideCaption?: boolean
+  heading?: ReactNode
   allowSVG?: boolean
   definitionId: string
   title: string
@@ -25,7 +26,7 @@ function safeChartFilename(title: string, definitionId: string): string {
   return source.replace(/[^a-z0-9._-]+/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '') || 'apexload-chart'
 }
 
-export default function ExportableChart<T>({ definitionId, title, description, exportDescription, rows, columns, note, children, allowSVG = true, hideCaption = false }: Props<T>) {
+export default function ExportableChart<T>({ definitionId, title, description, exportDescription, rows, columns, note, children, allowSVG = true, hideCaption = false, heading }: Props<T>) {
   const chartRef = useRef<HTMLDivElement>(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -63,7 +64,7 @@ export default function ExportableChart<T>({ definitionId, title, description, e
   return (
     <figure className="report-chart-card exportable-chart" aria-label={description} data-chart-definition={definitionId}>
       <div className="exportable-chart-heading">
-        {!hideCaption && <figcaption>{title}</figcaption>}
+        {heading ?? (!hideCaption && <figcaption>{title}</figcaption>)}
         <div className="chart-export-actions" aria-label={`${title} export actions`}>
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => void exportCSV()} disabled={Boolean(busy)} aria-label={`Export ${title} data as CSV`}>
             {busy === 'csv' ? 'Exporting…' : 'CSV'}

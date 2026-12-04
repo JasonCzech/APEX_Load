@@ -9,11 +9,12 @@ interface Props {
   storageKey: string
   values: SavedAnalysisValues
   onRestore: (values: SavedAnalysisValues) => void
+  helpTopic?: string
 }
 
 // Saved locally, scoped to the application and analysis tab. No archive payloads
 // or credentials are persisted. Storage can be disabled without breaking analysis.
-export function AnalysisSavedViews({ storageKey, values, onRestore }: Props) {
+export function AnalysisSavedViews({ storageKey, values, onRestore, helpTopic = 'load-saved-views' }: Props) {
   const [views, setViews] = useState<SavedView[]>([])
   const [name, setName] = useState('')
   const [selected, setSelected] = useState('')
@@ -57,7 +58,7 @@ export function AnalysisSavedViews({ storageKey, values, onRestore }: Props) {
     }
   }
   return (
-    <details className="analysis-settings">
+    <details className="analysis-settings" data-help-topic={helpTopic}>
       <summary>Saved views (this browser)</summary>
       <div className="analysis-controls">
         <label>
