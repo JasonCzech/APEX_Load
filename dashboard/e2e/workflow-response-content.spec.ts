@@ -232,7 +232,7 @@ async function screenshot(page: Page, info: TestInfo, name: string, focus: Locat
   if (!narrowName) return
   const originalViewport = page.viewportSize()
   if (!originalViewport) throw new Error('Narrow evidence screenshots require a managed viewport')
-  const collapseSidebar = page.getByRole('button', { name: 'Collapse sidebar', exact: true })
+  const collapseSidebar = page.getByRole('button', { name: 'Hide', exact: true })
   const collapsedForEvidence = await collapseSidebar.isVisible()
   try {
     // Use the operator's control before its responsive rail hides the toggle.
@@ -302,7 +302,7 @@ async function screenshot(page: Page, info: TestInfo, name: string, focus: Locat
     await focus.screenshot({ path: info.outputPath(narrowName.replace('.png', '-focused.png')) })
   } finally {
     await page.setViewportSize(originalViewport)
-    if (collapsedForEvidence) await page.getByRole('button', { name: 'Expand sidebar', exact: true }).click()
+    if (collapsedForEvidence) await page.getByRole('button', { name: 'Keep visible', exact: true }).click()
   }
 }
 

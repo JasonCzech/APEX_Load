@@ -104,7 +104,7 @@ export async function createWorkspaceUI(page: Page, request: APIRequestContext, 
 
   // Release creation in the sidebar changes active scope. The repository tabs
   // below then prove that the same hierarchy is visible on the S2 route.
-  const expandSidebar = page.getByRole('button', { name: 'Expand sidebar', exact: true })
+  const expandSidebar = page.getByRole('button', { name: 'Keep visible', exact: true })
   if (await expandSidebar.isVisible()) await expandSidebar.click()
   await page.getByRole('button', { name: /^Workspace context\./ }).click()
   await page.getByRole('button', { name: /Select release\. Current release:/ }).click()
@@ -257,7 +257,7 @@ export async function login(page: Page, username = 'admin') {
 }
 /** Open the account card using the sidebar control or the compact-rail avatar. */
 export async function showAccountCard(page: Page) {
-  const expand = page.getByRole('button', { name: 'Expand sidebar', exact: true })
+  const expand = page.getByRole('button', { name: 'Keep visible', exact: true })
   if (await expand.isVisible()) {
     await expand.click()
     return

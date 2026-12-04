@@ -8,7 +8,7 @@ test('narrow dev sidebar returns keyboard focus to the brand when collapsed', as
   await page.goto('/#/dashboard')
   const sidebar = page.locator('aside.sidebar')
   await expect(sidebar.locator('.sidebar-rail-avatar')).toHaveCount(0)
-  const expand = page.getByRole('button', { name: 'Expand sidebar', exact: true })
+  const expand = page.getByRole('button', { name: 'Keep visible', exact: true })
   await expect(expand).toBeVisible()
   await expand.focus()
   await page.keyboard.press('Enter')
@@ -41,7 +41,7 @@ test('narrow dev sidebar returns keyboard focus to the brand when collapsed', as
   await page.keyboard.press('Enter')
   await expect(panel).toBeHidden()
   await expect(preview).toBeFocused()
-  const collapse = page.getByRole('button', { name: 'Collapse sidebar', exact: true })
+  const collapse = page.getByRole('button', { name: 'Hide', exact: true })
   await expect(collapse).toBeVisible()
   await collapse.focus()
   await page.keyboard.press('Enter')
@@ -59,7 +59,7 @@ test('narrow rail preserves focus when delayed preview identity replaces its con
     await route.continue()
   })
   try {
-    const expand = page.getByRole('button', { name: 'Expand sidebar', exact: true })
+    const expand = page.getByRole('button', { name: 'Keep visible', exact: true })
     await expand.focus()
     await page.keyboard.press('Enter')
     const preview = page.getByRole('button', { name: /^Preview permissions/ })
@@ -68,7 +68,7 @@ test('narrow rail preserves focus when delayed preview identity replaces its con
     const editorRequest = page.waitForRequest(request => request.url().includes('/api/v1/auth/me') && request.headers()['x-apexload-dev-view'] === 'user')
     await page.locator('#sidebar-dev-view-panel').getByRole('button', { name: 'Editor', exact: true }).click()
     await editorRequest
-    const collapse = page.getByRole('button', { name: 'Collapse sidebar', exact: true })
+    const collapse = page.getByRole('button', { name: 'Hide', exact: true })
     await collapse.focus()
     await page.keyboard.press('Enter')
     await expect(page.getByRole('button', { name: 'APEX Load dashboard', exact: true })).toBeFocused()
@@ -101,7 +101,7 @@ test('desktop preview identity removal restores focus from the rail and account 
     window.dispatchEvent(new Event('apexload:dev-view-mode-changed'))
   }, mode)
   await setPreview('admin')
-  const expand = page.getByRole('button', { name: 'Expand sidebar', exact: true })
+  const expand = page.getByRole('button', { name: 'Keep visible', exact: true })
   await expect(expand).toBeFocused()
   await setPreview('user')
   await expect(avatar).toBeVisible()
@@ -109,7 +109,7 @@ test('desktop preview identity removal restores focus from the rail and account 
   const account = page.locator('#sidebar-identity')
   await expect.poll(() => account.evaluate(element => element.contains(document.activeElement))).toBe(true)
   await setPreview('admin')
-  await expect(page.getByRole('button', { name: 'Collapse sidebar', exact: true })).toBeFocused()
+  await expect(page.getByRole('button', { name: 'Hide', exact: true })).toBeFocused()
 })
 
 const themes = ['dark', 'light', 'solarized-dark', 'solarized-light', 'monokai-dimmed']
@@ -164,7 +164,7 @@ test('left sidebar collapsed workspace icon expands sidebar and keep-visible tog
 
   const sidebar = page.locator('aside.sidebar')
   await expect(sidebar).toBeVisible()
-  const collapseBtn = page.getByRole('button', { name: 'Collapse sidebar', exact: true })
+  const collapseBtn = page.getByRole('button', { name: 'Hide', exact: true })
   if (await collapseBtn.isVisible()) {
     await collapseBtn.click()
   }
