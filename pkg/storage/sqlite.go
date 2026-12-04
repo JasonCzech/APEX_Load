@@ -864,7 +864,7 @@ var (
 	}
 	postgresReturningClause   = regexp.MustCompile(`(?i)\bRETURNING\b`)
 	postgresDMLStatement      = regexp.MustCompile(`(?i)\b(INSERT|UPDATE|DELETE)\b`)
-	postgresSlotGuardedTables = regexp.MustCompile(`(?i)\b(tests|scheduler_leases|projects|capacity_reservations|replay_session_leases)\b`)
+	postgresSlotGuardedTables = regexp.MustCompile(`(?i)\b(tests|scheduler_leases|projects|capacity_reservations|replay_session_leases|test_quota_reservations|fleet_pools|execution_targets|provisioning_requests|capacity_instance_intents)\b`)
 	// postgresDDLIntegerType widens every remaining DDL INTEGER to BIGINT. SQLite
 	// INTEGER is a 64-bit type, so the schema freely stores int64 values in it
 	// (duration_ns, cumulative_pause_ns, byte sizes, unix-ms stamps, lease

@@ -55,6 +55,8 @@ type FleetPool struct {
 	// ExecutionTargetID is the provider-neutral binding. ClusterID remains a
 	// compatibility projection while Kubernetes clients migrate.
 	ExecutionTargetID string `json:"execution_target_id,omitempty"`
+	// ExecutionSlot binds this pool to a controller execution slot (0 = primary).
+	ExecutionSlot int `json:"execution_slot"`
 	// DomainID scopes the pool to a domain, which subjects it to that domain's
 	// deployment target. Empty means UNSCOPED: the constraint does not apply,
 	// which is what every pool created before domain targets carries and is why
@@ -126,6 +128,7 @@ type ProvisioningRequest struct {
 	Status              string               `json:"status"` // pending, accepted, scaling, waiting_ready, provisioning, success, failed, not_configured, cancelled, timed_out
 	DesiredCount        int                  `json:"desired_count"`
 	ExecutionTargetID   string               `json:"execution_target_id,omitempty"`
+	ExecutionSlot       int                  `json:"execution_slot"`
 	ProviderOperationID string               `json:"provider_operation_id,omitempty"`
 	IdempotencyKey      string               `json:"idempotency_key,omitempty"`
 	ObservedCount       int                  `json:"observed_count,omitempty"`

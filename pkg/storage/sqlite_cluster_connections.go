@@ -270,6 +270,66 @@ func (s *SQLiteStore) DeleteClusterConnectionIfUnreferenced(id string) (bool, er
 	return true, tx.Commit()
 }
 
+// DeleteClusterConnectionIfLeaseHeld removes an unreferenced cluster connection
+// under Primary (slot 0) execution leadership.
+func (s *SQLiteStore) DeleteClusterConnectionIfLeaseHeld(id, leaseName, leaseOwnerID string) (bool, bool, error) {
+	slot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil || slot != 0 {
+		return false, false, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, false, err
+	}
+	defer tx.Rollback()
+	held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, strings.TrimSpace(leaseName), strings.TrimSpace(leaseOwnerID))
+	if err != nil || !held {
+		return false, false, err
+	}
+
+	var referencing int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM fleet_pools WHERE cluster_id = ?`, id).Scan(&referencing); err != nil {
+		return true, false, err
+	}
+	if referencing > 0 {
+		return true, false, nil
+	}
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM domain_deployment_targets WHERE default_cluster_id = ?`, id).Scan(&referencing); err != nil {
+		return true, false, err
+	}
+	if referencing > 0 {
+		return true, false, nil
+	}
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM execution_targets et WHERE et.cluster_connection_id = ? AND (
+		EXISTS (SELECT 1 FROM fleet_pools fp WHERE fp.execution_target_id = et.id) OR
+		EXISTS (SELECT 1 FROM domain_deployment_targets dt WHERE dt.default_execution_target_id = et.id) OR
+		EXISTS (SELECT 1 FROM domain_execution_target_allowlist da WHERE da.execution_target_id = et.id)
+	)`, id).Scan(&referencing); err != nil {
+		return true, false, err
+	}
+	if referencing > 0 {
+		return true, false, nil
+	}
+	if _, err := tx.Exec(`DELETE FROM execution_targets WHERE cluster_connection_id = ?`, id); err != nil {
+		return true, false, err
+	}
+	result, err := tx.Exec(`DELETE FROM cluster_connections WHERE id = ?`, id)
+	if err != nil {
+		return true, false, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return true, false, err
+	}
+	if affected != 1 {
+		return true, false, sql.ErrNoRows
+	}
+	if err := tx.Commit(); err != nil {
+		return false, false, err
+	}
+	return true, true, nil
+}
+
 // ListFleetPoolsForCluster backs the "which pools would break" message on a
 // refused delete.
 func (s *SQLiteStore) ListFleetPoolsForCluster(clusterID string) ([]*FleetPool, error) {

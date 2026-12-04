@@ -24,6 +24,7 @@ type CapacityInstanceIntent struct {
 	ID                    string     `json:"id"`
 	ExecutionTargetID     string     `json:"execution_target_id"`
 	FleetPoolID           string     `json:"fleet_pool_id"`
+	ExecutionSlot         int        `json:"execution_slot"`
 	TestID                string     `json:"test_id,omitempty"`
 	ProvisioningRequestID string     `json:"provisioning_request_id,omitempty"`
 	ClientToken           string     `json:"client_token"`

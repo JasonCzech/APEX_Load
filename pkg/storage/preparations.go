@@ -149,19 +149,29 @@ func (s *SQLiteStore) CreatePreparation(p Preparation) (*Preparation, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
+	// Lock Rank 2 (scheduler_leases) BEFORE Rank 5 (projects) to obey Global Lock Order.
+	if p.OwnerFence != "" {
+		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, ExecutionLeaseName, p.OwnerFence)
+		if err != nil {
+			return nil, err
+		}
+		if !held {
+			return nil, ErrPreparationOwnerFenceNotHeld
+		}
+	}
 	if _, err = lockProjectForOwnedMutation(tx, p.ProjectID); err != nil {
 		return nil, err
 	}
-	var owner, status string
+	var owner, status, placementState string
 	var executionSlot int
-	if err = tx.QueryRow(`SELECT project_id,status,COALESCE(execution_slot,0) FROM tests WHERE id=?`, p.TestID).Scan(&owner, &status, &executionSlot); err != nil {
+	if err = tx.QueryRow(`SELECT project_id,status,COALESCE(execution_slot,0),placement_state FROM tests WHERE id=?`, p.TestID).Scan(&owner, &status, &executionSlot, &placementState); err != nil {
 		return nil, err
 	}
 	if owner != p.ProjectID {
 		return nil, &preparationRefusedError{message: "preparation project mismatch"}
 	}
-	if executionSlot != 0 {
-		return nil, &preparationRefusedError{message: "prepared runs require primary execution slot 0"}
+	if executionSlot != 0 || placementState != "unbound" {
+		return nil, &preparationRefusedError{message: "prepared runs require unbound primary execution slot 0"}
 	}
 	var existingID string
 	err = tx.QueryRow(`SELECT id FROM preparations WHERE test_id=? AND idempotency_key=?`, p.TestID, p.IdempotencyKey).Scan(&existingID)
@@ -180,15 +190,6 @@ func (s *SQLiteStore) CreatePreparation(p Preparation) (*Preparation, error) {
 	}
 	if status != "QUEUED" && status != "PENDING" {
 		return nil, &preparationRefusedError{message: "only queued runs may be prepared"}
-	}
-	if p.OwnerFence != "" {
-		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, ExecutionLeaseName, p.OwnerFence)
-		if err != nil {
-			return nil, err
-		}
-		if !held {
-			return nil, ErrPreparationOwnerFenceNotHeld
-		}
 	}
 	if !p.ExpiresAt.After(time.Now()) {
 		return nil, ErrPreparationConflict
@@ -352,9 +353,7 @@ func (s *SQLiteStore) transitionPreparation(id, from, to string, revision int64,
 		return nil, err
 	}
 	defer tx.Rollback()
-	if _, err = lockProjectForOwnedMutation(tx, p.ProjectID); err != nil {
-		return nil, err
-	}
+	// Lock Rank 2 (scheduler_leases) BEFORE Rank 5 (projects) to obey Global Lock Order.
 	if owner != "" {
 		held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, ExecutionLeaseName, owner)
 		if err != nil {
@@ -363,6 +362,9 @@ func (s *SQLiteStore) transitionPreparation(id, from, to string, revision int64,
 		if !held {
 			return nil, ErrPreparationConflict
 		}
+	}
+	if _, err = lockProjectForOwnedMutation(tx, p.ProjectID); err != nil {
+		return nil, err
 	}
 	if actor != nil {
 		result, err := tx.Exec(`UPDATE tests SET started_by_subject=?,started_by_display_name=? WHERE id=? AND project_id=? AND execution_slot=0 AND status='INITIALIZING'`, actor[0], actor[1], p.TestID, p.ProjectID)

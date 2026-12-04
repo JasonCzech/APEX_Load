@@ -82,6 +82,34 @@ func keyShareCapacityBindingProjectsFirst(tx *storeTx, reservationID, testID, pr
 	return nil
 }
 
+func keyShareExistingReservationProjectFirst(tx *storeTx, reservationID string) (bool, error) {
+	if tx.dialect != storeDialectPostgres {
+		return true, nil
+	}
+	var reservationProject string
+	err := tx.QueryRow(`SELECT project_id FROM capacity_reservations WHERE id = ?`, reservationID).Scan(&reservationProject)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the reservation's project: %w", err)
+	}
+	if err := keyShareOwningProjectFirst(tx, reservationProject); err != nil {
+		return false, err
+	}
+	var currentProject string
+	if err := tx.QueryRow(`SELECT project_id FROM capacity_reservations WHERE id = ?`, reservationID).Scan(&currentProject); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("recheck the reservation's project: %w", err)
+	}
+	if normalizeProjectID(currentProject) != normalizeProjectID(reservationProject) {
+		return false, nil
+	}
+	return true, nil
+}
+
 func (s *SQLiteStore) CreateTestAndBindCapacityReservation(test *TestRecord, reservationID string, boundAt time.Time) (CapacityBindingResult, error) {
 	return s.createTestAndBindCapacityReservation(test, reservationID, boundAt, "", "", false)
 }
@@ -334,8 +362,14 @@ func (s *SQLiteStore) bindCapacityReservationToTest(reservationID, testID string
 		}
 		return CapacityBindingFenced, err
 	}
-	if expectedSlot != nil && test.ExecutionSlot != *expectedSlot {
-		return CapacityBindingFenced, nil
+	if expectedSlot != nil {
+		if *expectedSlot == 0 {
+			if test.PlacementState == "granted" || (test.ExecutionSlot != 0 && test.PlacementState == "in_window") {
+				return CapacityBindingFenced, nil
+			}
+		} else if test.ExecutionSlot != *expectedSlot {
+			return CapacityBindingFenced, nil
+		}
 	}
 	requestedWindow := !windowStartAt.IsZero() || !windowEndAt.IsZero()
 	if requestedWindow {
@@ -490,7 +524,7 @@ func capacityReservationForUpdate(tx *storeTx, dialect storeDialect, id string) 
 func testForCapacityBindingUpdate(tx *storeTx, dialect storeDialect, id string) (*TestRecord, error) {
 	query := testSelectColumns() + ` FROM tests WHERE id = ?`
 	if dialect == storeDialectPostgres {
-		query += ` FOR UPDATE`
+		query += ` FOR NO KEY UPDATE`
 	}
 	test, err := scanTest(tx.QueryRow(query, id))
 	if err != nil {
@@ -621,8 +655,14 @@ func (s *SQLiteStore) clearCapacityReservationBindingAndTest(reservationID, test
 		if testRow == nil && *expectedSlot != 0 {
 			return CapacityBindingReleaseFenced, nil
 		}
-		if testRow != nil && testRow.ExecutionSlot != *expectedSlot {
-			return CapacityBindingReleaseFenced, nil
+		if testRow != nil {
+			if *expectedSlot == 0 {
+				if testRow.PlacementState == "granted" || (testRow.ExecutionSlot != 0 && testRow.PlacementState == "in_window") {
+					return CapacityBindingReleaseFenced, nil
+				}
+			} else if testRow.ExecutionSlot != *expectedSlot {
+				return CapacityBindingReleaseFenced, nil
+			}
 		}
 	}
 	changed := false
@@ -640,8 +680,12 @@ func (s *SQLiteStore) clearCapacityReservationBindingAndTest(reservationID, test
 	testUpdateQuery := `UPDATE tests SET timeslot_id = NULL, capacity_window_start_at = NULL, capacity_window_end_at = NULL WHERE id = ? AND timeslot_id = ?`
 	testUpdateArgs := []any{testID, reservationID}
 	if expectedSlot != nil {
-		testUpdateQuery += ` AND execution_slot = ?`
-		testUpdateArgs = append(testUpdateArgs, *expectedSlot)
+		if *expectedSlot == 0 {
+			testUpdateQuery += ` AND COALESCE(placement_state, 'unbound') <> 'granted' AND (execution_slot = 0 OR COALESCE(placement_state, 'unbound') <> 'in_window')`
+		} else {
+			testUpdateQuery += ` AND execution_slot = ?`
+			testUpdateArgs = append(testUpdateArgs, *expectedSlot)
+		}
 	}
 	result, err = tx.Exec(testUpdateQuery, testUpdateArgs...)
 	if err != nil {
@@ -685,11 +729,12 @@ func (s *SQLiteStore) RepairCapacityReservationBindingsIfLeaseHeld(leaseName, le
 var errCapacityBindingRepairFenced = errors.New("capacity binding repair fenced")
 
 type capacityBindingRepairTest struct {
-	id            string
-	projectID     string
-	status        string
-	timeslot      *string
-	executionSlot int
+	id             string
+	projectID      string
+	status         string
+	timeslot       *string
+	executionSlot  int
+	placementState string
 }
 
 func (s *SQLiteStore) repairCapacityReservationBindings(leaseName, leaseOwnerID string, requireLease bool) (int64, error) {
@@ -767,8 +812,12 @@ func (s *SQLiteStore) repairCapacityBindingTestBatch(afterID string, limit int, 
 		))`
 	idArgs := []any{afterID}
 	if expectedSlot != nil {
-		idQuery += ` AND t.execution_slot = ?`
-		idArgs = append(idArgs, *expectedSlot)
+		if *expectedSlot == 0 {
+			idQuery += ` AND (t.execution_slot = 0 OR COALESCE(t.placement_state, 'unbound') NOT IN ('granted', 'in_window'))`
+		} else {
+			idQuery += ` AND t.execution_slot = ?`
+			idArgs = append(idArgs, *expectedSlot)
+		}
 	}
 	idQuery += ` ORDER BY id LIMIT ?`
 	idArgs = append(idArgs, limit)
@@ -838,7 +887,7 @@ func (s *SQLiteStore) repairCapacityBindingTestBatch(afterID string, limit int, 
 	for index, id := range testIDs {
 		testArgs[index] = id
 	}
-	testQuery := `SELECT id, project_id, COALESCE(status, ''), timeslot_id, COALESCE(execution_slot, 0)
+	testQuery := `SELECT id, project_id, COALESCE(status, ''), timeslot_id, COALESCE(execution_slot, 0), COALESCE(placement_state, 'unbound')
 		FROM tests WHERE id IN (` + placeholders + `) ORDER BY id`
 	if s.db.dialect == storeDialectPostgres {
 		testQuery += ` FOR UPDATE`
@@ -855,12 +904,18 @@ func (s *SQLiteStore) repairCapacityBindingTestBatch(afterID string, limit int, 
 	tests := make(map[string]*capacityBindingRepairTest, len(testIDs))
 	for testRows.Next() {
 		test := &capacityBindingRepairTest{}
-		if err := testRows.Scan(&test.id, &test.projectID, &test.status, &test.timeslot, &test.executionSlot); err != nil {
+		if err := testRows.Scan(&test.id, &test.projectID, &test.status, &test.timeslot, &test.executionSlot, &test.placementState); err != nil {
 			testRows.Close()
 			return 0, 0, afterID, err
 		}
-		if expectedSlot != nil && test.executionSlot != *expectedSlot {
-			continue
+		if expectedSlot != nil {
+			if *expectedSlot == 0 {
+				if test.placementState == "granted" || (test.executionSlot != 0 && test.placementState == "in_window") {
+					continue
+				}
+			} else if test.executionSlot != *expectedSlot {
+				continue
+			}
 		}
 		tests[test.id] = test
 	}
@@ -975,8 +1030,12 @@ func (s *SQLiteStore) repairCapacityBindingTestBatch(afterID string, limit int, 
 		updateTestQuery := `UPDATE tests SET timeslot_id = ? WHERE id = ?`
 		updateTestArgs := []any{desiredTimeslotArg, testID}
 		if expectedSlot != nil {
-			updateTestQuery += ` AND execution_slot = ?`
-			updateTestArgs = append(updateTestArgs, *expectedSlot)
+			if *expectedSlot == 0 {
+				updateTestQuery += ` AND (execution_slot = 0 OR COALESCE(placement_state, 'unbound') NOT IN ('granted', 'in_window'))`
+			} else {
+				updateTestQuery += ` AND execution_slot = ?`
+				updateTestArgs = append(updateTestArgs, *expectedSlot)
+			}
 		}
 		result, err := tx.Exec(updateTestQuery, updateTestArgs...)
 		if err != nil {

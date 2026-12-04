@@ -1,0 +1,592 @@
+//go:build postgres_integration
+
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"testing"
+	"time"
+)
+
+func TestPostgresPhase3GrantAcceptanceInlineShakeoutAndQuotaLifecycle(t *testing.T) {
+	pg, _ := newPostgresTestStore(t, "phase3_grant_quota")
+	s := pg.SQLiteStore
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	leaseName1, err := ExecutionLeaseNameForSlot(1)
+	if err != nil {
+		t.Fatalf("ExecutionLeaseNameForSlot(1): %v", err)
+	}
+	acq0, term0, err := s.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "pg-p3-primary", now, 2*time.Minute)
+	if err != nil || !acq0 {
+		t.Fatalf("acquire slot 0: %v %v", acq0, err)
+	}
+	acq1, term1, err := s.TryAcquireSchedulerLeaseTerm(leaseName1, "pg-p3-worker1", now, 2*time.Minute)
+	if err != nil || !acq1 {
+		t.Fatalf("acquire slot 1: %v %v", acq1, err)
+	}
+
+	proj := &Project{
+		ID:   "proj-p3-quota",
+		Name: "Phase 3 Quota Project",
+		Settings: ProjectSettings{
+			MaxConcurrentTests: 1,
+			MaxVUsers:          20,
+			PoolQuotas: map[string]PoolProjectQuota{
+				"pool-1": {MaxConcurrentTests: 1, MaxVUsers: 20},
+			},
+		},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := s.SaveProject(proj); err != nil {
+		t.Fatalf("SaveProject: %v", err)
+	}
+
+	run1 := &TestRecord{
+		ID:          "p3-grant-run-1",
+		RefKey:      "P3-1",
+		ProjectID:   proj.ID,
+		Name:        "Grant Run 1",
+		Status:      "QUEUED",
+		TotalVUsers: 10,
+		StartTime:   now,
+		Groups:      []any{map[string]any{"name": "g", "vusers": 10}},
+	}
+	run2 := &TestRecord{
+		ID:          "p3-grant-run-2",
+		RefKey:      "P3-2",
+		ProjectID:   proj.ID,
+		Name:        "Grant Run 2",
+		Status:      "QUEUED",
+		TotalVUsers: 10,
+		StartTime:   now.Add(time.Second),
+		Groups:      []any{map[string]any{"name": "g", "vusers": 10}},
+	}
+	if err := s.SaveTest(run1); err != nil {
+		t.Fatalf("SaveTest(run1): %v", err)
+	}
+	if err := s.SaveTest(run2); err != nil {
+		t.Fatalf("SaveTest(run2): %v", err)
+	}
+
+	// 1. Issue grant on slot 1 under Primary term0.
+	winEnd := now.Add(5 * time.Minute)
+	granted, qRes, err := s.IssueTestStartGrantIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, TestStartGrantInput{
+		TestID:                   run1.ID,
+		RefKey:                   run1.RefKey,
+		ProjectID:                proj.ID,
+		StartTime:                run1.StartTime,
+		TargetSlot:               1,
+		GrantOwnerID:             term1.OwnerID,
+		GrantGeneration:          term1.Generation,
+		GrantID:                  "grant-pg-1",
+		ReservedVUsers:           10,
+		PoolID:                   "pool-1",
+		RecommendedGenerators:    []string{"gen-slot1-a"},
+		WindowStartAt:            now,
+		WindowEndAt:              &winEnd,
+		GlobalMaxConcurrentTests: 4,
+	})
+	if err != nil || !granted || qRes == nil || qRes.State != "granted" {
+		t.Fatalf("IssueTestStartGrantIfLeaseHeld(run1): granted=%v qRes=%+v err=%v", granted, qRes, err)
+	}
+
+	// Second concurrent grant violates MaxConcurrentTests=1 -> ErrTestQuotaExceeded.
+	granted2, _, err := s.IssueTestStartGrantIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, TestStartGrantInput{
+		TestID:          run2.ID,
+		RefKey:          run2.RefKey,
+		ProjectID:       proj.ID,
+		StartTime:       run2.StartTime,
+		TargetSlot:      1,
+		GrantOwnerID:    term1.OwnerID,
+		GrantGeneration: term1.Generation,
+		GrantID:         "grant-pg-2",
+		ReservedVUsers:  10,
+		PoolID:          "pool-1",
+		WindowStartAt:   now,
+	})
+	if !granted2 || !errors.Is(err, ErrTestQuotaExceeded) {
+		t.Fatalf("expected ErrTestQuotaExceeded for run2, got granted=%v err=%v", granted2, err)
+	}
+
+	// 2. Worker slot 1 accepts grant into SHAKEOUT.
+	loaded1, err := s.GetTest(run1.ID)
+	if err != nil {
+		t.Fatalf("GetTest(run1): %v", err)
+	}
+	if loaded1.PlacementState != "granted" || loaded1.ExecutionSlot != 0 || loaded1.GrantSlot != 1 {
+		t.Fatalf("unexpected granted test state: %+v", loaded1)
+	}
+	loaded1.Status = "SHAKEOUT"
+	if ok, err := s.SaveTestStartWithGrantAcceptance(loaded1, leaseName1, term1.OwnerID, TestStartGrantAcceptance{
+		GrantID:            "grant-pg-1",
+		ExpectedGeneration: term1.Generation,
+	}, DefaultDeploymentLeaseName, "", ""); err != nil || !ok {
+		t.Fatalf("SaveTestStartWithGrantAcceptance(SHAKEOUT): ok=%v err=%v", ok, err)
+	}
+	loaded1, _ = s.GetTest(run1.ID)
+	if loaded1.PlacementState != "in_window" || loaded1.ExecutionSlot != 1 || loaded1.ExecutionGeneration != term1.Generation {
+		t.Fatalf("unexpected SHAKEOUT test state after acceptance: %+v", loaded1)
+	}
+	qAfterAccept, err := s.GetTestQuotaReservation(ctx, run1.ID)
+	if err != nil || qAfterAccept.State != "active" || qAfterAccept.ExecutionSlot != 1 {
+		t.Fatalf("expected active quota reservation on slot 1, got %+v err=%v", qAfterAccept, err)
+	}
+
+	// 3. Inline shakeout -> INITIALIZING clears grant metadata while retaining 'in_window'.
+	loaded1.Status = "INITIALIZING"
+	startedAt := now.Add(time.Second)
+	loaded1.StartedAt = &startedAt
+	if ok, err := s.SaveTestStartInlineShakeoutLaunch(loaded1, leaseName1, term1.OwnerID, TestStartInlineShakeoutLaunch{
+		GrantID:            "grant-pg-1",
+		ExpectedGeneration: term1.Generation,
+	}, DefaultDeploymentLeaseName, "", ""); err != nil || !ok {
+		t.Fatalf("SaveTestStartInlineShakeoutLaunch: ok=%v err=%v", ok, err)
+	}
+	loaded1, _ = s.GetTest(run1.ID)
+	if loaded1.GrantID != "" || loaded1.GrantSlot != 0 || loaded1.PlacementState != "in_window" {
+		t.Fatalf("expected grant metadata cleared on INITIALIZING, got %+v", loaded1)
+	}
+
+	// 4. Resize quota up to 16 OK, 25 exceeds MaxVUsers=20, then release down with floor 13.
+	newEnd := winEnd.Add(2 * time.Minute)
+	if held, resized, err := s.ResizeTestQuotaReservationIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, run1.ID, 16, &newEnd); err != nil || !held || resized.ReservedVUsers != 16 {
+		t.Fatalf("ResizeTestQuotaReservationIfLeaseHeld(16): held=%v resized=%+v err=%v", held, resized, err)
+	}
+	if held, _, err := s.ResizeTestQuotaReservationIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, run1.ID, 25, nil); !held || !errors.Is(err, ErrTestQuotaExceeded) {
+		t.Fatalf("expected ErrTestQuotaExceeded for 25 vusers, got held=%v err=%v", held, err)
+	}
+	if held, released, err := s.ReleaseTestQuotaReservationFloorIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, run1.ID, 10, 13, &winEnd, true); err != nil || !held || released.ReservedVUsers != 13 || released.WindowEndAt == nil || !released.WindowEndAt.Equal(winEnd) {
+		t.Fatalf("ReleaseTestQuotaReservationFloorIfLeaseHeld: held=%v released=%+v err=%v", held, released, err)
+	}
+
+	// 5. Enqueue initial archive job, finish run on slot 1, then complete archive to close window -> 'completed'.
+	endAt := now.Add(10 * time.Second)
+	job := &ArchiveFinalizationJob{
+		TestID:    run1.ID,
+		ProjectID: proj.ID,
+		ArchiveRecord: RunArchiveRecord{
+			TestID:       run1.ID,
+			CreatedAt:    now,
+			CompletedAt:  endAt,
+			ArchivePath:  "/archive/run1.zip",
+			ManifestPath: "/archive/run1.manifest.json",
+		},
+	}
+	if err := s.SaveArchiveFinalizationJob(job); err != nil {
+		t.Fatalf("SaveArchiveFinalizationJob: %v", err)
+	}
+	if res, err := s.UpdateTestStatusIfActiveAndLeaseHeld(run1.ID, "COMPLETE", &endAt, "", leaseName1, term1.OwnerID); err != nil || res != TestStatusTransitionUpdated {
+		t.Fatalf("UpdateTestStatusIfActiveAndLeaseHeld: %v %v", res, err)
+	}
+	if _, err := s.GetTestQuotaReservation(ctx, run1.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected quota reservation deleted on COMPLETE, got err=%v", err)
+	}
+	loaded1, _ = s.GetTest(run1.ID)
+	if loaded1.PlacementState != "in_window" {
+		t.Fatalf("expected placement_state='in_window' while initial archive job pending, got %q", loaded1.PlacementState)
+	}
+
+	// Primary move/baseline must still be blocked while worker archive window is open.
+	pinTime := time.Now().UTC()
+	if _, _, err := s.SetTestComparisonBaselineIfLeaseHeld(run1.ID, &pinTime, ExecutionLeaseName, term0.OwnerID); err == nil {
+		t.Fatal("expected baseline pin blocked while placement_state='in_window'")
+	}
+
+	// CompleteArchiveFinalization closes 'in_window' -> 'completed'.
+	if ok, err := s.CompleteArchiveFinalization(run1.ID, job.IntentToken, "", &job.ArchiveRecord); err != nil || !ok {
+		t.Fatalf("CompleteArchiveFinalization: %v %v", ok, err)
+	}
+	loaded1, _ = s.GetTest(run1.ID)
+	if loaded1.PlacementState != "completed" {
+		t.Fatalf("expected placement_state='completed', got %q", loaded1.PlacementState)
+	}
+
+	// Primary post-window operations succeed now.
+	if held, _, err := s.SetTestComparisonBaselineIfLeaseHeld(run1.ID, &pinTime, ExecutionLeaseName, term0.OwnerID); err != nil || !held {
+		t.Fatalf("SetTestComparisonBaselineIfLeaseHeld on completed failed: held=%v err=%v", held, err)
+	}
+	if held, err := s.MoveTestIfLeaseHeld(run1.ID, nil, ExecutionLeaseName, term0.OwnerID); err != nil || !held {
+		t.Fatalf("MoveTestIfLeaseHeld on completed failed: held=%v err=%v", held, err)
+	}
+
+	// Worker lease can now be released cleanly (after cleanup of post-window refresh jobs, none exist).
+	idleReleased, err := s.ReleaseSchedulerLeaseTermIfTestsIdle(ctx, leaseName1, term1.OwnerID, term1.Generation)
+	if err != nil || !idleReleased {
+		t.Fatalf("ReleaseSchedulerLeaseTermIfTestsIdle after archive close: (%v, %v)", idleReleased, err)
+	}
+}
+
+func TestPostgresPhase3PreChangeRefusalRotationAndTerminateExpiredLease(t *testing.T) {
+	pg, _ := newPostgresTestStore(t, "phase3_lease_refusal")
+	s := pg.SQLiteStore
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	leaseName1, _ := ExecutionLeaseNameForSlot(1)
+	acq0, term0, err := s.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "primary-refuse", now, 2*time.Minute)
+	if err != nil || !acq0 {
+		t.Fatalf("acquire slot 0: %v %v", acq0, err)
+	}
+	acq1, term1, err := s.TryAcquireSchedulerLeaseTerm(leaseName1, "worker-refuse-a", now, 2*time.Minute)
+	if err != nil || !acq1 {
+		t.Fatalf("acquire slot 1: %v %v", acq1, err)
+	}
+
+	run := &TestRecord{
+		ID:          "p3-refuse-run",
+		RefKey:      "REF-1",
+		ProjectID:   DefaultProjectID,
+		Name:        "Refuse Run",
+		Status:      "QUEUED",
+		TotalVUsers: 5,
+		StartTime:   now,
+		Groups:      []any{},
+	}
+	if err := s.SaveTest(run); err != nil {
+		t.Fatalf("SaveTest: %v", err)
+	}
+
+	if granted, _, err := s.IssueTestStartGrantIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, TestStartGrantInput{
+		TestID:          run.ID,
+		TargetSlot:      1,
+		GrantOwnerID:    term1.OwnerID,
+		GrantGeneration: term1.Generation,
+		GrantID:         "grant-refuse-1",
+		ReservedVUsers:  5,
+		WindowStartAt:   now,
+	}); err != nil || !granted {
+		t.Fatalf("IssueTestStartGrantIfLeaseHeld: %v %v", granted, err)
+	}
+
+	// Primary cannot void same-term grant without verified peer refusal.
+	if held, voided, err := s.VoidTestStartGrantIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, run.ID, "grant-refuse-1", false); !held || voided || !errors.Is(err, ErrTestGrantConflict) {
+		t.Fatalf("expected ErrTestGrantConflict voiding live same-term grant without peer refusal, got held=%v voided=%v err=%v", held, voided, err)
+	}
+
+	// Worker rotates lease term -> atomically refuses its unaccepted grant before rotation!
+	rotated, term1b, err := s.RotateSchedulerLeaseTerm(ctx, leaseName1, term1.OwnerID, term1.Generation, "worker-refuse-b", 2*time.Minute, nil)
+	if err != nil || !rotated || term1b == nil {
+		t.Fatalf("RotateSchedulerLeaseTerm: rotated=%v err=%v", rotated, err)
+	}
+	afterRotate, _ := s.GetTest(run.ID)
+	if afterRotate.PlacementState != "unbound" || afterRotate.GrantID != "" {
+		t.Fatalf("expected grant atomically refused on RotateSchedulerLeaseTerm, got %+v", afterRotate)
+	}
+	if _, err := s.GetTestQuotaReservation(ctx, run.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected quota reservation deleted on rotation refusal, got err=%v", err)
+	}
+
+	// Issue grant g2 to term1b, simulate worker crash (row expired), terminate exact term, then Primary voids cleanly.
+	if granted, _, err := s.IssueTestStartGrantIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, TestStartGrantInput{
+		TestID:          run.ID,
+		TargetSlot:      1,
+		GrantOwnerID:    term1b.OwnerID,
+		GrantGeneration: term1b.Generation,
+		GrantID:         "grant-refuse-2",
+		ReservedVUsers:  5,
+		WindowStartAt:   now,
+	}); err != nil || !granted {
+		t.Fatalf("IssueTestStartGrantIfLeaseHeld(g2): %v %v", granted, err)
+	}
+	expTx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin expire tx: %v", err)
+	}
+	if _, err := expTx.ExecContext(ctx, `UPDATE scheduler_leases SET expires_at = clock_timestamp() - INTERVAL '5 seconds' WHERE name = ?`, leaseName1); err != nil {
+		_ = expTx.Rollback()
+		t.Fatalf("expire slot 1 lease: %v", err)
+	}
+	if err := expTx.Commit(); err != nil {
+		t.Fatalf("commit expire tx: %v", err)
+	}
+	if termDone, err := s.TerminateExpiredSchedulerLeaseTerm(ctx, leaseName1, term1b.OwnerID, term1b.Generation, time.Second); err != nil || !termDone {
+		t.Fatalf("TerminateExpiredSchedulerLeaseTerm: (%v, %v)", termDone, err)
+	}
+	if held, voided, err := s.VoidTestStartGrantIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, run.ID, "grant-refuse-2", false); err != nil || !held || !voided {
+		t.Fatalf("VoidTestStartGrantIfLeaseHeld after termination: held=%v voided=%v err=%v", held, voided, err)
+	}
+	afterVoid, _ := s.GetTest(run.ID)
+	if afterVoid.PlacementState != "unbound" || afterVoid.GrantID != "" || afterVoid.ReservedVUsers != 0 {
+		t.Fatalf("expected unbound clean test after void, got %+v", afterVoid)
+	}
+}
+
+func TestPostgresPhase3RebindIdleFleetPoolSlotAndV109V110Guards(t *testing.T) {
+	pg, dsn := newPostgresTestStore(t, "phase3_q3_rebind")
+	s := pg.SQLiteStore
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	acq0, term0, err := s.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "primary-q3", now, 2*time.Minute)
+	if err != nil || !acq0 {
+		t.Fatalf("acquire slot 0: %v %v", acq0, err)
+	}
+
+	target := &ExecutionTarget{
+		ID:        "target-q3",
+		Name:      "Target Q3",
+		Kind:      ExecutionTargetStatic,
+		Region:    "eastus2",
+		Static:    &StaticExecutionTargetSpec{Targets: []string{"gen-q3:9090"}},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := s.CreateExecutionTarget(target); err != nil {
+		t.Fatalf("CreateExecutionTarget: %v", err)
+	}
+	pool := &FleetPool{
+		ID:                "pool-q3",
+		Name:              "Pool Q3",
+		CloudProvider:     "static",
+		ExecutionTargetID: target.ID,
+		CreatedAt:         now,
+		UpdatedAt:         now,
+	}
+	if err := s.CreateFleetPoolWithMembers(pool, nil); err != nil {
+		t.Fatalf("CreateFleetPoolWithMembers: %v", err)
+	}
+
+	// Q4: live tables on a referencing project block moving pool off slot 0.
+	nonTermPoolRun := &TestRecord{
+		ID:         "q4-run-1",
+		ProjectID:  DefaultProjectID,
+		Name:       "Q4 Guard Run",
+		Status:     "QUEUED",
+		StartTime:  now,
+		Groups:     []any{},
+		Assignment: map[string]any{"mode": "fleet_pool", "pool_id": pool.ID},
+	}
+	if err := s.SaveTest(nonTermPoolRun); err != nil {
+		t.Fatalf("SaveTest(q4-run-1): %v", err)
+	}
+	if held, err := s.RebindIdleFleetPoolSlotIfLeaseHeld(ctx, pool.ID, 1, func(string) (bool, error) { return true, nil }, term0.OwnerID, term0.Generation); !held || !errors.Is(err, ErrFleetPoolRebindLiveTablesRequirePrimary) {
+		t.Fatalf("expected Q4 ErrFleetPoolRebindLiveTablesRequirePrimary, got held=%v err=%v", held, err)
+	}
+
+	// Rebind pool from slot 0 -> slot 1 when project has no live tables.
+	if held, err := s.RebindIdleFleetPoolSlotIfLeaseHeld(ctx, pool.ID, 1, func(string) (bool, error) { return false, nil }, term0.OwnerID, term0.Generation); err != nil || !held {
+		t.Fatalf("RebindIdleFleetPoolSlotIfLeaseHeld(0->1): held=%v err=%v", held, err)
+	}
+	gotPool, err := s.GetFleetPool(pool.ID)
+	if err != nil || gotPool.ExecutionSlot != 1 {
+		t.Fatalf("expected pool bound to slot 1, got %+v err=%v", gotPool, err)
+	}
+	gotTarget, err := s.GetExecutionTarget(target.ID)
+	if err != nil || gotTarget.ExecutionSlot != 1 {
+		t.Fatalf("expected exclusive target bound to slot 1, got %+v err=%v", gotTarget, err)
+	}
+	leaseName1, _ := ExecutionLeaseNameForSlot(1)
+	slot1Lease, err := s.GetSchedulerLease(leaseName1)
+	if err != nil || slot1Lease.Generation < 1 || slot1Lease.OwnerID != "" {
+		t.Fatalf("expected bumped generation & cleared owner on slot 1 lease, got %+v err=%v", slot1Lease, err)
+	}
+
+	// Non-slot-aware session must be blocked from acquiring Primary while a worker-slot fleet pool exists (v109 guard).
+	if err := s.ReleaseSchedulerLease(ExecutionLeaseName, term0.OwnerID); err != nil {
+		t.Fatalf("release primary lease: %v", err)
+	}
+	rawDB, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open raw pgx: %v", err)
+	}
+	defer rawDB.Close()
+	if _, err := rawDB.ExecContext(ctx, `UPDATE scheduler_leases SET owner_id = 'legacy', acquired_at = clock_timestamp(), expires_at = clock_timestamp() + INTERVAL '1 minute' WHERE name = $1`, ExecutionLeaseName); err == nil {
+		t.Fatal("expected v109 trigger to block non-slot-aware Primary takeover while fleet_pools.execution_slot > 0 exists")
+	}
+
+	// Re-acquire Primary cleanly with slot-aware store, then rebind pool back 1 -> 0.
+	acq0b, term0b, err := s.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "primary-q3-2", time.Now().UTC(), 2*time.Minute)
+	if err != nil || !acq0b {
+		t.Fatalf("re-acquire slot 0: %v %v", acq0b, err)
+	}
+	if held, err := s.RebindIdleFleetPoolSlotIfLeaseHeld(ctx, pool.ID, 0, nil, term0b.OwnerID, term0b.Generation); err != nil || !held {
+		t.Fatalf("RebindIdleFleetPoolSlotIfLeaseHeld(1->0): held=%v err=%v", held, err)
+	}
+	gotPool, _ = s.GetFleetPool(pool.ID)
+	gotTarget, _ = s.GetExecutionTarget(target.ID)
+	if gotPool.ExecutionSlot != 0 || gotTarget.ExecutionSlot != 0 {
+		t.Fatalf("expected pool & target back on slot 0, got pool=%d target=%d", gotPool.ExecutionSlot, gotTarget.ExecutionSlot)
+	}
+}
+
+func TestPostgresPhase3RequeueShakeoutRevertAndArchiveFailureExhaustion(t *testing.T) {
+	pg, _ := newPostgresTestStore(t, "phase3_requeue_exhaust")
+	s := pg.SQLiteStore
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	leaseName1, _ := ExecutionLeaseNameForSlot(1)
+	acq0, term0, err := s.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "p3-rev-p", now, 2*time.Minute)
+	if err != nil || !acq0 {
+		t.Fatalf("acquire slot 0: %v %v", acq0, err)
+	}
+	acq1, term1, err := s.TryAcquireSchedulerLeaseTerm(leaseName1, "p3-rev-w", now, 2*time.Minute)
+	if err != nil || !acq1 {
+		t.Fatalf("acquire slot 1: %v %v", acq1, err)
+	}
+
+	// Case A: Shakeout -> QUEUED revert transitions 'in_window' -> 'bound_idle' and clears grant/quota.
+	runA := &TestRecord{
+		ID:          "p3-shake-revert",
+		RefKey:      "REV-A",
+		ProjectID:   DefaultProjectID,
+		Name:        "Shakeout Revert",
+		Status:      "QUEUED",
+		TotalVUsers: 8,
+		StartTime:   now,
+		Groups:      []any{},
+	}
+	if err := s.SaveTest(runA); err != nil {
+		t.Fatalf("SaveTest(runA): %v", err)
+	}
+	if ok, _, err := s.IssueTestStartGrantIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, TestStartGrantInput{
+		TestID: runA.ID, TargetSlot: 1, GrantOwnerID: term1.OwnerID, GrantGeneration: term1.Generation,
+		GrantID: "grant-rev-a", ReservedVUsers: 8, WindowStartAt: now,
+	}); err != nil || !ok {
+		t.Fatalf("issue grant A: %v %v", ok, err)
+	}
+	loadedA, _ := s.GetTest(runA.ID)
+	loadedA.Status = "SHAKEOUT"
+	if ok, err := s.SaveTestStartWithGrantAcceptance(loadedA, leaseName1, term1.OwnerID, TestStartGrantAcceptance{
+		GrantID: "grant-rev-a", ExpectedGeneration: term1.Generation,
+	}, DefaultDeploymentLeaseName, "", ""); err != nil || !ok {
+		t.Fatalf("accept grant A: %v %v", ok, err)
+	}
+	resA, err := s.TransitionTestFromShakeout(TestShakeoutTransition{
+		ID: runA.ID, RefKey: runA.RefKey, ProjectID: DefaultProjectID, StartTime: now,
+		Status: "QUEUED", ExecutionLeaseName: leaseName1, ExecutionLeaseOwnerID: term1.OwnerID, ExecutionLeaseGeneration: term1.Generation,
+	})
+	if err != nil || resA != TestStatusTransitionUpdated {
+		t.Fatalf("TransitionTestFromShakeout: (%v, %v)", resA, err)
+	}
+	loadedA, _ = s.GetTest(runA.ID)
+	if loadedA.PlacementState != "bound_idle" || loadedA.GrantID != "" || loadedA.ReservedVUsers != 0 {
+		t.Fatalf("expected bound_idle clean runA after shakeout revert, got %+v", loadedA)
+	}
+	if _, err := s.GetTestQuotaReservation(ctx, runA.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected quota deleted after shakeout revert, got %v", err)
+	}
+
+	// Case B: INITIALIZING -> PENDING requeueBeforePodWork reverts capacity_reservations + 'bound_idle' + deletes quota.
+	runB := &TestRecord{
+		ID:          "p3-init-requeue",
+		RefKey:      "REV-B",
+		ProjectID:   DefaultProjectID,
+		Name:        "Init Requeue",
+		Status:      "QUEUED",
+		TotalVUsers: 12,
+		StartTime:   now.Add(time.Second),
+		Groups:      []any{},
+	}
+	if err := s.SaveTest(runB); err != nil {
+		t.Fatalf("SaveTest(runB): %v", err)
+	}
+	if ok, _, err := s.IssueTestStartGrantIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, TestStartGrantInput{
+		TestID: runB.ID, TargetSlot: 1, GrantOwnerID: term1.OwnerID, GrantGeneration: term1.Generation,
+		GrantID: "grant-rev-b", ReservedVUsers: 12, WindowStartAt: now,
+	}); err != nil || !ok {
+		t.Fatalf("issue grant B: %v %v", ok, err)
+	}
+	loadedB, _ := s.GetTest(runB.ID)
+	loadedB.Status = "INITIALIZING"
+	if ok, err := s.SaveTestStartWithGrantAcceptance(loadedB, leaseName1, term1.OwnerID, TestStartGrantAcceptance{
+		GrantID: "grant-rev-b", ExpectedGeneration: term1.Generation,
+	}, DefaultDeploymentLeaseName, "", ""); err != nil || !ok {
+		t.Fatalf("accept grant B: %v %v", ok, err)
+	}
+	pendingAt := now.Add(2 * time.Second)
+	resB, err := s.TransitionTestToPending(TestPendingTransition{
+		ID: runB.ID, RefKey: runB.RefKey, ProjectID: DefaultProjectID, StartTime: runB.StartTime,
+		ExpectedStatus: "INITIALIZING", PendingSince: pendingAt,
+		ExecutionLeaseName: leaseName1, ExecutionLeaseOwnerID: term1.OwnerID, ExecutionLeaseGeneration: term1.Generation,
+	})
+	if err != nil || resB != TestStatusTransitionUpdated {
+		t.Fatalf("TransitionTestToPending(INITIALIZING->PENDING): (%v, %v)", resB, err)
+	}
+	loadedB, _ = s.GetTest(runB.ID)
+	if loadedB.PlacementState != "bound_idle" || loadedB.Status != "PENDING" || loadedB.ReservedVUsers != 0 {
+		t.Fatalf("expected PENDING bound_idle zero quota after requeue, got %+v", loadedB)
+	}
+
+	// Case C: SaveRunArchiveFailure closes 'in_window' -> 'completed' when no archive job or collection intent remains.
+	if ok, _, err := s.IssueTestStartGrantIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, TestStartGrantInput{
+		TestID: runB.ID, TargetSlot: 1, GrantOwnerID: term1.OwnerID, GrantGeneration: term1.Generation,
+		GrantID: "grant-rev-c", ReservedVUsers: 12, WindowStartAt: now,
+	}); err != nil || !ok {
+		t.Fatalf("issue grant C: %v %v", ok, err)
+	}
+	loadedB, _ = s.GetTest(runB.ID)
+	loadedB.Status = "INITIALIZING"
+	startedB := now.Add(3 * time.Second)
+	loadedB.StartedAt = &startedB
+	if ok, err := s.SaveTestStartWithGrantAcceptance(loadedB, leaseName1, term1.OwnerID, TestStartGrantAcceptance{
+		GrantID: "grant-rev-c", ExpectedGeneration: term1.Generation,
+	}, DefaultDeploymentLeaseName, "", ""); err != nil || !ok {
+		t.Fatalf("accept grant C: %v %v", ok, err)
+	}
+	// Pre-create initial job, transition to FAILED -> stays in_window -> DeleteArchiveFinalizationJobIfLeaseHeld closes window -> SaveRunArchiveFailure leaves completed.
+	endC := now.Add(10 * time.Second)
+	jobC := &ArchiveFinalizationJob{
+		TestID:    runB.ID,
+		ProjectID: DefaultProjectID,
+		ArchiveRecord: RunArchiveRecord{
+			TestID: runB.ID, CreatedAt: runB.StartTime, CompletedAt: endC,
+			ArchivePath: "/tmp/c.zip", ManifestPath: "/tmp/c.json",
+		},
+	}
+	if err := s.SaveArchiveFinalizationJob(jobC); err != nil {
+		t.Fatalf("SaveArchiveFinalizationJob(C): %v", err)
+	}
+	if res, err := s.UpdateTestStatusIfActiveAndLeaseHeld(runB.ID, "FAILED", &endC, "boom", leaseName1, term1.OwnerID); err != nil || res != TestStatusTransitionUpdated {
+		t.Fatalf("UpdateTestStatusIfActiveAndLeaseHeld(FAILED): %v %v", res, err)
+	}
+	if deleted, err := s.DeleteArchiveFinalizationJobIfLeaseHeld(runB.ID, jobC.IntentToken, leaseName1, term1.OwnerID); err != nil || !deleted {
+		t.Fatalf("DeleteArchiveFinalizationJobIfLeaseHeld: deleted=%v err=%v", deleted, err)
+	}
+	loadedB, _ = s.GetTest(runB.ID)
+	if loadedB.PlacementState != "completed" {
+		t.Fatalf("expected placement_state='completed' after initial job cancel, got %q", loadedB.PlacementState)
+	}
+	// Primary can now delete the terminal completed worker run cleanly.
+	delRes, err := s.DeleteTestIfLeaseHeld(runB.ID, ExecutionLeaseName, term0.OwnerID)
+	if err != nil || delRes != LeaseFencedDeleteDeleted {
+		t.Fatalf("DeleteTestIfLeaseHeld(completed): %v %v", delRes, err)
+	}
+}
+
+func TestPostgresPhase3TerminateExpiredLease55P03EvictionRetry(t *testing.T) {
+	pg, _ := newPostgresTestStore(t, "phase3_55p03_evict")
+	s := pg.SQLiteStore
+	ctx := context.Background()
+	leaseName1, _ := ExecutionLeaseNameForSlot(1)
+
+	acq0, _, err := s.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "p3-evict-primary", time.Now().UTC(), 2*time.Minute)
+	if err != nil || !acq0 {
+		t.Fatalf("acquire slot 0: %v %v", acq0, err)
+	}
+	acq, term, err := s.TryAcquireSchedulerLeaseTerm(leaseName1, "hung-worker-owner", time.Now().UTC(), 1*time.Second)
+	if err != nil || !acq {
+		t.Fatalf("acquire slot 1: %v %v", acq, err)
+	}
+	// Open a fenced transaction holding FOR UPDATE on controller-execution-slot-1 until after deadline.
+	unregister := s.RegisterSchedulerLeaseLocalDeadline(localDeadlineFor(leaseName1, term.OwnerID, time.Now().Add(150*time.Millisecond)))
+	defer unregister()
+	hungTx, err := s.beginExecutionLeaseTermTransactionContext(ctx, leaseName1, term.OwnerID, term.Generation)
+	if err != nil || hungTx == nil {
+		t.Fatalf("begin hungTx: %v", err)
+	}
+	defer hungTx.Rollback()
+
+	// Wait past the 150ms local deadline AND 1s lease expiry while hungTx still holds FOR UPDATE,
+	// forcing TerminateExpiredSchedulerLeaseTerm to hit 55P03, evict outside TX, and retry cleanly.
+	time.Sleep(1200 * time.Millisecond)
+	terminated, err := s.TerminateExpiredSchedulerLeaseTerm(ctx, leaseName1, term.OwnerID, term.Generation, 0)
+	if err != nil || !terminated {
+		t.Fatalf("TerminateExpiredSchedulerLeaseTerm with 55P03 eviction: terminated=%v err=%v", terminated, err)
+	}
+}

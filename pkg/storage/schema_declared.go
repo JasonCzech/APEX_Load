@@ -113,17 +113,32 @@ func migrationDeclaredRoutinesUpTo(dialect storeDialect, maxVersion int) []decla
 	var routines []declaredRoutine
 	has105 := hasRegisteredSchemaMigration(slotAwareOwnershipGuardsMigrationName, maxVersion)
 	has106 := hasRegisteredSchemaMigration(replaySessionLeasesExecutionSlotMigrationName, maxVersion)
-	if !has105 && !has106 {
+	has107 := hasRegisteredSchemaMigration(testsPlacementAndGrantMigrationName, maxVersion)
+	has108 := hasRegisteredSchemaMigration(testQuotaReservationsMigrationName, maxVersion)
+	has109 := hasRegisteredSchemaMigration(fleetPoolsAndTargetsExecutionSlotMigrationName, maxVersion)
+	has110 := hasRegisteredSchemaMigration(capacityIntentsExecutionSlotMigrationName, maxVersion)
+	if !has105 && !has106 && !has107 && !has108 && !has109 && !has110 {
 		return nil
 	}
 	if dialect == storeDialectPostgres {
 		if has105 {
+			testsFnSQL := postgresTestsSlotGuardFunctionSQL
+			if has107 {
+				testsFnSQL = postgresTestsSlotGuardV107FunctionSQL
+			}
 			leaseFnSQL := postgresLeaseSlotGuardFunctionSQL
-			if has106 {
+			switch {
+			case has110:
+				leaseFnSQL = postgresLeaseSlotGuardV110FunctionSQL
+			case has109:
+				leaseFnSQL = postgresLeaseSlotGuardV109FunctionSQL
+			case has107:
+				leaseFnSQL = postgresLeaseSlotGuardV107FunctionSQL
+			case has106:
 				leaseFnSQL = postgresLeaseSlotGuardV106FunctionSQL
 			}
 			routines = append(routines,
-				declaredRoutine{kind: "function", name: postgresTestsSlotGuardFunctionName, statement: postgresTestsSlotGuardFunctionSQL},
+				declaredRoutine{kind: "function", name: postgresTestsSlotGuardFunctionName, statement: testsFnSQL},
 				declaredRoutine{kind: "trigger", name: postgresTestsSlotGuardTriggerName, table: "tests", statement: postgresTestsSlotGuardTriggerSQL},
 				declaredRoutine{kind: "function", name: postgresLeaseSlotGuardFunctionName, statement: leaseFnSQL},
 				declaredRoutine{kind: "trigger", name: postgresLeaseSlotGuardTriggerName, table: "scheduler_leases", statement: postgresLeaseSlotGuardTriggerSQL},
@@ -136,13 +151,49 @@ func migrationDeclaredRoutinesUpTo(dialect storeDialect, maxVersion int) []decla
 				declaredRoutine{kind: "trigger", name: postgresReplaySessionSlotGuardTriggerName, table: "replay_session_leases", statement: postgresReplaySessionSlotGuardTriggerSQL},
 			)
 		}
+		if has107 {
+			routines = append(routines,
+				declaredRoutine{kind: "function", name: postgresRunChangePlacementFunctionName, statement: postgresRunChangePlacementFunctionSQL},
+				declaredRoutine{kind: "trigger", name: postgresRunChangePlacementTriggerName, table: "tests", statement: postgresRunChangePlacementTriggerSQL},
+			)
+		}
+		if has108 {
+			routines = append(routines,
+				declaredRoutine{kind: "function", name: postgresTestQuotaReservationsSlotGuardFunctionName, statement: postgresTestQuotaReservationsSlotGuardFunctionSQL},
+				declaredRoutine{kind: "trigger", name: postgresTestQuotaReservationsSlotGuardTriggerName, table: "test_quota_reservations", statement: postgresTestQuotaReservationsSlotGuardTriggerSQL},
+			)
+		}
+		if has109 {
+			routines = append(routines,
+				declaredRoutine{kind: "function", name: postgresFleetPoolsSlotGuardFunctionName, statement: postgresFleetPoolsSlotGuardFunctionSQL},
+				declaredRoutine{kind: "trigger", name: postgresFleetPoolsSlotGuardTriggerName, table: "fleet_pools", statement: postgresFleetPoolsSlotGuardTriggerSQL},
+				declaredRoutine{kind: "function", name: postgresExecutionTargetsSlotGuardFunctionName, statement: postgresExecutionTargetsSlotGuardFunctionSQL},
+				declaredRoutine{kind: "trigger", name: postgresExecutionTargetsSlotGuardTriggerName, table: "execution_targets", statement: postgresExecutionTargetsSlotGuardTriggerSQL},
+			)
+		}
+		if has110 {
+			routines = append(routines,
+				declaredRoutine{kind: "function", name: postgresProvisioningRequestsSlotGuardFunctionName, statement: postgresProvisioningRequestsSlotGuardFunctionSQL},
+				declaredRoutine{kind: "trigger", name: postgresProvisioningRequestsSlotGuardTriggerName, table: "provisioning_requests", statement: postgresProvisioningRequestsSlotGuardTriggerSQL},
+				declaredRoutine{kind: "function", name: postgresCapacityInstanceIntentsSlotGuardFunctionName, statement: postgresCapacityInstanceIntentsSlotGuardFunctionSQL},
+				declaredRoutine{kind: "trigger", name: postgresCapacityInstanceIntentsSlotGuardTriggerName, table: "capacity_instance_intents", statement: postgresCapacityInstanceIntentsSlotGuardTriggerSQL},
+			)
+		}
 		return routines
 	}
 	if has105 {
+		testsInsertSQL := sqliteTestsSlotGuardInsertTriggerSQL
+		testsUpdateSQL := sqliteTestsSlotGuardUpdateTriggerSQL
+		testsDeleteSQL := sqliteTestsSlotGuardDeleteTriggerSQL
+		if has107 {
+			testsInsertSQL = sqliteTestsSlotGuardInsertV107TriggerSQL
+			testsUpdateSQL = sqliteTestsSlotGuardUpdateV107TriggerSQL
+			testsDeleteSQL = sqliteTestsSlotGuardDeleteV107TriggerSQL
+		}
 		routines = append(routines,
-			declaredRoutine{kind: "trigger", name: sqliteTestsSlotGuardInsertTriggerName, table: "tests", statement: sqliteTestsSlotGuardInsertTriggerSQL},
-			declaredRoutine{kind: "trigger", name: sqliteTestsSlotGuardUpdateTriggerName, table: "tests", statement: sqliteTestsSlotGuardUpdateTriggerSQL},
-			declaredRoutine{kind: "trigger", name: sqliteTestsSlotGuardDeleteTriggerName, table: "tests", statement: sqliteTestsSlotGuardDeleteTriggerSQL},
+			declaredRoutine{kind: "trigger", name: sqliteTestsSlotGuardInsertTriggerName, table: "tests", statement: testsInsertSQL},
+			declaredRoutine{kind: "trigger", name: sqliteTestsSlotGuardUpdateTriggerName, table: "tests", statement: testsUpdateSQL},
+			declaredRoutine{kind: "trigger", name: sqliteTestsSlotGuardDeleteTriggerName, table: "tests", statement: testsDeleteSQL},
 			declaredRoutine{kind: "trigger", name: sqliteLeaseSlotGuardInsertTriggerName, table: "scheduler_leases", statement: sqliteLeaseSlotGuardInsertTriggerSQL},
 			declaredRoutine{kind: "trigger", name: sqliteLeaseSlotGuardUpdateTriggerName, table: "scheduler_leases", statement: sqliteLeaseSlotGuardUpdateTriggerSQL},
 		)
@@ -152,6 +203,38 @@ func migrationDeclaredRoutinesUpTo(dialect storeDialect, maxVersion int) []decla
 			declaredRoutine{kind: "trigger", name: sqliteReplaySessionSlotGuardInsertTriggerName, table: "replay_session_leases", statement: sqliteReplaySessionSlotGuardInsertTriggerSQL},
 			declaredRoutine{kind: "trigger", name: sqliteReplaySessionSlotGuardUpdateTriggerName, table: "replay_session_leases", statement: sqliteReplaySessionSlotGuardUpdateTriggerSQL},
 			declaredRoutine{kind: "trigger", name: sqliteReplaySessionSlotGuardDeleteTriggerName, table: "replay_session_leases", statement: sqliteReplaySessionSlotGuardDeleteTriggerSQL},
+		)
+	}
+	if has107 {
+		routines = append(routines,
+			declaredRoutine{kind: "trigger", name: sqliteRunChangePlacementUpdateTriggerName, table: "tests", statement: sqliteRunChangePlacementUpdateTriggerSQL},
+		)
+	}
+	if has108 {
+		routines = append(routines,
+			declaredRoutine{kind: "trigger", name: sqliteTestQuotaReservationsSlotGuardInsertName, table: "test_quota_reservations", statement: sqliteTestQuotaReservationsSlotGuardInsertSQL},
+			declaredRoutine{kind: "trigger", name: sqliteTestQuotaReservationsSlotGuardUpdateName, table: "test_quota_reservations", statement: sqliteTestQuotaReservationsSlotGuardUpdateSQL},
+			declaredRoutine{kind: "trigger", name: sqliteTestQuotaReservationsSlotGuardDeleteName, table: "test_quota_reservations", statement: sqliteTestQuotaReservationsSlotGuardDeleteSQL},
+		)
+	}
+	if has109 {
+		routines = append(routines,
+			declaredRoutine{kind: "trigger", name: sqliteFleetPoolsSlotGuardInsertName, table: "fleet_pools", statement: sqliteFleetPoolsSlotGuardInsertSQL},
+			declaredRoutine{kind: "trigger", name: sqliteFleetPoolsSlotGuardUpdateName, table: "fleet_pools", statement: sqliteFleetPoolsSlotGuardUpdateSQL},
+			declaredRoutine{kind: "trigger", name: sqliteFleetPoolsSlotGuardDeleteName, table: "fleet_pools", statement: sqliteFleetPoolsSlotGuardDeleteSQL},
+			declaredRoutine{kind: "trigger", name: sqliteExecutionTargetsSlotGuardInsertName, table: "execution_targets", statement: sqliteExecutionTargetsSlotGuardInsertSQL},
+			declaredRoutine{kind: "trigger", name: sqliteExecutionTargetsSlotGuardUpdateName, table: "execution_targets", statement: sqliteExecutionTargetsSlotGuardUpdateSQL},
+			declaredRoutine{kind: "trigger", name: sqliteExecutionTargetsSlotGuardDeleteName, table: "execution_targets", statement: sqliteExecutionTargetsSlotGuardDeleteSQL},
+		)
+	}
+	if has110 {
+		routines = append(routines,
+			declaredRoutine{kind: "trigger", name: sqliteProvisioningRequestsSlotGuardInsertName, table: "provisioning_requests", statement: sqliteProvisioningRequestsSlotGuardInsertSQL},
+			declaredRoutine{kind: "trigger", name: sqliteProvisioningRequestsSlotGuardUpdateName, table: "provisioning_requests", statement: sqliteProvisioningRequestsSlotGuardUpdateSQL},
+			declaredRoutine{kind: "trigger", name: sqliteProvisioningRequestsSlotGuardDeleteName, table: "provisioning_requests", statement: sqliteProvisioningRequestsSlotGuardDeleteSQL},
+			declaredRoutine{kind: "trigger", name: sqliteCapacityInstanceIntentsSlotGuardInsertName, table: "capacity_instance_intents", statement: sqliteCapacityInstanceIntentsSlotGuardInsertSQL},
+			declaredRoutine{kind: "trigger", name: sqliteCapacityInstanceIntentsSlotGuardUpdateName, table: "capacity_instance_intents", statement: sqliteCapacityInstanceIntentsSlotGuardUpdateSQL},
+			declaredRoutine{kind: "trigger", name: sqliteCapacityInstanceIntentsSlotGuardDeleteName, table: "capacity_instance_intents", statement: sqliteCapacityInstanceIntentsSlotGuardDeleteSQL},
 		)
 	}
 	return routines

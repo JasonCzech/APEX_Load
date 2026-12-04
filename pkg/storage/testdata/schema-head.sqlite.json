@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
-  "version": 106,
-  "fingerprint": "69d8e40b50a64aeece93a3fe1c9505effbb3e73df0b362e44ab50e60c7304d74",
+  "version": 110,
+  "fingerprint": "1e1d1e2ba1792a01e32af183dfed1888c510840043f61acbf232d5591214b62f",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -660,6 +660,7 @@
         {"name":"cleanup_deadline","type":"DATETIME"},
         {"name":"client_token","type":"TEXT","not_null":true},
         {"name":"created_at","type":"DATETIME","not_null":true},
+        {"name":"execution_slot","type":"INTEGER","not_null":true,"default":"0"},
         {"name":"execution_target_id","type":"TEXT","not_null":true},
         {"name":"fleet_pool_id","type":"TEXT","not_null":true},
         {"name":"generator_id","type":"TEXT","not_null":true},
@@ -672,8 +673,17 @@
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],
       "indexes": [
+        {"name":"idx_capacity_instance_intents_execution_slot","columns":["execution_slot"],"origin":"index"},
         {"name":"sqlite_autoindex_capacity_instance_intents_1","columns":["id"],"unique":true,"origin":"primary_key"},
         {"name":"sqlite_autoindex_capacity_instance_intents_2","columns":["execution_target_id","client_token"],"unique":true,"origin":"unique_constraint"}
+      ],
+      "checks": [
+        "CHECK (execution_slot >= 0)"
+      ],
+      "triggers": [
+        {"name":"apexload_capacity_instance_intents_slot_guard_delete","definition":"CREATE TRIGGER apexload_capacity_instance_intents_slot_guard_delete BEFORE DELETE ON capacity_instance_intents WHEN OLD.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot capacity intents require PostgreSQL'); END"},
+        {"name":"apexload_capacity_instance_intents_slot_guard_insert","definition":"CREATE TRIGGER apexload_capacity_instance_intents_slot_guard_insert BEFORE INSERT ON capacity_instance_intents WHEN NEW.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot capacity intents require PostgreSQL'); END"},
+        {"name":"apexload_capacity_instance_intents_slot_guard_update","definition":"CREATE TRIGGER apexload_capacity_instance_intents_slot_guard_update BEFORE UPDATE ON capacity_instance_intents WHEN NEW.execution_slot <> 0 OR OLD.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot capacity intents require PostgreSQL'); END"}
       ]
     },
     {
@@ -1582,6 +1592,7 @@
         {"name":"connectivity_mode","type":"TEXT","not_null":true,"default":"'direct'"},
         {"name":"created_at","type":"DATETIME","not_null":true},
         {"name":"description","type":"TEXT"},
+        {"name":"execution_slot","type":"INTEGER","not_null":true,"default":"0"},
         {"name":"id","type":"TEXT"},
         {"name":"kind","type":"TEXT","not_null":true},
         {"name":"labels_json","type":"TEXT"},
@@ -1607,7 +1618,16 @@
       "indexes": [
         {"name":"idx_execution_targets_cloud_connection_id","columns":["cloud_connection_id"],"origin":"index"},
         {"name":"idx_execution_targets_cluster_connection_id","columns":["cluster_connection_id"],"origin":"index"},
+        {"name":"idx_execution_targets_execution_slot","columns":["execution_slot"],"origin":"index"},
         {"name":"sqlite_autoindex_execution_targets_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (execution_slot >= 0)"
+      ],
+      "triggers": [
+        {"name":"apexload_execution_targets_slot_guard_delete","definition":"CREATE TRIGGER apexload_execution_targets_slot_guard_delete BEFORE DELETE ON execution_targets WHEN OLD.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot execution targets require PostgreSQL'); END"},
+        {"name":"apexload_execution_targets_slot_guard_insert","definition":"CREATE TRIGGER apexload_execution_targets_slot_guard_insert BEFORE INSERT ON execution_targets WHEN NEW.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot execution targets require PostgreSQL'); END"},
+        {"name":"apexload_execution_targets_slot_guard_update","definition":"CREATE TRIGGER apexload_execution_targets_slot_guard_update BEFORE UPDATE ON execution_targets WHEN NEW.execution_slot <> 0 OR OLD.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot execution targets require PostgreSQL'); END"}
       ]
     },
     {
@@ -1771,6 +1791,7 @@
         {"name":"description","type":"TEXT"},
         {"name":"desired_size","type":"INTEGER","default":"0"},
         {"name":"domain_id","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"execution_slot","type":"INTEGER","not_null":true,"default":"0"},
         {"name":"execution_target_id","type":"TEXT","not_null":true,"default":"''"},
         {"name":"id","type":"TEXT"},
         {"name":"idle_grace_seconds","type":"INTEGER","not_null":true,"default":"300"},
@@ -1789,7 +1810,16 @@
       "indexes": [
         {"name":"idx_fleet_pools_cluster","columns":["cluster_id"],"origin":"index"},
         {"name":"idx_fleet_pools_domain","columns":["domain_id"],"origin":"index"},
+        {"name":"idx_fleet_pools_execution_slot","columns":["execution_slot"],"origin":"index"},
         {"name":"sqlite_autoindex_fleet_pools_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (execution_slot >= 0)"
+      ],
+      "triggers": [
+        {"name":"apexload_fleet_pools_slot_guard_delete","definition":"CREATE TRIGGER apexload_fleet_pools_slot_guard_delete BEFORE DELETE ON fleet_pools WHEN OLD.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot fleet pools require PostgreSQL'); END"},
+        {"name":"apexload_fleet_pools_slot_guard_insert","definition":"CREATE TRIGGER apexload_fleet_pools_slot_guard_insert BEFORE INSERT ON fleet_pools WHEN NEW.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot fleet pools require PostgreSQL'); END"},
+        {"name":"apexload_fleet_pools_slot_guard_update","definition":"CREATE TRIGGER apexload_fleet_pools_slot_guard_update BEFORE UPDATE ON fleet_pools WHEN NEW.execution_slot <> 0 OR OLD.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot fleet pools require PostgreSQL'); END"}
       ]
     },
     {
@@ -2856,6 +2886,7 @@
         {"name":"deadline_at","type":"DATETIME"},
         {"name":"desired_count","type":"INTEGER","not_null":true,"default":"0"},
         {"name":"draining_count","type":"INTEGER","not_null":true,"default":"0"},
+        {"name":"execution_slot","type":"INTEGER","not_null":true,"default":"0"},
         {"name":"execution_target_id","type":"TEXT"},
         {"name":"failed_count","type":"INTEGER","not_null":true,"default":"0"},
         {"name":"fleet_pool_id","type":"TEXT","not_null":true},
@@ -2877,12 +2908,19 @@
         {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
       ],
       "indexes": [
+        {"name":"idx_provisioning_requests_execution_slot","columns":["execution_slot"],"origin":"index"},
         {"name":"idx_provisioning_requests_pool","columns":["fleet_pool_id"],"origin":"index"},
         {"name":"idx_provisioning_requests_project_id","columns":["project_id"],"origin":"index"},
         {"name":"sqlite_autoindex_provisioning_requests_1","columns":["id"],"unique":true,"origin":"primary_key"}
       ],
       "checks": [
+        "CHECK (execution_slot >= 0)",
         "CHECK (project_id <> '')"
+      ],
+      "triggers": [
+        {"name":"apexload_provisioning_requests_slot_guard_delete","definition":"CREATE TRIGGER apexload_provisioning_requests_slot_guard_delete BEFORE DELETE ON provisioning_requests WHEN OLD.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot provisioning requests require PostgreSQL'); END"},
+        {"name":"apexload_provisioning_requests_slot_guard_insert","definition":"CREATE TRIGGER apexload_provisioning_requests_slot_guard_insert BEFORE INSERT ON provisioning_requests WHEN NEW.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot provisioning requests require PostgreSQL'); END"},
+        {"name":"apexload_provisioning_requests_slot_guard_update","definition":"CREATE TRIGGER apexload_provisioning_requests_slot_guard_update BEFORE UPDATE ON provisioning_requests WHEN NEW.execution_slot <> 0 OR OLD.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot provisioning requests require PostgreSQL'); END"}
       ]
     },
     {
@@ -4402,6 +4440,43 @@
       ]
     },
     {
+      "name": "test_quota_reservations",
+      "primary_key": ["test_id"],
+      "columns": [
+        {"name":"created_at","type":"DATETIME","not_null":true,"default":"CURRENT_TIMESTAMP"},
+        {"name":"execution_slot","type":"INTEGER","not_null":true,"default":"0"},
+        {"name":"grant_id","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"pool_id","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"project_id","type":"TEXT","not_null":true},
+        {"name":"recommended_generators_json","type":"TEXT","not_null":true,"default":"'[]'"},
+        {"name":"reserved_vusers","type":"INTEGER","not_null":true},
+        {"name":"state","type":"TEXT","not_null":true},
+        {"name":"test_id","type":"TEXT"},
+        {"name":"updated_at","type":"DATETIME","not_null":true,"default":"CURRENT_TIMESTAMP"},
+        {"name":"window_end_at","type":"DATETIME"},
+        {"name":"window_start_at","type":"DATETIME","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_test_quota_reservations_execution_slot","columns":["execution_slot"],"origin":"index"},
+        {"name":"idx_test_quota_reservations_project_id_state","columns":["project_id","state"],"origin":"index"},
+        {"name":"sqlite_autoindex_test_quota_reservations_1","columns":["test_id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (execution_slot >= 0)",
+        "CHECK (reserved_vusers >= 0)",
+        "CHECK (state IN ('granted', 'active'))"
+      ],
+      "triggers": [
+        {"name":"apexload_test_quota_reservations_slot_guard_delete","definition":"CREATE TRIGGER apexload_test_quota_reservations_slot_guard_delete BEFORE DELETE ON test_quota_reservations WHEN OLD.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot quota reservations require PostgreSQL'); END"},
+        {"name":"apexload_test_quota_reservations_slot_guard_insert","definition":"CREATE TRIGGER apexload_test_quota_reservations_slot_guard_insert BEFORE INSERT ON test_quota_reservations WHEN NEW.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot quota reservations require PostgreSQL'); END"},
+        {"name":"apexload_test_quota_reservations_slot_guard_update","definition":"CREATE TRIGGER apexload_test_quota_reservations_slot_guard_update BEFORE UPDATE ON test_quota_reservations WHEN NEW.execution_slot <> 0 OR OLD.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot quota reservations require PostgreSQL'); END"}
+      ]
+    },
+    {
       "name": "test_telemetry_policy_segments",
       "primary_key": ["test_id","sequence"],
       "columns": [
@@ -4451,9 +4526,14 @@
         {"name":"execution_slot","type":"INTEGER","not_null":true,"default":"0"},
         {"name":"folder_id","type":"TEXT"},
         {"name":"goal_config_json","type":"TEXT"},
+        {"name":"grant_generation","type":"INTEGER","not_null":true,"default":"0"},
+        {"name":"grant_id","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"grant_owner_id","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"grant_slot","type":"INTEGER","not_null":true,"default":"0"},
         {"name":"groups_json","type":"TEXT"},
         {"name":"id","type":"TEXT"},
         {"name":"initial_provenance_json","type":"TEXT"},
+        {"name":"intended_slot","type":"INTEGER","not_null":true,"default":"0"},
         {"name":"interval_rows_deleted_at","type":"DATETIME"},
         {"name":"interval_rows_pruned_at","type":"DATETIME"},
         {"name":"joint_evidence_json","type":"TEXT"},
@@ -4462,9 +4542,11 @@
         {"name":"name","type":"TEXT"},
         {"name":"paused_at","type":"DATETIME"},
         {"name":"pending_since","type":"DATETIME"},
+        {"name":"placement_state","type":"TEXT","not_null":true,"default":"'unbound'"},
         {"name":"project_id","type":"TEXT","not_null":true},
         {"name":"ref_key","type":"TEXT"},
         {"name":"release_id","type":"TEXT"},
+        {"name":"reserved_vusers","type":"INTEGER","not_null":true,"default":"0"},
         {"name":"resource_baseline_enabled","type":"INTEGER","default":"0"},
         {"name":"runtime_settings_json","type":"TEXT"},
         {"name":"scenario_auto_assigned","type":"INTEGER","not_null":true,"default":"0"},
@@ -4503,8 +4585,11 @@
       "indexes": [
         {"name":"idx_tests_application_id","columns":["application_id"],"origin":"index"},
         {"name":"idx_tests_browser_baseline_inventory_v2","columns":["project_id","","","status","id"],"expressions":["","COALESCE(application_id, '')","COALESCE(scenario_id, '')","",""],"origin":"index"},
+        {"name":"idx_tests_execution_slot_placement_state","columns":["execution_slot","placement_state"],"origin":"index"},
         {"name":"idx_tests_folder_id","columns":["folder_id"],"origin":"index"},
+        {"name":"idx_tests_grant_slot_placement_state","columns":["grant_slot","placement_state"],"origin":"index"},
         {"name":"idx_tests_interval_rows_pruned_at_id","columns":["interval_rows_pruned_at","id"],"predicate":"interval_rows_pruned_at IS NOT NULL AND interval_rows_deleted_at IS NULL","origin":"index"},
+        {"name":"idx_tests_placement_state_status","columns":["placement_state","status"],"origin":"index"},
         {"name":"idx_tests_project_id_start_time_id","columns":["project_id","start_time","id"],"descending":[false,true,false],"origin":"index"},
         {"name":"idx_tests_ref_key","columns":["ref_key"],"unique":true,"predicate":"ref_key IS NOT NULL AND ref_key != ''","origin":"index"},
         {"name":"idx_tests_release_id","columns":["release_id"],"origin":"index"},
@@ -4516,15 +4601,21 @@
       ],
       "checks": [
         "CHECK (execution_slot >= 0)",
-        "CHECK (project_id <> '')"
+        "CHECK (grant_generation >= 0)",
+        "CHECK (grant_slot >= 0)",
+        "CHECK (intended_slot >= 0)",
+        "CHECK (placement_state IN ('unbound', 'bound_idle', 'granted', 'in_window', 'completed'))",
+        "CHECK (project_id <> '')",
+        "CHECK (reserved_vusers >= 0)"
       ],
       "triggers": [
         {"name":"apexload_run_change_delete","definition":"CREATE TRIGGER apexload_run_change_delete AFTER DELETE ON tests WHEN OLD.id IS NOT NULL BEGIN UPDATE run_change_revision SET revision = revision + 1 WHERE id = 1; INSERT INTO run_change_log (revision, test_id, op, changed_at) SELECT revision, OLD.id, 'delete', CURRENT_TIMESTAMP FROM run_change_revision WHERE id = 1 AND OLD.id IS NOT NULL; END"},
         {"name":"apexload_run_change_insert","definition":"CREATE TRIGGER apexload_run_change_insert AFTER INSERT ON tests WHEN NEW.id IS NOT NULL BEGIN UPDATE run_change_revision SET revision = revision + 1 WHERE id = 1; INSERT INTO run_change_log (revision, test_id, op, changed_at) SELECT revision, NEW.id, 'upsert', CURRENT_TIMESTAMP FROM run_change_revision WHERE id = 1 AND NEW.id IS NOT NULL; END"},
+        {"name":"apexload_run_change_placement_update","definition":"CREATE TRIGGER apexload_run_change_placement_update AFTER UPDATE OF execution_slot, placement_state, intended_slot, grant_slot, grant_owner_id, grant_generation, grant_id, reserved_vusers ON tests WHEN (OLD.id IS NOT NULL OR NEW.id IS NOT NULL) AND (OLD.execution_slot IS NOT NEW.execution_slot OR OLD.placement_state IS NOT NEW.placement_state OR OLD.intended_slot IS NOT NEW.intended_slot OR OLD.grant_slot IS NOT NEW.grant_slot OR OLD.grant_owner_id IS NOT NEW.grant_owner_id OR OLD.grant_generation IS NOT NEW.grant_generation OR OLD.grant_id IS NOT NEW.grant_id OR OLD.reserved_vusers IS NOT NEW.reserved_vusers) AND NOT (OLD.id IS NOT NEW.id OR OLD.ref_key IS NOT NEW.ref_key OR OLD.name IS NOT NEW.name OR OLD.status IS NOT NEW.status OR OLD.application_id IS NOT NEW.application_id OR OLD.release_id IS NOT NEW.release_id OR OLD.scenario_id IS NOT NEW.scenario_id OR OLD.project_id IS NOT NEW.project_id OR OLD.folder_id IS NOT NEW.folder_id OR OLD.scenario_mode IS NOT NEW.scenario_mode OR OLD.termination_mode IS NOT NEW.termination_mode OR OLD.shakeout_enabled IS NOT NEW.shakeout_enabled OR OLD.resource_baseline_enabled IS NOT NEW.resource_baseline_enabled OR OLD.start_delay IS NOT NEW.start_delay OR OLD.assignment_json IS NOT NEW.assignment_json OR OLD.total_vusers IS NOT NEW.total_vusers OR OLD.duration_ns IS NOT NEW.duration_ns OR OLD.start_time IS NOT NEW.start_time OR OLD.scheduled_start_at IS NOT NEW.scheduled_start_at OR OLD.started_at IS NOT NEW.started_at OR OLD.pending_since IS NOT NEW.pending_since OR OLD.paused_at IS NOT NEW.paused_at OR OLD.cumulative_pause_ns IS NOT NEW.cumulative_pause_ns OR OLD.capacity_window_start_at IS NOT NEW.capacity_window_start_at OR OLD.capacity_window_end_at IS NOT NEW.capacity_window_end_at OR OLD.baseline_pinned IS NOT NEW.baseline_pinned OR OLD.baseline_pinned_at IS NOT NEW.baseline_pinned_at OR OLD.end_time IS NOT NEW.end_time OR OLD.error IS NOT NEW.error OR OLD.created_by_subject IS NOT NEW.created_by_subject OR OLD.created_by_display_name IS NOT NEW.created_by_display_name OR OLD.started_by_subject IS NOT NEW.started_by_subject OR OLD.started_by_display_name IS NOT NEW.started_by_display_name OR OLD.stopped_by_subject IS NOT NEW.stopped_by_subject OR OLD.stopped_by_display_name IS NOT NEW.stopped_by_display_name OR OLD.groups_json IS NOT NEW.groups_json OR OLD.data_pools_json IS NOT NEW.data_pools_json OR OLD.goal_config_json IS NOT NEW.goal_config_json OR OLD.traffic_profile_json IS NOT NEW.traffic_profile_json OR OLD.elk_capture_json IS NOT NEW.elk_capture_json OR OLD.dynatrace_capture_json IS NOT NEW.dynatrace_capture_json OR OLD.monitor_bindings_json IS NOT NEW.monitor_bindings_json OR OLD.trace_context_json IS NOT NEW.trace_context_json OR OLD.joint_evidence_json IS NOT NEW.joint_evidence_json OR OLD.analysis_policy_selections_json IS NOT NEW.analysis_policy_selections_json OR OLD.telemetry_acceptance_policy_id IS NOT NEW.telemetry_acceptance_policy_id OR OLD.telemetry_budget_policy_id IS NOT NEW.telemetry_budget_policy_id OR OLD.scenario_auto_assigned IS NOT NEW.scenario_auto_assigned OR OLD.start_authorization_json IS NOT NEW.start_authorization_json OR OLD.execution_plan_approval_json IS NOT NEW.execution_plan_approval_json OR OLD.execution_plan_json IS NOT NEW.execution_plan_json OR OLD.initial_provenance_json IS NOT NEW.initial_provenance_json OR OLD.timeslot_id IS NOT NEW.timeslot_id OR OLD.continuity_checkpoint_json IS NOT NEW.continuity_checkpoint_json OR OLD.execution_generation IS NOT NEW.execution_generation OR OLD.runtime_settings_json IS NOT NEW.runtime_settings_json OR OLD.materialization_key IS NOT NEW.materialization_key OR OLD.terminal_summary_json IS NOT NEW.terminal_summary_json OR OLD.interval_rows_pruned_at IS NOT NEW.interval_rows_pruned_at) BEGIN UPDATE run_change_revision SET revision = revision + 1 WHERE id = 1; INSERT INTO run_change_log (revision, test_id, op, changed_at) SELECT revision, OLD.id, 'delete', CURRENT_TIMESTAMP FROM run_change_revision WHERE id = 1 AND OLD.id IS NOT NEW.id AND OLD.id IS NOT NULL; INSERT INTO run_change_log (revision, test_id, op, changed_at) SELECT revision, NEW.id, 'upsert', CURRENT_TIMESTAMP FROM run_change_revision WHERE id = 1 AND NEW.id IS NOT NULL; END"},
         {"name":"apexload_run_change_update","definition":"CREATE TRIGGER apexload_run_change_update AFTER UPDATE OF id, ref_key, name, status, application_id, release_id, scenario_id, project_id, folder_id, scenario_mode, termination_mode, shakeout_enabled, resource_baseline_enabled, start_delay, assignment_json, total_vusers, duration_ns, start_time, scheduled_start_at, started_at, pending_since, paused_at, cumulative_pause_ns, capacity_window_start_at, capacity_window_end_at, baseline_pinned, baseline_pinned_at, end_time, error, created_by_subject, created_by_display_name, started_by_subject, started_by_display_name, stopped_by_subject, stopped_by_display_name, groups_json, data_pools_json, goal_config_json, traffic_profile_json, elk_capture_json, dynatrace_capture_json, monitor_bindings_json, trace_context_json, joint_evidence_json, analysis_policy_selections_json, telemetry_acceptance_policy_id, telemetry_budget_policy_id, scenario_auto_assigned, start_authorization_json, execution_plan_approval_json, execution_plan_json, initial_provenance_json, timeslot_id, continuity_checkpoint_json, execution_generation, runtime_settings_json, materialization_key, terminal_summary_json, interval_rows_pruned_at ON tests WHEN (OLD.id IS NOT NULL OR NEW.id IS NOT NULL) AND (OLD.id IS NOT NEW.id OR OLD.ref_key IS NOT NEW.ref_key OR OLD.name IS NOT NEW.name OR OLD.status IS NOT NEW.status OR OLD.application_id IS NOT NEW.application_id OR OLD.release_id IS NOT NEW.release_id OR OLD.scenario_id IS NOT NEW.scenario_id OR OLD.project_id IS NOT NEW.project_id OR OLD.folder_id IS NOT NEW.folder_id OR OLD.scenario_mode IS NOT NEW.scenario_mode OR OLD.termination_mode IS NOT NEW.termination_mode OR OLD.shakeout_enabled IS NOT NEW.shakeout_enabled OR OLD.resource_baseline_enabled IS NOT NEW.resource_baseline_enabled OR OLD.start_delay IS NOT NEW.start_delay OR OLD.assignment_json IS NOT NEW.assignment_json OR OLD.total_vusers IS NOT NEW.total_vusers OR OLD.duration_ns IS NOT NEW.duration_ns OR OLD.start_time IS NOT NEW.start_time OR OLD.scheduled_start_at IS NOT NEW.scheduled_start_at OR OLD.started_at IS NOT NEW.started_at OR OLD.pending_since IS NOT NEW.pending_since OR OLD.paused_at IS NOT NEW.paused_at OR OLD.cumulative_pause_ns IS NOT NEW.cumulative_pause_ns OR OLD.capacity_window_start_at IS NOT NEW.capacity_window_start_at OR OLD.capacity_window_end_at IS NOT NEW.capacity_window_end_at OR OLD.baseline_pinned IS NOT NEW.baseline_pinned OR OLD.baseline_pinned_at IS NOT NEW.baseline_pinned_at OR OLD.end_time IS NOT NEW.end_time OR OLD.error IS NOT NEW.error OR OLD.created_by_subject IS NOT NEW.created_by_subject OR OLD.created_by_display_name IS NOT NEW.created_by_display_name OR OLD.started_by_subject IS NOT NEW.started_by_subject OR OLD.started_by_display_name IS NOT NEW.started_by_display_name OR OLD.stopped_by_subject IS NOT NEW.stopped_by_subject OR OLD.stopped_by_display_name IS NOT NEW.stopped_by_display_name OR OLD.groups_json IS NOT NEW.groups_json OR OLD.data_pools_json IS NOT NEW.data_pools_json OR OLD.goal_config_json IS NOT NEW.goal_config_json OR OLD.traffic_profile_json IS NOT NEW.traffic_profile_json OR OLD.elk_capture_json IS NOT NEW.elk_capture_json OR OLD.dynatrace_capture_json IS NOT NEW.dynatrace_capture_json OR OLD.monitor_bindings_json IS NOT NEW.monitor_bindings_json OR OLD.trace_context_json IS NOT NEW.trace_context_json OR OLD.joint_evidence_json IS NOT NEW.joint_evidence_json OR OLD.analysis_policy_selections_json IS NOT NEW.analysis_policy_selections_json OR OLD.telemetry_acceptance_policy_id IS NOT NEW.telemetry_acceptance_policy_id OR OLD.telemetry_budget_policy_id IS NOT NEW.telemetry_budget_policy_id OR OLD.scenario_auto_assigned IS NOT NEW.scenario_auto_assigned OR OLD.start_authorization_json IS NOT NEW.start_authorization_json OR OLD.execution_plan_approval_json IS NOT NEW.execution_plan_approval_json OR OLD.execution_plan_json IS NOT NEW.execution_plan_json OR OLD.initial_provenance_json IS NOT NEW.initial_provenance_json OR OLD.timeslot_id IS NOT NEW.timeslot_id OR OLD.continuity_checkpoint_json IS NOT NEW.continuity_checkpoint_json OR OLD.execution_generation IS NOT NEW.execution_generation OR OLD.runtime_settings_json IS NOT NEW.runtime_settings_json OR OLD.materialization_key IS NOT NEW.materialization_key OR OLD.terminal_summary_json IS NOT NEW.terminal_summary_json OR OLD.interval_rows_pruned_at IS NOT NEW.interval_rows_pruned_at) BEGIN UPDATE run_change_revision SET revision = revision + 1 WHERE id = 1; INSERT INTO run_change_log (revision, test_id, op, changed_at) SELECT revision, OLD.id, 'delete', CURRENT_TIMESTAMP FROM run_change_revision WHERE id = 1 AND OLD.id IS NOT NEW.id AND OLD.id IS NOT NULL; INSERT INTO run_change_log (revision, test_id, op, changed_at) SELECT revision, NEW.id, 'upsert', CURRENT_TIMESTAMP FROM run_change_revision WHERE id = 1 AND NEW.id IS NOT NULL; END"},
-        {"name":"apexload_tests_slot_guard_delete","definition":"CREATE TRIGGER apexload_tests_slot_guard_delete BEFORE DELETE ON tests WHEN OLD.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'multi-controller execution slots require PostgreSQL'); END"},
-        {"name":"apexload_tests_slot_guard_insert","definition":"CREATE TRIGGER apexload_tests_slot_guard_insert BEFORE INSERT ON tests WHEN NEW.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'multi-controller execution slots require PostgreSQL'); END"},
-        {"name":"apexload_tests_slot_guard_update","definition":"CREATE TRIGGER apexload_tests_slot_guard_update BEFORE UPDATE ON tests WHEN NEW.execution_slot <> 0 OR OLD.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'multi-controller execution slots require PostgreSQL'); END"}
+        {"name":"apexload_tests_slot_guard_delete","definition":"CREATE TRIGGER apexload_tests_slot_guard_delete BEFORE DELETE ON tests WHEN OLD.execution_slot <> 0 OR OLD.grant_slot <> 0 OR OLD.intended_slot <> 0 BEGIN SELECT RAISE(ABORT, 'multi-controller execution slots require PostgreSQL'); END"},
+        {"name":"apexload_tests_slot_guard_insert","definition":"CREATE TRIGGER apexload_tests_slot_guard_insert BEFORE INSERT ON tests WHEN NEW.execution_slot <> 0 OR NEW.grant_slot <> 0 OR NEW.intended_slot <> 0 BEGIN SELECT RAISE(ABORT, 'multi-controller execution slots require PostgreSQL'); END"},
+        {"name":"apexload_tests_slot_guard_update","definition":"CREATE TRIGGER apexload_tests_slot_guard_update BEFORE UPDATE ON tests WHEN NEW.execution_slot <> 0 OR OLD.execution_slot <> 0 OR NEW.grant_slot <> 0 OR OLD.grant_slot <> 0 OR NEW.intended_slot <> 0 OR OLD.intended_slot <> 0 BEGIN SELECT RAISE(ABORT, 'multi-controller execution slots require PostgreSQL'); END"}
       ]
     },
     {

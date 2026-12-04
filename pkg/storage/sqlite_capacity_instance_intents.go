@@ -12,14 +12,14 @@ var (
 	_ CapacityInstanceIntentStore = (*PostgresStore)(nil)
 )
 
-const capacityInstanceIntentSelect = `SELECT id, execution_target_id, fleet_pool_id,
+const capacityInstanceIntentSelect = `SELECT id, execution_target_id, fleet_pool_id, COALESCE(execution_slot, 0),
 	COALESCE(test_id, ''), COALESCE(provisioning_request_id, ''), client_token, launch_nonce,
 	COALESCE(generator_id, ''), COALESCE(provider_id, ''), state, archive_state, cleanup_deadline, created_at, updated_at
 	FROM capacity_instance_intents`
 
 func scanCapacityInstanceIntent(row capacityRowScanner) (*CapacityInstanceIntent, error) {
 	var intent CapacityInstanceIntent
-	if err := row.Scan(&intent.ID, &intent.ExecutionTargetID, &intent.FleetPoolID, &intent.TestID,
+	if err := row.Scan(&intent.ID, &intent.ExecutionTargetID, &intent.FleetPoolID, &intent.ExecutionSlot, &intent.TestID,
 		&intent.ProvisioningRequestID, &intent.ClientToken, &intent.LaunchNonce, &intent.GeneratorID, &intent.ProviderID,
 		&intent.State, &intent.ArchiveState, &intent.CleanupDeadline, &intent.CreatedAt, &intent.UpdatedAt); err != nil {
 		return nil, err
@@ -57,10 +57,10 @@ func (s *SQLiteStore) CreateCapacityInstanceIntent(intent *CapacityInstanceInten
 		return errors.New("capacity generator identity belongs to another execution target")
 	}
 	_, err = tx.Exec(`INSERT INTO capacity_instance_intents
-		(id, execution_target_id, fleet_pool_id, test_id, provisioning_request_id, client_token,
+		(id, execution_target_id, fleet_pool_id, execution_slot, test_id, provisioning_request_id, client_token,
 		 launch_nonce, generator_id, provider_id, state, archive_state, cleanup_deadline, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, intent.ID, intent.ExecutionTargetID,
-		intent.FleetPoolID, nullableString(intent.TestID), nullableString(intent.ProvisioningRequestID),
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, intent.ID, intent.ExecutionTargetID,
+		intent.FleetPoolID, intent.ExecutionSlot, nullableString(intent.TestID), nullableString(intent.ProvisioningRequestID),
 		intent.ClientToken, intent.LaunchNonce, intent.GeneratorID, nullableString(intent.ProviderID), intent.State,
 		intent.ArchiveState, intent.CleanupDeadline, intent.CreatedAt, intent.UpdatedAt)
 	if err != nil {
@@ -70,7 +70,86 @@ func (s *SQLiteStore) CreateCapacityInstanceIntent(intent *CapacityInstanceInten
 }
 
 func (s *SQLiteStore) UpdateCapacityInstanceIntentIfUnchanged(intent *CapacityInstanceIntent, expected time.Time) (bool, error) {
-	return updateCapacityInstanceIntentWithExecutor(s.db, intent, expected)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	changed, err := updateCapacityInstanceIntentWithExecutor(tx, intent, expected)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return changed, nil
+}
+
+// CreateCapacityInstanceIntentIfLeaseTermHeld creates a capacity intent only
+// while the controller holds the owning execution lease term and provisioning
+// attempt token for the same execution slot, stamping intent.ExecutionSlot.
+func (s *SQLiteStore) CreateCapacityInstanceIntentIfLeaseTermHeld(intent *CapacityInstanceIntent, requestID, attemptToken, leaseName, leaseOwnerID string, leaseGeneration uint64) (bool, error) {
+	if intent == nil || strings.TrimSpace(intent.ID) == "" || strings.TrimSpace(intent.ExecutionTargetID) == "" ||
+		strings.TrimSpace(intent.FleetPoolID) == "" || strings.TrimSpace(intent.ClientToken) == "" ||
+		strings.TrimSpace(intent.LaunchNonce) == "" || strings.TrimSpace(intent.GeneratorID) == "" {
+		return false, errors.New("capacity instance intent identity, target, pool, client token, launch nonce, and generator id are required")
+	}
+	if intent.ProvisioningRequestID != requestID {
+		return false, nil
+	}
+	slot, slotErr := resolveFencedExecutionSlot(leaseName)
+	if slotErr != nil {
+		return false, nil
+	}
+	if intent.State == "" {
+		intent.State = CapacityIntentPlanned
+	}
+	if intent.ArchiveState == "" {
+		intent.ArchiveState = CapacityArchivePending
+	}
+	now := time.Now().UTC()
+	if intent.CreatedAt.IsZero() {
+		intent.CreatedAt = now
+	}
+	intent.UpdatedAt = now
+	tx, err := s.beginExecutionLeaseTermTransaction(leaseName, leaseOwnerID, leaseGeneration)
+	if err != nil || tx == nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	held, err := capacityAttemptHeldInTransactionForSlot(tx, s.db.dialect, requestID, attemptToken, &slot)
+	if err != nil || !held {
+		return false, err
+	}
+	if strings.TrimSpace(intent.TestID) != "" {
+		if exists, matched, slotErr := testMatchesExecutionSlotTx(tx, strings.TrimSpace(intent.TestID), slot); slotErr != nil {
+			return false, slotErr
+		} else if (exists && !matched) || (!exists && slot != 0) {
+			return false, nil
+		}
+	}
+	claimed, err := claimReverseGeneratorIdentityTx(tx, strings.TrimSpace(intent.ExecutionTargetID), strings.TrimSpace(intent.GeneratorID))
+	if err != nil {
+		return false, err
+	}
+	if !claimed {
+		return false, errors.New("capacity generator identity belongs to another execution target")
+	}
+	intent.ExecutionSlot = slot
+	_, err = tx.Exec(`INSERT INTO capacity_instance_intents
+		(id, execution_target_id, fleet_pool_id, execution_slot, test_id, provisioning_request_id, client_token,
+		 launch_nonce, generator_id, provider_id, state, archive_state, cleanup_deadline, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, intent.ID, intent.ExecutionTargetID,
+		intent.FleetPoolID, intent.ExecutionSlot, nullableString(intent.TestID), nullableString(intent.ProvisioningRequestID),
+		intent.ClientToken, intent.LaunchNonce, intent.GeneratorID, nullableString(intent.ProviderID), intent.State,
+		intent.ArchiveState, intent.CleanupDeadline, intent.CreatedAt, intent.UpdatedAt)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // UpdateCapacityInstanceIntentIfAttemptAndLeaseTermHeld fences observations and
@@ -94,7 +173,7 @@ func (s *SQLiteStore) UpdateCapacityInstanceIntentIfAttemptAndLeaseTermHeld(inte
 		return false, err
 	}
 	defer tx.Rollback()
-	held, err := capacityAttemptHeldInTransaction(tx, s.db.dialect, requestID, attemptToken)
+	held, err := capacityAttemptHeldInTransactionForSlot(tx, s.db.dialect, requestID, attemptToken, expectedSlot)
 	if err != nil || !held {
 		return false, err
 	}
@@ -109,10 +188,11 @@ func (s *SQLiteStore) UpdateCapacityInstanceIntentIfAttemptAndLeaseTermHeld(inte
 		}
 	}
 	var storedRequestID string
-	if err := tx.QueryRow(`SELECT COALESCE(provisioning_request_id, '') FROM capacity_instance_intents WHERE id=?`, intent.ID).Scan(&storedRequestID); err != nil {
+	var storedSlot int
+	if err := tx.QueryRow(`SELECT COALESCE(provisioning_request_id, ''), COALESCE(execution_slot, 0) FROM capacity_instance_intents WHERE id=?`, intent.ID).Scan(&storedRequestID, &storedSlot); err != nil {
 		return false, err
 	}
-	if storedRequestID != requestID {
+	if storedRequestID != requestID || (expectedSlot != nil && storedSlot != *expectedSlot) {
 		return false, nil
 	}
 	changed, err := updateCapacityInstanceIntentWithExecutor(tx, intent, expected)
@@ -175,16 +255,27 @@ func (s *SQLiteStore) ListCapacityInstanceIntents(executionTargetID, provisionin
 }
 
 func capacityAttemptHeldInTransaction(tx *storeTx, dialect storeDialect, requestID, attemptToken string) (bool, error) {
+	return capacityAttemptHeldInTransactionForSlot(tx, dialect, requestID, attemptToken, nil)
+}
+
+func capacityAttemptHeldInTransactionForSlot(tx *storeTx, dialect storeDialect, requestID, attemptToken string, expectedSlot *int) (bool, error) {
 	if requestID == "" || attemptToken == "" {
 		return false, errors.New("capacity request and attempt token are required")
 	}
-	query := `SELECT COALESCE(attempt_token, '') FROM provisioning_requests WHERE id=?`
+	query := `SELECT COALESCE(attempt_token, ''), COALESCE(execution_slot, 0) FROM provisioning_requests WHERE id=?`
 	if dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}
 	var token string
-	if err := tx.QueryRow(query, requestID).Scan(&token); err != nil {
+	var reqSlot int
+	if err := tx.QueryRow(query, requestID).Scan(&token, &reqSlot); err != nil {
 		return false, err
 	}
-	return token == attemptToken, nil
+	if token != attemptToken {
+		return false, nil
+	}
+	if expectedSlot != nil && reqSlot != *expectedSlot {
+		return false, nil
+	}
+	return true, nil
 }

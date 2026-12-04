@@ -51,7 +51,7 @@ func marshalJSONOrDefault(value any, fallback string) string {
 const executionTargetSelect = `SELECT id, name, COALESCE(description, ''), kind,
 	COALESCE(cloud_connection_id, ''), COALESCE(cluster_connection_id, ''), COALESCE(region, ''),
 	COALESCE(connectivity_mode, 'direct'), COALESCE(standing_owner, 'apex'), COALESCE(burst_owner, 'disabled'),
-	COALESCE(archive_mode, 'controller_pull'), COALESCE(reverse_token_hash, ''), COALESCE(reverse_token_expires_at, ''),
+	COALESCE(archive_mode, 'controller_pull'), COALESCE(execution_slot, 0), COALESCE(reverse_token_hash, ''), COALESCE(reverse_token_expires_at, ''),
 	COALESCE(reverse_previous_token_hash, ''), COALESCE(reverse_previous_token_valid_until, ''), COALESCE(spec_json, '{}'), COALESCE(runtime_profiles_json, '[]'),
 	COALESCE(capabilities_json, '{}'), COALESCE(status, 'active'), last_checked_at,
 	COALESCE(last_check_status, ''), COALESCE(last_check_message, ''), COALESCE(labels_json, ''),
@@ -65,7 +65,7 @@ func scanExecutionTarget(row capacityRowScanner) (*ExecutionTarget, error) {
 	if err := row.Scan(&target.ID, &target.Name, &target.Description, &target.Kind,
 		&target.CloudConnectionID, &target.ClusterConnectionID, &target.Region,
 		&target.ConnectivityMode, &target.StandingOwner, &target.BurstOwner,
-		&target.ArchiveMode, &target.EnrollmentTokenHash, &tokenExpiresAt, &target.PreviousEnrollmentTokenHash, &previousTokenValidUntil,
+		&target.ArchiveMode, &target.ExecutionSlot, &target.EnrollmentTokenHash, &tokenExpiresAt, &target.PreviousEnrollmentTokenHash, &previousTokenValidUntil,
 		&specJSON, &profilesJSON, &capabilitiesJSON,
 		&target.Status, &checked, &target.LastCheckStatus, &target.LastCheckMessage,
 		&labelsJSON, &target.CreatedAt, &target.UpdatedAt); err != nil {
@@ -170,13 +170,13 @@ func (s *SQLiteStore) CreateExecutionTarget(target *ExecutionTarget) error {
 	target.UpdatedAt = now
 	_, err = tx.Exec(`INSERT INTO execution_targets (
 		id, name, description, kind, cloud_connection_id, cluster_connection_id, region,
-		connectivity_mode, standing_owner, burst_owner, archive_mode, reverse_token_hash,
+		connectivity_mode, standing_owner, burst_owner, archive_mode, execution_slot, reverse_token_hash,
 		reverse_token_expires_at, reverse_previous_token_hash, reverse_previous_token_valid_until,
 		spec_json, runtime_profiles_json, capabilities_json, status, labels_json, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		target.ID, target.Name, target.Description, target.Kind, nullableString(target.CloudConnectionID),
 		nullableString(target.ClusterConnectionID), target.Region, target.ConnectivityMode,
-		target.StandingOwner, target.BurstOwner, target.ArchiveMode, target.EnrollmentTokenHash,
+		target.StandingOwner, target.BurstOwner, target.ArchiveMode, target.ExecutionSlot, target.EnrollmentTokenHash,
 		executionTargetTimeString(target.EnrollmentTokenExpiresAt), target.PreviousEnrollmentTokenHash,
 		executionTargetTimeString(target.PreviousEnrollmentTokenValidUntil), specJSON,
 		marshalJSONOrDefault(target.RuntimeProfiles, "[]"), marshalJSONOrDefault(target.Capabilities, "{}"),
@@ -289,7 +289,12 @@ func executionTargetTimeString(value *time.Time) any {
 }
 
 func (s *SQLiteStore) UpdateExecutionTargetHealth(id, status, message string, checkedAt time.Time, capabilities TargetCapabilities) error {
-	result, err := s.db.Exec(`UPDATE execution_targets SET last_checked_at = ?, last_check_status = ?,
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec(`UPDATE execution_targets SET last_checked_at = ?, last_check_status = ?,
 		last_check_message = ?, capabilities_json = ? WHERE id = ?`, checkedAt, status, message,
 		marshalJSONOrDefault(capabilities, "{}"), strings.TrimSpace(id))
 	if err != nil {
@@ -302,7 +307,7 @@ func (s *SQLiteStore) UpdateExecutionTargetHealth(id, status, message string, ch
 	if affected != 1 {
 		return sql.ErrNoRows
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (s *SQLiteStore) GetExecutionTarget(id string) (*ExecutionTarget, error) {

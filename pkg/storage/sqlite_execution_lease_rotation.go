@@ -80,6 +80,17 @@ func (s *SQLiteStore) RotateSchedulerLeaseTerm(ctx context.Context, name, owner 
 		return false, nil, leaseTermChangeNotCommitted(err)
 	}
 	defer tx.Rollback()
+	if slot >= 1 {
+		if s.db.dialect == storeDialectPostgres {
+			var slotAware any
+			if err := tx.QueryRowContext(ctx, `SELECT slot_aware FROM scheduler_leases WHERE name = ? FOR UPDATE`, ExecutionLeaseName).Scan(&slotAware); err != nil {
+				return false, nil, leaseTermChangeNotCommitted(err)
+			}
+		}
+		if _, err := refuseGrantedTestsForTermTx(ctx, tx, s.db.dialect, slot, owner, generation); err != nil {
+			return false, nil, leaseTermChangeNotCommitted(err)
+		}
+	}
 	// SCHEDULED and RESERVED runs hold no runtime yet: the new term takes them
 	// over like any successor would. They still block the idle release.
 	activeQuery := `SELECT EXISTS (SELECT 1 FROM tests WHERE execution_slot = ? AND (status IS NULL OR (status NOT IN ` + idleLeaseReleasableRunStatusIn + ` AND status NOT IN (?, ?)))`
@@ -101,7 +112,8 @@ func (s *SQLiteStore) RotateSchedulerLeaseTerm(ctx context.Context, name, owner 
 		activeQuery += ` AND id NOT IN (` + strings.TrimSuffix(strings.Repeat("?, ", len(permitted)), ", ") + `)`
 		args = append(args, permitted...)
 	}
-	activeQuery += `)`
+	activeQuery += `) OR EXISTS (SELECT 1 FROM tests WHERE grant_slot = ? AND placement_state = 'granted')`
+	args = append(args, slot)
 	var busy bool
 	if err := tx.QueryRowContext(ctx, activeQuery, args...).Scan(&busy); err != nil {
 		return false, nil, leaseTermChangeNotCommitted(err)

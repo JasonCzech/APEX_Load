@@ -31,9 +31,20 @@ func (s *SQLiteStore) ReleaseSchedulerLeaseTermIfTestsIdle(ctx context.Context, 
 		return false, leaseTermChangeNotCommitted(err)
 	}
 	defer tx.Rollback()
+	if slot >= 1 {
+		if s.db.dialect == storeDialectPostgres {
+			var slotAware any
+			if err := tx.QueryRowContext(ctx, `SELECT slot_aware FROM scheduler_leases WHERE name = ? FOR UPDATE`, ExecutionLeaseName).Scan(&slotAware); err != nil {
+				return false, leaseTermChangeNotCommitted(err)
+			}
+		}
+		if _, err := refuseGrantedTestsForTermTx(ctx, tx, s.db.dialect, slot, owner, generation); err != nil {
+			return false, leaseTermChangeNotCommitted(err)
+		}
+	}
 	var busy bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tests WHERE execution_slot = ? AND (status IS NULL OR status NOT IN `+idleLeaseReleasableRunStatusIn+`))`,
-		joinArgs([]any{slot}, idleLeaseReleasableRunStatusArgs)...).Scan(&busy); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tests WHERE (execution_slot = ? AND (status IS NULL OR status NOT IN `+idleLeaseReleasableRunStatusIn+`)) OR (grant_slot = ? AND placement_state = 'granted'))`,
+		joinArgs([]any{slot}, idleLeaseReleasableRunStatusArgs, []any{slot})...).Scan(&busy); err != nil {
 		return false, leaseTermChangeNotCommitted(err)
 	}
 	if busy {
@@ -43,27 +54,24 @@ func (s *SQLiteStore) ReleaseSchedulerLeaseTermIfTestsIdle(ctx context.Context, 
 	// staging volume. Do not move collection/publication to a different replica
 	// until that work is resolved (or collection explicitly exhausts its budget).
 	// Primary (slot 0) also guards orphan finalization jobs whose tests row is
-	// gone; worker slots guard only jobs belonging to their slot.
+	// gone and completed worker runs whose post-window refresh work lives on
+	// slot 0; worker slots inspect only initial in-window work on their own slot.
 	archiveQuery := `SELECT EXISTS (
 			SELECT 1 FROM archive_finalization_jobs j
 			JOIN tests t ON t.id = j.test_id
-			WHERE t.execution_slot = ?
-		) OR EXISTS (
-			SELECT 1 FROM archive_refresh_jobs r
-			JOIN tests t ON t.id = r.test_id
-			WHERE t.execution_slot = ?
+			WHERE t.execution_slot = ? AND COALESCE(j.refresh_token, '') = ''
 		) OR EXISTS (SELECT 1` + currentArchiveCollection + ` AND t.execution_slot = ? AND c.resolved = 0 AND c.exhausted = 0)`
-	archiveArgs := []any{slot, slot, slot}
+	archiveArgs := []any{slot, slot}
 	if slot == 0 {
 		archiveQuery = `SELECT EXISTS (
 				SELECT 1 FROM archive_finalization_jobs j
 				LEFT JOIN tests t ON t.id = j.test_id
-				WHERE t.id IS NULL OR t.execution_slot = 0
+				WHERE t.id IS NULL OR t.execution_slot = 0 OR t.placement_state = 'completed' OR COALESCE(j.refresh_token, '') <> ''
 			) OR EXISTS (
 				SELECT 1 FROM archive_refresh_jobs r
 				LEFT JOIN tests t ON t.id = r.test_id
-				WHERE t.id IS NULL OR t.execution_slot = 0
-			) OR EXISTS (SELECT 1` + currentArchiveCollection + ` AND t.execution_slot = 0 AND c.resolved = 0 AND c.exhausted = 0)`
+				WHERE t.id IS NULL OR t.execution_slot = 0 OR t.placement_state = 'completed'
+			) OR EXISTS (SELECT 1` + currentArchiveCollection + ` AND (t.execution_slot = 0 OR t.placement_state = 'completed') AND c.resolved = 0 AND c.exhausted = 0)`
 		archiveArgs = nil
 	}
 	if err := tx.QueryRowContext(ctx, archiveQuery, archiveArgs...).Scan(&busy); err != nil {

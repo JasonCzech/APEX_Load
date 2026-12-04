@@ -128,6 +128,7 @@ type ExecutionTarget struct {
 	StandingOwner       string `json:"standing_owner"`
 	BurstOwner          string `json:"burst_owner"`
 	ArchiveMode         string `json:"archive_mode"`
+	ExecutionSlot       int    `json:"execution_slot"`
 	// EnrollmentToken is accepted only on create/rotation and returned once.
 	// Only its digest is persisted; list/get responses expose the configured bit.
 	EnrollmentToken                   string     `json:"enrollment_token,omitempty"`

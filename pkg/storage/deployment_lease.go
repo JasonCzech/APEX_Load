@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
@@ -233,7 +234,74 @@ var ErrTestStartAdmissionRevisionChanged = errors.New("test start admission stat
 // a deleted test through the full-row UPSERT used by ordinary metadata saves.
 var ErrTestStartIdentityChanged = errors.New("test identity changed before start commit")
 
+// TestStartGrantAcceptance binds a worker-slot start commit to a Primary-issued
+// start grant and lease generation.
+type TestStartGrantAcceptance struct {
+	GrantID            string
+	ExpectedGeneration uint64
+}
+
+// TestStartInlineShakeoutLaunch binds a single-step worker SHAKEOUT ->
+// INITIALIZING commit to the grant and lease generation established at SHAKEOUT.
+type TestStartInlineShakeoutLaunch struct {
+	GrantID            string
+	ExpectedGeneration uint64
+}
+
+type testStartPhase3Options struct {
+	grantAcceptance *TestStartGrantAcceptance
+	inlineShakeout  *TestStartInlineShakeoutLaunch
+}
+
+// SaveTestStartWithGrantAcceptance atomically accepts a Primary-issued start
+// grant under the owning worker slot's execution lease term, transitioning
+// placement_state from 'granted' -> 'in_window' and test_quota_reservations
+// from 'granted' -> 'active'.
+func (s *SQLiteStore) SaveTestStartWithGrantAcceptance(test *TestRecord, executionLeaseName, executionLeaseOwnerID string, grant TestStartGrantAcceptance, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash string) (bool, error) {
+	if strings.TrimSpace(grant.GrantID) == "" || grant.ExpectedGeneration == 0 {
+		return false, fmt.Errorf("%w: grant_id and positive expected_generation are required", ErrTestGrantInvalid)
+	}
+	if test != nil {
+		test.ExecutionGeneration = grant.ExpectedGeneration
+	}
+	err := s.saveTestStartWithPhase3Options(test, executionLeaseName, executionLeaseOwnerID, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash, true, &testStartPhase3Options{
+		grantAcceptance: &grant,
+	})
+	if errors.Is(err, errExecutionLeaseNotHeld) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// SaveTestStartInlineShakeoutLaunch atomically completes an inline SHAKEOUT ->
+// INITIALIZING launch on the owning worker slot under the established grant and
+// execution generation, clearing transient grant columns on INITIALIZING.
+func (s *SQLiteStore) SaveTestStartInlineShakeoutLaunch(test *TestRecord, executionLeaseName, executionLeaseOwnerID string, launch TestStartInlineShakeoutLaunch, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash string) (bool, error) {
+	if strings.TrimSpace(launch.GrantID) == "" || launch.ExpectedGeneration == 0 {
+		return false, fmt.Errorf("%w: grant_id and positive expected_generation are required", ErrTestGrantInvalid)
+	}
+	if test == nil || !strings.EqualFold(strings.TrimSpace(test.Status), "INITIALIZING") {
+		return false, errors.New("inline shakeout launch requires INITIALIZING target status")
+	}
+	test.ExecutionGeneration = launch.ExpectedGeneration
+	err := s.saveTestStartWithPhase3Options(test, executionLeaseName, executionLeaseOwnerID, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash, true, &testStartPhase3Options{
+		inlineShakeout: &launch,
+	})
+	if errors.Is(err, errExecutionLeaseNotHeld) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (s *SQLiteStore) saveTestStartWithPhase3Options(test *TestRecord, executionLeaseName, executionLeaseOwnerID, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash string, requireExecutionLease bool, opts *testStartPhase3Options) error {
+	return s.saveTestStartIfNoDeploymentLeaseWithOpts(test, executionLeaseName, executionLeaseOwnerID, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash, requireExecutionLease, opts)
+}
+
 func (s *SQLiteStore) saveTestStartIfNoDeploymentLease(test *TestRecord, executionLeaseName, executionLeaseOwnerID, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash string, requireExecutionLease bool) error {
+	return s.saveTestStartIfNoDeploymentLeaseWithOpts(test, executionLeaseName, executionLeaseOwnerID, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash, requireExecutionLease, nil)
+}
+
+func (s *SQLiteStore) saveTestStartIfNoDeploymentLeaseWithOpts(test *TestRecord, executionLeaseName, executionLeaseOwnerID, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash string, requireExecutionLease bool, opts *testStartPhase3Options) error {
 	if test == nil {
 		return errors.New("test is required")
 	}
@@ -247,17 +315,7 @@ func (s *SQLiteStore) saveTestStartIfNoDeploymentLease(test *TestRecord, executi
 		return err
 	}
 	defer tx.Rollback()
-	lease, _, err := lockDeploymentLeaseInTransaction(tx, s.db.dialect, deploymentLeaseName)
-	if err != nil {
-		return err
-	}
-	authorized := strings.TrimSpace(authorizedDeploymentOwnerID) != "" &&
-		strings.TrimSpace(authorizedDeploymentTokenHash) != "" &&
-		lease.OwnerID == strings.TrimSpace(authorizedDeploymentOwnerID) &&
-		deploymentLeaseTokenHashesEqual(lease.TokenHash, strings.TrimSpace(authorizedDeploymentTokenHash))
-	if lease.Active && !authorized {
-		return ErrDeploymentLeaseActive
-	}
+	// Lock Rank 1/2 (scheduler_leases) BEFORE Rank 3 (deployment_leases) to obey Global Lock Order.
 	var fencedSlot int
 	hasFencedSlot := false
 	if requireExecutionLease {
@@ -281,17 +339,35 @@ func (s *SQLiteStore) saveTestStartIfNoDeploymentLease(test *TestRecord, executi
 			return errExecutionLeaseNotHeld
 		}
 	}
+	if opts != nil && (opts.grantAcceptance != nil || opts.inlineShakeout != nil) {
+		if !hasFencedSlot || fencedSlot < 1 {
+			return errExecutionLeaseNotHeld
+		}
+	}
+	lease, _, err := lockDeploymentLeaseInTransaction(tx, s.db.dialect, deploymentLeaseName)
+	if err != nil {
+		return err
+	}
+	authorized := strings.TrimSpace(authorizedDeploymentOwnerID) != "" &&
+		strings.TrimSpace(authorizedDeploymentTokenHash) != "" &&
+		lease.OwnerID == strings.TrimSpace(authorizedDeploymentOwnerID) &&
+		deploymentLeaseTokenHashesEqual(lease.TokenHash, strings.TrimSpace(authorizedDeploymentTokenHash))
+	if lease.Active && !authorized {
+		return ErrDeploymentLeaseActive
+	}
 	// Normalize and validate the row before taking content locks (placement
 	// reads the normalized fields). The write projection is prepared after
 	// placement, which may set the run's scenario.
 	if _, err := prepareTestSaveArgs(test); err != nil {
 		return err
 	}
+	// Lock Rank 5 (projects via unconditional PG FOR KEY SHARE; SQLite via
+	// UPDATE projects) BEFORE Rank 6 (capacity_reservations) and Rank 7 (tests FOR UPDATE).
+	if err := lockPlacementParentTableRow(tx, "projects",
+		`UPDATE projects SET updated_at = updated_at WHERE id = ?`, test.ProjectID, "test", "project"); err != nil {
+		return err
+	}
 	if !test.ExpectedProjectUpdatedAt.IsZero() {
-		if err := lockRequiredTestParent(tx,
-			`UPDATE projects SET updated_at = updated_at WHERE id = ?`, test.ProjectID, "project"); err != nil {
-			return err
-		}
 		var projectUpdatedAt time.Time
 		if err := tx.QueryRow(testProjectRevisionSelect, normalizeProjectID(test.ProjectID)).Scan(&projectUpdatedAt); err != nil {
 			return err
@@ -305,7 +381,8 @@ func (s *SQLiteStore) saveTestStartIfNoDeploymentLease(test *TestRecord, executi
 	// advance the revision. PostgreSQL uses deferred triggers and compares only
 	// after acquiring every admission-content row lock below, preserving the
 	// content-row -> revision-row order used by concurrent writers.
-	if s.db.dialect == storeDialectSQLite {
+	grantToShakeout := opts != nil && opts.grantAcceptance != nil && strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT")
+	if s.db.dialect == storeDialectSQLite && !grantToShakeout {
 		if err := validateExpectedStartAdmissionRevision(tx, s.db.dialect, test.ExpectedStartAdmissionRevision); err != nil {
 			return err
 		}
@@ -318,7 +395,7 @@ func (s *SQLiteStore) saveTestStartIfNoDeploymentLease(test *TestRecord, executi
 	if err != nil {
 		return err
 	}
-	if slotID != "" {
+	if slotID != "" && !grantToShakeout {
 		result, err := tx.Exec(`UPDATE capacity_reservations SET bound_test_status = ?
 			WHERE id = ? AND approval_state = 'approved' AND bound_test_id = ?`, test.Status, slotID, test.ID)
 		if err != nil {
@@ -332,11 +409,11 @@ func (s *SQLiteStore) saveTestStartIfNoDeploymentLease(test *TestRecord, executi
 			return fmt.Errorf("%w: timeslot %q changed before test %q start commit", ErrCapacityReservationStartInvalid, slotID, test.ID)
 		}
 	}
-	// saveTestWithExecutor normally combines placement validation with the
-	// upsert. A PostgreSQL start must split those phases: concurrent content
-	// writers take their test/scenario rows before deferred triggers take the
-	// singleton revision rows, so doing the revision check first can deadlock.
+	// Rank 7a (tests FOR UPDATE + source-active + start-identity CAS) -> Rank 7b (non-project parents).
 	if err := s.validateExistingTestStartPlacement(tx, test); err != nil {
+		return err
+	}
+	if err := applyPhase3StartPlacementTx(tx, s.db.dialect, test, executionLeaseOwnerID, hasFencedSlot, fencedSlot, opts); err != nil {
 		return err
 	}
 	// Placement may have kept the run's existing scenario.
@@ -349,7 +426,7 @@ func (s *SQLiteStore) saveTestStartIfNoDeploymentLease(test *TestRecord, executi
 			return fmt.Errorf("reconcile queued scenario occurrence at test start: %w", err)
 		}
 	}
-	if s.db.dialect == storeDialectPostgres {
+	if s.db.dialect == storeDialectPostgres && !grantToShakeout {
 		if err := validateExpectedPostgresStartAdmissionRevision(tx, test.ExpectedStartAdmissionRevision); err != nil {
 			return err
 		}
@@ -380,6 +457,19 @@ func (s *SQLiteStore) saveTestStartIfNoDeploymentLease(test *TestRecord, executi
 				errExecutionLeaseNotHeld, affected, test.ID, fencedSlot)
 		}
 	}
+	if opts == nil || (!hasFencedSlot || fencedSlot == 0) {
+		localSlot := 0
+		if hasFencedSlot {
+			localSlot = fencedSlot
+		}
+		now, timeErr := preciseDatabaseTime(tx, s.db.dialect)
+		if timeErr != nil {
+			return timeErr
+		}
+		if err := upsertLocalActiveTestQuotaReservationTx(context.Background(), tx, test, localSlot, now); err != nil {
+			return err
+		}
+	}
 	// Read the exact CASE winner while the same transaction owns the test row.
 	// A second read after commit could fail after execution-capable state is
 	// durable, or observe a different incarnation. Decode before commit so a
@@ -403,6 +493,132 @@ func (s *SQLiteStore) saveTestStartIfNoDeploymentLease(test *TestRecord, executi
 	if initializing {
 		test.InitialProvenance = initial
 	}
+	return nil
+}
+
+func applyPhase3StartPlacementTx(tx *storeTx, dialect storeDialect, test *TestRecord, leaseOwnerID string, hasFencedSlot bool, fencedSlot int, opts *testStartPhase3Options) error {
+	var (
+		durableStatus   string
+		durableSlot     int
+		durableGen      int64
+		placementState  string
+		grantSlot       int
+		grantOwnerID    string
+		grantGeneration int64
+		grantID         string
+		reservedVUsers  int
+	)
+	if err := tx.QueryRow(`SELECT UPPER(TRIM(COALESCE(status, ''))), COALESCE(execution_slot, 0), COALESCE(execution_generation, 0),
+		COALESCE(placement_state, 'unbound'), COALESCE(grant_slot, 0), COALESCE(grant_owner_id, ''),
+		COALESCE(grant_generation, 0), COALESCE(grant_id, ''), COALESCE(reserved_vusers, 0)
+		FROM tests WHERE id = ?`, test.ID).Scan(
+		&durableStatus, &durableSlot, &durableGen, &placementState,
+		&grantSlot, &grantOwnerID, &grantGeneration, &grantID, &reservedVUsers,
+	); err != nil {
+		return err
+	}
+	now, err := preciseDatabaseTime(tx, dialect)
+	if err != nil {
+		return err
+	}
+	initializing := strings.EqualFold(strings.TrimSpace(test.Status), "INITIALIZING")
+
+	if opts != nil && opts.grantAcceptance != nil {
+		g := opts.grantAcceptance
+		trimmedGrantID := strings.TrimSpace(g.GrantID)
+		trimmedOwner := strings.TrimSpace(leaseOwnerID)
+		if placementState != "granted" || grantSlot != fencedSlot ||
+			strings.TrimSpace(grantOwnerID) != trimmedOwner ||
+			grantGeneration != int64(g.ExpectedGeneration) || grantID != trimmedGrantID {
+			return fmt.Errorf("%w: grant %q for test %q on slot %d is no longer valid (state=%s, grant_slot=%d, grant_id=%q)",
+				errExecutionLeaseNotHeld, trimmedGrantID, test.ID, fencedSlot, placementState, grantSlot, grantID)
+		}
+		if initializing {
+			if _, err := tx.Exec(`UPDATE tests
+				SET execution_slot = ?, execution_generation = ?, placement_state = 'in_window', intended_slot = ?,
+					grant_slot = 0, grant_owner_id = '', grant_generation = 0, grant_id = ''
+				WHERE id = ?`, fencedSlot, int64(g.ExpectedGeneration), fencedSlot, test.ID); err != nil {
+				return fmt.Errorf("accept grant for INITIALIZING: %w", err)
+			}
+			test.GrantSlot = 0
+			test.GrantOwnerID = ""
+			test.GrantGeneration = 0
+			test.GrantID = ""
+		} else {
+			if _, err := tx.Exec(`UPDATE tests
+				SET execution_slot = ?, execution_generation = ?, placement_state = 'in_window', intended_slot = ?
+				WHERE id = ?`, fencedSlot, int64(g.ExpectedGeneration), fencedSlot, test.ID); err != nil {
+				return fmt.Errorf("accept grant for SHAKEOUT: %w", err)
+			}
+		}
+		res, err := tx.Exec(`UPDATE test_quota_reservations
+			SET state = 'active', execution_slot = ?, updated_at = ?
+			WHERE test_id = ? AND grant_id = ?`, fencedSlot, now, test.ID, trimmedGrantID)
+		if err != nil {
+			return fmt.Errorf("activate test quota reservation: %w", err)
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected != 1 {
+			return fmt.Errorf("%w: missing test_quota_reservations row for grant %q", errExecutionLeaseNotHeld, trimmedGrantID)
+		}
+		test.ExecutionSlot = fencedSlot
+		test.ExecutionGeneration = g.ExpectedGeneration
+		test.PlacementState = "in_window"
+		test.IntendedSlot = fencedSlot
+		test.ReservedVUsers = reservedVUsers
+		return nil
+	}
+
+	if opts != nil && opts.inlineShakeout != nil {
+		l := opts.inlineShakeout
+		trimmedGrantID := strings.TrimSpace(l.GrantID)
+		if durableStatus != "SHAKEOUT" || durableSlot != fencedSlot ||
+			durableGen != int64(l.ExpectedGeneration) || placementState != "in_window" ||
+			grantID != trimmedGrantID {
+			return fmt.Errorf("%w: inline shakeout launch for test %q on slot %d does not match active SHAKEOUT grant %q",
+				errExecutionLeaseNotHeld, test.ID, fencedSlot, trimmedGrantID)
+		}
+		if _, err := tx.Exec(`UPDATE tests
+			SET grant_slot = 0, grant_owner_id = '', grant_generation = 0, grant_id = ''
+			WHERE id = ?`, test.ID); err != nil {
+			return fmt.Errorf("clear grant metadata on inline shakeout launch: %w", err)
+		}
+		if _, err := tx.Exec(`UPDATE test_quota_reservations SET state = 'active', execution_slot = ?, updated_at = ? WHERE test_id = ?`,
+			fencedSlot, now, test.ID); err != nil {
+			return fmt.Errorf("update quota reservation on inline shakeout launch: %w", err)
+		}
+		test.ExecutionSlot = fencedSlot
+		test.ExecutionGeneration = l.ExpectedGeneration
+		test.PlacementState = "in_window"
+		test.IntendedSlot = fencedSlot
+		test.GrantSlot = 0
+		test.GrantOwnerID = ""
+		test.GrantGeneration = 0
+		test.GrantID = ""
+		test.ReservedVUsers = reservedVUsers
+		return nil
+	}
+
+	// Standard / legacy start path (slot 0 or unfenced standalone caller).
+	if placementState == "granted" {
+		return fmt.Errorf("%w: test %q currently holds an active start grant %q on slot %d", ErrTestGrantConflict, test.ID, grantID, grantSlot)
+	}
+	targetSlot := durableSlot
+	if !hasFencedSlot || fencedSlot == 0 {
+		targetSlot = 0
+	} else {
+		targetSlot = fencedSlot
+	}
+	if _, err := tx.Exec(`UPDATE tests SET execution_slot = ?, placement_state = 'in_window', intended_slot = ? WHERE id = ?`,
+		targetSlot, targetSlot, test.ID); err != nil {
+		return fmt.Errorf("promote test placement_state to in_window: %w", err)
+	}
+	test.ExecutionSlot = targetSlot
+	test.PlacementState = "in_window"
+	test.IntendedSlot = targetSlot
 	return nil
 }
 

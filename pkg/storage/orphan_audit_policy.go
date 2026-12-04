@@ -191,6 +191,7 @@ var orphanRepairPolicies = map[schemacatalog.ColumnRef]orphanRepairPolicy{
 	orphanRef("run_monitor_jobs", "source_id"):                   orphanReportOnly(orphanReasonRunHistory),
 	orphanRef("scenario_schedules", "pending_approval_id"):       orphanReportOnly("next_required_action and last_error change with the approval, chosen by the scheduler (ResolveScenarioScheduleApproval); a lone clear would leave them stale"),
 	orphanRef("telemetry_notification_publications", "event_id"): orphanReportOnly(orphanReasonExternalEffect),
+	orphanRef("test_quota_reservations", "pool_id"):              orphanReportOnly(orphanReasonFleetScope),
 
 	// project_id columns without a foreign key (schemacatalog.HubColumns):
 	// none are audited. WP4.5 constrained every project_id outside the

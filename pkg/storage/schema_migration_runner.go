@@ -108,6 +108,10 @@ var schemaMigrations = []schemaMigration{
 	testsExecutionSlotMigration(),
 	slotAwareOwnershipGuardsMigration(),
 	replaySessionLeasesExecutionSlotMigration(),
+	testsPlacementAndGrantMigration(),
+	testQuotaReservationsMigration(),
+	fleetPoolsAndTargetsExecutionSlotMigration(),
+	capacityIntentsExecutionSlotMigration(),
 }
 
 // scriptDebugRunsMigration (101) adds saved debug runs (single-user and
