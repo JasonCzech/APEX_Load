@@ -51,6 +51,20 @@ func newHABrowserRecorderTestServerWithStore(t *testing.T, fake *fakeBrowserReco
 	return server
 }
 
+func acquireHALeadershipForBrowserTest(t *testing.T, server *Server) {
+	t.Helper()
+	t.Cleanup(server.leadership.relinquish)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		server.leadership.tick()
+		if server.isExecutionLeader() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("HA server did not reach admitted execution leadership in time")
+}
+
 type failOnceBrowserRecordingBaselineStore struct {
 	SQLiteStore *storage.SQLiteStore
 	fail        bool
@@ -1705,6 +1719,7 @@ func TestHandleConvertBrowserRecordingHARetryFinishesEveryPublicationFailure(t *
 				t.Fatal(err)
 			}
 			server := newHABrowserRecorderTestServerWithStore(t, newFakeBrowserRecorder(recordedBrowserArtifact()), sqliteOverlay(store))
+			acquireHALeadershipForBrowserTest(t, server)
 			id := startBrowserRecordingViaAPI(t, server)
 			stopBrowserRecordingViaAPI(t, server, id)
 			body := `{"name":"HA publication retry","expected_script_count":1}`
@@ -1946,6 +1961,7 @@ func TestHandleConvertBrowserRecordingHAAdoptsExpiredPreCommitStageAndRetriesExa
 	}
 	artifact := recordedBrowserArtifact()
 	first := newHABrowserRecorderTestServerWithStore(t, newFakeBrowserRecorder(artifact), sqliteOverlay(store))
+	acquireHALeadershipForBrowserTest(t, first)
 	id := startBrowserRecordingViaAPI(t, first)
 	stopBrowserRecordingViaAPI(t, first, id)
 	req := browserRecordingConvertRequest{Name: "HA crash-window retry", ExpectedScriptCount: 1}

@@ -109,11 +109,12 @@ type HubStats struct {
 }
 
 type Client struct {
-	hub       *Hub
-	conn      *websocket.Conn
-	send      chan hubBroadcast
-	testID    string // empty = all tests, set = specific test
-	projectID string // empty = all projects, set = specific project
+	hub            *Hub
+	conn           *websocket.Conn
+	send           chan hubBroadcast
+	testID         string // empty = all tests, set = specific test
+	debugSessionID string // empty = shared/test stream, set = single debug session stream
+	projectID      string // empty = all projects, set = specific project
 	// testProjectID is the project a test stream was authorized for. An event
 	// that names another project is a different run reusing the ID.
 	testProjectID   string
@@ -136,12 +137,13 @@ type websocketFanoutEnvelope struct {
 }
 
 type hubBroadcast struct {
-	payload      []byte
-	testID       string
-	projectID    string
-	broadcastAll bool
-	debug        bool
-	debugProject string
+	payload        []byte
+	testID         string
+	projectID      string
+	broadcastAll   bool
+	debug          bool
+	debugProject   string
+	debugSessionID string
 }
 
 func NewHub() *Hub {
@@ -215,7 +217,11 @@ func (h *Hub) Run() {
 		case msg := <-h.broadcast:
 			h.clientsMu.RLock()
 			for client := range h.clients {
-				if !msg.broadcastAll {
+				if client.debugSessionID != "" {
+					if !msg.debug || msg.debugSessionID != client.debugSessionID {
+						continue
+					}
+				} else if !msg.broadcastAll {
 					if client.testID != "" && msg.testID != client.testID {
 						continue
 					}
@@ -363,23 +369,30 @@ func (h *Hub) BroadcastScopedJSON(testID string, projectID string, v any) {
 
 func newHubBroadcast(payload []byte) hubBroadcast {
 	var envelope struct {
-		Type         string `json:"type"`
-		TestID       string `json:"test_id"`
-		ProjectID    string `json:"project_id"`
-		BroadcastAll bool   `json:"broadcast_all"`
+		Type            string `json:"type"`
+		TestID          string `json:"test_id"`
+		ProjectID       string `json:"project_id"`
+		BroadcastAll    bool   `json:"broadcast_all"`
+		DebugSessionID  string `json:"debug_session_id"`
+		ReplaySessionID string `json:"replay_session_id"`
 	}
 	_ = json.Unmarshal(payload, &envelope)
 	// Honor the bypass only for a genuinely global, scope-free message. If a payload
 	// sets broadcast_all but ALSO carries a test_id/project_id (a misuse that would
 	// otherwise leak scoped data to every client), fall back to normal filtering.
 	broadcastAll := envelope.BroadcastAll && envelope.TestID == "" && envelope.ProjectID == ""
+	debugSessionID := strings.TrimSpace(envelope.DebugSessionID)
+	if debugSessionID == "" {
+		debugSessionID = strings.TrimSpace(envelope.ReplaySessionID)
+	}
 	return hubBroadcast{
-		payload:      payload,
-		testID:       envelope.TestID,
-		projectID:    envelope.ProjectID,
-		broadcastAll: broadcastAll,
-		debug:        strings.HasPrefix(envelope.Type, "script_debug_"),
-		debugProject: strings.TrimSpace(envelope.ProjectID),
+		payload:        payload,
+		testID:         envelope.TestID,
+		projectID:      envelope.ProjectID,
+		broadcastAll:   broadcastAll,
+		debug:          strings.HasPrefix(envelope.Type, "script_debug_"),
+		debugProject:   strings.TrimSpace(envelope.ProjectID),
+		debugSessionID: debugSessionID,
 	}
 }
 
@@ -474,6 +487,9 @@ func (h *Hub) StatsForTest(testID, projectID string) HubStats {
 	connected := 0
 	h.clientsMu.RLock()
 	for client := range h.clients {
+		if client.debugSessionID != "" {
+			continue
+		}
 		if client.testID != "" {
 			if client.testID == id {
 				connected++
@@ -505,19 +521,23 @@ func (h *Hub) StatsForTest(testID, projectID string) HubStats {
 }
 
 func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request, testID string, projectID string, authorized ...func() bool) {
-	h.serveScopedWS(w, r, testID, projectID, "", nil, nil, authorized...)
+	h.serveScopedWS(w, r, testID, projectID, "", "", nil, nil, authorized...)
 }
 
 func (h *Hub) serveProjectWS(w http.ResponseWriter, r *http.Request, projectID string, authorized func() bool, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool) {
-	h.serveScopedWS(w, r, "", projectID, "", debugAuthorized, deliveryAuth, authorized)
+	h.serveScopedWS(w, r, "", projectID, "", "", debugAuthorized, deliveryAuth, authorized)
 }
 
 // serveTestWS binds a test stream to the project it was authorized for.
 func (h *Hub) serveTestWS(w http.ResponseWriter, r *http.Request, testID, testProjectID string, authorized func() bool, deliveryAuth func(context.Context) bool) {
-	h.serveScopedWS(w, r, testID, "", testProjectID, nil, deliveryAuth, authorized)
+	h.serveScopedWS(w, r, testID, "", testProjectID, "", nil, deliveryAuth, authorized)
 }
 
-func (h *Hub) serveScopedWS(w http.ResponseWriter, r *http.Request, testID, projectID, testProjectID string, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool, authorized ...func() bool) {
+func (h *Hub) serveDebugSessionWS(w http.ResponseWriter, r *http.Request, debugSessionID, projectID string, authorized func() bool, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool) {
+	h.serveScopedWS(w, r, "", projectID, "", strings.TrimSpace(debugSessionID), debugAuthorized, deliveryAuth, authorized)
+}
+
+func (h *Hub) serveScopedWS(w http.ResponseWriter, r *http.Request, testID, projectID, testProjectID, debugSessionID string, debugAuthorized func(context.Context, string) bool, deliveryAuth func(context.Context) bool, authorized ...func() bool) {
 	select {
 	case <-h.done:
 		http.Error(w, "websocket hub is shutting down", http.StatusServiceUnavailable)
@@ -545,6 +565,7 @@ func (h *Hub) serveScopedWS(w http.ResponseWriter, r *http.Request, testID, proj
 		conn:            conn,
 		send:            make(chan hubBroadcast, websocketClientSendBuffer),
 		testID:          testID,
+		debugSessionID:  strings.TrimSpace(debugSessionID),
 		projectID:       projectID,
 		testProjectID:   strings.TrimSpace(testProjectID),
 		debugAuthorized: debugAuthorized,
@@ -636,6 +657,10 @@ func (c *Client) writePump() {
 			// events contain raw credentials and can outlive a role revocation
 			// while queued. Other clients may continue receiving normal events.
 			if !c.mayDeliverMessage(msg) {
+				if c.debugSessionID != "" && msg.debug && msg.debugSessionID == c.debugSessionID {
+					c.closeRevoked()
+					return
+				}
 				continue
 			}
 			if err := c.conn.WriteMessage(websocket.TextMessage, msg.payload); err != nil {
@@ -660,12 +685,21 @@ func (c *Client) closeRevoked() {
 }
 
 func (c *Client) mayDeliverMessage(msg hubBroadcast) bool {
-	if !msg.debug {
-		return true
-	}
 	ctx := c.authContext
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if c.debugSessionID != "" {
+		if !msg.debug || msg.debugSessionID != c.debugSessionID {
+			return false
+		}
+		if c.deliveryAuth != nil && !c.deliveryAuth(ctx) {
+			return false
+		}
+		return c.debugAuthorized != nil && c.debugAuthorized(ctx, msg.debugProject)
+	}
+	if !msg.debug {
+		return true
 	}
 	return c.debugAuthorized != nil && c.debugAuthorized(ctx, msg.debugProject)
 }

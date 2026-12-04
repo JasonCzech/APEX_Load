@@ -71,7 +71,9 @@ func writeScheduleOccurrenceResolutionError(w http.ResponseWriter, err error, fo
 	switch {
 	case errors.Is(err, errNotExecutionLeader):
 		writeNotExecutionLeader(w, "", err)
-	case errors.Is(err, errScheduleConcurrentChange), errors.Is(err, errScheduleOccurrenceNotResolvable), errors.Is(err, errPrimarySlotRequired):
+	case errors.Is(err, errPrimarySlotRequired):
+		writeOwnerSlotMismatchConflict(w, err.Error())
+	case errors.Is(err, errScheduleConcurrentChange), errors.Is(err, errScheduleOccurrenceNotResolvable):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errScheduleOccurrenceResolutionInvalid):
 		writeError(w, http.StatusBadRequest, err.Error())

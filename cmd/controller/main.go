@@ -62,6 +62,18 @@ func runController() (runErr error) {
 	if err := validatePaaSControllerConfig(os.Getenv); err != nil {
 		return err
 	}
+	scaleOutConfig, err := config.LoadControllerScaleOutConfig(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if scaleOutConfig.Enabled {
+		if _, err := scaleOutConfig.ValidateStartupPrerequisites(os.Getenv); err != nil {
+			return err
+		}
+		if err := api.ValidateRemoteCacheStartupFromEnv(); err != nil {
+			return err
+		}
+	}
 	if applied, value, err := applyTLSCompatibilityDefaults(os.Getenv, os.Setenv); err != nil {
 		slog.Warn("failed to apply TLS compatibility defaults", "err", err)
 	} else if applied {
@@ -138,6 +150,9 @@ func runController() (runErr error) {
 		return fmt.Errorf("initialize storage: %w", err)
 	}
 	defer store.Close()
+	if err := validateScaleOutDisabledOnStore(context.Background(), scaleOutConfig.Enabled, storeConfig, store); err != nil {
+		return err
+	}
 
 	recorderProxyAddr := recorderProxyAddrFromEnv()
 	k8sRestartConfig := config.LoadK8sRestartOperatorConfig()
@@ -195,6 +210,12 @@ func runController() (runErr error) {
 		K8sRestart:                   k8sRestartSettings,
 		KubeRestarter:                restarter,
 		HAExecutionLeadership:        haLeaderElection,
+		ScaleOutEnabled:              scaleOutConfig.Enabled,
+		ScaleOutMaxSlots:             scaleOutConfig.MaxSlots,
+		ScaleOutStandbys:             scaleOutConfig.Standbys,
+		ScaleOutPeerKeyFile:          scaleOutConfig.PeerKeyFile,
+		ScaleOutPeerScheme:           scaleOutConfig.PeerScheme,
+		ScaleOutPeerCAFile:           scaleOutConfig.PeerCAFile,
 		ActiveEndpointPublisher:      activeEndpointPublisher,
 		TracingStatus:                tracingRuntime.Status(),
 	})
@@ -264,6 +285,11 @@ func validatePaaSControllerConfig(getenv func(string) string) error {
 		getenv = os.Getenv
 	}
 	deployment := strings.ToLower(strings.TrimSpace(getenv("APEXLOAD_ENVIRONMENT")))
+	if envIsTruthy(getenv("APEXLOAD_CONTROLLER_SCALE_OUT")) {
+		if deployment == "azure_container_apps" || deployment == "aws_ecs_fargate" || deployment == "azure_app_service" || strings.TrimSpace(getenv("WEBSITE_SITE_NAME")) != "" {
+			return fmt.Errorf("APEXLOAD_CONTROLLER_SCALE_OUT is supported only on Kubernetes and is not supported on PaaS targets")
+		}
+	}
 	if deployment != "azure_container_apps" && deployment != "aws_ecs_fargate" {
 		return nil
 	}
@@ -424,6 +450,35 @@ func validateHAStoreStartup(haEnabled bool, config storage.StoreConfig) error {
 		return nil
 	}
 	return fmt.Errorf("APEXLOAD_CONTROLLER_HA=true requires APEXLOAD_STORE=postgres; store %q is per-replica, so every replica would hold its own execution lease and run tests concurrently", strings.TrimSpace(config.Backend))
+}
+
+type scaleOutDisableBlockerStore interface {
+	CheckScaleOutDisableBlockersContext(context.Context) (storage.ScaleOutDisableBlockers, error)
+}
+
+func validateScaleOutDisabledOnStore(ctx context.Context, scaleOutEnabled bool, config storage.StoreConfig, store any) error {
+	if scaleOutEnabled || store == nil {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(config.Backend)) {
+	case storage.StoreBackendPostgres, "postgresql":
+	default:
+		return nil
+	}
+	checker, ok := store.(scaleOutDisableBlockerStore)
+	if !ok {
+		return nil
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	blockers, err := checker.CheckScaleOutDisableBlockersContext(checkCtx)
+	if err != nil {
+		return fmt.Errorf("verify scale-out disable safety: %w", err)
+	}
+	if blockers.Any() {
+		return fmt.Errorf("cannot disable APEXLOAD_CONTROLLER_SCALE_OUT while worker-slot state remains active: %s", blockers.Summary())
+	}
+	return nil
 }
 
 // ignoredDatabaseURLWarning reports a database URL that the selected store

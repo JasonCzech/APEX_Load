@@ -588,6 +588,29 @@ func (s *Server) handleGetScriptDebugSession(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, ScriptDebugSessionResponse{Session: session})
 }
 
+func (s *Server) handleScriptDebugSessionEvents(w http.ResponseWriter, r *http.Request) {
+	sessionID := strings.TrimSpace(r.PathValue("session_id"))
+	authorizedProjectID, _ := authorizedProjectFromRequest(r)
+	session, ok := s.scriptDebug.GetForProject(sessionID, authorizedProjectID)
+	if !ok {
+		writeError(w, http.StatusNotFound, "script debug session not found")
+		return
+	}
+	projectID := normalizeProjectID(session.ProjectID)
+	authorize := s.websocketBoundedScopedAuthorizer(r)
+	s.hub.serveDebugSessionWS(
+		w,
+		r,
+		session.ID,
+		projectID,
+		func() bool { return authorize(context.Background(), projectID, true, false) },
+		func(parent context.Context, eventProjectID string) bool {
+			return s.debugWSMayDeliver(parent, eventProjectID, authorize)
+		},
+		s.websocketDeliveryAuthorizer(r, projectID, authorize),
+	)
+}
+
 func (s *Server) handlePauseScriptDebugSession(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("session_id")
 	authorizedProjectID, _ := authorizedProjectFromRequest(r)

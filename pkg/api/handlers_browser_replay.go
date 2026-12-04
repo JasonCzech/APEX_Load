@@ -190,6 +190,10 @@ func (s *Server) handleStartBrowserReplayRequest(w http.ResponseWriter, r *http.
 }
 
 func writeBrowserReplayStartError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errNotExecutionLeader) {
+		writeNotExecutionLeader(w, "", err)
+		return
+	}
 	if errors.Is(err, errBrowserReplaySessionCapacity) || errors.Is(err, errBrowserReplayManagerClosed) || errors.Is(err, errReplaySessionCapacity) || errors.Is(err, errReplaySessionProjectCapacity) || errors.Is(err, errReplaySessionLeaseUnavailable) {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return

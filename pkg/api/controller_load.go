@@ -367,6 +367,7 @@ func (s *Server) controllerInternalAddress() string {
 			if podIP := strings.TrimSpace(os.Getenv("APEXLOAD_POD_IP")); podIP != "" {
 				return net.JoinHostPort(podIP, port)
 			}
+			return net.JoinHostPort("127.0.0.1", port)
 		}
 	}
 	return addr
@@ -422,8 +423,11 @@ func (s *Server) registerControllerInstanceOnce(ctx context.Context) error {
 	build := buildinfo.Get()
 	var slot *int
 	if snap.HasSlot {
-		slot0 := 0
-		slot = &slot0
+		currentSlot := 0
+		if s.leadership != nil {
+			currentSlot = s.leadership.slot()
+		}
+		slot = &currentSlot
 	}
 	_, err := registry.UpsertControllerInstanceContext(ctx, storage.ControllerInstanceRecord{
 		ID:                s.controllerID,

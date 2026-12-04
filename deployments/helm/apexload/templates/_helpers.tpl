@@ -31,6 +31,26 @@ chart default while explicit false values remain false.
 {{- toJson $effective -}}
 {{- end -}}
 
+{{- define "apexload.controllerScaleOut" -}}
+{{- $effective := dict
+      "enabled" false
+      "maxSlots" 8
+      "peerSecretName" "apexload-controller-peer"
+      "peerSecretKey" "peer.key"
+      "peerScheme" "" -}}
+{{- $controller := .Values.controller | default dict -}}
+{{- $configured := dict -}}
+{{- if and (kindIs "map" $controller) (hasKey $controller "scaleOut") (kindIs "map" (index $controller "scaleOut")) -}}
+{{- $configured = index $controller "scaleOut" -}}
+{{- end -}}
+{{- range $key := keys $effective -}}
+{{- if hasKey $configured $key -}}
+{{- $_ := set $effective $key (get $configured $key) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $effective -}}
+{{- end -}}
+
 {{- define "apexload.requiredCleanValue" -}}
 {{- $name := index . 0 -}}
 {{- $value := toString (index . 1) -}}

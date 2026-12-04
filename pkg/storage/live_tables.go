@@ -280,18 +280,49 @@ func (s *SQLiteStore) ClaimLiveTable(ctx context.Context, id string, term LiveTa
 	if err != nil {
 		return err
 	}
-	if exists, matched, slotErr := testMatchesExecutionSlotTx(tx, r.TestID, expectedSlot); slotErr != nil {
-		return slotErr
-	} else if (exists && !matched) || (!exists && expectedSlot != 0) {
+	var testStatus string
+	var actualSlot int
+	// Plain SELECT (no FOR UPDATE) preserves PostgreSQL lock order against
+	// DeleteTestIfLeaseHeld, which locks tests before deleting live_tables.
+	testErr := tx.QueryRow(`SELECT status, execution_slot FROM tests WHERE id=?`, r.TestID).Scan(&testStatus, &actualSlot)
+	exists := !errors.Is(testErr, sql.ErrNoRows)
+	if testErr != nil && exists {
+		return testErr
+	}
+	if !exists && expectedSlot != 0 {
 		return ErrLiveTableFenced
 	}
-	if (r.Durability != "durable" && r.State != "closed") || r.OwnerGeneration > term.Generation || (r.OwnerGeneration == term.Generation && r.OwnerID != term.OwnerID) {
+	slotZeroTerminalAdopt := false
+	revivedWorkerReclaim := false
+	if exists {
+		if expectedSlot == 0 && r.State == "closed" && isTerminalRunStatus(testStatus) && actualSlot > 0 {
+			slotLeaseName, leaseErr := ExecutionLeaseNameForSlot(actualSlot)
+			if leaseErr != nil {
+				return leaseErr
+			}
+			held, heldErr := schedulerLeaseUnexpiredInTx(tx, tx.dialect, slotLeaseName)
+			if heldErr != nil {
+				return heldErr
+			}
+			slotZeroTerminalAdopt = !held
+		}
+		if expectedSlot > 0 && actualSlot == expectedSlot && r.State == "closed" && isTerminalRunStatus(testStatus) && r.OwnerLeaseName == ExecutionLeaseName {
+			revivedWorkerReclaim = true
+		}
+		if actualSlot != expectedSlot && !slotZeroTerminalAdopt {
+			return ErrLiveTableFenced
+		}
+	}
+	if r.Durability != "durable" && r.State != "closed" {
+		return ErrLiveTableFenced
+	}
+	if !slotZeroTerminalAdopt && !revivedWorkerReclaim && (r.OwnerGeneration > term.Generation || (r.OwnerGeneration == term.Generation && r.OwnerID != term.OwnerID)) {
 		return ErrLiveTableFenced
 	}
 	if r.State != "active" && r.State != "closed" {
 		return ErrLiveTableClosed
 	}
-	if r.OwnerLeaseName != term.LeaseName && !(r.Durability == "memory" && r.State == "closed" && r.OwnerLeaseName == "") {
+	if !slotZeroTerminalAdopt && !revivedWorkerReclaim && r.OwnerLeaseName != term.LeaseName && !(r.Durability == "memory" && r.State == "closed" && r.OwnerLeaseName == "") {
 		return ErrLiveTableFenced
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE live_tables SET owner_lease_name=?,owner_id=?,owner_generation=?,updated_at=? WHERE id=?`, term.LeaseName, term.OwnerID, term.Generation, time.Now().UTC(), id)

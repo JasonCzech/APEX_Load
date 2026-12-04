@@ -125,9 +125,13 @@ func clientErrorReporter(r *http.Request) string {
 	if actor := authResolutionActor(resolution); actor != "" {
 		return actor
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	remoteAddr := r.RemoteAddr
+	if peer, ok := verifiedPeerFromContext(r.Context()); ok && strings.TrimSpace(peer.OrigRemoteAddr) != "" {
+		remoteAddr = peer.OrigRemoteAddr
+	}
+	host, _, err := net.SplitHostPort(remoteAddr)
 	if err != nil {
-		host = r.RemoteAddr
+		host = remoteAddr
 	}
 	return "remote:" + host
 }

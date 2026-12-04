@@ -107,6 +107,7 @@ var schemaMigrations = []schemaMigration{
 	controllerInstancesMigration(),
 	testsExecutionSlotMigration(),
 	slotAwareOwnershipGuardsMigration(),
+	replaySessionLeasesExecutionSlotMigration(),
 }
 
 // scriptDebugRunsMigration (101) adds saved debug runs (single-user and
@@ -400,7 +401,157 @@ const (
 	sqliteTestsSlotGuardDeleteTriggerSQL = `CREATE TRIGGER apexload_tests_slot_guard_delete BEFORE DELETE ON tests WHEN OLD.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'multi-controller execution slots require PostgreSQL'); END`
 	sqliteLeaseSlotGuardInsertTriggerSQL = `CREATE TRIGGER apexload_scheduler_leases_slot_guard_insert BEFORE INSERT ON scheduler_leases WHEN NEW.name GLOB 'controller-execution-slot-*' BEGIN SELECT RAISE(ABORT, 'worker execution slots require PostgreSQL'); END`
 	sqliteLeaseSlotGuardUpdateTriggerSQL = `CREATE TRIGGER apexload_scheduler_leases_slot_guard_update BEFORE UPDATE ON scheduler_leases WHEN NEW.name GLOB 'controller-execution-slot-*' BEGIN SELECT RAISE(ABORT, 'worker execution slots require PostgreSQL'); END`
+
+	replaySessionLeasesExecutionSlotMigrationName = "replay-session-leases-execution-slot"
+
+	postgresReplaySessionSlotGuardFunctionName = "apexload_guard_replay_session_leases_slot"
+	postgresReplaySessionSlotGuardTriggerName  = "apexload_replay_session_leases_slot_guard"
+
+	sqliteReplaySessionSlotGuardInsertTriggerName = "apexload_replay_session_leases_slot_guard_insert"
+	sqliteReplaySessionSlotGuardUpdateTriggerName = "apexload_replay_session_leases_slot_guard_update"
+	sqliteReplaySessionSlotGuardDeleteTriggerName = "apexload_replay_session_leases_slot_guard_delete"
+
+	postgresReplaySessionSlotGuardFunctionSQL = `CREATE OR REPLACE FUNCTION apexload_guard_replay_session_leases_slot()
+		RETURNS TRIGGER AS $body$
+		BEGIN
+			IF ((TG_OP <> 'DELETE' AND NEW.execution_slot <> 0) OR (TG_OP <> 'INSERT' AND OLD.execution_slot <> 0))
+				AND COALESCE(current_setting('apexload.slot_aware', true), '') <> '1' THEN
+				RAISE EXCEPTION 'replay_session_leases row % on execution_slot % requires a slot-aware controller build',
+					CASE WHEN TG_OP <> 'DELETE' THEN NEW.session_id ELSE OLD.session_id END,
+					CASE WHEN TG_OP <> 'DELETE' AND NEW.execution_slot <> 0 THEN NEW.execution_slot ELSE OLD.execution_slot END;
+			END IF;
+			IF TG_OP = 'DELETE' THEN
+				RETURN OLD;
+			END IF;
+			RETURN NEW;
+		END;
+		$body$ LANGUAGE plpgsql`
+
+	postgresReplaySessionSlotGuardTriggerSQL = `CREATE TRIGGER apexload_replay_session_leases_slot_guard
+		BEFORE INSERT OR UPDATE OR DELETE ON replay_session_leases
+		FOR EACH ROW EXECUTE FUNCTION apexload_guard_replay_session_leases_slot()`
+
+	postgresLeaseSlotGuardV106FunctionSQL = `CREATE OR REPLACE FUNCTION apexload_guard_scheduler_leases_slot_aware()
+		RETURNS TRIGGER AS $body$
+		DECLARE
+			v_leader_aware BOOLEAN;
+			v_leader_until TIMESTAMPTZ;
+			v_max_worker_until TIMESTAMPTZ;
+		BEGIN
+			IF TG_WHEN = 'BEFORE' THEN
+				IF pg_trigger_depth() <= 1 THEN
+					NEW.slot_aware := (COALESCE(current_setting('apexload.slot_aware', true), '') = '1');
+					IF NEW.name = 'controller-execution-leader' AND NOT NEW.slot_aware THEN
+						IF TG_OP = 'UPDATE' AND OLD.worker_lease_until IS NOT NULL AND OLD.worker_lease_until > clock_timestamp() THEN
+							RAISE EXCEPTION 'non-slot-aware controller cannot acquire controller-execution-leader while worker execution slots or worker-owned work exist';
+						END IF;
+						NEW.worker_lease_until := NULL;
+					END IF;
+				END IF;
+				IF LEFT(NEW.name, 26) = 'controller-execution-slot-' THEN
+					IF NOT NEW.slot_aware THEN
+						RAISE EXCEPTION 'worker execution lease % requires a slot-aware controller build', NEW.name;
+					END IF;
+					IF NEW.name !~ '^controller-execution-slot-[1-9][0-9]*$' THEN
+						RAISE EXCEPTION 'invalid worker execution lease name %', NEW.name;
+					END IF;
+				END IF;
+				RETURN NEW;
+			END IF;
+			IF NEW.name = 'controller-execution-leader' AND NOT NEW.slot_aware THEN
+				IF (NEW.worker_lease_until IS NOT NULL AND NEW.worker_lease_until > clock_timestamp()) OR EXISTS (
+					SELECT 1 FROM scheduler_leases
+					WHERE name LIKE 'controller-execution-slot-%' AND expires_at > clock_timestamp()
+				) OR EXISTS (
+					SELECT 1 FROM tests
+					WHERE execution_slot >= 1
+					  AND (status IS NULL OR status NOT IN ('COMPLETE', 'FAILED', 'ABORTED'))
+				) OR EXISTS (
+					SELECT 1 FROM replay_session_leases
+					WHERE execution_slot >= 1
+					  AND state = 'active'
+					  AND expires_at > clock_timestamp()
+				) OR EXISTS (
+					SELECT 1 FROM tests t
+					WHERE t.execution_slot >= 1
+					  AND (
+						EXISTS (SELECT 1 FROM archive_finalization_jobs j WHERE j.test_id = t.id)
+						OR EXISTS (SELECT 1 FROM archive_refresh_jobs r WHERE r.test_id = t.id)
+						OR EXISTS (
+							SELECT 1 FROM run_archive_collection_intents c
+							WHERE c.test_id = t.id
+							  AND c.project_id = t.project_id
+							  AND c.test_start_time = t.start_time
+							  AND c.resolved = 0
+							  AND c.exhausted = 0
+						)
+					  )
+				) THEN
+					RAISE EXCEPTION 'non-slot-aware controller cannot acquire controller-execution-leader while worker execution slots or worker-owned work exist';
+				END IF;
+			ELSIF LEFT(NEW.name, 26) = 'controller-execution-slot-' THEN
+				IF NEW.expires_at > clock_timestamp() THEN
+					UPDATE scheduler_leases
+					SET worker_lease_until = GREATEST(COALESCE(worker_lease_until, NEW.expires_at), NEW.expires_at)
+					WHERE name = 'controller-execution-leader' AND slot_aware = TRUE;
+					IF NOT FOUND THEN
+						RAISE EXCEPTION 'worker execution lease % requires a slot-aware primary lease row', NEW.name;
+					END IF;
+				ELSE
+					SELECT slot_aware, worker_lease_until
+					INTO v_leader_aware, v_leader_until
+					FROM scheduler_leases
+					WHERE name = 'controller-execution-leader'
+					FOR UPDATE;
+					IF FOUND AND v_leader_aware AND (v_leader_until IS NULL OR (TG_OP = 'UPDATE' AND v_leader_until <= OLD.expires_at)) THEN
+						SELECT MAX(expires_at)
+						INTO v_max_worker_until
+						FROM scheduler_leases
+						WHERE name LIKE 'controller-execution-slot-%'
+						  AND name <> NEW.name
+						  AND expires_at > clock_timestamp();
+						UPDATE scheduler_leases
+						SET worker_lease_until = v_max_worker_until
+						WHERE name = 'controller-execution-leader' AND slot_aware = TRUE;
+					END IF;
+				END IF;
+			END IF;
+			RETURN NULL;
+		END;
+		$body$ LANGUAGE plpgsql`
+
+	sqliteReplaySessionSlotGuardInsertTriggerSQL = `CREATE TRIGGER apexload_replay_session_leases_slot_guard_insert BEFORE INSERT ON replay_session_leases WHEN NEW.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot interactive sessions require PostgreSQL'); END`
+	sqliteReplaySessionSlotGuardUpdateTriggerSQL = `CREATE TRIGGER apexload_replay_session_leases_slot_guard_update BEFORE UPDATE ON replay_session_leases WHEN NEW.execution_slot <> 0 OR OLD.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot interactive sessions require PostgreSQL'); END`
+	sqliteReplaySessionSlotGuardDeleteTriggerSQL = `CREATE TRIGGER apexload_replay_session_leases_slot_guard_delete BEFORE DELETE ON replay_session_leases WHEN OLD.execution_slot <> 0 BEGIN SELECT RAISE(ABORT, 'worker-slot interactive sessions require PostgreSQL'); END`
 )
+
+// replaySessionLeasesExecutionSlotMigration (106) tracks the hosting
+// controller execution_slot and lease owner on replay_session_leases and
+// extends slot-aware database guards to cover worker-hosted sessions.
+func replaySessionLeasesExecutionSlotMigration() schemaMigration {
+	return schemaMigration{
+		version: 106,
+		name:    replaySessionLeasesExecutionSlotMigrationName,
+		sqlite: []string{
+			`ALTER TABLE replay_session_leases ADD COLUMN execution_slot INTEGER NOT NULL DEFAULT 0 CHECK (execution_slot >= 0)`,
+			`ALTER TABLE replay_session_leases ADD COLUMN execution_lease_owner TEXT NOT NULL DEFAULT ''`,
+			`CREATE INDEX idx_replay_session_leases_execution_slot_expires_at ON replay_session_leases(execution_slot, expires_at)`,
+			sqliteReplaySessionSlotGuardInsertTriggerSQL,
+			sqliteReplaySessionSlotGuardUpdateTriggerSQL,
+			sqliteReplaySessionSlotGuardDeleteTriggerSQL,
+		},
+		postgres: []string{
+			`ALTER TABLE replay_session_leases ADD COLUMN execution_slot BIGINT NOT NULL DEFAULT 0 CONSTRAINT replay_session_leases_execution_slot_nonnegative CHECK (execution_slot >= 0)`,
+			`ALTER TABLE replay_session_leases ADD COLUMN execution_lease_owner TEXT NOT NULL DEFAULT ''`,
+			`CREATE INDEX idx_replay_session_leases_execution_slot_expires_at ON replay_session_leases(execution_slot, expires_at)`,
+			postgresReplaySessionSlotGuardFunctionSQL,
+			`DO $$ BEGIN EXECUTE format('ALTER FUNCTION %I.` + postgresReplaySessionSlotGuardFunctionName + `() SET search_path = %I, pg_temp', current_schema(), current_schema()); END $$`,
+			postgresReplaySessionSlotGuardTriggerSQL,
+			postgresLeaseSlotGuardV106FunctionSQL,
+			`DO $$ BEGIN EXECUTE format('ALTER FUNCTION %I.` + postgresLeaseSlotGuardFunctionName + `() SET search_path = %I, pg_temp', current_schema(), current_schema()); END $$`,
+		},
+	}
+}
 
 // slotAwareOwnershipGuardsMigration (105) installs scheduler_leases.slot_aware
 // and database-enforced triggers that block older non-slot-aware controller builds

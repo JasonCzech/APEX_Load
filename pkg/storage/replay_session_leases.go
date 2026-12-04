@@ -31,14 +31,26 @@ const (
 )
 
 // TryAcquireReplaySessionLease atomically enforces exact-ID ownership plus the
-// global and per-project active-session caps. A durable allocator row
-// serializes the count-and-claim transition across PostgreSQL replicas; the
-// same first-write transition obtains SQLite's single-writer lock.
+// global and per-project active-session caps, attributing the session to slot 0.
 func (s *SQLiteStore) TryAcquireReplaySessionLease(
 	ctx context.Context,
 	sessionID, ownerToken, projectID string,
 	ttl time.Duration,
 	globalLimit, projectLimit int,
+) (ReplaySessionLeaseAcquireResult, error) {
+	return s.TryAcquireReplaySessionLeaseWithSlot(ctx, sessionID, ownerToken, projectID, ttl, globalLimit, projectLimit, 0, "")
+}
+
+// TryAcquireReplaySessionLeaseWithSlot atomically enforces exact-ID ownership plus the
+// global and per-project active-session caps while stamping execution_slot and
+// execution_lease_owner for multi-controller session routing and dead-worker sweep.
+func (s *SQLiteStore) TryAcquireReplaySessionLeaseWithSlot(
+	ctx context.Context,
+	sessionID, ownerToken, projectID string,
+	ttl time.Duration,
+	globalLimit, projectLimit int,
+	executionSlot int,
+	executionLeaseOwner string,
 ) (ReplaySessionLeaseAcquireResult, error) {
 	sessionID, ownerToken, projectID, err := validateReplaySessionLeaseIdentity(sessionID, ownerToken, projectID, ttl)
 	if err != nil {
@@ -47,6 +59,10 @@ func (s *SQLiteStore) TryAcquireReplaySessionLease(
 	if globalLimit <= 0 || projectLimit <= 0 || projectLimit > globalLimit {
 		return "", errors.New("replay session lease limits must be positive and project limit must not exceed global limit")
 	}
+	if executionSlot < 0 {
+		return "", errors.New("replay session execution_slot must be non-negative")
+	}
+	executionLeaseOwner = strings.TrimSpace(executionLeaseOwner)
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -127,19 +143,21 @@ func (s *SQLiteStore) TryAcquireReplaySessionLease(
 	}
 
 	expiresAt := now.Add(ttl)
-	result, err := replayLeaseExecContext(ctx, tx, `INSERT INTO replay_session_leases (session_id, owner_token, project_id, state, generation, expires_at, updated_at)
-		VALUES (?, ?, ?, ?, 1, ?, ?)
+	result, err := replayLeaseExecContext(ctx, tx, `INSERT INTO replay_session_leases (session_id, owner_token, project_id, state, generation, execution_slot, execution_lease_owner, expires_at, updated_at)
+		VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)
 		ON CONFLICT(session_id) DO UPDATE SET
 		owner_token=excluded.owner_token,
 		project_id=excluded.project_id,
 		state=excluded.state,
 		generation=replay_session_leases.generation + 1,
+		execution_slot=excluded.execution_slot,
+		execution_lease_owner=excluded.execution_lease_owner,
 		expires_at=excluded.expires_at,
 		updated_at=excluded.updated_at
 		WHERE replay_session_leases.expires_at <= ?
 		AND replay_session_leases.generation > 0
 		AND replay_session_leases.generation < ?`,
-		sessionID, ownerToken, projectID, replaySessionStateActive, expiresAt, now, now, int64(math.MaxInt64))
+		sessionID, ownerToken, projectID, replaySessionStateActive, executionSlot, executionLeaseOwner, expiresAt, now, now, int64(math.MaxInt64))
 	if err != nil {
 		return "", fmt.Errorf("acquire replay session lease: %w", err)
 	}
@@ -261,7 +279,12 @@ func (s *SQLiteStore) deleteReplaySessionLease(ctx context.Context, sessionID, o
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	result, err := s.db.ExecContext(ctx, `DELETE FROM replay_session_leases
+	tx, err := s.beginReplaySessionLeaseTransaction(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	result, err := replayLeaseExecContext(ctx, tx, `DELETE FROM replay_session_leases
 		WHERE session_id = ? AND owner_token = ? AND project_id = ? AND state = ?`,
 		sessionID, ownerToken, projectID, state)
 	if err != nil {
@@ -271,7 +294,106 @@ func (s *SQLiteStore) deleteReplaySessionLease(ctx context.Context, sessionID, o
 	if err != nil {
 		return false, fmt.Errorf("read replay session lease release result: %w", err)
 	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit replay session lease release: %w", err)
+	}
 	return affected == 1, nil
+}
+
+// ReplaySessionLeaseRoutingInfo describes a durable session lease row for
+// owner routing, project scope resolution, and dead-worker host detection.
+type ReplaySessionLeaseRoutingInfo struct {
+	SessionID           string
+	ProjectID           string
+	State               string
+	ExecutionSlot       int
+	ExecutionLeaseOwner string
+	ExpiresAt           time.Time
+	Expired             bool
+	Exists              bool
+}
+
+// LookupReplaySessionLeaseContext returns the durable routing and project
+// metadata for sessionID evaluated against the database clock.
+func (s *SQLiteStore) LookupReplaySessionLeaseContext(ctx context.Context, sessionID string) (ReplaySessionLeaseRoutingInfo, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	if s == nil || s.db == nil || sessionID == "" {
+		return ReplaySessionLeaseRoutingInfo{}, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return ReplaySessionLeaseRoutingInfo{}, err
+	}
+	defer tx.Rollback()
+
+	now, err := preciseDatabaseTimeContext(ctx, tx, s.db.dialect)
+	if err != nil {
+		return ReplaySessionLeaseRoutingInfo{}, fmt.Errorf("read replay session lease database clock: %w", err)
+	}
+	var info ReplaySessionLeaseRoutingInfo
+	err = replayLeaseQueryRowContext(ctx, tx, `SELECT session_id, project_id, state, execution_slot, execution_lease_owner, expires_at
+		FROM replay_session_leases WHERE session_id = ?`, sessionID).
+		Scan(&info.SessionID, &info.ProjectID, &info.State, &info.ExecutionSlot, &info.ExecutionLeaseOwner, &info.ExpiresAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ReplaySessionLeaseRoutingInfo{}, nil
+	}
+	if err != nil {
+		return ReplaySessionLeaseRoutingInfo{}, fmt.Errorf("lookup replay session lease: %w", err)
+	}
+	info.ProjectID = normalizeProjectID(info.ProjectID)
+	info.ExecutionLeaseOwner = strings.TrimSpace(info.ExecutionLeaseOwner)
+	info.ExpiresAt = info.ExpiresAt.UTC()
+	info.Expired = !info.ExpiresAt.After(now)
+	info.Exists = true
+	return info, nil
+}
+
+// SweepDeadSlotReplaySessionLeasesContext removes active worker-slot session
+// leases whose owning worker slot lease has expired or rotated to a new holder,
+// freeing their IDs and global/project caps while leaving live worker sessions
+// and retained artifact tombstones untouched.
+func (s *SQLiteStore) SweepDeadSlotReplaySessionLeasesContext(ctx context.Context) (int64, error) {
+	if s == nil || s.db == nil {
+		return 0, nil
+	}
+	if s.db.dialect != storeDialectPostgres {
+		return 0, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	tx, err := s.beginReplaySessionLeaseTransaction(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	now, err := preciseDatabaseTimeContext(ctx, tx, s.db.dialect)
+	if err != nil {
+		return 0, fmt.Errorf("read replay session sweep clock: %w", err)
+	}
+	result, err := replayLeaseExecContext(ctx, tx, `DELETE FROM replay_session_leases
+		WHERE state = ? AND (execution_slot >= 1 OR execution_lease_owner <> '')
+		  AND NOT EXISTS (
+			SELECT 1 FROM scheduler_leases sl
+			WHERE sl.name = (CASE WHEN replay_session_leases.execution_slot = 0 THEN 'controller-execution-leader' ELSE ('controller-execution-slot-' || replay_session_leases.execution_slot::text) END)
+			  AND sl.expires_at > ?
+			  AND (replay_session_leases.execution_lease_owner = '' OR sl.owner_id = replay_session_leases.execution_lease_owner)
+		  )`, replaySessionStateActive, now)
+	if err != nil {
+		return 0, fmt.Errorf("sweep dead worker replay session leases: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("read swept replay session lease count: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit dead worker replay session sweep: %w", err)
+	}
+	return affected, nil
 }
 
 func validateReplaySessionLeaseIdentity(sessionID, ownerToken, projectID string, ttl time.Duration) (string, string, string, error) {

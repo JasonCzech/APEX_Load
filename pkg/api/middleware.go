@@ -433,6 +433,13 @@ func projectScopedAuthMiddleware(settings func() AuthSettings, store storage.Sto
 				writeError(w, http.StatusServiceUnavailable, "authentication settings unavailable")
 				return
 			}
+			websocketRequest := r.Method == http.MethodGet && (r.URL.Path == "/api/v1/ws" ||
+				routePathTemplateMatches("/api/v1/tests/{id}/stream", r.URL.Path) ||
+				routePathTemplateMatches("/api/v1/script-debug/sessions/{session_id}/events", r.URL.Path) ||
+				routePathTemplateMatches("/api/v1/replay/sessions/{session_id}/events", r.URL.Path))
+			if websocketRequest {
+				r = r.WithContext(context.WithValue(r.Context(), websocketAuthSettingsContextKey{}, current))
+			}
 			requirement := accessRequirement{
 				GlobalRoles:  globalRoles,
 				ProjectRoles: projectRoles,
@@ -467,6 +474,9 @@ func projectScopedAuthMiddleware(settings func() AuthSettings, store storage.Sto
 				recordDenial(r, authResolution{}, http.StatusUnauthorized, err.Error())
 				writeError(w, http.StatusUnauthorized, err.Error())
 				return
+			}
+			if websocketRequest && resolution.AuthSettings != nil {
+				r = r.WithContext(context.WithValue(r.Context(), websocketAuthSettingsContextKey{}, *resolution.AuthSettings))
 			}
 			if !enforceServiceAccountRateLimit(w, r, coordination, resolution.ServiceAccount, options.rateLimitFallback) {
 				return
@@ -981,7 +991,7 @@ func applyCORSOriginHeadersWithAuth(w http.ResponseWriter, r *http.Request, allo
 	if origin == "" {
 		return decision
 	}
-	w.Header().Add("Vary", "Origin")
+	appendVaryOriginOnce(w.Header())
 	if !decision.allowed {
 		return decision
 	}
@@ -994,6 +1004,20 @@ func applyCORSOriginHeadersWithAuth(w http.ResponseWriter, r *http.Request, allo
 	w.Header().Set("Access-Control-Allow-Origin", origin)
 	w.Header().Set("Access-Control-Allow-Credentials", "true")
 	return decision
+}
+
+func appendVaryOriginOnce(h http.Header) {
+	if h == nil {
+		return
+	}
+	for _, existing := range h.Values("Vary") {
+		for _, tok := range strings.Split(existing, ",") {
+			if strings.EqualFold(strings.TrimSpace(tok), "Origin") {
+				return
+			}
+		}
+	}
+	h.Add("Vary", "Origin")
 }
 
 // desktopCapabilityMiddleware protects the full desktop REST/WebSocket surface
@@ -1184,6 +1208,10 @@ func isMultipartFormDataContentType(headerValue string) bool {
 
 func requestMaxBodyBytes(r *http.Request) int64 {
 	limit := defaultMaxRequestBodyBytes
+	if r != nil && r.Method == http.MethodPost && r.URL != nil &&
+		routePathTemplateMatches("/api/v1/monitoring/collectors/{id}/heartbeat", r.URL.Path) {
+		return maxCollectorHeartbeatBytes
+	}
 	// An explicit per-route MaxBodyBytes is authoritative — it may tighten the
 	// default (most import routes) OR raise it for a route that legitimately needs
 	// a larger body (e.g. streamed library archive imports up to ~512 MiB).
@@ -1224,7 +1252,7 @@ func securityHeadersMiddleware(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy", csp)
-		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		if requestDirectOrPeerTLS(r) || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
 		next.ServeHTTP(w, r)

@@ -67096,11 +67096,6 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
-      "503": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
       "default": {
         content?: never;
       };
@@ -85835,6 +85830,16 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "default": {
         content?: never;
       };
@@ -86030,6 +86035,16 @@ export interface operations {
         };
       };
       "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -144887,6 +144902,11 @@ export interface operations {
         };
       };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -209705,6 +209725,82 @@ export interface operations {
       };
     };
   };
+  "handleScriptDebugSessionEvents": {
+    parameters: {
+      "path": {
+        "session_id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "2XX": {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleScriptDebugSessionEvents_2": {
+    parameters: {
+      "path": {
+        "session_id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "2XX": {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleScriptGitHubStatus": {
     parameters: {
       "path": {
@@ -215474,6 +215570,11 @@ export interface operations {
         };
       };
       "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -261451,6 +261552,9 @@ export interface paths {
   "/api/v1/replay/sessions/{session_id}/breakpoints": {
     "patch": operations["handleUpdateScriptDebugBreakpoints"];
   };
+  "/api/v1/replay/sessions/{session_id}/events": {
+    "get": operations["handleScriptDebugSessionEvents"];
+  };
   "/api/v1/replay/sessions/{session_id}/export": {
     "get": operations["handleExportScriptDebugSession"];
   };
@@ -261590,6 +261694,9 @@ export interface paths {
   };
   "/api/v1/script-debug/sessions/{session_id}/breakpoints": {
     "patch": operations["handleUpdateScriptDebugBreakpoints_2"];
+  };
+  "/api/v1/script-debug/sessions/{session_id}/events": {
+    "get": operations["handleScriptDebugSessionEvents_2"];
   };
   "/api/v1/script-debug/sessions/{session_id}/export": {
     "get": operations["handleExportScriptDebugSession_2"];

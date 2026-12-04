@@ -201,6 +201,15 @@ func authDenialRemoteHost(r *http.Request) string {
 	if r == nil {
 		return "unknown"
 	}
+	if peer, ok := verifiedPeerFromContext(r.Context()); ok {
+		remote := strings.TrimSpace(peer.OrigRemoteAddr)
+		if host, _, err := net.SplitHostPort(remote); err == nil && strings.TrimSpace(host) != "" {
+			return strings.TrimSpace(host)
+		}
+		if remote != "" {
+			return remote
+		}
+	}
 	remote := strings.TrimSpace(r.RemoteAddr)
 	if host, _, err := net.SplitHostPort(remote); err == nil && strings.TrimSpace(host) != "" {
 		return strings.TrimSpace(host)

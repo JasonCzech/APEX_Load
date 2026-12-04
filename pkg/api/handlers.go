@@ -47,10 +47,20 @@ func (s *Server) requirePrimaryExecutionLeader(w http.ResponseWriter) bool {
 		return false
 	}
 	if s != nil && s.runner != nil && s.runner.runnerExecutionSlot() != 0 {
-		writeError(w, http.StatusConflict, errPrimarySlotRequired.Error())
+		writeOwnerSlotMismatchConflict(w, errPrimarySlotRequired.Error())
 		return false
 	}
 	return true
+}
+
+func (s *Server) testStatusForRoutingError(id string) string {
+	if s == nil || s.runner == nil {
+		return ""
+	}
+	if test, ok := s.runner.GetTestSummary(id); ok && test != nil {
+		return test.Status
+	}
+	return ""
 }
 
 func writeControlSlotOrLeaderError(w http.ResponseWriter, defaultStatus int, err error) {
@@ -58,7 +68,7 @@ func writeControlSlotOrLeaderError(w http.ResponseWriter, defaultStatus int, err
 	case errors.Is(err, errNotExecutionLeader):
 		writeNotExecutionLeader(w, "", err)
 	case errors.Is(err, errWrongExecutionSlot), errors.Is(err, errPrimarySlotRequired):
-		writeError(w, http.StatusConflict, err.Error())
+		writeOwnerSlotMismatchConflict(w, err.Error())
 	default:
 		writeError(w, defaultStatus, err.Error())
 	}
@@ -539,7 +549,11 @@ func (s *Server) handleStartTest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {
-			writeError(w, http.StatusConflict, err.Error())
+			if slotMismatchShouldStampHeader(s.runner, s.testStatusForRoutingError(id)) {
+				writeOwnerSlotMismatchConflict(w, err.Error())
+			} else {
+				writeError(w, http.StatusConflict, err.Error())
+			}
 			return
 		}
 		if errors.Is(err, errPreparationInProgress) {
@@ -743,7 +757,7 @@ func writeStopError(w http.ResponseWriter, err error) {
 	case errors.Is(err, errNotExecutionLeader):
 		writeNotExecutionLeader(w, "", err)
 	case errors.Is(err, errWrongExecutionSlot), errors.Is(err, errPrimarySlotRequired):
-		writeError(w, http.StatusConflict, err.Error())
+		writeOwnerSlotMismatchConflict(w, err.Error())
 	default:
 		writeError(w, http.StatusBadRequest, err.Error())
 	}
@@ -756,7 +770,7 @@ func (s *Server) handleStopTest(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	actorType, actorSubject, actorDisplayName := s.resolveAuditActor(r)
 	if err := s.runner.StopTestAsActor(id, testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName}); err != nil {
-		writeStopError(w, err)
+		writeStopErrorForTest(w, s.runner, s.testStatusForRoutingError(id), err)
 		return
 	}
 	projectID := ""
@@ -779,7 +793,7 @@ func (s *Server) handleAbortTest(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	actorType, actorSubject, actorDisplayName := s.resolveAuditActor(r)
 	if err := s.runner.AbortTestAsActor(id, testCreationActor{Type: actorType, Subject: actorSubject, DisplayName: actorDisplayName}); err != nil {
-		writeStopError(w, err)
+		writeStopErrorForTest(w, s.runner, s.testStatusForRoutingError(id), err)
 		return
 	}
 	projectID := ""
@@ -802,7 +816,7 @@ func (s *Server) handlePauseTest(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	if err := s.runner.PauseTest(id); err != nil {
-		writeControlSlotOrLeaderError(w, http.StatusBadRequest, err)
+		writeControlSlotOrLeaderErrorForTest(w, s.runner, s.testStatusForRoutingError(id), http.StatusBadRequest, err)
 		return
 	}
 	projectID := ""
@@ -820,7 +834,7 @@ func (s *Server) handleResumeTest(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	if err := s.runner.ResumeTest(id); err != nil {
-		writeControlSlotOrLeaderError(w, http.StatusBadRequest, err)
+		writeControlSlotOrLeaderErrorForTest(w, s.runner, s.testStatusForRoutingError(id), http.StatusBadRequest, err)
 		return
 	}
 	projectID := ""
@@ -841,13 +855,21 @@ func (s *Server) handleDeleteTest(w http.ResponseWriter, r *http.Request) {
 	projectID := ""
 	name := ""
 	status := ""
+	testSlot := 0
+	terminal := false
 	if test, ok := s.runner.GetTest(id); ok {
 		projectID = test.ProjectID
 		name = test.Name
 		status = test.Status
+		testSlot = test.executionSlot
+		terminal = isTerminalTestStatus(test.Status)
 		if err := s.runner.checkTestDeletionAllowedBeforeExternalSync(test); err != nil {
 			if errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {
-				writeError(w, http.StatusConflict, err.Error())
+				if s.runner.runnerExecutionSlot() == 0 && terminal && testSlot > 0 {
+					writeError(w, http.StatusConflict, err.Error())
+				} else {
+					writeOwnerSlotMismatchConflict(w, err.Error())
+				}
 				return
 			}
 			writeError(w, http.StatusServiceUnavailable, "failed to verify test deletion readiness: "+err.Error())
@@ -876,7 +898,11 @@ func (s *Server) handleDeleteTest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {
-			writeError(w, http.StatusConflict, err.Error())
+			if s.runner.runnerExecutionSlot() == 0 && terminal && testSlot > 0 {
+				writeError(w, http.StatusConflict, err.Error())
+			} else {
+				writeOwnerSlotMismatchConflict(w, err.Error())
+			}
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to delete test: "+err.Error())
@@ -997,6 +1023,18 @@ func (s *Server) handleGetLiveErrorEvidence(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		limit = parsed
+	}
+	if summary, ok := s.runner.GetTestSummary(id); !ok || summary == nil {
+		writeError(w, http.StatusNotFound, "test not found")
+		return
+	} else if !isTerminalTestStatus(summary.Status) && s.runner.leadership != nil {
+		if !s.requireExecutionLeader(w) {
+			return
+		}
+		if summary.executionSlot != s.runner.runnerExecutionSlot() {
+			writeOwnerSlotMismatchConflict(w, errWrongExecutionSlot.Error())
+			return
+		}
 	}
 	evidence, ok := s.runner.ListLiveErrorEvidence(id, signature, action, limit)
 	if !ok {
@@ -1746,10 +1784,18 @@ func (s *Server) handleMoveScript(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMoveTest(w http.ResponseWriter, r *http.Request) {
+	if !s.requireExecutionLeader(w) {
+		return
+	}
 	id := r.PathValue("id")
 	test, ok := s.runner.GetTestSummary(id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "test not found")
+		return
+	}
+	exemptSlotZeroTerminal := s.runner.runnerExecutionSlot() == 0 && isTerminalTestStatus(test.Status)
+	if s.runner.leadership != nil && !exemptSlotZeroTerminal && test.executionSlot != s.runner.runnerExecutionSlot() {
+		writeOwnerSlotMismatchConflict(w, errWrongExecutionSlot.Error())
 		return
 	}
 	var req struct {
@@ -1829,7 +1875,7 @@ func (s *Server) handleScaleVUsers(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, engine.ErrInitialRampInProgress) || errors.Is(err, errTestLoadNotReady) || errors.Is(err, errDistributedTestActivating) {
 			status = http.StatusConflict
 		}
-		writeControlSlotOrLeaderError(w, status, err)
+		writeControlSlotOrLeaderErrorForTest(w, s.runner, s.testStatusForRoutingError(id), status, err)
 		return
 	}
 	projectID := ""
@@ -1887,7 +1933,7 @@ func (s *Server) handleUpdateGoalTarget(w http.ResponseWriter, r *http.Request) 
 
 	update, err := s.runner.UpdateGoalTargetTPS(id, req.Group, req.TargetTPS)
 	if err != nil {
-		writeControlSlotOrLeaderError(w, http.StatusBadRequest, err)
+		writeControlSlotOrLeaderErrorForTest(w, s.runner, s.testStatusForRoutingError(id), http.StatusBadRequest, err)
 		return
 	}
 	projectID := ""
@@ -1930,7 +1976,7 @@ func (s *Server) handleAdjustDuration(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.runner.AdjustDuration(id, dur); err != nil {
-		writeControlSlotOrLeaderError(w, http.StatusBadRequest, err)
+		writeControlSlotOrLeaderErrorForTest(w, s.runner, s.testStatusForRoutingError(id), http.StatusBadRequest, err)
 		return
 	}
 	projectID := ""
@@ -1957,9 +2003,10 @@ func (s *Server) handlePreviewRuntimeAdjustment(w http.ResponseWriter, r *http.R
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	preview, err := s.runner.PreviewRuntimeAdjustment(r.PathValue("id"), req)
+	id := r.PathValue("id")
+	preview, err := s.runner.PreviewRuntimeAdjustment(id, req)
 	if err != nil {
-		writeControlSlotOrLeaderError(w, http.StatusBadRequest, err)
+		writeControlSlotOrLeaderErrorForTest(w, s.runner, s.testStatusForRoutingError(id), http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, preview)
@@ -1974,16 +2021,29 @@ func (s *Server) handleApplyRuntimeAdjustment(w http.ResponseWriter, r *http.Req
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	before, _ := s.runner.GetTest(r.PathValue("id"))
-	preview, err := s.runner.ApplyRuntimeAdjustment(r.PathValue("id"), req)
+	id := r.PathValue("id")
+	before, _ := s.runner.GetTestSummary(id)
+	preview, err := s.runner.ApplyRuntimeAdjustment(id, req)
 	if err != nil {
 		if errors.Is(err, errNotExecutionLeader) {
 			writeNotExecutionLeader(w, "", err)
 			return
 		}
 		status := http.StatusBadRequest
-		if preview != nil || strings.TrimSpace(req.ExpectedRevision) != "" || errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {
+		slotMismatch := errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired)
+		if preview != nil || strings.TrimSpace(req.ExpectedRevision) != "" || slotMismatch {
 			status = http.StatusConflict
+		}
+		if slotMismatch {
+			testStatus := ""
+			if before != nil {
+				testStatus = before.Status
+			} else {
+				testStatus = s.testStatusForRoutingError(id)
+			}
+			if slotMismatchShouldStampHeader(s.runner, testStatus) {
+				w.Header().Set(ownerMismatchHeader, "1")
+			}
 		}
 		writeJSON(w, status, map[string]any{"error": err.Error(), "preview": preview})
 		return
@@ -2384,9 +2444,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "websocket authorization changed")
 		return
 	}
-	s.hub.serveProjectWS(w, r, projectID, func() bool { return authorize(context.Background(), projectID, false, false) }, func(parent context.Context, eventProjectID string) bool {
-		return s.debugWSMayDeliver(parent, eventProjectID, authorize)
-	}, s.websocketDeliveryAuthorizer(r, projectID, authorize))
+	s.hub.serveProjectWS(w, r, projectID, func() bool { return authorize(context.Background(), projectID, false, false) }, nil, s.websocketDeliveryAuthorizer(r, projectID, authorize))
 }
 
 func (s *Server) handleTestStream(w http.ResponseWriter, r *http.Request) {

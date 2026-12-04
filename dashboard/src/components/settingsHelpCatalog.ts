@@ -316,6 +316,14 @@ export const SETTINGS_DESTINATION_HELP: Readonly<Record<string, SettingsDestinat
     false,
     destinationDocsHref('entitlements'),
   ),
+  controllers: makeDestinationHelp(
+    'controllers',
+    destinationTitle('controllers'),
+    'Inspect live controller instances, assigned execution slots, accepting/saturated state, wrapping-key health, and load telemetry.',
+    'Read-only and for system administrators. Reads live controller registry rows from the shared database without changing cluster state.',
+    false,
+    destinationDocsHref('controllers'),
+  ),
   database: makeDestinationHelp(
     'database',
     destinationTitle('database'),

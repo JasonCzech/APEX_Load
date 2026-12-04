@@ -3,6 +3,7 @@ apiVersion: v1
 kind: Service
 {{- $controllerAddr := trim (default ":8080" .Values.controller.addr) }}
 {{- $restartControls := include "apexload.restartControls" . | fromJson }}
+{{- $scaleOut := include "apexload.controllerScaleOut" . | fromJson }}
 {{- $controllerHTTPPort := regexFind "[0-9]+$" $controllerAddr }}
 {{- if not $controllerHTTPPort }}
 {{- fail "controller.addr must include a numeric port, for example :8080 or 127.0.0.1:8080" }}
@@ -22,6 +23,21 @@ kind: Service
 {{- end }}
 {{- if and .Values.controller.ha.enabled (not (has .Values.controller.ha.endpointAddressType (list "IPv4" "IPv6"))) }}
 {{- fail "controller.ha.endpointAddressType must be IPv4 or IPv6" }}
+{{- end }}
+{{- if and $scaleOut.enabled (not .Values.controller.ha.enabled) }}
+{{- fail "controller.scaleOut.enabled requires controller.ha.enabled=true" }}
+{{- end }}
+{{- if and $scaleOut.enabled (ne .Values.dataPlatform.store "postgres") }}
+{{- fail "controller.scaleOut.enabled requires dataPlatform.store=postgres" }}
+{{- end }}
+{{- if and $scaleOut.enabled (ne .Values.dataPlatform.cacheBackend "redis") }}
+{{- fail "controller.scaleOut.enabled requires dataPlatform.cacheBackend=redis" }}
+{{- end }}
+{{- if and $scaleOut.enabled (or (eq (trim (default "" $scaleOut.peerSecretName)) "") (eq (trim (default "" $scaleOut.peerSecretKey)) "")) }}
+{{- fail "controller.scaleOut.enabled requires non-empty controller.scaleOut.peerSecretName and controller.scaleOut.peerSecretKey" }}
+{{- end }}
+{{- if and $scaleOut.enabled (or (lt (int $scaleOut.maxSlots) 1) (gt (int $scaleOut.maxSlots) 64)) }}
+{{- fail "controller.scaleOut.maxSlots must be between 1 and 64" }}
 {{- end }}
 metadata:
   name: apexload-controller
@@ -125,7 +141,11 @@ metadata:
     app.kubernetes.io/component: controller
 {{ include "apexload.labels" . | indent 4 }}
 spec:
+{{- if $scaleOut.enabled }}
+  replicas: {{ max 3 (int .Values.controller.replicas) }}
+{{- else }}
   replicas: {{ ternary 2 .Values.controller.replicas .Values.controller.ha.enabled }}
+{{- end }}
 {{- if not .Values.controller.ha.enabled }}
   # A non-HA controller must never overlap its replacement: overlapping pods
   # can both orchestrate runs, and the default RWO import-assets claim may not
@@ -301,6 +321,18 @@ spec:
                 fieldRef:
                   fieldPath: status.podIP
 {{- end }}
+{{- if $scaleOut.enabled }}
+            - name: APEXLOAD_CONTROLLER_SCALE_OUT
+              value: "true"
+            - name: APEXLOAD_CONTROLLER_MAX_SLOTS
+              value: {{ int $scaleOut.maxSlots | toString | quote }}
+            - name: APEXLOAD_CONTROLLER_PEER_KEY_FILE
+              value: /var/run/secrets/apexload-peer/peer.key
+{{- if $scaleOut.peerScheme }}
+            - name: APEXLOAD_CONTROLLER_PEER_SCHEME
+              value: {{ $scaleOut.peerScheme | quote }}
+{{- end }}
+{{- end }}
           envFrom:
             - configMapRef:
                 name: {{ .Values.dataPlatform.configMapName }}
@@ -327,6 +359,11 @@ spec:
 {{- if .Values.controller.ha.enabled }}
             - name: active-endpoint-identity
               mountPath: /var/run/secrets/apexload-active-endpoint
+              readOnly: true
+{{- end }}
+{{- if $scaleOut.enabled }}
+            - name: controller-peer-key
+              mountPath: /var/run/secrets/apexload-peer
               readOnly: true
 {{- end }}
           {{- with .Values.controller.startupProbe }}
@@ -399,4 +436,13 @@ spec:
                   items:
                     - key: ca.crt
                       path: ca.crt
+{{- end }}
+{{- if $scaleOut.enabled }}
+        - name: controller-peer-key
+          secret:
+            secretName: {{ default "apexload-controller-peer" $scaleOut.peerSecretName | quote }}
+            defaultMode: 0400
+            items:
+              - key: {{ default "peer.key" $scaleOut.peerSecretKey | quote }}
+                path: peer.key
 {{- end }}

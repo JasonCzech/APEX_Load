@@ -69,8 +69,16 @@ func localLogoutCSRFToken(token string) string {
 }
 
 func resolveLocalSession(r *http.Request, store storage.Store, expectedGeneration ...string) localSessionResolution {
+	return resolveLocalSessionWithTouch(r, store, true, expectedGeneration...)
+}
+
+func resolveLocalSessionReadOnly(r *http.Request, store storage.Store, expectedGeneration ...string) localSessionResolution {
+	return resolveLocalSessionWithTouch(r, store, false, expectedGeneration...)
+}
+
+func resolveLocalSessionWithTouch(r *http.Request, store storage.Store, recordSeen bool, expectedGeneration ...string) localSessionResolution {
 	localStore, ok := store.(localAuthStore)
-	if store == nil || !ok {
+	if r == nil || store == nil || !ok {
 		return localSessionResolution{Status: "unavailable"}
 	}
 	cookie, err := r.Cookie(localSessionCookieName)
@@ -119,10 +127,11 @@ func resolveLocalSession(r *http.Request, store storage.Store, expectedGeneratio
 		return localSessionResolution{Session: session, Token: token, TokenHash: tokenHash, Status: "revoked"}
 	}
 	// Record activity like the OIDC and trusted-header paths do, so Access
-	// review does not flag every local user as "never signed in".
+	// review does not flag every local user as "never signed in". Skip on
+	// side-effect-free forwarding preflight.
 	now := time.Now().UTC()
 	user.LastSeenAt = &now
-	if shouldUpdateUserIdentitySeen(user.ID, user.DisplayName, user.Email, user.DisplayName, user.Email, now) {
+	if recordSeen && shouldUpdateUserIdentitySeen(user.ID, user.DisplayName, user.Email, user.DisplayName, user.Email, now) {
 		// Activity is not a modification: keep updated_at as it is.
 		if err := store.UpdateUserIdentitySeen(user.ID, user.DisplayName, user.Email, now, user.UpdatedAt); err != nil {
 			slog.Warn("failed to persist local user last-seen update", "user_id", user.ID, "error", err)
@@ -137,7 +146,15 @@ func resolveLocalSession(r *http.Request, store storage.Store, expectedGeneratio
 }
 
 func authenticatedUserFromLocalSession(r *http.Request, store storage.Store, expectedGeneration ...string) (*AuthenticatedUser, *storage.LocalAuthSession, error) {
-	resolution := resolveLocalSession(r, store, expectedGeneration...)
+	return authenticatedUserFromLocalSessionMode(r, store, true, expectedGeneration...)
+}
+
+func authenticatedUserFromLocalSessionReadOnly(r *http.Request, store storage.Store, expectedGeneration ...string) (*AuthenticatedUser, *storage.LocalAuthSession, error) {
+	return authenticatedUserFromLocalSessionMode(r, store, false, expectedGeneration...)
+}
+
+func authenticatedUserFromLocalSessionMode(r *http.Request, store storage.Store, recordSeen bool, expectedGeneration ...string) (*AuthenticatedUser, *storage.LocalAuthSession, error) {
+	resolution := resolveLocalSessionWithTouch(r, store, recordSeen, expectedGeneration...)
 	if resolution.User == nil {
 		switch resolution.Status {
 		case "disabled":
@@ -435,7 +452,7 @@ func localAuthCookieSecure(r *http.Request, settings AuthSettings) bool {
 			return false
 		}
 	}
-	return r.TLS != nil
+	return requestDirectOrPeerTLS(r)
 }
 
 func setLocalAuthCookie(w http.ResponseWriter, r *http.Request, settings AuthSettings, cookie *http.Cookie) {

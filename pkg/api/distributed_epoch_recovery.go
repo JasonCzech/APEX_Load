@@ -434,6 +434,7 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 	}
 	// The same token shape nextLeaseOwnerIDLocked mints; it is committed to
 	// local state only after the durable rotation succeeds.
+	leaseName := l.effectiveLeaseNameLocked()
 	nextAttempt := l.leaseAttempt + 1
 	newOwner := fmt.Sprintf("%s/%s/%d", l.ownerID, l.processNonce, nextAttempt)
 	l.mu.Unlock()
@@ -466,14 +467,14 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 		// commit, the old token still holds the row; release that too (a no-op
 		// after a commit), as relinquishAfterRecoveryFailure does, so the handed
 		// over runs can be adopted within their grace.
-		l.releaseUnusedTokenAfterLossLocked(newOwner)
+		l.releaseUnusedTokenAfterLossLocked(leaseName, newOwner)
 		if steppedDown {
 			// This replica ended its own term; nobody took the lease from it.
 			// The row names the old or the rotated token (both its own, the
 			// rotated one following the old), so a refusal of its wrapping key
 			// seen while it led does not block the reacquisition
 			// (executionLeadership.tick).
-			l.releaseUnusedTokenAfterLossLocked(owner)
+			l.releaseUnusedTokenAfterLossLocked(leaseName, owner)
 		}
 		l.mu.Unlock()
 		slog.Warn("execution generation rotation failed; stepping down", "generation", generation, "error", err)
@@ -500,7 +501,7 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 		// too, so a late fenced write carrying it never locks the row a
 		// successor may hold.
 		l.revokeLocalDeadlineLocked(owner)
-		l.releaseUnusedTokenAfterLossLocked(newOwner)
+		l.releaseUnusedTokenAfterLossLocked(leaseName, newOwner)
 		l.mu.Unlock()
 		return true
 	}
@@ -522,7 +523,7 @@ func (l *executionLeadership) rotateExecutionTerm(ctx context.Context, generatio
 		// stay a follower. The old token is refused locally as the database
 		// now refuses it.
 		l.revokeLocalDeadlineLocked(owner)
-		l.releaseUnusedTokenAfterLossLocked(newOwner)
+		l.releaseUnusedTokenAfterLossLocked(leaseName, newOwner)
 		l.mu.Unlock()
 		slog.Warn("execution generation rotated while this replica may no longer contend; released the new term", "previous_generation", generation)
 		return true
@@ -598,12 +599,12 @@ func (l *executionLeadership) ownTermChangeContext(parent context.Context, owner
 // row and no later acquisition mints it again. The current token keeps its
 // local deadline until the release runs (loss cleanup may write under it);
 // releaseLeaseToken then revokes it.
-func (l *executionLeadership) releaseUnusedTokenAfterLossLocked(token string) {
+func (l *executionLeadership) releaseUnusedTokenAfterLossLocked(leaseName, token string) {
 	if token == "" {
 		return
 	}
 	l.refuseOwnLeaseTokenLocked(token)
-	l.releaseTokenAfterLossLocked(token)
+	l.releaseTokenAfterLossLocked(leaseName, token)
 }
 
 func (l *executionLeadership) releaseIdleExecutionTerm(ctx context.Context, generation uint64, owner string) bool {
@@ -621,6 +622,7 @@ func (l *executionLeadership) releaseIdleExecutionTerm(ctx context.Context, gene
 		return false
 	}
 	l.mu.Lock()
+	leaseName := l.effectiveLeaseNameLocked()
 	current := l.leader.Load() && l.pendingLoss == 0 && !l.reconciling.Load() &&
 		l.durableGeneration == generation && l.leaseOwnerID == owner && !l.leaseExpiredLocked(l.clock())
 	l.mu.Unlock()
@@ -632,7 +634,7 @@ func (l *executionLeadership) releaseIdleExecutionTerm(ctx context.Context, gene
 		// Inside the fence headroom; the next renewal gives the term room again.
 		return false
 	}
-	released, err := store.ReleaseSchedulerLeaseTermIfTestsIdle(releaseCtx, l.effectiveLeaseName(), owner, generation)
+	released, err := store.ReleaseSchedulerLeaseTermIfTestsIdle(releaseCtx, leaseName, owner, generation)
 	cancel()
 	if !released && (err == nil || errors.Is(err, storage.ErrLeaseTermChangeNotCommitted)) {
 		// Refused, or rolled back before the commit: the term is intact. Keep
@@ -667,7 +669,7 @@ func (l *executionLeadership) releaseIdleExecutionTerm(ctx context.Context, gene
 	} else if steppedDown {
 		// It may still hold the row: release it through releaseLeaseToken
 		// (which also revokes it locally) once the loss cleanup has run.
-		l.releaseUnusedTokenAfterLossLocked(owner)
+		l.releaseUnusedTokenAfterLossLocked(leaseName, owner)
 	}
 	l.mu.Unlock()
 	if err != nil {

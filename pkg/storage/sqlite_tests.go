@@ -938,6 +938,44 @@ var getTestByIDOrRefKeyQuery = testSelectColumns() + ` FROM tests WHERE id = (
 
 const testRefKeyLookup = `ref_key = ? AND ref_key IS NOT NULL AND ref_key != ''`
 
+// TestRoutingInfo captures minimal routing metadata for a test resolved by id
+// or ref_key without loading full test configuration or metric history.
+type TestRoutingInfo struct {
+	ID            string
+	ExecutionSlot int
+	Status        string
+	Exists        bool
+}
+
+var lookupTestRoutingInfoQuery = `SELECT id, execution_slot, status FROM tests WHERE id = (
+	SELECT candidate.id FROM (
+		SELECT 0 AS match_rank, id FROM tests WHERE id = ?
+		UNION ALL
+		SELECT 1 AS match_rank, id FROM tests WHERE ` + testRefKeyLookup + `
+	) candidate ORDER BY candidate.match_rank LIMIT 1)`
+
+// LookupTestRoutingInfoContext resolves minimal slot/status routing metadata by
+// id (preferred) or ref_key using the same dual-index lookup as GetTestContext.
+func (s *SQLiteStore) LookupTestRoutingInfoContext(ctx context.Context, idOrRefKey string) (TestRoutingInfo, error) {
+	idOrRefKey = strings.TrimSpace(idOrRefKey)
+	if idOrRefKey == "" {
+		return TestRoutingInfo{}, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var out TestRoutingInfo
+	err := s.db.QueryRowContext(ctx, lookupTestRoutingInfoQuery, idOrRefKey, idOrRefKey).Scan(&out.ID, &out.ExecutionSlot, &out.Status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return TestRoutingInfo{}, nil
+	}
+	if err != nil {
+		return TestRoutingInfo{}, err
+	}
+	out.Exists = true
+	return out, nil
+}
+
 const testCapacityBindingReadBatchSize = 500
 
 // ListTestCapacityBindings returns only the durable identity and reciprocal

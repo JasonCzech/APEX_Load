@@ -9,7 +9,7 @@ export interface SettingsDestination {
   subsection?: string
   governance?: string
   scope: 'deployment' | 'domain' | 'project' | 'browser'
-  resource?: 'cloud' | 'clusters' | 'pools' | 'allocation' | 'generators' | 'database'
+  resource?: 'cloud' | 'clusters' | 'pools' | 'allocation' | 'generators' | 'database' | 'controllers'
   /** Lives on the Shared assets page: Settings search and Access list it, and its links open that section. */
   sharedAssets?: SharedAssetsSection
   /** Test data's filter on arrival, for a destination that names one kind. */
@@ -35,6 +35,7 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
   { id: 'platform', group: 'Platform', title: 'Controller & runtime', section: 'general', subsection: 'platform', scope: 'deployment' },
   { id: 'retention', group: 'Platform', title: 'Archive & HAR retention', section: 'capacity', subsection: 'retention', scope: 'deployment' },
   { id: 'entitlements', group: 'Platform', title: 'Edition & deployment limits', section: 'general', subsection: 'entitlements', scope: 'deployment' },
+  { id: 'controllers', group: 'Platform', title: 'Controllers', section: 'general', scope: 'deployment', resource: 'controllers' },
   { id: 'database', group: 'Platform', title: 'Database browser', section: 'general', scope: 'deployment', resource: 'database' },
   { id: 'thresholds', group: 'Alerts & Scheduling', title: 'Alert & stop policies', section: 'thresholds', scope: 'deployment' },
   { id: 'notifications', group: 'Alerts & Scheduling', title: 'Notification routes', section: 'integrations', subsection: 'notifications', scope: 'deployment' },

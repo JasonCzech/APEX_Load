@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
-  "version": 105,
-  "fingerprint": "9c799b669813f41e116aeb04bb83c58e99d1215502a98a2bcff7f45aa92c8d49",
+  "version": 106,
+  "fingerprint": "afad93d65e45c3c118d0a31d0d778072c3cb9660475987bbb9c359e8e4c3eb16",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3064,6 +3064,8 @@
       "name": "replay_session_leases",
       "primary_key": ["session_id"],
       "columns": [
+        {"name":"execution_lease_owner","type":"text","not_null":true,"default":"''::text"},
+        {"name":"execution_slot","type":"bigint","not_null":true,"default":"0"},
         {"name":"expires_at","type":"timestamp with time zone","not_null":true},
         {"name":"generation","type":"bigint","not_null":true,"default":"1"},
         {"name":"owner_token","type":"text","not_null":true},
@@ -3073,14 +3075,19 @@
         {"name":"updated_at","type":"timestamp with time zone","not_null":true}
       ],
       "indexes": [
+        {"name":"idx_replay_session_leases_execution_slot_expires_at","columns":["execution_slot","expires_at"],"origin":"index","definition":"USING btree (execution_slot, expires_at)"},
         {"name":"idx_replay_session_leases_expiry","columns":["expires_at"],"origin":"index","definition":"USING btree (expires_at)"},
         {"name":"idx_replay_session_leases_project_state_expiry","columns":["project_id","state","expires_at"],"origin":"index","definition":"USING btree (project_id, state, expires_at)"},
         {"name":"idx_replay_session_leases_state_expiry","columns":["state","expires_at"],"origin":"index","definition":"USING btree (state, expires_at)"},
         {"name":"replay_session_leases_pkey","columns":["session_id"],"unique":true,"origin":"primary_key","definition":"USING btree (session_id)"}
       ],
       "checks": [
+        "replay_session_leases_execution_slot_nonnegative CHECK ((execution_slot >= 0))",
         "replay_session_leases_generation_check CHECK ((generation > 0))",
         "replay_session_leases_state_check CHECK ((state = ANY (ARRAY['active'::text, 'retained'::text])))"
+      ],
+      "triggers": [
+        {"name":"apexload_replay_session_leases_slot_guard","definition":"CREATE TRIGGER apexload_replay_session_leases_slot_guard BEFORE INSERT OR DELETE OR UPDATE ON replay_session_leases FOR EACH ROW EXECUTE FUNCTION apexload_guard_replay_session_leases_slot()"}
       ]
     },
     {

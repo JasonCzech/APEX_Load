@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/recordbridge"
 	"net/http"
@@ -39,5 +40,20 @@ func (s *Server) populateRecordingConversionPorts(service *recordbridge.Service)
 			return s.runner.executionOperationContext(context.Background())
 		},
 		WriteReplayStartError: writeBrowserReplayStartError,
+		WriteSessionReservationError: func(w http.ResponseWriter, err error) bool {
+			if errors.Is(err, errNotExecutionLeader) {
+				writeNotExecutionLeader(w, "", err)
+				return true
+			}
+			if errors.Is(err, errReplaySessionIDConflict) || errors.Is(err, errBrowserReplaySessionIDConflict) {
+				writeError(w, http.StatusConflict, err.Error())
+				return true
+			}
+			if errors.Is(err, errReplaySessionCapacity) || errors.Is(err, errReplaySessionProjectCapacity) || errors.Is(err, errReplaySessionLeaseUnavailable) {
+				writeError(w, http.StatusServiceUnavailable, err.Error())
+				return true
+			}
+			return false
+		},
 	}
 }

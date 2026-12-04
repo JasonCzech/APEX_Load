@@ -1,0 +1,333 @@
+package k8s_test
+
+import (
+	"bytes"
+	"io"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+type scaleOutDoc struct {
+	Kind     string `yaml:"kind"`
+	Metadata struct {
+		Name string `yaml:"name"`
+	} `yaml:"metadata"`
+	Spec struct {
+		Replicas *int `yaml:"replicas"`
+		Selector any  `yaml:"selector"`
+		Rules    []struct {
+			HTTP struct {
+				Paths []struct {
+					Path     string `yaml:"path"`
+					PathType string `yaml:"pathType"`
+					Backend  struct {
+						Service struct {
+							Name string `yaml:"name"`
+						} `yaml:"service"`
+					} `yaml:"backend"`
+				} `yaml:"paths"`
+			} `yaml:"http"`
+		} `yaml:"rules"`
+		Ingress []struct {
+			From []struct {
+				PodSelector *struct {
+					MatchLabels map[string]string `yaml:"matchLabels"`
+				} `yaml:"podSelector"`
+			} `yaml:"from"`
+			Ports []struct {
+				Protocol string `yaml:"protocol"`
+				Port     int    `yaml:"port"`
+			} `yaml:"ports"`
+		} `yaml:"ingress"`
+		Template struct {
+			Spec struct {
+				Containers []struct {
+					Name         string        `yaml:"name"`
+					Env          []workloadEnv `yaml:"env"`
+					EnvFrom      []any         `yaml:"envFrom"`
+					VolumeMounts []struct {
+						Name      string `yaml:"name"`
+						MountPath string `yaml:"mountPath"`
+						ReadOnly  bool   `yaml:"readOnly"`
+					} `yaml:"volumeMounts"`
+				} `yaml:"containers"`
+				Volumes []struct {
+					Name   string `yaml:"name"`
+					Secret *struct {
+						SecretName  string `yaml:"secretName"`
+						DefaultMode *int   `yaml:"defaultMode"`
+						Items       []struct {
+							Key  string `yaml:"key"`
+							Path string `yaml:"path"`
+						} `yaml:"items"`
+					} `yaml:"secret"`
+				} `yaml:"volumes"`
+			} `yaml:"spec"`
+		} `yaml:"template"`
+	} `yaml:"spec"`
+}
+
+func decodeScaleOutDocs(t *testing.T, data []byte) []scaleOutDoc {
+	t.Helper()
+	var docs []scaleOutDoc
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	for {
+		var doc scaleOutDoc
+		if err := dec.Decode(&doc); err != nil {
+			if err == io.EOF {
+				break
+			}
+			t.Fatalf("decode rendered manifest: %v\n%s", err, data)
+		}
+		docs = append(docs, doc)
+	}
+	return docs
+}
+
+func assertScaleOutRenderedDocs(t *testing.T, docs []scaleOutDoc, wantReplicas int, wantScheme string) {
+	t.Helper()
+	var (
+		sawController     bool
+		sawActiveService  bool
+		sawEndpointSlice  bool
+		sawIngress        bool
+		sawNetworkPolicy  bool
+		sawControllerPeer bool
+	)
+	for _, doc := range docs {
+		switch {
+		case doc.Kind == "Deployment" && doc.Metadata.Name == "apexload-controller":
+			sawController = true
+			if doc.Spec.Replicas == nil || *doc.Spec.Replicas != wantReplicas {
+				t.Fatalf("controller replicas = %v, want %d", doc.Spec.Replicas, wantReplicas)
+			}
+			if len(doc.Spec.Template.Spec.Containers) == 0 {
+				t.Fatal("controller Deployment has no containers")
+			}
+			c := doc.Spec.Template.Spec.Containers[0]
+			envs := make(map[string]workloadEnv, len(c.Env))
+			for _, e := range c.Env {
+				envs[e.Name] = e
+			}
+			if envs["APEXLOAD_CONTROLLER_HA"].Value != "true" {
+				t.Fatalf("APEXLOAD_CONTROLLER_HA = %q, want true", envs["APEXLOAD_CONTROLLER_HA"].Value)
+			}
+			if envs["APEXLOAD_CONTROLLER_SCALE_OUT"].Value != "true" {
+				t.Fatalf("APEXLOAD_CONTROLLER_SCALE_OUT = %q, want true", envs["APEXLOAD_CONTROLLER_SCALE_OUT"].Value)
+			}
+			if envs["APEXLOAD_CONTROLLER_MAX_SLOTS"].Value != "8" {
+				t.Fatalf("APEXLOAD_CONTROLLER_MAX_SLOTS = %q, want 8", envs["APEXLOAD_CONTROLLER_MAX_SLOTS"].Value)
+			}
+			if envs["APEXLOAD_CONTROLLER_PEER_KEY_FILE"].Value != "/var/run/secrets/apexload-peer/peer.key" {
+				t.Fatalf("APEXLOAD_CONTROLLER_PEER_KEY_FILE = %q", envs["APEXLOAD_CONTROLLER_PEER_KEY_FILE"].Value)
+			}
+			if wantScheme != "" && envs["APEXLOAD_CONTROLLER_PEER_SCHEME"].Value != wantScheme {
+				t.Fatalf("APEXLOAD_CONTROLLER_PEER_SCHEME = %q, want %q", envs["APEXLOAD_CONTROLLER_PEER_SCHEME"].Value, wantScheme)
+			}
+			if strings.Contains(stringFromEnvFrom(c.EnvFrom), "apexload-controller-peer") {
+				t.Fatal("peer secret must never be injected via envFrom")
+			}
+			mounted := false
+			for _, vm := range c.VolumeMounts {
+				if vm.Name == "controller-peer-key" {
+					mounted = true
+					if vm.MountPath != "/var/run/secrets/apexload-peer" || !vm.ReadOnly {
+						t.Fatalf("unexpected peer key volumeMount: %+v", vm)
+					}
+				}
+			}
+			if !mounted {
+				t.Fatal("missing controller-peer-key volumeMount")
+			}
+			volOK := false
+			for _, vol := range doc.Spec.Template.Spec.Volumes {
+				if vol.Name == "controller-peer-key" && vol.Secret != nil {
+					if vol.Secret.SecretName != "apexload-controller-peer" || vol.Secret.DefaultMode == nil || *vol.Secret.DefaultMode != 0o400 {
+						t.Fatalf("unexpected peer secret volume: %+v", vol.Secret)
+					}
+					if len(vol.Secret.Items) != 1 || vol.Secret.Items[0].Key != "peer.key" || vol.Secret.Items[0].Path != "peer.key" {
+						t.Fatalf("unexpected peer secret items: %+v", vol.Secret.Items)
+					}
+					volOK = true
+				}
+			}
+			if !volOK {
+				t.Fatal("missing controller-peer-key Secret volume")
+			}
+		case doc.Kind == "Service" && doc.Metadata.Name == "apexload-controller-active":
+			sawActiveService = true
+			if doc.Spec.Selector != nil {
+				t.Fatalf("apexload-controller-active should stay selectorless, got %+v", doc.Spec.Selector)
+			}
+		case doc.Kind == "EndpointSlice" && doc.Metadata.Name == "apexload-controller-active":
+			sawEndpointSlice = true
+		case doc.Kind == "Ingress" && doc.Metadata.Name == "apexload-controller":
+			sawIngress = true
+			if len(doc.Spec.Rules) == 0 || len(doc.Spec.Rules[0].HTTP.Paths) == 0 {
+				t.Fatal("Ingress has no HTTP paths")
+			}
+			sawGeneratorGateway := false
+			sawRootCatchAll := false
+			for _, p := range doc.Spec.Rules[0].HTTP.Paths {
+				if p.Path == "/api/v1/generator-gateway" {
+					if sawRootCatchAll {
+						t.Fatal("scale-out Ingress places / before /api/v1/generator-gateway")
+					}
+					if p.Backend.Service.Name != "apexload-controller-active" {
+						t.Fatalf("scale-out Ingress path %q routes to %q, want apexload-controller-active", p.Path, p.Backend.Service.Name)
+					}
+					sawGeneratorGateway = true
+					continue
+				}
+				if p.Path == "/" {
+					sawRootCatchAll = true
+				}
+				if p.Backend.Service.Name != "apexload-controller" {
+					t.Fatalf("scale-out Ingress path %q routes to %q, want apexload-controller", p.Path, p.Backend.Service.Name)
+				}
+			}
+			if !sawGeneratorGateway {
+				t.Fatal("scale-out Ingress missing /api/v1/generator-gateway route to apexload-controller-active")
+			}
+		case doc.Kind == "NetworkPolicy" && doc.Metadata.Name == "apexload-controller-ingress":
+			sawNetworkPolicy = true
+			for _, rule := range doc.Spec.Ingress {
+				for _, from := range rule.From {
+					if from.PodSelector != nil &&
+						from.PodSelector.MatchLabels["app.kubernetes.io/name"] == "apexload-controller" &&
+						from.PodSelector.MatchLabels["app.kubernetes.io/component"] == "controller" {
+						for _, port := range rule.Ports {
+							if port.Protocol == "TCP" && port.Port == 8080 {
+								sawControllerPeer = true
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if !sawController || !sawActiveService || !sawEndpointSlice || !sawIngress || !sawNetworkPolicy || !sawControllerPeer {
+		t.Fatalf("missing expected scale-out resources: controller=%v activeSvc=%v slice=%v ingress=%v netpol=%v peerRule=%v",
+			sawController, sawActiveService, sawEndpointSlice, sawIngress, sawNetworkPolicy, sawControllerPeer)
+	}
+}
+
+func stringFromEnvFrom(items []any) string {
+	raw, _ := yaml.Marshal(items)
+	return string(raw)
+}
+
+func TestKustomizeScaleOutOverlaysRenderAndKeepHABaselineIntact(t *testing.T) {
+	kubectl, err := exec.LookPath("kubectl")
+	if err != nil {
+		t.Skip("kubectl is required for kustomize build")
+	}
+	for _, overlay := range []string{"onprem-scaleout", "aks-scaleout", "eks-scaleout"} {
+		t.Run(overlay, func(t *testing.T) {
+			out, err := exec.Command(kubectl, "kustomize", overlay).CombinedOutput()
+			if err != nil {
+				t.Fatalf("kubectl kustomize %s: %v\n%s", overlay, err, out)
+			}
+			assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), 3, "")
+		})
+	}
+	// Baseline HA overlays must remain completely free of scale-out configuration.
+	for _, haOverlay := range []string{"onprem-ha", "aks-ha", "eks-ha"} {
+		t.Run(haOverlay+"_unchanged", func(t *testing.T) {
+			out, err := exec.Command(kubectl, "kustomize", haOverlay).CombinedOutput()
+			if err != nil {
+				t.Fatalf("kubectl kustomize %s: %v\n%s", haOverlay, err, out)
+			}
+			if bytes.Contains(out, []byte("APEXLOAD_CONTROLLER_SCALE_OUT")) {
+				t.Fatalf("%s unexpectedly contains APEXLOAD_CONTROLLER_SCALE_OUT", haOverlay)
+			}
+		})
+	}
+}
+
+func TestHelmControllerScaleOutRenderingAndPrerequisites(t *testing.T) {
+	helm, err := exec.LookPath("helm")
+	if err != nil {
+		t.Skip("helm is required to render the chart")
+	}
+	baseArgs := func(extra ...string) []string {
+		args := []string{
+			"template", "apexload", "../helm/apexload",
+			"--set", "image.registry=registry.example.net",
+			"--set", "ingress.host=apexload.example.net",
+			"--set", "dataPlatform.azureStorageAccount=apexloadstorage",
+			"--set", "dataPlatform.keyVaultUrl=https://apexload.vault.azure.net",
+			"--set", "workloadIdentity.controllerClientId=00000000-0000-0000-0000-000000000001",
+			"--set", "workloadIdentity.generatorClientId=00000000-0000-0000-0000-000000000002",
+			"--set", "importAssets.persistence.existingClaim=apexload-import-assets",
+		}
+		return append(args, extra...)
+	}
+
+	t.Run("disabled by default matches HA baseline", func(t *testing.T) {
+		out, err := exec.Command(helm, baseArgs("--set", "controller.ha.enabled=true")...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("helm template: %v\n%s", err, out)
+		}
+		if bytes.Contains(out, []byte("APEXLOAD_CONTROLLER_SCALE_OUT")) {
+			t.Fatal("default HA render must not enable APEXLOAD_CONTROLLER_SCALE_OUT")
+		}
+		assertIngressActiveControllerRoutes(t, bytes.NewReader(out))
+	})
+
+	t.Run("enabled defaults to 3 replicas and unified ingress", func(t *testing.T) {
+		out, err := exec.Command(helm, baseArgs(
+			"--set", "controller.ha.enabled=true",
+			"--set", "controller.scaleOut.enabled=true",
+		)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("helm template: %v\n%s", err, out)
+		}
+		assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), 3, "")
+	})
+
+	t.Run("preserves higher explicit replicas and peerScheme", func(t *testing.T) {
+		out, err := exec.Command(helm, baseArgs(
+			"--set", "controller.ha.enabled=true",
+			"--set", "controller.replicas=5",
+			"--set", "controller.scaleOut.enabled=true",
+			"--set", "controller.scaleOut.peerScheme=https",
+		)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("helm template: %v\n%s", err, out)
+		}
+		assertScaleOutRenderedDocs(t, decodeScaleOutDocs(t, out), 5, "https")
+	})
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{
+			name: "requires ha",
+			args: []string{"--set", "controller.scaleOut.enabled=true"},
+			want: "controller.ha.enabled=true",
+		},
+		{
+			name: "requires postgres",
+			args: []string{"--set", "controller.ha.enabled=true", "--set", "controller.scaleOut.enabled=true", "--set", "dataPlatform.store=sqlite"},
+			want: "dataPlatform.store=postgres",
+		},
+		{
+			name: "requires redis",
+			args: []string{"--set", "controller.ha.enabled=true", "--set", "controller.scaleOut.enabled=true", "--set", "dataPlatform.cacheBackend=memory"},
+			want: "dataPlatform.cacheBackend=redis",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := exec.Command(helm, baseArgs(tc.args...)...).CombinedOutput()
+			if err == nil || !strings.Contains(string(out), tc.want) {
+				t.Fatalf("expected failure containing %q, err=%v output:\n%s", tc.want, err, out)
+			}
+		})
+	}
+}

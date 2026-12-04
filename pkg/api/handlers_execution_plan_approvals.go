@@ -53,7 +53,7 @@ func (s *Server) resolveExecutionPlanApproval(w http.ResponseWriter, r *http.Req
 			return
 		}
 		if errors.Is(err, errPrimarySlotRequired) {
-			writeError(w, http.StatusConflict, err.Error())
+			writeOwnerSlotMismatchConflict(w, err.Error())
 			return
 		}
 		if found {

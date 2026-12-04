@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 func TestParseGeneratorRunSupervision(t *testing.T) {
@@ -304,5 +306,41 @@ func TestValidateGeneratorTransportStartupFailsClosedInProduction(t *testing.T) 
 				t.Fatalf("validateGeneratorTransportStartup() error = %v, wantErr %v", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+type scaleOutDisableBlockerStub struct {
+	blockers storage.ScaleOutDisableBlockers
+	err      error
+}
+
+func (s scaleOutDisableBlockerStub) CheckScaleOutDisableBlockersContext(context.Context) (storage.ScaleOutDisableBlockers, error) {
+	return s.blockers, s.err
+}
+
+func TestValidateScaleOutPaaSAndDisableGuards(t *testing.T) {
+	for _, env := range []map[string]string{
+		{"APEXLOAD_CONTROLLER_SCALE_OUT": "true", "APEXLOAD_ENVIRONMENT": "azure_container_apps"},
+		{"APEXLOAD_CONTROLLER_SCALE_OUT": "true", "APEXLOAD_ENVIRONMENT": "aws_ecs_fargate"},
+		{"APEXLOAD_CONTROLLER_SCALE_OUT": "true", "APEXLOAD_ENVIRONMENT": "azure_app_service"},
+		{"APEXLOAD_CONTROLLER_SCALE_OUT": "true", "WEBSITE_SITE_NAME": "my-appservice"},
+	} {
+		if err := validatePaaSControllerConfig(func(k string) string { return env[k] }); err == nil {
+			t.Fatalf("expected PaaS scale-out refusal for %+v", env)
+		}
+	}
+
+	pgCfg := storage.StoreConfig{Backend: storage.StoreBackendPostgres}
+	if err := validateScaleOutDisabledOnStore(context.Background(), false, pgCfg, scaleOutDisableBlockerStub{}); err != nil {
+		t.Fatalf("unexpected error when no blockers exist: %v", err)
+	}
+	if err := validateScaleOutDisabledOnStore(context.Background(), true, pgCfg, scaleOutDisableBlockerStub{blockers: storage.ScaleOutDisableBlockers{LiveWorkerLeases: true}}); err != nil {
+		t.Fatalf("scaleOutEnabled=true should not trigger disable guard: %v", err)
+	}
+	err := validateScaleOutDisabledOnStore(context.Background(), false, pgCfg, scaleOutDisableBlockerStub{
+		blockers: storage.ScaleOutDisableBlockers{LiveWorkerLeases: true, ActiveOrBoundTests: true},
+	})
+	if err == nil || !strings.Contains(err.Error(), "live worker slot leases") || !strings.Contains(err.Error(), "active or bound worker-slot tests") {
+		t.Fatalf("expected descriptive disable-blocker error, got %v", err)
 	}
 }

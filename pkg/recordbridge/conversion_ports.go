@@ -32,14 +32,15 @@ type DraftClaim struct {
 // ConversionPorts keep controller admission, profile lookup and execution epochs
 // outside the recorder conversion workflow.
 type ConversionPorts struct {
-	Drafts                  *DraftPorts
-	RequireImportFeature    func(http.ResponseWriter, string, string) bool
-	WriteImportResponse     func(http.ResponseWriter, int, map[string]any)
-	ProjectRecordingProfile func(string, string) (*recordingprofile.Profile, error)
-	SessionRecordingProfile func(*recorder.Session, string) (*recordingprofile.Profile, error)
-	RequireExecutionLeader  func(http.ResponseWriter) bool
-	ExecutionContext        func() (context.Context, context.CancelFunc)
-	WriteReplayStartError   func(http.ResponseWriter, error)
+	Drafts                       *DraftPorts
+	RequireImportFeature         func(http.ResponseWriter, string, string) bool
+	WriteImportResponse          func(http.ResponseWriter, int, map[string]any)
+	ProjectRecordingProfile      func(string, string) (*recordingprofile.Profile, error)
+	SessionRecordingProfile      func(*recorder.Session, string) (*recordingprofile.Profile, error)
+	RequireExecutionLeader       func(http.ResponseWriter) bool
+	ExecutionContext             func() (context.Context, context.CancelFunc)
+	WriteReplayStartError        func(http.ResponseWriter, error)
+	WriteSessionReservationError func(http.ResponseWriter, error) bool
 }
 
 func (s *Service) importResponse(r *http.Request, opts importreview.ScriptImportResponseOptions) map[string]any {

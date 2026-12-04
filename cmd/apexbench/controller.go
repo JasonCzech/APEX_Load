@@ -1013,6 +1013,39 @@ func (c *calibrationCacheBackend) AllowRateLimit(_ context.Context, _ string, li
 	return true, limit, nil
 }
 
+func (c *calibrationCacheBackend) SetCollectorSnapshot(_ context.Context, collectorID string, payload []byte, _ time.Duration) error {
+	cp := append([]byte(nil), payload...)
+	c.mu.Lock()
+	c.entries["collector:"+collectorID] = cp
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *calibrationCacheBackend) GetCollectorSnapshot(_ context.Context, collectorID string) ([]byte, bool, error) {
+	c.mu.Lock()
+	raw, ok := c.entries["collector:"+collectorID]
+	c.mu.Unlock()
+	if !ok {
+		return nil, false, nil
+	}
+	return append([]byte(nil), raw...), true, nil
+}
+
+func (c *calibrationCacheBackend) DeleteCollectorSnapshot(_ context.Context, collectorID string) error {
+	c.mu.Lock()
+	delete(c.entries, "collector:"+collectorID)
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *calibrationCacheBackend) AcquireAIAgentSlot(_ context.Context, _ string, _, _, _ int, _, _ time.Duration) (string, int, string, error) {
+	return "calib-slot", 0, "", nil
+}
+
+func (c *calibrationCacheBackend) ReleaseAIAgentSlot(_ context.Context, _, _ string) error {
+	return nil
+}
+
 func (c *calibrationCacheBackend) Publish(_ context.Context, channel string, payload []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

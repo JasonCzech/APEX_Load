@@ -152,6 +152,11 @@ func (s *Server) handleDiagnoseScriptReplay(w http.ResponseWriter, r *http.Reque
 	id = stored.ID
 	var req scriptReplayDiagnosisRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request body exceeds size limit")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}

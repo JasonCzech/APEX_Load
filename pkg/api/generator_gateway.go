@@ -120,7 +120,7 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 	// 503 is deliberately not a 4xx: the reverse connector treats 4xx as a
 	// permanent rejection, and this one clears once routing reaches the leader.
 	// Adoption needs this transport before public mutation admission opens.
-	if !s.runner.holdsExecutionLeadership() {
+	if !s.runner.holdsExecutionLeadership() || s.runner.runnerExecutionSlot() != 0 {
 		writeNotExecutionLeader(w, "", nil)
 		return
 	}

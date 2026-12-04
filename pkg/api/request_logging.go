@@ -37,6 +37,15 @@ const (
 )
 
 type requestLogContextKey struct{}
+type requestIDContextKey struct{}
+
+func requestIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(requestIDContextKey{}).(string)
+	return id
+}
 
 // requestLogEntry collects request facts that only inner middleware knows.
 // The access logger owns it; the auth middleware records the resolved actor
@@ -158,7 +167,9 @@ func requestLoggingMiddleware(logger *slog.Logger) func(http.Handler) http.Handl
 			requestID := requestIDForRequest(r)
 			w.Header().Set(requestIDHeader, requestID)
 			entry := &requestLogEntry{}
-			r = r.WithContext(context.WithValue(r.Context(), requestLogContextKey{}, entry))
+			ctx := context.WithValue(r.Context(), requestLogContextKey{}, entry)
+			ctx = context.WithValue(ctx, requestIDContextKey{}, requestID)
+			r = r.WithContext(ctx)
 			rw := &accessLogResponseWriter{responseWriter: responseWriter{ResponseWriter: w, status: http.StatusOK}}
 
 			completed := false
@@ -239,10 +250,14 @@ func logHTTPRequest(logger *slog.Logger, r *http.Request, rw *accessLogResponseW
 	if route := requestRoutePattern(r); route != "" {
 		attrs = append(attrs, slog.String("route", route))
 	}
+	remoteAddr := r.RemoteAddr
+	if peer, ok := verifiedPeerFromContext(r.Context()); ok && strings.TrimSpace(peer.OrigRemoteAddr) != "" {
+		remoteAddr = peer.OrigRemoteAddr
+	}
 	attrs = append(attrs,
 		slog.Int("status", status),
 		slog.Int64("duration_ms", time.Since(start).Milliseconds()),
-		slog.String("remote", r.RemoteAddr),
+		slog.String("remote", remoteAddr),
 		slog.String("request_id", requestID),
 	)
 	if actor := entry.actorLabel(); actor != "" {

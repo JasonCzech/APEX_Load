@@ -439,7 +439,7 @@ test('run-to starts at the beginning and consumes its temporary breakpoint witho
 
 test('failures-only debugger capture preserves fetched resource evidence', async ({ page }, testInfo) => {
   let suppressedTerminalMessages = 0
-  await page.routeWebSocket('**/api/v1/ws**', socket => {
+  await page.routeWebSocket(/\/api\/v1\/(?:ws|(?:script-debug|replay)\/sessions\/[^/]+\/events)/, socket => {
     const server = socket.connectToServer()
     server.onMessage(message => {
       const type = (JSON.parse(message.toString()) as { type?: string }).type

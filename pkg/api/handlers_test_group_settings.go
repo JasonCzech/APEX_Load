@@ -2396,7 +2396,7 @@ func writeTestGroupSettingsError(w http.ResponseWriter, err error) {
 	case errors.Is(err, errNotExecutionLeader):
 		writeNotExecutionLeader(w, "", err)
 	case errors.Is(err, errWrongExecutionSlot):
-		writeError(w, http.StatusConflict, err.Error())
+		writeOwnerSlotMismatchConflict(w, err.Error())
 	case errors.Is(err, errTestGroupSettingsPersist), errors.Is(err, errTestGroupSettingsInternal):
 		writeError(w, http.StatusInternalServerError, err.Error())
 	default:
@@ -2483,7 +2483,7 @@ func (s *Server) handleUpdateTestGroupRuntimeSettings(w http.ResponseWriter, r *
 		return
 	}
 	if err := s.runner.checkTestExecutionSlot(auditView.TestID); err != nil {
-		writeTestGroupSettingsError(w, err)
+		writeTestGroupSettingsErrorForTest(w, s.runner, s.testStatusForRoutingError(auditView.TestID), err)
 		return
 	}
 	auditDetails := map[string]any{
@@ -2519,7 +2519,7 @@ func (s *Server) handleUpdateTestGroupRuntimeSettings(w http.ResponseWriter, r *
 			writeError(w, http.StatusServiceUnavailable, "runtime settings audit outcome could not be persisted")
 			return
 		}
-		writeTestGroupSettingsError(w, err)
+		writeTestGroupSettingsErrorForTest(w, s.runner, s.testStatusForRoutingError(auditView.TestID), err)
 		return
 	}
 	outcome := "updated"
@@ -2581,7 +2581,7 @@ func (s *Server) handleUpdateTestGroupParameters(w http.ResponseWriter, r *http.
 		return
 	}
 	if err := s.runner.checkTestExecutionSlot(auditView.TestID); err != nil {
-		writeTestGroupSettingsError(w, err)
+		writeTestGroupSettingsErrorForTest(w, s.runner, s.testStatusForRoutingError(auditView.TestID), err)
 		return
 	}
 	auditDetails := map[string]any{
@@ -2616,7 +2616,7 @@ func (s *Server) handleUpdateTestGroupParameters(w http.ResponseWriter, r *http.
 			writeError(w, http.StatusServiceUnavailable, "parameter audit outcome could not be persisted")
 			return
 		}
-		writeTestGroupSettingsError(w, err)
+		writeTestGroupSettingsErrorForTest(w, s.runner, s.testStatusForRoutingError(auditView.TestID), err)
 		return
 	}
 	outcome := "updated"

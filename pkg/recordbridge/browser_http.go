@@ -255,6 +255,9 @@ func validateBrowserRecordingStartURL(raw string) error {
 }
 
 func (s *Service) HandleStartBrowserRecording(w http.ResponseWriter, r *http.Request) {
+	if s.Conversion.RequireExecutionLeader != nil && !s.Conversion.RequireExecutionLeader(w) {
+		return
+	}
 	availability := s.availability()
 	if !availability.Available {
 		s.writeError(w, http.StatusServiceUnavailable, availability.Reason)
@@ -285,10 +288,17 @@ func (s *Service) HandleStartBrowserRecording(w http.ResponseWriter, r *http.Req
 		req.StorageStatePath = confined
 	}
 
+	executionCtx, releaseExecutionCtx := s.executionContext()
+	req.ExecutionContext = executionCtx
+	req.ReleaseExecutionContext = releaseExecutionCtx
 	session, err := s.Recording.Start(req)
 	if err != nil {
+		releaseExecutionCtx()
 		if errors.Is(err, ErrBrowserRecordingActive) {
 			s.writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		if s.Conversion.WriteSessionReservationError != nil && s.Conversion.WriteSessionReservationError(w, err) {
 			return
 		}
 		if availability, ok := browserRecordingAvailabilityFromStartError(err); ok {

@@ -869,14 +869,17 @@ func (s *Server) handleAbortCIRun(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
 	}
-	test, ok := s.runner.GetTest(r.PathValue("id"))
+	test, ok := s.runner.GetTestSummary(r.PathValue("id"))
 	if !ok {
 		writeError(w, http.StatusNotFound, "CI run not found")
 		return
 	}
-	if err := s.runner.checkTestExecutionSlot(test.ID); err != nil {
-		writeError(w, http.StatusConflict, err.Error())
-		return
+	exemptSlotZeroTerminal := s.runner.runnerExecutionSlot() == 0 && ciRunTerminal(test.Status)
+	if !exemptSlotZeroTerminal {
+		if err := s.runner.checkTestExecutionSlot(test.ID); err != nil {
+			writeOwnerSlotMismatchConflict(w, err.Error())
+			return
+		}
 	}
 	metadata, err := decodeCIRunMetadata(test.MaterializationKey)
 	if err != nil {
@@ -917,6 +920,14 @@ func (s *Server) handleAbortCIRun(w http.ResponseWriter, r *http.Request) {
 			}
 			if errors.Is(err, errNotExecutionLeader) {
 				writeNotExecutionLeader(w, "", err)
+				return
+			}
+			if errors.Is(err, errWrongExecutionSlot) || errors.Is(err, errPrimarySlotRequired) {
+				if slotMismatchShouldStampHeader(s.runner, test.Status) {
+					writeOwnerSlotMismatchConflict(w, "failed to abort CI run: "+err.Error())
+				} else {
+					writeError(w, http.StatusConflict, "failed to abort CI run: "+err.Error())
+				}
 				return
 			}
 			writeError(w, http.StatusConflict, "failed to abort CI run: "+err.Error())

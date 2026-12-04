@@ -34,7 +34,7 @@ func (s *Server) handleCreateExecutionPlanSchedule(w http.ResponseWriter, r *htt
 			return
 		}
 		if errors.Is(err, errPrimarySlotRequired) {
-			writeError(w, http.StatusConflict, err.Error())
+			writeOwnerSlotMismatchConflict(w, err.Error())
 			return
 		}
 		status := http.StatusBadRequest
@@ -119,7 +119,7 @@ func (s *Server) handleUpdateExecutionPlanSchedule(w http.ResponseWriter, r *htt
 			return
 		}
 		if errors.Is(err, errPrimarySlotRequired) {
-			writeError(w, http.StatusConflict, err.Error())
+			writeOwnerSlotMismatchConflict(w, err.Error())
 			return
 		}
 		status := http.StatusBadRequest
@@ -155,7 +155,7 @@ func (s *Server) handleDeleteExecutionPlanSchedule(w http.ResponseWriter, r *htt
 			return
 		}
 		if errors.Is(err, errPrimarySlotRequired) {
-			writeError(w, http.StatusConflict, err.Error())
+			writeOwnerSlotMismatchConflict(w, err.Error())
 			return
 		}
 		status := http.StatusBadRequest

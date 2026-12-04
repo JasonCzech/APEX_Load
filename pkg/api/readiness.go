@@ -1273,15 +1273,45 @@ func (s *Server) generatorRPCReadiness(ctx context.Context) SystemReadinessCheck
 
 func (s *Server) generatorRPCReadinessWithBackend(ctx context.Context, backend testExecutionBackend) SystemReadinessCheck {
 	executionMode := "local"
-	generators := []GeneratorInventoryEntry{}
-	if inventoryBackend, ok := backend.(inventoryExecutionBackend); ok {
+	inventoryBackend, isDistributed := backend.(inventoryExecutionBackend)
+	if isDistributed {
 		executionMode = "distributed"
+	}
+	transport := generatorrpc.TransportSecurityFromEnv()
+	if s != nil && s.haExecution && s.leadership != nil {
+		if !s.leadership.IsLeader() {
+			return SystemReadinessCheck{
+				Name:    "generator_rpc",
+				Status:  readinessStatusReady,
+				Message: "standby controller does not drive generator RPC",
+				Details: map[string]any{
+					"execution_mode": executionMode,
+					"role":           "standby",
+					"grpc_transport": transport.String(),
+				},
+			}
+		}
+		if slot := s.leadership.slot(); slot >= 1 {
+			return SystemReadinessCheck{
+				Name:    "generator_rpc",
+				Status:  readinessStatusReady,
+				Message: "worker slot controller does not require generator RPC",
+				Details: map[string]any{
+					"execution_mode": executionMode,
+					"role":           "worker",
+					"execution_slot": slot,
+					"grpc_transport": transport.String(),
+				},
+			}
+		}
+	}
+	generators := []GeneratorInventoryEntry{}
+	if isDistributed {
 		generators = inventoryBackend.SystemInventory(ctx)
 	}
 	for i := range generators {
 		generators[i] = normalizeGeneratorInventoryEntry(generators[i])
 	}
-	transport := generatorrpc.TransportSecurityFromEnv()
 	if executionMode == "local" {
 		return SystemReadinessCheck{
 			Name:    "generator_rpc",

@@ -10433,6 +10433,41 @@ describe('ScriptEditor', () => {
     expect(container.textContent).toContain('Debugger session expired')
   })
 
+  it('retires an active debugger session cleanly when polling returns 410 session_host_lost', async () => {
+    apiMock.startDraftScriptDebugSession.mockResolvedValueOnce(debugSessionResponse({
+      group: 'Checkout Flow-debug',
+      protocol: 'http',
+      started_at: '2026-05-14T20:00:00Z',
+      success: true,
+      events: [],
+    }))
+    apiMock.getScriptDebugSession.mockRejectedValueOnce(new ApiError('session host controller was lost; start a new session', 410, {
+      error: 'session host controller was lost; start a new session',
+      code: 'session_host_lost',
+    }))
+
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={initialScript} projectId="project-1" />)
+    })
+
+    const runReplayButton = findDebuggerRunButton(container)
+    expect(runReplayButton).toBeTruthy()
+    if (!runReplayButton) return
+
+    await act(async () => {
+      runReplayButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    await flushReact()
+
+    expect(container.textContent).toContain('session host controller was lost')
+    expect(container.textContent).toContain('Session host controller lost')
+    expect(useWebSocketMock).toHaveBeenCalledWith(expect.objectContaining({
+      debugSessionId: 'debug-session-1',
+      enabled: true,
+    }))
+  })
+
   it('does not dispatch duplicate replay starts on rapid clicks', async () => {
     let resolveStart!: (value: ReturnType<typeof debugSessionResponse>) => void
     apiMock.startScriptDebugSession.mockReturnValueOnce(new Promise(resolve => {

@@ -44,7 +44,11 @@ func (s *Server) handleAppendTelemetryPolicySegment(w http.ResponseWriter, r *ht
 		return
 	}
 	if err := s.runner.checkTestExecutionSlot(test.ID); err != nil {
-		writeError(w, http.StatusConflict, err.Error())
+		if slotMismatchShouldStampHeader(s.runner, test.Status) {
+			writeOwnerSlotMismatchConflict(w, err.Error())
+		} else {
+			writeError(w, http.StatusConflict, err.Error())
+		}
 		return
 	}
 	if _, err := decodeCIRunMetadata(test.MaterializationKey); err == nil {
@@ -70,7 +74,11 @@ func (s *Server) handleAppendTelemetryPolicySegment(w http.ResponseWriter, r *ht
 		case errors.Is(err, errNotExecutionLeader):
 			writeNotExecutionLeader(w, testID, err)
 		case errors.Is(err, errWrongExecutionSlot):
-			writeError(w, http.StatusConflict, err.Error())
+			if slotMismatchShouldStampHeader(s.runner, test.Status) {
+				writeOwnerSlotMismatchConflict(w, err.Error())
+			} else {
+				writeError(w, http.StatusConflict, err.Error())
+			}
 		case errors.Is(err, errRunPolicyStoreUnavailable):
 			writeError(w, http.StatusServiceUnavailable, err.Error())
 		case errors.Is(err, errTelemetrySegmentState), errors.Is(err, errTelemetrySegmentRequestReused), errors.Is(err, errRunPolicyConfiguration):

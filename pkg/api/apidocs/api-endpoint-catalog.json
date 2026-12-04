@@ -4717,6 +4717,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/replay/sessions/{session_id}/events",
+      "operationId": "handleScriptDebugSessionEvents",
+      "summary": "Script Debug Session Events",
+      "category": "Recording \u0026 Replay",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: read"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/replay/sessions/{session_id}/export",
       "operationId": "handleExportScriptDebugSession",
       "summary": "Export Script Debug Session",
@@ -5234,6 +5244,16 @@
       "public": false,
       "authenticated": true,
       "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/script-debug/sessions/{session_id}/events",
+      "operationId": "handleScriptDebugSessionEvents_2",
+      "summary": "Script Debug Session Events",
+      "category": "Recording \u0026 Replay",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: read"
     },
     {
       "method": "GET",

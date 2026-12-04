@@ -72,6 +72,23 @@ func (s *SQLiteStore) ReleaseSchedulerLeaseTermIfTestsIdle(ctx context.Context, 
 	if busy {
 		return false, nil
 	}
+	hasSessionSlotCol, err := s.replaySessionLeasesHasExecutionSlotTx(ctx, tx)
+	if err != nil {
+		return false, leaseTermChangeNotCommitted(err)
+	}
+	if hasSessionSlotCol {
+		now, err := preciseDatabaseTimeContext(ctx, tx, s.db.dialect)
+		if err != nil {
+			return false, leaseTermChangeNotCommitted(err)
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM replay_session_leases WHERE execution_slot = ? AND state = ? AND expires_at > ?)`,
+			slot, replaySessionStateActive, now).Scan(&busy); err != nil {
+			return false, leaseTermChangeNotCommitted(err)
+		}
+		if busy {
+			return false, nil
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE scheduler_leases SET expires_at = updated_at WHERE name = ? AND owner_id = ? AND generation = ?`, name, owner, generation); err != nil {
 		return false, leaseTermChangeNotCommitted(err)
 	}

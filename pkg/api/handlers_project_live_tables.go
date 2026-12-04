@@ -137,7 +137,7 @@ func writeProjectTableError(w http.ResponseWriter, err error) {
 	case errors.As(err, &seedErr):
 		writeError(w, seedErr.httpStatus(), seedErr.Error())
 	case errors.Is(err, errProjectLiveTablesPrimaryOnly):
-		writeError(w, 409, err.Error())
+		writeOwnerSlotMismatchConflict(w, err.Error())
 	case errors.Is(err, sql.ErrNoRows):
 		writeError(w, 404, "project live table not found")
 	case errors.Is(err, storage.ErrLiveTableConflict):

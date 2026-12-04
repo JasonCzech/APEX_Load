@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
+	"github.com/jasonczech/apexload/pkg/recordbridge"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -771,6 +772,15 @@ func (s *Server) configureReplaySessionReservations() {
 	if s.browserReplay != nil {
 		s.browserReplay.setSessionIDReserver(s.reserveReplaySessionIDContext)
 	}
+	if s.browserRecording != nil {
+		s.browserRecording.SetSessionIDReserver(func(ctx context.Context, requested, projectID string) (string, func(), recordbridge.SessionLease, error) {
+			id, release, signal, err := s.reserveReplaySessionIDContext(ctx, requested, projectID)
+			if signal == nil {
+				return id, release, nil, err
+			}
+			return id, release, signal, err
+		})
+	}
 	if s.scriptDebug != nil {
 		s.scriptDebug.setSessionIDReserver(s.reserveReplaySessionIDContext)
 	}
@@ -934,8 +944,24 @@ func (s *Server) activatePendingReplaySessionID(executionCtx context.Context, se
 		if !supportsDurable || leaseStore == nil {
 			return fail(errReplaySessionLeaseUnavailable)
 		}
+		executionSlot := 0
+		if s.runner != nil {
+			executionSlot = s.runner.runnerExecutionSlot()
+		}
+		executionLeaseOwner := ""
+		if s.haExecution && s.leadership != nil {
+			_, executionLeaseOwner, _ = s.leadership.executionLeaseTermWithName()
+		}
 		ctx, cancel := context.WithTimeout(leadershipCtx, replaySessionLeaseOperationTimeout(ttl))
-		result, err := leaseStore.TryAcquireReplaySessionLease(ctx, sessionID, ownerToken, projectID, ttl, maxReplaySessionReservations, maxReplaySessionReservationsPerProject)
+		var (
+			result storage.ReplaySessionLeaseAcquireResult
+			err    error
+		)
+		if slotStore, ok := leaseStore.(slotAwareReplaySessionLeaseStore); ok && (executionSlot > 0 || executionLeaseOwner != "") {
+			result, err = slotStore.TryAcquireReplaySessionLeaseWithSlot(ctx, sessionID, ownerToken, projectID, ttl, maxReplaySessionReservations, maxReplaySessionReservationsPerProject, executionSlot, executionLeaseOwner)
+		} else {
+			result, err = leaseStore.TryAcquireReplaySessionLease(ctx, sessionID, ownerToken, projectID, ttl, maxReplaySessionReservations, maxReplaySessionReservationsPerProject)
+		}
 		cancel()
 		if err != nil {
 			slog.Error("distributed replay session reservation failed", "session_id", sessionID, "project_id", projectID, "error", err)
