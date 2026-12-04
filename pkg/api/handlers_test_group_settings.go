@@ -759,8 +759,11 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		TransactionResponseTimeSLAMs:         cloneFloat64Ptr(oldGroup.TransactionResponseTimeSLAMs),
 		scenarioTransactionResponseTimeSLAMs: scenarioSLABlanket,
 		dataBindings:                         cloneScenarioDataPoolBindings(test.DataPools),
-		runtimeSecretScope:                   test.ID,
-		iterationCompletion:                  test.TerminationMode == dsl.TerminationIterations,
+		// The edit never re-derives live tables: the stored marks (overridden,
+		// derived) stay what test creation recorded.
+		declaredLiveTables:  append([]DeclaredLiveTableUse(nil), oldGroup.DeclaredLiveTables...),
+		runtimeSecretScope:  test.ID,
+		iterationCompletion: test.TerminationMode == dsl.TerminationIterations,
 		// A plan entry run keeps its root row's plain usernames literal, as
 		// creation and restore compile it.
 		literalRuntimeIdentities: managedTestLiteralRuntimeIdentities(test),
@@ -1795,7 +1798,7 @@ func summarizeParameterDataSources(sources []dsl.DataSource) []TestGroupParamete
 	out := make([]TestGroupParameterDataSource, 0, len(sources))
 	for _, source := range sources {
 		sourceType := strings.TrimSpace(source.Type)
-		isDelimited := !source.IsDataPoolLink() &&
+		isDelimited := !source.IsControllerSupplied() &&
 			(sourceType == "" || strings.EqualFold(sourceType, "csv") || strings.EqualFold(sourceType, "dat"))
 		var columnRowCounts map[string]int
 		if isDelimited {
@@ -1813,7 +1816,7 @@ func summarizeParameterDataSources(sources []dsl.DataSource) []TestGroupParamete
 }
 
 func summarizeParameterDataSourceColumns(source dsl.DataSource) []string {
-	if source.IsDataPoolLink() || strings.EqualFold(strings.TrimSpace(source.Type), "file") {
+	if source.IsControllerSupplied() || strings.EqualFold(strings.TrimSpace(source.Type), "file") {
 		return append([]string(nil), source.Columns...)
 	}
 	if strings.EqualFold(strings.TrimSpace(source.Type), "jsonl") {
@@ -1906,7 +1909,7 @@ func summarizeParameterDataSourceColumns(source dsl.DataSource) []string {
 // declared header row). Path- or asset-backed sources report zero: the dialog
 // only needs shape, not a storage read.
 func inlineDataRowCount(source dsl.DataSource) int {
-	if source.IsDataPoolLink() ||
+	if source.IsControllerSupplied() ||
 		strings.EqualFold(strings.TrimSpace(source.Type), "file") ||
 		strings.TrimSpace(source.InlineData) == "" ||
 		strings.EqualFold(strings.TrimSpace(source.Encoding), "base64") {

@@ -32,6 +32,7 @@ import {
   type DslCursorContext,
 } from './dslCursorContext'
 import type { DataWorkspaceSection } from './dataWorkspaceModel'
+import { liveTableDatasetSubtitle } from './liveTableDatasetLabels'
 import type { BrowserReplayEvent } from '../types/replay'
 import type {
   ScriptActionDefinition,
@@ -1176,7 +1177,23 @@ export function ScriptContextualHelpPanel({
               <HelpKvRow label="Columns" value={selectedDataSource.columns?.length ?? 0} />
             </dl>
             <p className="runtime-help-copy">
-              Links a project data pool without storing inline rows. Test creation snapshots active rows and replay reads initial active rows; missing, archived, empty, or unbound links block runs unless overridden by a scenario binding.
+              Links a project data pool without storing inline rows. Test creation snapshots active rows and replay reads initial active rows; missing, archived, empty, or unbound links block runs unless an execution plan entry or run binding of the same name overrides them.
+            </p>
+          </HelpCard>
+        )
+      }
+      if (sourceType === 'live_table') {
+        return (
+          <HelpCard
+            title={selectedDataSource.name}
+            subtitle={<code>{`{{data.${selectedDataSource.name}.<column>}}`}</code>}
+            badge="Live table link"
+            askPrompt={`Explain how live table link "${selectedDataSource.name}" behaves in runs and in Debug.`}
+            onAskAgent={onAskAgent}
+          >
+            <p className="runtime-help-copy">{liveTableDatasetSubtitle(selectedDataSource)}.</p>
+            <p className="runtime-help-copy">
+              A run provisions the table and shares it across groups; Debug replays an isolated copy. A plan entry or run binding of the same name overrides it.
             </p>
           </HelpCard>
         )
@@ -1233,7 +1250,7 @@ export function ScriptContextualHelpPanel({
           askPrompt={
             selectedSharedAlias
               ? `Explain how shared table alias "${selectedSharedAlias}" behaves across scenario groups during execution.`
-              : 'Explain shared data tables and FIFO queues in this script and how scenario bindings satisfy them.'
+              : 'Explain shared data tables and FIFO queues in this script and how live table links or run bindings satisfy them.'
           }
           onAskAgent={onAskAgent}
         >

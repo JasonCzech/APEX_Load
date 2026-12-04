@@ -113,8 +113,8 @@ func evaluateScriptDebugConcurrencyPreflight(
 	}
 	if aliases, err := dsl.ScriptLiveTableAliases(script); err != nil {
 		addIssue(err.Error())
-	} else if len(aliases) > 0 {
-		addIssue("Shared live tables are not supported in multi-VUser debug runs")
+	} else if len(aliases) > 0 || dsl.ScriptHasLiveTableLinks(script) {
+		addIssue("Live tables are not supported in multi-VUser debug runs; use a script shakeout run to exercise them with several VUsers")
 	}
 
 	// 4. VUsers (S4: 2 .. max_vusers).

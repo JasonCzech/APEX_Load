@@ -273,7 +273,7 @@ func priorHasDataSourceNamed(priorSources []dsl.DataSource, dsName string) bool 
 		return false
 	}
 	for _, src := range priorSources {
-		if !src.IsDataPoolLink() && strings.EqualFold(strings.TrimSpace(src.Name), trimmed) {
+		if !src.IsControllerSupplied() && strings.EqualFold(strings.TrimSpace(src.Name), trimmed) {
 			return true
 		}
 	}
@@ -289,7 +289,7 @@ type tabularSourceColumnIndex struct {
 func buildTabularSourceColumnIndex(sources []dsl.DataSource) []tabularSourceColumnIndex {
 	out := make([]tabularSourceColumnIndex, 0, len(sources))
 	for _, src := range sources {
-		if src.IsDataPoolLink() || strings.EqualFold(strings.TrimSpace(src.Type), "file") {
+		if src.IsControllerSupplied() || strings.EqualFold(strings.TrimSpace(src.Type), "file") {
 			continue
 		}
 		name := strings.TrimSpace(src.Name)
@@ -326,7 +326,7 @@ func activeInlineDataSourceColumnValuesByName(sources []dsl.DataSource, srcName,
 		return nil
 	}
 	for _, src := range sources {
-		if src.IsDataPoolLink() || !strings.EqualFold(strings.TrimSpace(src.Name), trimmedSrc) {
+		if src.IsControllerSupplied() || !strings.EqualFold(strings.TrimSpace(src.Name), trimmedSrc) {
 			continue
 		}
 		return activeInlineDataSourceColumnValues(src, trimmedCol)
@@ -792,7 +792,7 @@ func priorDataSourceAlreadyHadColumn(priorSources []dsl.DataSource, dsName, colN
 		return false
 	}
 	for _, src := range priorSources {
-		if src.IsDataPoolLink() || !strings.EqualFold(strings.TrimSpace(src.Name), trimmedDS) {
+		if src.IsControllerSupplied() || !strings.EqualFold(strings.TrimSpace(src.Name), trimmedDS) {
 			continue
 		}
 		if _, hasCol := resolveAlignedDataSourceColumn(src, trimmedCol); hasCol {
@@ -867,7 +867,7 @@ func hasVerifiedCrossDatasetParameterMove(
 			}
 			for otherIdx := range candidate.DataSources {
 				otherSrc := candidate.DataSources[otherIdx]
-				if otherSrc.IsDataPoolLink() || !strings.EqualFold(strings.TrimSpace(otherSrc.Name), otherSrcName) {
+				if otherSrc.IsControllerSupplied() || !strings.EqualFold(strings.TrimSpace(otherSrc.Name), otherSrcName) {
 					continue
 				}
 				if otherCol, ok := resolveAlignedDataSourceColumn(otherSrc, candParam.Column); ok &&
@@ -895,7 +895,7 @@ func hasVerifiedCrossDatasetTemplateMove(
 		}
 		for otherIdx := range candidate.DataSources {
 			otherSrc := candidate.DataSources[otherIdx]
-			if otherSrc.IsDataPoolLink() || !strings.EqualFold(strings.TrimSpace(otherSrc.Name), otherSrcName) {
+			if otherSrc.IsControllerSupplied() || !strings.EqualFold(strings.TrimSpace(otherSrc.Name), otherSrcName) {
 				continue
 			}
 			if otherCol, ok := resolveAlignedDataSourceColumn(otherSrc, candRef[1]); ok &&
@@ -1008,7 +1008,7 @@ func alignTopLevelScriptCredentialTargets(candidate, prior *dsl.Script) {
 			if splitCrossDataset && priorSrcName != "" && trimmedOldCol != "" {
 				for candIdx := range candidate.DataSources {
 					candSrc := candidate.DataSources[candIdx]
-					if candSrc.IsDataPoolLink() || !strings.EqualFold(strings.TrimSpace(candSrc.Name), priorSrcName) {
+					if candSrc.IsControllerSupplied() || !strings.EqualFold(strings.TrimSpace(candSrc.Name), priorSrcName) {
 						continue
 					}
 					foundSameNameDataset = true
@@ -1020,7 +1020,7 @@ func alignTopLevelScriptCredentialTargets(candidate, prior *dsl.Script) {
 			if !splitCrossDataset && priorSrcName != "" {
 				for candIdx := range candidate.DataSources {
 					candSrc := candidate.DataSources[candIdx]
-					if candSrc.IsDataPoolLink() || !strings.EqualFold(strings.TrimSpace(candSrc.Name), priorSrcName) {
+					if candSrc.IsControllerSupplied() || !strings.EqualFold(strings.TrimSpace(candSrc.Name), priorSrcName) {
 						continue
 					}
 					foundSameNameDataset = true
@@ -1108,7 +1108,7 @@ func alignTopLevelScriptCredentialTargets(candidate, prior *dsl.Script) {
 			if !splitCrossDataset && !foundSameNameDataset && trimmedOldCol == "" && priorSrcName != "" && strings.TrimSpace(priorSrc.InlineData) != "" {
 				for candIdx := range candidate.DataSources {
 					candSrc := candidate.DataSources[candIdx]
-					if candSrc.IsDataPoolLink() || priorHasDataSourceNamed(prior.DataSources, candSrc.Name) {
+					if candSrc.IsControllerSupplied() || priorHasDataSourceNamed(prior.DataSources, candSrc.Name) {
 						continue
 					}
 					if candSrc.InlineData == priorSrc.InlineData {
@@ -1145,7 +1145,7 @@ func alignTopLevelScriptCredentialTargets(candidate, prior *dsl.Script) {
 						candColName := strings.TrimSpace(candParam.Column)
 						for candIdx := range candidate.DataSources {
 							candSrc := candidate.DataSources[candIdx]
-							if candSrc.IsDataPoolLink() || !strings.EqualFold(strings.TrimSpace(candSrc.Name), candSrcName) {
+							if candSrc.IsControllerSupplied() || !strings.EqualFold(strings.TrimSpace(candSrc.Name), candSrcName) {
 								continue
 							}
 							if resolvedCol, hasCol := resolveAlignedDataSourceColumn(candSrc, candColName); hasCol &&
@@ -1163,7 +1163,7 @@ func alignTopLevelScriptCredentialTargets(candidate, prior *dsl.Script) {
 					}
 					for candIdx := range candidate.DataSources {
 						candSrc := candidate.DataSources[candIdx]
-						if candSrc.IsDataPoolLink() || !strings.EqualFold(strings.TrimSpace(candSrc.Name), candRef[0]) {
+						if candSrc.IsControllerSupplied() || !strings.EqualFold(strings.TrimSpace(candSrc.Name), candRef[0]) {
 							continue
 						}
 						if resolvedCol, hasCol := resolveAlignedDataSourceColumn(candSrc, candRef[1]); hasCol &&
@@ -1177,7 +1177,7 @@ func alignTopLevelScriptCredentialTargets(candidate, prior *dsl.Script) {
 					if len(priorVals) > 0 {
 						for candIdx := range candidate.DataSources {
 							candSrc := candidate.DataSources[candIdx]
-							if candSrc.IsDataPoolLink() || priorHasDataSourceNamed(prior.DataSources, candSrc.Name) {
+							if candSrc.IsControllerSupplied() || priorHasDataSourceNamed(prior.DataSources, candSrc.Name) {
 								continue
 							}
 							resolvedCol, hasCol := resolveAlignedDataSourceColumn(candSrc, trimmedOldCol)
@@ -1262,7 +1262,7 @@ func prepareRecordedInputSecretColumnsForAlignment(candidate, prior *dsl.Script)
 	}
 	findRecordedInputs := func(script *dsl.Script) (int, dsl.DataSource, bool) {
 		for idx, src := range script.DataSources {
-			if !src.IsDataPoolLink() && strings.EqualFold(strings.TrimSpace(src.Name), "recorded_inputs") {
+			if !src.IsControllerSupplied() && strings.EqualFold(strings.TrimSpace(src.Name), "recorded_inputs") {
 				return idx, src, true
 			}
 		}

@@ -49,6 +49,9 @@ func appendReplayReportEvent(report *ReplayReport, event ReplayActionEvent) Repl
 
 	event.EventIndex = report.totalEventCount
 	report.totalEventCount++
+	if !event.Success {
+		report.totalFailedEventCount++
+	}
 	annotateReplayFailureDiagnosis(report, &event)
 	recordReplayReportDiagnosis(report, event)
 	event.requestVariables, event.concurrentGroupID = replayRequestVariables{}, ""

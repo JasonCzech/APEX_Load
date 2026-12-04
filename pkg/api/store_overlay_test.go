@@ -5697,6 +5697,15 @@ func (o *sqliteStoreOverlay) ListProjectLiveTableRunAttachments(a0 context.Conte
 	return o.base().ListProjectLiveTableRunAttachments(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) ListProjectLiveTableScriptLinks(a0 string) ([]storage.ProjectLiveTableScriptLink, error) {
+	if fake, ok := o.fake.(interface {
+		ListProjectLiveTableScriptLinks(string) ([]storage.ProjectLiveTableScriptLink, error)
+	}); ok {
+		return fake.ListProjectLiveTableScriptLinks(a0)
+	}
+	return o.base().ListProjectLiveTableScriptLinks(a0)
+}
+
 func (o *sqliteStoreOverlay) ListProjectLiveTables(a0 context.Context, a1 string) ([]storage.ProjectLiveTableDefinition, error) {
 	if fake, ok := o.fake.(interface {
 		ListProjectLiveTables(context.Context, string) ([]storage.ProjectLiveTableDefinition, error)

@@ -37,6 +37,8 @@ export interface TestGroup {
   replaced_script_source_types?: Record<string, string>
   /** Script datasets whose rows the test copied from the data pools they link. */
   linked_data_pools?: LinkedDataPoolUse[]
+  /** Live tables the group's script declared when the test was created. */
+  declared_live_tables?: DeclaredLiveTableUse[]
   /** How the scenario's enabled-by-default continue-on-error policy resolved
    *  for this group, and which layer supplied the winning value. */
   continue_on_error?: ContinueOnErrorResolution
@@ -44,6 +46,17 @@ export interface TestGroup {
 }
 
 /** A script dataset whose rows a test copied from the data pool it links, when the test was created. */
+/** A live table a group's script declared; overridden when a plan entry or run binding supplied the name. */
+export interface DeclaredLiveTableUse {
+  alias: string
+  scope: string
+  pool_id?: string
+  pool_name?: string
+  project_table_id?: string
+  project_table_name?: string
+  overridden?: boolean
+}
+
 export interface LinkedDataPoolUse {
   dataset: string
   pool_id: string

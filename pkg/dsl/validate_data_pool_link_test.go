@@ -51,7 +51,7 @@ func TestDataPoolLinkShape(t *testing.T) {
 		{"bad strategy", DataSource{Name: "users", Type: DataSourceTypeDataPool, PoolID: "p", Strategy: "shuffle"}, "strategy must be sequential"},
 		{"blank column", DataSource{Name: "users", Type: DataSourceTypeDataPool, PoolID: "p", Columns: []string{"id", " "}}, "columns must be non-empty names"},
 		{"duplicate column", DataSource{Name: "users", Type: DataSourceTypeDataPool, PoolID: "p", Columns: []string{"id", "id"}}, `columns lists "id" more than once`},
-		{"pool id on csv", DataSource{Name: "users", Type: "csv", InlineData: "id\n1\n", FirstRowHeader: true, PoolID: "p"}, "only used by data_pool sources"},
+		{"pool id on csv", DataSource{Name: "users", Type: "csv", InlineData: "id\n1\n", FirstRowHeader: true, PoolID: "p"}, "only used by data_pool and live_table sources"},
 	}
 	for _, tc := range cases {
 		issues := strings.Join(dataIssues(dataPoolLinkScript([]DataSource{tc.source})), "; ")

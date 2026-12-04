@@ -12,6 +12,7 @@ export type DslParameterFieldKind =
   | 'reference'
   | 'string_map'
   | 'int_map'
+  | 'object'
 
 export type DslParameterFieldGroup =
   | 'identity'

@@ -65,6 +65,21 @@ func BuildDataSourceFitReport(script *dsl.Script) *DataSourceFitReport {
 		sources[key] = source
 		shape := ParseDataSourceShape(source)
 		shapes[key] = shape
+		if source.IsLiveTableLink() {
+			// A live table is provisioned when a run starts; only a link whose
+			// data pool or project live table is not chosen is known to block.
+			status := "ready"
+			if (source.ReferencesDataPool() && strings.TrimSpace(source.PoolID) == "") ||
+				(source.ReferencesProjectLiveTable() && (source.LiveTable == nil || strings.TrimSpace(source.LiveTable.ProjectTableID) == "")) {
+				status = "blocked"
+			}
+			items = append(items, DataSourceFitItem{
+				DataSource: name,
+				Status:     status,
+				Summary:    "Rows come from a live table; it is provisioned when a run starts.",
+			})
+			continue
+		}
 		if source.IsDataPoolLink() {
 			// The script does not hold the rows, so their fit is checked where
 			// they are read: at test creation and when a replay starts. Only a
@@ -197,6 +212,8 @@ func EvaluateParameterDataSourceFit(script *dsl.Script, param dsl.Parameter, sou
 		summary := "Data source row count is unknown; verify enough rows exist for the load model."
 		if source.IsDataPoolLink() {
 			summary = dataPoolLinkParameterFitSummary(source)
+		} else if source.IsLiveTableLink() {
+			summary = "Rows come from a live table; it is provisioned when a run starts."
 		}
 		items = append(items, DataSourceFitItem{
 			DataSource:   sourceName,
@@ -236,7 +253,7 @@ func dataPoolLinkFitSummary(source dsl.DataSource) string {
 }
 
 func ParseDataSourceShape(source dsl.DataSource) ParsedDataSourceShape {
-	if source.IsDataPoolLink() ||
+	if source.IsControllerSupplied() ||
 		strings.EqualFold(strings.TrimSpace(source.Type), "file") ||
 		strings.EqualFold(strings.TrimSpace(source.Encoding), "base64") ||
 		strings.TrimSpace(source.InlineData) == "" {
@@ -301,7 +318,7 @@ func ParseDataSourceShape(source dsl.DataSource) ParsedDataSourceShape {
 
 func activeInlineDataSourceColumnValues(source dsl.DataSource, wantCol string) map[string]struct{} {
 	trimmedWant := strings.TrimSpace(wantCol)
-	if trimmedWant == "" || source.IsDataPoolLink() ||
+	if trimmedWant == "" || source.IsControllerSupplied() ||
 		strings.EqualFold(strings.TrimSpace(source.Type), "file") ||
 		strings.EqualFold(strings.TrimSpace(source.Type), "jsonl") ||
 		strings.EqualFold(strings.TrimSpace(source.Encoding), "base64") ||

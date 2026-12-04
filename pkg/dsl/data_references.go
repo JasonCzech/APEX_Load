@@ -206,6 +206,54 @@ func ScriptDataPoolLinks(script *Script) []DataSource {
 	return links
 }
 
+// ScriptLiveTableLinks returns the script's live_table sources in script
+// order. Each is a copy; callers may change them.
+func ScriptLiveTableLinks(script *Script) []DataSource {
+	if script == nil {
+		return nil
+	}
+	var links []DataSource
+	for _, source := range script.DataSources {
+		if source.IsLiveTableLink() {
+			source.Columns = append([]string(nil), source.Columns...)
+			if source.LiveTable != nil {
+				link := *source.LiveTable
+				source.LiveTable = &link
+			}
+			links = append(links, source)
+		}
+	}
+	return links
+}
+
+// ScriptHasLiveTableLinks reports whether any data source declares a live
+// table.
+func ScriptHasLiveTableLinks(script *Script) bool {
+	if script == nil {
+		return false
+	}
+	for _, source := range script.DataSources {
+		if source.IsLiveTableLink() {
+			return true
+		}
+	}
+	return false
+}
+
+// ScriptReferencesDataPools reports whether any data source names a project
+// data pool: a data pool link or a live table seeded from a data pool.
+func ScriptReferencesDataPools(script *Script) bool {
+	if script == nil {
+		return false
+	}
+	for _, source := range script.DataSources {
+		if source.ReferencesDataPool() {
+			return true
+		}
+	}
+	return false
+}
+
 // ScriptHasDataPoolLinks reports whether any data source links a data pool.
 func ScriptHasDataPoolLinks(script *Script) bool {
 	if script == nil {

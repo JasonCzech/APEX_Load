@@ -22,6 +22,9 @@ type SharedAssetUsageResponse struct {
 	DataPoolScripts *map[string][]SharedAssetDataPoolScriptUse `json:"data_pool_scripts,omitempty"`
 	// LiveTables lists the scenarios that bind each project live table.
 	LiveTables *map[string][]SharedAssetScenarioUse `json:"live_tables,omitempty"`
+	// LiveTableScripts lists the script datasets that link each project live
+	// table. Present when live_tables is.
+	LiveTableScripts *map[string][]SharedAssetDataPoolScriptUse `json:"live_table_scripts,omitempty"`
 	// ObjectRepositories lists the scripts whose actions point at each
 	// repository; a referenced repository cannot be deleted.
 	ObjectRepositories *map[string][]SharedAssetScriptUse `json:"object_repositories,omitempty"`
@@ -60,6 +63,12 @@ type SharedAssetRulesetUse struct {
 	// AppliedTo is newest first, from the governance audit log's most recent
 	// sharedAssetUsageAuditLimit applications in the project.
 	AppliedTo []SharedAssetScriptUse `json:"applied_to"`
+}
+
+// projectLiveTableScriptLinkLister lists the script datasets that link
+// project live tables; the SQLite and Postgres stores provide it.
+type projectLiveTableScriptLinkLister interface {
+	ListProjectLiveTableScriptLinks(projectID string) ([]storage.ProjectLiveTableScriptLink, error)
 }
 
 type sharedAssetUsageStore interface {
@@ -150,6 +159,18 @@ func (s *Server) handleSharedAssetUsage(w http.ResponseWriter, r *http.Request) 
 		}
 		if kinds["live_tables"] {
 			response.LiveTables = &tables
+			linked := map[string][]SharedAssetDataPoolScriptUse{}
+			if lister, ok := s.store.(projectLiveTableScriptLinkLister); ok {
+				links, err := lister.ListProjectLiveTableScriptLinks(projectID)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, "failed to list live table links: "+err.Error())
+					return
+				}
+				for _, link := range links {
+					linked[link.TableID] = append(linked[link.TableID], SharedAssetDataPoolScriptUse{ID: link.ScriptID, Name: link.ScriptName, Dataset: link.Dataset, Archived: link.Archived})
+				}
+			}
+			response.LiveTableScripts = &linked
 		}
 	}
 
