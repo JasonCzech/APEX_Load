@@ -55,6 +55,8 @@ export interface DeclaredLiveTableUse {
   project_table_id?: string
   project_table_name?: string
   overridden?: boolean
+  /** Derived from the script when the run was created (not set by a plan entry or run). */
+  derived?: boolean
 }
 
 export interface LinkedDataPoolUse {

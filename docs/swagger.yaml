@@ -484928,6 +484928,8 @@ paths:
                             properties:
                               alias:
                                 type: string
+                              derived:
+                                type: boolean
                               overridden:
                                 type: boolean
                               pool_id:
@@ -508783,6 +508785,8 @@ paths:
                             properties:
                               alias:
                                 type: string
+                              derived:
+                                type: boolean
                               overridden:
                                 type: boolean
                               pool_id:
@@ -591361,6 +591365,8 @@ paths:
                             properties:
                               alias:
                                 type: string
+                              derived:
+                                type: boolean
                               overridden:
                                 type: boolean
                               pool_id:
@@ -615043,6 +615049,8 @@ paths:
                             properties:
                               alias:
                                 type: string
+                              derived:
+                                type: boolean
                               overridden:
                                 type: boolean
                               pool_id:
@@ -648105,6 +648113,8 @@ paths:
                             properties:
                               alias:
                                 type: string
+                              derived:
+                                type: boolean
                               overridden:
                                 type: boolean
                               pool_id:
@@ -703925,6 +703935,8 @@ paths:
                             properties:
                               alias:
                                 type: string
+                              derived:
+                                type: boolean
                               overridden:
                                 type: boolean
                               pool_id:

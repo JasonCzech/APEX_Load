@@ -59411,6 +59411,7 @@ export interface operations {
               }) | null;
               "declared_live_tables"?: Array<{
                 "alias": string;
+                "derived"?: boolean;
                 "overridden"?: boolean;
                 "pool_id"?: string;
                 "pool_name"?: string;
@@ -74700,6 +74701,7 @@ export interface operations {
               }) | null;
               "declared_live_tables"?: Array<{
                 "alias": string;
+                "derived"?: boolean;
                 "overridden"?: boolean;
                 "pool_id"?: string;
                 "pool_name"?: string;
@@ -118570,6 +118572,7 @@ export interface operations {
               }) | null;
               "declared_live_tables"?: Array<{
                 "alias": string;
+                "derived"?: boolean;
                 "overridden"?: boolean;
                 "pool_id"?: string;
                 "pool_name"?: string;
@@ -151624,6 +151627,7 @@ export interface operations {
               }) | null;
               "declared_live_tables"?: Array<{
                 "alias": string;
+                "derived"?: boolean;
                 "overridden"?: boolean;
                 "pool_id"?: string;
                 "pool_name"?: string;
@@ -192764,6 +192768,7 @@ export interface operations {
               }) | null;
               "declared_live_tables"?: Array<{
                 "alias": string;
+                "derived"?: boolean;
                 "overridden"?: boolean;
                 "pool_id"?: string;
                 "pool_name"?: string;
@@ -234190,6 +234195,7 @@ export interface operations {
               }) | null;
               "declared_live_tables"?: Array<{
                 "alias": string;
+                "derived"?: boolean;
                 "overridden"?: boolean;
                 "pool_id"?: string;
                 "pool_name"?: string;
