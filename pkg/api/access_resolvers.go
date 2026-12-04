@@ -1194,6 +1194,37 @@ type durableBrowserRecordingConversion struct {
 
 var errBrowserRecordingSaveFinalizing = errors.New("saved browser recording publication is still finalizing")
 
+// hasDurableBrowserRecordingSaveLocator checks read-only whether a durable or
+// staged save-conversion locator exists for recordingID without mutating claim
+// or library state before route authorization.
+func (s *Server) hasDurableBrowserRecordingSaveLocator(recordingID string) (bool, error) {
+	if s == nil || s.store == nil || strings.TrimSpace(recordingID) == "" {
+		return false, nil
+	}
+	locatorKey, err := s.browserRecordingSaveLocatorID(recordingID)
+	if err != nil {
+		return false, err
+	}
+	raw, err := s.loadBrowserRecordingSaveLocator(locatorKey)
+	if err != nil {
+		return false, fmt.Errorf("load saved browser recording locator: %w", err)
+	}
+	if strings.TrimSpace(raw) == "" {
+		return false, nil
+	}
+	locator, err := s.decodeBrowserRecordingSaveLocator(raw)
+	if err != nil {
+		return false, fmt.Errorf("saved browser recording locator is invalid: %w", err)
+	}
+	if locator.RecordingID != strings.TrimSpace(recordingID) {
+		return false, errors.New("saved browser recording locator belongs to a different recording")
+	}
+	if len(locator.ScriptIDs) == 0 || len(locator.ScriptIDs) > maxBridgedBrowserImportScripts+1 {
+		return false, errors.New("saved browser recording locator has an invalid script count")
+	}
+	return true, nil
+}
+
 // loadDurableBrowserRecordingConversion reads a keyed O(1) locator, then loads
 // exactly its bounded script IDs. This runs before project authorization, so a
 // bogus lost-session request must never scan/decode the project script library.

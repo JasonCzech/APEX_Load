@@ -791,6 +791,37 @@ func TestWP25HostLossRetainedFallbackSweepCapsAndRecorderPinning(t *testing.T) {
 	if ssEdResp.StatusCode != http.StatusGone || !strings.Contains(string(ssEdBody), `"session_host_lost"`) {
 		t.Fatalf("editor dead-worker recorder storage-state = %d %s, want 410 session_host_lost", ssEdResp.StatusCode, ssEdBody)
 	}
+	// Transitioning deadRecSID to state=retained without a durable save locator OR a durable replay
+	// artifact receipt must still yield 410 session_host_lost on /convert, /browser-replay, and preview.
+	if _, retErr := store.RetainReplaySessionLease(context.Background(), deadRecSID, "dead-rec-owner", projectID, time.Minute); retErr != nil {
+		t.Fatalf("retain dead recorder lease: %v", retErr)
+	}
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/api/v1/browser-recorder/sessions/" + deadRecSID + "/convert", `{}`},
+		{http.MethodGet, "/api/v1/browser-replay/sessions/" + deadRecSID, ""},
+		{http.MethodPost, "/api/v1/scripts/browser-to-http/preview", fmt.Sprintf(`{"project_id":%q,"replay_session_id":%q}`, projectID, deadRecSID)},
+	} {
+		var bodyReader io.Reader
+		if tc.body != "" {
+			bodyReader = strings.NewReader(tc.body)
+		}
+		req, _ := http.NewRequest(tc.method, standby.http.URL+tc.path, bodyReader)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Auth-User", "editor@example.com")
+		resp, reqErr := http.DefaultClient.Do(req)
+		if reqErr != nil {
+			t.Fatal(reqErr)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusGone || !strings.Contains(string(raw), `"session_host_lost"`) {
+			t.Fatalf("%s %s on retained non-durable dead session = %d %s, want 410 session_host_lost", tc.method, tc.path, resp.StatusCode, raw)
+		}
+	}
 	if _, relErr := store.ReleaseReplaySessionLease(context.Background(), deadRecSID, "dead-rec-owner", projectID); relErr != nil {
 		t.Fatalf("release dead recorder lease: %v", relErr)
 	}

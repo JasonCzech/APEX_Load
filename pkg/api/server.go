@@ -430,7 +430,6 @@ type Server struct {
 	scaleOutPeerKeyFile   string
 	scaleOutPeerScheme    string
 	scaleOutPeerCAFile    string
-	listenerTLS           atomic.Bool
 	peerKeyRing           *peerKeyRingStore
 	executionLeaseViewsMu sync.Mutex
 	executionLeaseViews   map[int]*executionLeaseObserver

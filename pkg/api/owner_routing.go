@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -195,9 +196,6 @@ func (s *Server) effectivePeerScheme() string {
 	if s != nil {
 		if scheme := strings.ToLower(strings.TrimSpace(s.scaleOutPeerScheme)); scheme == "http" || scheme == "https" {
 			return scheme
-		}
-		if s.listenerTLS.Load() {
-			return "https"
 		}
 	}
 	return "http"
@@ -595,12 +593,29 @@ func (s *Server) resolveSessionOwnerTarget(ctx context.Context, r *http.Request,
 	}
 
 	if spec.RetainedReadLocalFallback {
-		if info.State == "retained" {
-			return slotOwnerTarget{Local: true, ControllerID: s.controllerID, Slot: info.ExecutionSlot}
-		}
 		if r != nil && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/convert") {
-			if rec, convErr := s.loadDurableBrowserRecordingConversion(sessionID); convErr == nil && rec != nil {
+			hasLocator, convErr := s.hasDurableBrowserRecordingSaveLocator(sessionID)
+			if convErr != nil {
+				return slotOwnerTarget{
+					Unavailable:  true,
+					Slot:         info.ExecutionSlot,
+					PrimaryScope: info.ExecutionSlot == 0,
+				}
+			}
+			if hasLocator {
 				return slotOwnerTarget{Local: true, ControllerID: s.controllerID, Slot: info.ExecutionSlot}
+			}
+		} else if info.State == "retained" && s.replayArtifacts != nil && s.replayArtifacts.store != nil {
+			receipt, recErr := s.replayArtifacts.store.GetReplayArtifactReceipt(ctx, sessionID, normalizeProjectID(info.ProjectID))
+			if recErr == nil && receipt != nil {
+				return slotOwnerTarget{Local: true, ControllerID: s.controllerID, Slot: info.ExecutionSlot}
+			}
+			if recErr != nil && !errors.Is(recErr, sql.ErrNoRows) {
+				return slotOwnerTarget{
+					Unavailable:  true,
+					Slot:         info.ExecutionSlot,
+					PrimaryScope: info.ExecutionSlot == 0,
+				}
 			}
 		}
 	}
