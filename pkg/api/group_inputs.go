@@ -558,38 +558,6 @@ func exactDataPoolColumns(poolStore dataPoolPersistence, poolID string, wanted, 
 	return cols, true, scan
 }
 
-type scenarioBindingCheck struct {
-	name      string
-	script    *dsl.Script
-	overrides map[string]dsl.ParameterPatch
-}
-
-func (tr *TestRunner) scenarioBindingChecksLocked(groups []CreateGroupEntry, testGroups []TestGroup) []scenarioBindingCheck {
-	checks := make([]scenarioBindingCheck, 0, len(groups))
-	for i, grp := range groups {
-		var name string
-		if i < len(testGroups) {
-			name = testGroups[i].Name
-		}
-		var scriptCopy *dsl.Script
-		if stored, ok := tr.scripts[tr.resolveRefKeyLocked(grp.ScriptID)]; ok && stored != nil && stored.Script != nil {
-			sc := *stored.Script
-			sc.Parameters = cloneScriptParameters(stored.Script.Parameters)
-			sc.DataSources = cloneDataSources(stored.Script.DataSources)
-			scriptCopy = &sc
-			if name == "" {
-				name = stored.Name
-			}
-		}
-		checks = append(checks, scenarioBindingCheck{
-			name:      name,
-			script:    scriptCopy,
-			overrides: dsl.CloneParameterPatches(grp.ParameterOverrides),
-		})
-	}
-	return checks
-}
-
 // checkScenarioBindingReplacement applies the WS2-08 rules to one group
 // without building rows. It returns the first blocking problem as an error
 // and non-blocking column gaps as issues.

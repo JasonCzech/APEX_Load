@@ -954,43 +954,6 @@ func (s *Server) handleUpdateScenarioDataPools(w http.ResponseWriter, r *http.Re
 	writeScenarioDataBindingsRetired(w, http.StatusGone, scenarioDataBindingsRetiredMessage)
 }
 
-func (s *Server) validateScenarioDataPoolProjects(projectID string, bindings []storage.ScenarioDataPoolBinding) error {
-	if hasLiveDataPools(bindings) {
-		if err := s.runner.validateLiveTablePolicy(normalizeProjectID(projectID)); err != nil {
-			return err
-		}
-	}
-	if s.store == nil || len(bindings) == 0 {
-		return nil
-	}
-	expectedProjectID := normalizeProjectID(projectID)
-	for _, binding := range bindings {
-		if binding.Scope == "project" {
-			if err := validateProjectLiveTableReference(s.store, expectedProjectID, binding); err != nil {
-				return err
-			}
-			continue
-		}
-		if liveTableBindingHasNoPool(binding) || liveTableBindingUsesFrozenSeed(binding) {
-			continue
-		}
-		pool, err := s.store.GetDataPool(binding.PoolID)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("data pool %q not found", binding.PoolID)
-			}
-			return fmt.Errorf("load data pool %q: %w", binding.PoolID, err)
-		}
-		if normalizeProjectID(pool.ProjectID) != expectedProjectID {
-			return fmt.Errorf("data pool %q does not belong to scenario project", binding.PoolID)
-		}
-		if err := errDataPoolArchived(pool); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // handleImportDataPoolRows bulk-loads rows from an uploaded CSV/DAT file.
 // mode=append|replace, delimiter=auto|comma|tab, header=true|false (+columns=
 // when false), dry_run=true parses and previews without writing.

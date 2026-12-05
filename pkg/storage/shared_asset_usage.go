@@ -10,17 +10,6 @@ import (
 	"github.com/jasonczech/apexload/pkg/dsl"
 )
 
-// SharedAssetScenarioBinding is one scenario's binding of a project's data
-// pool or project live table: what a pool or table is used by.
-type SharedAssetScenarioBinding struct {
-	ScenarioID     string
-	ScenarioName   string
-	Archived       bool
-	PoolID         string
-	ProjectTableID string
-	Alias          string
-}
-
 // SharedAssetScript is one script of a project with the object repositories
 // its actions point at.
 type SharedAssetScript struct {
@@ -28,37 +17,6 @@ type SharedAssetScript struct {
 	Name                string
 	Archived            bool
 	ObjectRepositoryIDs []string
-}
-
-// ListProjectSharedAssetBindings lists every scenario binding of the
-// project's data pools and project live tables. Scoped by the asset's own
-// project, so it lists exactly the bindings that would keep a pool from being
-// deleted.
-func (s *SQLiteStore) ListProjectSharedAssetBindings(projectID string) ([]SharedAssetScenarioBinding, error) {
-	project := normalizeProjectID(strings.TrimSpace(projectID))
-	rows, err := s.db.Query(`SELECT b.scenario_id, sc.name, COALESCE(b.pool_id, ''), COALESCE(b.project_table_id, ''), b.alias,
-		(SELECT archived_at FROM object_archive_states a WHERE a.resource_type='scenario' AND a.resource_id=sc.id AND `+archiveIncarnationMatch(s.db.dialect, "a.incarnation", "sc.created_at")+`)
-		FROM scenario_data_pool_bindings b
-		JOIN scenarios sc ON sc.id = b.scenario_id
-		LEFT JOIN shared_data_pools p ON p.id = b.pool_id
-		LEFT JOIN project_live_tables pt ON pt.id = b.project_table_id
-		WHERE p.project_id = ? OR pt.project_id = ?
-		ORDER BY sc.name, sc.id, b.alias`, project, project)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	bindings := []SharedAssetScenarioBinding{}
-	for rows.Next() {
-		var binding SharedAssetScenarioBinding
-		var archivedAt *time.Time
-		if err := rows.Scan(&binding.ScenarioID, &binding.ScenarioName, &binding.PoolID, &binding.ProjectTableID, &binding.Alias, &archivedAt); err != nil {
-			return nil, err
-		}
-		binding.Archived = archivedAt != nil
-		bindings = append(bindings, binding)
-	}
-	return bindings, rows.Err()
 }
 
 // ListProjectSharedAssetScripts lists the project's scripts, archived ones

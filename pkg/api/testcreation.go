@@ -1406,7 +1406,6 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		return nil, err
 	}
 	scenarioProjectID := ""
-	var scenarioDataPools []storage.ScenarioDataPoolBinding
 	if revisionSource != nil {
 		// The queued run is a complete execution snapshot. Do not depend on a fresh
 		// in-memory scenario-cache entry while revising it; supported scenario
@@ -1810,7 +1809,6 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		ProjectID:                    projectID,
 		FolderID:                     req.FolderID,
 		DataPools:                    cloneScenarioDataPoolBindings(req.DataPools),
-		scenarioDataPools:            scenarioDataPools,
 		Groups:                       testGroups,
 		Assignment:                   cloneGeneratorAssignmentSettings(req.Assignment),
 		CapacityAdvisory:             tr.estimateCapacityAdvisoryForAssignment(projectID, testGroups, capacityVUsers, dur, req.ResourceBaseline, effectiveRuntimeSettings, req.Assignment),

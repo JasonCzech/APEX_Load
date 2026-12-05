@@ -723,17 +723,16 @@ type ManagedTest struct {
 	ProjectID             string                            `json:"project_id,omitempty"`
 	FolderID              *string                           `json:"folder_id,omitempty"`
 	DataPools             []storage.ScenarioDataPoolBinding `json:"data_pools,omitempty"`
-	scenarioDataPools     []storage.ScenarioDataPoolBinding
-	Groups                []TestGroup                  `json:"groups"`
-	CapacityAdvisory      *CapacityAdvisory            `json:"capacity_advisory,omitempty"`
-	RuntimeSettingsReview *RuntimeSettingsReview       `json:"runtime_settings_review,omitempty"`
-	Assignment            *GeneratorAssignmentSettings `json:"assignment,omitempty"`
-	ScenarioMode          string                       `json:"scenario_mode,omitempty"`
-	ScriptShakeout        bool                         `json:"script_shakeout,omitempty"`
-	ResourceBaseline      bool                         `json:"resource_baseline,omitempty"`
-	StartDelay            string                       `json:"start_delay,omitempty"`
-	GoalConfig            *GoalConfig                  `json:"goal_config,omitempty"`
-	GoalTargets           map[string]GoalTargetStatus  `json:"goal_targets,omitempty"`
+	Groups                []TestGroup                       `json:"groups"`
+	CapacityAdvisory      *CapacityAdvisory                 `json:"capacity_advisory,omitempty"`
+	RuntimeSettingsReview *RuntimeSettingsReview            `json:"runtime_settings_review,omitempty"`
+	Assignment            *GeneratorAssignmentSettings      `json:"assignment,omitempty"`
+	ScenarioMode          string                            `json:"scenario_mode,omitempty"`
+	ScriptShakeout        bool                              `json:"script_shakeout,omitempty"`
+	ResourceBaseline      bool                              `json:"resource_baseline,omitempty"`
+	StartDelay            string                            `json:"start_delay,omitempty"`
+	GoalConfig            *GoalConfig                       `json:"goal_config,omitempty"`
+	GoalTargets           map[string]GoalTargetStatus       `json:"goal_targets,omitempty"`
 	// Continuity is the HA run-continuity state (docs/HA_RUN_CONTINUITY_PLAN.md);
 	// derived on read, never persisted from this field.
 	Continuity           *RunContinuityStatus     `json:"continuity,omitempty"`

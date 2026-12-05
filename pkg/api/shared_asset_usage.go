@@ -72,7 +72,6 @@ type projectLiveTableScriptLinkLister interface {
 }
 
 type sharedAssetUsageStore interface {
-	ListProjectSharedAssetBindings(projectID string) ([]storage.SharedAssetScenarioBinding, error)
 	ListProjectSharedAssetScripts(projectID string, references bool) ([]storage.SharedAssetScript, error)
 	// ListProjectDataPoolScriptLinks lists the script datasets that link data
 	// pools; required, so a store that cannot list them never reports none.

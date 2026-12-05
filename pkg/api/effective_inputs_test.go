@@ -805,9 +805,8 @@ func TestFrozenInputsSnapshotMatchesPreStartProjection(t *testing.T) {
 	groups := cloneTestGroupInputSnapshotsLocked(managed.Groups)
 	projectID, scenarioID := managed.ProjectID, managed.ScenarioID
 	dataPools := cloneScenarioDataPoolBindings(managed.DataPools)
-	scenarioPools := cloneScenarioDataPoolBindings(managed.scenarioDataPools)
 	runner.mu.RUnlock()
-	inputs := runner.boundRunInputsSnapshotFromParts(projectID, scenarioID, groups, dataPools, scenarioPools)
+	inputs := runner.boundRunInputsSnapshotFromParts(projectID, scenarioID, groups, dataPools)
 	if inputs == nil {
 		t.Fatalf("boundRunInputsSnapshotFromParts returned nil")
 	}
