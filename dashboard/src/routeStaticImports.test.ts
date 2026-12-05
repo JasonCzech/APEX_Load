@@ -131,6 +131,11 @@ describe('route static imports', () => {
     // of it, direct or through a module that re-exports it, would put it and its evidence panels
     // back on the live run route, whatever name the bundler gives the resulting chunk.
     expect(forbiddenLocalImportChain('/src/components/TestExecution.tsx', '/src/components/RunMonitorTimeline.tsx')).toBeNull()
+    // The same holds for the panels the timeline renders, imported on their own, and for the monitor
+    // source forms it was split from: none of them belongs on the live run route.
+    for (const lazyOnly of ['MonitorRunEvidence.tsx', 'DependencyEvidence.tsx', 'ElasticRunEvidence.tsx', 'RunManagementEvidence.tsx', 'MonitorTimelinePlot.tsx', 'RunMonitoring.tsx']) {
+      expect(forbiddenLocalImportChain('/src/components/TestExecution.tsx', `/src/components/${lazyOnly}`)).toBeNull()
+    }
   })
 
   it('keeps the virtual list off the Test execution route', () => {
