@@ -20,3 +20,19 @@ func TestNewDataProviderRefusesAnUnresolvedDataPoolLink(t *testing.T) {
 		}
 	}
 }
+
+// A live table declaration that reaches the engine was not provisioned by a
+// controller; it must fail before any content is read, never run as CSV.
+func TestDataProviderRefusesLiveTableSource(t *testing.T) {
+	for _, source := range []dsl.DataSource{
+		{Name: "work", Type: dsl.DataSourceTypeLiveTable, PoolID: "pool-1", LiveTable: &dsl.LiveTableLink{}},
+		{Name: "work", Type: " Live_Table ", Columns: []string{"id"}, InlineData: "id\n1\n", FirstRowHeader: true},
+	} {
+		if _, err := NewDataProvider([]dsl.DataSource{source}); !errors.Is(err, ErrUnstrippedLiveTableSource) {
+			t.Fatalf("source %#v: err = %v, want ErrUnstrippedLiveTableSource", source, err)
+		}
+		if _, _, measured, err := MeasureInlineDataSource(source); measured || err != nil {
+			t.Fatalf("MeasureInlineDataSource(%#v) = measured %v, err %v; a declaration holds no rows", source, measured, err)
+		}
+	}
+}

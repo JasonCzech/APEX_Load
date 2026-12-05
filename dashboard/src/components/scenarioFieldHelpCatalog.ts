@@ -639,22 +639,22 @@ export const SCENARIO_FIELD_HELP: Readonly<Record<string, ScenarioFieldHelpEntry
     scopeLabel: 'Run / Project live table',
     whatItDoes: 'Configures work-queue vs shared-column behavior, initial seeding, empty-table waits, end-of-run persistence, recovery durability, and size limits.',
   },
-  'data.parameter_overrides': {
-    key: 'data.parameter_overrides',
-    label: 'Script parameters & inputs',
+  'run.parameter_overrides': {
+    key: 'run.parameter_overrides',
+    label: 'Parameter overrides',
     scopeLabel: 'Per script group',
-    whatItDoes: 'Inspects effective script parameter values and binds or overrides scenario-level inputs per group.',
+    whatItDoes: "Shows each group's effective parameter values and overrides them for this scenario.",
   },
-  'data.monitor_bindings': {
-    key: 'data.monitor_bindings',
+  'run.monitor_bindings': {
+    key: 'run.monitor_bindings',
     label: 'Monitor source bindings',
-    scopeLabel: 'Saved scenario · Step 4',
+    scopeLabel: 'Saved scenario · Run settings',
     whatItDoes: 'Attaches telemetry monitor sources directly to the saved scenario so launches capture infrastructure metrics alongside load.',
   },
-  'data.monitor_rules': {
-    key: 'data.monitor_rules',
+  'run.monitor_rules': {
+    key: 'run.monitor_rules',
     label: 'Monitoring performance criteria',
-    scopeLabel: 'Scenario · Step 4',
+    scopeLabel: 'Scenario · Run settings',
     whatItDoes: 'Defines optional terminal pass/fail criteria on settled monitor buckets (Prometheus, Elastic, or Dynatrace). These criteria evaluate after collection and never stop load execution early.',
   },
   'review.scenario_name': {

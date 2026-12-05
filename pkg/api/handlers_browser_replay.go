@@ -168,6 +168,7 @@ func (s *Server) handleStartBrowserReplayRequest(w http.ResponseWriter, r *http.
 		return
 	}
 	script = preparedExec.Script
+	req.LiveTableSeeds = preparedExec.LiveTableSeeds
 	req.Preflight = preparedExec.Preflight
 	req.SecretResolver = preparedExec.SecretResolver
 	req.executionContext, req.releaseExecutionContext = s.runner.executionOperationContext(context.Background())

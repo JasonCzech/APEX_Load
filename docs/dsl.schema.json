@@ -8748,6 +8748,9 @@
         "inline_data": {
           "type": "string"
         },
+        "live_table": {
+          "$ref": "#/$defs/LiveTableLink"
+        },
         "name": {
           "type": "string"
         },
@@ -9866,6 +9869,72 @@
         },
         "min_version": {
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "LiveTableLink": {
+      "additionalProperties": false,
+      "properties": {
+        "durability": {
+          "type": "string"
+        },
+        "empty_policy": {
+          "type": "string"
+        },
+        "end_mode": {
+          "type": "string"
+        },
+        "lease_ttl_ms": {
+          "type": "integer"
+        },
+        "max_bytes": {
+          "type": "integer"
+        },
+        "max_delivery_attempts": {
+          "type": "integer"
+        },
+        "max_lease_lifetime_ms": {
+          "type": "integer"
+        },
+        "max_receipts": {
+          "type": "integer"
+        },
+        "max_result_bytes": {
+          "type": "integer"
+        },
+        "max_rows": {
+          "type": "integer"
+        },
+        "operation_timeout_ms": {
+          "type": "integer"
+        },
+        "output_pool_name": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "project_table_id": {
+          "type": "string"
+        },
+        "project_table_name": {
+          "type": "string"
+        },
+        "retry_window_ms": {
+          "type": "integer"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "seed_policy": {
+          "type": "string"
+        },
+        "selection": {
+          "type": "string"
+        },
+        "wait_ms": {
+          "type": "integer"
         }
       },
       "type": "object"

@@ -15,6 +15,7 @@ import {
   RUNTIME_UNCATALOGED_FIELD_HELP,
   SCENARIO_BUILDER_RAIL_OPEN_KEY,
   SCENARIO_BUILDER_RAIL_TAB_KEY,
+  SCENARIO_FIELD_HELP,
 } from './scenarioContextualHelp'
 import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { resetCachedDslHelpCatalogForTests, setCachedDslHelpCatalogForTests } from './dslHelpCatalog'
@@ -168,12 +169,24 @@ describe('ScenarioRightRail', () => {
     expect(defaultScenarioRightRailTab('source', undefined, true)).toBe('preview')
     expect(defaultScenarioRightRailTab('run', 'runtime', true)).toBe('help')
     expect(defaultScenarioRightRailTab('run', 'infrastructure', true)).toBe('help')
+    expect(defaultScenarioRightRailTab('run', 'monitoring', true)).toBe('help')
     expect(defaultScenarioRightRailTab('run', 'composition', true)).toBe('preview')
     expect(defaultScenarioRightRailTab('data', undefined, true)).toBe('help')
     expect(defaultScenarioRightRailTab('review', undefined, true)).toBe('preview')
 
     window.localStorage.setItem(SCENARIO_BUILDER_RAIL_TAB_KEY, 'configured')
     expect(readExplicitScenarioRightRailTab()).toBe('configured')
+  })
+
+  it('gives Run settings › Monitoring its own help topic and run-scoped field help', () => {
+    const help = getScenarioStepHelp('run', { runSection: 'monitoring' })
+    expect(help.eyebrow).toBe('Step 3 · Monitoring')
+    expect(help.title).toBe('Monitor sources and pass/fail criteria')
+    expect(getScenarioStepHelp('data').title).toBe('Bind pools and live tables')
+    expect(SCENARIO_FIELD_HELP['run.monitor_bindings']?.scopeLabel).toBe('Saved scenario · Run settings')
+    expect(SCENARIO_FIELD_HELP['run.monitor_rules']?.scopeLabel).toBe('Scenario · Run settings')
+    expect(SCENARIO_FIELD_HELP['data.monitor_bindings']).toBeUndefined()
+    expect(SCENARIO_FIELD_HELP['data.monitor_rules']).toBeUndefined()
   })
 
   it('returns tailored subtab overviews for all 8 Runtime settings views and scopes', () => {

@@ -133,3 +133,17 @@
 .linked-dataset-refusals ul {
   padding-left: 1.25rem;
 }
+
+.link-live-table-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.link-live-table-scope legend {
+  width: 100%;
+  padding: 0 0 4px;
+}

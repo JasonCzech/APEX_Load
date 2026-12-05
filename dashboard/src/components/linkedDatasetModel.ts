@@ -1,5 +1,6 @@
 import type { SharedDataPool } from '../types/dataPools'
 import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
+import { isLiveTableDataset } from './liveTableDatasetLabels'
 import { isActiveDataPoolRowStatus } from './dataPoolRowStatus'
 import { parameterReadsDataset } from './dslParameterCatalog'
 import { scriptDataUsage, usesTableSteps } from './scriptDataUsageModel'
@@ -24,6 +25,13 @@ export function sameDataset(a: ScriptDataSource | undefined, b: ScriptDataSource
   return a.name.trim().toLowerCase() === b.name.trim().toLowerCase()
     && (a.type || '').trim().toLowerCase() === (b.type || '').trim().toLowerCase()
     && (a.pool_id || '') === (b.pool_id || '')
+    && (!isLiveTableDataset(a) || liveTableIdentity(a) === liveTableIdentity(b))
+}
+
+/** A live table declaration's whole content, independent of key order. */
+function liveTableIdentity(source: ScriptDataSource): string {
+  const link = (source.live_table || {}) as Record<string, unknown>
+  return JSON.stringify([source.pool_name || '', source.columns || [], Object.keys(link).sort().map(key => [key, link[key]])])
 }
 
 /**
@@ -46,7 +54,7 @@ export function parameterColumnForLink(columns: string[], current: string | unde
 export function tableStepNameProblem(script: ScriptDefinition, name: string): string {
   const key = name.trim().toLowerCase()
   if (scriptDataUsage(script).some(usage => usage.alias.trim().toLowerCase() === key && usesTableSteps(usage))) {
-    return `Table steps use ${name.trim()} as a live table, which a scenario supplies. A data pool cannot stand in for it.`
+    return `Table steps use ${name.trim()} as a live table, not a data pool. Remove this dataset, then link a live table under its name.`
   }
   return ''
 }
@@ -80,7 +88,7 @@ export function linkNameProblem(script: ScriptDefinition, name: string): string 
   if (!trimmed) return 'Enter a dataset name.'
   if (!/^[\w-]+$/.test(trimmed)) return 'Use letters, digits, - and _ only, so steps can read it as {{data.<name>.<column>}}.'
   if ((script.data_sources || []).some(source => source.name.trim().toLowerCase() === trimmed.toLowerCase())) return `The script already has a dataset named ${trimmed}.`
-  if (tableStepNameProblem(script, trimmed)) return `Table steps use ${trimmed} as a live table, which a scenario supplies. Choose another name.`
+  if (tableStepNameProblem(script, trimmed)) return `Table steps use ${trimmed} as a live table. Link a live table under this name, or choose another name.`
   return ''
 }
 
@@ -428,5 +436,6 @@ export function linkedDatasetSubtitle(source: ScriptDataSource, parameterCount: 
 
 /** How a parameter's data source picker names a dataset: a link names its data pool. */
 export function linkedSourceLabel(source: Pick<ScriptDataSource, 'name' | 'type' | 'pool_name'>): string {
+  if ((source.type || '').trim().toLowerCase() === 'live_table') return `${source.name} (live table)`
   return isLinkedDataset(source) ? `${source.name} (data pool ${source.pool_name || 'to choose again'})` : source.name
 }

@@ -69,7 +69,7 @@ it('lists pools and live tables in one name order, badged by kind, with counts a
   expect(names()).toEqual(['Alpha', 'alpha', 'beta accounts', 'Orders queue'])
   expect(rowOf('beta accounts')!.querySelector('.test-data-badge')!.textContent).toBe('Snapshot')
   expect(rowOf('beta accounts')!.textContent).toContain('1,240 rows · Used by 1 scenario')
-  expect(rowOf('Alpha')!.textContent).toContain('1 row · Not bound by a scenario')
+  expect(rowOf('Alpha')!.textContent).toContain('1 row · Not used by a script or scenario')
   expect(rowOf('alpha')!.querySelector('.test-data-badge')!.textContent).toBe('Live')
   expect(rowOf('alpha')!.textContent).toContain('Shared columns')
   expect(rowOf('alpha')!.querySelector('.test-data-chip')!.textContent).toBe('Quiesced')

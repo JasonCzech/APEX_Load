@@ -1,8 +1,31 @@
 # Live data tables at runtime
 
-Live tables are an explicit scenario binding mode. Existing `read_only` data-pool bindings keep their run snapshot behavior. By default, a live binding creates one shared runtime table per run and alias; all admitted groups and load generators use that table. Another run gets another table. Explicit [project scope](PROJECT_LIVE_TABLES.md) instead shares a durable project-owned instance across admitted runs. A value already copied into a VUser variable remains a snapshot until another table action reads it.
+A live table is either declared by a script (a `live_table` data source) or bound explicitly with `access_mode: "live"` on a scenario, execution plan entry or run. Existing `read_only` data-pool bindings keep their run snapshot behavior. By default, a live binding creates one shared runtime table per run and alias; all admitted groups and load generators use that table. Another run gets another table. Explicit [project scope](PROJECT_LIVE_TABLES.md) instead shares a durable project-owned instance across admitted runs. A value already copied into a VUser variable remains a snapshot until another table action reads it.
 
 This guide describes the implemented runtime contract. The generated [DSL action reference](DSL_ACTION_REFERENCE.md) and [API endpoint catalog](api-endpoint-catalog.json) provide the complete authoring and HTTP field references. Shared columns (`vts_columns` in the existing wire contract) is an independent native positional data model. Native authoring does not depend on LoadRunner or an external VTS server. See [LoadRunner VTS migration and import boundary](#loadrunner-vts-migration-and-import-boundary) for supported behavior and blocked source calls.
+
+## Declaring a live table in a script
+
+A script declares a live table as a data source of type `live_table`. The declaration names the data the table steps and `{{data.<name>.<column>}}` references read, and how the table is provided:
+
+```json
+{
+  "name": "work",
+  "type": "live_table",
+  "pool_id": "<seed data pool id>",
+  "pool_name": "Work queue",
+  "live_table": {
+    "scope": "run",
+    "selection": "lease",
+    "profile": "native_queue",
+    "end_mode": "discard"
+  }
+}
+```
+
+`scope: "run"` (the default) creates a table for each run, seeded from `pool_id` (`seed_policy: "current_at_start"`, the default) or empty with the source's `columns` (`seed_policy: "empty"`). `scope: "project"` links a [project live table](PROJECT_LIVE_TABLES.md) by `live_table.project_table_id`; only `selection`, `empty_policy`, `wait_ms` and `operation_timeout_ms` apply to it. The other `live_table` fields are the run binding's `live_options` described below, with the same defaults and limits. `original_seed` names a run, so a script cannot declare it; supply it with a run-level binding instead.
+
+When a test is created, each declaration becomes a run binding and is removed from the compiled script. An execution plan entry or run binding with the same name (compared case-insensitively) overrides the declaration. A run has one table per data name, so scripts in the same run that declare one name must declare it identically, and no other script of the run may hold its own dataset of that name; creation refuses the run otherwise, naming both scripts. The run starter, not the script author, authorizes saving a run's changes to a data pool; saving a script that newly declares `write_back` or `save_as_new` also requires permission to manage data pools, and a script that arrives by import or sync never switches either on.
 
 ## Binding and starting data
 
@@ -96,13 +119,13 @@ If a controller stops partway through durable finalization, recovery freezes the
 
 ## Replay and unmanaged execution
 
-The script editor’s debugger and replay controls offer an explicit live-table sandbox seed editor. The classic replay, debugger, unified replay and browser replay APIs accept bounded `live_table_seeds`; `engine.ReplayScript` accepts the equivalent `LiveTableSeeds` for isolated in-memory tables. These contain only alias, profile, columns, and rows. Every replay constructs fresh table identities and has no source-pool finalization capability. Seeds are session-only: switching script/project clears them, and saving replay profiles does not persist row values. Access uses current data-view and domain capability checks, and managed-secret values are rejected. This supports explicit `live_table` actions; an unseeded live action fails before execution. A replayed `live_table` event's `extractions` are the variables the step left under its `result_prefix` (status, revision, record ID and version, count and row values; never a lease token), scrubbed like any other extraction. The direct unmanaged engine/CLI execution path also rejects live-table actions without an admitted runtime. It never converts them to ordinary snapshot reads.
+The script editor’s debugger and replay controls offer an explicit live-table sandbox seed editor. The classic replay, debugger, unified replay and browser replay APIs accept bounded `live_table_seeds`; `engine.ReplayScript` accepts the equivalent `LiveTableSeeds` for isolated in-memory tables. These contain only alias, profile, columns, and rows. Every replay constructs fresh table identities and has no source-pool finalization capability. Seeds are session-only: switching script/project clears them, and saving replay profiles does not persist row values. A script that declares live tables needs no hand-made seed: each declaration the request does not seed becomes an isolated table with the declared columns, the active rows of its seed data pool up to 256 rows (values only), or the columns of its project live table with no rows; a hand-made seed of the same name wins and takes the declaration's selection and empty policy where it leaves them unset. Multi-VUser debug runs do not support live tables; use a script shakeout run. Access uses current data-view and domain capability checks, and managed-secret values are rejected. This supports explicit `live_table` actions; an unseeded live action fails before execution. A replayed `live_table` event's `extractions` are the variables the step left under its `result_prefix` (status, revision, record ID and version, count and row values; never a lease token), scrubbed like any other extraction. The direct unmanaged engine/CLI execution path also rejects live-table actions without an admitted runtime. It never converts them to ordinary snapshot reads.
 
-Scenario-level automatic iteration selection is a managed-run contract. A standalone script replay does not infer it from `{{data.alias.column}}` references; callers must provide an appropriate isolated replay workflow rather than attach a running test's table.
+A script that declares live tables replays against isolated copies derived from its declarations (see the replay workflow); a project live table's rows and a run's tables are never read. Scenario-level automatic iteration selection is a managed-run contract. A standalone script replay does not infer it from `{{data.alias.column}}` references; callers must provide an appropriate isolated replay workflow rather than attach a running test's table.
 
 ## Admission and operating limits
 
-Live tables use the `data.live_tables` domain capability and require an explicit `access_mode: "live"` binding. Existing domains retain their normal shared-data behavior. Distributed participants must advertise `live_tables_v1`; startup fails before committing work when a selected generator lacks it. Configure the existing wrapping-key provider (`APEXLOAD_WRAPPING_MASTER_KEY`, or the configured Key Vault/KMS provider) for durable recovery or retained pool output. Memory/discard mode can use an ephemeral key; its original seed cannot be reopened after that key is released or the controller restarts.
+Live tables use the `data.live_tables` domain capability and require an explicit `access_mode: "live"` binding or a script declaration. Scripts with declarations save and import while the capability is off; runs that need them are refused. Existing domains retain their normal shared-data behavior. Distributed participants must advertise `live_tables_v1`; startup fails before committing work when a selected generator lacks it. Configure the existing wrapping-key provider (`APEXLOAD_WRAPPING_MASTER_KEY`, or the configured Key Vault/KMS provider) for durable recovery or retained pool output. Memory/discard mode can use an ephemeral key; its original seed cannot be reopened after that key is released or the controller restarts.
 
 The initial controller limits are deliberately small:
 

@@ -894,7 +894,7 @@ func ReplayDataSourceWarnings(script *dsl.Script) []string {
 			}
 			continue
 		}
-		if source.IsDataPoolLink() {
+		if source.IsControllerSupplied() {
 			// Replay reads the linked data pool's rows when it starts; a link
 			// it cannot serve refuses the replay with its own message.
 			continue

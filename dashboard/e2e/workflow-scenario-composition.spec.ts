@@ -21,7 +21,7 @@ test('scenario composition combines group editing with a live preview', async ({
   const preview = page.locator('.scenario-builder-preview .scenario-model-preview-panel')
   const sections = page.getByRole('tablist', { name: 'Run settings sections' })
   await expect(page.getByRole('combobox', { name: 'Scenario Mode' })).toHaveCount(0)
-  await expect(sections.getByRole('tab')).toHaveText(['Target load', 'Ramp pattern', 'Run phases', 'Advanced settings', 'Runtime settings', 'Controller/generator'])
+  await expect(sections.getByRole('tab')).toHaveText(['Target load', 'Ramp pattern', 'Run phases', 'Advanced settings', 'Runtime settings', 'Monitoring', 'Controller/generator'])
   const tabTops = await sections.getByRole('tab').evaluateAll(tabs => tabs.map(tab => Math.round(tab.getBoundingClientRect().top)))
   expect(new Set(tabTops).size).toBe(1)
   await expect(control.getByText('Group load & timeline')).toBeVisible()
@@ -87,7 +87,7 @@ test('guided stepped ramp keeps its pattern editor within the four scenario tabs
   await steps.getByRole('button', { name: /^Run settings/ }).click()
 
   const tabs = page.getByRole('tablist', { name: 'Run settings sections' })
-  await expect(tabs.getByRole('tab')).toHaveText(['Target load', 'Ramp pattern', 'Run phases', 'Advanced settings', 'Runtime settings', 'Controller/generator'])
+  await expect(tabs.getByRole('tab')).toHaveText(['Target load', 'Ramp pattern', 'Run phases', 'Advanced settings', 'Runtime settings', 'Monitoring', 'Controller/generator'])
   await expect(page.getByLabel('Ending load level')).toBeVisible()
   await tabs.getByRole('tab', { name: 'Ramp pattern' }).click()
   await expect(page.getByRole('heading', { name: 'Create equal steps' })).toBeVisible()
