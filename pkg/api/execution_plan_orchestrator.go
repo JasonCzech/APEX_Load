@@ -1594,11 +1594,15 @@ func (tr *TestRunner) enqueueExecutionPlanTestAdvanceRetryWithTerm(testID, termi
 			}
 			tr.mu.RLock()
 			test := tr.tests[testID]
+			var snap *ManagedTest
+			if test != nil {
+				snap = &ManagedTest{ID: test.ID, Error: test.Error}
+			}
 			tr.mu.RUnlock()
-			if test == nil {
+			if snap == nil {
 				return
 			}
-			if err := tr.advanceExecutionPlanForTestWithTerm(test, terminalStatus, leaseTerm); err == nil {
+			if err := tr.advanceExecutionPlanForTestWithTerm(snap, terminalStatus, leaseTerm); err == nil {
 				return
 			} else {
 				slog.Warn("execution-plan terminal transition retry failed", "test_id", testID, "status", terminalStatus, "error", err)

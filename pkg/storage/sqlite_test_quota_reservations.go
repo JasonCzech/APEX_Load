@@ -72,6 +72,10 @@ type TestStartGrantInput struct {
 	WindowStartAt            time.Time
 	WindowEndAt              *time.Time
 	GlobalMaxConcurrentTests int
+	PersistStartMetadata     bool
+	StartAuthorization       any
+	StartedBySubject         string
+	StartedByDisplayName     string
 }
 
 const testQuotaReservationSelect = `SELECT test_id, project_id, COALESCE(execution_slot, 0), state,
@@ -227,22 +231,22 @@ func (s *SQLiteStore) IssueTestStartGrantIfLeaseHeld(ctx context.Context, primar
 	// Lock Rank 7 (tests row).
 	testQuery := `SELECT COALESCE(ref_key, ''), project_id, start_time, UPPER(TRIM(COALESCE(status, ''))),
 		COALESCE(execution_slot, 0), COALESCE(execution_generation, 0), COALESCE(placement_state, 'unbound'),
-		COALESCE(grant_slot, 0), COALESCE(grant_id, ''), COALESCE(assignment_json, '')
+		COALESCE(grant_slot, 0), COALESCE(grant_id, ''), COALESCE(assignment_json, ''), COALESCE(execution_plan_approval_json, '')
 		FROM tests WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		testQuery += ` FOR UPDATE`
 	}
 	var (
-		refKey, durableProjectID, status, placementState, grantID, assignJSON string
-		startTime                                                             time.Time
-		execSlot                                                              int
-		execGen                                                               uint64
-		grantSlot                                                             int
+		refKey, durableProjectID, status, placementState, grantID, assignJSON, approvalJSON string
+		startTime                                                                           time.Time
+		execSlot                                                                            int
+		execGen                                                                             uint64
+		grantSlot                                                                           int
 	)
 	if err := tx.QueryRowContext(ctx, testQuery, input.TestID).Scan(
 		&refKey, &durableProjectID, &startTime, &status,
 		&execSlot, &execGen, &placementState,
-		&grantSlot, &grantID, &assignJSON,
+		&grantSlot, &grantID, &assignJSON, &approvalJSON,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return true, nil, fmt.Errorf("test %q not found: %w", input.TestID, sql.ErrNoRows)
@@ -277,7 +281,8 @@ func (s *SQLiteStore) IssueTestStartGrantIfLeaseHeld(ctx context.Context, primar
 		return true, nil, fmt.Errorf("%w: bound_idle test %q is pinned to slot %d, not slot %d", ErrTestGrantConflict, input.TestID, execSlot, input.TargetSlot)
 	}
 
-	if err := checkProjectAndGlobalQuotaTx(ctx, tx, s.db.dialect, settings, projectID, input.PoolID, input.ReservedVUsers, input.GlobalMaxConcurrentTests, input.TestID, false); err != nil {
+	bypassProjectVUserQuota := executionPlanApprovalAllowsQuotaBurst(approvalJSON, input.ReservedVUsers)
+	if err := checkProjectAndGlobalQuotaTx(ctx, tx, s.db.dialect, settings, projectID, input.PoolID, input.ReservedVUsers, input.GlobalMaxConcurrentTests, input.TestID, false, bypassProjectVUserQuota); err != nil {
 		return true, nil, err
 	}
 
@@ -291,18 +296,42 @@ func (s *SQLiteStore) IssueTestStartGrantIfLeaseHeld(ctx context.Context, primar
 		windowEnd = &t
 	}
 
-	if _, err := tx.ExecContext(ctx, `UPDATE tests
-		SET placement_state = 'granted',
-			intended_slot = ?,
-			grant_slot = ?,
-			grant_owner_id = ?,
-			grant_generation = ?,
-			grant_id = ?,
-			reserved_vusers = ?
-		WHERE id = ?`,
-		input.TargetSlot, input.TargetSlot, input.GrantOwnerID, int64(input.GrantGeneration), input.GrantID, input.ReservedVUsers, input.TestID,
-	); err != nil {
-		return true, nil, fmt.Errorf("stamp test start grant: %w", err)
+	if input.PersistStartMetadata {
+		startAuthJSON, err := marshalTestField("start_authorization_json", input.StartAuthorization)
+		if err != nil {
+			return true, nil, fmt.Errorf("marshal start authorization for grant: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tests
+			SET placement_state = 'granted',
+				intended_slot = ?,
+				grant_slot = ?,
+				grant_owner_id = ?,
+				grant_generation = ?,
+				grant_id = ?,
+				reserved_vusers = ?,
+				start_authorization_json = ?,
+				started_by_subject = ?,
+				started_by_display_name = ?
+			WHERE id = ?`,
+			input.TargetSlot, input.TargetSlot, input.GrantOwnerID, int64(input.GrantGeneration), input.GrantID, input.ReservedVUsers,
+			startAuthJSON, input.StartedBySubject, input.StartedByDisplayName, input.TestID,
+		); err != nil {
+			return true, nil, fmt.Errorf("stamp test start grant and metadata: %w", err)
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `UPDATE tests
+			SET placement_state = 'granted',
+				intended_slot = ?,
+				grant_slot = ?,
+				grant_owner_id = ?,
+				grant_generation = ?,
+				grant_id = ?,
+				reserved_vusers = ?
+			WHERE id = ?`,
+			input.TargetSlot, input.TargetSlot, input.GrantOwnerID, int64(input.GrantGeneration), input.GrantID, input.ReservedVUsers, input.TestID,
+		); err != nil {
+			return true, nil, fmt.Errorf("stamp test start grant: %w", err)
+		}
 	}
 
 	// Grant starts with execution_slot = 0 on test_quota_reservations when unbound,
@@ -580,14 +609,14 @@ func (s *SQLiteStore) ResizeTestQuotaReservationIfLeaseHeld(ctx context.Context,
 		return true, nil, err
 	}
 
-	testQuery := `SELECT COALESCE(placement_state, 'unbound') FROM tests WHERE id = ?`
+	testQuery := `SELECT COALESCE(placement_state, 'unbound'), COALESCE(execution_plan_approval_json, '') FROM tests WHERE id = ?`
 	resQuery := testQuotaReservationSelect + ` WHERE test_id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		testQuery += ` FOR UPDATE`
 		resQuery += ` FOR UPDATE`
 	}
-	var placementState string
-	if err := tx.QueryRowContext(ctx, testQuery, testID).Scan(&placementState); err != nil {
+	var placementState, approvalJSON string
+	if err := tx.QueryRowContext(ctx, testQuery, testID).Scan(&placementState, &approvalJSON); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return true, nil, fmt.Errorf("%w: test %q", ErrTestQuotaReservationNotFound, testID)
 		}
@@ -607,7 +636,8 @@ func (s *SQLiteStore) ResizeTestQuotaReservationIfLeaseHeld(ctx context.Context,
 	targetVUsers := max(res.ReservedVUsers, newReservedVUsers)
 	if targetVUsers > res.ReservedVUsers {
 		delta := targetVUsers - res.ReservedVUsers
-		if err := checkProjectAndGlobalQuotaTx(ctx, tx, s.db.dialect, settings, projectID, res.PoolID, delta, 0, testID, true); err != nil {
+		bypassProjectVUserQuota := executionPlanApprovalAllowsQuotaBurst(approvalJSON, targetVUsers)
+		if err := checkProjectAndGlobalQuotaTx(ctx, tx, s.db.dialect, settings, projectID, res.PoolID, delta, 0, testID, true, bypassProjectVUserQuota); err != nil {
 			return true, nil, err
 		}
 	}
@@ -793,7 +823,48 @@ func lockProjectSettingsForQuotaTx(ctx context.Context, tx *storeTx, dialect sto
 	return settings, nil
 }
 
-func checkProjectAndGlobalQuotaTx(ctx context.Context, tx *storeTx, dialect storeDialect, settings ProjectSettings, projectID, poolID string, additionalVUsers, globalMaxConcurrentTests int, selfTestID string, skipConcurrencyCheck bool) error {
+type executionPlanApprovalQuotaSnapshot struct {
+	ID                 string `json:"id"`
+	PlanID             string `json:"plan_id"`
+	PlanContentHash    string `json:"plan_content_hash"`
+	Policy             string `json:"policy"`
+	Status             string `json:"status"`
+	ApprovedPeakVUsers int    `json:"approved_peak_vusers"`
+}
+
+func executionPlanApprovalAllowsQuotaBurst(rawApprovalJSON string, requestedVUsers int) bool {
+	trimmed := strings.TrimSpace(rawApprovalJSON)
+	if trimmed == "" || trimmed == "null" {
+		return false
+	}
+	var snap executionPlanApprovalQuotaSnapshot
+	if err := json.Unmarshal([]byte(trimmed), &snap); err != nil {
+		return false
+	}
+	return snap.ID != "" &&
+		snap.PlanID != "" &&
+		snap.PlanContentHash != "" &&
+		snap.Policy == "quota_burst" &&
+		snap.Status == "approved" &&
+		snap.ApprovedPeakVUsers > 0 &&
+		requestedVUsers <= snap.ApprovedPeakVUsers
+}
+
+func executionPlanApprovalValueAllowsQuotaBurst(value any, requestedVUsers int) bool {
+	if value == nil {
+		return false
+	}
+	if s, ok := value.(string); ok {
+		return executionPlanApprovalAllowsQuotaBurst(s, requestedVUsers)
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return false
+	}
+	return executionPlanApprovalAllowsQuotaBurst(string(encoded), requestedVUsers)
+}
+
+func checkProjectAndGlobalQuotaTx(ctx context.Context, tx *storeTx, dialect storeDialect, settings ProjectSettings, projectID, poolID string, additionalVUsers, globalMaxConcurrentTests int, selfTestID string, skipConcurrencyCheck, bypassProjectVUserQuota bool) error {
 	if !skipConcurrencyCheck && globalMaxConcurrentTests > 0 {
 		var globalCount int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM test_quota_reservations WHERE test_id <> ?`, selfTestID).Scan(&globalCount); err != nil {
@@ -858,7 +929,7 @@ func checkProjectAndGlobalQuotaTx(ctx context.Context, tx *storeTx, dialect stor
 			Reason: fmt.Sprintf("project %q concurrent test limit (%d) reached", projectID, settings.MaxConcurrentTests),
 		}
 	}
-	if settings.MaxVUsers > 0 && projectVUsers+additionalVUsers > settings.MaxVUsers {
+	if !bypassProjectVUserQuota && settings.MaxVUsers > 0 && projectVUsers+additionalVUsers > settings.MaxVUsers {
 		return &TestQuotaExceededError{
 			Scope:  "project_vusers",
 			Reason: fmt.Sprintf("project %q VUser limit (%d) exceeded (current %d + additional %d)", projectID, settings.MaxVUsers, projectVUsers, additionalVUsers),

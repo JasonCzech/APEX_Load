@@ -238,17 +238,12 @@ func (s *wp32MemorySlotStore) ListFleetPoolMembers(poolID string) ([]*storage.Fl
 
 func setupWP32MemoryCluster(t *testing.T) (*wp32MemorySlotStore, *wp24TestNode, *wp24TestNode) {
 	t.Helper()
-	base, keyPath, _, _, primary, _ := setupWP24PrimaryAndStandby(t)
-	worker := startWP24ControllerNode(t, base, "ctrl-worker-1", keyPath)
+	wstore := newWP32MemorySlotStore(newMultiSlotMemoryLeaseStore(t, "wp32.db"))
+	keyPath, _, _, primary, _ := setupWP24PrimaryAndStandbyWithStore(t, wstore, nil)
+	worker := startWP24ControllerNode(t, wstore, "ctrl-worker-1", keyPath)
 	acquireAndAwaitWP24Slot(t, worker, 1)
 	if err := worker.srv.registerControllerInstanceOnce(context.Background()); err != nil {
 		t.Fatalf("register worker: %v", err)
-	}
-	wstore := newWP32MemorySlotStore(base)
-	for _, srv := range []*Server{primary.srv, worker.srv} {
-		srv.store = wstore
-		srv.runner.testStore = wstore
-		srv.runner.fleetStore = wstore
 	}
 	return wstore, primary, worker
 }

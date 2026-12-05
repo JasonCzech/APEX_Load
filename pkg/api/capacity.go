@@ -72,7 +72,7 @@ func testReservesRuntimeCapacity(test *ManagedTest) bool {
 		}
 	default:
 	}
-	return !isTerminalTestStatus(test.Status) && managedTestEffectivePlacementState(test) == "granted"
+	return !isTerminalTestStatus(test.Status) && (managedTestEffectivePlacementState(test) == "granted" || test.inFlightGrantReservationVUsers > 0)
 }
 
 func testHasShakeoutAdmissionReservation(test *ManagedTest) bool {

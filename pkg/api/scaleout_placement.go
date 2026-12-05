@@ -301,6 +301,7 @@ func (tr *TestRunner) resolveTestSlotConstraint(id string) (*int, error) {
 		return nil, nil
 	}
 	executionSlot := test.executionSlot
+	grantSlot := test.grantSlot
 	durableExecGen := test.durableExecutionGeneration
 	placementState := managedTestEffectivePlacementState(test)
 	hasProjectLive := managedTestHasProjectLiveTables(test)
@@ -321,8 +322,13 @@ func (tr *TestRunner) resolveTestSlotConstraint(id string) (*int, error) {
 		return nil
 	}
 
-	if placementState == "bound_idle" || (durableExecGen > 0 && executionSlot >= 0) {
-		if err := pinTo(executionSlot, fmt.Sprintf("bound_idle affinity to slot %d", executionSlot)); err != nil {
+	if placementState == "granted" && grantSlot >= 0 {
+		if err := pinTo(grantSlot, fmt.Sprintf("granted placement on slot %d", grantSlot)); err != nil {
+			return nil, err
+		}
+	}
+	if placementState == "bound_idle" || placementState == "in_window" || (durableExecGen > 0 && executionSlot >= 0) {
+		if err := pinTo(executionSlot, fmt.Sprintf("%s affinity to slot %d", firstNonEmpty(placementState, "bound"), executionSlot)); err != nil {
 			return nil, err
 		}
 	}

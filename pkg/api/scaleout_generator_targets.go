@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -521,19 +522,7 @@ func (s *Server) rebindIdleFleetPoolSlot(r *http.Request, poolID string, oldSlot
 	if termErr != nil {
 		return 0, termErr
 	}
-	hasLiveTables := func(projectID string) (bool, error) {
-		liveStore, ok := s.store.(interface {
-			ListProjectLiveTables(ctx context.Context, project string) ([]storage.ProjectLiveTableDefinition, error)
-		})
-		if !ok || liveStore == nil {
-			return false, nil
-		}
-		defs, err := liveStore.ListProjectLiveTables(r.Context(), projectID)
-		if err != nil {
-			return false, err
-		}
-		return len(defs) > 0, nil
-	}
+	hasLiveTables := s.projectLiveTablesChecker(r.Context())
 	var held bool
 	err := s.runner.trackDurableWrite(func() error {
 		var rebindErr error
@@ -541,28 +530,163 @@ func (s *Server) rebindIdleFleetPoolSlot(r *http.Request, poolID string, oldSlot
 		return rebindErr
 	})
 	if err != nil {
-		switch {
-		case errors.Is(err, storage.ErrFleetPoolRebindTargetSlotActive),
-			errors.Is(err, storage.ErrFleetPoolRebindPoolBusy),
-			errors.Is(err, storage.ErrFleetPoolRebindLiveTablesRequirePrimary):
-			return http.StatusConflict, err
-		default:
-			return http.StatusInternalServerError, err
-		}
+		return classifyFleetPoolRebindError(err)
 	}
 	if !held {
 		return 0, errNotExecutionLeader
 	}
+	s.dropTargetsFromOldSlotAfterRebind(r.Context(), poolID, oldSlot, oldTargetID, newSlot)
+	return http.StatusOK, nil
+}
+
+func (s *Server) updateAndRebindIdleFleetPoolSlot(r *http.Request, pool *storage.FleetPool, expectedUpdatedAt time.Time, oldSlot int, oldTargetID string, replaceMembers bool, members []*storage.FleetPoolMember) (int, error) {
+	if s == nil || s.runner == nil || s.store == nil {
+		return http.StatusServiceUnavailable, errors.New("controller storage unavailable")
+	}
+	if !s.scaleOutEnabled {
+		return http.StatusBadRequest, errors.New("rebound fleet pool slot requires controller scale-out mode")
+	}
+	rebindStore, ok := s.store.(interface {
+		UpdateFleetPoolAndRebindSlotIfLeaseHeld(ctx context.Context, targetSlot int, pool *storage.FleetPool, members []*storage.FleetPoolMember, replaceMembers bool, expectedUpdatedAt time.Time, hasProjectLiveTables func(projectID string) (bool, error), primaryOwnerID string, primaryGeneration uint64) (bool, bool, error)
+	})
+	if !ok || rebindStore == nil {
+		return http.StatusNotImplemented, errors.New("atomic fleet pool slot rebinding is not supported by this storage backend")
+	}
+	if pool.ExecutionSlot >= 1 {
+		target := s.resolveTargetForSlot(r.Context(), pool.ExecutionSlot, false, false, true)
+		if !target.Unavailable && !target.Local && strings.TrimSpace(target.PeerAddr) != "" {
+			var inv slotInventoryResponse
+			status, peerErr := s.postInternalPeerCommand(r.Context(), pool.ExecutionSlot, "slot-inventory", struct{}{}, &inv, internalCommandMaxBodyBytes)
+			if peerErr == nil && status == http.StatusOK && inv.CapacitySweepActive {
+				return http.StatusConflict, fmt.Errorf("target slot %d has an active capacity takeover sweep; retry after sweep finishes", pool.ExecutionSlot)
+			}
+		}
+	}
+	term, termErr := s.runner.captureExecutionLeaseTerm()
+	if termErr != nil {
+		return 0, termErr
+	}
+	hasLiveTables := s.projectLiveTablesChecker(r.Context())
+	var (
+		held    bool
+		updated bool
+	)
+	err := s.runner.trackDurableWrite(func() error {
+		var rebindErr error
+		held, updated, rebindErr = rebindStore.UpdateFleetPoolAndRebindSlotIfLeaseHeld(
+			r.Context(), pool.ExecutionSlot, pool, members, replaceMembers, expectedUpdatedAt, hasLiveTables, term.ownerID, term.generation,
+		)
+		return rebindErr
+	})
+	if err != nil {
+		return classifyFleetPoolRebindError(err)
+	}
+	if !held {
+		return 0, errNotExecutionLeader
+	}
+	if !updated {
+		return http.StatusConflict, errors.New("fleet pool changed while the update was in flight; reload and retry")
+	}
+	s.dropTargetsFromOldSlotAfterRebind(r.Context(), pool.ID, oldSlot, oldTargetID, pool.ExecutionSlot)
+	return http.StatusOK, nil
+}
+
+func (s *Server) projectLiveTablesChecker(ctx context.Context) func(string) (bool, error) {
+	return func(projectID string) (bool, error) {
+		liveStore, ok := s.store.(interface {
+			ListProjectLiveTables(ctx context.Context, project string) ([]storage.ProjectLiveTableDefinition, error)
+		})
+		if !ok || liveStore == nil {
+			return false, nil
+		}
+		defs, err := liveStore.ListProjectLiveTables(ctx, projectID)
+		if err != nil {
+			return false, err
+		}
+		return len(defs) > 0, nil
+	}
+}
+
+func classifyFleetPoolRebindError(err error) (int, error) {
+	switch {
+	case errors.Is(err, storage.ErrFleetPoolRebindTargetSlotActive),
+		errors.Is(err, storage.ErrFleetPoolRebindPoolBusy),
+		errors.Is(err, storage.ErrFleetPoolRebindLiveTablesRequirePrimary):
+		return http.StatusConflict, err
+	case errors.Is(err, storage.ErrGeneratorAlreadyInPool),
+		errors.Is(err, storage.ErrFleetPoolHasActiveProvisioning),
+		errors.Is(err, storage.ErrFleetPoolPlacementChanged),
+		errors.Is(err, storage.ErrFleetPoolHasLiveCapacity):
+		return http.StatusConflict, err
+	default:
+		return http.StatusInternalServerError, err
+	}
+}
+
+func (s *Server) dropTargetsFromOldSlotAfterRebind(ctx context.Context, poolID string, oldSlot int, oldTargetID string, newSlot int) {
+	if s == nil {
+		return
+	}
 	dropReq := dropPoolTargetsRequest{PoolID: poolID, ExecutionTargetID: oldTargetID}
 	if oldSlot == 0 {
 		s.dropPoolTargetsForCurrentSlot(dropReq)
-	} else {
-		_, _ = s.postInternalPeerCommand(r.Context(), oldSlot, "drop-pool-targets", dropReq, nil, internalCommandMaxBodyBytes)
+	} else if oldSlot >= 1 {
+		target := s.resolveTargetForSlot(ctx, oldSlot, false, false, true)
+		if !target.Unavailable && !target.Local && strings.TrimSpace(target.PeerAddr) != "" {
+			status, peerErr := s.postInternalPeerCommand(ctx, oldSlot, "drop-pool-targets", dropReq, nil, internalCommandMaxBodyBytes)
+			if peerErr != nil || status >= http.StatusBadRequest {
+				if s.runner != nil {
+					retryKey := "drop-pool-targets:" + poolID + ":" + oldTargetID + ":" + strconv.Itoa(oldSlot)
+					s.runner.enqueueTerminalRetry(retryKey, "drop rebound pool targets on source slot", func() error {
+						latest := s.resolveTargetForSlot(context.Background(), oldSlot, false, false, true)
+						if latest.Unavailable || latest.Local || strings.TrimSpace(latest.PeerAddr) == "" {
+							return nil
+						}
+						rCtx, cancel := context.WithTimeout(context.Background(), forwardedPeerWriteMinWindow)
+						defer cancel()
+						rStatus, rErr := s.postInternalPeerCommand(rCtx, oldSlot, "drop-pool-targets", dropReq, nil, internalCommandMaxBodyBytes)
+						if rErr != nil {
+							return rErr
+						}
+						if rStatus >= http.StatusBadRequest {
+							return fmt.Errorf("drop-pool-targets slot %d returned status %d", oldSlot, rStatus)
+						}
+						return nil
+					})
+				}
+			}
+		}
 	}
 	if newSlot == 0 {
 		_ = s.bindAndValidateSlotGeneratorTargets(0)
 	}
-	return http.StatusOK, nil
+}
+
+type setGeneratorDrainStateRequest struct {
+	Target     string `json:"target"`
+	DrainState string `json:"drain_state"`
+}
+
+func (s *Server) handleInternalSetGeneratorDrainState(w http.ResponseWriter, r *http.Request) {
+	if s == nil || s.runner == nil || !s.runner.holdsExecutionLeadership() {
+		writeNotExecutionLeader(w, "", errNotExecutionLeader)
+		return
+	}
+	var req setGeneratorDrainStateRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	req.Target = strings.TrimSpace(req.Target)
+	req.DrainState = strings.TrimSpace(req.DrainState)
+	if req.Target == "" {
+		writeError(w, http.StatusBadRequest, "target is required")
+		return
+	}
+	if req.DrainState == "" {
+		req.DrainState = "draining"
+	}
+	s.bestEffortDrainGeneratorState(req.Target, req.DrainState)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) dropPoolTargetsForCurrentSlot(req dropPoolTargetsRequest) {

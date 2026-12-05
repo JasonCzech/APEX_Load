@@ -289,7 +289,7 @@ func reservedRuntimeCapacityVUsers(test *ManagedTest) int {
 	if test == nil {
 		return 0
 	}
-	return max(managedTestCapacityVUsers(test), test.reservedVUsers)
+	return max(managedTestCapacityVUsers(test), max(test.reservedVUsers, test.inFlightGrantReservationVUsers))
 }
 
 func launchGroupPeakVUsers(groups []launchGroupCapacity) int {

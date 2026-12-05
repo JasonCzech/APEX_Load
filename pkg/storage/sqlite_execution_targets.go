@@ -214,15 +214,16 @@ func (s *SQLiteStore) UpdateExecutionTargetIfUnchanged(target *ExecutionTarget, 
 	var current time.Time
 	var currentRaw, currentKind, currentCloudConnectionID, currentClusterConnectionID, currentRegion string
 	var currentConnectivityMode, currentStandingOwner, currentBurstOwner, currentArchiveMode string
+	var currentExecutionSlot int
 	var currentSpecJSON, currentRuntimeProfilesJSON string
 	if err := tx.QueryRow(`SELECT updated_at, CAST(updated_at AS TEXT), kind,
 		COALESCE(cloud_connection_id, ''), COALESCE(cluster_connection_id, ''), COALESCE(region, ''),
 		COALESCE(connectivity_mode, 'direct'), COALESCE(standing_owner, 'apex'),
 		COALESCE(burst_owner, 'disabled'), COALESCE(archive_mode, 'controller_pull'),
-		COALESCE(spec_json, '{}'), COALESCE(runtime_profiles_json, '[]')
+		COALESCE(execution_slot, 0), COALESCE(spec_json, '{}'), COALESCE(runtime_profiles_json, '[]')
 		FROM execution_targets WHERE id = ?`, target.ID).Scan(&current, &currentRaw, &currentKind,
 		&currentCloudConnectionID, &currentClusterConnectionID, &currentRegion, &currentConnectivityMode,
-		&currentStandingOwner, &currentBurstOwner, &currentArchiveMode, &currentSpecJSON,
+		&currentStandingOwner, &currentBurstOwner, &currentArchiveMode, &currentExecutionSlot, &currentSpecJSON,
 		&currentRuntimeProfilesJSON); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
@@ -240,6 +241,7 @@ func (s *SQLiteStore) UpdateExecutionTargetIfUnchanged(target *ExecutionTarget, 
 		currentStandingOwner != target.StandingOwner ||
 		currentBurstOwner != target.BurstOwner ||
 		currentArchiveMode != target.ArchiveMode ||
+		currentExecutionSlot != target.ExecutionSlot ||
 		currentSpecJSON != specJSON ||
 		currentRuntimeProfilesJSON != runtimeProfilesJSON
 	if placementChanged {
@@ -247,8 +249,9 @@ func (s *SQLiteStore) UpdateExecutionTargetIfUnchanged(target *ExecutionTarget, 
 		if err := tx.QueryRow(`SELECT
 			(SELECT COUNT(*) FROM fleet_pools WHERE execution_target_id = ?) +
 			(SELECT COUNT(*) FROM domain_deployment_targets WHERE default_execution_target_id = ?) +
-			(SELECT COUNT(*) FROM domain_execution_target_allowlist WHERE execution_target_id = ?)`,
-			target.ID, target.ID, target.ID).Scan(&references); err != nil {
+			(SELECT COUNT(*) FROM domain_execution_target_allowlist WHERE execution_target_id = ?) +
+			(SELECT COUNT(*) FROM capacity_instance_intents WHERE execution_target_id = ? AND state <> ?)`,
+			target.ID, target.ID, target.ID, target.ID, CapacityIntentTerminated).Scan(&references); err != nil {
 			return false, err
 		}
 		if references > 0 {
@@ -261,12 +264,12 @@ func (s *SQLiteStore) UpdateExecutionTargetIfUnchanged(target *ExecutionTarget, 
 	target.UpdatedAt = localVersionTimestamp()
 	result, err := tx.Exec(`UPDATE execution_targets SET name = ?, description = ?, kind = ?,
 		cloud_connection_id = ?, cluster_connection_id = ?, region = ?, connectivity_mode = ?,
-		standing_owner = ?, burst_owner = ?, archive_mode = ?, reverse_token_hash = ?, reverse_token_expires_at = ?,
+		standing_owner = ?, burst_owner = ?, archive_mode = ?, execution_slot = ?, reverse_token_hash = ?, reverse_token_expires_at = ?,
 		reverse_previous_token_hash = ?, reverse_previous_token_valid_until = ?, spec_json = ?, runtime_profiles_json = ?,
 		capabilities_json = ?, status = ?, labels_json = ?, updated_at = ?
 		WHERE id = ? AND CAST(updated_at AS TEXT) = ?`, target.Name, target.Description, target.Kind,
 		nullableString(target.CloudConnectionID), nullableString(target.ClusterConnectionID), target.Region,
-		target.ConnectivityMode, target.StandingOwner, target.BurstOwner, target.ArchiveMode, target.EnrollmentTokenHash,
+		target.ConnectivityMode, target.StandingOwner, target.BurstOwner, target.ArchiveMode, target.ExecutionSlot, target.EnrollmentTokenHash,
 		executionTargetTimeString(target.EnrollmentTokenExpiresAt), target.PreviousEnrollmentTokenHash,
 		executionTargetTimeString(target.PreviousEnrollmentTokenValidUntil), specJSON,
 		runtimeProfilesJSON, marshalJSONOrDefault(target.Capabilities, "{}"),

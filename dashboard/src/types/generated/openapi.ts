@@ -50464,6 +50464,12 @@ export interface operations {
                   "shortfall_generators": number;
                   "total_vusers": number;
                 }) | null;
+                "grant_start_options"?: ({
+                  "grant_id"?: string;
+                  "override_capacity_shortfall"?: boolean;
+                  "override_script_shakeout_error"?: boolean;
+                  "skip_launch_window_preflight"?: boolean;
+                }) | null;
                 "script_shakeout"?: ({
                   "approved_at": string;
                   "approved_by_display_name"?: string;
@@ -64753,6 +64759,12 @@ export interface operations {
                 "recommended_generators": number;
                 "shortfall_generators": number;
                 "total_vusers": number;
+              }) | null;
+              "grant_start_options"?: ({
+                "grant_id"?: string;
+                "override_capacity_shortfall"?: boolean;
+                "override_script_shakeout_error"?: boolean;
+                "skip_launch_window_preflight"?: boolean;
               }) | null;
               "script_shakeout"?: ({
                 "approved_at": string;
@@ -96326,6 +96338,12 @@ export interface operations {
                   "shortfall_generators": number;
                   "total_vusers": number;
                 }) | null;
+                "grant_start_options"?: ({
+                  "grant_id"?: string;
+                  "override_capacity_shortfall"?: boolean;
+                  "override_script_shakeout_error"?: boolean;
+                  "skip_launch_window_preflight"?: boolean;
+                }) | null;
                 "script_shakeout"?: ({
                   "approved_at": string;
                   "approved_by_display_name"?: string;
@@ -123828,6 +123846,12 @@ export interface operations {
                 "shortfall_generators": number;
                 "total_vusers": number;
               }) | null;
+              "grant_start_options"?: ({
+                "grant_id"?: string;
+                "override_capacity_shortfall"?: boolean;
+                "override_script_shakeout_error"?: boolean;
+                "skip_launch_window_preflight"?: boolean;
+              }) | null;
               "script_shakeout"?: ({
                 "approved_at": string;
                 "approved_by_display_name"?: string;
@@ -133691,6 +133715,12 @@ export interface operations {
                   "recommended_generators": number;
                   "shortfall_generators": number;
                   "total_vusers": number;
+                }) | null;
+                "grant_start_options"?: ({
+                  "grant_id"?: string;
+                  "override_capacity_shortfall"?: boolean;
+                  "override_script_shakeout_error"?: boolean;
+                  "skip_launch_window_preflight"?: boolean;
                 }) | null;
                 "script_shakeout"?: ({
                   "approved_at": string;
@@ -156803,6 +156833,12 @@ export interface operations {
                 "shortfall_generators": number;
                 "total_vusers": number;
               }) | null;
+              "grant_start_options"?: ({
+                "grant_id"?: string;
+                "override_capacity_shortfall"?: boolean;
+                "override_script_shakeout_error"?: boolean;
+                "skip_launch_window_preflight"?: boolean;
+              }) | null;
               "script_shakeout"?: ({
                 "approved_at": string;
                 "approved_by_display_name"?: string;
@@ -175477,6 +175513,12 @@ export interface operations {
                   "shortfall_generators": number;
                   "total_vusers": number;
                 }) | null;
+                "grant_start_options"?: ({
+                  "grant_id"?: string;
+                  "override_capacity_shortfall"?: boolean;
+                  "override_script_shakeout_error"?: boolean;
+                  "skip_launch_window_preflight"?: boolean;
+                }) | null;
                 "script_shakeout"?: ({
                   "approved_at": string;
                   "approved_by_display_name"?: string;
@@ -178426,6 +178468,12 @@ export interface operations {
                   "recommended_generators": number;
                   "shortfall_generators": number;
                   "total_vusers": number;
+                }) | null;
+                "grant_start_options"?: ({
+                  "grant_id"?: string;
+                  "override_capacity_shortfall"?: boolean;
+                  "override_script_shakeout_error"?: boolean;
+                  "skip_launch_window_preflight"?: boolean;
                 }) | null;
                 "script_shakeout"?: ({
                   "approved_at": string;
@@ -181377,6 +181425,12 @@ export interface operations {
                   "shortfall_generators": number;
                   "total_vusers": number;
                 }) | null;
+                "grant_start_options"?: ({
+                  "grant_id"?: string;
+                  "override_capacity_shortfall"?: boolean;
+                  "override_script_shakeout_error"?: boolean;
+                  "skip_launch_window_preflight"?: boolean;
+                }) | null;
                 "script_shakeout"?: ({
                   "approved_at": string;
                   "approved_by_display_name"?: string;
@@ -184327,6 +184381,12 @@ export interface operations {
                   "shortfall_generators": number;
                   "total_vusers": number;
                 }) | null;
+                "grant_start_options"?: ({
+                  "grant_id"?: string;
+                  "override_capacity_shortfall"?: boolean;
+                  "override_script_shakeout_error"?: boolean;
+                  "skip_launch_window_preflight"?: boolean;
+                }) | null;
                 "script_shakeout"?: ({
                   "approved_at": string;
                   "approved_by_display_name"?: string;
@@ -187276,6 +187336,12 @@ export interface operations {
                   "recommended_generators": number;
                   "shortfall_generators": number;
                   "total_vusers": number;
+                }) | null;
+                "grant_start_options"?: ({
+                  "grant_id"?: string;
+                  "override_capacity_shortfall"?: boolean;
+                  "override_script_shakeout_error"?: boolean;
+                  "skip_launch_window_preflight"?: boolean;
                 }) | null;
                 "script_shakeout"?: ({
                   "approved_at": string;
@@ -197599,6 +197665,12 @@ export interface operations {
                 "recommended_generators": number;
                 "shortfall_generators": number;
                 "total_vusers": number;
+              }) | null;
+              "grant_start_options"?: ({
+                "grant_id"?: string;
+                "override_capacity_shortfall"?: boolean;
+                "override_script_shakeout_error"?: boolean;
+                "skip_launch_window_preflight"?: boolean;
               }) | null;
               "script_shakeout"?: ({
                 "approved_at": string;
@@ -238784,6 +238856,12 @@ export interface operations {
                 "recommended_generators": number;
                 "shortfall_generators": number;
                 "total_vusers": number;
+              }) | null;
+              "grant_start_options"?: ({
+                "grant_id"?: string;
+                "override_capacity_shortfall"?: boolean;
+                "override_script_shakeout_error"?: boolean;
+                "skip_launch_window_preflight"?: boolean;
               }) | null;
               "script_shakeout"?: ({
                 "approved_at": string;

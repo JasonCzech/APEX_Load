@@ -849,8 +849,9 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 		waiting bool
 		// exists: the test was still loaded after the start attempt; ran:
 		// it has run (StartedAt set).
-		exists bool
-		ran    bool
+		exists         bool
+		ran            bool
+		placementState string
 	}
 	type admissionOutcome struct {
 		admissionCandidate
@@ -888,6 +889,8 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 		}
 	}
 	candidates := make([]admissionCandidate, 0, len(run.Entries))
+	inFlightGrants := make([]int, 0)
+	var grantUnavailableErr error
 	for i, entry := range run.Entries {
 		testID := strings.TrimSpace(entry.TestID)
 		if entry.Status != "created" || testID == "" || entry.Stopped {
@@ -898,8 +901,12 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 		tr.mu.RLock()
 		test := tr.tests[testID]
 		status, detail, ran := "", "", false
+		ps, grantSlot, grantID := "", 0, ""
 		if test != nil {
 			status, detail, ran = test.Status, strings.TrimSpace(test.Error), test.StartedAt != nil
+			ps = managedTestEffectivePlacementState(test)
+			grantSlot = test.grantSlot
+			grantID = test.grantID
 		}
 		tr.mu.RUnlock()
 		row := executionPlanTestRowAwaitsStart
@@ -924,8 +931,18 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 			// being loaded here: nothing left to admit, and its outcome is
 			// its own.
 			clearWaiting(i, "")
+		case status == "QUEUED" && (ps == "granted" || ps == "in_window"):
+			if ps == "granted" && grantSlot >= 1 && grantID != "" {
+				tr.sendBestEffortGrantWake(grantSlot, testID, grantID)
+			}
+			inFlightGrants = append(inFlightGrants, i)
+			if grantUnavailableErr == nil {
+				grantUnavailableErr = &remoteGrantAdmissionUnavailableError{
+					message: fmt.Sprintf("parallel execution-plan test %s has in-flight placement %s; awaiting worker verdict", testID, ps),
+				}
+			}
 		case status == "QUEUED":
-			candidates = append(candidates, admissionCandidate{index: i, entry: entry, testID: testID, status: status, waiting: waiting})
+			candidates = append(candidates, admissionCandidate{index: i, entry: entry, testID: testID, status: status, waiting: waiting, placementState: ps})
 		case ran:
 			// It ran (started here or by hand): its outcome is its own.
 			clearWaiting(i, status)
@@ -968,6 +985,7 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 			if current != nil {
 				candidate.status = current.Status
 				candidate.ran = current.StartedAt != nil
+				candidate.placementState = managedTestEffectivePlacementState(current)
 			}
 			tr.mu.RUnlock()
 			outcomes <- admissionOutcome{admissionCandidate: candidate, err: err}
@@ -981,6 +999,14 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 	for outcome := range outcomes {
 		if errors.Is(outcome.err, errNotExecutionLeader) {
 			return outcome.err
+		}
+		var grantUnavailable *remoteGrantAdmissionUnavailableError
+		if errors.As(outcome.err, &grantUnavailable) && (outcome.placementState == "granted" || outcome.placementState == "in_window") {
+			inFlightGrants = append(inFlightGrants, outcome.index)
+			if grantUnavailableErr == nil {
+				grantUnavailableErr = outcome.err
+			}
+			continue
 		}
 		if executionPlanStartDeferred(outcome.err) {
 			// Refused before admission for a passing reason (no usable
@@ -1026,7 +1052,7 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 		}
 		waitingNotLoaded = nil
 	} else {
-		retryAdmission = len(deferred) > 0
+		retryAdmission = len(deferred) > 0 || len(inFlightGrants) > 0
 		// Mark deferred entries durably: the retry below is bound to this
 		// term, and the generators refusing it is exactly what precedes a
 		// term rotation. Reconciliation under the next term (or another
@@ -1034,6 +1060,12 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 		for _, outcome := range deferred {
 			if reconciled.Entries[outcome.index].Detail != executionPlanEntryAwaitingGenerator {
 				reconciled.Entries[outcome.index].Detail = executionPlanEntryAwaitingGenerator
+				markersChanged = true
+			}
+		}
+		for _, idx := range inFlightGrants {
+			if reconciled.Entries[idx].Detail != executionPlanEntryAwaitingGenerator {
+				reconciled.Entries[idx].Detail = executionPlanEntryAwaitingGenerator
 				markersChanged = true
 			}
 		}
@@ -1118,7 +1150,11 @@ func (tr *TestRunner) handoffParallelExecutionPlanTestsOnceWithTerm(run *storage
 		}
 	}
 	if retryAdmission {
-		return errors.Join(fmt.Errorf("admit materialized parallel execution-plan tests: %w", deferred[0].err), notLoaded)
+		retryErr := grantUnavailableErr
+		if len(deferred) > 0 {
+			retryErr = deferred[0].err
+		}
+		return errors.Join(fmt.Errorf("admit materialized parallel execution-plan tests: %w", retryErr), notLoaded)
 	}
 	return notLoaded
 }

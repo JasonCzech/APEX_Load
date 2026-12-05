@@ -321,3 +321,139 @@ func TestPhase3CapacityInstanceIntentLeaseTermFencingSQLite(t *testing.T) {
 		t.Fatalf("UpdateCapacityInstanceIntentIfLeaseTermHeld: (%v, %v)", updated, err)
 	}
 }
+
+func TestPhase3Round1StorageFixesSQLite(t *testing.T) {
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "phase3_r1_fixes.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	acq, term0, err := store.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "owner-r1-0", now, time.Minute)
+	if err != nil || !acq {
+		t.Fatalf("TryAcquireSchedulerLeaseTerm: (%v, %v)", acq, err)
+	}
+
+	// Finding 1: SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease enforces EnforceQuotaOnStart and does not double-count SHAKEOUT -> INITIALIZING.
+	proj, err := store.GetProject(DefaultProjectID)
+	if err != nil || proj == nil {
+		t.Fatalf("GetProject: %v", err)
+	}
+	proj.Settings.MaxConcurrentTests = 1
+	proj.Settings.MaxVUsers = 10
+	if err := store.SaveProject(proj); err != nil {
+		t.Fatalf("SaveProject: %v", err)
+	}
+	t1 := &TestRecord{
+		ID: "r1-q-1", RefKey: "R1Q-1", ProjectID: DefaultProjectID, Name: "R1 Q1",
+		Status: "SHAKEOUT", TotalVUsers: 8, StartTime: now, Groups: []any{},
+		ExecutionGeneration:      term0.Generation,
+		EnforceQuotaOnStart:      true,
+		GlobalMaxConcurrentTests: 5,
+	}
+	if err := store.SaveTest(&TestRecord{
+		ID: t1.ID, RefKey: t1.RefKey, ProjectID: DefaultProjectID, Name: t1.Name,
+		Status: "QUEUED", TotalVUsers: 8, StartTime: now, Groups: []any{},
+	}); err != nil {
+		t.Fatalf("SaveTest(t1): %v", err)
+	}
+	t2 := &TestRecord{
+		ID: "r1-q-2", RefKey: "R1Q-2", ProjectID: DefaultProjectID, Name: "R1 Q2",
+		Status: "QUEUED", TotalVUsers: 4, StartTime: now, Groups: []any{},
+	}
+	if err := store.SaveTest(t2); err != nil {
+		t.Fatalf("SaveTest(t2): %v", err)
+	}
+	saved, err := store.SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(t1, ExecutionLeaseName, term0.OwnerID, DefaultDeploymentLeaseName, "", "")
+	if err != nil || !saved {
+		t.Fatalf("SaveTestStart(t1 SHAKEOUT): saved=%v err=%v", saved, err)
+	}
+	// Transition same test SHAKEOUT -> INITIALIZING must not double-count its 8 VUsers against MaxVUsers=10.
+	t1Init := *t1
+	t1Init.Status = "INITIALIZING"
+	if saved, err := store.SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(&t1Init, ExecutionLeaseName, term0.OwnerID, DefaultDeploymentLeaseName, "", ""); err != nil || !saved {
+		t.Fatalf("SaveTestStart(t1 INITIALIZING self non-double-count): saved=%v err=%v", saved, err)
+	}
+	// Second concurrent start on Slot 0 must fail with ErrTestQuotaExceeded!
+	t2Start := *t2
+	t2Start.Status = "INITIALIZING"
+	t2Start.ExecutionGeneration = term0.Generation
+	t2Start.EnforceQuotaOnStart = true
+	t2Start.GlobalMaxConcurrentTests = 5
+	if saved, err := store.SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(&t2Start, ExecutionLeaseName, term0.OwnerID, DefaultDeploymentLeaseName, "", ""); !errors.Is(err, ErrTestQuotaExceeded) || saved {
+		t.Fatalf("expected ErrTestQuotaExceeded for concurrent t2, got saved=%v err=%v", saved, err)
+	}
+	// Approved over-quota execution plan ('quota_burst') bypasses settings.MaxVUsers when within ApprovedPeakVUsers.
+	burstTest := &TestRecord{
+		ID: "r1-burst-1", RefKey: "R1B-1", ProjectID: DefaultProjectID, Name: "R1 Burst",
+		Status: "QUEUED", TotalVUsers: 25, StartTime: now, Groups: []any{},
+		ExecutionPlanApproval: map[string]any{
+			"id": "appr-1", "plan_id": "plan-1", "plan_content_hash": "hash-1",
+			"policy": "quota_burst", "status": "approved", "approved_peak_vusers": 25,
+		},
+	}
+	if err := store.SaveTest(burstTest); err != nil {
+		t.Fatalf("SaveTest(burstTest): %v", err)
+	}
+	proj.Settings.MaxConcurrentTests = 3
+	if err := store.SaveProject(proj); err != nil {
+		t.Fatalf("SaveProject(concurrency=3): %v", err)
+	}
+	burstStart := *burstTest
+	burstStart.Status = "INITIALIZING"
+	burstStart.ExecutionGeneration = term0.Generation
+	burstStart.EnforceQuotaOnStart = true
+	burstStart.GlobalMaxConcurrentTests = 5
+	if saved, err := store.SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(&burstStart, ExecutionLeaseName, term0.OwnerID, DefaultDeploymentLeaseName, "", ""); err != nil || !saved {
+		t.Fatalf("expected approved quota_burst run to bypass project MaxVUsers=10, got saved=%v err=%v", saved, err)
+	}
+
+	// Finding 3: UpdateExecutionTargetIfUnchanged tracks execution_slot changes in placementChanged (detecting bound pool references even on SQLite).
+	target := &ExecutionTarget{
+		ID: "et-r1-slot", Name: "ET R1 Slot", Kind: "static", Region: "local", Status: "active",
+		ConnectivityMode: "direct", StandingOwner: "apex", BurstOwner: "disabled", ArchiveMode: "controller_pull",
+		ExecutionSlot: 0,
+		Static:        &StaticExecutionTargetSpec{Targets: []string{"127.0.0.1:9191"}},
+	}
+	if err := store.CreateExecutionTarget(target); err != nil {
+		t.Fatalf("CreateExecutionTarget: %v", err)
+	}
+	refPool := &FleetPool{ID: "pool-r1-ref", Name: "Pool R1 Ref", CloudProvider: "static", Status: "active", ExecutionTargetID: target.ID}
+	if err := store.SaveFleetPool(refPool); err != nil {
+		t.Fatalf("SaveFleetPool(ref): %v", err)
+	}
+	target.ExecutionSlot = 2
+	if updated, err := store.UpdateExecutionTargetIfUnchanged(target, target.UpdatedAt); !errors.Is(err, ErrExecutionTargetReferenced) || updated {
+		t.Fatalf("expected ErrExecutionTargetReferenced when changing execution_slot of bound target, got updated=%v err=%v", updated, err)
+	}
+
+	// Finding 4: UpdateFleetPoolAndRebindSlotIfLeaseHeld atomic stale check + shared target rejection.
+	sharedET := &ExecutionTarget{
+		ID: "et-shared-r1", Name: "ET Shared R1", Kind: "static", Region: "local", Status: "active",
+		ConnectivityMode: "direct", StandingOwner: "apex", BurstOwner: "disabled", ArchiveMode: "controller_pull",
+		ExecutionSlot: 0,
+		Static:        &StaticExecutionTargetSpec{Targets: []string{"127.0.0.1:9292"}},
+	}
+	if err := store.CreateExecutionTarget(sharedET); err != nil {
+		t.Fatalf("CreateExecutionTarget(shared): %v", err)
+	}
+	poolA := &FleetPool{ID: "pool-r1-a", Name: "Pool R1 A", CloudProvider: "static", Status: "active", ExecutionTargetID: sharedET.ID}
+	poolB := &FleetPool{ID: "pool-r1-b", Name: "Pool R1 B", CloudProvider: "static", Status: "active", ExecutionTargetID: sharedET.ID}
+	if err := store.SaveFleetPool(poolA); err != nil {
+		t.Fatalf("SaveFleetPool(A): %v", err)
+	}
+	if err := store.SaveFleetPool(poolB); err != nil {
+		t.Fatalf("SaveFleetPool(B): %v", err)
+	}
+	staleTime := poolA.UpdatedAt.Add(-time.Minute)
+	held, okUpdate, err := store.UpdateFleetPoolAndRebindSlotIfLeaseHeld(ctx, 0, poolA, nil, false, staleTime, nil, term0.OwnerID, term0.Generation)
+	if err != nil || !held || okUpdate {
+		t.Fatalf("expected stale expectedUpdatedAt to return (true, false, nil), got (%v, %v, %v)", held, okUpdate, err)
+	}
+	gotA, _ := store.GetFleetPool(poolA.ID)
+	if gotA.ExecutionSlot != 0 {
+		t.Fatalf("expected pool A to remain on slot 0 after stale rebind, got %d", gotA.ExecutionSlot)
+	}
+}

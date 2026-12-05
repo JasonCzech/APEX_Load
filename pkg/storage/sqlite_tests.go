@@ -270,6 +270,12 @@ func (s *SQLiteStore) writePreparedTestForExecutionSlotWithExecutor(executor tes
 				return err
 			}
 		}
+	} else if !activeStatus && !terminal && existingSlot == 0 && existingPlacement == "in_window" {
+		if tx, ok := executor.(*storeTx); ok {
+			if err := deleteTestQuotaReservationTx(context.Background(), tx, test.ID); err != nil {
+				return err
+			}
+		}
 	}
 	if strings.EqualFold(strings.TrimSpace(test.Status), "ABORTED") {
 		tx, ok := executor.(*storeTx)

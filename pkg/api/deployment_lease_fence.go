@@ -28,6 +28,7 @@ type managedTestStartPersistenceSnapshot struct {
 	executionGeneration           uint64
 	authorizedDeploymentOwnerID   string
 	authorizedDeploymentTokenHash string
+	globalMaxConcurrentTests      int
 	grantAcceptance               *storage.TestStartGrantAcceptance
 	inlineShakeoutLaunch          *storage.TestStartInlineShakeoutLaunch
 }
@@ -67,6 +68,7 @@ func classifyStartTransitionPersistenceError(err error) error {
 	if err == nil || errors.Is(err, errStartAdmissionEvidenceStale) ||
 		errors.Is(err, errNotExecutionLeader) || errors.Is(err, errRunnerShuttingDown) ||
 		errors.Is(err, storage.ErrDeploymentLeaseActive) ||
+		errors.Is(err, storage.ErrTestQuotaExceeded) ||
 		errors.Is(err, storage.ErrTestStartIdentityChanged) ||
 		errors.Is(err, storage.ErrCapacityReservationStartInvalid) || errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -77,8 +79,12 @@ func classifyStartTransitionPersistenceError(err error) error {
 // saveManagedTestStartRecord is the only persistence path for entering a state
 // that may begin execution. It combines the durable test write with the shared
 // deployment lease guard, and (under HA) with the execution-leader fence.
+// Callers must hold tr.mu when test or tr is shared across goroutines; paths
+// that run without tr.mu held build a snapshot under tr.mu and call
+// saveManagedTestStartSnapshot directly.
 func (tr *TestRunner) saveManagedTestStartRecord(test *ManagedTest) error {
 	snapshot := newManagedTestStartPersistenceSnapshot(test)
+	snapshot.globalMaxConcurrentTests = tr.settings.General.MaxConcurrentTests
 	if err := tr.saveManagedTestStartSnapshot(snapshot); err != nil {
 		return err
 	}
@@ -137,6 +143,10 @@ func (tr *TestRunner) saveManagedTestStartSnapshot(snapshot managedTestStartPers
 				storage.DefaultDeploymentLeaseName, snapshot.authorizedDeploymentOwnerID, snapshot.authorizedDeploymentTokenHash,
 			)
 		} else {
+			if snapshot.record != nil {
+				snapshot.record.EnforceQuotaOnStart = true
+				snapshot.record.GlobalMaxConcurrentTests = snapshot.globalMaxConcurrentTests
+			}
 			saved, err = store.SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(
 				snapshot.record, tr.executionLeaseName(), snapshot.executionFence, storage.DefaultDeploymentLeaseName,
 				snapshot.authorizedDeploymentOwnerID, snapshot.authorizedDeploymentTokenHash,
@@ -152,6 +162,10 @@ func (tr *TestRunner) saveManagedTestStartSnapshot(snapshot managedTestStartPers
 			return fmt.Errorf("%w: test %s belongs to an expired execution epoch", errNotExecutionLeader, snapshot.testID)
 		}
 		return nil
+	}
+	if snapshot.inlineShakeoutLaunch == nil && snapshot.grantAcceptance == nil && snapshot.record != nil {
+		snapshot.record.EnforceQuotaOnStart = true
+		snapshot.record.GlobalMaxConcurrentTests = snapshot.globalMaxConcurrentTests
 	}
 	err := store.SaveTestStartIfNoDeploymentLease(
 		snapshot.record, storage.DefaultDeploymentLeaseName,

@@ -1,11 +1,13 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"strings"
+	"time"
 )
 
 const (
@@ -292,7 +294,7 @@ func (s *Server) restartGeneratorPod(r *http.Request, req SystemRestartRequest) 
 		return result, writeConflictResult(result)
 	}
 	result.PodName = pod.Name
-	s.bestEffortDrainGenerator(r, entry.Target)
+	s.bestEffortDrainGeneratorForSlot(r, entry.Target, entry.ExecutionSlot)
 	if err := s.kubeRestarter.DeletePod(r.Context(), s.k8sRestart.Namespace, pod.Name); err != nil {
 		result.Status = "failed"
 		result.Message = err.Error()
@@ -501,16 +503,44 @@ func hostOfTarget(target string) string {
 }
 
 func (s *Server) bestEffortDrainGenerator(r *http.Request, target string) {
+	s.bestEffortDrainGeneratorState(target, "draining")
+}
+
+func (s *Server) bestEffortDrainGeneratorState(target, state string) {
 	backend, ok := s.runner.getExecutionBackend().(drainableExecutionBackend)
 	if !ok {
 		return
 	}
-	if err := backend.SetGeneratorDrainState(target, "draining"); err != nil {
+	if err := backend.SetGeneratorDrainState(target, state); err != nil {
 		return
 	}
 	if persistent, ok := backend.(persistentDrainBackend); ok {
 		_ = s.saveGeneratorDrainStates(persistent.GeneratorDrainStates())
 	}
+}
+
+func (s *Server) bestEffortDrainGeneratorForSlot(r *http.Request, target string, slot int) {
+	if s == nil {
+		return
+	}
+	ownSlot := 0
+	if s.runner != nil {
+		ownSlot = s.runner.runnerExecutionSlot()
+	}
+	if !s.scaleOutEnabled || slot <= 0 || slot == ownSlot {
+		s.bestEffortDrainGenerator(r, target)
+		return
+	}
+	ctx := context.Background()
+	if r != nil && r.Context() != nil {
+		ctx = r.Context()
+	}
+	drainCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_, _ = s.postInternalPeerCommand(drainCtx, slot, "set-generator-drain-state", setGeneratorDrainStateRequest{
+		Target:     target,
+		DrainState: "draining",
+	}, nil, internalCommandMaxBodyBytes)
 }
 
 func activeRestartRuns(tests []*ManagedTest) []*ManagedTest {

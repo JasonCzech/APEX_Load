@@ -9218,6 +9218,15 @@ func (o *sqliteStoreOverlay) UpdateExecutionTargetIfUnchanged(a0 *storage.Execut
 	return o.base().UpdateExecutionTargetIfUnchanged(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) UpdateFleetPoolAndRebindSlotIfLeaseHeld(a0 context.Context, a1 int, a2 *storage.FleetPool, a3 []*storage.FleetPoolMember, a4 bool, a5 time.Time, a6 func(projectID string) (bool, error), a7 string, a8 uint64) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateFleetPoolAndRebindSlotIfLeaseHeld(context.Context, int, *storage.FleetPool, []*storage.FleetPoolMember, bool, time.Time, func(projectID string) (bool, error), string, uint64) (bool, bool, error)
+	}); ok {
+		return fake.UpdateFleetPoolAndRebindSlotIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7, a8)
+	}
+	return o.base().UpdateFleetPoolAndRebindSlotIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7, a8)
+}
+
 func (o *sqliteStoreOverlay) UpdateFleetPoolDesiredSize(a0 string, a1 int, a2 time.Time) error {
 	if fake, ok := o.fake.(interface {
 		UpdateFleetPoolDesiredSize(string, int, time.Time) error

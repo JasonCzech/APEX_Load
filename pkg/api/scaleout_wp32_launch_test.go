@@ -30,6 +30,10 @@ type wp32PlacementOverlay struct {
 	ReservedVUsers        int
 	CapacityWindowStartAt *time.Time
 	CapacityWindowEndAt   *time.Time
+	HasStartMetadata      bool
+	StartAuthorization    any
+	StartedBySubject      string
+	StartedByDisplayName  string
 }
 
 // wp32LaunchSlotStore extends wp32MemorySlotStore with in-memory multi-slot
@@ -37,7 +41,14 @@ type wp32PlacementOverlay struct {
 // grant lifecycle against SQLite (whose triggers forbid non-zero slot writes).
 type wp32LaunchSlotStore struct {
 	*wp32MemorySlotStore
-	placements map[string]wp32PlacementOverlay
+	placements               map[string]wp32PlacementOverlay
+	failInlineShakeoutTestID string
+}
+
+func (s *wp32LaunchSlotStore) setFailInlineShakeoutTestID(id string) {
+	s.qmu.Lock()
+	s.failInlineShakeoutTestID = id
+	s.qmu.Unlock()
 }
 
 func newWP32LaunchSlotStore(base *multiSlotMemoryLeaseStore) *wp32LaunchSlotStore {
@@ -68,6 +79,11 @@ func (s *wp32LaunchSlotStore) applyOverlayLocked(rec *storage.TestRecord) {
 	rec.ReservedVUsers = p.ReservedVUsers
 	rec.CapacityWindowStartAt = cloneTimePtr(p.CapacityWindowStartAt)
 	rec.CapacityWindowEndAt = cloneTimePtr(p.CapacityWindowEndAt)
+	if p.HasStartMetadata {
+		rec.StartAuthorization = p.StartAuthorization
+		rec.StartedBySubject = p.StartedBySubject
+		rec.StartedByDisplayName = p.StartedByDisplayName
+	}
 }
 
 func (s *wp32LaunchSlotStore) applyOverlaySlice(rows []*storage.TestRecord) {
@@ -205,7 +221,16 @@ func (s *wp32LaunchSlotStore) IssueTestStartGrantIfLeaseHeld(ctx context.Context
 		if proj.Settings.MaxConcurrentTests > 0 && pCount >= proj.Settings.MaxConcurrentTests {
 			return true, nil, &storage.TestQuotaExceededError{Scope: "project_concurrency", Reason: "project concurrency reached"}
 		}
-		if proj.Settings.MaxVUsers > 0 && pVUsers+input.ReservedVUsers > proj.Settings.MaxVUsers {
+		bypassVUser := false
+		if rec != nil {
+			if approval := decodeStoredExecutionPlanApproval(rec.ExecutionPlanApproval); approval != nil &&
+				approval.ID != "" && approval.PlanID != "" && approval.PlanContentHash != "" &&
+				approval.Policy == "quota_burst" && approval.Status == "approved" &&
+				approval.ApprovedPeakVUsers > 0 && input.ReservedVUsers <= approval.ApprovedPeakVUsers {
+				bypassVUser = true
+			}
+		}
+		if !bypassVUser && proj.Settings.MaxVUsers > 0 && pVUsers+input.ReservedVUsers > proj.Settings.MaxVUsers {
 			return true, nil, &storage.TestQuotaExceededError{Scope: "project_vusers", Reason: "project VUser limit exceeded"}
 		}
 	}
@@ -219,6 +244,12 @@ func (s *wp32LaunchSlotStore) IssueTestStartGrantIfLeaseHeld(ctx context.Context
 	cur.ReservedVUsers = input.ReservedVUsers
 	cur.CapacityWindowStartAt = &ws
 	cur.CapacityWindowEndAt = cloneTimePtr(input.WindowEndAt)
+	if input.PersistStartMetadata {
+		cur.HasStartMetadata = true
+		cur.StartAuthorization = input.StartAuthorization
+		cur.StartedBySubject = input.StartedBySubject
+		cur.StartedByDisplayName = input.StartedByDisplayName
+	}
 	s.placements[input.TestID] = cur
 
 	qRow := &storage.TestQuotaReservation{
@@ -312,6 +343,11 @@ func (s *wp32LaunchSlotStore) SaveTestStartWithGrantAcceptance(test *storage.Tes
 	if !strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT") {
 		p.GrantID = ""
 	}
+	if p.HasStartMetadata {
+		p.StartAuthorization = test.StartAuthorization
+		p.StartedBySubject = test.StartedBySubject
+		p.StartedByDisplayName = test.StartedByDisplayName
+	}
 	s.placements[test.ID] = p
 	if q, exists := s.quotas[test.ID]; exists {
 		q.State = "active"
@@ -347,6 +383,10 @@ func (s *wp32LaunchSlotStore) SaveTestStartInlineShakeoutLaunch(test *storage.Te
 		return false, nil
 	}
 	s.qmu.Lock()
+	if s.failInlineShakeoutTestID != "" && test.ID == s.failInlineShakeoutTestID {
+		s.qmu.Unlock()
+		return true, errors.New("injected inline shakeout persistence failure")
+	}
 	p := s.placements[test.ID]
 	if p.PlacementState != "in_window" || p.ExecutionSlot != slot || p.GrantID != launch.GrantID {
 		s.qmu.Unlock()
@@ -354,6 +394,11 @@ func (s *wp32LaunchSlotStore) SaveTestStartInlineShakeoutLaunch(test *storage.Te
 	}
 	p.ExecutionGeneration = launch.ExpectedGeneration
 	p.GrantID = ""
+	if p.HasStartMetadata {
+		p.StartAuthorization = test.StartAuthorization
+		p.StartedBySubject = test.StartedBySubject
+		p.StartedByDisplayName = test.StartedByDisplayName
+	}
 	s.placements[test.ID] = p
 	if q, exists := s.quotas[test.ID]; exists {
 		q.State = "active"
@@ -480,6 +525,91 @@ func (s *wp32LaunchSlotStore) TransitionTestFromShakeout(transition storage.Test
 	return s.SQLiteStore.TransitionTestFromShakeout(transition)
 }
 
+func (s *wp32LaunchSlotStore) SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(test *storage.TestRecord, executionLeaseName, executionLeaseOwnerID, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash string) (bool, error) {
+	if test == nil {
+		return false, errors.New("test is required")
+	}
+	clone := *test
+	clone.EnforceQuotaOnStart = false
+	if executionLeaseName == storage.ExecutionLeaseName && test.EnforceQuotaOnStart {
+		rec, _ := s.SQLiteStore.GetTest(test.ID)
+		projID := storage.DefaultProjectID
+		if rec != nil {
+			projID = normalizeProjectID(rec.ProjectID)
+		} else if test.ProjectID != "" {
+			projID = normalizeProjectID(test.ProjectID)
+		}
+		proj, _ := s.SQLiteStore.GetProject(projID)
+		reserved := test.TotalVUsers
+		if reserved < 0 {
+			reserved = 0
+		}
+		s.qmu.Lock()
+		if test.GlobalMaxConcurrentTests > 0 {
+			count := 0
+			for tid := range s.quotas {
+				if tid != test.ID {
+					count++
+				}
+			}
+			if count >= test.GlobalMaxConcurrentTests {
+				s.qmu.Unlock()
+				return false, &storage.TestQuotaExceededError{Scope: "global_concurrency", Reason: "global concurrent test limit reached"}
+			}
+		}
+		if proj != nil && (proj.Settings.MaxConcurrentTests > 0 || proj.Settings.MaxVUsers > 0) {
+			pCount, pVUsers := 0, 0
+			for tid, q := range s.quotas {
+				if normalizeProjectID(q.ProjectID) == projID && tid != test.ID {
+					pCount++
+					pVUsers += q.ReservedVUsers
+				}
+			}
+			if proj.Settings.MaxConcurrentTests > 0 && pCount >= proj.Settings.MaxConcurrentTests {
+				s.qmu.Unlock()
+				return false, &storage.TestQuotaExceededError{Scope: "project_concurrency", Reason: "project concurrent test limit reached"}
+			}
+			bypassVUser := false
+			if approval := decodeStoredExecutionPlanApproval(test.ExecutionPlanApproval); approval != nil &&
+				approval.ID != "" && approval.PlanID != "" && approval.PlanContentHash != "" &&
+				approval.Policy == "quota_burst" && approval.Status == "approved" &&
+				approval.ApprovedPeakVUsers > 0 && reserved <= approval.ApprovedPeakVUsers {
+				bypassVUser = true
+			}
+			if !bypassVUser && proj.Settings.MaxVUsers > 0 && pVUsers+reserved > proj.Settings.MaxVUsers {
+				s.qmu.Unlock()
+				return false, &storage.TestQuotaExceededError{Scope: "project_vusers", Reason: "project VUser limit exceeded"}
+			}
+		}
+		prevQuota := s.quotas[test.ID]
+		now := time.Now().UTC()
+		s.quotas[test.ID] = &storage.TestQuotaReservation{
+			TestID:         test.ID,
+			ProjectID:      projID,
+			ExecutionSlot:  0,
+			State:          "active",
+			ReservedVUsers: reserved,
+			WindowStartAt:  now,
+			CreatedAt:      now,
+			UpdatedAt:      now,
+		}
+		s.qmu.Unlock()
+
+		saved, err := s.SQLiteStore.SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(&clone, executionLeaseName, executionLeaseOwnerID, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash)
+		if !saved || err != nil {
+			s.qmu.Lock()
+			if prevQuota != nil {
+				s.quotas[test.ID] = prevQuota
+			} else {
+				delete(s.quotas, test.ID)
+			}
+			s.qmu.Unlock()
+		}
+		return saved, err
+	}
+	return s.SQLiteStore.SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(&clone, executionLeaseName, executionLeaseOwnerID, deploymentLeaseName, authorizedDeploymentOwnerID, authorizedDeploymentTokenHash)
+}
+
 func (s *wp32LaunchSlotStore) TerminateExpiredSchedulerLeaseTerm(ctx context.Context, name, grantOwnerID string, grantGeneration uint64, fenceHeadroom time.Duration) (bool, error) {
 	if name == storage.ExecutionLeaseName {
 		return s.SQLiteStore.TerminateExpiredSchedulerLeaseTerm(ctx, name, grantOwnerID, grantGeneration, fenceHeadroom)
@@ -571,19 +701,12 @@ func seedWP32ControllerInstanceLoad(t *testing.T, store *wp32LaunchSlotStore, no
 
 func setupWP32LaunchCluster(t *testing.T) (*wp32LaunchSlotStore, *wp24TestNode, *wp24TestNode) {
 	t.Helper()
-	base, keyPath, _, _, primary, _ := setupWP24PrimaryAndStandby(t)
-	worker := startWP24ControllerNode(t, base, "ctrl-worker-1", keyPath)
+	lstore := newWP32LaunchSlotStore(newMultiSlotMemoryLeaseStore(t, "wp32-launch.db"))
+	keyPath, _, _, primary, _ := setupWP24PrimaryAndStandbyWithStore(t, lstore, nil)
+	worker := startWP24ControllerNode(t, lstore, "ctrl-worker-1", keyPath)
 	acquireAndAwaitWP24Slot(t, worker, 1)
 	if err := worker.srv.registerControllerInstanceOnce(context.Background()); err != nil {
 		t.Fatalf("register worker: %v", err)
-	}
-	lstore := newWP32LaunchSlotStore(base)
-	for _, srv := range []*Server{primary.srv, worker.srv} {
-		srv.store = lstore
-		srv.runner.testStore = lstore
-		srv.runner.scenarioStore = lstore
-		srv.runner.fleetStore = lstore
-		srv.runner.execPlanRunStore = lstore
 	}
 	return lstore, primary, worker
 }

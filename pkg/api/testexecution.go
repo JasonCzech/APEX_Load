@@ -386,8 +386,9 @@ func (tr *TestRunner) prepareTestForExecutionWithOptionsAndExpectedTerm(id strin
 	}
 	if shakeoutTest == nil {
 		tr.mu.RLock()
-		queuedByShakeoutAdmission := tr.tests[id] != nil && tr.tests[id].Status == "PENDING" && !pendingBeforeShakeoutAdmission
+		isPending := tr.tests[id] != nil && tr.tests[id].Status == "PENDING"
 		tr.mu.RUnlock()
+		queuedByShakeoutAdmission := isPending && (!pendingBeforeShakeoutAdmission || tr.scriptShakeoutRequiredForStart(id, opts))
 		if queuedByShakeoutAdmission {
 			return nil, nil
 		}
@@ -1910,6 +1911,7 @@ func (tr *TestRunner) persistManagedTestStartOutsideLockLocked(test *ManagedTest
 		return true, fmt.Errorf("unsupported durable start status %q", durableStatus)
 	}
 	snapshot := newManagedTestStartPersistenceSnapshot(test)
+	snapshot.globalMaxConcurrentTests = tr.settings.General.MaxConcurrentTests
 	policySelections := cloneRunAnalysisPolicySelections(test.AnalysisPolicySelections)
 	var (
 		freshAdmission     *RunArchiveProvenance
@@ -2179,6 +2181,8 @@ func (tr *TestRunner) beginScriptShakeoutWithEvidenceLocked(id string, opts Star
 	test.QueuePosition = 0
 	test.Error = ""
 	if owned, err := tr.persistManagedTestStartOutsideLockLocked(test, "SHAKEOUT"); err != nil {
+		var quotaErr *storage.TestQuotaExceededError
+		isQuotaExceeded := owned && errors.As(err, &quotaErr)
 		if owned {
 			clearScriptShakeoutContextLocked(test)
 			test.executionFence = previousExecutionFence
@@ -2194,6 +2198,22 @@ func (tr *TestRunner) beginScriptShakeoutWithEvidenceLocked(id string, opts Star
 			if actorChanged {
 				restoreTestStartedByActor(test, actorSnapshot)
 			}
+		}
+		if isQuotaExceeded {
+			if opts.prepareOnly {
+				return nil, fmt.Errorf("%w: %s", errPreparationCapacityUnavailable, quotaErr.Reason)
+			}
+			authorizationSnapshot := cloneQueuedStartAuthorization(test.StartAuthorization)
+			actorSnapshot2, actorChanged2 := applyTestStartedByActor(test, opts.actor)
+			applyRequestedStartAuthorizations(test, opts, time.Now().UTC())
+			if pendingErr := tr.markTestPendingLockedWithExpectedTerm(test, quotaErr.Reason, expectedTerm); pendingErr != nil {
+				test.StartAuthorization = authorizationSnapshot
+				if actorChanged2 {
+					restoreTestStartedByActor(test, actorSnapshot2)
+				}
+				return nil, pendingErr
+			}
+			return nil, nil
 		}
 		return nil, fmt.Errorf("persist script shakeout state: %w", err)
 	}
@@ -2748,6 +2768,8 @@ func (tr *TestRunner) prepareTestStartLockedWithExpectedTermAndEvidence(id strin
 		}
 	}
 	if owned, err := tr.persistManagedTestStartOutsideLockLocked(test, "INITIALIZING"); err != nil {
+		var quotaErr *storage.TestQuotaExceededError
+		isQuotaExceeded := owned && errors.As(err, &quotaErr)
 		if owned {
 			if test.cancel != nil {
 				test.cancel()
@@ -2768,6 +2790,22 @@ func (tr *TestRunner) prepareTestStartLockedWithExpectedTermAndEvidence(id strin
 			if actorChanged {
 				restoreTestStartedByActor(test, actorSnapshot)
 			}
+		}
+		if isQuotaExceeded {
+			if opts.prepareOnly {
+				return nil, fmt.Errorf("%w: %s", errPreparationCapacityUnavailable, quotaErr.Reason)
+			}
+			authorizationSnapshot := cloneQueuedStartAuthorization(test.StartAuthorization)
+			actorSnapshot2, actorChanged2 := applyTestStartedByActor(test, opts.actor)
+			applyRequestedStartAuthorizations(test, opts, time.Now().UTC())
+			if pendingErr := tr.markTestPendingLockedWithExpectedTerm(test, quotaErr.Reason, expectedTerm); pendingErr != nil {
+				test.StartAuthorization = authorizationSnapshot
+				if actorChanged2 {
+					restoreTestStartedByActor(test, actorSnapshot2)
+				}
+				return nil, pendingErr
+			}
+			return nil, nil
 		}
 		return nil, fmt.Errorf("persist initializing test state: %w", err)
 	}
@@ -6941,21 +6979,21 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 		}
 	}
 	tr.cacheRunSnapshot(terminalSnapshot)
-	releaseErr := tr.releaseCapacityReservationForTerminalStatus(test.ID, finalStatus)
-	if releaseErr != nil && test.TimeslotID != nil {
-		tr.enqueueCapacityReservationReleaseRetry(test.ID, strings.TrimSpace(*test.TimeslotID))
+	releaseErr := tr.releaseCapacityReservationForTerminalStatus(eventSnapshot.ID, finalStatus)
+	if releaseErr != nil && eventSnapshot.TimeslotID != nil {
+		tr.enqueueCapacityReservationReleaseRetry(eventSnapshot.ID, strings.TrimSpace(*eventSnapshot.TimeslotID))
 	}
-	tr.captureUsageSnapshotForTerminalRun(test.ID, test.ProjectID)
+	tr.captureUsageSnapshotForTerminalRun(eventSnapshot.ID, eventSnapshot.ProjectID)
 	if finalStatus == "FAILED" {
 		tr.broadcastEvent("test_failed", eventSnapshot)
 		if promotePending {
 			tr.promotePendingTests()
 			if tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 {
-				tr.notifyPrimaryPromotionWake(test.ID, "test_terminal")
+				tr.notifyPrimaryPromotionWake(eventSnapshot.ID, "test_terminal")
 			}
 		}
-		if err := tr.advanceExecutionPlanForTest(test, finalStatus); err != nil {
-			slog.Error("failed to durably advance execution plan after terminal test failure", "test_id", test.ID, "error", err)
+		if err := tr.advanceExecutionPlanForTest(eventSnapshot, finalStatus); err != nil {
+			slog.Error("failed to durably advance execution plan after terminal test failure", "test_id", eventSnapshot.ID, "error", err)
 			return errors.Join(releaseErr, err)
 		}
 		return releaseErr
@@ -6968,11 +7006,11 @@ func (tr *TestRunner) completeTestRunUnderArchiveFenceWithPendingPromotion(test 
 	if promotePending {
 		tr.promotePendingTests()
 		if tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 {
-			tr.notifyPrimaryPromotionWake(test.ID, "test_terminal")
+			tr.notifyPrimaryPromotionWake(eventSnapshot.ID, "test_terminal")
 		}
 	}
-	if err := tr.advanceExecutionPlanForTest(test, finalStatus); err != nil {
-		slog.Error("failed to durably advance execution plan after terminal test completion", "test_id", test.ID, "error", err)
+	if err := tr.advanceExecutionPlanForTest(eventSnapshot, finalStatus); err != nil {
+		slog.Error("failed to durably advance execution plan after terminal test completion", "test_id", eventSnapshot.ID, "error", err)
 		return errors.Join(releaseErr, err)
 	}
 	return releaseErr
@@ -7400,6 +7438,8 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			pending.expectedProjectUpdatedAt = shakeoutEvidence.launchWindow.projectQuota.updatedAt
 			pending.expectedStartAdmissionRevision = shakeoutEvidence.startAdmissionRevision
 			if owned, err := tr.persistManagedTestStartOutsideLockLocked(pending, "SHAKEOUT"); err != nil {
+				var quotaErr *storage.TestQuotaExceededError
+				isQuotaExceeded := owned && errors.As(err, &quotaErr)
 				if owned {
 					clearScriptShakeoutContextLocked(pending)
 					pending.executionFence = previousExecutionFence
@@ -7412,6 +7452,13 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					pending.PendingReason = previousPendingReason
 					pending.QueuePosition = previousQueuePosition
 					pending.Error = previousError
+				}
+				if isQuotaExceeded {
+					if strings.TrimSpace(quotaErr.Reason) != "" && pending.PendingReason != quotaErr.Reason {
+						_ = tr.markTestPendingLockedWithExpectedTerm(pending, quotaErr.Reason, &leaseTerm)
+					}
+					tr.mu.Unlock()
+					continue
 				}
 				tr.mu.Unlock()
 				slog.Warn("pending test promotion could not persist shakeout", "test_id", pending.ID, "error", err)
@@ -7687,6 +7734,8 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			return err
 		}
 		if owned, err := tr.persistManagedTestStartOutsideLockLocked(pending, "INITIALIZING"); err != nil {
+			var quotaErr *storage.TestQuotaExceededError
+			isQuotaExceeded := owned && errors.As(err, &quotaErr)
 			if owned {
 				if pending.cancel != nil {
 					pending.cancel()
@@ -7704,6 +7753,13 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				pending.passiveOperationToken = previousPassiveOperationToken
 				pending.expectedProjectUpdatedAt = previousExpectedProjectUpdatedAt
 				pending.expectedStartAdmissionRevision = previousExpectedStartAdmissionRevision
+			}
+			if isQuotaExceeded {
+				if strings.TrimSpace(quotaErr.Reason) != "" && pending.PendingReason != quotaErr.Reason {
+					_ = tr.markTestPendingLockedWithExpectedTerm(pending, quotaErr.Reason, &leaseTerm)
+				}
+				tr.mu.Unlock()
+				continue
 			}
 			tr.mu.Unlock()
 			if errors.Is(err, errRunPolicyConfiguration) {

@@ -1403,10 +1403,14 @@ func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Reques
 		s.handleInternalExecuteStartGrant(w, r)
 	case "grant-wake":
 		s.handleInternalGrantWake(w, r)
+	case "void-refused-grant":
+		s.handleInternalVoidRefusedGrant(w, r)
 	case "slot-inventory":
 		s.handleInternalSlotInventory(w, r)
 	case "drop-pool-targets":
 		s.handleInternalDropPoolTargets(w, r)
+	case "set-generator-drain-state":
+		s.handleInternalSetGeneratorDrainState(w, r)
 	case "record-clock-observation":
 		s.handleInternalRecordClockObservation(w, r)
 	default:

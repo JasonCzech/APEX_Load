@@ -462,6 +462,38 @@ func (s *SQLiteStore) saveTestStartIfNoDeploymentLeaseWithOpts(test *TestRecord,
 		if hasFencedSlot {
 			localSlot = fencedSlot
 		}
+		if test.EnforceQuotaOnStart {
+			reserved, poolID := computeTestQuotaCeilingAndPool(test)
+			var existingVUsers int
+			hasExisting := false
+			resLookup := `SELECT COALESCE(reserved_vusers, 0) FROM test_quota_reservations WHERE test_id = ?`
+			if s.db.dialect == storeDialectPostgres {
+				resLookup += ` FOR UPDATE`
+			}
+			if scanErr := tx.QueryRow(resLookup, test.ID).Scan(&existingVUsers); scanErr == nil {
+				hasExisting = true
+			} else if !errors.Is(scanErr, sql.ErrNoRows) {
+				return scanErr
+			}
+			additionalVUsers := reserved
+			if hasExisting {
+				additionalVUsers = max(0, reserved-max(0, existingVUsers))
+			}
+			projectSettings, lockErr := lockProjectSettingsForQuotaTx(context.Background(), tx, s.db.dialect, normalizeProjectID(test.ProjectID))
+			if lockErr != nil {
+				return lockErr
+			}
+			bypassProjectVUserQuota := executionPlanApprovalValueAllowsQuotaBurst(test.ExecutionPlanApproval, reserved)
+			if !bypassProjectVUserQuota {
+				var rawApproval string
+				if err := tx.QueryRow(`SELECT COALESCE(execution_plan_approval_json, '') FROM tests WHERE id = ?`, test.ID).Scan(&rawApproval); err == nil {
+					bypassProjectVUserQuota = executionPlanApprovalAllowsQuotaBurst(rawApproval, reserved)
+				}
+			}
+			if qErr := checkProjectAndGlobalQuotaTx(context.Background(), tx, s.db.dialect, projectSettings, normalizeProjectID(test.ProjectID), poolID, additionalVUsers, test.GlobalMaxConcurrentTests, test.ID, false, bypassProjectVUserQuota); qErr != nil {
+				return qErr
+			}
+		}
 		now, timeErr := preciseDatabaseTime(tx, s.db.dialect)
 		if timeErr != nil {
 			return timeErr

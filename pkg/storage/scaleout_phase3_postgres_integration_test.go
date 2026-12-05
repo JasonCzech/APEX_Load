@@ -590,3 +590,120 @@ func TestPostgresPhase3TerminateExpiredLease55P03EvictionRetry(t *testing.T) {
 		t.Fatalf("TerminateExpiredSchedulerLeaseTerm with 55P03 eviction: terminated=%v err=%v", terminated, err)
 	}
 }
+
+func TestPostgresPhase3Round1Slot0StartVsGrantQuotaRaceAndMetadata(t *testing.T) {
+	pg, _ := newPostgresTestStore(t, "phase3_r1_quota_meta")
+	s := pg.SQLiteStore
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	leaseName1, _ := ExecutionLeaseNameForSlot(1)
+	acq0, term0, err := s.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "p3-r1-p", now, 2*time.Minute)
+	if err != nil || !acq0 {
+		t.Fatalf("acquire slot 0: %v %v", acq0, err)
+	}
+	acq1, term1, err := s.TryAcquireSchedulerLeaseTerm(leaseName1, "p3-r1-w", now, 2*time.Minute)
+	if err != nil || !acq1 {
+		t.Fatalf("acquire slot 1: %v %v", acq1, err)
+	}
+
+	proj, err := s.GetProject(DefaultProjectID)
+	if err != nil || proj == nil {
+		t.Fatalf("GetProject: %v", err)
+	}
+	proj.Settings.MaxConcurrentTests = 1
+	if err := s.SaveProject(proj); err != nil {
+		t.Fatalf("SaveProject: %v", err)
+	}
+
+	runGrant := &TestRecord{
+		ID: "pg-r1-grant", RefKey: "PGR1-1", ProjectID: DefaultProjectID, Name: "PG R1 Grant",
+		Status: "QUEUED", TotalVUsers: 5, StartTime: now, Groups: []any{},
+	}
+	runLocal := &TestRecord{
+		ID: "pg-r1-local", RefKey: "PGR1-2", ProjectID: DefaultProjectID, Name: "PG R1 Local",
+		Status: "QUEUED", TotalVUsers: 5, StartTime: now.Add(time.Second), Groups: []any{},
+	}
+	if err := s.SaveTest(runGrant); err != nil {
+		t.Fatalf("SaveTest(runGrant): %v", err)
+	}
+	if err := s.SaveTest(runLocal); err != nil {
+		t.Fatalf("SaveTest(runLocal): %v", err)
+	}
+
+	// Grant stamps PersistStartMetadata atomically AND claims project concurrency=1 in test_quota_reservations.
+	held, _, err := s.IssueTestStartGrantIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, TestStartGrantInput{
+		TestID: runGrant.ID, RefKey: runGrant.RefKey, ProjectID: DefaultProjectID, StartTime: now,
+		TargetSlot: 1, GrantOwnerID: term1.OwnerID, GrantGeneration: term1.Generation,
+		GrantID: "pg-grant-meta-1", ReservedVUsers: 5, WindowStartAt: now,
+		PersistStartMetadata: true,
+		StartAuthorization:   map[string]any{"grant_start_options": map[string]any{"grant_id": "pg-grant-meta-1", "skip_launch_window_preflight": true}},
+		StartedBySubject:     "alice@example.com",
+		StartedByDisplayName: "Alice",
+	})
+	if err != nil || !held {
+		t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, err)
+	}
+	gotGrant, err := s.GetTest(runGrant.ID)
+	if err != nil || gotGrant.StartedBySubject != "alice@example.com" || gotGrant.StartedByDisplayName != "Alice" || gotGrant.StartAuthorization == nil {
+		t.Fatalf("expected PersistStartMetadata stamped on PG row, got %+v err=%v", gotGrant, err)
+	}
+
+	// Concurrent Slot-0 start in Postgres must fail with ErrTestQuotaExceeded!
+	localStart := *runLocal
+	localStart.Status = "INITIALIZING"
+	localStart.ExecutionGeneration = term0.Generation
+	localStart.EnforceQuotaOnStart = true
+	localStart.GlobalMaxConcurrentTests = 10
+	if saved, err := s.SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(&localStart, ExecutionLeaseName, term0.OwnerID, DefaultDeploymentLeaseName, "", ""); !errors.Is(err, ErrTestQuotaExceeded) || saved {
+		t.Fatalf("expected PG ErrTestQuotaExceeded for Slot-0 start while grant active, got saved=%v err=%v", saved, err)
+	}
+
+	// Finding 3 (PG): UpdateExecutionTargetIfUnchanged persists execution_slot 0 -> 2 and enforces reference guard.
+	et := &ExecutionTarget{
+		ID: "pg-et-r1-slot", Name: "PG ET R1 Slot", Kind: "static", Region: "local", Status: "active",
+		ConnectivityMode: "direct", StandingOwner: "apex", BurstOwner: "disabled", ArchiveMode: "controller_pull",
+		ExecutionSlot: 0,
+		Static:        &StaticExecutionTargetSpec{Targets: []string{"127.0.0.1:9191"}},
+	}
+	if err := s.CreateExecutionTarget(et); err != nil {
+		t.Fatalf("CreateExecutionTarget: %v", err)
+	}
+	et.ExecutionSlot = 2
+	if updated, err := s.UpdateExecutionTargetIfUnchanged(et, et.UpdatedAt); err != nil || !updated {
+		t.Fatalf("UpdateExecutionTargetIfUnchanged(0->2): updated=%v err=%v", updated, err)
+	}
+	loadedET, err := s.GetExecutionTarget(et.ID)
+	if err != nil || loadedET.ExecutionSlot != 2 {
+		t.Fatalf("expected persisted PG ExecutionSlot=2, got %+v err=%v", loadedET, err)
+	}
+
+	// Finding 4 (PG): UpdateFleetPoolAndRebindSlotIfLeaseHeld atomic stale check + shared target rejection.
+	if err := s.ReleaseSchedulerLease(leaseName1, term1.OwnerID); err != nil {
+		t.Fatalf("ReleaseSchedulerLease(slot1): %v", err)
+	}
+	sharedET := &ExecutionTarget{
+		ID: "pg-et-shared-r1", Name: "PG ET Shared R1", Kind: "static", Region: "local", Status: "active",
+		ConnectivityMode: "direct", StandingOwner: "apex", BurstOwner: "disabled", ArchiveMode: "controller_pull",
+		ExecutionSlot: 0,
+		Static:        &StaticExecutionTargetSpec{Targets: []string{"127.0.0.1:9292"}},
+	}
+	if err := s.CreateExecutionTarget(sharedET); err != nil {
+		t.Fatalf("CreateExecutionTarget(shared): %v", err)
+	}
+	poolA := &FleetPool{ID: "pg-pool-r1-a", Name: "PG Pool R1 A", CloudProvider: "static", Status: "active", ExecutionTargetID: sharedET.ID}
+	poolB := &FleetPool{ID: "pg-pool-r1-b", Name: "PG Pool R1 B", CloudProvider: "static", Status: "active", ExecutionTargetID: sharedET.ID}
+	if err := s.SaveFleetPool(poolA); err != nil {
+		t.Fatalf("SaveFleetPool(A): %v", err)
+	}
+	if err := s.SaveFleetPool(poolB); err != nil {
+		t.Fatalf("SaveFleetPool(B): %v", err)
+	}
+	held, okUpd, err := s.UpdateFleetPoolAndRebindSlotIfLeaseHeld(ctx, 1, poolA, nil, false, poolA.UpdatedAt.Add(-time.Minute), nil, term0.OwnerID, term0.Generation)
+	if err != nil || !held || okUpd {
+		t.Fatalf("expected PG stale expectedUpdatedAt -> (true, false, nil), got (%v, %v, %v)", held, okUpd, err)
+	}
+	if _, _, err := s.UpdateFleetPoolAndRebindSlotIfLeaseHeld(ctx, 1, poolA, nil, false, poolA.UpdatedAt, nil, term0.OwnerID, term0.Generation); !errors.Is(err, ErrFleetPoolRebindPoolBusy) {
+		t.Fatalf("expected ErrFleetPoolRebindPoolBusy on shared execution target in PG, got %v", err)
+	}
+}

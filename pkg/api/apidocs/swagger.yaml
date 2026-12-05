@@ -122279,6 +122279,18 @@ paths:
                               - shortfall_generators
                               - total_vusers
                             nullable: true
+                          grant_start_options:
+                            type: object
+                            properties:
+                              grant_id:
+                                type: string
+                              override_capacity_shortfall:
+                                type: boolean
+                              override_script_shakeout_error:
+                                type: boolean
+                              skip_launch_window_preflight:
+                                type: boolean
+                            nullable: true
                           script_shakeout:
                             type: object
                             properties:
@@ -131543,6 +131555,18 @@ paths:
                               - shortfall_generators
                               - total_vusers
                             nullable: true
+                          grant_start_options:
+                            type: object
+                            properties:
+                              grant_id:
+                                type: string
+                              override_capacity_shortfall:
+                                type: boolean
+                              override_script_shakeout_error:
+                                type: boolean
+                              skip_launch_window_preflight:
+                                type: boolean
+                            nullable: true
                           script_shakeout:
                             type: object
                             properties:
@@ -140801,6 +140825,18 @@ paths:
                               - recommended_generators
                               - shortfall_generators
                               - total_vusers
+                            nullable: true
+                          grant_start_options:
+                            type: object
+                            properties:
+                              grant_id:
+                                type: string
+                              override_capacity_shortfall:
+                                type: boolean
+                              override_script_shakeout_error:
+                                type: boolean
+                              skip_launch_window_preflight:
+                                type: boolean
                             nullable: true
                           script_shakeout:
                             type: object
@@ -150073,6 +150109,18 @@ paths:
                               - shortfall_generators
                               - total_vusers
                             nullable: true
+                          grant_start_options:
+                            type: object
+                            properties:
+                              grant_id:
+                                type: string
+                              override_capacity_shortfall:
+                                type: boolean
+                              override_script_shakeout_error:
+                                type: boolean
+                              skip_launch_window_preflight:
+                                type: boolean
+                            nullable: true
                           script_shakeout:
                             type: object
                             properties:
@@ -159343,6 +159391,18 @@ paths:
                               - recommended_generators
                               - shortfall_generators
                               - total_vusers
+                            nullable: true
+                          grant_start_options:
+                            type: object
+                            properties:
+                              grant_id:
+                                type: string
+                              override_capacity_shortfall:
+                                type: boolean
+                              override_script_shakeout_error:
+                                type: boolean
+                              skip_launch_window_preflight:
+                                type: boolean
                             nullable: true
                           script_shakeout:
                             type: object
@@ -168615,6 +168675,18 @@ paths:
                               - shortfall_generators
                               - total_vusers
                             nullable: true
+                          grant_start_options:
+                            type: object
+                            properties:
+                              grant_id:
+                                type: string
+                              override_capacity_shortfall:
+                                type: boolean
+                              override_script_shakeout_error:
+                                type: boolean
+                              skip_launch_window_preflight:
+                                type: boolean
+                            nullable: true
                           script_shakeout:
                             type: object
                             properties:
@@ -177885,6 +177957,18 @@ paths:
                               - recommended_generators
                               - shortfall_generators
                               - total_vusers
+                            nullable: true
+                          grant_start_options:
+                            type: object
+                            properties:
+                              grant_id:
+                                type: string
+                              override_capacity_shortfall:
+                                type: boolean
+                              override_script_shakeout_error:
+                                type: boolean
+                              skip_launch_window_preflight:
+                                type: boolean
                             nullable: true
                           script_shakeout:
                             type: object
@@ -500467,6 +500551,18 @@ paths:
                           - shortfall_generators
                           - total_vusers
                         nullable: true
+                      grant_start_options:
+                        type: object
+                        properties:
+                          grant_id:
+                            type: string
+                          override_capacity_shortfall:
+                            type: boolean
+                          override_script_shakeout_error:
+                            type: boolean
+                          skip_launch_window_preflight:
+                            type: boolean
+                        nullable: true
                       script_shakeout:
                         type: object
                         properties:
@@ -524298,6 +524394,18 @@ paths:
                           - recommended_generators
                           - shortfall_generators
                           - total_vusers
+                        nullable: true
+                      grant_start_options:
+                        type: object
+                        properties:
+                          grant_id:
+                            type: string
+                          override_capacity_shortfall:
+                            type: boolean
+                          override_script_shakeout_error:
+                            type: boolean
+                          skip_launch_window_preflight:
+                            type: boolean
                         nullable: true
                       script_shakeout:
                         type: object
@@ -606840,6 +606948,18 @@ paths:
                           - shortfall_generators
                           - total_vusers
                         nullable: true
+                      grant_start_options:
+                        type: object
+                        properties:
+                          grant_id:
+                            type: string
+                          override_capacity_shortfall:
+                            type: boolean
+                          override_script_shakeout_error:
+                            type: boolean
+                          skip_launch_window_preflight:
+                            type: boolean
+                        nullable: true
                       script_shakeout:
                         type: object
                         properties:
@@ -630510,6 +630630,18 @@ paths:
                           - recommended_generators
                           - shortfall_generators
                           - total_vusers
+                        nullable: true
+                      grant_start_options:
+                        type: object
+                        properties:
+                          grant_id:
+                            type: string
+                          override_capacity_shortfall:
+                            type: boolean
+                          override_script_shakeout_error:
+                            type: boolean
+                          skip_launch_window_preflight:
+                            type: boolean
                         nullable: true
                       script_shakeout:
                         type: object
@@ -663557,6 +663689,18 @@ paths:
                           - recommended_generators
                           - shortfall_generators
                           - total_vusers
+                        nullable: true
+                      grant_start_options:
+                        type: object
+                        properties:
+                          grant_id:
+                            type: string
+                          override_capacity_shortfall:
+                            type: boolean
+                          override_script_shakeout_error:
+                            type: boolean
+                          skip_launch_window_preflight:
+                            type: boolean
                         nullable: true
                       script_shakeout:
                         type: object
@@ -710603,6 +710747,18 @@ paths:
                               - recommended_generators
                               - shortfall_generators
                               - total_vusers
+                            nullable: true
+                          grant_start_options:
+                            type: object
+                            properties:
+                              grant_id:
+                                type: string
+                              override_capacity_shortfall:
+                                type: boolean
+                              override_script_shakeout_error:
+                                type: boolean
+                              skip_launch_window_preflight:
+                                type: boolean
                             nullable: true
                           script_shakeout:
                             type: object

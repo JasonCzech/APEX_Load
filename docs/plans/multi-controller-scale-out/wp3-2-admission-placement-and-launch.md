@@ -280,6 +280,8 @@ Inbound request bodies are capped at `internalCommandMaxBodyBytes` (`64 KiB`); o
 6. **`stop-test`** *(Primary -> Slot `k`)*: `{test_id, mode: "stop"|"abort", reason, actor}` (hydrates `test_id`, delegates to `StopTestAsActor`/`AbortTestAsActor` on slot `k`).
 7. **`slot-inventory`** *(Primary -> Slot `k`)*: `{execution_slot, admitted, lease_generation, capacity_sweep_active, inventory: []GeneratorInventoryEntry}`.
 8. **`drop-pool-targets`** *(Primary -> Old Slot)*: `{pool_id, execution_target_id}`.
+9. **`void-refused-grant`** *(Worker `k` -> Primary)*: `{test_id, grant_id, grant_slot, grant_owner_id, grant_generation, response}`. Voids an orphaned/timed-out grant after Worker `pollPendingWorkerGrants` verifies `RefusedPreWindow && !CommittedInWindow`, restoring backoff/pending/intended-slot state identically to synchronous `dispatchRemoteStartGrantAndHandleVerdict`.
+10. **`set-generator-drain-state`** *(Primary -> Slot `k`)*: `{target, drain_state}`. Records best-effort generator drain intent on remote slot `k` before deleting a worker-slot generator pod.
 
 ---
 

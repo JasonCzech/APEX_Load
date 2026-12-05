@@ -287,16 +287,24 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if status, err := s.validatePoolExecutionTarget(existing); err != nil {
-		// Allow explicit slot rebind when changing execution_slot together with an exclusively bound execution target.
+		// Allow explicit slot rebind only when changing execution_slot together with an exclusively bound execution target already on oldSlot.
 		if oldSlot == existing.ExecutionSlot || status != http.StatusConflict {
 			writeError(w, status, err.Error())
 			return
 		}
 		if existing.ExecutionTargetID != "" {
 			if targetStore, tOk := s.store.(storage.ExecutionTargetStore); tOk {
-				if et, tErr := targetStore.GetExecutionTarget(existing.ExecutionTargetID); tErr == nil && et != nil && et.ExecutionSlot != oldSlot {
+				if et, tErr := targetStore.GetExecutionTarget(existing.ExecutionTargetID); tErr == nil && et != nil && (existing.ExecutionTargetID != oldTargetID || et.ExecutionSlot != oldSlot) {
 					writeError(w, http.StatusConflict, err.Error())
 					return
+				}
+				if sharedPools, lErr := targetStore.ListFleetPoolsForExecutionTarget(existing.ExecutionTargetID); lErr == nil {
+					for _, p := range sharedPools {
+						if p != nil && p.ID != existing.ID {
+							writeError(w, http.StatusConflict, fmt.Sprintf("execution target %q is shared with fleet pool %q and cannot move across execution slots", existing.ExecutionTargetID, p.Name))
+							return
+						}
+					}
 				}
 			}
 		}
@@ -318,8 +326,12 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
+	expectedUpdatedAt := existing.UpdatedAt
+	if !req.UpdatedAt.IsZero() {
+		expectedUpdatedAt = req.UpdatedAt
+	}
 	if oldSlot != existing.ExecutionSlot {
-		rebindStatus, rebindErr := s.rebindIdleFleetPoolSlot(r, existing.ID, oldSlot, oldTargetID, existing.ExecutionSlot)
+		rebindStatus, rebindErr := s.updateAndRebindIdleFleetPoolSlot(r, existing, expectedUpdatedAt, oldSlot, oldTargetID, req.Members != nil, req.Members)
 		if rebindErr != nil {
 			if errors.Is(rebindErr, errNotExecutionLeader) {
 				writeNotExecutionLeader(w, "", rebindErr)
@@ -328,25 +340,23 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 			writeError(w, rebindStatus, rebindErr.Error())
 			return
 		}
-		if reloaded, loadErr := s.store.GetFleetPool(existing.ID); loadErr == nil && reloaded != nil {
-			existing.UpdatedAt = reloaded.UpdatedAt
+	} else {
+		updater, supported := s.store.(interface {
+			UpdateFleetPoolIfUnchanged(pool *storage.FleetPool, members []*storage.FleetPoolMember, replaceMembers bool, expectedUpdatedAt time.Time) (bool, error)
+		})
+		if !supported {
+			writeError(w, http.StatusNotImplemented, "optimistic fleet pool updates are not supported by this storage backend")
+			return
 		}
-	}
-	updater, supported := s.store.(interface {
-		UpdateFleetPoolIfUnchanged(pool *storage.FleetPool, members []*storage.FleetPoolMember, replaceMembers bool, expectedUpdatedAt time.Time) (bool, error)
-	})
-	if !supported {
-		writeError(w, http.StatusNotImplemented, "optimistic fleet pool updates are not supported by this storage backend")
-		return
-	}
-	updated, err := updater.UpdateFleetPoolIfUnchanged(existing, req.Members, req.Members != nil, existing.UpdatedAt)
-	if err != nil {
-		writeFleetMembershipError(w, err, http.StatusBadRequest)
-		return
-	}
-	if !updated {
-		writeError(w, http.StatusConflict, "fleet pool changed while the update was in flight; reload and retry")
-		return
+		updated, err := updater.UpdateFleetPoolIfUnchanged(existing, req.Members, req.Members != nil, expectedUpdatedAt)
+		if err != nil {
+			writeFleetMembershipError(w, err, http.StatusBadRequest)
+			return
+		}
+		if !updated {
+			writeError(w, http.StatusConflict, "fleet pool changed while the update was in flight; reload and retry")
+			return
+		}
 	}
 	s.recordAuditEvent(r, "fleet.pool.update", "success", "fleet_pool", existing.ID, "", map[string]any{"name": existing.Name})
 	s.broadcastFleetEvent("pool_updated", map[string]any{"pool_id": existing.ID, "name": existing.Name, "status": existing.Status})

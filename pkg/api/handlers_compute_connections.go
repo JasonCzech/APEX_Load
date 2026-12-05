@@ -553,6 +553,9 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusConflict, "execution target changed since it was loaded; reload and retry")
 		return
 	}
+	if oldSlot != target.ExecutionSlot {
+		s.dropTargetsFromOldSlotAfterRebind(r.Context(), "", oldSlot, target.ID, target.ExecutionSlot)
+	}
 	writeJSON(w, http.StatusOK, target)
 }
 

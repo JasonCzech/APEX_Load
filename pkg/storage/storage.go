@@ -1588,6 +1588,11 @@ type TestRecord struct {
 	ExpectedApplicationUpdatedAt   time.Time `json:"-"`
 	ExpectedReleaseUpdatedAt       time.Time `json:"-"`
 	ExpectedStartAdmissionRevision int64     `json:"-"`
+	// Transient admission quota context populated by slot-0 start paths so the
+	// start transaction re-validates global/project/pool ceilings atomically
+	// before inserting test_quota_reservations.
+	EnforceQuotaOnStart      bool `json:"-"`
+	GlobalMaxConcurrentTests int  `json:"-"`
 }
 
 // TestCapacityBindingState is the lightweight durable projection used by HA

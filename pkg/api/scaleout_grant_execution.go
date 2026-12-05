@@ -66,6 +66,15 @@ type grantWakeRequest struct {
 	GrantSlot int    `json:"grant_slot,omitempty"`
 }
 
+type voidRefusedGrantRequest struct {
+	TestID          string                    `json:"test_id"`
+	GrantID         string                    `json:"grant_id"`
+	GrantSlot       int                       `json:"grant_slot"`
+	GrantOwnerID    string                    `json:"grant_owner_id"`
+	GrantGeneration uint64                    `json:"grant_generation"`
+	Response        executeStartGrantResponse `json:"response"`
+}
+
 type slotInventoryResponse struct {
 	ExecutionSlot       int                       `json:"execution_slot"`
 	Admitted            bool                      `json:"admitted"`
@@ -563,7 +572,7 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 			return nil, nil, nil
 		}
 
-		// Snapshot grant inputs under lock.
+		// Snapshot grant inputs under lock and stage in-flight capacity reservation.
 		ceiling := admissionVUserCeiling(test)
 		poolID := testAssignedPoolID(test)
 		startAt := calendarTestStart(test)
@@ -583,6 +592,32 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 			}
 		}
 		grantID := uuid.NewString()
+		startedSubj, startedName := startAuthorizationActor(test, opts.actor)
+		effectiveOpts := startOptionsWithAuthorization(test, opts)
+		authTemp := &ManagedTest{
+			CapacityAdvisory:     test.CapacityAdvisory,
+			ScriptShakeout:       test.ScriptShakeout,
+			Error:                test.Error,
+			StartAuthorization:   cloneQueuedStartAuthorization(test.StartAuthorization),
+			StartedBySubject:     test.StartedBySubject,
+			StartedByDisplayName: test.StartedByDisplayName,
+			CreatedBySubject:     test.CreatedBySubject,
+			CreatedByDisplayName: test.CreatedByDisplayName,
+		}
+		applyRequestedStartAuthorizations(authTemp, opts, now)
+		grantAuth := cloneQueuedStartAuthorization(authTemp.StartAuthorization)
+		if effectiveOpts.OverrideCapacityShortfall || effectiveOpts.OverrideScriptShakeoutError || opts.SkipLaunchWindowPreflight {
+			if grantAuth == nil {
+				grantAuth = &QueuedStartAuthorization{}
+			}
+			grantAuth.GrantStartOptions = &GrantStartOptionsSnapshot{
+				GrantID:                     grantID,
+				OverrideCapacityShortfall:   effectiveOpts.OverrideCapacityShortfall,
+				OverrideScriptShakeoutError: effectiveOpts.OverrideScriptShakeoutError,
+				SkipLaunchWindowPreflight:   opts.SkipLaunchWindowPreflight,
+			}
+		}
+		test.inFlightGrantReservationVUsers = ceiling
 		grantInput := storage.TestStartGrantInput{
 			TestID:                   test.ID,
 			RefKey:                   test.RefKey,
@@ -597,13 +632,17 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 			RecommendedGenerators:    recGens,
 			WindowStartAt:            window.StartAt,
 			WindowEndAt:              windowEndPtr,
-			GlobalMaxConcurrentTests: tr.maxTests,
+			GlobalMaxConcurrentTests: tr.settings.General.MaxConcurrentTests,
+			PersistStartMetadata:     true,
+			StartAuthorization:       grantAuth,
+			StartedBySubject:         startedSubj,
+			StartedByDisplayName:     startedName,
 		}
-		effectiveOpts := startOptionsWithAuthorization(test, opts)
 		tr.mu.Unlock()
 
 		grantStore, ok := tr.testStore.(grantIssuanceStore)
 		if !ok {
+			tr.clearInFlightGrantReservationVUsers(id)
 			return nil, nil, errors.New("durable start grant storage is unavailable")
 		}
 		var (
@@ -620,26 +659,43 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 			if errors.As(grantErr, &qErr) {
 				tr.mu.Lock()
 				if cur := tr.tests[id]; cur != nil {
-					_ = tr.markTestPendingLockedWithExpectedTerm(cur, qErr.Reason, &primaryTerm)
+					cur.inFlightGrantReservationVUsers = 0
+					authSnap := cloneQueuedStartAuthorization(cur.StartAuthorization)
+					actorSnap, actorChanged := applyTestStartedByActor(cur, opts.actor)
+					applyRequestedStartAuthorizations(cur, opts, now)
+					if err := tr.markTestPendingLockedWithExpectedTerm(cur, qErr.Reason, &primaryTerm); err != nil {
+						cur.StartAuthorization = authSnap
+						if actorChanged {
+							restoreTestStartedByActor(cur, actorSnap)
+						}
+					}
 				}
 				tr.mu.Unlock()
 				tr.setTestIntendedSlotBestEffort(ctx, id, candidate.Slot, primaryTerm)
 				return nil, nil, nil
 			}
+			tr.clearInFlightGrantReservationVUsers(id)
 			return nil, nil, grantErr
 		}
 		if !held {
+			tr.clearInFlightGrantReservationVUsers(id)
 			return nil, nil, errNotExecutionLeader
 		}
 
 		tr.mu.Lock()
 		if cur := tr.tests[id]; cur != nil {
+			cur.inFlightGrantReservationVUsers = 0
 			cur.placementState = "granted"
 			cur.intendedSlot = candidate.Slot
 			cur.grantSlot = candidate.Slot
 			cur.grantOwnerID = candidate.OwnerID
 			cur.grantGeneration = candidate.Generation
 			cur.grantID = grantID
+			cur.StartAuthorization = cloneQueuedStartAuthorization(grantAuth)
+			if startedSubj != "" {
+				cur.StartedBySubject = startedSubj
+				cur.StartedByDisplayName = startedName
+			}
 			if quotaRes != nil {
 				cur.reservedVUsers = quotaRes.ReservedVUsers
 				cur.CapacityWindowStartAt = cloneTimePtr(&quotaRes.WindowStartAt)
@@ -767,17 +823,86 @@ func (tr *TestRunner) dispatchRemoteStartGrantAndHandleVerdict(
 	return nil
 }
 
-func (tr *TestRunner) voidVerifiedGrantRefusal(ctx context.Context, testID, grantID string, primaryTerm executionLeaseTerm) {
-	if tr == nil || tr.testStore == nil {
+func (tr *TestRunner) clearInFlightGrantReservationVUsers(testID string) {
+	if tr == nil || testID == "" {
 		return
+	}
+	tr.mu.Lock()
+	if cur := tr.tests[testID]; cur != nil {
+		cur.inFlightGrantReservationVUsers = 0
+	}
+	tr.mu.Unlock()
+}
+
+func clearGrantStartOptionsLocked(test *ManagedTest) {
+	if test == nil || test.StartAuthorization == nil {
+		return
+	}
+	test.StartAuthorization.GrantStartOptions = nil
+	if test.StartAuthorization.CapacityShortfall == nil &&
+		test.StartAuthorization.ScriptShakeout == nil &&
+		test.StartAuthorization.ScriptShakeoutPass == nil {
+		test.StartAuthorization = nil
+	}
+}
+
+func (tr *TestRunner) voidVerifiedGrantRefusal(ctx context.Context, testID, grantID string, primaryTerm executionLeaseTerm) bool {
+	if tr == nil || tr.testStore == nil {
+		return false
 	}
 	grantStore, ok := tr.testStore.(grantIssuanceStore)
 	if !ok {
+		return false
+	}
+	var voided bool
+	_ = tr.trackDurableWrite(func() error {
+		_, v, err := grantStore.VoidTestStartGrantIfLeaseHeld(ctx, primaryTerm.ownerID, primaryTerm.generation, testID, grantID, true)
+		voided = v
+		return err
+	})
+	return voided
+}
+
+func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.Request) {
+	if s == nil || s.runner == nil || !s.runner.isPrimaryExecutionLeader() {
+		writeNotExecutionLeader(w, "", errNotExecutionLeader)
 		return
 	}
-	_ = tr.trackDurableWrite(func() error {
-		_, _, err := grantStore.VoidTestStartGrantIfLeaseHeld(ctx, primaryTerm.ownerID, primaryTerm.generation, testID, grantID, true)
-		return err
+	primaryTerm, err := s.runner.captureExecutionLeaseTerm()
+	if err != nil {
+		writeNotExecutionLeader(w, "", err)
+		return
+	}
+	var req voidRefusedGrantRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.TestID) == "" || strings.TrimSpace(req.GrantID) == "" {
+		writeError(w, http.StatusBadRequest, "test_id and grant_id are required")
+		return
+	}
+	voided := s.runner.voidVerifiedGrantRefusal(r.Context(), req.TestID, req.GrantID, primaryTerm)
+	if voided {
+		s.runner.refreshTestProjectionFromStore(req.TestID)
+		if req.Response.ErrorCode == "no_usable_generator" {
+			s.runner.setSlotGeneratorWaitBackoff(req.GrantSlot)
+			s.runner.setTestIntendedSlotBestEffort(r.Context(), req.TestID, req.GrantSlot, primaryTerm)
+		} else if strings.TrimSpace(req.Response.DeferToPendingReason) == "" {
+			s.runner.setSlotGeneratorWaitBackoff(req.GrantSlot)
+		}
+		if strings.TrimSpace(req.Response.DeferToPendingReason) != "" {
+			s.runner.mu.Lock()
+			if cur := s.runner.tests[req.TestID]; cur != nil && testexecIsStartable(cur.Status) {
+				_ = s.runner.markTestPendingLockedWithExpectedTerm(cur, req.Response.DeferToPendingReason, &primaryTerm)
+			}
+			s.runner.mu.Unlock()
+			s.runner.setTestIntendedSlotBestEffort(r.Context(), req.TestID, req.GrantSlot, primaryTerm)
+		}
+		s.runner.notifyPrimaryPromotionWake(req.TestID, "void_refused_grant")
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"voided": voided,
 	})
 }
 
@@ -973,6 +1098,18 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 
 	releaseInFlight := tr.trackInFlightGrantStart(req.TestID)
 	defer releaseInFlight()
+	defer func() {
+		if resp.RefusedPreWindow && !resp.CommittedInWindow && req.GrantID != "" &&
+			resp.ErrorCode != "start_admission_temporarily_unavailable" &&
+			resp.ErrorCode != "execution_term_ended" {
+			tr.slotPlacementMu.Lock()
+			if tr.refusedWorkerGrants == nil {
+				tr.refusedWorkerGrants = make(map[string]executeStartGrantResponse)
+			}
+			tr.refusedWorkerGrants[req.GrantID] = resp
+			tr.slotPlacementMu.Unlock()
+		}
+	}()
 
 	unlockControl, err := tr.lockTestLifecycleControl(ctx, req.TestID)
 	if err != nil {
@@ -1029,6 +1166,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 	}
 	tr.mu.RUnlock()
 
+	_ = s.bindAndValidateSlotGeneratorTargets(req.GrantSlot)
 	if gateErr := tr.startGeneratorAvailabilityErrorFor(req.TestID); gateErr != nil {
 		resp.RefusedPreWindow = true
 		encodeStartErrorForGrantResponse(gateErr, &resp)
@@ -1164,6 +1302,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		prevAdmRes := test.shakeoutAdmissionReservation
 		actorSnap, actorChanged := applyTestStartedByActor(test, opts.actor)
 		applyRequestedStartAuthorizations(test, opts, time.Now().UTC())
+		clearGrantStartOptionsLocked(test)
 
 		test.executionSlot = req.GrantSlot
 		test.placementState = "in_window"
@@ -1380,11 +1519,36 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			resp.ErrorMessage = "shakeout state changed before inline launch commit"
 			return resp
 		}
+		launchPrevSlot := test.executionSlot
+		launchPrevPS := test.placementState
+		launchPrevIntended := test.intendedSlot
+		launchPrevGrantSlot := test.grantSlot
+		launchPrevGrantOwner := test.grantOwnerID
+		launchPrevGrantGen := test.grantGeneration
+		launchPrevGrantID := test.grantID
+		launchPrevStatus := test.Status
+		launchPrevPendingSince := cloneTimePtr(test.PendingSince)
+		launchPrevPendingReason := test.PendingReason
+		launchPrevQueuePos := test.QueuePosition
+		launchPrevError := test.Error
+		launchPrevCtx := test.executionCtx
+		launchPrevCancel := test.cancel
+		launchPrevBackend := test.executionBackend
+		launchPrevFence := test.executionFence
+		launchPrevGen := test.executionGeneration
+		launchPrevToken := test.passiveOperationToken
+		launchPrevAuth := cloneQueuedStartAuthorization(test.StartAuthorization)
+		launchPrevValidatedPass := test.validatedScriptShakeoutPass
+		launchPrevValidatedTerm := test.validatedScriptShakeoutTerm
+		launchPrevExpProj := test.expectedProjectUpdatedAt
+		launchPrevExpRev := test.expectedStartAdmissionRevision
+
 		clearScriptShakeoutContextLocked(test)
 		test.executionFence = ""
 		test.executionGeneration = 0
 		test.passiveOperationToken = ""
 		applyScriptShakeoutPass(test, shakeoutInputFingerprint, report, workerTerm)
+		clearGrantStartOptionsLocked(test)
 		test.expectedProjectUpdatedAt = postEvidence.launchWindow.projectQuota.updatedAt
 		test.expectedStartAdmissionRevision = postEvidence.startAdmissionRevision
 		test.executionSlot = req.GrantSlot
@@ -1400,6 +1564,29 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		}
 		if err := tr.markTestInitializingLockedWithExpectedTerm(test, &workerTerm); err != nil {
 			test.pendingInlineShakeoutLaunch = nil
+			test.executionSlot = launchPrevSlot
+			test.placementState = launchPrevPS
+			test.intendedSlot = launchPrevIntended
+			test.grantSlot = launchPrevGrantSlot
+			test.grantOwnerID = launchPrevGrantOwner
+			test.grantGeneration = launchPrevGrantGen
+			test.grantID = launchPrevGrantID
+			test.Status = launchPrevStatus
+			test.PendingSince = launchPrevPendingSince
+			test.PendingReason = launchPrevPendingReason
+			test.QueuePosition = launchPrevQueuePos
+			test.Error = launchPrevError
+			test.executionCtx = launchPrevCtx
+			test.cancel = launchPrevCancel
+			test.executionBackend = launchPrevBackend
+			test.executionFence = launchPrevFence
+			test.executionGeneration = launchPrevGen
+			test.passiveOperationToken = launchPrevToken
+			test.StartAuthorization = launchPrevAuth
+			test.validatedScriptShakeoutPass = launchPrevValidatedPass
+			test.validatedScriptShakeoutTerm = launchPrevValidatedTerm
+			test.expectedProjectUpdatedAt = launchPrevExpProj
+			test.expectedStartAdmissionRevision = launchPrevExpRev
 			tr.mu.Unlock()
 			encodeStartErrorForGrantResponse(err, &resp)
 			return resp
@@ -1409,9 +1596,40 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			test.pendingInlineShakeoutLaunch = nil
 		}
 		if initErr != nil {
+			if owned {
+				if test.cancel != nil {
+					test.cancel()
+				}
+				test.executionSlot = launchPrevSlot
+				test.placementState = launchPrevPS
+				test.intendedSlot = launchPrevIntended
+				test.grantSlot = launchPrevGrantSlot
+				test.grantOwnerID = launchPrevGrantOwner
+				test.grantGeneration = launchPrevGrantGen
+				test.grantID = launchPrevGrantID
+				test.Status = launchPrevStatus
+				test.PendingSince = launchPrevPendingSince
+				test.PendingReason = launchPrevPendingReason
+				test.QueuePosition = launchPrevQueuePos
+				test.Error = launchPrevError
+				test.executionCtx = launchPrevCtx
+				test.cancel = launchPrevCancel
+				test.executionBackend = launchPrevBackend
+				test.executionFence = launchPrevFence
+				test.executionGeneration = launchPrevGen
+				test.passiveOperationToken = launchPrevToken
+				test.StartAuthorization = launchPrevAuth
+				test.validatedScriptShakeoutPass = launchPrevValidatedPass
+				test.validatedScriptShakeoutTerm = launchPrevValidatedTerm
+				test.expectedProjectUpdatedAt = launchPrevExpProj
+				test.expectedStartAdmissionRevision = launchPrevExpRev
+			}
 			tr.mu.Unlock()
 			encodeStartErrorForGrantResponse(fmt.Errorf("persist inline shakeout launch: %w", initErr), &resp)
 			return resp
+		}
+		if launchPrevCancel != nil {
+			launchPrevCancel()
 		}
 		releasePassiveOperationTokenLocked(test)
 		tr.broadcastEvent("script_shakeout_passed", cloneManagedTestLifecycleEvent(test))
@@ -1469,6 +1687,7 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 	prevAuth := cloneQueuedStartAuthorization(test.StartAuthorization)
 	actorSnap, actorChanged := applyTestStartedByActor(test, opts.actor)
 	applyRequestedStartAuthorizations(test, opts, time.Now().UTC())
+	clearGrantStartOptionsLocked(test)
 
 	test.expectedProjectUpdatedAt = preEvidence.launchWindow.projectQuota.updatedAt
 	test.expectedStartAdmissionRevision = preEvidence.startAdmissionRevision
@@ -1576,6 +1795,7 @@ func (s *Server) sweepGrantPlacementCycle(ctx context.Context, immediate bool) {
 		s.sweepExpiredPrimaryGrants(ctx)
 		return
 	}
+	_ = s.bindAndValidateSlotGeneratorTargets(ownSlot)
 	s.pollPendingWorkerGrants(ctx, ownSlot, immediate)
 }
 
@@ -1606,6 +1826,22 @@ func (s *Server) pollPendingWorkerGrants(ctx context.Context, ownSlot int, immed
 			continue
 		}
 		opts := startOptionsWithAuthorization(test, StartTestOptions{})
+		if test.StartAuthorization != nil && test.StartAuthorization.GrantStartOptions != nil &&
+			(test.StartAuthorization.GrantStartOptions.GrantID == "" || test.StartAuthorization.GrantStartOptions.GrantID == test.grantID) {
+			if test.StartAuthorization.GrantStartOptions.OverrideCapacityShortfall {
+				opts.OverrideCapacityShortfall = true
+			}
+			if test.StartAuthorization.GrantStartOptions.OverrideScriptShakeoutError {
+				opts.OverrideScriptShakeoutError = true
+			}
+			if test.StartAuthorization.GrantStartOptions.SkipLaunchWindowPreflight {
+				opts.SkipLaunchWindowPreflight = true
+			}
+		}
+		subject, displayName := startAuthorizationActor(test, testCreationActor{})
+		if subject != "" {
+			opts.actor = testCreationActor{Type: "user", Subject: subject, DisplayName: displayName}
+		}
 		candidates = append(candidates, grantCandidate{
 			testID:  test.ID,
 			grantID: test.grantID,
@@ -1628,6 +1864,11 @@ func (s *Server) pollPendingWorkerGrants(ctx context.Context, ownSlot int, immed
 	for grantID := range s.runner.wokenGrantIDs {
 		if _, ok := activeGrantSet[grantID]; !ok {
 			delete(s.runner.wokenGrantIDs, grantID)
+		}
+	}
+	for grantID := range s.runner.refusedWorkerGrants {
+		if _, ok := activeGrantSet[grantID]; !ok {
+			delete(s.runner.refusedWorkerGrants, grantID)
 		}
 	}
 	dueCandidates := make([]grantCandidate, 0, len(candidates))
@@ -1663,12 +1904,41 @@ func (s *Server) pollPendingWorkerGrants(ctx context.Context, ownSlot int, immed
 			GrantGeneration:             term.generation,
 			OverrideCapacityShortfall:   c.opts.OverrideCapacityShortfall,
 			OverrideScriptShakeoutError: c.opts.OverrideScriptShakeoutError,
+			SkipLaunchWindowPreflight:   c.opts.SkipLaunchWindowPreflight,
 			AsyncDispatch:               true,
+			Actor:                       c.opts.actor,
 		}
 		s.launchBackground(func() {
-			rCtx, cancel := context.WithTimeout(context.Background(), forwardedPeerWriteMinWindow)
-			defer cancel()
-			resp := s.executeWorkerStartGrant(rCtx, req)
+			s.runner.slotPlacementMu.Lock()
+			cachedResp, hasCached := s.runner.refusedWorkerGrants[c.grantID]
+			s.runner.slotPlacementMu.Unlock()
+			var resp executeStartGrantResponse
+			if hasCached {
+				resp = cachedResp
+			} else {
+				rCtx, cancel := context.WithTimeout(context.Background(), forwardedPeerWriteMinWindow)
+				defer cancel()
+				resp = s.executeWorkerStartGrant(rCtx, req)
+			}
+			if resp.RefusedPreWindow && !resp.CommittedInWindow &&
+				resp.ErrorCode != "start_admission_temporarily_unavailable" &&
+				resp.ErrorCode != "execution_term_ended" {
+				vCtx, vCancel := context.WithTimeout(context.Background(), forwardedPeerWriteMinWindow)
+				defer vCancel()
+				_, _ = s.postInternalPeerCommand(vCtx, 0, "void-refused-grant", voidRefusedGrantRequest{
+					TestID:          c.testID,
+					GrantID:         c.grantID,
+					GrantSlot:       ownSlot,
+					GrantOwnerID:    term.ownerID,
+					GrantGeneration: term.generation,
+					Response:        resp,
+				}, nil, internalCommandMaxBodyBytes)
+				s.runner.notifyPrimaryPromotionWake(c.testID, firstNonEmpty(resp.ErrorCode, "worker_grant_void"))
+				return
+			}
+			if resp.ErrorCode == "execution_term_ended" {
+				s.runner.refreshTestProjectionFromStore(c.testID)
+			}
 			if resp.RefusedPreWindow || resp.ErrorCode != "" || resp.DeferToPendingReason != "" {
 				s.runner.notifyPrimaryPromotionWake(c.testID, firstNonEmpty(resp.ErrorCode, "worker_grant_poll"))
 			}

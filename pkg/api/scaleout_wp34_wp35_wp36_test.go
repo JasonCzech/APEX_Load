@@ -472,14 +472,12 @@ func TestScaleOutWP35RouteClassesAndPoolSlotDisjointness(t *testing.T) {
 }
 
 func TestScaleOutWP36CrossSlotSequentialPlanAndStopPropagation(t *testing.T) {
-	baseStore, keyPath, _, _, primary, _ := setupWP24PrimaryAndStandby(t)
 	stopRunTestID := "wp36-worker-stop-test"
 	overlayStore := &wp36SlotOverlayStore{
-		multiSlotMemoryLeaseStore: baseStore,
+		multiSlotMemoryLeaseStore: newMultiSlotMemoryLeaseStore(t, "wp36-seq-stop.db"),
 		slot1IDs:                  map[string]string{stopRunTestID: "in_window"},
 	}
-	primary.srv.store = overlayStore
-	primary.srv.runner.testStore = overlayStore
+	keyPath, _, _, primary, _ := setupWP24PrimaryAndStandbyWithStore(t, overlayStore, nil)
 
 	worker := startWP24ControllerNode(t, overlayStore, "ctrl-worker-1", keyPath)
 	acquireAndAwaitWP24Slot(t, worker, 1)
@@ -701,14 +699,12 @@ func TestScaleOutWP36UsageObjectArchiveSchedulesMonitorsCleanupAndClock(t *testi
 	}
 
 	// 2. Verify recordCollectorClock forwards to slot 1 and captureUsageSnapshotForCadence counts worker runs.
-	baseStore, keyPath, _, _, primary, _ := setupWP24PrimaryAndStandby(t)
 	clockRunID := "wp36-clock-worker-run"
 	overlayStore := &wp36SlotOverlayStore{
-		multiSlotMemoryLeaseStore: baseStore,
+		multiSlotMemoryLeaseStore: newMultiSlotMemoryLeaseStore(t, "wp36-clock.db"),
 		slot1IDs:                  map[string]string{clockRunID: "in_window"},
 	}
-	primary.srv.store = overlayStore
-	primary.srv.runner.testStore = overlayStore
+	keyPath, _, _, primary, _ := setupWP24PrimaryAndStandbyWithStore(t, overlayStore, nil)
 
 	worker := startWP24ControllerNode(t, overlayStore, "ctrl-worker-1", keyPath)
 	acquireAndAwaitWP24Slot(t, worker, 1)

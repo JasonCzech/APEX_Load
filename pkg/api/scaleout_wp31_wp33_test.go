@@ -254,7 +254,7 @@ func TestScaleOutWP31MirrorDeltaSyncDoesNotSkipBoundIdleOrGranted(t *testing.T) 
 }
 
 type wp31Slot1RecoveryStore struct {
-	*storage.SQLiteStore
+	*multiSlotMemoryLeaseStore
 }
 
 func stampWP31Slot1ShakeoutRecord(rec *storage.TestRecord) {
@@ -272,7 +272,7 @@ func stampWP31Slot1ShakeoutRecord(rec *storage.TestRecord) {
 }
 
 func (s *wp31Slot1RecoveryStore) GetTest(id string) (*storage.TestRecord, error) {
-	rec, err := s.SQLiteStore.GetTest(id)
+	rec, err := s.multiSlotMemoryLeaseStore.GetTest(id)
 	if err == nil {
 		stampWP31Slot1ShakeoutRecord(rec)
 	}
@@ -280,7 +280,7 @@ func (s *wp31Slot1RecoveryStore) GetTest(id string) (*storage.TestRecord, error)
 }
 
 func (s *wp31Slot1RecoveryStore) ListTests(projectID string, folderID *string) ([]*storage.TestRecord, error) {
-	rows, err := s.SQLiteStore.ListTests(projectID, folderID)
+	rows, err := s.multiSlotMemoryLeaseStore.ListTests(projectID, folderID)
 	for _, rec := range rows {
 		stampWP31Slot1ShakeoutRecord(rec)
 	}
@@ -288,7 +288,7 @@ func (s *wp31Slot1RecoveryStore) ListTests(projectID string, folderID *string) (
 }
 
 func (s *wp31Slot1RecoveryStore) ListTestsByStatus(statuses []string) ([]*storage.TestRecord, error) {
-	rows, err := s.SQLiteStore.ListTestsByStatus(statuses)
+	rows, err := s.multiSlotMemoryLeaseStore.ListTestsByStatus(statuses)
 	for _, rec := range rows {
 		stampWP31Slot1ShakeoutRecord(rec)
 	}
@@ -296,7 +296,7 @@ func (s *wp31Slot1RecoveryStore) ListTestsByStatus(statuses []string) ([]*storag
 }
 
 func (s *wp31Slot1RecoveryStore) GetTestsByIDs(ids []string) ([]*storage.TestRecord, error) {
-	rows, err := s.SQLiteStore.GetTestsByIDs(ids)
+	rows, err := s.multiSlotMemoryLeaseStore.GetTestsByIDs(ids)
 	for _, rec := range rows {
 		stampWP31Slot1ShakeoutRecord(rec)
 	}
@@ -308,9 +308,9 @@ func (s *wp31Slot1RecoveryStore) UpdateTestStatusIfActiveAndLeaseHeldWithSummary
 		if leaseName != "controller-execution-slot-1" || strings.TrimSpace(ownerID) == "" {
 			return storage.TestStatusTransitionFenced, nil
 		}
-		return s.SQLiteStore.UpdateTestStatusIfActiveWithSummary(id, status, endedAt, errMsg, summary)
+		return s.multiSlotMemoryLeaseStore.UpdateTestStatusIfActiveWithSummary(id, status, endedAt, errMsg, summary)
 	}
-	return s.SQLiteStore.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id, status, endedAt, errMsg, summary, leaseName, ownerID)
+	return s.multiSlotMemoryLeaseStore.UpdateTestStatusIfActiveAndLeaseHeldWithSummary(id, status, endedAt, errMsg, summary, leaseName, ownerID)
 }
 
 func TestScaleOutWP31WorkerSlotRecoveryExcludesPrimaryLoops(t *testing.T) {
@@ -325,8 +325,17 @@ func TestScaleOutWP31WorkerSlotRecoveryExcludesPrimaryLoops(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	worker := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
+	workerStore := &wp31Slot1RecoveryStore{multiSlotMemoryLeaseStore: store}
+	worker := startWP24ControllerNode(t, workerStore, "ctrl-worker-1", keyPath)
 	acquireAndAwaitWP24Slot(t, worker, 1)
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		active, _, _ := worker.srv.executionRecovery.snapshot()
+		if !active {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	// Seed a QUEUED CI run (slot-0 recoverQueuedCIRuns must NOT touch it on worker),
@@ -378,8 +387,6 @@ func TestScaleOutWP31WorkerSlotRecoveryExcludesPrimaryLoops(t *testing.T) {
 			t.Fatalf("SaveTest(%s): %v", rec.ID, err)
 		}
 	}
-
-	worker.srv.runner.testStore = sqliteOverlay(&wp31Slot1RecoveryStore{SQLiteStore: store.SQLiteStore})
 
 	// Simulate worker execution recovery.
 	worker.srv.recoverExecutionLeadership()
@@ -542,14 +549,14 @@ func TestScaleOutWP33ExecutionTargetAndClusterAdminFencing(t *testing.T) {
 }
 
 type wp33PruneBlockedStore struct {
-	*storage.SQLiteStore
+	*multiSlotMemoryLeaseStore
 }
 
 func (s *wp33PruneBlockedStore) CheckTestDeletionAllowedForSlot(id string, slot int) (storage.LeaseFencedDeleteResult, error) {
 	if id == "run-slot2-active-prune" && slot == 0 {
 		return storage.LeaseFencedDeleteActive, nil
 	}
-	return s.SQLiteStore.CheckTestDeletionAllowedForSlot(id, slot)
+	return s.multiSlotMemoryLeaseStore.CheckTestDeletionAllowedForSlot(id, slot)
 }
 
 func TestScaleOutWP33SlottedArchiveStagingQuotaAndPruneFence(t *testing.T) {
@@ -561,7 +568,10 @@ func TestScaleOutWP33SlottedArchiveStagingQuotaAndPruneFence(t *testing.T) {
 	t.Setenv("APEXLOAD_ARCHIVE_BACKEND", archiveBackendFilesystem)
 	t.Setenv("APEXLOAD_ARCHIVE_BACKLOG_MAX_BYTES", "16")
 
-	store, keyPath, _, _, primary, _ := setupWP24PrimaryAndStandby(t)
+	store := &wp33PruneBlockedStore{
+		multiSlotMemoryLeaseStore: newMultiSlotMemoryLeaseStore(t, "wp33.db"),
+	}
+	keyPath, _, _, primary, _ := setupWP24PrimaryAndStandbyWithStore(t, store, nil)
 	worker1 := startWP24ControllerNode(t, store, "ctrl-worker-1", keyPath)
 	worker2 := startWP24ControllerNode(t, store, "ctrl-worker-2", keyPath)
 	acquireAndAwaitWP24Slot(t, worker1, 1)
@@ -642,9 +652,6 @@ func TestScaleOutWP33SlottedArchiveStagingQuotaAndPruneFence(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SaveTest(prune): %v", err)
 	}
-	overlay := sqliteOverlay(&wp33PruneBlockedStore{SQLiteStore: store.SQLiteStore})
-	primary.srv.runner.testStore = overlay
-	primary.srv.store = overlay
 	pruneErr := primary.srv.pruneRunArchiveUnderFence(context.Background(), &storage.RunArchiveRecord{
 		TestID:         "run-slot2-active-prune",
 		ArchiveBackend: archiveBackendFilesystem,

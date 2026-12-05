@@ -226,3 +226,105 @@ func TestScaleOutWP32PostgresQuotaResizeRollbackAndQ4Constraints(t *testing.T) {
 		t.Fatalf("PG Q4 CreateTest status = %d body=%s, want 409", q4Status, string(q4Body))
 	}
 }
+
+func TestScaleOutWP32PostgresRound1TargetSlotUpdateAndPoolRebind(t *testing.T) {
+	store, primary, _, _ := setupWP24PostgresCluster(t)
+	defer cancelBackgroundSlots(&primary.srv.testMirrorCancel)
+
+	// Finding 3 (PG HTTP PUT): ExecutionTarget slot update 0 -> 2 persists durably.
+	target := &storage.ExecutionTarget{
+		ID: "pg-r1-target-a", Name: "PG R1 Target A", Kind: "static", Region: "local", Status: "active",
+		ConnectivityMode: "direct", StandingOwner: "apex", BurstOwner: "disabled", ArchiveMode: "controller_pull",
+		ExecutionSlot: 0,
+		Static:        &storage.StaticExecutionTargetSpec{Targets: []string{"127.0.0.1:9401"}},
+	}
+	if err := store.CreateExecutionTarget(target); err != nil {
+		t.Fatalf("CreateExecutionTarget: %v", err)
+	}
+	putStatus, _, putBody := doWP32JSONRequest(t, http.MethodPut, primary.http.URL+"/api/v1/system/execution-targets/"+target.ID, ExecutionTargetRequest{
+		Name:             target.Name,
+		Kind:             target.Kind,
+		Region:           target.Region,
+		ConnectivityMode: "direct",
+		StandingOwner:    "apex",
+		BurstOwner:       "disabled",
+		ArchiveMode:      "controller_pull",
+		ExecutionSlot:    ptrInt(2),
+		Static:           target.Static,
+		UpdatedAt:        target.UpdatedAt,
+	})
+	if putStatus != http.StatusOK {
+		t.Fatalf("PG PUT target slot 0->2 = %d body=%s, want 200", putStatus, string(putBody))
+	}
+	loadedT, err := store.GetExecutionTarget(target.ID)
+	if err != nil || loadedT.ExecutionSlot != 2 {
+		t.Fatalf("expected persisted PG ExecutionSlot=2, got %+v err=%v", loadedT, err)
+	}
+
+	// Move back 2 -> 0 for exclusive pool rebind test.
+	putBackStatus, _, putBackBody := doWP32JSONRequest(t, http.MethodPut, primary.http.URL+"/api/v1/system/execution-targets/"+target.ID, ExecutionTargetRequest{
+		Name: target.Name, Kind: target.Kind, Region: target.Region,
+		ConnectivityMode: "direct", StandingOwner: "apex", BurstOwner: "disabled", ArchiveMode: "controller_pull",
+		ExecutionSlot: ptrInt(0), Static: target.Static, UpdatedAt: loadedT.UpdatedAt,
+	})
+	if putBackStatus != http.StatusOK {
+		t.Fatalf("PG PUT target slot 2->0 = %d body=%s", putBackStatus, string(putBackBody))
+	}
+
+	// Finding 4 (PG HTTP PUT): shared target rejects rebind (409); stale updated_at rolls back atomically; exclusive 0 -> 2 moves pool + target atomically!
+	pool1 := &storage.FleetPool{ID: "pg-r1-pool-1", Name: "PG R1 Pool 1", CloudProvider: "static", Status: "active", ExecutionTargetID: target.ID, ExecutionSlot: 0}
+	pool2 := &storage.FleetPool{ID: "pg-r1-pool-2", Name: "PG R1 Pool 2", CloudProvider: "static", Status: "active", ExecutionTargetID: target.ID, ExecutionSlot: 0}
+	if err := store.SaveFleetPool(pool1); err != nil {
+		t.Fatalf("SaveFleetPool(1): %v", err)
+	}
+	if err := store.SaveFleetPool(pool2); err != nil {
+		t.Fatalf("SaveFleetPool(2): %v", err)
+	}
+	p1, _ := store.GetFleetPool(pool1.ID)
+	sharedStatus, _, sharedBody := doWP32JSONRequest(t, http.MethodPut, primary.http.URL+"/api/v1/fleet/pools/"+pool1.ID, map[string]any{
+		"name":                p1.Name,
+		"cloud_provider":      "static",
+		"status":              "active",
+		"execution_target_id": target.ID,
+		"execution_slot":      2,
+		"updated_at":          p1.UpdatedAt,
+	})
+	if sharedStatus != http.StatusConflict {
+		t.Fatalf("expected 409 rebinding pool with shared target in PG, got %d body=%s", sharedStatus, string(sharedBody))
+	}
+
+	_ = store.DeleteFleetPool(pool2.ID)
+	p1, _ = store.GetFleetPool(pool1.ID)
+	staleStatus, _, _ := doWP32JSONRequest(t, http.MethodPut, primary.http.URL+"/api/v1/fleet/pools/"+pool1.ID, map[string]any{
+		"name":                p1.Name,
+		"cloud_provider":      "static",
+		"status":              "active",
+		"execution_target_id": target.ID,
+		"execution_slot":      2,
+		"updated_at":          p1.UpdatedAt.Add(-time.Minute),
+	})
+	if staleStatus != http.StatusConflict {
+		t.Fatalf("expected 409 on stale updated_at pool rebind in PG, got %d", staleStatus)
+	}
+	p1AfterStale, _ := store.GetFleetPool(pool1.ID)
+	if p1AfterStale.ExecutionSlot != 0 {
+		t.Fatalf("expected atomic rollback leaving pool slot=0 after 409 in PG, got %d", p1AfterStale.ExecutionSlot)
+	}
+
+	okStatus, _, okBody := doWP32JSONRequest(t, http.MethodPut, primary.http.URL+"/api/v1/fleet/pools/"+pool1.ID, map[string]any{
+		"name":                p1AfterStale.Name,
+		"cloud_provider":      "static",
+		"status":              "active",
+		"execution_target_id": target.ID,
+		"execution_slot":      2,
+		"updated_at":          p1AfterStale.UpdatedAt,
+	})
+	if okStatus != http.StatusOK {
+		t.Fatalf("expected 200 exclusive pool rebind 0->2 in PG, got %d body=%s", okStatus, string(okBody))
+	}
+	p1Moved, _ := store.GetFleetPool(pool1.ID)
+	tMoved, _ := store.GetExecutionTarget(target.ID)
+	if p1Moved.ExecutionSlot != 2 || tMoved.ExecutionSlot != 2 {
+		t.Fatalf("expected atomic move of pool & target to slot 2, got pool=%d target=%d", p1Moved.ExecutionSlot, tMoved.ExecutionSlot)
+	}
+}

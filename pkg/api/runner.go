@@ -304,6 +304,7 @@ type TestRunner struct {
 	generatorWaitBackoffUntil map[int]time.Time
 	grantFirstSeenAt          map[string]time.Time
 	wokenGrantIDs             map[string]struct{}
+	refusedWorkerGrants       map[string]executeStartGrantResponse
 	inFlightGrants            map[string]struct{}
 	slotCandidateProvider    func(ctx context.Context) ([]slotPlacementCandidate, int, error)
 	peerCommandCaller        func(ctx context.Context, targetSlot int, command string, reqBody any, respOut any, maxRespBytes int64) (int, error)
@@ -837,12 +838,13 @@ type ManagedTest struct {
 	intendedSlot        int
 	grantSlot           int
 	grantOwnerID        string
-	grantGeneration     uint64
-	grantID             string
-	reservedVUsers      int
-	pendingGrantAcceptance      *storage.TestStartGrantAcceptance
-	pendingInlineShakeoutLaunch *storage.TestStartInlineShakeoutLaunch
-	pendingRemoteGrant          *executeStartGrantRequest
+	grantGeneration                uint64
+	grantID                        string
+	reservedVUsers                 int
+	inFlightGrantReservationVUsers int
+	pendingGrantAcceptance         *storage.TestStartGrantAcceptance
+	pendingInlineShakeoutLaunch    *storage.TestStartInlineShakeoutLaunch
+	pendingRemoteGrant             *executeStartGrantRequest
 	// durableExecutionGeneration identifies archived/read evidence, including on
 	// passive replicas. It never grants process-local execution ownership.
 	durableExecutionGeneration uint64
@@ -3397,10 +3399,18 @@ type shakeoutAdmissionReservation struct {
 // approval is bounded to the workload/shortfall the operator actually reviewed;
 // a worse advisory requires a new explicit override instead of inheriting a
 // stale boolean forever.
+type GrantStartOptionsSnapshot struct {
+	GrantID                     string `json:"grant_id,omitempty"`
+	OverrideCapacityShortfall   bool   `json:"override_capacity_shortfall,omitempty"`
+	OverrideScriptShakeoutError bool   `json:"override_script_shakeout_error,omitempty"`
+	SkipLaunchWindowPreflight   bool   `json:"skip_launch_window_preflight,omitempty"`
+}
+
 type QueuedStartAuthorization struct {
 	CapacityShortfall  *CapacityShortfallStartAuthorization `json:"capacity_shortfall,omitempty"`
 	ScriptShakeout     *ScriptShakeoutStartAuthorization    `json:"script_shakeout,omitempty"`
 	ScriptShakeoutPass *ScriptShakeoutPassEvidence          `json:"script_shakeout_pass,omitempty"`
+	GrantStartOptions  *GrantStartOptionsSnapshot           `json:"grant_start_options,omitempty"`
 }
 
 type CapacityShortfallStartAuthorization struct {

@@ -1252,32 +1252,48 @@ var (
 // (and any exclusively owned execution_target) to targetSlot under Primary
 // leadership while obeying the Global Rank Order 1 -> 2 -> 4 -> 7.
 func (s *SQLiteStore) RebindIdleFleetPoolSlotIfLeaseHeld(ctx context.Context, poolID string, targetSlot int, hasProjectLiveTables func(projectID string) (bool, error), primaryOwnerID string, primaryGeneration uint64) (bool, error) {
+	held, _, err := s.rebindIdleFleetPoolSlotInternal(ctx, poolID, targetSlot, nil, nil, false, time.Time{}, hasProjectLiveTables, primaryOwnerID, primaryGeneration)
+	return held, err
+}
+
+// UpdateFleetPoolAndRebindSlotIfLeaseHeld atomically validates optimistic
+// concurrency, rebinds an idle fleet pool (and any exclusively owned idle
+// execution_target) to targetSlot, applies pool field/member updates, and
+// fast-forwards the target slot lease generation in a single Primary-fenced TX.
+func (s *SQLiteStore) UpdateFleetPoolAndRebindSlotIfLeaseHeld(ctx context.Context, targetSlot int, pool *FleetPool, members []*FleetPoolMember, replaceMembers bool, expectedUpdatedAt time.Time, hasProjectLiveTables func(projectID string) (bool, error), primaryOwnerID string, primaryGeneration uint64) (bool, bool, error) {
+	if pool == nil || strings.TrimSpace(pool.ID) == "" || expectedUpdatedAt.IsZero() {
+		return false, false, errors.New("fleet pool id and expected updated_at are required")
+	}
+	return s.rebindIdleFleetPoolSlotInternal(ctx, pool.ID, targetSlot, pool, members, replaceMembers, expectedUpdatedAt, hasProjectLiveTables, primaryOwnerID, primaryGeneration)
+}
+
+func (s *SQLiteStore) rebindIdleFleetPoolSlotInternal(ctx context.Context, poolID string, targetSlot int, poolUpdate *FleetPool, members []*FleetPoolMember, replaceMembers bool, expectedUpdatedAt time.Time, hasProjectLiveTables func(projectID string) (bool, error), primaryOwnerID string, primaryGeneration uint64) (leaseHeld bool, updated bool, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	poolID = strings.TrimSpace(poolID)
 	primaryOwnerID = strings.TrimSpace(primaryOwnerID)
 	if poolID == "" || targetSlot < 0 || primaryOwnerID == "" || primaryGeneration == 0 {
-		return false, errors.New("pool_id, non-negative target_slot, and primary lease term are required")
+		return false, false, errors.New("pool_id, non-negative target_slot, and primary lease term are required")
 	}
 	var targetLeaseName string
 	if targetSlot >= 1 {
-		var err error
-		targetLeaseName, err = ExecutionLeaseNameForSlot(targetSlot)
-		if err != nil || targetLeaseName == "" {
-			return false, fmt.Errorf("invalid target execution slot %d", targetSlot)
+		var lErr error
+		targetLeaseName, lErr = ExecutionLeaseNameForSlot(targetSlot)
+		if lErr != nil || targetLeaseName == "" {
+			return false, false, fmt.Errorf("invalid target execution slot %d", targetSlot)
 		}
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer tx.Rollback()
 
 	now, err := preciseDatabaseTimeContext(ctx, tx, s.db.dialect)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	pastExpiry := now.Add(-time.Second)
 
@@ -1287,7 +1303,7 @@ func (s *SQLiteStore) RebindIdleFleetPoolSlotIfLeaseHeld(ctx context.Context, po
 		if _, err := tx.ExecContext(ctx, `INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at, slot_aware)
 			VALUES (?, '', 1, ?, ?, ?, ?) ON CONFLICT(name) DO NOTHING`,
 			targetLeaseName, now, pastExpiry, now, true); err != nil {
-			return false, err
+			return false, false, err
 		}
 		targetQuery := `SELECT COALESCE(owner_id, ''), COALESCE(generation, 0), expires_at FROM scheduler_leases WHERE name = ?`
 		if s.db.dialect == storeDialectPostgres {
@@ -1296,49 +1312,87 @@ func (s *SQLiteStore) RebindIdleFleetPoolSlotIfLeaseHeld(ctx context.Context, po
 		var targetOwner string
 		var targetExpires time.Time
 		if err := tx.QueryRowContext(ctx, targetQuery, targetLeaseName).Scan(&targetOwner, &targetGen, &targetExpires); err != nil {
-			return false, err
+			return false, false, err
 		}
 		if strings.TrimSpace(targetOwner) != "" && targetExpires.After(now) {
-			return false, fmt.Errorf("%w: slot %d", ErrFleetPoolRebindTargetSlotActive, targetSlot)
+			return false, false, fmt.Errorf("%w: slot %d", ErrFleetPoolRebindTargetSlotActive, targetSlot)
 		}
 	}
 
 	// Rank 2: Primary execution leader lease check & row lock.
 	held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, ExecutionLeaseName, primaryOwnerID, primaryGeneration)
 	if err != nil || !held {
-		return false, err
+		return false, false, err
 	}
 
-	// Rank 4: Lock fleet_pools and any exclusively referenced execution_target.
-	poolQuery := `SELECT execution_slot, COALESCE(execution_target_id, '') FROM fleet_pools WHERE id = ?`
+	// Rank 4: Lock fleet_pools and validate execution_target slot affinity.
+	poolQuery := `SELECT execution_slot, COALESCE(execution_target_id, ''), updated_at, CAST(updated_at AS TEXT) FROM fleet_pools WHERE id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		poolQuery += ` FOR UPDATE`
 	}
 	var (
-		oldSlot           int
-		executionTargetID string
+		oldSlot             int
+		oldTargetID         string
+		currentUpdatedAt    time.Time
+		currentUpdatedRaw   string
 	)
-	if err := tx.QueryRowContext(ctx, poolQuery, poolID).Scan(&oldSlot, &executionTargetID); err != nil {
+	if err := tx.QueryRowContext(ctx, poolQuery, poolID).Scan(&oldSlot, &oldTargetID, &currentUpdatedAt, &currentUpdatedRaw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return true, sql.ErrNoRows
+			if poolUpdate != nil {
+				return true, false, nil
+			}
+			return true, false, sql.ErrNoRows
 		}
-		return false, err
+		return false, false, err
+	}
+	if poolUpdate != nil && !currentUpdatedAt.Equal(expectedUpdatedAt) {
+		return true, false, nil
 	}
 
-	exclusiveTarget := false
-	if strings.TrimSpace(executionTargetID) != "" {
-		var sharedCount int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM fleet_pools WHERE execution_target_id = ? AND id <> ?`, executionTargetID, poolID).Scan(&sharedCount); err != nil {
-			return false, err
+	oldTargetID = strings.TrimSpace(oldTargetID)
+	nextTargetID := oldTargetID
+	if poolUpdate != nil {
+		nextTargetID = strings.TrimSpace(poolUpdate.ExecutionTargetID)
+	}
+	if poolUpdate != nil && nextTargetID != oldTargetID {
+		if err := requireFleetPoolCapacityReleasedTx(tx, poolID); err != nil {
+			return true, false, err
 		}
-		if sharedCount == 0 {
-			exclusiveTarget = true
-			if s.db.dialect == storeDialectPostgres {
-				var tid string
-				if err := tx.QueryRowContext(ctx, `SELECT id FROM execution_targets WHERE id = ? FOR UPDATE`, executionTargetID).Scan(&tid); err != nil && !errors.Is(err, sql.ErrNoRows) {
-					return false, err
-				}
+	}
+
+	moveTargetID := ""
+	if nextTargetID != "" {
+		etQuery := `SELECT COALESCE(execution_slot, 0) FROM execution_targets WHERE id = ?`
+		if s.db.dialect == storeDialectPostgres {
+			etQuery += ` FOR UPDATE`
+		}
+		var etSlot int
+		if err := tx.QueryRowContext(ctx, etQuery, nextTargetID).Scan(&etSlot); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return true, false, errors.New("execution target does not exist")
 			}
+			return false, false, err
+		}
+		if poolUpdate != nil && nextTargetID != oldTargetID {
+			if etSlot != targetSlot {
+				return true, false, fmt.Errorf("%w: execution target %q belongs to execution slot %d, not slot %d", ErrFleetPoolRebindPoolBusy, nextTargetID, etSlot, targetSlot)
+			}
+		} else if etSlot != targetSlot {
+			var sharedCount int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM fleet_pools WHERE execution_target_id = ? AND id <> ?`, nextTargetID, poolID).Scan(&sharedCount); err != nil {
+				return false, false, err
+			}
+			if sharedCount > 0 {
+				return true, false, fmt.Errorf("%w: execution target %q is shared by %d other fleet pool(s) and cannot move to slot %d", ErrFleetPoolRebindPoolBusy, nextTargetID, sharedCount, targetSlot)
+			}
+			var busyTargetIntent bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM capacity_instance_intents WHERE execution_target_id = ? AND state <> ?)`, nextTargetID, CapacityIntentTerminated).Scan(&busyTargetIntent); err != nil {
+				return false, false, err
+			}
+			if busyTargetIntent {
+				return true, false, fmt.Errorf("%w: execution target %q has active capacity intents and cannot move to slot %d", ErrFleetPoolRebindPoolBusy, nextTargetID, targetSlot)
+			}
+			moveTargetID = nextTargetID
 		}
 	}
 
@@ -1363,10 +1417,10 @@ func (s *SQLiteStore) RebindIdleFleetPoolSlotIfLeaseHeld(ctx context.Context, po
 	reqQuery += `) AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ` + provisioningRequestFinishedIn + `)`
 	var busy bool
 	if err := tx.QueryRowContext(ctx, reqQuery, joinArgs(reqArgs, provisioningRequestFinishedArgs)...).Scan(&busy); err != nil {
-		return false, err
+		return false, false, err
 	}
 	if busy {
-		return true, fmt.Errorf("%w: active provisioning requests exist", ErrFleetPoolRebindPoolBusy)
+		return true, false, fmt.Errorf("%w: active provisioning requests exist", ErrFleetPoolRebindPoolBusy)
 	}
 
 	intentQuery := `SELECT EXISTS (SELECT 1 FROM capacity_instance_intents WHERE (fleet_pool_id = ?`
@@ -1378,10 +1432,10 @@ func (s *SQLiteStore) RebindIdleFleetPoolSlotIfLeaseHeld(ctx context.Context, po
 	intentQuery += `) AND state <> ?)`
 	intentArgs = append(intentArgs, CapacityIntentTerminated)
 	if err := tx.QueryRowContext(ctx, intentQuery, intentArgs...).Scan(&busy); err != nil {
-		return false, err
+		return false, false, err
 	}
 	if busy {
-		return true, fmt.Errorf("%w: non-terminated capacity intents exist", ErrFleetPoolRebindPoolBusy)
+		return true, false, fmt.Errorf("%w: non-terminated capacity intents exist", ErrFleetPoolRebindPoolBusy)
 	}
 
 	// Rank 7: Lock candidate non-terminal / in-window tests and inspect pool assignment / preparations / pod reservations / Q4.
@@ -1394,7 +1448,7 @@ func (s *SQLiteStore) RebindIdleFleetPoolSlotIfLeaseHeld(ctx context.Context, po
 	}
 	testRows, err := tx.QueryContext(ctx, testsQuery, terminalRunStatusArgs...)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	type candidateTest struct {
 		id             string
@@ -1413,7 +1467,7 @@ func (s *SQLiteStore) RebindIdleFleetPoolSlotIfLeaseHeld(ctx context.Context, po
 		)
 		if err := testRows.Scan(&c.id, &c.projectID, &c.status, &c.execSlot, &c.placementState, &c.grantSlot, &assignJSON); err != nil {
 			_ = testRows.Close()
-			return false, err
+			return false, false, err
 		}
 		if strings.TrimSpace(assignJSON) != "" && strings.TrimSpace(assignJSON) != "null" {
 			var assign struct {
@@ -1426,39 +1480,39 @@ func (s *SQLiteStore) RebindIdleFleetPoolSlotIfLeaseHeld(ctx context.Context, po
 	}
 	if err := testRows.Err(); err != nil {
 		_ = testRows.Close()
-		return false, err
+		return false, false, err
 	}
 	if err := testRows.Close(); err != nil {
-		return false, err
+		return false, false, err
 	}
 
 	for _, c := range candidates {
 		isTargetSlotBusy := targetSlot >= 1 && ((c.execSlot == targetSlot && (c.placementState == "bound_idle" || c.placementState == "granted" || c.placementState == "in_window")) ||
 			(c.grantSlot == targetSlot && c.placementState == "granted"))
 		if isTargetSlotBusy {
-			return true, fmt.Errorf("%w: target slot %d holds test %q", ErrFleetPoolRebindPoolBusy, targetSlot, c.id)
+			return true, false, fmt.Errorf("%w: target slot %d holds test %q", ErrFleetPoolRebindPoolBusy, targetSlot, c.id)
 		}
 		if c.assignPoolID == poolID {
 			if c.placementState == "bound_idle" || c.placementState == "granted" || c.placementState == "in_window" {
-				return true, fmt.Errorf("%w: test %q on pool %q has placement_state %q", ErrFleetPoolRebindPoolBusy, c.id, poolID, c.placementState)
+				return true, false, fmt.Errorf("%w: test %q on pool %q has placement_state %q", ErrFleetPoolRebindPoolBusy, c.id, poolID, c.placementState)
 			}
 			var hasPrepOrPod bool
 			if err := tx.QueryRowContext(ctx, `SELECT CASE WHEN
 				EXISTS (SELECT 1 FROM preparations WHERE test_id = ? AND state IN `+preparationOpenIn+`)
 				OR EXISTS (SELECT 1 FROM pod_capacity_reservations WHERE test_id = ? AND LOWER(TRIM(COALESCE(state, ''))) <> 'released')
 				THEN 1 ELSE 0 END`, joinArgs([]any{c.id}, preparationOpenArgs, []any{c.id})...).Scan(&hasPrepOrPod); err != nil {
-				return false, err
+				return false, false, err
 			}
 			if hasPrepOrPod {
-				return true, fmt.Errorf("%w: test %q on pool %q has active preparation or pod reservation", ErrFleetPoolRebindPoolBusy, c.id, poolID)
+				return true, false, fmt.Errorf("%w: test %q on pool %q has active preparation or pod reservation", ErrFleetPoolRebindPoolBusy, c.id, poolID)
 			}
 			if targetSlot != 0 && hasProjectLiveTables != nil {
 				hasLive, err := hasProjectLiveTables(normalizeProjectID(c.projectID))
 				if err != nil {
-					return false, err
+					return false, false, err
 				}
 				if hasLive {
-					return true, fmt.Errorf("%w: project %q has live tables for test %q", ErrFleetPoolRebindLiveTablesRequirePrimary, c.projectID, c.id)
+					return true, false, fmt.Errorf("%w: project %q has live tables for test %q", ErrFleetPoolRebindLiveTablesRequirePrimary, c.projectID, c.id)
 				}
 			}
 		}
@@ -1471,35 +1525,60 @@ func (s *SQLiteStore) RebindIdleFleetPoolSlotIfLeaseHeld(ctx context.Context, po
 			EXISTS (SELECT 1 FROM preparations p JOIN tests t ON t.id = p.test_id WHERE t.execution_slot = ? AND p.state IN `+preparationOpenIn+`)
 			OR EXISTS (SELECT 1 FROM pod_capacity_reservations r JOIN tests t ON t.id = r.test_id WHERE t.execution_slot = ? AND LOWER(TRIM(COALESCE(r.state, ''))) <> 'released')
 			THEN 1 ELSE 0 END`, joinArgs([]any{targetSlot}, preparationOpenArgs, []any{targetSlot})...).Scan(&targetChildBusy); err != nil {
-			return false, err
+			return false, false, err
 		}
 		if targetChildBusy {
-			return true, fmt.Errorf("%w: target slot %d has active preparations or pod reservations", ErrFleetPoolRebindPoolBusy, targetSlot)
+			return true, false, fmt.Errorf("%w: target slot %d has active preparations or pod reservations", ErrFleetPoolRebindPoolBusy, targetSlot)
 		}
 	}
 
-	if _, err := tx.ExecContext(ctx, `UPDATE fleet_pools SET execution_slot = ?, updated_at = ? WHERE id = ?`, targetSlot, now, poolID); err != nil {
-		return false, err
+	if poolUpdate != nil {
+		poolUpdate.ExecutionSlot = targetSlot
+		poolUpdate.UpdatedAt = localVersionTimestamp()
+		normalizeFleetPoolPlacementDefaults(poolUpdate)
+		res, err := tx.ExecContext(ctx, `UPDATE fleet_pools SET name = ?, description = ?, cloud_provider = ?, region = ?, min_size = ?, max_size = ?, desired_size = ?, status = ?, tags_json = ?, cluster_id = ?, execution_target_id = ?, execution_slot = ?, allocation_json = ?, domain_id = ?, lifecycle_mode = ?, warm_floor = ?, readiness_timeout_seconds = ?, idle_grace_seconds = ?, runtime_profile_id = ?, capacity_admission = ?, updated_at = ?
+			WHERE id = ? AND CAST(updated_at AS TEXT) = ?`,
+			poolUpdate.Name, poolUpdate.Description, poolUpdate.CloudProvider, poolUpdate.Region, poolUpdate.MinSize, poolUpdate.MaxSize,
+			poolUpdate.DesiredSize, poolUpdate.Status, marshalTags(poolUpdate.Tags), poolUpdate.ClusterID, poolUpdate.ExecutionTargetID,
+			poolUpdate.ExecutionSlot, marshalAllocation(poolUpdate.Allocation), poolUpdate.DomainID, poolUpdate.LifecycleMode, poolUpdate.WarmFloor,
+			poolUpdate.ReadinessTimeoutSeconds, poolUpdate.IdleGraceSeconds, poolUpdate.RuntimeProfileID, poolUpdate.CapacityAdmission,
+			poolUpdate.UpdatedAt, poolUpdate.ID, currentUpdatedRaw)
+		if err != nil {
+			return true, false, err
+		}
+		affected, err := res.RowsAffected()
+		if err != nil || affected != 1 {
+			return true, false, err
+		}
+		if replaceMembers {
+			if err := replaceFleetPoolMembersTx(tx, poolUpdate.ID, members); err != nil {
+				return true, false, err
+			}
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `UPDATE fleet_pools SET execution_slot = ?, updated_at = ? WHERE id = ?`, targetSlot, now, poolID); err != nil {
+			return false, false, err
+		}
 	}
-	if exclusiveTarget {
-		if _, err := tx.ExecContext(ctx, `UPDATE execution_targets SET execution_slot = ?, updated_at = ? WHERE id = ?`, targetSlot, now, executionTargetID); err != nil {
-			return false, err
+	if moveTargetID != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE execution_targets SET execution_slot = ?, updated_at = ? WHERE id = ?`, targetSlot, now, moveTargetID); err != nil {
+			return false, false, err
 		}
 	}
 	if targetSlot >= 1 {
 		const maxLeaseGen = int64(^uint64(0) >> 1)
 		newGen := max(targetGen, sourceMaxGen) + 1
 		if newGen < 1 || newGen > maxLeaseGen {
-			return false, errors.New("scheduler lease generation exhausted for pool rebind")
+			return false, false, errors.New("scheduler lease generation exhausted for pool rebind")
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE scheduler_leases
 			SET generation = ?, owner_id = '', expires_at = ?, updated_at = ?, slot_aware = ?
 			WHERE name = ?`, newGen, pastExpiry, now, true, targetLeaseName); err != nil {
-			return false, err
+			return false, false, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return false, err
+		return false, false, err
 	}
-	return true, nil
+	return true, true, nil
 }
