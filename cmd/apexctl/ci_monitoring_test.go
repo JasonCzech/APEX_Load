@@ -109,7 +109,7 @@ func TestCIMetricSLAsFileFlag(t *testing.T) {
 		{`{"overrides":{"route-latency":{"threshold":250}},"additional":[{"id":"cpu","family":"monitor","metric":"cpu_usage","unit":"percent","statistic":"max","comparator":"lt","threshold":80,"severity":"fail","enabled":true}]}`, false},
 		{`{}`, false},
 		{`[]`, true},
-		{`{"addtional":[]}`, true},
+		{`{"extra_slas":[]}`, true}, // an unknown key (for example a mistyped "additional")
 		{`{"additional":[{"id":"cpu","family":"monitor","metric":"cpu_usage","unit":"percent","statistic":"p99","comparator":"lt","threshold":80,"severity":"fail","enabled":true}]}`, true},
 		{`{"additional":[{"id":"cpu","family":"monitor","metric":"cpu_usage","unit":"percent","statistic":"max","comparator":"lt","threshold":80,"severity":"fail","Enabled":true}]}`, false},
 		{`{"additional":[{"id":"cpu","family":"monitor","metric":"cpu_usage","unit":"percent","statistic":"max","comparator":"lt","threshold":80,"severity":"fail"}]}`, true},
