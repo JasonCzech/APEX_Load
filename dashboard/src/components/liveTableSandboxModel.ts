@@ -47,7 +47,8 @@ export function sandboxSeedsForScript(seeds: LiveTableSandboxSeed[], usage: Data
   const added: string[] = []
   const left: string[] = []
   for (const item of usage.filter(usesTableSteps)) {
-    if (have.has(item.alias.toLowerCase())) continue
+    // The script's own declaration supplies it: the replay derives that table.
+    if (have.has(item.alias.toLowerCase()) || item.suppliedByLiveTable) continue
     if (next.length >= SANDBOX_MAX_TABLES) { left.push(item.alias); continue }
     next.push({ alias: item.alias, profile: item.kinds.includes('vts_columns') && !item.kinds.includes('native_queue') ? 'vts_columns' : 'native_queue', columns: item.columns.length ? item.columns.slice(0, 32) : ['id'], rows: [] })
     have.add(item.alias.toLowerCase())

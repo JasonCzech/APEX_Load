@@ -721,6 +721,13 @@ type LiveTableSandboxSeed struct {
 	Profile livetable.Profile `json:"profile,omitempty"`
 	Columns []string          `json:"columns"`
 	Rows    []livetable.Row   `json:"rows"`
+	// Strategy acquires a row before each iteration, as a run binding does:
+	// manual, next, pop or lease. Empty acquires nothing.
+	Strategy string `json:"strategy,omitempty"`
+	// EmptyPolicy (error, skip or wait) and WaitMS apply when Strategy finds
+	// no row.
+	EmptyPolicy string `json:"empty_policy,omitempty"`
+	WaitMS      int64  `json:"wait_ms,omitempty"`
 }
 
 func NewLiveTableSandbox(seeds []LiveTableSandboxSeed) (livetable.Client, []LiveTableBinding, string, error) {
@@ -744,7 +751,11 @@ func NewLiveTableSandbox(seeds []LiveTableSandboxSeed) (livetable.Client, []Live
 		if profile == "" {
 			profile = livetable.ProfileNative
 		}
-		binding := LiveTableBinding{Alias: seed.Alias, TableID: uuid.NewString(), Strategy: "none", Profile: profile, Columns: seed.Columns, LeaseDuration: 30 * time.Second, OpTimeout: 65 * time.Second}
+		strategy := strings.TrimSpace(seed.Strategy)
+		if strategy == "" {
+			strategy = "none"
+		}
+		binding := LiveTableBinding{Alias: seed.Alias, TableID: uuid.NewString(), Strategy: strategy, EmptyPolicy: strings.TrimSpace(seed.EmptyPolicy), Wait: time.Duration(seed.WaitMS) * time.Millisecond, Profile: profile, Columns: seed.Columns, LeaseDuration: 30 * time.Second, OpTimeout: 65 * time.Second}
 		if _, err := manager.Create(livetable.Config{ID: binding.TableID, RunID: incarnation, Profile: profile, Columns: seed.Columns, Rows: seed.Rows, Limits: livetable.Limits{
 			MaxBytes: 256 << 10, MaxRows: 256, MaxFields: 4096, MaxColumns: 32, MaxFieldBytes: 8 << 10,
 			MaxRequestBytes: 64 << 10, MaxResultBytes: 64 << 10, MaxReceipts: 128, MaxReceiptBytes: 256 << 10,

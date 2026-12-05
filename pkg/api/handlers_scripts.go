@@ -562,6 +562,9 @@ func (s *Server) handleUpdateScript(w http.ResponseWriter, r *http.Request) {
 		writeScriptPlacementError(w, err)
 		return
 	}
+	if !s.requireDataPoolManageForLiveOutputs(w, r, script, stored.Script) {
+		return
+	}
 	if err := validateJavaVMParameterSafety(script); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

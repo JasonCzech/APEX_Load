@@ -226,7 +226,10 @@ type replayExecutionPrepOptions struct {
 }
 
 type preparedReplayExecution struct {
-	Script            *dsl.Script
+	Script *dsl.Script
+	// LiveTableSeeds are the isolated tables the session runs: the request's
+	// seeds plus those derived from the script's live table declarations.
+	LiveTableSeeds    []engine.LiveTableSandboxSeed
 	Issues            []string
 	Warnings          []string
 	Preflight         *ReplayPreflight
@@ -388,9 +391,12 @@ func (s *Server) prepareReplayOrDebugExecution(
 	if opts.ExtraWarnings != nil {
 		warnings = append(warnings, opts.ExtraWarnings(script)...)
 	}
-	if !s.prepareReplayLiveTables(ctx, w, script, opts.LiveTableSeeds) {
+	liveTables, ok := s.prepareReplayLiveTables(ctx, w, script, opts.LiveTableSeeds)
+	if !ok {
 		return nil, false
 	}
+	script = liveTables.Script
+	linkChecks = append(linkChecks, liveTables.Checks...)
 	secretResolver := overlayRuntimeSecretResolver(opts.RuntimeSecretValues, s.runner.secretResolverForScript(script))
 	preflight := withoutSealedSessionSecretNames(script, buildReplayPreflight(script, opts.Variables, issues, warnings, secretResolver))
 	preflight.Checks = append(preflight.Checks, linkChecks...)
@@ -416,6 +422,7 @@ func (s *Server) prepareReplayOrDebugExecution(
 	}
 	return &preparedReplayExecution{
 		Script:            script,
+		LiveTableSeeds:    liveTables.Seeds,
 		Issues:            issues,
 		Warnings:          warnings,
 		Preflight:         preflight,
@@ -565,7 +572,7 @@ func (s *Server) handleReplayRequestContext(requestCtx context.Context, w http.R
 	}
 	report, err := s.runner.replayScriptDefinitionContext(replayCtx, script, engine.ReplayOptions{
 		ReplaySessionID: replaySessionID,
-		LiveTableSeeds:  req.LiveTableSeeds,
+		LiveTableSeeds:  preparedExec.LiveTableSeeds,
 		GroupName:       req.GroupName,
 		Iterations:      iterations,
 		RuntimeProfile:  &engine.ReplayRuntimeProfile{Name: "classic replay", CaptureMode: "diagnostic", LogLevel: "info", IgnoreThinkTime: ignoreThinkTime},

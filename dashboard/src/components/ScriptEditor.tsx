@@ -1,3 +1,4 @@
+import { isLiveTableDataset } from './liveTableDatasetLabels'
 import type { DebugSummaryTabRequest } from './DebugCompletionSummary'
 import DebugReadOnlyBanner from './DebugReadOnlyBanner'
 import { useAdminSupport } from '../hooks/AdminSupportContext'
@@ -78,6 +79,7 @@ import { nextLinkedDataPoolRefresh, useScriptReplayDataPools } from './useLinked
 import { useScriptDataPoolLinking } from './useScriptDataPoolLinking'
 import LinkAliasToDataPool from './LinkAliasToDataPool'
 import LinkDataPoolDialogMount from './LinkDataPoolDialogMount'
+import LinkLiveTableDialogMount from './LinkLiveTableDialogMount'
 import { useScriptScenarioBindings } from './useScriptScenarioBindings'
 import { checkFamily, lastStepEvent, replayEventStepKey, replayEventStepPath, replayResolver, type ChecksReplay } from './actionChecksModel'
 import CorrelationReviewDialog from './CorrelationReviewDialog'
@@ -3555,7 +3557,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setDataWorkspaceSection('datasets')
       setOpenDataEditor(index)
       setError('')
-      setSuccess(`Linked ${source.name} to the data pool ${source.pool_name}. Save the script to keep the link.`)
+      setSuccess(`Linked ${source.name} to ${isLiveTableDataset(source) ? 'a live table' : `the data pool ${source.pool_name}`}. Save the script to keep the link.`)
     },
     openDataPool: poolId => setSharedAssetsDialog({ section: 'test-data', resourceId: poolId }),
     createDataPool: workspaceTab === 'debug' ? undefined : () => setSharedAssetsDialog({ section: 'test-data' }),
@@ -13461,6 +13463,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     ? ''
     : isLinkedDataset(authorSelectedDataSource)
       ? 'data_pool'
+      : isLiveTableDataset(authorSelectedDataSource)
+        ? 'live_table'
       : (rawAuthorDataSourceType === 'csv' || rawAuthorDataSourceType === 'dat')
         ? 'delimited'
         : rawAuthorDataSourceType
@@ -13488,11 +13492,14 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         return
       }
       const linked = isLinkedDataset(authorSelectedDataSource)
-      const delimited = !linked && isDelimitedDataSource(authorSelectedDataSource)
+      const live = isLiveTableDataset(authorSelectedDataSource)
+      const delimited = !linked && !live && isDelimitedDataSource(authorSelectedDataSource)
       const effectiveDsType = linked ? 'data_pool' : rawAuthorDataSourceType
       const dsMeta = parameterCatalogForFocus.data_source_fields.find(f => f.name === focusedDataField.name)
       const dsApplies = !dsMeta?.types?.length || dsMeta.types.includes(effectiveDsType)
-      const dsVisible = linked
+      const dsVisible = live
+        ? false
+        : linked
         ? focusedDataField.name === 'strategy'
         : dsApplies && (
             rawAuthorDataSourceType === 'file'
@@ -14595,6 +14602,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         }
       }} /></Suspense></LazyLoadBoundary>}
       {dataPoolLinking.dialog && <LinkDataPoolDialogMount {...dataPoolLinking.dialog} />}
+      {dataPoolLinking.liveDialog && <LinkLiveTableDialogMount {...dataPoolLinking.liveDialog} />}
       {dataPoolLinking.moveDialog && <LazyLoadBoundary dialog title="The move dataset dialog could not be loaded." onDismiss={dataPoolLinking.moveDialog.onClose}><Suspense fallback={null}><MoveDatasetToPoolDialog {...dataPoolLinking.moveDialog} /></Suspense></LazyLoadBoundary>}
       {secretBindingsOpen && scriptId && projectId && (
         <ScriptSecretBindingsDialog

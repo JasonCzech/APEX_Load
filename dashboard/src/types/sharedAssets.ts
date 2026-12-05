@@ -38,6 +38,8 @@ export interface SharedAssetUsage {
   /** Scripts whose datasets link each data pool; present with data_pools. */
   data_pool_scripts?: Record<string, SharedAssetDataPoolScriptUse[]>
   live_tables?: Record<string, SharedAssetScenarioUse[]>
+  /** Script datasets that link each project live table. Present when live_tables is. */
+  live_table_scripts?: Record<string, SharedAssetDataPoolScriptUse[]>
   object_repositories?: Record<string, SharedAssetScriptUse[]>
   correlation_rulesets?: Record<string, SharedAssetRulesetUse>
 }

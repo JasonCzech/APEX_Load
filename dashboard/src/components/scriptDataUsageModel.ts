@@ -52,6 +52,8 @@ export interface DataAliasUsage {
   readsEachIteration: boolean
   /** A data source of the script's own supplies this name. */
   suppliedByScript: boolean
+  /** The data source that supplies it is the script's own live table declaration. */
+  suppliedByLiveTable?: boolean
   steps: DataAliasStep[]
 }
 
@@ -139,8 +141,10 @@ export function scriptDataUsage(script: ScriptDefinition): DataAliasUsage[] {
     }
   }
   const sources = new Set((script.data_sources || []).map(source => source.name.trim().toLowerCase()))
+  const liveTables = new Set((script.data_sources || []).filter(source => (source.type || '').trim().toLowerCase() === 'live_table').map(source => source.name.trim().toLowerCase()))
   for (const usage of byAlias.values()) {
     usage.suppliedByScript = sources.has(usage.alias.trim().toLowerCase())
+    usage.suppliedByLiveTable = liveTables.has(usage.alias.trim().toLowerCase())
     const operations = [...usage.operations, ...usage.nativeOperations]
     usage.mutates = operations.some(operation => LIVE_TABLE_OPERATIONS[operation]?.mutates)
     usage.kinds = [...new Set(operations.map(operation => LIVE_TABLE_OPERATIONS[operation]?.kind).filter((kind): kind is LiveTableKind => Boolean(kind)))]
