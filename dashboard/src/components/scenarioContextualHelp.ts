@@ -14,7 +14,7 @@ export {
 } from './scenarioFieldHelpCatalog'
 
 export type ScenarioRightRailTab = 'preview' | 'help' | 'configured'
-export type ScenarioRunHelpSection = 'composition' | 'stages' | 'phases' | 'advanced' | 'runtime' | 'infrastructure'
+export type ScenarioRunHelpSection = 'composition' | 'stages' | 'phases' | 'advanced' | 'runtime' | 'parameters' | 'monitoring' | 'infrastructure'
 export type RuntimeViewHelpId = 'summary' | CanonicalRuntimeGroupId
 export type ScenarioRuntimeHelpScope = 'defaults' | 'group'
 
@@ -47,7 +47,7 @@ export function defaultScenarioRightRailTab(
   if (
     step === 'scripts'
     || step === 'data'
-    || (step === 'run' && (runSection === 'runtime' || runSection === 'infrastructure'))
+    || (step === 'run' && (runSection === 'runtime' || runSection === 'parameters' || runSection === 'monitoring' || runSection === 'infrastructure'))
   ) {
     return 'help'
   }
@@ -249,7 +249,7 @@ export function getScenarioStepHelp(
         return {
           eyebrow: 'Step 2 · Copy existing',
           title: 'Copy scripts and load model',
-          summary: 'Copies the source scenario’s script groups, load stages, runtime overrides, and data bindings without changing the original.',
+          summary: 'Copies the source scenario’s script groups, load stages, runtime overrides, and parameter overrides without changing the original.',
           points: [
             'Give the copied draft a distinct Scenario name so results and lists stay easy to tell apart.',
           ],
@@ -287,6 +287,32 @@ export function getScenarioStepHelp(
       if (runSection === 'runtime') {
         return getRuntimeSubtabHelp(options?.runtimeView, options?.runtimeScope)
       }
+      if (runSection === 'parameters') {
+        return {
+          eyebrow: 'Step 3 · Parameters',
+          title: 'Per-group parameter overrides',
+          summary: "Adjust a script group's parameter values and selection policy for this scenario's runs.",
+          points: [
+            'The builder changes how a parameter reads its data, not which dataset or column it reads; change that in the script editor. An older override that repoints one shows locked; Reset clears it.',
+            'Execution plan entries and individual runs can still override these values.',
+          ],
+          docsHash: SCENARIO_GUIDE_HASH,
+          docsLabel: 'Read Building a Scenario',
+        }
+      }
+      if (runSection === 'monitoring') {
+        return {
+          eyebrow: 'Step 3 · Monitoring',
+          title: 'Monitor sources and pass/fail criteria',
+          summary: 'Bind monitor sources to a saved scenario so its runs collect infrastructure metrics, and add optional pass/fail criteria evaluated after collection.',
+          points: [
+            'Monitor bindings save separately from the scenario: save them here before leaving the builder.',
+            'Criteria never stop load early; missing evidence is not evaluated, and required incomplete monitoring makes the result inconclusive.',
+          ],
+          docsHash: EXECUTION_GUIDE_HASH,
+          docsLabel: 'Read Launching a Test',
+        }
+      }
       if (runSection === 'infrastructure') {
         return {
           eyebrow: 'Step 3 · Placement',
@@ -316,11 +342,12 @@ export function getScenarioStepHelp(
     case 'data':
       return {
         eyebrow: 'Step 4 · Data',
-        title: 'Bind pools, live tables, and monitor rules',
-        summary: 'Attach parameterized datasets and project live tables required by your script aliases.',
+        title: 'Review the data your scripts read',
+        summary: 'Each dataset shows where it comes from, who reads it and its rows.',
         points: [
-          'Snapshot copies a read-only slice per run; Run creates an ephemeral producer/consumer queue; Project connects a persistent shared live table.',
-          'Saved scenarios can also bind monitoring readiness rules so degraded telemetry gates launch or flags results.',
+          'Data is set up in each script: Edit in script editor changes a dataset or link, and Edit in Test data changes a data pool or project live table.',
+          'An execution plan entry or a run can still replace a data name for its own runs.',
+          'Parameter overrides are under Run settings › Parameters, and monitoring under Run settings › Monitoring.',
         ],
         docsHash: LIVE_TABLES_GUIDE_HASH,
         docsLabel: 'Read Project Live Tables',
@@ -329,7 +356,7 @@ export function getScenarioStepHelp(
       return {
         eyebrow: 'Step 5 · Review',
         title: 'Verify configuration, validate, and save',
-        summary: 'Review the scenario name, release, group totals, and data bindings before saving or launching a run.',
+        summary: 'Review the scenario name, release, group totals, and test data before saving or launching a run.',
         points: [
           'Brand-new incomplete drafts save as project drafts via Save draft / Save scenario; while editing a saved scenario, Save scenario updates it once complete and Save as new draft stores unfinished work separately.',
           'Validate load model checks current generator feasibility and capacity; it is optional before saving unless you want pre-run capacity verification.',

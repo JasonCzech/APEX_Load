@@ -387,6 +387,28 @@ describe('DataRowGrid', () => {
     }
   })
 
+  it('controlled sort reports clicks and does not reorder rows', async () => {
+    const onSortChange = vi.fn()
+    const viewRows: DataGridRow[] = [
+      { id: 'r1', values: { name: 'bob' } },
+      { id: 'r2', values: { name: 'alice' } },
+    ]
+    await act(async () => root.render(<DataRowGrid label="Server sorted" columns={['name']} rows={viewRows} sort={null} onSortChange={onSortChange} />))
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Sort name ascending"]')!.click())
+    expect(onSortChange).toHaveBeenLastCalledWith({ column: 'name', direction: 'asc' })
+    expect(Array.from(container.querySelectorAll('tbody tr')).map(tr => tr.querySelectorAll('td')[0].textContent)).toEqual(['bob', 'alice'])
+    expect(container.querySelector('th[aria-sort="none"]')).not.toBeNull()
+  })
+
+  it('controlled sort sets aria-sort from props and cycles to none', async () => {
+    const onSortChange = vi.fn()
+    const viewRows: DataGridRow[] = [{ id: 'r1', values: { name: 'bob' } }]
+    await act(async () => root.render(<DataRowGrid label="Server sorted" columns={['name']} rows={viewRows} sort={{ column: 'name', direction: 'desc' }} onSortChange={onSortChange} />))
+    expect(container.querySelector('th[aria-sort="descending"]')).not.toBeNull()
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Clear sort on name"]')!.click())
+    expect(onSortChange).toHaveBeenLastCalledWith(null)
+  })
+
   it('filters and sorts rows locally and supports clearing no-match filters', async () => {
     const viewRows: DataGridRow[] = [
       { id: 'r1', values: { name: 'bob', score: '10' } },

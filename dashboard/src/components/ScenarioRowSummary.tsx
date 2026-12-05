@@ -3,7 +3,7 @@ import type { StoredScenario } from '../types'
 import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
 import { runtimeBrowserSettings } from './runtimeSettingsModel'
 import { ObjectInfoBadge } from './LibraryRowBadges'
-import { dataPoolList, hostTargets, peakVUsers, resultCount, scenarioScripts } from './scenarioRowModels'
+import { hostTargets, peakVUsers, resultCount, scenarioScripts } from './scenarioRowModels'
 import BadgeIcon from './ux/BadgeIcon'
 
 /**
@@ -22,12 +22,10 @@ export function ScenarioNameMeta({ scenario, duplicateName = false, compact = fa
   }
   const hosts = hostTargets(scenario)
   const browser = formatBrowserRuntimeSummary(runtimeBrowserSettings(scenario.runtime_settings))
-  const pools = dataPoolList(scenario)
   return <div className="script-table-meta">
     <ObjectInfoBadge name={scenario.name} refKey={scenario.ref_key} createdAt={scenario.created_at} activity={scenario.activity}>
       {hosts && <div><dt>Hosts</dt><dd>{hosts}</dd></div>}
       {browser && <div><dt>Browser</dt><dd>{browser}</dd></div>}
-      <div><dt>Data pools</dt><dd>{pools || 'None'}</dd></div>
       {children}
     </ObjectInfoBadge>
     {scenario.archived_at && <span className="script-health-token">Archived</span>}
@@ -42,17 +40,15 @@ export function ScenarioNameMeta({ scenario, duplicateName = false, compact = fa
 }
 
 /**
- * The workload at a glance: scripts and duration, peak VUsers and model, plus badges for data pools and scripts that need review.
+ * The workload at a glance: scripts and duration, peak VUsers and model, plus a badge for scripts that need review.
  * shapeName is the load model's name, or its ID when the catalog has no name for it.
  */
 export function ScenarioWorkloadSummary({ scenario, shapeName, scriptsNeedReview }: { scenario: StoredScenario; shapeName?: string; scriptsNeedReview: boolean }) {
-  const poolCount = scenario.data_pools?.length || 0
   return <div className="scenario-table-workload">
     <strong>{scenarioScripts(scenario)} · {scenario.duration}</strong>
     {/* The load model by its name; an ID shows only if the catalog has none for it. */}
     <span title="Sum of each group's peak VUsers">{peakVUsers(scenario)} VUsers · {shapeName || 'Custom model'}</span>
-    {(poolCount > 0 || scriptsNeedReview) && <span className="script-health-badges">
-      {poolCount > 0 && <span className="script-health-token" title={`Data pools: ${dataPoolList(scenario)}`}>{poolCount} data {poolCount === 1 ? 'pool' : 'pools'}</span>}
+    {scriptsNeedReview && <span className="script-health-badges">
       {scriptsNeedReview && <span className="script-health-token script-health-badge static danger" title="A script in this scenario has authoring blockers. Resolve them in script review before creating a run."><BadgeIcon kind="ban" />Script review required</span>}
     </span>}
   </div>

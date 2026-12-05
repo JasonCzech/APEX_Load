@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"net/http"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -87,42 +86,6 @@ func TestLiveTableExecutionPlanOverridesValidateAndConvertWithoutSeedPool(t *tes
 		if status, _ := service.Validate(plan); status != http.StatusBadRequest {
 			t.Fatalf("%s current pool dependency was not checked: %d", mode, status)
 		}
-	}
-}
-
-func TestLiveTableScenarioAuthoringProjectionIncludesOptionOnlyChanges(t *testing.T) {
-	server, store, _, scenario := newScenarioPolicyAvailabilityFixture(t)
-	binding := storage.ScenarioDataPoolBinding{Alias: "work", AccessMode: "live", LiveOptions: &storage.LiveTableOptions{SeedPolicy: "empty", Columns: []string{"id"}}}
-	save := func() {
-		t.Helper()
-		response := authoringAPIRequest(t, server, http.MethodPut, "/api/v1/scenarios/"+scenario.ID+"/data-pools", map[string]any{"data_pools": []storage.ScenarioDataPoolBinding{binding}}, "")
-		if response.Code != http.StatusOK {
-			t.Fatalf("save live binding: %d %s", response.Code, response.Body.String())
-		}
-	}
-	save()
-	first, firstTag, _ := requireScenarioAuthoringView(t, server, scenario.ID)
-	if len(first.Scenario.DataPools) != 1 || first.Scenario.DataPools[0].LiveOptions == nil || first.Scenario.DataPools[0].LiveOptions.SeedPolicy != "empty" {
-		t.Fatalf("canonical authoring view omitted live options: %+v", first.Scenario.DataPools)
-	}
-	binding.ID = first.Scenario.DataPools[0].ID
-	binding.LiveOptions.EndMode, binding.LiveOptions.OutputPoolName = "save_as_new", "Retained work"
-	save()
-	next, nextTag, _ := requireScenarioAuthoringView(t, server, scenario.ID)
-	if firstTag == nextTag || reflect.DeepEqual(first.Scenario, next.Scenario) || next.Scenario.DataPools[0].LiveOptions.EndMode != "save_as_new" {
-		t.Fatal("option-only change must alter both canonical document and revision")
-	}
-	snapshot, err := store.GetScenarioAuthoringSnapshot(scenario.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	projection, err := buildScenarioAuthoringProjection(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	projection.Scenario.DataPools[0].LiveOptions.Columns[0] = "mutated"
-	if snapshot.DataPools[0].LiveOptions.Columns[0] != "id" {
-		t.Fatal("authoring projection aliases the durable live options")
 	}
 }
 
@@ -213,16 +176,6 @@ func TestForEachLiveBindingRejectedAndReadOnlyAllowed(t *testing.T) {
 		AccessMode:        "read_only",
 		SelectionStrategy: "sequential",
 	}}
-	savedScenario, err := server.runner.StoreScenario(CreateScenarioRequest{
-		Name:      "ForEach ReadOnly Scenario",
-		ProjectID: storage.DefaultProjectID,
-		Duration:  "1m",
-		Groups:    []CreateGroupEntry{{Name: "Buyers", ScriptID: script.ID, VUsers: 1}},
-		DataPools: readOnlyBinding,
-	})
-	if err != nil {
-		t.Fatalf("StoreScenario(read_only) unexpected error: %v", err)
-	}
 	readOnlyReport, err := server.runner.ValidateScenarioLoadModel(CreateScenarioRequest{
 		Name:      "ForEach ReadOnly Report",
 		ProjectID: storage.DefaultProjectID,
@@ -241,7 +194,7 @@ func TestForEachLiveBindingRejectedAndReadOnlyAllowed(t *testing.T) {
 	readOnlyEff, err := server.runner.EvaluateEffectiveInputs(EffectiveInputsRequest{
 		ProjectID: storage.DefaultProjectID,
 		Groups:    []EffectiveInputsGroupRequest{{Name: "Buyers", ScriptID: script.ID}},
-		DataPools: readOnlyBinding,
+		Run:       &EffectiveInputsLayer{DataPools: readOnlyBinding},
 	}, store)
 	if err != nil {
 		t.Fatalf("EvaluateEffectiveInputs(read_only) error: %v", err)
@@ -285,21 +238,6 @@ func TestForEachLiveBindingRejectedAndReadOnlyAllowed(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bindings := []storage.ScenarioDataPoolBinding{tc.binding}
-			if _, err := server.runner.StoreScenario(CreateScenarioRequest{
-				Name:      "ForEach Live Reject " + tc.name,
-				ProjectID: storage.DefaultProjectID,
-				Duration:  "1m",
-				Groups:    []CreateGroupEntry{{Name: "Buyers", ScriptID: script.ID, VUsers: 1}},
-				DataPools: bindings,
-			}); err == nil || !strings.Contains(err.Error(), "for_each") {
-				t.Fatalf("StoreScenario(%s) err = %v, want for_each rejection", tc.name, err)
-			}
-
-			putResp := authoringAPIRequest(t, server, http.MethodPut, "/api/v1/scenarios/"+savedScenario.ID+"/data-pools", map[string]any{"data_pools": bindings}, "")
-			if putResp.Code != http.StatusBadRequest || !strings.Contains(putResp.Body.String(), "for_each") {
-				t.Fatalf("PUT data-pools(%s) = %d %s, want 400 citing for_each", tc.name, putResp.Code, putResp.Body.String())
-			}
-
 			report, err := server.runner.ValidateScenarioLoadModel(CreateScenarioRequest{
 				Name:      "ForEach LoadModel " + tc.name,
 				ProjectID: storage.DefaultProjectID,
@@ -323,7 +261,7 @@ func TestForEachLiveBindingRejectedAndReadOnlyAllowed(t *testing.T) {
 			eff, err := server.runner.EvaluateEffectiveInputs(EffectiveInputsRequest{
 				ProjectID: storage.DefaultProjectID,
 				Groups:    []EffectiveInputsGroupRequest{{Name: "Buyers", ScriptID: script.ID}},
-				DataPools: bindings,
+				Run:       &EffectiveInputsLayer{DataPools: bindings},
 			}, store)
 			if err != nil {
 				t.Fatalf("EvaluateEffectiveInputs(%s) err = %v", tc.name, err)

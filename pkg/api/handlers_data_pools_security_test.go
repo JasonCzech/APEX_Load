@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -107,8 +108,8 @@ func TestRunnerRejectsForeignDataPoolsForScenarioAndTestMaterialization(t *testi
 	binding := storage.ScenarioDataPoolBinding{PoolID: pool.ID, Alias: "foreign", AccessMode: "read_only", SelectionStrategy: "sequential"}
 	if _, err := runner.StoreScenario(CreateScenarioRequest{
 		Name: "Invalid scenario", Duration: "1m", Groups: []CreateGroupEntry{{ScriptID: stored.ID, VUsers: 1}}, DataPools: []storage.ScenarioDataPoolBinding{binding},
-	}); err == nil || !strings.Contains(err.Error(), "does not belong to project") {
-		t.Fatalf("StoreScenario foreign pool error = %v", err)
+	}); !errors.Is(err, errScenarioDataBindingsRetired) {
+		t.Fatalf("StoreScenario foreign pool error = %v, want errScenarioDataBindingsRetired", err)
 	}
 	if _, err := runner.CreateTest(CreateTestRequest{
 		Name: "Invalid run", ProjectID: "project-owner", Duration: "1m", Groups: []CreateGroupEntry{{ScriptID: stored.ID, VUsers: 1}}, DataPools: []storage.ScenarioDataPoolBinding{binding},

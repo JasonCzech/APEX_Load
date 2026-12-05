@@ -213,7 +213,6 @@ export function mergeCloneWithScriptSelections(current: ScenarioFormState, clone
       ...cloned,
       name: current.name.trim() ? current.name : cloned.name,
       groups: ensureScenarioGroups(groups),
-      data_pools: current.data_pools,
     },
     droppedOverrideGroups,
     credentialsCleared,
@@ -788,16 +787,6 @@ export function scenarioFormStateFromStoredScenario(
     telemetry_budget_policy_id: scenario.telemetry_budget_policy_id || undefined,
     runtime_settings: rootRuntime ? structuredClone(rootRuntime) : undefined,
     assignment: cloneAssignment(scenario.assignment),
-    data_pools: scenario.data_pools?.map(binding => cloneDraft ? {
-      pool_id: binding.pool_id,
-      scope: binding.scope,
-      project_table_id: binding.project_table_id,
-      pool_name: binding.pool_name,
-      alias: binding.alias,
-      access_mode: binding.access_mode === 'live' ? 'live' : 'read_only',
-      selection_strategy: binding.selection_strategy,
-      ...(binding.live_options ? { live_options: structuredClone(binding.live_options) } : {}),
-    } : { ...binding, access_mode: binding.access_mode === 'live' ? 'live' : 'read_only', ...(binding.live_options ? { live_options: structuredClone(binding.live_options) } : {}) }),
     // A copy keeps the source's masked credentials; its save names the source
     // so the server restores them.
     ...(cloneDraft && scenario.id ? { source_scenario_id: scenario.id } : {}),

@@ -1756,14 +1756,13 @@ func TestSQLiteStoreSharedDataPoolsAndScenarioBindings(t *testing.T) {
 	if len(roundTrip) != 1 || roundTrip[0].PoolName != pool.Name || roundTrip[0].Alias != "customers" || roundTrip[0].SelectionStrategy != "unique" {
 		t.Fatalf("unexpected scenario data pool bindings: %#v", roundTrip)
 	}
-	if err := store.DeleteDataPool(pool.ID); err == nil {
-		t.Fatal("expected DeleteDataPool to fail while scenario binding exists")
-	}
-	if err := store.DeleteScenarioDataPoolBinding("binding-1"); err != nil {
-		t.Fatalf("DeleteScenarioDataPoolBinding returned error: %v", err)
-	}
+	// Scenario bindings are retired: a stray row never keeps a pool, and the
+	// delete removes it in the same transaction.
 	if err := store.DeleteDataPool(pool.ID); err != nil {
-		t.Fatalf("DeleteDataPool returned error after unbinding: %v", err)
+		t.Fatalf("DeleteDataPool returned error with a stray scenario binding: %v", err)
+	}
+	if remaining, err := store.ListScenarioDataPoolBindings(scenario.ID); err != nil || len(remaining) != 0 {
+		t.Fatalf("stray binding survived the pool delete: %v %#v", err, remaining)
 	}
 }
 

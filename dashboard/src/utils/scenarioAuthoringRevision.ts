@@ -29,8 +29,9 @@ export function admitScenarioAuthoringBaseline(value: unknown, etag: string | nu
     || typeof value.scenario.name !== 'string' || typeof value.scenario.duration !== 'string'
     || !Array.isArray(value.scenario.groups)
     || value.scenario.groups.some(group => !record(group) || typeof group.script_id !== 'string' || typeof group.vusers !== 'number')
-    || !Array.isArray(value.scenario.data_pools)
-    || value.scenario.data_pools.some(binding => !record(binding) || typeof binding.pool_id !== 'string' || typeof binding.alias !== 'string')) {
+    // Scenario data bindings are retired: data_pools is absent or empty.
+    || (value.scenario.data_pools !== undefined && !Array.isArray(value.scenario.data_pools))
+    || (Array.isArray(value.scenario.data_pools) && value.scenario.data_pools.some(binding => !record(binding) || typeof binding.pool_id !== 'string' || typeof binding.alias !== 'string'))) {
     throw new Error(scenarioRevisionUnsupported)
   }
   // Clone both halves together so parent/draft mutation cannot alter authority.

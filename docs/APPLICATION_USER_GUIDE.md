@@ -582,10 +582,9 @@ data pool the editor could not read keeps the controller's verdict. A start the 
 refused keeps its own account until the next **Recheck** or start. Whatever the editor shows,
 the controller decides when the replay starts.
 
-A scenario that runs the script lists each linked dataset in the **Inputs** of its Data step
-as **From the script: data pool** with the data pool's name. **Override** binds a different
-data pool or live table under the same name for that scenario; the binding is badged
-**Overrides the script's data pool** and replaces the script's link in that scenario's runs.
+A scenario that runs the script lists each linked dataset in its Data step review as a
+**Data pool** with the data pool's name. An execution plan entry or a run can replace the
+link under the same name for its own runs; a scenario cannot.
 A binding, like a link, blocks a run while a column the script reads has no value in any row.
 
 A script that arrives from elsewhere (a library pull, a GitHub sync, or an import) keeps a
@@ -653,22 +652,25 @@ A dash marks a cell the row doesn't set. **Show row details** adds each row's st
 version and last update, and rows that runs skip (consumed, disabled and the like)
 say so beside their number. CSV export writes the columns in the same order.
 
-In a scenario's Data step (**Test data and parameters**), each group lists its **Data**
-(every alias the script reads or changes, its columns, its table steps, and whether a step
-reads a row each iteration (`{{data.alias.column}}`)) and **Parameters** above **Data bindings**. An alias no binding supplies has **Bind**,
-which adds a binding with that alias: a read-only snapshot, or a live table for this
-run when the scripts run table steps on it. **Add data binding** adds an empty one;
-picking its data pool names the alias after the data pool (`Customer accounts` becomes
-`customer_accounts`) unless you typed one. Clearing a binding's data pool keeps the binding
-row so you can pick another without losing its alias or strategy. Each binding's **Table** is a read-only
-snapshot (the default; the data pool's rows are copied when the run starts), a live table
-for this run, or a project live table that keeps its rows after the run. A live
-table's columns are chips in table order: add one by name, move it, or remove it.
-Before launch the step flags what a binding cannot give its scripts: table steps on a
-snapshot, leases on a shared-columns table (or column steps on a work queue), a column
-the table lacks, and `{{data.…}}` reads on a live table that hands out no row each
-iteration. A binding with nothing chosen yet shows no errors until you choose or type
-something, but saving still requires every binding to be complete.
+A scenario's Data step (**Test data**) is a read-only review of the data its scripts read;
+data is set up in each script. A summary counts the datasets by kind (script files, data
+pools, live tables, names nothing supplies, and issues), and each dataset is one row, issues
+first: a **Script file** the script holds, a **Data pool** a script links, a **Live table
+for this run** or **Project live table** a script links, or **Not supplied** (a name the
+scripts read that nothing supplies; an execution plan entry or a run can still supply it).
+A data pool several scripts link is one row that lists every use. Opening a row shows which
+groups and scripts use it, the columns they read and what else is available, how rows are
+chosen, the parameters that read it (values are not shown; they are edited in **Run
+settings › Parameters**), and, for live tables, the profile, seed and options. **Edit in
+script editor** opens the script on that dataset and comes back to the scenario; **Edit in
+Test data** (**Open in Test data** without data-pool management permission) opens the data
+pool or project live table over the builder. The review refreshes when you come back.
+A script file's or data pool's rows are behind **Rows — values may contain sensitive test
+data** and load only when opened: a script file's rows search and sort in the browser, a data
+pool's on the server, a page at a time (sorted rows stop at row 10,000; narrow the search to
+see more). With four or more datasets, a search box, kind and group filters and **Issues
+only** narrow the list. Broken data never blocks **Next** or saving the scenario; on Review
+it blocks **Save and configure run** until it is fixed (**Fix in script editor**).
 
 Most scripts need no table steps: a binding can read, remove or lease a row every
 iteration. For producers, conditional updates and lease flows, the script editor's
@@ -703,7 +705,11 @@ for a named script parameter (`parameter_overrides`): unnamed fields keep the sc
 definition. Overrides merge in order — script, then scenario group, then execution plan
 entry, then run request (**New run**) — with later layers winning per field. Identity and
 algorithm fields (`name`, `type`, `scope`, `scope_id`, `random_algorithm`) cannot be
-overridden. Overriding a parameter missing from the script warns when saving the scenario
+overridden. The scenario builder (**Run settings › Parameters**) does not repoint a
+parameter to another dataset or column; execution plan entries and runs can. A scenario
+override that already repoints one (saved through the API or before this rule) still
+applies and shows locked in the dialog; **Reset** clears it.
+Overriding a parameter missing from the script warns when saving the scenario
 and fails when starting a run; credential-shaped names and literal credential values are
 refused as in the script editor. For an already queued run, **Edit inputs** opens the
 queued-run inputs dialog (**Save to run**), which edits full parameter lists separately.
@@ -1024,7 +1030,7 @@ outputs and logs; literal credentials kept in the script are redacted only when
 `log.redact_run_evidence` is on (see [Parameters, data & secrets](#parameterizing-and-data)). An input the source references but never
 supplies (**Required runtime inputs** under the review's data substitutions) takes one value
 for every user, a column of a data pool each virtual user reads its own row of
-(`{{data.alias.column}}`; bind the alias in the scenario's Data step), or a value generated
+(`{{data.alias.column}}`; link the data pool in the script editor), or a value generated
 each iteration (a UUID, the current time or random digits); the script records the choice.
 An unset input that looks like a credential (a token, key, password, or secret) supports all
 four supply modes — **One value for every user**, **A project secret** (`{{secret.NAME}}`,
@@ -1202,15 +1208,18 @@ groups, one row per group (an empty draft can instead copy a saved scenario).
 its recommended variant, another variant can be picked instead, and **Next** moves on.
 Goal-Driven asks for its targets in a sizing dialog, and Traffic Profile for its
 demand source. **Run settings** has one row of tabs for target load, ramp pattern, run
-phases, advanced settings, the browser and script runtime, and generator assignment;
-then come **Data** (**Test data and parameters**) and **Review**. Every step it has
+phases, advanced settings, the browser and script runtime, parameters (per-group
+parameter overrides), monitoring (the scenario's monitor bindings and pass/fail
+criteria), and generator assignment;
+then come **Data** (**Test data**) and **Review**. Every step it has
 been through is marked done, and **Save scenario** is on every step. The builder
 warns, without stopping you, when another scenario already has the name you type.
 
-On the **Data** step, the **Inputs** panel pairs scenario data bindings with
-per-group parameter overrides (**Edit** and **Reset**). Creating a new data pool
-or importing rows via **Create a data pool without leaving this draft** requires data-pool
-management permission.
+The **Data** step reviews the data the scripts read (see [Test data in a scenario](#parameterizing-and-data));
+a scenario sets up no data of its own. Per-group parameter overrides (**Edit** and
+**Reset**) are made in **Run settings › Parameters**, which can change a parameter's values
+and selection policy but not the dataset or column it reads (change that in the script
+editor).
 
 There is one Save. A complete scenario saves to the project's scenarios. Anything
 not complete yet (no load model chosen, no name, a group without a script, a blocked
@@ -1240,7 +1249,7 @@ The scenario library has one row of controls: search, **Source**, and **Filters*
 which hold the archive state and the application and release filters (it shows how
 many are set). Each row's action is **New run**; **More** holds **View runs** (or
 click the row), **Edit**, which opens the scenario at Start, **Edit run settings** and
-**Edit data**, which open it at those steps, and the rest. The **Workload** column
+**Review data**, which open it at those steps, and the rest. The **Workload** column
 names each scenario's load model, and a name two scenarios share is marked
 **Duplicate name** with each one's reference beside it.
 
@@ -1656,8 +1665,8 @@ replace each with a reference or clear it before saving. The
 [runtime override rows reference](RUNTIME_SETTINGS_PARITY.md#runtime-override-rows) has
 the full rules.
 
-An entry's data pool overrides replace the scenario's binding for the same alias; the
-scenario's other bindings, its live tables included, stay as the scenario sets them.
+An entry's data pool overrides replace the data a script supplies under the same name; the
+scripts' other data, their live tables included, stays as the scripts set it.
 In a sequential plan each entry is its own run, so a run-scoped live table starts
 afresh in each entry; use a project live table to pass rows from one entry to the
 next.
@@ -1911,8 +1920,8 @@ secrets; viewers see everything and can export data pools.
   block has no users to list, and deleting it changes no script. A domain's feature
   policy can turn saved blocks off.
 
-Each row says what uses it, and each user is a link: the scenarios that bind a data pool
-or live table (opening at their Data step, where the binding is changed), the scripts that
+Each row says what uses it, and each user is a link: the scripts that link a data pool or
+live table (opening on the dataset in the script editor), the scripts that
 point at an object repository or read a secret, and the script a correlation rule set was
 learned from and the scripts it was applied to. A data pool or repository that something
 uses cannot be deleted; its Delete lists what to change first. Applying a rule set copies
@@ -1921,7 +1930,7 @@ the scripts and connections whose value changes before it runs, and a lifecycle 
 live table lists the scenarios whose runs it affects.
 
 Where a script or scenario uses one of these, the asset opens in Shared assets over the
-page, which keeps its place: **Edit this data pool's rows** at the scenario Data step,
+page, which keeps its place: **Edit in Test data** at the scenario Data step,
 **Open data pool** or **Open live table** beside a binding under **Data a scenario
 supplies** in the script editor's **Data and parameters** tab, **Manage saved blocks** in the Insert dialog, and **Open Secrets**
 in an import's credential review. **Done** closes it — asking first about unsaved work

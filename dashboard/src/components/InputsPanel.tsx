@@ -92,6 +92,12 @@ export interface InputsPanelProps {
   focusGroup?: string
   /** Heading tag for group subsections (Data, Parameters) and bindings section. */
   sectionHeadingLevel?: 'h2' | 'h3' | 'h4' | 'h5'
+  /** 'parameters' shows only each group's parameters: no data table and no bindings. */
+  sections?: 'all' | 'parameters'
+  /** Parameters mode: opens where data findings are fixed. */
+  onOpenData?: () => void
+  /** Parameters not editable here: opens where they are. */
+  onEditParameters?: () => void
 }
 
 interface EditingParameterState {
@@ -104,10 +110,12 @@ interface EditingParameterState {
   editKey: string
 }
 
+const PARAMETERS_INTRO = "Adjust each group's parameters for this scenario. Runs, schedules and plan entries of the scenario start from these."
+
 const INTRO: Record<InputLayer, string> = {
   scenario: 'Choose where each script group reads its data and adjust its parameters for this scenario. Runs, schedules and plan entries of the scenario start from these.',
-  plan_entry: "Change the data and parameters this entry's run uses. Anything you do not change comes from the scenario.",
-  run: 'Change the data and parameters for this run only. Anything you do not change comes from the scenario.',
+  plan_entry: "Change the data and parameters this entry's run uses. Anything you do not change comes from the scenario and its scripts.",
+  run: 'Change the data and parameters for this run only. Anything you do not change comes from the scenario and its scripts.',
 }
 
 const BINDINGS_HEADING: Record<InputLayer, string> = {
@@ -118,19 +126,19 @@ const BINDINGS_HEADING: Record<InputLayer, string> = {
 
 const BINDINGS_HELP: Record<InputLayer, string> = {
   scenario: "A binding supplies one alias to every group. Reference a column as {{data.alias.column}}. A binding with the same alias as a script's own data source replaces that source.",
-  plan_entry: "A binding here replaces the scenario's binding for the same alias; the scenario's other bindings stay.",
-  run: "A binding here replaces the scenario's binding for the same alias; the scenario's other bindings stay for this run.",
+  plan_entry: "A binding here replaces the data a script supplies under the same name; the scripts' other data stays.",
+  run: "A binding here replaces the data a script supplies under the same name; the scripts' other data stays for this run.",
 }
 
 const BINDINGS_EMPTY: Record<InputLayer, { title: string; hint: string } | undefined> = {
   scenario: undefined,
   plan_entry: {
     title: 'No data bindings changed for this entry.',
-    hint: 'Inherited scenario bindings still apply unless replaced here.',
+    hint: 'Scripts use their own data unless a binding here replaces it.',
   },
   run: {
     title: 'No data bindings changed for this run.',
-    hint: 'Scenario and execution plan bindings still apply unless replaced here.',
+    hint: 'Script data and execution plan bindings still apply unless replaced here.',
   },
 }
 
@@ -205,8 +213,12 @@ export default function InputsPanel({
   issues,
   focusGroup,
   sectionHeadingLevel = 'h5',
+  sections = 'all',
+  onOpenData,
+  onEditParameters,
 }: InputsPanelProps) {
   const SectionHeading = sectionHeadingLevel
+  const parametersOnly = sections === 'parameters'
   const id = useId()
   const panelRef = useRef<HTMLElement>(null)
   const bindingsRef = useRef<HTMLElement>(null)
@@ -269,11 +281,12 @@ export default function InputsPanel({
     })
   }, [])
 
-  const dataPools = useDataPools(projectId)
+  // Parameters only: no data rows or bindings are shown, so no pool or table is loaded.
+  const dataPools = useDataPools(parametersOnly ? undefined : projectId)
   const usesProjectTable = useMemo(
-    () => bindings.some(binding => binding.scope === 'project')
-      || rawGroups.some(group => group.data.some(need => need.source === 'project_table' || Boolean(need.project_table_id))),
-    [bindings, rawGroups],
+    () => !parametersOnly && (bindings.some(binding => binding.scope === 'project')
+      || rawGroups.some(group => group.data.some(need => need.source === 'project_table' || Boolean(need.project_table_id)))),
+    [bindings, parametersOnly, rawGroups],
   )
   const projectTables = useProjectLiveTables(projectId, usesProjectTable)
 
@@ -469,7 +482,10 @@ export default function InputsPanel({
       }
 
       const overriddenCount = parameterViews.filter(row => row.setBy !== 'script').length
-      const summary = `${needs.length} data source${needs.length === 1 ? '' : 's'} · ${parameterViews.length} parameter${parameterViews.length === 1 ? '' : 's'}${overriddenCount ? ` · ${overriddenCount} overridden` : ''}`
+      const parameterSummary = `${parameterViews.length} parameter${parameterViews.length === 1 ? '' : 's'}${overriddenCount ? ` · ${overriddenCount} overridden` : ''}`
+      const summary = parametersOnly
+        ? parameterSummary
+        : `${needs.length} data source${needs.length === 1 ? '' : 's'} · ${parameterSummary}`
 
       const dialogDataSources = needs.map(need => ({
         name: need.alias,
@@ -489,6 +505,8 @@ export default function InputsPanel({
     const seenPanelSignatures = new Set<string>()
     const panelIssues = dedupedIssues.filter(issue => {
       if (handledKeys.has(issueKey(issue))) return false
+      // Data findings belong to the data view, which this mode does not show.
+      if (parametersOnly && issue.alias && !issue.parameter) return false
       const signature = sharedIssueSignature(issue)
       if ((issue.alias || issue.code === 'unknown_parameter') && handledSharedSignatures.has(signature)) return false
       if (seenPanelSignatures.has(signature)) return false
@@ -504,6 +522,7 @@ export default function InputsPanel({
     inherited,
     layer,
     parameterOverrides,
+    parametersOnly,
     projectTables.tables,
     rawGroups,
     scripts,
@@ -571,7 +590,7 @@ export default function InputsPanel({
 
   return (
     <section ref={panelRef} className="inputs-panel" aria-label="Inputs">
-      <p className="inputs-panel-intro">{INTRO[layer]}</p>
+      <p className="inputs-panel-intro">{parametersOnly ? PARAMETERS_INTRO : INTRO[layer]}</p>
 
       <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
 
@@ -609,6 +628,10 @@ export default function InputsPanel({
             >
               Remove overrides
             </button>
+          ) : onEditParameters ? (
+            <button type="button" className="btn btn-secondary btn-sm" aria-label={`Edit overrides for ${groupKey} in Run settings`} onClick={onEditParameters}>
+              Edit in Run settings
+            </button>
           ) : undefined}
         >
           Overrides for “{groupKey}” are not applied: this scenario has no group of that name.
@@ -642,6 +665,7 @@ export default function InputsPanel({
               <small>{summary}</small>
             </summary>
 
+            {!parametersOnly && <>
             <SectionHeading id={`${id}-data-${group.group_index}-${index}`}>Data</SectionHeading>
             {dataRows.length === 0 ? (
               <p className="inputs-empty">This script reads no data sources.</p>
@@ -763,6 +787,7 @@ export default function InputsPanel({
               </table>
               </div>
             )}
+            </>}
 
             <SectionHeading id={`${id}-params-${group.group_index}-${index}`}>Parameters</SectionHeading>
             {parameterViews.length === 0 ? (
@@ -803,13 +828,14 @@ export default function InputsPanel({
                                   disabled={disabled}
                                   data-inputs-edit={editKey}
                                   data-has-issue={rowIssues.length > 0 ? 'true' : undefined}
-                                  data-scenario-field="data.parameter_overrides"
+                                  data-scenario-field="run.parameter_overrides"
                                   data-scenario-row-index={index}
                                   aria-label={`Edit ${parameter.name}`}
                                   onClick={() => {
-                                    const readOnlyFields = (inheritedParameter.values || []).some(val => val.includes('[REDACTED]'))
-                                      ? ['values']
-                                      : undefined
+                                    // A scenario adjusts a parameter but never repoints it to other data.
+                                    const fields = layer === 'scenario' ? ['data_source', 'column'] : []
+                                    if ((inheritedParameter.values || []).some(val => val.includes('[REDACTED]'))) fields.push('values')
+                                    const readOnlyFields = fields.length ? fields : undefined
                                     setEditing({
                                       groupName: group.name,
                                       inherited: inheritedParameter,
@@ -853,6 +879,13 @@ export default function InputsPanel({
                                   role={issue.severity === 'error' ? 'alert' : 'status'}
                                 >
                                   {issue.message}
+                                  {/* A finding about the data a parameter reads is fixed where the data is bound. */}
+                                  {parametersOnly && issue.alias && onOpenData && (
+                                    <>
+                                      {' '}
+                                      <button type="button" className="btn btn-sm btn-ghost" aria-label={`Open Data for ${issue.alias}`} onClick={onOpenData}>Open Data</button>
+                                    </>
+                                  )}
                                 </p>
                               ))}
                             </td>
@@ -869,7 +902,7 @@ export default function InputsPanel({
             {stale.map(name => (
               <p key={name} className="inputs-stale" role="status">
                 Override for <code>{name}</code> is not applied: the script no longer defines that parameter.{' '}
-                {capabilities.editParameters && (
+                {capabilities.editParameters ? (
                   <button
                     type="button"
                     className="btn btn-sm btn-ghost"
@@ -879,14 +912,18 @@ export default function InputsPanel({
                   >
                     Remove override
                   </button>
-                )}
+                ) : onEditParameters ? (
+                  <button type="button" className="btn btn-sm btn-ghost" aria-label={`Edit override for ${name} in Run settings`} onClick={onEditParameters}>
+                    Edit in Run settings
+                  </button>
+                ) : null}
               </p>
             ))}
           </details>
         )
       })}
 
-      <section className="inputs-bindings" aria-labelledby={`${id}-bindings`} ref={bindingsRef}>
+      {!parametersOnly && <section className="inputs-bindings" aria-labelledby={`${id}-bindings`} ref={bindingsRef}>
         <SectionHeading id={`${id}-bindings`}>{BINDINGS_HEADING[layer]}</SectionHeading>
         <p>{BINDINGS_HELP[layer]}</p>
         {capabilities.editBindings ? (
@@ -915,7 +952,7 @@ export default function InputsPanel({
         ) : (
           <p className="inputs-readonly-note">{BINDINGS_READONLY[layer]}</p>
         )}
-      </section>
+      </section>}
 
       {editing && (
         <ParameterOverrideDialog

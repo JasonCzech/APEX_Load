@@ -398,7 +398,7 @@ describe('InputsPanel', () => {
     })
 
     const form = document.querySelector('[data-testid="mock-parameter-form"]') as HTMLElement
-    expect(form.getAttribute('data-readonly-fields')).toBe('values')
+    expect(form.getAttribute('data-readonly-fields')).toBe('data_source,column,values')
 
     const resetInsideBtn = [...document.querySelectorAll('[role="dialog"] button')].find(
       btn => btn.textContent === 'Reset to inherited',
@@ -409,6 +409,151 @@ describe('InputsPanel', () => {
     })
     expect(document.querySelector('[role="dialog"]')).not.toBeNull()
     expect(resetInsideBtn.disabled).toBe(true)
+  })
+
+  it('scenario layer opens the dialog with dataset and column locked', async () => {
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="scenario"
+          inherited={baseEffective}
+          bindings={[]}
+          parameterOverrides={{}}
+          scripts={[]}
+          capabilities={{ editBindings: false, tableChoices: [], editParameters: true }}
+          canManageDataPools={false}
+          canImportRows={false}
+        />,
+      )
+    })
+    await flush()
+    await act(async () => {
+      ;(container.querySelector('button[aria-label="Edit user"]') as HTMLButtonElement).click()
+    })
+    const form = document.querySelector('[data-testid="mock-parameter-form"]') as HTMLElement
+    expect(form.getAttribute('data-readonly-fields')).toBe('data_source,column')
+  })
+
+  it('run layer keeps dataset and column editable', async () => {
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="run"
+          inherited={baseEffective}
+          bindings={[]}
+          parameterOverrides={{}}
+          scripts={[]}
+          capabilities={{ editBindings: false, tableChoices: [], editParameters: true }}
+          canManageDataPools={false}
+          canImportRows={false}
+        />,
+      )
+    })
+    await flush()
+    await act(async () => {
+      ;(container.querySelector('button[aria-label="Edit user"]') as HTMLButtonElement).click()
+    })
+    const form = document.querySelector('[data-testid="mock-parameter-form"]') as HTMLElement
+    expect(form.getAttribute('data-readonly-fields')).toBe('')
+  })
+
+  it('parameters mode hides data and bindings, and keeps parameter findings', async () => {
+    const onOpenData = vi.fn()
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="scenario"
+          sections="parameters"
+          onOpenData={onOpenData}
+          inherited={baseEffective}
+          bindings={[{ pool_id: '', alias: 'queue', scope: 'project', project_table_id: 'table-1', access_mode: 'live', selection_strategy: 'next' }]}
+          parameterOverrides={{ Buyers: { user: { selection: 'unique' } }, Ghosts: { user: { selection: 'unique' } } }}
+          scripts={[]}
+          capabilities={{ editBindings: false, tableChoices: [], editParameters: true }}
+          canManageDataPools={false}
+          canImportRows={false}
+          issues={[
+            { severity: 'error', code: 'binding_missing_column', group: 'Buyers', alias: 'nowhere', message: 'Alias nowhere lacks a column.' },
+            { severity: 'warning', code: 'unknown_group', group: 'Ghosts', message: 'Ghosts is not a group.' },
+            { severity: 'warning', code: 'parameter_policy', group: 'Buyers', parameter: 'user', message: 'User selection is unusual.' },
+            { severity: 'error', code: 'binding_missing_column', group: 'Buyers', alias: 'users', parameter: 'user', message: 'Column email is missing from users.' },
+          ]}
+        />,
+      )
+    })
+    await flush()
+    expect(container.querySelector('.inputs-panel-intro')?.textContent).toBe(
+      "Adjust each group's parameters for this scenario. Runs, schedules and plan entries of the scenario start from these.",
+    )
+    expect(container.querySelector('.inputs-bindings')).toBeNull()
+    expect(container.textContent).not.toContain('Columns needed')
+    expect(container.textContent).not.toContain('Alias nowhere lacks a column.')
+    expect(container.textContent).toContain('Overrides for “Ghosts” are not applied')
+    expect(container.textContent).toContain('User selection is unusual.')
+    const dataFinding = Array.from(container.querySelectorAll('.inputs-issue')).find(el => el.textContent?.includes('Column email is missing from users.'))
+    const openData = Array.from(dataFinding?.querySelectorAll('button') ?? []).find(button => button.textContent === 'Open Data')
+    expect(openData).toBeTruthy()
+    await act(async () => { openData?.click() })
+    expect(onOpenData).toHaveBeenCalledTimes(1)
+    const policyFinding = Array.from(container.querySelectorAll('.inputs-issue')).find(el => el.textContent?.includes('User selection is unusual.'))
+    expect(policyFinding?.querySelector('button')).toBeNull()
+    expect(container.querySelector('button[aria-label="Edit user"]')?.getAttribute('data-scenario-field')).toBe('run.parameter_overrides')
+    const summary = container.querySelector('details.inputs-group summary small')?.textContent || ''
+    expect(summary).not.toContain('data source')
+    expect(summary).toMatch(/parameters? · 1 overridden$/)
+    expect(apiMock.listDataPools).not.toHaveBeenCalled()
+    expect(apiMock.listProjectLiveTables).not.toHaveBeenCalled()
+  })
+
+  it('points unfixable override notices to Run settings when parameters are not editable here', async () => {
+    const onEditParameters = vi.fn()
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="scenario"
+          inherited={baseEffective}
+          bindings={[]}
+          parameterOverrides={{ Buyers: { gone: { selection: 'unique' } }, Ghosts: { user: { selection: 'unique' } } }}
+          scripts={[]}
+          capabilities={{ editBindings: true, tableChoices: ['snapshot'], editParameters: false }}
+          onEditParameters={onEditParameters}
+          canManageDataPools={false}
+          canImportRows={false}
+        />,
+      )
+    })
+    await flush()
+    const jumps = Array.from(container.querySelectorAll('button')).filter(button => button.textContent === 'Edit in Run settings')
+    expect(jumps).toHaveLength(2)
+    expect(container.querySelector('button[aria-label="Remove override for gone"]')).toBeNull()
+    await act(async () => { jumps[0].click() })
+    expect(onEditParameters).toHaveBeenCalledTimes(1)
+  })
+
+  it('default mode is unchanged for plan entry and run', async () => {
+    await act(async () => {
+      root.render(
+        <InputsPanel
+          projectId="proj-1"
+          layer="plan_entry"
+          inherited={baseEffective}
+          bindings={[]}
+          parameterOverrides={{}}
+          scripts={[]}
+          capabilities={{ editBindings: true, tableChoices: ['snapshot'], editParameters: true }}
+          canManageDataPools={false}
+          canImportRows={false}
+        />,
+      )
+    })
+    await flush()
+    expect(container.querySelector('.inputs-bindings')).not.toBeNull()
+    expect(container.textContent).toContain('Columns needed')
+    expect(container.querySelector('details.inputs-group summary small')?.textContent).toContain('data source')
   })
 
   it('Bind adds a binding for the alias', async () => {

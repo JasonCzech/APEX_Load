@@ -414,6 +414,11 @@ func (tr *TestRunner) storeScenarioLockedWithWriter(id string, req CreateScenari
 type scenarioSourceBinder func(snapshot *TestRunner, groups []CreateGroupEntry) error
 
 func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenarioRequest, bind scenarioSourceBinder, writer func(*storage.Scenario, []storage.ScenarioScript, []storage.ScenarioDataPoolBinding) error) (*StoredScenario, error) {
+	// Scenario data bindings are retired; every caller strips or refuses them
+	// first, and this backstop keeps any other path from storing one.
+	if len(req.DataPools) > 0 {
+		return nil, errScenarioDataBindingsRetired
+	}
 	if strings.TrimSpace(req.Name) == "" {
 		return nil, fmt.Errorf("scenario name is required")
 	}
@@ -639,7 +644,7 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 					groupName = testGroups[i].Name
 				}
 				if _, vErr := validateGroupParameterOverridesForSave(i, groupName, stored.Script, groups[i].ParameterOverrides, aliases); vErr != nil {
-					overrideErr = vErr
+					overrideErr = scenarioOverrideDataSourceHint(vErr)
 					break
 				}
 			}
@@ -756,32 +761,10 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	if err := tr.projectDeletionErrorLocked(projectID); err != nil {
 		return nil, err
 	}
-	dataPools, err := normalizeScenarioDataPoolBindings(id, req.DataPools)
-	if err != nil {
-		return nil, err
-	}
-	bindingChecks := tr.scenarioBindingChecksLocked(groups, testGroups)
-	poolStore := tr.dataPoolStore
+	// Scenario data bindings are retired: the backstop above refused any,
+	// so the scenario stores none.
+	var dataPools []storage.ScenarioDataPoolBinding
 	tr.mu.Unlock()
-	poolProjectErr := validateDataPoolProjects(poolStore, projectID, dataPools)
-	poolArchiveErr := validateDataPoolsNotArchived(poolStore, dataPools)
-	var bindingReplaceErr error
-	if poolProjectErr == nil {
-		for _, check := range bindingChecks {
-			if check.script == nil {
-				continue
-			}
-			patched, _ := dsl.ApplyParameterPatches(check.script.Parameters, check.overrides)
-			if _, replaceErr := checkScenarioBindingReplacement(poolStore, projectID, check.name, check.script, patched, dataPools); replaceErr != nil {
-				bindingReplaceErr = fmt.Errorf("group %q: %w", check.name, replaceErr)
-				break
-			}
-		}
-	}
-	var livePolicyErr error
-	if hasLiveDataPools(dataPools) {
-		livePolicyErr = tr.validateLiveTablePolicy(projectID)
-	}
 	// The scenario's chosen telemetry acceptance policy must be one of its
 	// own project's live, valid policies when it is saved (TEL-B); each run
 	// created from it is checked again at creation and pinned at Start.
@@ -800,12 +783,6 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 		telemetryBudgetPolicyID, telemetryBudgetPolicyErr = tr.validateRunTelemetryBudgetPolicy(projectID, req.TelemetryBudgetPolicyID)
 	}
 	tr.mu.Lock()
-	if poolProjectErr != nil {
-		return nil, poolProjectErr
-	}
-	if bindingReplaceErr != nil {
-		return nil, bindingReplaceErr
-	}
 	if telemetryPolicyErr != nil {
 		return nil, telemetryPolicyErr
 	}
@@ -814,12 +791,6 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	}
 	scenario.TelemetryAcceptancePolicyID = telemetryPolicyID
 	scenario.TelemetryBudgetPolicyID = telemetryBudgetPolicyID
-	if poolArchiveErr != nil {
-		return nil, poolArchiveErr
-	}
-	if livePolicyErr != nil {
-		return nil, livePolicyErr
-	}
 	if err := tr.projectDeletionErrorLocked(projectID); err != nil {
 		return nil, err
 	}
@@ -1019,27 +990,6 @@ func scenarioRuntimeCommitFingerprint(scenario *storage.Scenario, scripts []stor
 		TelemetryBudget:  scenario.TelemetryBudgetPolicyID,
 		Scripts:          scripts,
 	}))
-}
-
-func normalizeScenarioDataPoolBindings(scenarioID string, bindings []storage.ScenarioDataPoolBinding) ([]storage.ScenarioDataPoolBinding, error) {
-	out, err := normalizeDataPoolBindingIntent(bindings)
-	if err != nil {
-		return nil, err
-	}
-	now := time.Now()
-	for index := range out {
-		binding := &out[index]
-		binding.ScenarioID = scenarioID
-		binding.ID = strings.TrimSpace(binding.ID)
-		if binding.ID == "" {
-			binding.ID = uuid.New().String()
-		}
-		if binding.CreatedAt.IsZero() {
-			binding.CreatedAt = now
-		}
-		binding.UpdatedAt = now
-	}
-	return out, nil
 }
 
 // normalizeDataPoolBindingIntent canonicalizes the executable portion of data
@@ -1314,20 +1264,6 @@ func (tr *TestRunner) refreshScenarioScheduleContentForHARead() {
 	if err := tr.refreshSchedulerContentForHASweep(); err != nil {
 		slog.Warn("failed to refresh scheduler content for HA schedule read", "error", err)
 	}
-}
-
-func (tr *TestRunner) replaceScenarioDataPools(id string, bindings []storage.ScenarioDataPoolBinding, expectedUpdatedAt, updatedAt time.Time) bool {
-	tr.mu.Lock()
-	defer tr.mu.Unlock()
-	id = tr.resolveRefKeyLocked(id)
-	scenario := tr.scenarios[id]
-	if scenario == nil || !scenario.UpdatedAt.Equal(expectedUpdatedAt) {
-		return false
-	}
-	scenario.DataPools = append([]storage.ScenarioDataPoolBinding(nil), bindings...)
-	scenario.UpdatedAt = updatedAt
-	tr.contentRevision++
-	return true
 }
 
 func (tr *TestRunner) ListScenarios() []*StoredScenario {
@@ -2106,4 +2042,44 @@ func (tr *TestRunner) removeRefusedScenarioCopy(id string, updatedAt time.Time, 
 		}
 	}
 	return errScenarioCopyCredentialRetired
+}
+
+func normalizeScenarioDataPoolBindings(scenarioID string, bindings []storage.ScenarioDataPoolBinding) ([]storage.ScenarioDataPoolBinding, error) {
+	out, err := normalizeDataPoolBindingIntent(bindings)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	for index := range out {
+		binding := &out[index]
+		binding.ScenarioID = scenarioID
+		binding.ID = strings.TrimSpace(binding.ID)
+		if binding.ID == "" {
+			binding.ID = uuid.New().String()
+		}
+		if binding.CreatedAt.IsZero() {
+			binding.CreatedAt = now
+		}
+		binding.UpdatedAt = now
+	}
+	return out, nil
+}
+
+// scenarioOverrideDataSourceHint explains a scenario parameter override that
+// reads a data name the script does not hold: before scenario data bindings
+// were retired, a scenario binding could supply it.
+func scenarioOverrideDataSourceHint(err error) error {
+	if err == nil || !strings.Contains(err.Error(), "data_source") || !strings.Contains(err.Error(), "does not exist") {
+		return err
+	}
+	return fmt.Errorf("%w; a scenario override reads only data its script holds (scenario data bindings are retired)", err)
+}
+
+// runOverrideDataSourceHint explains the same error when a run is created: a
+// scenario that named data its bindings supplied can no longer start.
+func runOverrideDataSourceHint(err error) error {
+	if err == nil || !strings.Contains(err.Error(), "data_source") || !strings.Contains(err.Error(), "does not exist") {
+		return err
+	}
+	return fmt.Errorf("%w; scenario data bindings are retired, so a parameter override reads only data its script holds or this run binds", err)
 }
