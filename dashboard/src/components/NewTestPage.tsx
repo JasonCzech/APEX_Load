@@ -205,27 +205,11 @@ function cleanRunDataBindings(bindings: ScenarioDataPoolBinding[]): ScenarioData
     ))
 }
 
-// The create endpoint replaces scenario bindings when data_pools is sent, so
-// send the merged scenario + run bindings only when the run changes or adds one.
-function mergeRunDataBindings(
-  scenarioBindings: ScenarioDataPoolBinding[] | undefined,
-  runBindings: ScenarioDataPoolBinding[],
-): ScenarioDataPoolBinding[] | undefined {
+// A run sends data_pools only when it binds a name itself: each binding
+// replaces the data a script supplies under that name.
+function runDataBindingsPayload(runBindings: ScenarioDataPoolBinding[]): ScenarioDataPoolBinding[] | undefined {
   const changed = cleanRunDataBindings(runBindings)
-  if (changed.length === 0) return undefined
-  return [
-    ...(scenarioBindings || [])
-      .filter(binding => !changed.some(next => next.alias.trim().toLowerCase() === binding.alias.trim().toLowerCase()))
-      .map(binding => {
-        const clean: ScenarioDataPoolBinding = { ...binding }
-        delete clean.id
-        delete clean.scenario_id
-        delete clean.created_at
-        delete clean.updated_at
-        return clean
-      }),
-    ...changed,
-  ]
+  return changed.length === 0 ? undefined : changed
 }
 
 function createRequestedTestID(): string {
@@ -1723,8 +1707,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     ].filter(Boolean).join(' · ')
   }, [activeRunBindings.length, runInputsDirty, runParameterOverrides])
   const effectiveRunBindings = useMemo(
-    () => mergeRunDataBindings(scenario?.data_pools, runDataPools),
-    [runDataPools, scenario?.data_pools],
+    () => runDataBindingsPayload(runDataPools),
+    [runDataPools],
   )
   // The readiness review judges the scenario as this run will launch it: the
   // run's defaults and each group's run overrides laid over the stored ones.
@@ -2036,7 +2020,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     if (!scenario || !activeApplication) return null
     const runtimeSettings = buildRuntimeSettingsForRun(scenario, currentRunDefaults)
     const groupPayloads = buildGroupsForRunPayload(scenario, currentGroupOverrides)
-    const runBindingsPayload = mergeRunDataBindings(scenario.data_pools, currentRunDataPools)
+    const runBindingsPayload = runDataBindingsPayload(currentRunDataPools)
     const duration = getEffectiveRunDuration(scenario, currentRunDefaults)
     return {
       name: runName.trim() || scenario.name,

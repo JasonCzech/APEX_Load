@@ -239,7 +239,7 @@ interface Props {
   canCreateReleases?: boolean
 }
 
-const SCENARIO_SORT_FIELDS = ['updated_at', 'name', 'scripts', 'vusers', 'assignment', 'created_by', 'data_pools', 'created_at', 'associated_releases', 'last_run_test_id', 'last_run_at', 'last_run_ended_at', 'result_count'] as const
+const SCENARIO_SORT_FIELDS = ['updated_at', 'name', 'scripts', 'vusers', 'assignment', 'created_by', 'created_at', 'associated_releases', 'last_run_test_id', 'last_run_at', 'last_run_ended_at', 'result_count'] as const
 type ScenarioSortField = (typeof SCENARIO_SORT_FIELDS)[number]
 const ARCHIVE_STATES = ['active', 'archived', 'all'] as const
 const SORT_DIRECTIONS = ['asc', 'desc'] as const
@@ -721,8 +721,6 @@ function getScenarioSortValue(scenario: StoredScenario, field: ScenarioSortField
       return assignmentSummary(scenario.library_assignment).toLowerCase()
     case 'created_by':
       return formatActorSortValue(resolveCreatorAttribution(scenario.activity))
-    case 'data_pools':
-      return (scenario.data_pools || []).length
     case 'created_at':
       return new Date(scenario.created_at || 0).getTime()
     case 'last_run_test_id':
@@ -775,7 +773,6 @@ function scenarioSearchText(scenario: StoredScenario) {
     assignmentSummary(scenario.library_assignment),
     ...(scenario.assignment?.selected_targets || []),
     ...(scenario.scripts || []).map(script => script.script_name || script.name || script.script_id),
-    ...(scenario.data_pools || []).map(pool => `${pool.alias} ${pool.pool_name || pool.pool_id}`),
     ...(scenario.associated_releases || []).map(release => release.name),
     formatBrowserRuntimeSummary(runtimeBrowserSettings(scenario.runtime_settings)),
     ...actorSearchTerms(resolveCreatorAttribution(scenario.activity)),

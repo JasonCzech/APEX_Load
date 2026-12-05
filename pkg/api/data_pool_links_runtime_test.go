@@ -390,23 +390,21 @@ func TestCreateDataPoolTakesAClientIDOnce(t *testing.T) {
 	}
 }
 
-// A delete refused because something uses the data pool is a conflict with a
-// stable code, whether a scenario binds it or a script links it.
+// A delete refused because a script links the data pool is a conflict with
+// a stable code. (Scenario data bindings are retired.)
 func TestDeleteDataPoolInUseIsAConflict(t *testing.T) {
 	server, store := newRuntimeOverrideTestServer(t)
 	now := time.Now().UTC()
 	if err := store.SaveDataPool(&storage.SharedDataPool{ID: "pool-bound", Name: "Bound", ProjectID: storage.DefaultProjectID, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveScenario(&storage.Scenario{ID: "binding-scenario", Name: "Binds", Duration: "1m", CreatedAt: now, UpdatedAt: now}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SaveScenarioDataPoolBindings("binding-scenario", []storage.ScenarioDataPoolBinding{{ID: "binding-1", ScenarioID: "binding-scenario", PoolID: "pool-bound", Alias: "users", AccessMode: "read_only", SelectionStrategy: "sequential"}}); err != nil {
+	if err := store.SaveScript(&dsl.Script{ID: "linking-script", Name: "Links", Protocol: "http", ProjectID: storage.DefaultProjectID,
+		DataSources: []dsl.DataSource{{Name: "users", Type: dsl.DataSourceTypeDataPool, PoolID: "pool-bound"}}}); err != nil {
 		t.Fatal(err)
 	}
 	w := serveLinkTestJSON(t, server, http.MethodDelete, "/api/v1/data-pools/pool-bound", nil)
-	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"data_pool_in_use"`) || !strings.Contains(w.Body.String(), "bound to one or more scenarios") {
-		t.Fatalf("delete a bound pool: %d %s", w.Code, w.Body)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"data_pool_in_use"`) || !strings.Contains(w.Body.String(), "linked by the script") {
+		t.Fatalf("delete a linked pool: %d %s", w.Code, w.Body)
 	}
 	if !errors.Is(store.DeleteDataPool("pool-bound"), storage.ErrDataPoolInUse) {
 		t.Fatal("the storage refusal is not ErrDataPoolInUse")

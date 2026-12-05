@@ -5854,11 +5854,10 @@ describe('NewTestPage', () => {
       data_pools?: Array<{ alias: string; pool_id: string }>
       groups?: Array<{ script_id?: string; parameter_overrides?: unknown }>
     }
-    expect(createPayload.data_pools).toHaveLength(2)
-    expect(createPayload.data_pools).toEqual(expect.arrayContaining([
-      expect.objectContaining({ alias: 'orders', pool_id: 'pool-orders' }),
+    // Scenario data bindings are retired: the run sends only its own.
+    expect(createPayload.data_pools).toEqual([
       expect.objectContaining({ alias: 'users', pool_id: 'pool-customers' }),
-    ]))
+    ])
     expect(createPayload.groups).toEqual([
       expect.objectContaining({
         script_id: 'script-1',
