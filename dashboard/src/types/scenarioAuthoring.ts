@@ -34,7 +34,6 @@ export interface ScenarioFormState {
    */
   runtime_settings?: RuntimeSettingsOverride
   assignment?: GeneratorAssignmentSettings
-  /** Canonical data-pool bindings shared by editing, validation and submission. */
   /**
    * The saved scenario a copy was made from. Saving the copy sends it, so the
    * server keeps the source's stored credentials behind the copied masks.

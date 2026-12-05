@@ -111,7 +111,7 @@ function PoolRows({ row, refreshKey }: { row: ScenarioDatasetRow; refreshKey?: n
 export default function ScenarioDatasetRows({ row, refreshKey }: { row: ScenarioDatasetRow; refreshKey?: number | string }) {
   const [opened, setOpened] = useState(false)
   if (row.kind !== 'script_file' && row.kind !== 'data_pool') return null
-  if (row.kind === 'data_pool' && (!row.poolId || row.poolUnavailable)) return null
+  if (row.kind === 'data_pool' && !row.poolId) return null
   const summary = row.rowCount !== null
     ? `Rows (${formatCount(row.rowCount)}) — values may contain sensitive test data`
     : 'Rows — values may contain sensitive test data'

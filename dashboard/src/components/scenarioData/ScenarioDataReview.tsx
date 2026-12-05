@@ -100,9 +100,16 @@ export default function ScenarioDataReview({
         {summary.notSupplied > 0 && <li className="scenario-review-card scenario-data-strip-warning"><span>Not supplied</span><strong>{summary.notSupplied}</strong></li>}
         {summary.issues > 0 && <li className="scenario-review-card scenario-data-strip-warning"><span>Issues</span><strong>{summary.issues}</strong></li>}
       </ul>
-      {view.unattachedIssues.map(issue => (
-        <Notice key={issueKey(issue)} tone={issue.severity === 'error' ? 'error' : 'warning'}>{issue.message}</Notice>
-      ))}
+      {/* One notice per severity, so several findings announce once. */}
+      {(['error', 'warning'] as const).map(severity => {
+        const issues = view.unattachedIssues.filter(issue => (issue.severity === 'error') === (severity === 'error'))
+        if (issues.length === 0) return null
+        return (
+          <Notice key={severity} tone={severity}>
+            {issues.length === 1 ? issues[0].message : <ul className="scenario-data-notice-list">{issues.map(issue => <li key={issueKey(issue)}>{issue.message}</li>)}</ul>}
+          </Notice>
+        )
+      })}
       {filtersShown && (
         <div className="scenario-data-filters" role="search">
           <label>
@@ -134,7 +141,7 @@ export default function ScenarioDataReview({
       )}
       {rows.length === 0 && filtered
         ? <EmptyState compact title="No datasets match." action={<button type="button" className="btn btn-secondary btn-sm" onClick={clearFilters}>Clear filters</button>} />
-        : <div className="scenario-data-list" aria-labelledby={`${id}-heading`}>
+        : <div className="scenario-data-list" role="group" aria-labelledby={`${id}-heading`}>
             {rows.map(row => <ScenarioDatasetRow key={row.key} row={row} permissions={permissions} links={links} refreshKey={refreshKey} />)}
           </div>}
       {view.otherParameterCount > 0 && (

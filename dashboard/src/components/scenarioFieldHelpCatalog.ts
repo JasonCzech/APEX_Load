@@ -607,7 +607,7 @@ export const SCENARIO_FIELD_HELP: Readonly<Record<string, ScenarioFieldHelpEntry
     key: 'data.pool_source',
     label: 'Data pool',
     scopeLabel: 'Run or plan entry binding',
-    whatItDoes: 'Selects a project data pool for a binding or creates and immediately attaches a new empty pool with declared columns.',
+    whatItDoes: 'Selects the project data pool a run or plan entry binding reads.',
   },
   'data.alias': {
     key: 'data.alias',

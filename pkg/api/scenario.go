@@ -2056,5 +2056,5 @@ func scenarioOverrideDataSourceHint(err error) error {
 	if err == nil || !strings.Contains(err.Error(), "data_source") || !strings.Contains(err.Error(), "does not exist") {
 		return err
 	}
-	return fmt.Errorf("%w (scenario data bindings are retired: link the data in the script, or reset this override in Run settings › Parameters)", err)
+	return fmt.Errorf("%w; a scenario override reads only data its script holds (scenario data bindings are retired)", err)
 }
