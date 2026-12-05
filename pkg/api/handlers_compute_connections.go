@@ -809,7 +809,7 @@ func sidecarProbe(target *storage.ExecutionTarget) ClusterProbe {
 }
 
 func writeComputeConnectionError(w http.ResponseWriter, err error) {
-	if errors.Is(err, storage.ErrExecutionTargetReferenced) || errors.Is(err, storage.ErrCloudConnectionReferenced) || errors.Is(err, storage.ErrCloudConnectionProviderImmutable) || errors.Is(err, storage.ErrCloudConnectionScopeImmutable) {
+	if errors.Is(err, storage.ErrExecutionTargetReferenced) || errors.Is(err, storage.ErrCloudConnectionReferenced) || errors.Is(err, storage.ErrCloudConnectionProviderImmutable) || errors.Is(err, storage.ErrCloudConnectionScopeImmutable) || errors.Is(err, storage.ErrFleetPoolRebindTargetSlotActive) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}

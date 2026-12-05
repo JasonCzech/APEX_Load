@@ -522,11 +522,10 @@ func (s *Server) rebindIdleFleetPoolSlot(r *http.Request, poolID string, oldSlot
 	if termErr != nil {
 		return 0, termErr
 	}
-	hasLiveTables := s.projectLiveTablesChecker(r.Context())
 	var held bool
 	err := s.runner.trackDurableWrite(func() error {
 		var rebindErr error
-		held, rebindErr = rebindStore.RebindIdleFleetPoolSlotIfLeaseHeld(r.Context(), poolID, newSlot, hasLiveTables, term.ownerID, term.generation)
+		held, rebindErr = rebindStore.RebindIdleFleetPoolSlotIfLeaseHeld(r.Context(), poolID, newSlot, nil, term.ownerID, term.generation)
 		return rebindErr
 	})
 	if err != nil {
@@ -566,7 +565,6 @@ func (s *Server) updateAndRebindIdleFleetPoolSlot(r *http.Request, pool *storage
 	if termErr != nil {
 		return 0, termErr
 	}
-	hasLiveTables := s.projectLiveTablesChecker(r.Context())
 	var (
 		held    bool
 		updated bool
@@ -574,7 +572,7 @@ func (s *Server) updateAndRebindIdleFleetPoolSlot(r *http.Request, pool *storage
 	err := s.runner.trackDurableWrite(func() error {
 		var rebindErr error
 		held, updated, rebindErr = rebindStore.UpdateFleetPoolAndRebindSlotIfLeaseHeld(
-			r.Context(), pool.ExecutionSlot, pool, members, replaceMembers, expectedUpdatedAt, hasLiveTables, term.ownerID, term.generation,
+			r.Context(), pool.ExecutionSlot, pool, members, replaceMembers, expectedUpdatedAt, nil, term.ownerID, term.generation,
 		)
 		return rebindErr
 	})
@@ -589,22 +587,6 @@ func (s *Server) updateAndRebindIdleFleetPoolSlot(r *http.Request, pool *storage
 	}
 	s.dropTargetsFromOldSlotAfterRebind(r.Context(), pool.ID, oldSlot, oldTargetID, pool.ExecutionSlot)
 	return http.StatusOK, nil
-}
-
-func (s *Server) projectLiveTablesChecker(ctx context.Context) func(string) (bool, error) {
-	return func(projectID string) (bool, error) {
-		liveStore, ok := s.store.(interface {
-			ListProjectLiveTables(ctx context.Context, project string) ([]storage.ProjectLiveTableDefinition, error)
-		})
-		if !ok || liveStore == nil {
-			return false, nil
-		}
-		defs, err := liveStore.ListProjectLiveTables(ctx, projectID)
-		if err != nil {
-			return false, err
-		}
-		return len(defs) > 0, nil
-	}
 }
 
 func classifyFleetPoolRebindError(err error) (int, error) {

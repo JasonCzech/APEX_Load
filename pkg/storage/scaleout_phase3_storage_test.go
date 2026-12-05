@@ -457,3 +457,50 @@ func TestPhase3Round1StorageFixesSQLite(t *testing.T) {
 		t.Fatalf("expected pool A to remain on slot 0 after stale rebind, got %d", gotA.ExecutionSlot)
 	}
 }
+
+func TestPhase3Round2StorageFixesSQLite(t *testing.T) {
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "phase3_r2.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	acq0, term0, err := store.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "p3-r2-primary", now, 2*time.Minute)
+	if err != nil || !acq0 {
+		t.Fatalf("acquire slot 0: %v %v", acq0, err)
+	}
+
+	// Finding 2 & 12 (SQLite): Verify RebindIdleFleetPoolSlotIfLeaseHeld / CreateFleetPoolWithMembers check project_live_tables & target slot inside tx cleanly without SQLite pool deadlocks.
+	targetSlot0 := &ExecutionTarget{
+		ID: "r2-et-0", Name: "R2 ET 0", Kind: "static", Region: "local", Status: "active",
+		ConnectivityMode: "direct", StandingOwner: "apex", BurstOwner: "disabled", ArchiveMode: "controller_pull",
+		ExecutionSlot: 0, Static: &StaticExecutionTargetSpec{Targets: []string{"127.0.0.1:9501"}},
+	}
+	if err := store.CreateExecutionTarget(targetSlot0); err != nil {
+		t.Fatalf("CreateExecutionTarget(0): %v", err)
+	}
+	pool := &FleetPool{
+		ID: "r2-pool-live", Name: "R2 Pool Live", CloudProvider: "static", Status: "active",
+		ExecutionSlot: 0, ExecutionTargetID: targetSlot0.ID,
+	}
+	if err := store.CreateFleetPoolWithMembers(pool, nil); err != nil {
+		t.Fatalf("CreateFleetPoolWithMembers(valid): %v", err)
+	}
+	// Missing target must fail lockAndVerifyExecutionTargetSlotTx cleanly inside tx.
+	if err := store.CreateFleetPoolWithMembers(&FleetPool{
+		ID: "r2-pool-missing-et", Name: "R2 Pool Missing ET", CloudProvider: "static", Status: "active",
+		ExecutionSlot: 0, ExecutionTargetID: "non-existent-et",
+	}, nil); err == nil {
+		t.Fatal("expected missing execution target error on CreateFleetPoolWithMembers")
+	}
+	// Trigger guard prevents slot 1 in SQLite; PostgreSQL suite exercises full cross-slot Finding 2 + 12.
+	poolReloaded, err := store.GetFleetPool(pool.ID)
+	if err != nil {
+		t.Fatalf("GetFleetPool: %v", err)
+	}
+	if held, _, err := store.UpdateFleetPoolAndRebindSlotIfLeaseHeld(ctx, 0, poolReloaded, nil, false, poolReloaded.UpdatedAt, nil, term0.OwnerID, term0.Generation); err != nil || !held {
+		t.Fatalf("expected UpdateFleetPoolAndRebindSlotIfLeaseHeld(slot=0) on SQLite to succeed, got held=%v err=%v", held, err)
+	}
+}

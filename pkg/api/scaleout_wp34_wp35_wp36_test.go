@@ -365,8 +365,8 @@ func TestScaleOutWP35RouteClassesAndPoolSlotDisjointness(t *testing.T) {
 	}
 
 	// Verify routeClass mapping & TerminalPolicy matches WP3.5 expectations.
-	if spec := routeClassificationTable["POST /api/v1/tests/{id}/notes"]; spec.Class != routeClassTestOwner || spec.TerminalPolicy != terminalTestPrimaryOnly {
-		t.Fatalf("notes route spec = %+v, want routeClassTestOwner + terminalTestPrimaryOnly", spec)
+	if spec := routeClassificationTable["POST /api/v1/tests/{id}/notes"]; spec.Class != routeClassTestOwner || spec.TerminalPolicy != terminalTestRouteDefault {
+		t.Fatalf("notes route spec = %+v, want routeClassTestOwner + terminalTestRouteDefault", spec)
 	}
 	if spec := routeClassificationTable["POST /api/v1/tests/{id}/comparison-baseline/pin"]; spec.Class != routeClassPrimary {
 		t.Fatalf("comparison-baseline pin spec = %+v, want routeClassPrimary", spec)

@@ -204,6 +204,38 @@ func (s *SQLiteStore) UpdateExecutionTargetIfUnchanged(target *ExecutionTarget, 
 		return false, err
 	}
 	defer tx.Rollback()
+	var (
+		targetLeaseName string
+		targetOwner     string
+		targetGen       int64
+		targetExpires   time.Time
+		now             time.Time
+		pastExpiry      time.Time
+	)
+	if s.db.dialect == storeDialectPostgres && target.ExecutionSlot >= 1 {
+		var lErr error
+		targetLeaseName, lErr = ExecutionLeaseNameForSlot(target.ExecutionSlot)
+		if lErr != nil || targetLeaseName == "" {
+			return false, fmt.Errorf("invalid target execution slot %d", target.ExecutionSlot)
+		}
+		now, err = preciseDatabaseTime(tx, s.db.dialect)
+		if err != nil {
+			return false, err
+		}
+		pastExpiry = now.Add(-time.Second)
+		if _, err := tx.Exec(`INSERT INTO scheduler_leases (name, owner_id, generation, acquired_at, expires_at, updated_at, slot_aware)
+			VALUES (?, '', 1, ?, ?, ?, ?) ON CONFLICT(name) DO NOTHING`,
+			targetLeaseName, now, pastExpiry, now, true); err != nil {
+			return false, err
+		}
+		targetQuery := `SELECT COALESCE(owner_id, ''), COALESCE(generation, 0), expires_at FROM scheduler_leases WHERE name = ?`
+		if s.db.dialect == storeDialectPostgres {
+			targetQuery += ` FOR UPDATE`
+		}
+		if err := tx.QueryRow(targetQuery, targetLeaseName).Scan(&targetOwner, &targetGen, &targetExpires); err != nil {
+			return false, err
+		}
+	}
 	locked, err := lockExecutionTargetTx(tx, target.ID)
 	if err != nil {
 		return false, err
@@ -280,6 +312,26 @@ func (s *SQLiteStore) UpdateExecutionTargetIfUnchanged(target *ExecutionTarget, 
 	affected, err := result.RowsAffected()
 	if err != nil || affected != 1 {
 		return false, err
+	}
+	if s.db.dialect == storeDialectPostgres && currentExecutionSlot != target.ExecutionSlot && target.ExecutionSlot >= 1 {
+		if strings.TrimSpace(targetOwner) != "" && targetExpires.After(now) {
+			return false, fmt.Errorf("%w: slot %d", ErrFleetPoolRebindTargetSlotActive, target.ExecutionSlot)
+		}
+		var clusterMaxGen int64
+		if err := tx.QueryRow(`SELECT COALESCE(MAX(generation), 0) FROM scheduler_leases WHERE name = ? OR name LIKE 'controller-execution-slot-%'`,
+			ExecutionLeaseName).Scan(&clusterMaxGen); err != nil {
+			return false, err
+		}
+		const maxLeaseGen = int64(^uint64(0) >> 1)
+		newGen := max(targetGen, clusterMaxGen) + 1
+		if newGen < 1 || newGen > maxLeaseGen {
+			return false, errors.New("scheduler lease generation exhausted for execution target slot update")
+		}
+		if _, err := tx.Exec(`UPDATE scheduler_leases
+			SET generation = ?, owner_id = '', expires_at = ?, updated_at = ?, slot_aware = ?
+			WHERE name = ?`, newGen, pastExpiry, now, true, targetLeaseName); err != nil {
+			return false, err
+		}
 	}
 	return true, tx.Commit()
 }

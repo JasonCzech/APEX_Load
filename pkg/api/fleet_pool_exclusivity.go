@@ -92,6 +92,10 @@ func writeFleetMembershipError(w http.ResponseWriter, err error, fallbackStatus 
 		writeError(w, http.StatusConflict, "fleet pool still owns live cloud capacity; scale it to zero before changing its execution target")
 		return
 	}
+	if errors.Is(err, storage.ErrFleetPoolRebindPoolBusy) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	writeError(w, fallbackStatus, err.Error())
 }
 

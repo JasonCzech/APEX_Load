@@ -1228,6 +1228,20 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 				}
 				r = withPeekedReplaySessionID(r, sessionID)
 			}
+			if spec.PeeksPoolID {
+				poolID, ok := peekPoolIDFromBody(w, r)
+				if !ok {
+					return
+				}
+				r = withPeekedPoolID(r, poolID)
+			}
+			if spec.PeeksGeneratorTarget {
+				genTarget, ok := peekGeneratorTargetFromBody(w, r)
+				if !ok {
+					return
+				}
+				r = withPeekedGeneratorTarget(r, genTarget)
+			}
 			target := s.resolveRouteOwnerTarget(r.Context(), r, spec, true)
 			if target.SessionHostLost {
 				s.handleSessionHostLost(w, r, method, path, spec, target.SessionProjectID, next)

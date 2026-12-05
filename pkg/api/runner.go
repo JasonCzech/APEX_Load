@@ -2310,6 +2310,15 @@ func WithExecutionBackend(backend testExecutionBackend) TestRunnerOption {
 	}
 }
 
+// WithScaleOut configures horizontal scale-out mode and slot limit on the
+// TestRunner before startup initialization reads durable state.
+func WithScaleOut(enabled bool, maxSlots int) TestRunnerOption {
+	return func(tr *TestRunner) {
+		tr.scaleOutEnabled = enabled
+		tr.scaleOutMaxSlots = maxSlots
+	}
+}
+
 func WithProjectSecretStore(store secretstore.Store) TestRunnerOption {
 	return func(tr *TestRunner) {
 		tr.projectSecretStore = store

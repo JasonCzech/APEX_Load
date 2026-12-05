@@ -2922,6 +2922,7 @@ func (tr *TestRunner) reloadAndReconcile() error {
 	if err := tr.reloadStoredScenarios(); err != nil {
 		return fmt.Errorf("reload scenarios: %w", err)
 	}
+	tr.backfillPrimaryRefKeys()
 	return tr.reconcilePendingTestsDuringAcquire()
 }
 

@@ -887,8 +887,6 @@ func (s *Server) handleInternalVoidRefusedGrant(w http.ResponseWriter, r *http.R
 		if req.Response.ErrorCode == "no_usable_generator" {
 			s.runner.setSlotGeneratorWaitBackoff(req.GrantSlot)
 			s.runner.setTestIntendedSlotBestEffort(r.Context(), req.TestID, req.GrantSlot, primaryTerm)
-		} else if strings.TrimSpace(req.Response.DeferToPendingReason) == "" {
-			s.runner.setSlotGeneratorWaitBackoff(req.GrantSlot)
 		}
 		if strings.TrimSpace(req.Response.DeferToPendingReason) != "" {
 			s.runner.mu.Lock()
@@ -1536,7 +1534,6 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		launchPrevBackend := test.executionBackend
 		launchPrevFence := test.executionFence
 		launchPrevGen := test.executionGeneration
-		launchPrevToken := test.passiveOperationToken
 		launchPrevAuth := cloneQueuedStartAuthorization(test.StartAuthorization)
 		launchPrevValidatedPass := test.validatedScriptShakeoutPass
 		launchPrevValidatedTerm := test.validatedScriptShakeoutTerm
@@ -1562,7 +1559,10 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			GrantID:            req.GrantID,
 			ExpectedGeneration: req.GrantGeneration,
 		}
-		if err := tr.markTestInitializingLockedWithExpectedTerm(test, &workerTerm); err != nil {
+		rollbackLaunchToShakeoutLocked := func(cancelCurrent bool) {
+			if cancelCurrent && test.cancel != nil {
+				test.cancel()
+			}
 			test.pendingInlineShakeoutLaunch = nil
 			test.executionSlot = launchPrevSlot
 			test.placementState = launchPrevPS
@@ -1581,14 +1581,71 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 			test.executionBackend = launchPrevBackend
 			test.executionFence = launchPrevFence
 			test.executionGeneration = launchPrevGen
-			test.passiveOperationToken = launchPrevToken
 			test.StartAuthorization = launchPrevAuth
 			test.validatedScriptShakeoutPass = launchPrevValidatedPass
 			test.validatedScriptShakeoutTerm = launchPrevValidatedTerm
 			test.expectedProjectUpdatedAt = launchPrevExpProj
 			test.expectedStartAdmissionRevision = launchPrevExpRev
+			releasePassiveOperationTokenLocked(test)
+		}
+		exitShakeoutWindowAfterLaunchFailure := func(failureErr error) {
+			outcomeErr := tr.markScriptShakeoutOutcome(req.TestID, pendingScriptShakeoutOutcome{
+				Report:                cloneScriptShakeoutReport(report),
+				ExecutableFingerprint: shakeoutInputFingerprint,
+				ExecutionTerm:         workerTerm,
+				PassStatus:            "QUEUED",
+			}, &workerTerm)
+			if outcomeErr == nil {
+				tr.mu.Lock()
+				if cur := tr.tests[req.TestID]; cur != nil {
+					cur.placementState = "bound_idle"
+					cur.grantSlot = 0
+					cur.grantOwnerID = ""
+					cur.grantGeneration = 0
+					cur.grantID = ""
+					cur.reservedVUsers = 0
+				}
+				tr.mu.Unlock()
+				tr.notifyPrimaryMirrorWake()
+				resp.OutcomeStatus = "QUEUED"
+				if latest, ok := tr.GetTest(req.TestID); ok {
+					resp.Test = maskManagedTest(latest)
+				}
+			} else if durableBackgroundRetryable(outcomeErr) && s != nil {
+				termCopy := workerTerm
+				testID := req.TestID
+				s.launchBackground(func() {
+					delay := 50 * time.Millisecond
+					for tr.executionLeaseTermCurrent(termCopy) {
+						retryErr := tr.resumePendingScriptShakeoutOutcome(testID, &termCopy)
+						if retryErr == nil {
+							tr.mu.Lock()
+							if cur := tr.tests[testID]; cur != nil {
+								cur.placementState = "bound_idle"
+								cur.grantSlot = 0
+								cur.grantOwnerID = ""
+								cur.grantGeneration = 0
+								cur.grantID = ""
+								cur.reservedVUsers = 0
+							}
+							tr.mu.Unlock()
+							tr.notifyPrimaryMirrorWake()
+							return
+						}
+						if !durableBackgroundRetryable(retryErr) {
+							return
+						}
+						time.Sleep(delay)
+						delay = min(delay*2, time.Second)
+					}
+				})
+			}
+			encodeStartErrorForGrantResponse(failureErr, &resp)
+		}
+		if err := tr.markTestInitializingLockedWithExpectedTerm(test, &workerTerm); err != nil {
+			rollbackLaunchToShakeoutLocked(false)
 			tr.mu.Unlock()
-			encodeStartErrorForGrantResponse(err, &resp)
+			exitShakeoutWindowAfterLaunchFailure(err)
 			return resp
 		}
 		owned, initErr := tr.persistManagedTestStartOutsideLockLocked(test, "INITIALIZING")
@@ -1597,35 +1654,14 @@ func (s *Server) executeWorkerStartGrant(ctx context.Context, req executeStartGr
 		}
 		if initErr != nil {
 			if owned {
-				if test.cancel != nil {
-					test.cancel()
-				}
-				test.executionSlot = launchPrevSlot
-				test.placementState = launchPrevPS
-				test.intendedSlot = launchPrevIntended
-				test.grantSlot = launchPrevGrantSlot
-				test.grantOwnerID = launchPrevGrantOwner
-				test.grantGeneration = launchPrevGrantGen
-				test.grantID = launchPrevGrantID
-				test.Status = launchPrevStatus
-				test.PendingSince = launchPrevPendingSince
-				test.PendingReason = launchPrevPendingReason
-				test.QueuePosition = launchPrevQueuePos
-				test.Error = launchPrevError
-				test.executionCtx = launchPrevCtx
-				test.cancel = launchPrevCancel
-				test.executionBackend = launchPrevBackend
-				test.executionFence = launchPrevFence
-				test.executionGeneration = launchPrevGen
-				test.passiveOperationToken = launchPrevToken
-				test.StartAuthorization = launchPrevAuth
-				test.validatedScriptShakeoutPass = launchPrevValidatedPass
-				test.validatedScriptShakeoutTerm = launchPrevValidatedTerm
-				test.expectedProjectUpdatedAt = launchPrevExpProj
-				test.expectedStartAdmissionRevision = launchPrevExpRev
+				rollbackLaunchToShakeoutLocked(true)
 			}
 			tr.mu.Unlock()
-			encodeStartErrorForGrantResponse(fmt.Errorf("persist inline shakeout launch: %w", initErr), &resp)
+			if owned {
+				exitShakeoutWindowAfterLaunchFailure(fmt.Errorf("persist inline shakeout launch: %w", initErr))
+			} else {
+				encodeStartErrorForGrantResponse(fmt.Errorf("persist inline shakeout launch: %w", initErr), &resp)
+			}
 			return resp
 		}
 		if launchPrevCancel != nil {

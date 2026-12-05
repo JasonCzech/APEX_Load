@@ -78,7 +78,7 @@ func (s *Server) handleInternalReserveRunQuota(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if req.NewWindowEndAt != nil && !req.NewWindowEndAt.IsZero() {
-		if err := s.validatePrimaryWindowExtensionForQuota(req.TestID, req.NewWindowEndAt.UTC()); err != nil {
+		if err := s.validatePrimaryWindowExtensionForQuota(req.TestID, req.NewReservedVUsers, req.NewWindowEndAt.UTC()); err != nil {
 			if errors.Is(err, errStartAdmissionEvidenceStale) {
 				writeJSON(w, http.StatusOK, runQuotaResponse{
 					Accepted:     false,
@@ -351,44 +351,124 @@ func (s *Server) ensureManagedTestHydratedForCommand(idOrRef string) error {
 	return err
 }
 
-func (s *Server) validatePrimaryWindowExtensionForQuota(testID string, newEndAt time.Time) error {
+func (s *Server) validatePrimaryWindowExtensionForQuota(testID string, newReservedVUsers int, newEndAt time.Time) error {
 	if s == nil || s.runner == nil {
 		return nil
 	}
 	now := time.Now().UTC()
-	evidence, err := s.runner.loadRuntimeLaunchEvidence(testID, now, func(proposal *ManagedTest) {
-		start := calendarTestStart(proposal)
-		if start.IsZero() {
-			start = now
-		}
-		if newEndAt.After(start) {
-			proposal.Duration = newEndAt.Sub(start)
-			proposal.DurationStr = proposal.Duration.String()
-		}
-	})
-	if err != nil {
-		return err
+	s.runner.mu.RLock()
+	test := s.runner.tests[testID]
+	if test == nil {
+		s.runner.mu.RUnlock()
+		return nil
 	}
+	launchStart := now
+	if test.StartedAt != nil && !test.StartedAt.IsZero() && (test.Status == "RUNNING" || test.Status == "PAUSED" || test.Status == "STOPPING") {
+		launchStart = test.StartedAt.UTC()
+	}
+	conflictStart := now
+	originalStart := calendarTestStart(test)
+	if originalStart.IsZero() {
+		originalStart = conflictStart
+	}
+	if originalStart.After(conflictStart) {
+		conflictStart = originalStart.UTC()
+	}
+	evidenceStart := launchStart
+	if conflictStart.Before(evidenceStart) {
+		evidenceStart = conflictStart
+	}
+	if !newEndAt.After(evidenceStart) {
+		s.runner.mu.RUnlock()
+		return nil
+	}
+	timeslotID := ""
+	if test.TimeslotID != nil {
+		timeslotID = strings.TrimSpace(*test.TimeslotID)
+	}
+	projectID := test.ProjectID
+	poolID := testAssignedPoolID(test)
+	s.runner.mu.RUnlock()
+
+	evidenceWindow := LaunchWindow{
+		StartAt:         evidenceStart,
+		EndAt:           newEndAt,
+		DurationSeconds: int(newEndAt.Sub(evidenceStart).Seconds()),
+	}
+	evidence := s.runner.loadLaunchWindowEvidenceWithBoundTimeslotForProject(evidenceWindow, timeslotID, projectID, poolID)
+
 	s.runner.mu.Lock()
 	defer s.runner.mu.Unlock()
-	test := s.runner.tests[testID]
+	test = s.runner.tests[testID]
 	if test == nil {
 		return nil
 	}
 	proposal := *test
 	proposal.Groups = append([]TestGroup(nil), test.Groups...)
-	start := calendarTestStart(&proposal)
-	if start.IsZero() {
-		start = now
+	if newReservedVUsers > proposal.TotalVUsers {
+		delta := newReservedVUsers - proposal.TotalVUsers
+		proposal.TotalVUsers = newReservedVUsers
+		if len(proposal.Groups) > 0 {
+			proposal.Groups[0].VUsers += delta
+		}
 	}
-	if newEndAt.After(start) {
-		proposal.Duration = newEndAt.Sub(start)
-		proposal.DurationStr = proposal.Duration.String()
+	if proposal.TimeslotID != nil && strings.TrimSpace(*proposal.TimeslotID) != "" && s.runner.reservationStore != nil {
+		tsWindow := LaunchWindow{
+			StartAt:         launchStart,
+			EndAt:           newEndAt,
+			DurationSeconds: int(newEndAt.Sub(launchStart).Seconds()),
+		}
+		if err := s.runner.validateExplicitTimeslotWindowLocked(&proposal, tsWindow, evidence); err != nil {
+			return err
+		}
 	}
-	if err := s.runner.launchTimeslotRevalidationErrorWithEvidenceLocked(&proposal, now, evidence); err != nil {
-		return err
+	if newEndAt.After(conflictStart) {
+		cWindow := LaunchWindow{
+			StartAt:         conflictStart,
+			EndAt:           newEndAt,
+			DurationSeconds: int(newEndAt.Sub(conflictStart).Seconds()),
+		}
+		if conflicts := s.runner.launchWindowConflictsWithEvidenceLocked(&proposal, cWindow, conflictStart, proposal.ID, "", evidence); len(conflicts) > 0 {
+			return fmt.Errorf("runtime adjustment conflicts with launch window: %s", conflicts[0].Message)
+		}
 	}
-	return s.runner.runtimeAdjustmentWindowErrorWithEvidenceLocked(&proposal, now, evidence)
+	return nil
+}
+
+func (tr *TestRunner) validateExplicitTimeslotWindowLocked(test *ManagedTest, window LaunchWindow, evidence launchWindowEvidence) error {
+	if test == nil || test.TimeslotID == nil || tr.reservationStore == nil {
+		return nil
+	}
+	slotID := strings.TrimSpace(*test.TimeslotID)
+	if slotID == "" {
+		return nil
+	}
+	if evidence.reservationErr != nil {
+		return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("load bound capacity timeslot %q: %w", slotID, evidence.reservationErr))
+	}
+	var reservation *storage.CapacityReservation
+	for _, candidate := range evidence.boundTimeslots {
+		if candidate != nil && strings.TrimSpace(candidate.ID) == slotID {
+			reservation = candidate
+			break
+		}
+	}
+	if reservation == nil {
+		return fmt.Errorf("bound capacity timeslot %q is no longer available", slotID)
+	}
+	if reservation.ApprovalState != "approved" {
+		return fmt.Errorf("bound capacity timeslot %q is no longer approved (state %q)", slotID, reservation.ApprovalState)
+	}
+	if reservation.BoundTestID == nil || *reservation.BoundTestID != test.ID {
+		return fmt.Errorf("bound capacity timeslot %q is no longer bound to this run", slotID)
+	}
+	if !evidence.covers(window) {
+		return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("bound capacity timeslot evidence is stale because the run window changed"))
+	}
+	if err := reservationFitError(reservation, window.StartAt, window.EndAt, test.TotalVUsers); err != nil {
+		return fmt.Errorf("bound capacity timeslot %q no longer fits this run: %w", slotID, err)
+	}
+	return nil
 }
 
 type runtimeQuotaAdjustment struct {

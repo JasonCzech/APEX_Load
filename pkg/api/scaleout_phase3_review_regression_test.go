@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -286,8 +288,12 @@ func TestScaleOutPhase3Round1InlineShakeoutRollbackAndTargetPoolRebindAndDrain(t
 		t.Fatalf("expected inline shakeout persistence failure response, got %+v", resp)
 	}
 	wTest, ok := worker.srv.runner.GetTest(testShake.ID)
-	if !ok || wTest.Status == "STARTING" || wTest.passiveOperationToken != "" {
-		t.Fatalf("Finding 6: expected rollback out of STARTING with empty passiveOperationToken, got status=%q token=%q", wTest.Status, wTest.passiveOperationToken)
+	if !ok || wTest.Status != "QUEUED" || wTest.placementState != "bound_idle" || wTest.reservedVUsers != 0 || wTest.passiveOperationToken != "" {
+		t.Fatalf("Finding 4/6: expected clean exit to QUEUED/bound_idle/reservedVUsers=0 with empty passiveOperationToken, got status=%q placement=%q reserved=%d token=%q",
+			wTest.Status, wTest.placementState, wTest.reservedVUsers, wTest.passiveOperationToken)
+	}
+	if _, qErr := store.GetTestQuotaReservation(context.Background(), testShake.ID); !errors.Is(qErr, storage.ErrTestQuotaReservationNotFound) {
+		t.Fatalf("Finding 4: expected quota reservation deleted after inline shakeout exit, got err=%v", qErr)
 	}
 
 	// 2. Finding 3 & 4: ExecutionTarget PUT respects bound-pool conflict; FleetPool cross-slot rebind checks shared target & retries drop-pool-targets.
@@ -569,4 +575,227 @@ func (b *wp34DrainableBackend) GeneratorDrainStates() map[string]string {
 		out[k] = v
 	}
 	return out
+}
+
+func TestScaleOutPhase3Round2Regressions(t *testing.T) {
+	store, primary, worker := setupWP32LaunchCluster(t)
+	defer cancelBackgroundSlots(&primary.srv.testMirrorCancel, &worker.srv.testMirrorCancel)
+
+	// Finding 3: PeeksGeneratorTarget (PATCH /api/v1/system/generators/drain) and PeeksPoolID (POST /api/v1/fleet/provision-requests)
+	// succeed at hop 1 on worker slot 1 instead of failing 503 controller_routing_loop.
+	wBackend := &wp34DrainableBackend{
+		entries:     []GeneratorInventoryEntry{{GeneratorID: "gen-slot1-r2", Target: "10.88.1.1:9090"}},
+		drainStates: make(map[string]string),
+	}
+	worker.srv.runner.setExecutionBackend(wBackend)
+	et1 := &storage.ExecutionTarget{
+		ID: "r2-et-slot1", Name: "R2 ET Slot1", Kind: "static", Region: "local", Status: "active",
+		ConnectivityMode: "direct", StandingOwner: "apex", BurstOwner: "disabled", ArchiveMode: "controller_pull",
+		ExecutionSlot: 1, Static: &storage.StaticExecutionTargetSpec{Targets: []string{"10.88.1.1:9090"}},
+	}
+	store.seedExecTargetOverlay(et1)
+	pool1 := &storage.FleetPool{
+		ID: "r2-pool-slot1", Name: "R2 Pool Slot1", CloudProvider: "static", Status: "active",
+		ExecutionSlot: 1, ExecutionTargetID: et1.ID, MaxSize: 2, DesiredSize: 0,
+	}
+	store.qmu.Lock()
+	store.pools[pool1.ID] = pool1
+	store.poolTarget[pool1.ID] = []string{"10.88.1.1:9090"}
+	store.qmu.Unlock()
+	if err := primary.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+		t.Fatalf("register primary: %v", err)
+	}
+	if err := worker.srv.registerControllerInstanceOnce(context.Background()); err != nil {
+		t.Fatalf("register worker: %v", err)
+	}
+	primary.srv.invalidateSlotPeerCache(0)
+	primary.srv.invalidateSlotPeerCache(1)
+
+	drainStatus, _, drainBody := wp34DoJSONRequest(t, http.MethodPatch, primary.http.URL+"/api/v1/system/generators/drain", map[string]any{
+		"target":      "10.88.1.1:9090",
+		"drain_state": "draining",
+	})
+	if drainStatus != http.StatusOK {
+		t.Fatalf("Finding 3(drain): status=%d body=%s", drainStatus, string(drainBody))
+	}
+	if gotDrain := wBackend.GeneratorDrainStates()["10.88.1.1:9090"]; gotDrain != "draining" {
+		t.Fatalf("Finding 3(drain): expected worker drainState=draining, got %q", gotDrain)
+	}
+
+	provStatus, _, provBody := wp34DoJSONRequest(t, http.MethodPost, primary.http.URL+"/api/v1/fleet/provision-requests", map[string]any{
+		"fleet_pool_id": pool1.ID,
+		"desired_count": 1,
+	})
+	if strings.Contains(string(provBody), "controller_routing_loop") ||
+		provStatus == http.StatusServiceUnavailable ||
+		provStatus == http.StatusConflict ||
+		(provStatus != http.StatusCreated && provStatus != http.StatusOK && !strings.Contains(string(provBody), "capacity backend is unavailable")) {
+		t.Fatalf("Finding 3(provision-requests): expected worker hop-1 routing without loop/mismatch, status=%d body=%s",
+			provStatus, string(provBody))
+	}
+
+	// Finding 6: validatePrimaryWindowExtensionForQuota must not double-count StartDelay / RampDown overhead.
+	now := time.Now().UTC().Truncate(time.Second)
+	resStart := now.Add(-1 * time.Minute)
+	resEnd := now.Add(12 * time.Minute)
+	newEndAt := now.Add(11*time.Minute + 30*time.Second)
+	tsID := "r2-ts-bounds"
+	extTestID := "r2-ext-test"
+	tsMaxVU := 20
+	startedAt := now.Add(-30 * time.Second)
+	if err := store.SaveTest(&storage.TestRecord{
+		ID: extTestID, ProjectID: storage.DefaultProjectID, Name: "R2 Extension Test",
+		Status: "RUNNING", StartTime: startedAt, StartedAt: &startedAt, TotalVUsers: 10,
+		Duration: int64(8 * time.Minute), Groups: []any{},
+	}); err != nil {
+		t.Fatalf("SaveTest(extTest): %v", err)
+	}
+	if err := store.SaveCapacityReservation(&storage.CapacityReservation{
+		ID: tsID, ProjectID: storage.DefaultProjectID,
+		StartAt: resStart, EndAt: resEnd, ApprovalState: "approved",
+		RequestedCapacity: &storage.CapacityReservationRequest{VUsers: &tsMaxVU},
+		BoundTestID:       &extTestID,
+	}); err != nil {
+		t.Fatalf("SaveCapacityReservation: %v", err)
+	}
+	primary.srv.runner.mu.Lock()
+	primary.srv.runner.tests["r2-ext-test"] = &ManagedTest{
+		ID:          "r2-ext-test",
+		ProjectID:   storage.DefaultProjectID,
+		Name:        "R2 Extension Test",
+		Status:      "RUNNING",
+		StartedAt:   &startedAt,
+		Duration:    8 * time.Minute,
+		DurationStr: "8m",
+		TotalVUsers: 10,
+		TimeslotID:  &tsID,
+		Groups: []TestGroup{{
+			Name:        "g1",
+			VUsers:      10,
+			StartOffset: "3m",
+			RampDown:    "2m",
+		}},
+	}
+	primary.srv.runner.mu.Unlock()
+	if err := primary.srv.validatePrimaryWindowExtensionForQuota("r2-ext-test", 12, newEndAt); err != nil {
+		t.Fatalf("Finding 6: expected newEndAt fitting inside bound timeslot without double-counted StartDelay/RampDown, got %v", err)
+	}
+
+	// Finding 8: POST/PATCH/DELETE notes on a COMPLETE + in_window worker run route to worker slot 1 and succeed (not 409).
+	noteRunID := "r2-note-worker-run"
+	endTime := now.Add(-10 * time.Second)
+	worker.srv.runner.mu.Lock()
+	worker.srv.runner.tests[noteRunID] = &ManagedTest{
+		ID:             noteRunID,
+		ProjectID:      storage.DefaultProjectID,
+		Name:           "Worker Complete InWindow Note Run",
+		Status:         "COMPLETE",
+		EndedAt:        &endTime,
+		CreatedAt:      now.Add(-time.Minute),
+		executionSlot:  1,
+		placementState: "in_window",
+		Groups:         []TestGroup{{Name: "g1", VUsers: 1}},
+	}
+	worker.srv.runner.mu.Unlock()
+	if err := store.SaveTest(&storage.TestRecord{
+		ID: noteRunID, ProjectID: storage.DefaultProjectID, Name: "Worker Complete InWindow Note Run",
+		Status: "COMPLETE", ExecutionSlot: 0, PlacementState: "unbound", StartTime: now.Add(-time.Minute), EndTime: &endTime, Groups: []any{},
+	}); err != nil {
+		t.Fatalf("SaveTest(noteRun): %v", err)
+	}
+	store.qmu.Lock()
+	store.placements[noteRunID] = wp32PlacementOverlay{ExecutionSlot: 1, PlacementState: "in_window"}
+	store.qmu.Unlock()
+	cNoteStatus, _, cNoteBody := wp34DoJSONRequest(t, http.MethodPost, primary.http.URL+"/api/v1/tests/"+noteRunID+"/notes", map[string]any{"body": "in-window worker note"})
+	if cNoteStatus != http.StatusCreated {
+		t.Fatalf("Finding 8(POST note): status=%d body=%s", cNoteStatus, string(cNoteBody))
+	}
+	var createdNote storage.TestNote
+	if err := json.Unmarshal(cNoteBody, &createdNote); err != nil || createdNote.ID == "" {
+		t.Fatalf("unmarshal note: %v body=%s", err, string(cNoteBody))
+	}
+	uNoteStatus, _, uNoteBody := wp34DoJSONRequest(t, http.MethodPatch, primary.http.URL+"/api/v1/tests/"+noteRunID+"/notes/"+createdNote.ID, map[string]any{
+		"body": "updated worker note", "updated_at": createdNote.UpdatedAt,
+	})
+	if uNoteStatus != http.StatusOK {
+		t.Fatalf("Finding 8(PATCH note): status=%d body=%s", uNoteStatus, string(uNoteBody))
+	}
+	var updatedNote storage.TestNote
+	_ = json.Unmarshal(uNoteBody, &updatedNote)
+	dNoteStatus, _, dNoteBody := wp34DoJSONRequest(t, http.MethodDelete, primary.http.URL+"/api/v1/tests/"+noteRunID+"/notes/"+createdNote.ID, map[string]any{
+		"updated_at": updatedNote.UpdatedAt,
+	})
+	if dNoteStatus != http.StatusNoContent && dNoteStatus != http.StatusOK {
+		t.Fatalf("Finding 8(DELETE note): status=%d body=%s", dNoteStatus, string(dNoteBody))
+	}
+
+	// Finding 9: void-refused-grant with non-generator error code does NOT set slotGeneratorWaitBackoff.
+	pTerm, err := primary.srv.runner.captureExecutionLeaseTerm()
+	if err != nil {
+		t.Fatalf("capture primary term: %v", err)
+	}
+	wTerm, err := worker.srv.runner.captureExecutionLeaseTerm()
+	if err != nil {
+		t.Fatalf("capture worker term: %v", err)
+	}
+	script := makeWP32LaunchScript(t, primary, worker, "https://example.invalid", "r2-void-script")
+	r2VoidTest, err := primary.srv.runner.CreateTest(CreateTestRequest{Name: "R2 Void Test", ScriptID: script.ID, VUsers: 1, Duration: "1m"})
+	if err != nil {
+		t.Fatalf("CreateTest(void): %v", err)
+	}
+	if held, _, gErr := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
+		TestID: r2VoidTest.ID, RefKey: r2VoidTest.RefKey, ProjectID: storage.DefaultProjectID, StartTime: r2VoidTest.CreatedAt,
+		TargetSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation, GrantID: "r2-grant-cap", ReservedVUsers: 1, WindowStartAt: now,
+	}); gErr != nil || !held {
+		t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, gErr)
+	}
+	primary.srv.runner.slotPlacementMu.Lock()
+	delete(primary.srv.runner.generatorWaitBackoffUntil, 1)
+	primary.srv.runner.slotPlacementMu.Unlock()
+	worker.srv.invalidateSlotPeerCache(0)
+	vStatus, vErr := worker.srv.postInternalPeerCommand(context.Background(), 0, "void-refused-grant", voidRefusedGrantRequest{
+		TestID: r2VoidTest.ID, GrantID: "r2-grant-cap", GrantSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
+		Response: executeStartGrantResponse{RefusedPreWindow: true, ErrorCode: "capacity_shortfall", ErrorMessage: "shortfall"},
+	}, nil, internalCommandMaxBodyBytes)
+	if vErr != nil || vStatus != http.StatusOK {
+		t.Fatalf("void-refused-grant: status=%d err=%v", vStatus, vErr)
+	}
+	primary.srv.runner.slotPlacementMu.Lock()
+	backoffAfterCap := primary.srv.runner.generatorWaitBackoffUntil[1]
+	primary.srv.runner.slotPlacementMu.Unlock()
+	if !backoffAfterCap.IsZero() {
+		t.Fatalf("Finding 9: non-generator refusal must not set slotGeneratorWaitBackoff, got %v", backoffAfterCap)
+	}
+
+	// Finding 10: standby NewServer startup does NOT backfill missing RefKey; Primary slot-0 recovery DOES.
+	sbStore := newMultiSlotMemoryLeaseStore(t, "r2-refkey-standby.db")
+	if err := sbStore.SaveTest(&storage.TestRecord{
+		ID: "r2-unkeyed-test", ProjectID: storage.DefaultProjectID, Name: "Unkeyed Test",
+		Status: "COMPLETE", StartTime: now, Groups: []any{},
+	}); err != nil {
+		t.Fatalf("SaveTest(unkeyed): %v", err)
+	}
+	standbyNode := startWP24ControllerNode(t, sbStore, "ctrl-r2-standby", filepath.Join(t.TempDir(), "r2-peer.json"))
+	// Before acquiring slot 0, standby must NOT backfill RefKey.
+	gotUnkeyed, _ := sbStore.GetTest("r2-unkeyed-test")
+	if gotUnkeyed == nil || gotUnkeyed.RefKey != "" {
+		t.Fatalf("Finding 10: standby boot unexpectedly backfilled RefKey=%q", gotUnkeyed.RefKey)
+	}
+	acquireAndAwaitWP24Slot(t, standbyNode, 0)
+	gotKeyed, _ := sbStore.GetTest("r2-unkeyed-test")
+	if gotKeyed == nil || gotKeyed.RefKey == "" {
+		t.Fatalf("Finding 10: expected Primary slot-0 recovery to backfill RefKey, got %q", gotKeyed.RefKey)
+	}
+
+	// Finding 11: resolveSpecificHostsSlotConstraint resolves raw host:port on standalone remote static ExecutionTarget.
+	et2 := &storage.ExecutionTarget{
+		ID: "r2-et-slot2", Name: "R2 ET Slot2", Kind: "static", Region: "local", Status: "active",
+		ConnectivityMode: "direct", StandingOwner: "apex", BurstOwner: "disabled", ArchiveMode: "controller_pull",
+		ExecutionSlot: 2, Static: &storage.StaticExecutionTargetSpec{Targets: []string{"10.99.0.10:9090"}},
+	}
+	store.seedExecTargetOverlay(et2)
+	gotSlot, gotOK, sErr := primary.srv.runner.resolveSpecificHostsSlotConstraint([]string{"10.99.0.10:9090"})
+	if sErr != nil || !gotOK || gotSlot != 2 {
+		t.Fatalf("Finding 11: resolveSpecificHostsSlotConstraint = (%d, %v, %v), want (2, true, nil)", gotSlot, gotOK, sErr)
+	}
 }

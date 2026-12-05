@@ -42,6 +42,7 @@ type wp32PlacementOverlay struct {
 type wp32LaunchSlotStore struct {
 	*wp32MemorySlotStore
 	placements               map[string]wp32PlacementOverlay
+	execTargets              map[string]*storage.ExecutionTarget
 	failInlineShakeoutTestID string
 }
 
@@ -49,6 +50,101 @@ func (s *wp32LaunchSlotStore) setFailInlineShakeoutTestID(id string) {
 	s.qmu.Lock()
 	s.failInlineShakeoutTestID = id
 	s.qmu.Unlock()
+}
+
+func (s *wp32LaunchSlotStore) seedExecTargetOverlay(et *storage.ExecutionTarget) {
+	if et == nil {
+		return
+	}
+	clone := *et
+	s.qmu.Lock()
+	if s.execTargets == nil {
+		s.execTargets = make(map[string]*storage.ExecutionTarget)
+	}
+	s.execTargets[et.ID] = &clone
+	s.qmu.Unlock()
+}
+
+func (s *wp32LaunchSlotStore) GetExecutionTarget(id string) (*storage.ExecutionTarget, error) {
+	s.qmu.Lock()
+	et, ok := s.execTargets[id]
+	s.qmu.Unlock()
+	if ok && et != nil {
+		clone := *et
+		return &clone, nil
+	}
+	return s.SQLiteStore.GetExecutionTarget(id)
+}
+
+func (s *wp32LaunchSlotStore) ListExecutionTargets() ([]*storage.ExecutionTarget, error) {
+	base, err := s.SQLiteStore.ListExecutionTargets()
+	if err != nil {
+		return nil, err
+	}
+	s.qmu.Lock()
+	for _, et := range s.execTargets {
+		if et != nil {
+			clone := *et
+			base = append(base, &clone)
+		}
+	}
+	s.qmu.Unlock()
+	return base, nil
+}
+
+func (s *wp32LaunchSlotStore) checkNotePlacementLease(testID, leaseName, leaseOwnerID string) (handled bool, allowed bool, err error) {
+	s.qmu.Lock()
+	p, ok := s.placements[strings.TrimSpace(testID)]
+	s.qmu.Unlock()
+	if !ok || p.ExecutionSlot < 1 {
+		return false, false, nil
+	}
+	state, found, sErr := s.SchedulerLeaseStateContext(context.Background(), leaseName)
+	if sErr != nil || !found || state.Expired || strings.TrimSpace(state.OwnerID) != strings.TrimSpace(leaseOwnerID) {
+		return true, false, sErr
+	}
+	wantLease, lErr := storage.ExecutionLeaseNameForSlot(p.ExecutionSlot)
+	if lErr != nil || wantLease != strings.TrimSpace(leaseName) || p.PlacementState != "in_window" {
+		return true, false, nil
+	}
+	return true, true, nil
+}
+
+func (s *wp32LaunchSlotStore) CreateTestNoteAndArchiveRefreshIfLeaseHeld(note *storage.TestNote, leaseName, leaseOwnerID string) (bool, error) {
+	if note == nil {
+		return false, errors.New("test note is nil")
+	}
+	if handled, allowed, err := s.checkNotePlacementLease(note.TestID, leaseName, leaseOwnerID); handled {
+		if !allowed || err != nil {
+			return false, err
+		}
+		return true, s.SQLiteStore.CreateTestNoteAndArchiveRefresh(note)
+	}
+	return s.SQLiteStore.CreateTestNoteAndArchiveRefreshIfLeaseHeld(note, leaseName, leaseOwnerID)
+}
+
+func (s *wp32LaunchSlotStore) UpdateTestNoteAndArchiveRefreshIfUnchangedAndLeaseHeld(note *storage.TestNote, expectedUpdatedAt time.Time, leaseName, leaseOwnerID string) (bool, bool, error) {
+	if note == nil {
+		return false, false, errors.New("test note is nil")
+	}
+	if handled, allowed, err := s.checkNotePlacementLease(note.TestID, leaseName, leaseOwnerID); handled {
+		if !allowed || err != nil {
+			return false, false, err
+		}
+		updated, uErr := s.SQLiteStore.UpdateTestNoteAndArchiveRefreshIfUnchanged(note, expectedUpdatedAt)
+		return true, updated, uErr
+	}
+	return s.SQLiteStore.UpdateTestNoteAndArchiveRefreshIfUnchangedAndLeaseHeld(note, expectedUpdatedAt, leaseName, leaseOwnerID)
+}
+
+func (s *wp32LaunchSlotStore) DeleteTestNoteAndArchiveRefreshIfLeaseHeld(id, testID, leaseName, leaseOwnerID string) (bool, error) {
+	if handled, allowed, err := s.checkNotePlacementLease(testID, leaseName, leaseOwnerID); handled {
+		if !allowed || err != nil {
+			return false, err
+		}
+		return true, s.SQLiteStore.DeleteTestNoteAndArchiveRefresh(id, testID)
+	}
+	return s.SQLiteStore.DeleteTestNoteAndArchiveRefreshIfLeaseHeld(id, testID, leaseName, leaseOwnerID)
 }
 
 func newWP32LaunchSlotStore(base *multiSlotMemoryLeaseStore) *wp32LaunchSlotStore {

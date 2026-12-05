@@ -184,7 +184,7 @@ var routeClassificationTable = map[string]routeClassSpec{
 
 	// --- routeClassTestOwner ---
 	"DELETE /api/v1/tests/{id}":                                {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPrimaryOnly},
-	"DELETE /api/v1/tests/{id}/notes/{note_id}":                {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPrimaryOnly},
+	"DELETE /api/v1/tests/{id}/notes/{note_id}":                {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestRouteDefault},
 	"GET /api/v1/ci/runs/{id}":                                 {Class: routeClassTestOwner, AuthProfile: routeAuthCI, TerminalPolicy: terminalTestPreferSlotFallbackLocal, UsesCIRunID: true},
 	"GET /api/v1/tests/{id}":                                   {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackLocal},
 	"GET /api/v1/tests/{id}/errors/evidence":                   {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackLocal},
@@ -202,7 +202,7 @@ var routeClassificationTable = map[string]routeClassSpec{
 	"PATCH /api/v1/tests/{id}/goal-targets":                    {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},
 	"PATCH /api/v1/tests/{id}/groups/{group}/runtime-settings": {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},
 	"PATCH /api/v1/tests/{id}/move":                            {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPrimaryOnly},
-	"PATCH /api/v1/tests/{id}/notes/{note_id}":                 {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPrimaryOnly},
+	"PATCH /api/v1/tests/{id}/notes/{note_id}":                 {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestRouteDefault},
 	"PATCH /api/v1/tests/{id}/runtime-adjustments":             {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},
 	"PATCH /api/v1/tests/{id}/vusers":                          {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},
 	"POST /api/v1/ci/runs/{id}/abort":                          {Class: routeClassTestOwner, AuthProfile: routeAuthCI, TerminalPolicy: terminalTestPreferSlotFallbackPrimary, UsesCIRunID: true},
@@ -210,7 +210,7 @@ var routeClassificationTable = map[string]routeClassSpec{
 	"POST /api/v1/tests/{id}/interrupted-stop/resolve":         {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},
 	"POST /api/v1/tests/{id}/live-tables/{tableID}/finalize":   {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},
 	"POST /api/v1/tests/{id}/native-series":                    {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestLocalDurable},
-	"POST /api/v1/tests/{id}/notes":                            {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPrimaryOnly},
+	"POST /api/v1/tests/{id}/notes":                            {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestRouteDefault},
 	"POST /api/v1/tests/{id}/pause":                            {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},
 	"POST /api/v1/tests/{id}/resume":                           {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},
 	"POST /api/v1/tests/{id}/runtime-adjustments/preview":      {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},

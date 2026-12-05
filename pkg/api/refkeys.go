@@ -20,6 +20,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/contentmutation"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/refkey"
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 type testRefKeyPersistence interface {
@@ -79,10 +80,35 @@ func (tr *TestRunner) initRefKeys() {
 		tr.observeAndIndexRefKeyLocked(test.RefKey, test.ID)
 	}
 
+	tr.backfillBootRefKeys()
+}
+
+func (tr *TestRunner) backfillBootRefKeys() {
+	if tr == nil {
+		return
+	}
+	if tr.scaleOutEnabled {
+		if !tr.ownsExecutionSlot(0) {
+			return
+		}
+	} else if tr.runnerExecutionSlot() != 0 {
+		return
+	}
+	tr.runRefKeyBackfills()
+}
+
+func (tr *TestRunner) backfillPrimaryRefKeys() {
+	if tr == nil || !tr.ownsExecutionSlot(0) {
+		return
+	}
+	tr.runRefKeyBackfills()
+}
+
+func (tr *TestRunner) runRefKeyBackfills() {
 	tr.backfillScriptRefKeys()
 	tr.backfillScenarioRefKeys()
-	tr.backfillTestRefKeysLocked()
-	tr.backfillArchiveRefKeysLocked()
+	tr.backfillTestRefKeys()
+	tr.backfillArchiveRefKeys()
 }
 
 func (tr *TestRunner) loadRefSeqSettingLocked(key string) int {
@@ -249,6 +275,16 @@ func (tr *TestRunner) nextRunSeqLocked(now time.Time) (int, error) {
 	return tr.runRefSeqAllocator.next(now)
 }
 
+func (tr *TestRunner) nextRunSeqOutsideRunnerLock(now time.Time) (int, error) {
+	tr.mu.Lock()
+	if tr.runRefSeqAllocator == nil {
+		tr.runRefSeqAllocator = newRunReferenceSequenceAllocator(tr.envCode, tr.settingsStore)
+	}
+	allocator := tr.runRefSeqAllocator
+	tr.mu.Unlock()
+	return allocator.next(now)
+}
+
 func refRunDay(t time.Time) string {
 	if t.IsZero() {
 		t = time.Now()
@@ -383,25 +419,32 @@ func (tr *TestRunner) resolveRefKeyLocked(id string) string {
 }
 
 func (tr *TestRunner) backfillScriptRefKeys() {
+	tr.mu.RLock()
 	scripts := make([]*StoredScript, 0, len(tr.scripts))
 	for _, script := range tr.scripts {
 		if script != nil && strings.TrimSpace(script.RefKey) == "" {
 			scripts = append(scripts, script)
 		}
 	}
+	tr.mu.RUnlock()
 	sort.Slice(scripts, func(i, j int) bool {
 		return storedScriptBackfillBefore(scripts[i], scripts[j])
 	})
 	for _, stored := range scripts {
 		version := 1
+		tr.mu.RLock()
+		var scriptCopy *dsl.Script
 		if stored.Script != nil {
-			if strings.TrimSpace(stored.Script.Version) == "" {
-				stored.Script.Version = "1"
+			copied := *stored.Script
+			if strings.TrimSpace(copied.Version) == "" {
+				copied.Version = "1"
 			}
-			version = scriptRefVersion(stored.Script.Version)
+			version = scriptRefVersion(copied.Version)
+			scriptCopy = &copied
 		} else if strings.TrimSpace(stored.Version) != "" {
 			version = scriptRefVersion(stored.Version)
 		}
+		tr.mu.RUnlock()
 		sequence, err := tr.nextScriptSeqOutsideRunnerLock()
 		if err != nil {
 			slog.Warn("failed to allocate script reference key", "script_id", stored.ID, "error", err)
@@ -409,31 +452,38 @@ func (tr *TestRunner) backfillScriptRefKeys() {
 		}
 		proposedRefKey := refkey.Script(tr.envCode, sequence, version)
 		durableRefKey := proposedRefKey
-		if stored.Script != nil {
+		var updatedAt time.Time
+		if scriptCopy != nil {
 			if store, ok := tr.scriptStore.(scriptRefKeyPersistence); ok {
-				var updatedAt time.Time
 				durableRefKey, updatedAt, err = store.EnsureScriptRefKey(stored.ID, proposedRefKey)
-				if err == nil {
-					stored.Script.UpdatedAt = updatedAt
-				}
 			} else {
-				stored.Script.RefKey = proposedRefKey
+				scriptCopy.RefKey = proposedRefKey
 				err = tr.saveStoredScriptWithImportTrust(
-					stored.Script,
-					stored.Script,
+					scriptCopy,
+					scriptCopy,
 					false,
 					"",
 				)
+				updatedAt = scriptCopy.UpdatedAt
 			}
 			if err != nil {
 				slog.Warn("failed to persist script reference key", "script_id", stored.ID, "error", err)
-				stored.Script.RefKey = ""
 				continue
+			}
+		}
+		tr.mu.Lock()
+		if stored.Script != nil {
+			if strings.TrimSpace(stored.Script.Version) == "" {
+				stored.Script.Version = "1"
+			}
+			if !updatedAt.IsZero() {
+				stored.Script.UpdatedAt = updatedAt
 			}
 			stored.Script.RefKey = durableRefKey
 		}
 		stored.RefKey = durableRefKey
 		tr.indexRefKeyLocked(stored.RefKey, stored.ID)
+		tr.mu.Unlock()
 	}
 }
 
@@ -456,12 +506,14 @@ func storedScriptBackfillBefore(left *StoredScript, right *StoredScript) bool {
 }
 
 func (tr *TestRunner) backfillScenarioRefKeys() {
+	tr.mu.RLock()
 	scenarios := make([]*StoredScenario, 0, len(tr.scenarios))
 	for _, scenario := range tr.scenarios {
 		if scenario != nil && strings.TrimSpace(scenario.RefKey) == "" {
 			scenarios = append(scenarios, scenario)
 		}
 	}
+	tr.mu.RUnlock()
 	sort.Slice(scenarios, func(i, j int) bool {
 		left, right := scenarios[i], scenarios[j]
 		if left == nil || right == nil {
@@ -480,38 +532,43 @@ func (tr *TestRunner) backfillScenarioRefKeys() {
 		}
 		proposedRefKey := refkey.Scenario(tr.envCode, sequence)
 		durableRefKey := proposedRefKey
+		var updatedAt time.Time
 		if tr.scenarioStore != nil {
 			if store, ok := tr.scenarioStore.(scenarioRefKeyPersistence); ok {
-				var updatedAt time.Time
 				durableRefKey, updatedAt, err = store.EnsureScenarioRefKey(stored.ID, proposedRefKey)
-				if err == nil {
-					stored.UpdatedAt = updatedAt
-				}
 			} else {
+				tr.mu.RLock()
 				toSave := storedScenarioToStorage(stored)
+				refs := storedScenarioRefsToStorage(stored)
+				tr.mu.RUnlock()
 				toSave.RefKey = proposedRefKey
-				err = tr.scenarioStore.SaveScenario(toSave, storedScenarioRefsToStorage(stored))
-				if err == nil {
-					stored.UpdatedAt = toSave.UpdatedAt
-				}
+				err = tr.scenarioStore.SaveScenario(toSave, refs)
+				updatedAt = toSave.UpdatedAt
 			}
 			if err != nil {
 				slog.Warn("failed to persist scenario reference key", "scenario_id", stored.ID, "error", err)
 				continue
 			}
 		}
+		tr.mu.Lock()
+		if !updatedAt.IsZero() {
+			stored.UpdatedAt = updatedAt
+		}
 		stored.RefKey = durableRefKey
 		tr.indexRefKeyLocked(stored.RefKey, stored.ID)
+		tr.mu.Unlock()
 	}
 }
 
-func (tr *TestRunner) backfillTestRefKeysLocked() {
+func (tr *TestRunner) backfillTestRefKeys() {
+	tr.mu.RLock()
 	tests := make([]*ManagedTest, 0, len(tr.tests))
 	for _, test := range tr.tests {
 		if test != nil && strings.TrimSpace(test.RefKey) == "" && test.Status != "DRAFT" {
 			tests = append(tests, test)
 		}
 	}
+	tr.mu.RUnlock()
 	sort.Slice(tests, func(i, j int) bool {
 		left, right := tests[i], tests[j]
 		if left == nil || right == nil {
@@ -522,69 +579,108 @@ func (tr *TestRunner) backfillTestRefKeysLocked() {
 		}
 		return left.ID < right.ID
 	})
+	_, hasEnsure := tr.testStore.(testRefKeyPersistence)
 	for _, test := range tests {
+		tr.mu.RLock()
+		if test == nil || strings.TrimSpace(test.RefKey) != "" {
+			tr.mu.RUnlock()
+			continue
+		}
 		createdAt := refKeyTime(test.CreatedAt)
-		sequence, err := tr.nextRunSeqLocked(createdAt)
+		envCode := tr.envCode
+		var rec *ManagedTest
+		var storageRec *storage.TestRecord
+		var executionFence string
+		var buildErr error
+		if !hasEnsure {
+			rec = test
+			executionFence = test.executionFence
+			storageRec, buildErr = tr.buildManagedTestRecordForSave(rec)
+		}
+		tr.mu.RUnlock()
+		if buildErr != nil {
+			slog.Warn("failed to persist test reference key", "test_id", test.ID, "error", buildErr)
+			continue
+		}
+		sequence, err := tr.nextRunSeqOutsideRunnerLock(createdAt)
 		if err != nil {
 			slog.Warn("failed to allocate test reference key", "test_id", test.ID, "error", err)
 			continue
 		}
-		proposedRefKey := refkey.Run(tr.envCode, createdAt, sequence)
+		proposedRefKey := refkey.Run(envCode, createdAt, sequence)
 		durableRefKey := proposedRefKey
 		if store, ok := tr.testStore.(testRefKeyPersistence); ok {
-			// This backfill runs with tr.mu held, so the store call is published to
-			// the panic backstop's in-flight gauge; see trackDurableWrite.
 			err = tr.trackDurableWrite(func() error {
 				var writeErr error
 				durableRefKey, writeErr = store.EnsureTestRefKey(test.ID, proposedRefKey)
 				return writeErr
 			})
-			test.RefKey = durableRefKey
-		} else {
-			test.RefKey = proposedRefKey
-			err = tr.saveManagedTestRecord(test)
+		} else if storageRec != nil {
+			storageRec.RefKey = proposedRefKey
+			err = tr.trackDurableWrite(func() error {
+				return tr.saveManagedTestRecordSnapshot(storageRec, executionFence)
+			})
 		}
 		if err != nil {
 			slog.Warn("failed to persist test reference key", "test_id", test.ID, "error", err)
-			test.RefKey = ""
 			continue
 		}
+		tr.mu.Lock()
+		test.RefKey = durableRefKey
 		tr.observeAndIndexRefKeyLocked(test.RefKey, test.ID)
+		tr.mu.Unlock()
 	}
 }
 
-func (tr *TestRunner) backfillArchiveRefKeysLocked() {
-	tr.beginLockHeldDurableWrite()
-	defer tr.endLockHeldDurableWrite()
+func (tr *TestRunner) backfillArchiveRefKeys() {
+	type archiveBackfillCandidate struct {
+		testID         string
+		archiveCopy    storage.RunArchiveRecord
+		proposedRefKey string
+	}
+	tr.mu.RLock()
+	candidates := make([]archiveBackfillCandidate, 0, len(tr.archives))
 	for testID, archive := range tr.archives {
 		if archive == nil || strings.TrimSpace(archive.RefKey) != "" {
 			continue
 		}
 		test, ok := tr.tests[testID]
-		if !ok || strings.TrimSpace(test.RefKey) == "" {
+		if !ok || test == nil || strings.TrimSpace(test.RefKey) == "" {
 			continue
 		}
-		proposedRefKey := test.RefKey
-		durableRefKey := proposedRefKey
+		archiveCopy := *archive
+		archiveCopy.RefKey = test.RefKey
+		candidates = append(candidates, archiveBackfillCandidate{
+			testID:         testID,
+			archiveCopy:    archiveCopy,
+			proposedRefKey: test.RefKey,
+		})
+	}
+	tr.mu.RUnlock()
+	sort.Slice(candidates, func(i, j int) bool {
+		return candidates[i].testID < candidates[j].testID
+	})
+	for _, candidate := range candidates {
+		durableRefKey := candidate.proposedRefKey
 		var err error
 		if store, ok := tr.archiveStore.(archiveRefKeyPersistence); ok {
-			durableRefKey, err = store.EnsureRunArchiveRefKey(testID, proposedRefKey)
+			durableRefKey, err = store.EnsureRunArchiveRefKey(candidate.testID, candidate.proposedRefKey)
 		} else {
-			archive.RefKey = proposedRefKey
-			err = tr.saveRunArchiveRecord(archive)
+			copyRec := candidate.archiveCopy
+			err = tr.saveRunArchiveRecord(&copyRec)
 		}
 		if err != nil {
-			slog.Warn("failed to persist archive reference key", "test_id", testID, "error", err)
-			archive.RefKey = ""
-			if test.Archive == archive {
-				test.Archive.RefKey = ""
-			}
+			slog.Warn("failed to persist archive reference key", "test_id", candidate.testID, "error", err)
 			continue
 		}
-		archive.RefKey = durableRefKey
-		if test.Archive == archive {
+		tr.mu.Lock()
+		if archive := tr.archives[candidate.testID]; archive != nil && strings.TrimSpace(archive.RefKey) == "" {
+			archive.RefKey = durableRefKey
+		}
+		if test := tr.tests[candidate.testID]; test != nil && test.Archive != nil && strings.TrimSpace(test.Archive.RefKey) == "" {
 			test.Archive.RefKey = durableRefKey
 		}
+		tr.mu.Unlock()
 	}
 }
 

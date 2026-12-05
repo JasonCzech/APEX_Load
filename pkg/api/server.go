@@ -798,6 +798,7 @@ func NewServer(cfg ServerConfig) *Server {
 	secretReferenceMutations := &projectMutationCoordinator{}
 	secretReferenceMutations.configureDurableLease(cfg.Store)
 	runnerOpts = append(runnerOpts,
+		WithScaleOut(cfg.ScaleOutEnabled, cfg.ScaleOutMaxSlots),
 		WithProjectSecretStore(projectSecretStore),
 		WithApplicationSecretStore(applicationSecretStore),
 		withSecretReferenceMutationCoordinator(secretReferenceMutations),

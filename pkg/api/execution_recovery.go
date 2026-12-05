@@ -103,7 +103,10 @@ func (s *Server) runExecutionRecoverySteps() error {
 	if err := s.repairScriptRecordingsOnLeadershipAcquire(); err != nil {
 		return fmt.Errorf("script recording repair: %w", err)
 	}
-	return s.runner.reloadAndReconcile()
+	if err := s.runner.reloadAndReconcile(); err != nil {
+		return err
+	}
+	return nil
 }
 
 // executionRecoveryState records acquire-time recovery for the execution

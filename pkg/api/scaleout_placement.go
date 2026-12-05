@@ -407,6 +407,14 @@ func (tr *TestRunner) resolveSpecificHostsSlotConstraint(targets []string) (int,
 					if et != nil && strings.TrimSpace(et.ID) != "" {
 						execTargetSlot[strings.TrimSpace(et.ID)] = et.ExecutionSlot
 						targetSlotsByKey[strings.TrimSpace(et.ID)] = et.ExecutionSlot
+						for _, addr := range parseStaticExecutionTargetAddresses(et) {
+							if trimmedAddr := strings.TrimSpace(addr); trimmedAddr != "" {
+								targetSlotsByKey[trimmedAddr] = et.ExecutionSlot
+								if key := canonicalGeneratorTargetKey(trimmedAddr); key != "" {
+									targetSlotsByKey[key] = et.ExecutionSlot
+								}
+							}
+						}
 					}
 				}
 			}
@@ -423,6 +431,9 @@ func (tr *TestRunner) resolveSpecificHostsSlotConstraint(targets []string) (int,
 				for _, target := range fleetPoolTargets(&poolCopy, metadata) {
 					if t := strings.TrimSpace(target); t != "" {
 						targetSlotsByKey[t] = pool.ExecutionSlot
+						if key := canonicalGeneratorTargetKey(t); key != "" {
+							targetSlotsByKey[key] = pool.ExecutionSlot
+						}
 					}
 				}
 				if strings.TrimSpace(pool.ExecutionTargetID) != "" {
@@ -441,14 +452,25 @@ func (tr *TestRunner) resolveSpecificHostsSlotConstraint(targets []string) (int,
 				if _, exists := targetSlotsByKey[addr]; !exists {
 					targetSlotsByKey[addr] = tr.runnerExecutionSlot()
 				}
+				if key := canonicalGeneratorTargetKey(addr); key != "" {
+					if _, exists := targetSlotsByKey[key]; !exists {
+						targetSlotsByKey[key] = tr.runnerExecutionSlot()
+					}
+				}
 			}
 		}
 	}
 	resolvedSlot := -1
 	for _, target := range targets {
-		slot, ok := parseSlotFromGeneratorTargetName(target)
+		trimmed := strings.TrimSpace(target)
+		slot, ok := parseSlotFromGeneratorTargetName(trimmed)
 		if !ok {
-			slot, ok = targetSlotsByKey[target]
+			slot, ok = targetSlotsByKey[trimmed]
+		}
+		if !ok {
+			if key := canonicalGeneratorTargetKey(trimmed); key != "" {
+				slot, ok = targetSlotsByKey[key]
+			}
 		}
 		if !ok {
 			continue

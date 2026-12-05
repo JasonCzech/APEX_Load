@@ -6,6 +6,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 )
@@ -705,5 +707,205 @@ func TestPostgresPhase3Round1Slot0StartVsGrantQuotaRaceAndMetadata(t *testing.T)
 	}
 	if _, _, err := s.UpdateFleetPoolAndRebindSlotIfLeaseHeld(ctx, 1, poolA, nil, false, poolA.UpdatedAt, nil, term0.OwnerID, term0.Generation); !errors.Is(err, ErrFleetPoolRebindPoolBusy) {
 		t.Fatalf("expected ErrFleetPoolRebindPoolBusy on shared execution target in PG, got %v", err)
+	}
+}
+
+func TestPostgresPhase3Round2ConcurrencySlotGuardAndGenerations(t *testing.T) {
+	pg, _ := newPostgresTestStore(t, "phase3_r2_pg")
+	s := pg.SQLiteStore
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	acq0, term0, err := s.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "p3-r2-p", now, 2*time.Minute)
+	if err != nil || !acq0 {
+		t.Fatalf("acquire slot 0: %v %v", acq0, err)
+	}
+	// Advance slot-0 generation to >= 15 before starting worker rebind tests.
+	for i := 0; i < 14; i++ {
+		nextOwner := fmt.Sprintf("p3-r2-p-%d", i+1)
+		rotated, nextLease, rErr := s.RotateSchedulerLeaseTerm(ctx, ExecutionLeaseName, term0.OwnerID, term0.Generation, nextOwner, 2*time.Minute, nil)
+		if rErr != nil || !rotated {
+			t.Fatalf("RotateSchedulerLeaseTerm(%d): rotated=%v err=%v", i, rotated, rErr)
+		}
+		term0 = nextLease
+	}
+
+	// Finding 1: 6 concurrent Slot-0 SaveTestWithStartLease(EnforceQuotaOnStart=true) in the same project must NOT hit 40P01 deadlock.
+	proj, err := s.GetProject(DefaultProjectID)
+	if err != nil {
+		t.Fatalf("GetProject: %v", err)
+	}
+	proj.Settings.MaxConcurrentTests = 10
+	proj.Settings.MaxVUsers = 100
+	if err := s.SaveProject(proj); err != nil {
+		t.Fatalf("SaveProject: %v", err)
+	}
+	const n = 6
+	for i := 0; i < n; i++ {
+		id := fmt.Sprintf("pg-r2-conc-%d", i)
+		if err := s.SaveTest(&TestRecord{
+			ID: id, RefKey: fmt.Sprintf("PGR2-%d", i), ProjectID: DefaultProjectID,
+			Name: id, Status: "QUEUED", TotalVUsers: 2, StartTime: now, Groups: []any{},
+		}); err != nil {
+			t.Fatalf("SaveTest(%s): %v", id, err)
+		}
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	startBarrier := make(chan struct{})
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			id := fmt.Sprintf("pg-r2-conc-%d", idx)
+			<-startBarrier
+			saved, sErr := s.SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(&TestRecord{
+				ID: id, RefKey: fmt.Sprintf("PGR2-%d", idx), ProjectID: DefaultProjectID,
+				Name: id, Status: "INITIALIZING", TotalVUsers: 2, StartTime: now, Groups: []any{},
+				ExecutionGeneration: term0.Generation, EnforceQuotaOnStart: true, GlobalMaxConcurrentTests: 10,
+			}, ExecutionLeaseName, term0.OwnerID, DefaultDeploymentLeaseName, "", "")
+			if sErr != nil {
+				errs <- fmt.Errorf("%s: %w", id, sErr)
+			} else if !saved {
+				errs <- fmt.Errorf("%s: saved=false", id)
+			}
+		}(i)
+	}
+	close(startBarrier)
+	wg.Wait()
+	close(errs)
+	for e := range errs {
+		t.Fatalf("Finding 1 concurrent PG start failed: %v", e)
+	}
+
+	// Finding 5: Pool rebind slot 0 (gen>=15) -> slot 1 -> slot 2, plus ExecutionTarget slot 0 -> slot 3 keep generation strictly monotonic across slot 0 and worker slots.
+	et := &ExecutionTarget{
+		ID: "pg-r2-et", Name: "PG R2 ET", Kind: "static", Region: "local", Status: "active",
+		ConnectivityMode: "direct", StandingOwner: "apex", BurstOwner: "disabled", ArchiveMode: "controller_pull",
+		ExecutionSlot: 0, Static: &StaticExecutionTargetSpec{Targets: []string{"127.0.0.1:9601"}},
+	}
+	if err := s.CreateExecutionTarget(et); err != nil {
+		t.Fatalf("CreateExecutionTarget: %v", err)
+	}
+	pool := &FleetPool{ID: "pg-r2-pool", Name: "PG R2 Pool", CloudProvider: "static", Status: "active", ExecutionTargetID: et.ID, ExecutionSlot: 0}
+	if err := s.CreateFleetPoolWithMembers(pool, nil); err != nil {
+		t.Fatalf("CreateFleetPoolWithMembers: %v", err)
+	}
+	if held, rErr := s.RebindIdleFleetPoolSlotIfLeaseHeld(ctx, pool.ID, 1, nil, term0.OwnerID, term0.Generation); rErr != nil || !held {
+		t.Fatalf("RebindIdleFleetPoolSlotIfLeaseHeld(0->1): held=%v err=%v", held, rErr)
+	}
+	ln1, _ := ExecutionLeaseNameForSlot(1)
+	l1, _, _ := s.SchedulerLeaseStateContext(ctx, ln1)
+	if l1.Generation <= term0.Generation {
+		t.Fatalf("Finding 5: slot 1 generation=%d must exceed slot 0 gen=%d", l1.Generation, term0.Generation)
+	}
+	if held, rErr := s.RebindIdleFleetPoolSlotIfLeaseHeld(ctx, pool.ID, 2, nil, term0.OwnerID, term0.Generation); rErr != nil || !held {
+		t.Fatalf("RebindIdleFleetPoolSlotIfLeaseHeld(1->2): held=%v err=%v", held, rErr)
+	}
+	ln2, _ := ExecutionLeaseNameForSlot(2)
+	l2, _, _ := s.SchedulerLeaseStateContext(ctx, ln2)
+	if l2.Generation <= l1.Generation {
+		t.Fatalf("Finding 5: slot 2 generation=%d must exceed slot 1 gen=%d", l2.Generation, l1.Generation)
+	}
+	etAlone := &ExecutionTarget{
+		ID: "pg-r2-et-alone", Name: "PG R2 ET Alone", Kind: "static", Region: "local", Status: "active",
+		ConnectivityMode: "direct", StandingOwner: "apex", BurstOwner: "disabled", ArchiveMode: "controller_pull",
+		ExecutionSlot: 0, Static: &StaticExecutionTargetSpec{Targets: []string{"127.0.0.1:9602"}},
+	}
+	if err := s.CreateExecutionTarget(etAlone); err != nil {
+		t.Fatalf("CreateExecutionTarget(alone): %v", err)
+	}
+	etAlone.ExecutionSlot = 3
+	if okUpd, uErr := s.UpdateExecutionTargetIfUnchanged(etAlone, etAlone.UpdatedAt); uErr != nil || !okUpd {
+		t.Fatalf("UpdateExecutionTargetIfUnchanged(0->3): ok=%v err=%v", okUpd, uErr)
+	}
+	ln3, _ := ExecutionLeaseNameForSlot(3)
+	l3, _, _ := s.SchedulerLeaseStateContext(ctx, ln3)
+	if l3.Generation <= l2.Generation {
+		t.Fatalf("Finding 5: slot 3 generation=%d must exceed slot 2 gen=%d", l3.Generation, l2.Generation)
+	}
+
+	// Finding 7: Slot-0 SaveTestWithStartLease cannot steal a test bound_idle or in_window on worker slot 1.
+	acq1, term1, err := s.TryAcquireSchedulerLeaseTerm(ln1, "p3-r2-w1", now, 2*time.Minute)
+	if err != nil || !acq1 {
+		t.Fatalf("acquire slot 1: %v %v", acq1, err)
+	}
+	boundWorkerRun := &TestRecord{
+		ID: "pg-r2-worker-inwin", RefKey: "PGR2-W1", ProjectID: DefaultProjectID,
+		Name: "Worker InWindow", Status: "QUEUED", TotalVUsers: 1, StartTime: now, Groups: []any{},
+	}
+	if err := s.SaveTest(boundWorkerRun); err != nil {
+		t.Fatalf("SaveTest(worker): %v", err)
+	}
+	if held, _, gErr := s.IssueTestStartGrantIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, TestStartGrantInput{
+		TestID: boundWorkerRun.ID, RefKey: boundWorkerRun.RefKey, ProjectID: DefaultProjectID, StartTime: now,
+		TargetSlot: 1, GrantOwnerID: term1.OwnerID, GrantGeneration: term1.Generation, GrantID: "g-r2-f7", ReservedVUsers: 1, WindowStartAt: now,
+	}); gErr != nil || !held {
+		t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, gErr)
+	}
+	workerStart := *boundWorkerRun
+	workerStart.Status = "INITIALIZING"
+	workerStart.ExecutionGeneration = term1.Generation
+	if saved, sErr := s.SaveTestStartWithGrantAcceptance(&workerStart, ln1, term1.OwnerID, TestStartGrantAcceptance{
+		GrantID: "g-r2-f7", ExpectedGeneration: term1.Generation,
+	}, DefaultDeploymentLeaseName, "", ""); sErr != nil || !saved {
+		t.Fatalf("SaveTestStartWithGrantAcceptance: saved=%v err=%v", saved, sErr)
+	}
+	stealStart := *boundWorkerRun
+	stealStart.Status = "INITIALIZING"
+	stealStart.ExecutionGeneration = term0.Generation
+	if saved, sErr := s.SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(&stealStart, ExecutionLeaseName, term0.OwnerID, DefaultDeploymentLeaseName, "", ""); sErr != nil || saved {
+		t.Fatalf("Finding 7: expected slot-0 start on worker in_window run to be fenced (saved=false, err=nil), got saved=%v err=%v", saved, sErr)
+	}
+	gotW, _ := s.GetTest(boundWorkerRun.ID)
+	if gotW.ExecutionSlot != 1 || gotW.PlacementState != "in_window" {
+		t.Fatalf("Finding 7: expected execution_slot=1/in_window preserved, got slot=%d state=%q", gotW.ExecutionSlot, gotW.PlacementState)
+	}
+
+	// Finding 12: CreateFleetPoolWithMembers rejects pool referencing ExecutionTarget from a different slot,
+	// and Finding 2: RebindIdleFleetPoolSlotIfLeaseHeld detects project_live_tables inside tx cleanly.
+	if err := s.CreateFleetPoolWithMembers(&FleetPool{
+		ID: "pg-r2-pool-mismatch", Name: "PG R2 Mismatch", CloudProvider: "static", Status: "active",
+		ExecutionSlot: 0, ExecutionTargetID: etAlone.ID, // etAlone is on slot 3!
+	}, nil); !errors.Is(err, ErrFleetPoolRebindPoolBusy) {
+		t.Fatalf("Finding 12: expected ErrFleetPoolRebindPoolBusy on mismatched CreateFleetPoolWithMembers, got %v", err)
+	}
+	etLive := &ExecutionTarget{
+		ID: "pg-r2-et-live", Name: "PG R2 ET Live", Kind: "static", Region: "local", Status: "active",
+		ConnectivityMode: "direct", StandingOwner: "apex", BurstOwner: "disabled", ArchiveMode: "controller_pull",
+		ExecutionSlot: 0, Static: &StaticExecutionTargetSpec{Targets: []string{"127.0.0.1:9603"}},
+	}
+	if err := s.CreateExecutionTarget(etLive); err != nil {
+		t.Fatalf("CreateExecutionTarget(etLive): %v", err)
+	}
+	poolLive := &FleetPool{
+		ID: "pg-r2-pool-live", Name: "PG R2 Pool Live", CloudProvider: "static", Status: "active",
+		ExecutionSlot: 0, ExecutionTargetID: etLive.ID,
+	}
+	if err := s.CreateFleetPoolWithMembers(poolLive, nil); err != nil {
+		t.Fatalf("CreateFleetPoolWithMembers(poolLive): %v", err)
+	}
+	if _, err := s.CreateProjectLiveTable(ctx, ProjectLiveTableCreate{
+		Definition: ProjectLiveTableDefinition{
+			ID: "pg-r2-live-tbl", ProjectID: DefaultProjectID, Name: "PG R2 Live Table",
+			CurrentInstanceID: "pg-r2-live-inst", RetentionDays: 7,
+			Config: ProjectLiveTableConfig{Profile: "native_queue", Columns: []string{"id"}, MaxReceipts: 50},
+		},
+		Instance: ProjectLiveTableInstance{
+			ID: "pg-r2-live-inst", TableID: "pg-r2-live-tbl", ProjectID: DefaultProjectID,
+			SeedDigest: "digest", SeedMetadata: `{"v":1}`,
+		},
+		Checkpoint: []byte(`{"rows":[]}`),
+	}, LiveTableExecutionTerm{LeaseName: ExecutionLeaseName, OwnerID: term0.OwnerID, Generation: term0.Generation}); err != nil {
+		t.Fatalf("CreateProjectLiveTable: %v", err)
+	}
+	if err := s.SaveTest(&TestRecord{
+		ID: "pg-r2-queued-live", RefKey: "PGR2-LIVE", ProjectID: DefaultProjectID, Name: "Queued Live",
+		Status: "QUEUED", StartTime: now, Groups: []any{}, Assignment: map[string]any{"pool_id": poolLive.ID},
+	}); err != nil {
+		t.Fatalf("SaveTest(queuedLive): %v", err)
+	}
+	if _, err := s.RebindIdleFleetPoolSlotIfLeaseHeld(ctx, poolLive.ID, 4, nil, term0.OwnerID, term0.Generation); !errors.Is(err, ErrFleetPoolRebindLiveTablesRequirePrimary) {
+		t.Fatalf("Finding 2(PG): expected ErrFleetPoolRebindLiveTablesRequirePrimary from inside tx, got %v", err)
 	}
 }

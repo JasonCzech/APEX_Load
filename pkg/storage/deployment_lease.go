@@ -361,11 +361,25 @@ func (s *SQLiteStore) saveTestStartIfNoDeploymentLeaseWithOpts(test *TestRecord,
 	if _, err := prepareTestSaveArgs(test); err != nil {
 		return err
 	}
-	// Lock Rank 5 (projects via unconditional PG FOR KEY SHARE; SQLite via
-	// UPDATE projects) BEFORE Rank 6 (capacity_reservations) and Rank 7 (tests FOR UPDATE).
-	if err := lockPlacementParentTableRow(tx, "projects",
-		`UPDATE projects SET updated_at = updated_at WHERE id = ?`, test.ProjectID, "test", "project"); err != nil {
-		return err
+	enforceLocalQuota := (opts == nil || (!hasFencedSlot || fencedSlot == 0)) && test.EnforceQuotaOnStart
+	var quotaProjectSettings ProjectSettings
+	// Lock Rank 5 (projects FOR UPDATE when enforcing local quota, or FOR KEY SHARE
+	// otherwise; SQLite via UPDATE projects) BEFORE Rank 6 (capacity_reservations)
+	// and Rank 7 (tests FOR UPDATE) to prevent FOR KEY SHARE -> FOR UPDATE upgrade
+	// deadlocks and Rank 5 / Rank 6-7 lock-order inversions.
+	if enforceLocalQuota {
+		quotaProjectSettings, err = lockProjectSettingsForQuotaTx(context.Background(), tx, s.db.dialect, normalizeProjectID(test.ProjectID))
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return placementProjectNotFoundError{fmt.Sprintf("test project not found: %s", test.ProjectID)}
+			}
+			return err
+		}
+	} else {
+		if err := lockPlacementParentTableRow(tx, "projects",
+			`UPDATE projects SET updated_at = updated_at WHERE id = ?`, test.ProjectID, "test", "project"); err != nil {
+			return err
+		}
 	}
 	if !test.ExpectedProjectUpdatedAt.IsZero() {
 		var projectUpdatedAt time.Time
@@ -479,10 +493,6 @@ func (s *SQLiteStore) saveTestStartIfNoDeploymentLeaseWithOpts(test *TestRecord,
 			if hasExisting {
 				additionalVUsers = max(0, reserved-max(0, existingVUsers))
 			}
-			projectSettings, lockErr := lockProjectSettingsForQuotaTx(context.Background(), tx, s.db.dialect, normalizeProjectID(test.ProjectID))
-			if lockErr != nil {
-				return lockErr
-			}
 			bypassProjectVUserQuota := executionPlanApprovalValueAllowsQuotaBurst(test.ExecutionPlanApproval, reserved)
 			if !bypassProjectVUserQuota {
 				var rawApproval string
@@ -490,7 +500,7 @@ func (s *SQLiteStore) saveTestStartIfNoDeploymentLeaseWithOpts(test *TestRecord,
 					bypassProjectVUserQuota = executionPlanApprovalAllowsQuotaBurst(rawApproval, reserved)
 				}
 			}
-			if qErr := checkProjectAndGlobalQuotaTx(context.Background(), tx, s.db.dialect, projectSettings, normalizeProjectID(test.ProjectID), poolID, additionalVUsers, test.GlobalMaxConcurrentTests, test.ID, false, bypassProjectVUserQuota); qErr != nil {
+			if qErr := checkProjectAndGlobalQuotaTx(context.Background(), tx, s.db.dialect, quotaProjectSettings, normalizeProjectID(test.ProjectID), poolID, additionalVUsers, test.GlobalMaxConcurrentTests, test.ID, false, bypassProjectVUserQuota); qErr != nil {
 				return qErr
 			}
 		}
@@ -637,6 +647,13 @@ func applyPhase3StartPlacementTx(tx *storeTx, dialect storeDialect, test *TestRe
 	// Standard / legacy start path (slot 0 or unfenced standalone caller).
 	if placementState == "granted" {
 		return fmt.Errorf("%w: test %q currently holds an active start grant %q on slot %d", ErrTestGrantConflict, test.ID, grantID, grantSlot)
+	}
+	if !hasFencedSlot || fencedSlot == 0 {
+		if durableSlot >= 1 && (placementState == "in_window" || placementState == "bound_idle") {
+			return fmt.Errorf("%w: test %q is bound to worker slot %d (state=%s)", errExecutionLeaseNotHeld, test.ID, durableSlot, placementState)
+		}
+	} else if durableSlot != fencedSlot {
+		return fmt.Errorf("%w: test %q belongs to execution slot %d, not %d", errExecutionLeaseNotHeld, test.ID, durableSlot, fencedSlot)
 	}
 	targetSlot := durableSlot
 	if !hasFencedSlot || fencedSlot == 0 {

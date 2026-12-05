@@ -93,7 +93,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/provider_monitor_scheduler.go` | `isExecutionLeader`, `isPrimaryExecutionLeader` | `slot-local` / `primary` | Per-slot direct run-monitor polling per admitted slot leader; global provider inspection recovery and AppDynamics retirement on primary slot 0. |
 | `pkg/api/rca_auto_admission.go` | `isPrimaryExecutionLeader` | `primary` | Automatic RCA job admission on slot 0. |
 | `pkg/api/recordbridge_conversion.go` | `requireExecutionLeader` | `session` | Recorder conversion port gated by active slot leadership. |
-| `pkg/api/refkeys.go` | `isPrimaryExecutionLeader` | `primary` | Boot-time durable test ref-key backfill restricted to Primary slot 0 (`WP3.1`). |
+| `pkg/api/refkeys.go` | `ownsExecutionSlot(0)`, `runnerExecutionSlot` | `primary` | Scale-out mode restricts boot/acquire durable ref-key backfill to Primary slot `0`; non-scale-out 1-slot HA preserves boot repair (`WP3.1`). |
 | `pkg/api/replay_artifact_cleanup.go` | `isPrimaryExecutionLeader` | `primary` | Global replay artifact storage sweep on slot 0. |
 | `pkg/api/run_adoption_intent.go` | `executionLeaseName` | `slot` | Run adoption intent records fenced by owning slot. |
 | `pkg/api/run_archive_collection.go` | `executionLeaseName` | `slot` | Run archive collection state fenced by owning slot. |
@@ -129,6 +129,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/storage/scaleout_state.go` | `ExecutionLeaseName` | `primary` | Startup guard rejecting scale-out disable while worker state exists. |
 | `pkg/storage/sqlite.go` | `ExecutionLeaseName` | `infra` | Canonical constant definition and reserved `leaseDB` routing. |
 | `pkg/storage/sqlite_execution_lease_rotation.go` | `ExecutionLeaseName` | `infra` | Locks target slot lease (`Rank 1`) -> slot 0 (`Rank 2`) and refuses unaccepted grants before rotation. |
+| `pkg/storage/sqlite_execution_targets.go` | `ExecutionLeaseName` | `primary` / `slot` | Execution target slot updates lock target worker lease (`Rank 1 -> Rank 4b`), reject active worker slots, and fast-forward target lease generation past cluster-wide max. |
 | `pkg/storage/sqlite_fleet.go` | `ExecutionLeaseName` | `slot` | Pool/target admin (`slot 0`) and capacity commit / idle pool rebind (`Rank 1 -> 2 -> 4 -> 7`). |
 | `pkg/storage/sqlite_idle_execution_lease.go` | `ExecutionLeaseName` | `infra` | Slot-idle check (`Rank 1 -> 2 -> 7`) refusing release while slot work or grants remain. |
 | `pkg/storage/sqlite_schedules.go` | `ExecutionLeaseName` | `infra` | `ExecutionLeaseNameForSlot` / `ExecutionSlotForLeaseName` canonical mapping. |
