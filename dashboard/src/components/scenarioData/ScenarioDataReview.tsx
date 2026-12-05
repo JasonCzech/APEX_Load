@@ -31,7 +31,6 @@ export interface ScenarioDataReviewProps {
   refreshKey?: number | string
   onRefresh?: () => void
   onGoToStart?: () => void
-  headingLevel?: 'h3' | 'h4' | 'h5'
 }
 
 const FILTER_THRESHOLD = 4
@@ -70,11 +69,15 @@ export default function ScenarioDataReview({
     poolsLoaded,
     projectTables,
   }), [check.data, poolsLoaded, pools, projectTables, scriptsById])
+  // Filters apply only while they are shown (four or more datasets), and a
+  // group that is no longer in the scenario filters nothing.
+  const filtersShown = view.rows.length >= FILTER_THRESHOLD
+  const activeGroup = view.groupNames.includes(group) ? group : ''
   const rows = useMemo(
-    () => filterDatasetRows(view.rows, { query, kind, group, issuesOnly }),
-    [group, issuesOnly, kind, query, view.rows],
+    () => filtersShown ? filterDatasetRows(view.rows, { query, kind, group: activeGroup, issuesOnly }) : view.rows,
+    [activeGroup, filtersShown, issuesOnly, kind, query, view.rows],
   )
-  const filtered = query.trim() !== '' || kind !== 'all' || group !== '' || issuesOnly
+  const filtered = filtersShown && (query.trim() !== '' || kind !== 'all' || activeGroup !== '' || issuesOnly)
   const clearFilters = () => { setQuery(''); setKind('all'); setGroup(''); setIssuesOnly(false) }
 
   let body
@@ -100,7 +103,7 @@ export default function ScenarioDataReview({
       {view.unattachedIssues.map(issue => (
         <Notice key={issueKey(issue)} tone={issue.severity === 'error' ? 'error' : 'warning'}>{issue.message}</Notice>
       ))}
-      {view.rows.length >= FILTER_THRESHOLD && (
+      {filtersShown && (
         <div className="scenario-data-filters" role="search">
           <label>
             <span>Search datasets</span>
@@ -118,7 +121,7 @@ export default function ScenarioDataReview({
           </label>
           <label>
             <span className="sr-only">Group</span>
-            <select aria-label="Group" value={group} onChange={event => setGroup(event.target.value)}>
+            <select aria-label="Group" value={activeGroup} onChange={event => setGroup(event.target.value)}>
               <option value="">All groups</option>
               {view.groupNames.map(name => <option key={name} value={name}>{name}</option>)}
             </select>
@@ -144,7 +147,7 @@ export default function ScenarioDataReview({
   }
 
   return (
-    <section ref={rootRef} className="scenario-data-review" aria-label="Test data">
+    <section ref={rootRef} className="scenario-data-review" aria-label="Test data review">
       <span id={`${id}-heading`} className="sr-only">Datasets</span>
       {onRefresh && (
         <div className="scenario-data-review-actions">

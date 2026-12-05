@@ -31,7 +31,7 @@ test('a linked lease workflow is inserted, replayed against sandbox rows and bou
   await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
   await page.getByRole('navigation', { name: 'Run-time data selection' }).getByRole('button').first().click()
   const data = page.getByRole('region', { name: 'Data supplied at run time' })
-  await expect(data).toContainText('Bind in a scenario before running')
+  await expect(data).toContainText('Link a data pool or a live table for this name here, or let a plan entry or run supply it.')
 
   // Debug against sandbox rows made from the script, with no JSON.
   await page.getByRole('group', { name: 'Script workspace' }).getByRole('button', { name: 'Debug', exact: true }).click()
@@ -71,7 +71,7 @@ test('a linked lease workflow is inserted, replayed against sandbox rows and bou
   const scenario = idOf(await json(await request.post('/api/v1/scenarios', { data: { project_id: workspace.projectId, name: 'Shared data authoring run', duration: '1m', groups: [{ name: 'Workers', script_id: scriptId, vusers: 1 }] } })))
   await page.goto(`/#/tests?view=builder&scenarioId=${scenario}&step=data&${scopeQuery(workspace)}`)
   await page.reload()
-  const review = page.getByRole('region', { name: 'Test data', exact: true })
+  const review = page.getByRole('region', { name: 'Test data review', exact: true })
   const jobs = review.locator('.scenario-data-row').filter({ hasText: 'jobs' }).first()
   await expect(jobs.locator('summary').first()).toContainText('Live table for this run')
   await expect(jobs.locator('summary').first()).toContainText('seeded from Job seed')

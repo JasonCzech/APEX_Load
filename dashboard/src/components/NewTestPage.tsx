@@ -494,7 +494,6 @@ function scenarioSearchText(scenario: StoredScenario) {
     scenario.scenario_mode,
     ...scenarioProtocolList(scenario),
     ...(scenario.scripts || []).map(script => `${script.name || ''} ${script.script_name || ''} ${script.script_id || ''}`),
-    ...(scenario.data_pools || []).map(pool => `${pool.alias} ${pool.pool_name || pool.pool_id}`),
     ...(scenario.associated_releases || []).map(release => release.name),
   ].filter(Boolean).join(' ').toLowerCase()
 }
@@ -1714,7 +1713,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   // run's defaults and each group's run overrides laid over the stored ones.
   const readinessScenario = useMemo(() => scenario && {
     ...scenario,
-    data_pools: effectiveRunBindings || scenario.data_pools,
+    // A scenario supplies no data bindings: only the run's own count.
+    data_pools: effectiveRunBindings || [],
     runtime_settings: buildRuntimeSettingsForRun(scenario, runDefaultOverrides) || scenario.runtime_settings,
     scripts: scenario.scripts.map(group => {
       const override = groupRunOverrides[groupOverrideKey(group)]
@@ -1859,7 +1859,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const groupOverridesCount = useMemo(() => groupOverrideCount(groupRunOverrides), [groupRunOverrides])
   const runOverridesCount = useMemo(() => runDefaultCards.filter(card => card.isOverridden).length + groupOverridesCount, [groupOverridesCount, runDefaultCards])
   // Pool names for the launch review's description of each data binding.
-  const displayedRunBindings = effectiveRunBindings || scenario?.data_pools || EMPTY_DATA_BINDINGS
+  const displayedRunBindings = effectiveRunBindings || EMPTY_DATA_BINDINGS
   const scenarioPoolIds = useMemo(() => [...new Set(displayedRunBindings.map(binding => binding.pool_id).filter(Boolean))].join(','), [displayedRunBindings])
   const dataPoolsState = useDataPools(scenarioPoolIds ? activeProjectID : undefined)
   const launchSummaryItems = useMemo(() => {

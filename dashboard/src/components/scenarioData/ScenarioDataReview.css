@@ -10,7 +10,10 @@
 
 .scenario-data-list { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .scenario-data-row { display: block; min-width: 0; }
-.scenario-data-row > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; cursor: pointer; min-width: 0; }
+.scenario-data-row > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; cursor: pointer; min-width: 0; list-style: none; }
+.scenario-data-row > summary::-webkit-details-marker { display: none; }
+.scenario-data-row > summary::before { content: '▸'; display: inline-block; transition: transform 0.15s ease; }
+.scenario-data-row[open] > summary::before { transform: rotate(90deg); }
 .scenario-data-row-name { overflow-wrap: break-word; min-width: 0; }
 .scenario-data-row-line { color: var(--text-secondary); overflow-wrap: break-word; min-width: 0; }
 .scenario-data-row-error > summary .scenario-data-row-name { color: var(--danger-text); }

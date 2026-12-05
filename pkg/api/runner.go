@@ -2806,9 +2806,9 @@ type CreateTestRequest struct {
 	// JointEvidence chooses the run's joint evidence v4 projection.
 	JointEvidence *engine.JointProjection `json:"joint_evidence,omitempty"`
 	Groups        []CreateGroupEntry      `json:"groups,omitempty"`
-	// DataPools, when non-nil (including an empty array []), supplies the
-	// complete data-pool binding list for the run, replacing any bindings
-	// inherited from scenario_id. Omit or pass null to inherit scenario bindings.
+	// DataPools is the run's own data-pool binding list: each binding replaces
+	// the data a script supplies under the same data name. A scenario supplies
+	// no bindings (they are retired).
 	DataPools []storage.ScenarioDataPoolBinding `json:"data_pools,omitempty"`
 	// Single-script shorthand (backwards compatible)
 	ScriptID string `json:"script_id,omitempty"`

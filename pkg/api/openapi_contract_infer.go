@@ -208,21 +208,21 @@ func applyRunAndEffectiveInputsDataPoolsContract(route discoveredRoute, contract
 	switch route.Path {
 	case "/api/v1/tests":
 		if prop, exists := mediaType.Schema.Properties["data_pools"]; exists {
-			prop.Description = "Complete list of data-pool and live-table bindings for the run. When non-null (including []), this list replaces any bindings inherited from scenario_id; omit or pass null to inherit the scenario bindings."
+			prop.Description = "The run's own data-pool and live-table bindings. Each replaces the data a script supplies under the same data name; a scenario supplies no bindings to inherit."
 			mediaType.Schema.Properties["data_pools"] = prop
 			contract.RequestBody.Content["application/json"] = mediaType
 		}
 	case "/api/v1/scenarios/effective-inputs":
 		if prop, exists := mediaType.Schema.Properties["data_pools"]; exists {
-			prop.Description = "Base scenario data-pool bindings. Supplies draft bindings when scenario_id is omitted, or replaces the saved scenario's base bindings when non-null (including [] to clear base bindings for preview)."
+			prop.Description = "Retired: scenario-level bindings are refused with 400 and code scenario_data_bindings_retired when non-empty. Put bindings under plan_entry.data_pools or run.data_pools, or link the data in the script."
 			mediaType.Schema.Properties["data_pools"] = prop
 		}
 		if prop, exists := mediaType.Schema.Properties["plan_entry"]; exists {
-			prop.Description = "Optional execution-plan entry overlay layer. plan_entry.data_pools overlays base bindings by alias for preview."
+			prop.Description = "Optional execution-plan entry layer. plan_entry.data_pools replaces the data a script supplies under the same data name."
 			mediaType.Schema.Properties["plan_entry"] = prop
 		}
 		if prop, exists := mediaType.Schema.Properties["run"]; exists {
-			prop.Description = "Optional run-level overlay layer. Unlike POST /api/v1/tests (where non-null data_pools replaces scenario bindings wholesale), run.data_pools overlays scenario and plan-entry bindings by alias for preview convenience."
+			prop.Description = "Optional run-level layer. run.data_pools replaces, by data name, what the scripts and the plan entry supply."
 			mediaType.Schema.Properties["run"] = prop
 		}
 		contract.RequestBody.Content["application/json"] = mediaType

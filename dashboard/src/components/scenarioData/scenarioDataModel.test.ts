@@ -137,6 +137,17 @@ describe('buildScenarioDataView', () => {
     expect(result.groupNames).toEqual(['Checkout A', 'Checkout B', 'Ops'])
   })
 
+  it('keeps a finding about a scenario override off the dataset rows', () => {
+    const base = response()
+    const result = buildScenarioDataView({
+      response: { ...base, issues: [{ severity: 'error', code: 'override_bad', group: 'Checkout A', parameter: 'email', layer: 'scenario', message: 'Override reads a missing column.' }] },
+      scriptsById: scripts,
+      pools: [pool('p1', 'Customers EU')],
+    })
+    expect(result.rows.find(row => row.key === 'pool:p1')!.issues).toEqual([])
+    expect(result.unattachedIssues.map(issue => issue.code)).toEqual(['override_bad'])
+  })
+
   it('treats an empty or missing response as no data', () => {
     expect(buildScenarioDataView({}).rows).toEqual([])
     expect(datasetKindsSummary(buildScenarioDataView({}).summary)).toBe('')

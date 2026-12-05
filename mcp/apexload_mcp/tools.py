@@ -135,7 +135,7 @@ ENDPOINT_TOOLS: tuple[EndpointTool, ...] = (
     EndpointTool("release_sla_waiver_create", "POST", "/releases/{id}/sla-governance/waivers", f"{DESTRUCTIVE} Create an SLA waiver.", True, True),
 
     EndpointTool("script_list", "GET", "/scripts", f"{READ} List scripts.", default_project=True),
-    EndpointTool("script_create", "POST", "/scripts", f"{WRITE} Create a script. A data_sources entry may be type data_pool with pool_id (a data pool in the script's project), optional pool_name and columns, and strategy, and no rows of its own: tests copy the data pool's active rows when they are created, and a scenario binding with the same name replaces it.", True, False, True),
+    EndpointTool("script_create", "POST", "/scripts", f"{WRITE} Create a script. A data_sources entry may be type data_pool with pool_id (a data pool in the script's project), optional pool_name and columns, and strategy, and no rows of its own: tests copy the data pool's active rows when they are created, and a plan entry or run binding with the same name replaces it.", True, False, True),
     EndpointTool("script_archive", "POST", "/scripts/{id}/archive", f"{WRITE} Archive a script; provide its current updated_at in body.", True),
     EndpointTool("script_restore", "POST", "/scripts/{id}/restore", f"{WRITE} Restore a script; provide its current updated_at in body.", True),
     EndpointTool("script_get", "GET", "/scripts/{id}", f"{READ} Get a script. Use query.view=authoring to read its editable projection and response etag for a conditional save."),

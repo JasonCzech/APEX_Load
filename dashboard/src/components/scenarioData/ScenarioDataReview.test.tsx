@@ -163,6 +163,22 @@ describe('ScenarioDatasetRow', () => {
     expect(container.textContent).toContain('A plan entry or run can supply this name.')
   })
 
+  it('fixes a finding in the script of the group it names', async () => {
+    const twoGroups: EffectiveInputsResponse = {
+      editable: true,
+      groups: [
+        { name: 'One', group_index: 0, script_id: 's1', script_name: 'Checkout', data: [{ alias: 'customers', source: 'data_pool', pool_id: 'p1' }], parameters: [] },
+        { name: 'Two', group_index: 1, script_id: 's2', script_name: 'Billing', data: [{ alias: 'customers', source: 'data_pool', pool_id: 'p1' }], parameters: [] },
+      ],
+      issues: [{ severity: 'error', code: 'x', group: 'Two', alias: 'customers', message: 'Billing reads a missing column.' }],
+    }
+    const pooled = buildScenarioDataView({ response: twoGroups, pools: props().pools }).rows[0]
+    const onEditScript = vi.fn()
+    await render(<ScenarioDatasetRow row={pooled} permissions={{ canManageScripts: true, canManageDataPools: true, canManageTests: true }} links={{ onEditScript }} />)
+    await act(async () => { Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Fix in script editor')!.click() })
+    expect(onEditScript).toHaveBeenCalledWith({ scriptId: 's2', dataSource: 'customers' })
+  })
+
   it('shows no row values until the rows disclosure is opened', async () => {
     await render(<ScenarioDatasetRow row={row('file:s1:orders')} permissions={{ canManageScripts: true, canManageDataPools: true, canManageTests: true }} links={{}} />)
     expect(container.textContent).not.toContain('secret-sku')
@@ -237,6 +253,23 @@ describe('useDataPoolRowPages', () => {
     apiMock.getDataPool.mockRejectedValueOnce(Object.assign(new Error('forbidden'), { status: 403 }))
     await render(<HookProbe poolId="p2" enabled onState={next => { state = next }} />)
     expect(state.forbidden).toBe(true)
+  })
+
+  it('keeps paging busy through a 503 retry, so a load more does not double a page', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let state!: DataPoolRowPages
+    apiMock.getDataPool
+      .mockResolvedValueOnce(page(['a'], { has_more: true }))
+      .mockRejectedValueOnce(Object.assign(new Error('busy'), { status: 503 }))
+      .mockResolvedValueOnce(page(['b'], { has_more: false }))
+    await render(<HookProbe poolId="p1" enabled onState={next => { state = next }} />)
+    await act(async () => { state.loadMore() })
+    await flush()
+    await act(async () => { state.loadMore() })
+    expect(apiMock.getDataPool).toHaveBeenCalledTimes(2)
+    await act(async () => { vi.advanceTimersByTime(1000) })
+    await flush()
+    expect(state.rows.map(item => item.id)).toEqual(['a', 'b'])
   })
 
   it('ignores a stale response', async () => {

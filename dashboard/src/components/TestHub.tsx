@@ -191,7 +191,7 @@ import { formatEstimate } from './generatorNames'
 import { trafficProfileMappingForGroup } from './trafficProfilePreviewModel'
 import { useEffectiveInputs } from './useEffectiveInputs'
 import { groupOverridesFor, normalizeGroupName, overrideCount } from './inputsModel'
-import { type EffectiveInputsGroup, type EffectiveInputsIssue, type EffectiveInputsRequest, type GroupParameterOverrides } from '../types/inputs'
+import { type EffectiveInputsGroup, type EffectiveInputsIssue, type EffectiveInputsRequest, type EffectiveInputsResponse, type GroupParameterOverrides } from '../types/inputs'
 import type { RunLoadProfilePreview } from './newTestRunModel'
 import { formatDateTime as formatDisplayDateTime } from '../utils/dateTime'
 import { retargetRecent } from '../desktop/desktopRecents'
@@ -1915,7 +1915,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   )
 
   const scenarioInputsRequest = useMemo<EffectiveInputsRequest | null>(() => {
-    if (!showForm || (wizardStep !== 'data' && !parametersTabActive)) return null
+    if (!showForm || !parametersTabActive) return null
     const groups = formGroups.flatMap((group, index) => (
       group.script_id.trim()
         ? [{ name: requestGroupNames[index], script_id: group.script_id }]
@@ -1926,7 +1926,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       ...(activeProjectId ? { project_id: activeProjectId } : {}),
       groups,
     }
-  }, [activeProjectId, formGroups, parametersTabActive, requestGroupNames, showForm, wizardStep])
+  }, [activeProjectId, formGroups, parametersTabActive, requestGroupNames, showForm])
   const scenarioInputs = useEffectiveInputs(scenarioInputsRequest, { debounceMs: 300 })
 
   // The data check feeds the Data step review, Review's blockers and Inspect.
@@ -1958,22 +1958,32 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const [scenarioDataRefresh, setScenarioDataRefresh] = useState(0)
   const [scenarioTestDataDialog, setScenarioTestDataDialog] = useState<{ kind: 'data_pool' | 'project_live_table'; id: string } | null>(null)
   const scenarioDataScriptRefs = useMemo(
-    () => (showForm && wizardStep === 'data') || inspectingScenario
+    // Loaded whenever the builder or Inspect is open, so a refresh after a
+    // script edit from any step reaches the Data step's file rows.
+    () => showForm || inspectingScenario
       ? formGroups.filter(group => group.script_id.trim()).map(group => ({ id: group.script_id }))
       : [],
-    [formGroups, inspectingScenario, showForm, wizardStep],
+    [formGroups, inspectingScenario, showForm],
   )
   const scenarioScriptDetails = useScenarioScriptDetails(scenarioDataScriptRefs, { projectId: activeProjectId, refresh: scenarioDataRefresh })
   const scenarioCheckUsesProjectTables = Boolean(scenarioCheck.data?.groups.some(group => group.data.some(need => need.source === 'project_table')))
   const scenarioProjectTables = useProjectLiveTables(activeProjectId, scenarioDataCheckActive && scenarioCheckUsesProjectTables)
+  // The check runs on the steps that show it; elsewhere the rail and preview
+  // keep the last result for the same scenario rather than "not checked".
+  const scenarioCheckKey = `${activeProjectId || ''}|${editingId || 'new'}`
+  const [lastScenarioCheck, setLastScenarioCheck] = useState<{ key: string; data: EffectiveInputsResponse } | null>(null)
+  useEffect(() => {
+    if (scenarioCheck.data) setLastScenarioCheck({ key: scenarioCheckKey, data: scenarioCheck.data })
+  }, [scenarioCheck.data, scenarioCheckKey])
+  const scenarioCheckData = scenarioCheck.data ?? (lastScenarioCheck?.key === scenarioCheckKey ? lastScenarioCheck.data : undefined)
   const scenarioDataView = useMemo(() => buildScenarioDataView({
-    response: scenarioCheck.data,
+    response: scenarioCheckData,
     scriptsById: scenarioScriptDetails.scriptsById,
     pools: dataPoolsState.pools,
     poolsLoaded: dataPoolsState.loaded,
     projectTables: scenarioProjectTables.tables,
-  }), [dataPoolsState.loaded, dataPoolsState.pools, scenarioCheck.data, scenarioProjectTables.tables, scenarioScriptDetails.scriptsById])
-  const scenarioDataLabel = scenarioCheck.data
+  }), [dataPoolsState.loaded, dataPoolsState.pools, scenarioCheckData, scenarioProjectTables.tables, scenarioScriptDetails.scriptsById])
+  const scenarioDataLabel = scenarioCheckData
     ? datasetKindsSummary(scenarioDataView.summary) || 'No test data'
     : scenarioCheck.loading ? 'Checking…' : 'Not checked yet'
   const scenarioCheckRetry = scenarioCheck.retry
@@ -5390,8 +5400,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     // here (run creation refuses a broken link on the server anyway).
     for (const row of scenarioDataView.rows) {
       if (row.state !== 'error') continue
-      const use = row.usedBy[0]
-      const message = row.issues.find(issue => issue.severity === 'error')?.message
+      const firstError = row.issues.find(issue => issue.severity === 'error')
+      // The script of the group the finding names, else the first user.
+      const use = (firstError?.group && row.usedBy.find(item => item.groupName.toLowerCase() === firstError.group!.toLowerCase())) || row.usedBy[0]
+      const message = firstError?.message
         || (row.kind === 'project_live_table'
           ? `${use?.scriptName || 'A script'} links "${row.aliases[0] || row.name}" to a project live table that is not chosen.`
           : `${use?.scriptName || 'A script'} links "${row.aliases[0] || row.name}" to a data pool that is not available in this project.`)
@@ -7737,7 +7749,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             ? {
                 onEditScript: target => startScriptDetour({ scriptId: target.scriptId, dataSource: target.dataSource }),
                 onOpenTestData: target => setScenarioTestDataDialog(target),
-                ...(canManageTests ? { onEditParameters: openParametersTab } : {}),
+                onEditParameters: openParametersTab,
               }
             : {
                 scriptHref: target => scriptEditorHref(target.scriptId, activeProjectId || '', { dataSource: target.dataSource }),
@@ -8031,7 +8043,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   projectId={activeProject?.id}
                   canManage={canManageTests}
                   canAdmin={canManageProjects}
-                  scenarioOptions={scenarios.map(scenario => ({ id: scenario.id, name: scenario.name, ref_key: scenario.ref_key, data_pools: scenario.data_pools, runtime_settings: scenario.runtime_settings }))}
+                  scenarioOptions={scenarios.map(scenario => ({ id: scenario.id, name: scenario.name, ref_key: scenario.ref_key, runtime_settings: scenario.runtime_settings }))}
                   onOpenTest={onSelectTest}
                   seedScenarioId={planSeedScenarioId ?? undefined}
                   onSeedConsumed={() => setPlanSeedScenarioId(null)}

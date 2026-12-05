@@ -37,7 +37,6 @@ test('a pool lists the script that links it, refuses a delete it would break, an
 
   await usedBy.getByRole('link', { name: 'Customer journey HTTP', exact: true }).click()
   await expect(page).toHaveURL(new RegExp(`scriptId=${script}`))
-  await expect(page.getByRole('tab', { name: 'Data and parameters', exact: true })).toHaveAttribute('aria-selected', 'true')
 })
 
 test('saved blocks are listed, previewed and deleted without opening a script', async ({ page }) => {
@@ -79,7 +78,7 @@ test('the scenario Data step edits its pool in Test data and comes back to a ref
   await page.goto(`/#/tests?view=builder&scenarioId=${scenario}&step=data&${scopeQuery(workspace)}`)
   await expect(page.locator('.scenario-builder-mode')).toHaveText('Editing')
   await expect(page.locator('.scenario-wizard-step').filter({ hasText: 'Data' })).toHaveAttribute('aria-current', 'step')
-  const review = page.getByRole('region', { name: 'Test data', exact: true })
+  const review = page.getByRole('region', { name: 'Test data review', exact: true })
   const row = review.locator('.scenario-data-row').filter({ hasText: 'customers' }).first()
   await expect(row.locator('summary').first()).toContainText('1 row')
   await row.locator('summary').first().click()

@@ -36,9 +36,6 @@ func exerciseRetireScenarioBindingsMigration(t *testing.T, opener migrationStore
 			t.Fatalf("SaveScenarioWithDataPoolBindings(%s): %v", id, err)
 		}
 	}
-	if err := store.DeleteDataPool("retire-pool"); err == nil {
-		t.Fatal("a bound pool was deletable before the migration")
-	}
 	closeStore()
 
 	raw := opener.raw(t)
@@ -73,5 +70,29 @@ func exerciseRetireScenarioBindingsMigration(t *testing.T, opener migrationStore
 	}
 	if err := store.DeleteDataPool("retire-pool"); err != nil {
 		t.Fatalf("DeleteDataPool after the migration: %v", err)
+	}
+}
+
+// A stray binding row (written by an older controller during a rolling
+// upgrade) does not block deleting its pool: it goes with the pool.
+func TestDeleteDataPoolRemovesStrayScenarioBindings(t *testing.T) {
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "stray.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	if err := store.SaveDataPool(&SharedDataPool{ID: "stray-pool", Name: "Stray", ProjectID: DefaultProjectID, CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveScenarioWithDataPoolBindings(&Scenario{ID: "stray-scenario", Name: "Stray", Duration: "1m", CreatedAt: now, UpdatedAt: now}, nil,
+		[]ScenarioDataPoolBinding{{ID: "stray-binding", PoolID: "stray-pool", Alias: "customers", AccessMode: "read_only", SelectionStrategy: "sequential"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteDataPool("stray-pool"); err != nil {
+		t.Fatalf("DeleteDataPool with a stray binding: %v", err)
+	}
+	if bindings, err := store.ListScenarioDataPoolBindings("stray-scenario"); err != nil || len(bindings) != 0 {
+		t.Fatalf("stray binding left behind: %v %+v", err, bindings)
 	}
 }

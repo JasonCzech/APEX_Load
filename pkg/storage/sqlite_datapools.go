@@ -519,7 +519,12 @@ func (s *SQLiteStore) deleteDataPool(id string, expect *DataPoolExpectation) err
 		}
 	}
 	// Scenario data bindings are retired (migration 107 deleted them), so
-	// only script links keep a pool.
+	// only script links keep a pool. A stray row an older controller wrote
+	// during a rolling upgrade would still block the delete by foreign key:
+	// it goes with the pool.
+	if _, err := tx.Exec(`DELETE FROM scenario_data_pool_bindings WHERE pool_id = ?`, id); err != nil {
+		return err
+	}
 	// The project row lock taken above pairs with script writes, which take it
 	// before checking their links: no script can link this pool after the scan.
 	linkingScripts, linkCount, err := scriptsLinkingDataPoolTx(tx, id)

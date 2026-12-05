@@ -22,8 +22,8 @@ import DynatraceSourceFields from './DynatraceSourceFields'
 import { emptyDynatraceSelection } from '../types/dynatrace'
 import { monitorMetricCatalog, monitorSourceSelectionComplete, nativeMonitorProvider } from './monitorProviderModel'
 import type { MonitorSource, RunMonitorJob } from '../types/runMonitoring'
-// Prometheus evidence shows only for a run with monitor jobs: it loads then,
-// off the Test execution route's static graph.
+// Prometheus run evidence loads with the monitor evidence section, off the
+// Test execution route's static graph.
 const PrometheusRunEvidence = lazy(() => import('./PrometheusRunEvidence'))
 import { request } from '../hooks/apiClient'
 import type { JsonSuccessResponseBody } from '../types/generated/openapi'

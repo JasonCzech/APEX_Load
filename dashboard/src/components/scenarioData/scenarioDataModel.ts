@@ -267,7 +267,10 @@ export function buildScenarioDataView(input: ScenarioDataInput): ScenarioDataVie
     return ''
   }
   for (const issue of input.response?.issues || []) {
-    const alias = issue.alias ? lower(issue.alias) : issue.parameter ? parameterAlias(issue.group, issue.parameter) : ''
+    // A finding about the scenario's own parameter override is fixed in Run
+    // settings › Parameters, not in the script: keep it off the dataset row.
+    const scenarioOverride = Boolean(issue.parameter) && issue.layer === 'scenario'
+    const alias = scenarioOverride ? '' : issue.alias ? lower(issue.alias) : issue.parameter ? parameterAlias(issue.group, issue.parameter) : ''
     const targets = new Set<string>()
     if (alias) {
       for (const [groupKey, aliases] of keyByGroupAlias) {
