@@ -2,7 +2,7 @@ import { Suspense, lazy, memo, useCallback, useContext, useEffect, useLayoutEffe
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import LoadingState from './ux/LoadingState'
-import type { ScenarioAuthoringRouteState } from '../appRouting'
+import type { ScenarioAuthoringRouteState, ScenarioRunTab } from '../appRouting'
 import { useScenarioRunHistory } from './useScenarioRunHistory'
 import { runtimeConfigField, runtimeConfigFieldLabel } from '../types/generated/runtimeConfigCatalog'
 import MonitorRuleEditor from './MonitorRuleEditor'
@@ -224,6 +224,8 @@ interface Props {
   /** A scenario a link names, opened in the builder (at initialScenarioStep). */
   initialScenarioId?: string
   initialScenarioStep?: ScenarioWizardStep
+  /** The Run settings tab a link names (with initialScenarioStep 'run'). */
+  initialScenarioRunTab?: ScenarioRunTab
   /** A project scenario draft a link names, opened in the builder. */
   initialScenarioDraftId?: string
   returnTo?: string
@@ -329,7 +331,7 @@ function parseScenarioForm(serialized: string): ScenarioFormState | null {
   try { return serialized ? JSON.parse(serialized) as ScenarioFormState : null } catch { return null }
 }
 const CSV_DRIVEN_SHAPE_ID = 'csv-driven'
-type RunSettingsTab = 'scenario' | 'runtime' | 'infrastructure'
+type RunSettingsTab = 'scenario' | ScenarioRunTab
 type ScenarioSettingsSection = 'composition' | 'stages' | 'phases' | 'advanced'
 
 const scenarioWizardSteps: Array<{ id: ScenarioWizardStep, label: string }> = [
@@ -355,8 +357,20 @@ const runSettingsSections: Array<{ label: string; tab: RunSettingsTab; section?:
   // The scenario's runtime settings editor (scenario defaults and per-group
   // overrides of the scripts' runtime settings, by canonical group).
   { label: 'Runtime settings', tab: 'runtime' },
+  // Monitor bindings and criteria. Their editors stay mounted outside the step
+  // (see the monitoring panel below the wizard step), so this tab has no
+  // panel of its own here.
+  { label: 'Monitoring', tab: 'monitoring' },
   { label: 'Controller/generator', tab: 'infrastructure' },
 ]
+
+const MONITOR_BINDINGS_DETOUR_ERROR = 'Save or discard your monitor bindings in Run settings › Monitoring before opening the script editor.'
+
+// The Run settings tab a route names, when it names the Run settings step;
+// otherwise the scenario's own sections.
+function routedRunSettingsTab(route: { initialScenarioStep?: ScenarioWizardStep; initialScenarioRunTab?: ScenarioRunTab }): RunSettingsTab {
+  return (route.initialScenarioStep === 'run' && route.initialScenarioRunTab) || 'scenario'
+}
 
 function runSettingsTabId(item: { tab: RunSettingsTab; section?: ScenarioSettingsSection }) {
   return item.section ? `scenario-settings-${item.section}-tab` : `scenario-run-settings-${item.tab}-tab`
@@ -939,7 +953,7 @@ function ScenarioModelPreviewPanel({
   )
 }
 
-function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, onOpenCommandCenter, onCreateTestFromScenario, onNavigate, onScenarioViewChange, onScenarioRouteChange, initialView = 'library', initialScenarioId, initialScenarioStep, initialScenarioDraftId, returnTo, featurePolicySignal = 0, effectiveAccessResources: effectiveAccessResourcesProp, effectiveAccessLoaded: effectiveAccessLoadedProp, effectiveAccessError: effectiveAccessErrorProp, canCreateReleases: canCreateReleasesProp }: Props) {
+function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, onOpenCommandCenter, onCreateTestFromScenario, onNavigate, onScenarioViewChange, onScenarioRouteChange, initialView = 'library', initialScenarioId, initialScenarioStep, initialScenarioRunTab, initialScenarioDraftId, returnTo, featurePolicySignal = 0, effectiveAccessResources: effectiveAccessResourcesProp, effectiveAccessLoaded: effectiveAccessLoadedProp, effectiveAccessError: effectiveAccessErrorProp, canCreateReleases: canCreateReleasesProp }: Props) {
   const api = useApi()
   const { activeProject } = useProject()
   const activeProjectId = activeProject?.id
@@ -1055,7 +1069,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const [trafficSourceDirty, setTrafficSourceDirty] = useState(false)
   const [csvSourceDirty, setCsvSourceDirty] = useState(false)
   const [monitorBindingsDirty, setMonitorBindingsDirty] = useState(false)
-  const [visitedDataKey, setVisitedDataKey] = useState('')
+  const [visitedMonitorBindingsKey, setVisitedMonitorBindingsKey] = useState('')
   const [visitedMonitorRulesKey, setVisitedMonitorRulesKey] = useState('')
   const [expandedPlacementGroups, setExpandedPlacementGroups] = useState<Set<number>>(() => new Set())
   const [frozenVUserSliderMax, setFrozenVUserSliderMax] = useState<number | null>(null)
@@ -1085,8 +1099,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const openProjectDraftGenerationRef = useRef(0)
   const openingScenarioIdRef = useRef('')
   const openingDraftIdRef = useRef('')
-  const currentRouteTargetRef = useRef({ initialView, initialScenarioId, initialScenarioDraftId, initialScenarioStep, activeProjectId })
-  currentRouteTargetRef.current = { initialView, initialScenarioId, initialScenarioDraftId, initialScenarioStep, activeProjectId }
+  const currentRouteTargetRef = useRef({ initialView, initialScenarioId, initialScenarioDraftId, initialScenarioStep, initialScenarioRunTab, activeProjectId })
+  currentRouteTargetRef.current = { initialView, initialScenarioId, initialScenarioDraftId, initialScenarioStep, initialScenarioRunTab, activeProjectId }
+  // Read when a route is emitted, so a Run settings route names its tab.
+  const runSettingsTabRef = useRef<RunSettingsTab>(routedRunSettingsTab(currentRouteTargetRef.current))
   // Advances whenever the builder starts other work, so a reply to a request
   // made for earlier work does not attach to it.
   const builderSessionRef = useRef(0)
@@ -1201,7 +1217,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setShowPlans(initialView === 'plans')
   }, [initialScenarioDraftId, initialScenarioId, initialView])
   const emitScenarioRoute = useCallback((route: ScenarioAuthoringRouteState, options?: { replace?: boolean; notifyViewChange?: boolean }) => {
-    onScenarioRouteChangeRef.current?.(route, options)
+    const runTab = runSettingsTabRef.current
+    onScenarioRouteChangeRef.current?.(route.view === 'builder' && route.scenarioStep === 'run' && runTab !== 'scenario' ? { ...route, scenarioRunTab: runTab } : route, options)
     if (options?.notifyViewChange) {
       onScenarioViewChangeRef.current?.(route.view)
     }
@@ -1237,6 +1254,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     }
   }, [initialScenarioDraftId, initialScenarioId, initialScenarioStep, initialView, markWizardStepVisited])
   const [error, setError] = useState('')
+  // The detour refusal is moot once the bindings are saved or discarded.
+  useEffect(() => {
+    if (!monitorBindingsDirty) setError(current => current === MONITOR_BINDINGS_DETOUR_ERROR ? '' : current)
+  }, [monitorBindingsDirty])
   const [monitorEditorError, setMonitorEditorError] = useState('')
   const [slaDraftState, setSlaDraftState] = useState<TransactionSLADraftState>(emptyTransactionSLADraftState)
   const [slaGroupKeys, setSlaGroupKeys] = useState<string[]>(() => allocateTransactionSlaGroupKeys(1))
@@ -1333,7 +1354,16 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     : fetchedEffectiveAccessLoaded
   const [stageGroupIndex, setStageGroupIndex] = useState(0)
   const [runtimeGroupIndex, setRuntimeGroupIndex] = useState(0)
-  const [runSettingsTab, setRunSettingsTab] = useState<RunSettingsTab>('scenario')
+  const [runSettingsTab, setRunSettingsTab] = useState<RunSettingsTab>(() => runSettingsTabRef.current)
+  const chooseRunSettingsTab = useCallback((tab: RunSettingsTab) => {
+    runSettingsTabRef.current = tab
+    setRunSettingsTab(tab)
+  }, [])
+  // A new scenario's builder link (no scenario or draft named) may name its
+  // Run settings tab too, including on Back/Forward within the builder.
+  useEffect(() => {
+    if (initialView === 'builder' && !initialScenarioId && !initialScenarioDraftId && initialScenarioStep === 'run') chooseRunSettingsTab(routedRunSettingsTab(currentRouteTargetRef.current))
+  }, [chooseRunSettingsTab, initialScenarioDraftId, initialScenarioId, initialScenarioRunTab, initialScenarioStep, initialView])
   const [scenarioSettingsSection, setScenarioSettingsSection] = useState<ScenarioSettingsSection>('composition')
   const scriptLibraryDialogRef = useRef<HTMLDivElement | null>(null)
   const scriptLibrarySearchRef = useRef<HTMLInputElement | null>(null)
@@ -1385,7 +1415,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setTrafficSourceDirty(false)
     setCsvSourceDirty(false)
     setMonitorBindingsDirty(false)
-    setVisitedDataKey('')
+    setVisitedMonitorBindingsKey('')
     setVisitedMonitorRulesKey('')
     setExpandedPlacementGroups(new Set())
     observerRoleSnapshotsRef.current.clear()
@@ -1442,7 +1472,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setScenarioCloneQuery('')
     setScriptSelectionTargetIndex(null)
     setRuntimeScope('defaults')
-    setRunSettingsTab('scenario')
+    chooseRunSettingsTab('scenario')
     setScenarioSettingsSection('composition')
     setLoadModelValidation(null)
     setLoadModelValidationError('')
@@ -1451,7 +1481,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setScriptDetour(null)
     setPrerequisiteScript(null)
     setSlaDraftState(emptyTransactionSLADraftState())
-  }, [applyLoadedForm])
+  }, [applyLoadedForm, chooseRunSettingsTab])
 
   useLayoutEffect(() => {
     resetSharedBuilderState()
@@ -1485,9 +1515,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       : -1
     setInspectingScenario(route.initialView === 'inspect' && Boolean(route.initialScenarioId))
     setWizardStep(initialBareStepIndex >= 0 && initialBareBuilderStep ? initialBareBuilderStep : 'scripts')
+    if (initialBareBuilderStep) chooseRunSettingsTab(routedRunSettingsTab(currentRouteTargetRef.current))
     setMaxVisitedWizardIndex(initialBareStepIndex >= 0 ? initialBareStepIndex : 0)
     setPlanSeedScenarioId(null)
-  }, [activeProjectId, resetSharedBuilderState])
+  }, [activeProjectId, chooseRunSettingsTab, resetSharedBuilderState])
   const formGroups = useMemo(
     () => form.groups.length > 0 ? form.groups : [emptyScenarioGroup()],
     [form.groups],
@@ -1842,18 +1873,31 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const sourcePendingMessage = 'Choose and apply a workload source before continuing. Previous settings are retained until you apply a replacement.'
   const scriptReadiness = useMemo(() => new Map(scripts.map(script => [script.id, scenarioScriptReadiness(script)])), [scripts])
   const blockedScriptGroups = formGroups.filter(group => group.script_id && (!scriptReadiness.has(group.script_id) || scriptReadiness.get(group.script_id)?.blocked))
-  const currentDataTargetKey = activeProjectId && editingId ? `${activeProjectId}:${editingId}:${scenarioDraftGenerationRef.current}` : ''
+  // Run settings › Monitoring. Its editors live outside the step's own panel so
+  // they keep their unsaved state while the author visits other steps.
+  const monitoringTabActive = wizardStep === 'run' && runSettingsTab === 'monitoring'
+  // A jump to a tab (a blocker's Fix, the rail, a guard) keeps it in view when
+  // the tab row scrolls; only the row scrolls, never the page.
   useEffect(() => {
-    if (showForm && wizardStep === 'data' && currentDataTargetKey) {
-      setVisitedDataKey(currentDataTargetKey)
+    const tab = wizardStep === 'run' ? runTabsScroller?.querySelector('[role="tab"][aria-selected="true"]') : null
+    if (!tab || !runTabsScroller) return
+    const { left, right } = tab.getBoundingClientRect()
+    const row = runTabsScroller.getBoundingClientRect()
+    if (left < row.left) runTabsScroller.scrollLeft -= row.left - left
+    else if (right > row.right) runTabsScroller.scrollLeft += right - row.right
+  }, [runSettingsTab, runTabsScroller, scenarioSettingsSection, wizardStep])
+  const currentMonitorBindingsKey = activeProjectId && editingId ? `${activeProjectId}:${editingId}:${scenarioDraftGenerationRef.current}` : ''
+  useEffect(() => {
+    if (showForm && monitoringTabActive && currentMonitorBindingsKey) {
+      setVisitedMonitorBindingsKey(currentMonitorBindingsKey)
     }
-  }, [currentDataTargetKey, showForm, wizardStep])
+  }, [currentMonitorBindingsKey, monitoringTabActive, showForm])
   const currentMonitorRulesKey = showForm ? `${activeProjectId || ''}:${editingId || 'new'}:${scenarioDraftGenerationRef.current}` : ''
   useEffect(() => {
-    if (showForm && wizardStep === 'data' && currentMonitorRulesKey) {
+    if (showForm && monitoringTabActive && currentMonitorRulesKey) {
       setVisitedMonitorRulesKey(currentMonitorRulesKey)
     }
-  }, [currentMonitorRulesKey, showForm, wizardStep])
+  }, [currentMonitorRulesKey, monitoringTabActive, showForm])
   useEffect(() => {
     if (!showForm) return
     const panel = wizardPanelRef.current
@@ -2612,8 +2656,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setScenarioCloneQuery('')
     setScriptSelectionTargetIndex(null)
     setRuntimeScope('defaults')
-    setRunSettingsTab('scenario')
     const nextStep = options?.inspect ? 'review' : (options?.step ?? 'scripts')
+    // A link to Run settings may name its tab, and a reload keeps it.
+    chooseRunSettingsTab(nextStep === 'run' ? routedRunSettingsTab(currentRouteTargetRef.current) : 'scenario')
     setWizardStep(nextStep)
     // A saved scenario has been through every step: each shows as done (when
     // valid) and Save is offered on each, so a rename needs no Next clicks.
@@ -2736,6 +2781,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         markWizardStepVisited(targetStep)
         setWizardStep(targetStep)
       }
+      if (targetStep === 'run') chooseRunSettingsTab(routedRunSettingsTab(currentRouteTargetRef.current))
       return
     }
     if (openedScenarioLinkRef.current === key) return
@@ -2763,7 +2809,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         openedScenarioLinkRef.current = ''
       }
     })
-  }, [activeProjectId, assigningScenarioIds, effectiveAccessLoaded, emitScenarioRoute, initialScenarioId, initialScenarioStep, initialView, markWizardStepVisited])
+  }, [activeProjectId, assigningScenarioIds, chooseRunSettingsTab, effectiveAccessLoaded, emitScenarioRoute, initialScenarioId, initialScenarioRunTab, initialScenarioStep, initialView, markWizardStepVisited])
 
   const openedInspectLinkRef = useRef('')
   useEffect(() => {
@@ -2827,6 +2873,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         markWizardStepVisited(targetStep)
         setWizardStep(targetStep)
       }
+      if (targetStep === 'run') chooseRunSettingsTab(routedRunSettingsTab(currentRouteTargetRef.current))
       return
     }
     if (openedDraftLinkRef.current === key) return
@@ -2843,7 +2890,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         emitScenarioRoute({ view: 'library' }, { replace: true, notifyViewChange: true })
       }
     })
-  }, [activeProjectId, effectiveAccessLoaded, emitScenarioRoute, initialScenarioDraftId, initialScenarioStep, markWizardStepVisited])
+  }, [activeProjectId, chooseRunSettingsTab, effectiveAccessLoaded, emitScenarioRoute, initialScenarioDraftId, initialScenarioRunTab, initialScenarioStep, markWizardStepVisited])
 
   const duplicateScenario = (scenario: StoredScenario) => {
     if (!canManageTests) {
@@ -2910,9 +2957,26 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   }
 
   const openRunSettingsTarget = (tab: RunSettingsTab, section: ScenarioSettingsSection = 'composition') => {
-    setRunSettingsTab(tab)
+    chooseRunSettingsTab(tab)
     if (tab === 'scenario') setScenarioSettingsSection(section)
     setWizardStepAndRoute('run')
+  }
+
+  // A script detour unmounts the builder, and with it the monitor bindings
+  // editor, whose unsaved selections would be lost without a prompt.
+  const monitorBindingsBlockDetour = () => {
+    if (!monitorBindingsDirty) return false
+    setError(MONITOR_BINDINGS_DETOUR_ERROR)
+    // Create/Import script are offered in the script picker dialog: close it,
+    // or its modal lock would outlive its step.
+    setScriptSelectionTargetIndex(null)
+    openRunSettingsTarget('monitoring')
+    return true
+  }
+
+  // Every entry into the script editor detour checks unsaved monitor bindings first.
+  const startScriptDetour = (target: { scriptId: string; dataSource?: string; parameter?: string }) => {
+    if (!monitorBindingsBlockDetour()) openScriptDetour(target)
   }
 
   const selectModelFamily = (familyId: ScenarioModelFamilyId) => {
@@ -3032,7 +3096,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setScenarioStartChoice(clonedSourceMode)
     setScriptSelectionTargetIndex(null)
     setRuntimeScope('defaults')
-    setRunSettingsTab('scenario')
+    chooseRunSettingsTab('scenario')
     setScenarioSettingsSection('composition')
     setLoadModelValidation(null)
     setLoadModelValidationError('')
@@ -3133,7 +3197,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setStageGroupIndex(0)
     // Picking a variant selects it; Next moves on to its settings, opened at
     // the tab this variant recommends.
-    setRunSettingsTab(preset?.recommendedRunTab ?? 'scenario')
+    chooseRunSettingsTab(preset?.recommendedRunTab ?? 'scenario')
     markWizardStepVisited('source')
   }
 
@@ -4098,7 +4162,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     const transactionSLAError = monitorEditorError || slaEditorError || validateGoalConfig(goalConfigFromForm(form)) || validateTransactionResponseTimeSLAOverrides(form.groups)
     if (transactionSLAError) {
       setError(transactionSLAError)
-      if (!monitorEditorError && slaEditorError) openSlaErrorTarget()
+      if (monitorEditorError) openRunSettingsTarget('monitoring')
+      else if (slaEditorError) openSlaErrorTarget()
       return null
     }
     if (jointEvidenceBlockingMessage) {
@@ -4508,7 +4573,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       return
     }
     const step = wizardStep
+    const runTab = runSettingsTab
+    const section = scenarioSettingsSection
     openEditFrom(saved, baseline, { step, syncRoute: options?.syncRoute })
+    chooseRunSettingsTab(runTab)
+    setScenarioSettingsSection(section)
     if (!baseline) setScenarioConflict({ reason: scenarioRevisionUnsupported, loading: false, current: null })
     setSavedNotice(`This draft had already been saved as ${label} by an earlier attempt; showing that scenario as it is now.${notice}`)
     setSavedInputWarnings(saved.input_warnings || [])
@@ -4519,7 +4588,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const saveScenario = async (options?: { syncRoute?: boolean }): Promise<boolean> => {
     if (monitorEditorError) {
       setError(monitorEditorError)
-      if (options?.syncRoute !== false) setWizardStepAndRoute('data')
+      if (options?.syncRoute !== false) openRunSettingsTarget('monitoring')
       return false
     }
     if (slaEditorError || jointEvidenceBlockingMessage) {
@@ -4643,9 +4712,15 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     const current = scenarioConflict?.current
     if (!current) return
     const step = wizardStep
+    const runTab = runSettingsTab
+    const section = scenarioSettingsSection
     const visited = maxVisitedWizardIndex
     openEditFrom(current.scenario, current.baseline, { step })
     setWizardStep(step)
+    // Stay on the same Run settings tab and section (Monitoring is where a
+    // bindings conflict is reported).
+    chooseRunSettingsTab(runTab)
+    setScenarioSettingsSection(section)
     setMaxVisitedWizardIndex(visited)
     setSavedNotice('Reloaded the current scenario. Your draft was discarded.')
   }
@@ -4756,6 +4831,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     const nextStep = stepOverride ?? draft.step
     const stepIndex = scenarioWizardSteps.findIndex(item => item.id === nextStep)
     setWizardStep(nextStep)
+    // A link to this draft's Run settings may name its tab.
+    if (nextStep === 'run' && projectDraft?.id && currentRouteTargetRef.current.initialScenarioDraftId === projectDraft.id) chooseRunSettingsTab(routedRunSettingsTab(currentRouteTargetRef.current))
     setMaxVisitedWizardIndex(stepIndex >= 0 ? Math.max(draft.visited, stepIndex) : draft.visited)
     setInspectingScenario(false)
     setShowPlans(false)
@@ -4995,7 +5072,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const externalGuardDescription = monitorBindingsDirty && (trafficSourceDirty || csvSourceDirty)
     ? 'Scenario builder has unapplied workload source edits and unsaved monitor bindings. Apply or save them in the builder first, discard your changes, or keep editing.'
     : monitorBindingsDirty
-      ? 'Monitor bindings are saved separately inside Data & monitors. Save them there before leaving, discard changes, or keep editing.'
+      ? 'Monitor bindings are saved separately in Run settings › Monitoring. Save them there before leaving, discard changes, or keep editing.'
       : trafficSourceDirty || csvSourceDirty
         ? 'Your workload source changes have not been applied to the scenario yet. Apply them in Model & shape before leaving, discard changes, or keep editing.'
         : undefined
@@ -5290,7 +5367,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     if (steppedRampBlockingMessage) push(steppedRampBlockingMessage, 'Fix ramp', { kind: 'run', tab: 'scenario', section: steppedRampErrorSection(steppedRampBlockingMessage) })
     if (closedVUserBlockingMessage) push(closedVUserBlockingMessage, 'Fix timing', { kind: 'run', tab: 'scenario', section: closedVUserErrorSection(closedVUserBlockingMessage) })
     if (goalDrivenBlockingMessage) push(goalDrivenBlockingMessage, 'Fix goal', { kind: 'run', tab: 'scenario', section: goalDrivenBlockingMessage.includes('Minimum') || goalDrivenBlockingMessage.includes('Maximum') ? 'advanced' : 'composition' })
-    if (monitorEditorError) push(monitorEditorError, 'Fix in Data', { kind: 'step', step: 'data' })
+    if (monitorEditorError) push(monitorEditorError, 'Fix monitoring', { kind: 'run', tab: 'monitoring' })
     if (slaEditorError) push(slaEditorError, 'Fix SLAs', { kind: 'run', tab: 'scenario', section: 'advanced' })
     if (jointEvidenceBlockingMessage) push(jointEvidenceBlockingMessage, 'Fix evidence', { kind: 'run', tab: 'scenario', section: 'advanced' })
     if (observerEnvelopeError) {
@@ -5342,7 +5419,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     const parameterOverrideTotal = overrideCount(scenarioParameterOverrides)
     const dataParts: string[] = []
     if (scenarioBindings.length > 0) dataParts.push(dataPoolLabel)
-    if (monitorRuleCount > 0) dataParts.push(`${monitorRuleCount} rule(s)`)
     if (parameterOverrideTotal > 0) dataParts.push(`${parameterOverrideTotal} parameter override(s)`)
     const groupPlacementOverrides = formGroups.filter(group => !isGroupPlacementInherited(group.assignment)).length
     const slaGroupOverrides = formGroups.filter(group => group.transactionResponseTimeSlaMs !== undefined).length
@@ -5434,12 +5510,21 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         jumpLabel: 'Edit SLAs',
       },
       {
+        id: 'monitoring',
+        label: 'Monitoring',
+        value: monitorRuleCount > 0 ? `${monitorRuleCount} criteri${monitorRuleCount === 1 ? 'on' : 'a'}` : 'No monitoring criteria',
+        status: monitorEditorError ? 'attention' : monitorRuleCount > 0 ? 'configured' : 'default',
+        step: 'run',
+        runSection: 'monitoring',
+        jumpLabel: 'Edit monitoring',
+      },
+      {
         id: 'data',
-        label: 'Data & monitors',
+        label: 'Data & parameters',
         value: dataParts.length > 0 ? dataParts.join(' · ') : 'No data pool',
-        status: bindingErrors.length > 0 || monitorEditorError
+        status: bindingErrors.length > 0
           ? 'attention'
-          : (scenarioBindings.length > 0 || monitorRuleCount > 0 || parameterOverrideTotal > 0)
+          : (scenarioBindings.length > 0 || parameterOverrideTotal > 0)
             ? 'configured'
             : 'default',
         step: 'data',
@@ -5488,10 +5573,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     steppedRampBlockingMessage,
     validationLabel,
   ])
-  const currentRunHelpSection: ScenarioRunHelpSection = runSettingsTab === 'infrastructure'
-    ? 'infrastructure'
-    : runSettingsTab === 'runtime'
-      ? 'runtime'
+  const currentRunHelpSection: ScenarioRunHelpSection = runSettingsTab !== 'scenario'
+    ? runSettingsTab
       : scenarioSettingsSection === 'advanced'
         ? 'advanced'
         : scenarioSettingsSection === 'phases'
@@ -5825,7 +5908,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         const choice = binding ? (binding.access_mode === 'live' ? (binding.scope === 'project' ? 'project' : 'run') : 'snapshot') : undefined
         return { currentValueText: choice || 'Snapshot', activeOptionValue: choice, statusBadge: choice ? 'Configured' : 'Default' }
       }
-      case 'data.monitor_rules': {
+      case 'run.monitor_rules': {
         const rules = form.goal_config?.monitor_rules?.length || 0
         return { currentValueText: `${rules} criterion${rules === 1 ? '' : ' criteria'}`, statusBadge: monitorEditorError ? 'Needs attention' : rules > 0 ? 'Configured' : 'Default' }
       }
@@ -6128,8 +6211,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 <div>
                   <h4 className="section-title">Existing scripts library ({scripts.length})</h4>
                   {!canManageScripts && <p>Script creation requires script-management permission. Ask a project administrator to add a script to this library.</p>}
-                  <button className="btn btn-secondary" disabled={!canManageScripts} title={!canManageScripts ? 'Ask a script author or administrator to create a script in this project.' : undefined} onClick={() => { setPrerequisiteScript('start-new') }}>Create script</button>
-                  <button className="btn btn-secondary" disabled={!canManageScripts} title={!canManageScripts ? 'Ask a script author or administrator to create a script in this project.' : undefined} onClick={() => { setPrerequisiteScript('source') }}>Import script</button>
+                  <button className="btn btn-secondary" disabled={!canManageScripts} title={!canManageScripts ? 'Ask a script author or administrator to create a script in this project.' : undefined} onClick={() => { if (!monitorBindingsBlockDetour()) setPrerequisiteScript('start-new') }}>Create script</button>
+                  <button className="btn btn-secondary" disabled={!canManageScripts} title={!canManageScripts ? 'Ask a script author or administrator to create a script in this project.' : undefined} onClick={() => { if (!monitorBindingsBlockDetour()) setPrerequisiteScript('source') }}>Import script</button>
                   <p className="library-toolbar-subtitle">
                     {scriptLibraryQuery.trim() ? `${visibleScriptLibrary.length} matching script${visibleScriptLibrary.length === 1 ? '' : 's'}` : 'Pick from existing scripts while assembling scenario groups.'}
                   </p>
@@ -6689,7 +6772,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                       {selectedScript && <small id={`scenario-script-meta-${index}`}>v{selectedScript.version || '—'} · {selectedScript.archived_at ? 'Archived' : readiness?.label}</small>}
                       {selectedScript && <span className="protocol-badge">{selectedScript.protocol || 'http'}</span>}
                     </div>
-                    {selectedScript && <div className="scenario-script-readiness"><p>{readiness?.summary}</p><button type="button" className="btn btn-sm btn-secondary" disabled={!canManageScripts} title={!canManageScripts ? 'Script editing requires script-management permission. Ask a project administrator to review or update this script.' : undefined} onClick={() => openScriptDetour({ scriptId: selectedScript.id })}>Review script</button></div>}
+                    {selectedScript && <div className="scenario-script-readiness"><p>{readiness?.summary}</p><button type="button" className="btn btn-sm btn-secondary" disabled={!canManageScripts} title={!canManageScripts ? 'Script editing requires script-management permission. Ask a project administrator to review or update this script.' : undefined} onClick={() => startScriptDetour({ scriptId: selectedScript.id })}>Review script</button></div>}
                   </div>
                   <div className="scenario-group-cell" role="cell">
                     <div className="scenario-field" data-scenario-field="group.initialization">
@@ -6822,10 +6905,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       </>
 
       return (
-        <section className="scenario-wizard-panel">
+        <section className={`scenario-wizard-panel${monitoringTabActive ? ' scenario-run-settings-joined' : ''}`}>
           <div className="scenario-wizard-panel-header">
             <h4>Run settings</h4>
-            <p>Configure duration, group load, stage modeling, protection, SLAs, browser defaults, and generator assignment.</p>
+            <p>Configure duration, group load, stage modeling, protection, SLAs, browser defaults, monitoring, and generator assignment.</p>
           </div>
           {renderShapeGuidance()}
           <div className="scenario-builder-run-tabs-scroller" ref={setRunTabsScroller} data-more-start={runTabEdges.start || undefined} data-more-end={runTabEdges.end || undefined}>
@@ -6841,7 +6924,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   role="tab"
                   aria-selected={selected}
                   aria-controls="scenario-run-settings-panel"
-                  onClick={() => { setRunSettingsTab(item.tab); if (item.section) setScenarioSettingsSection(item.section) }}
+                  onClick={() => openRunSettingsTarget(item.tab, item.section)}
                   tabIndex={selected ? 0 : -1}
                 >
                   {item.label}
@@ -6850,7 +6933,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             })}
           </TabList>
           </div>
-          <div
+          {!monitoringTabActive && <div
             className="scenario-run-settings-tab-panel"
             id="scenario-run-settings-panel"
             role="tabpanel"
@@ -7443,7 +7526,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             </div>
               </div>
             )}
-          </div>
+          </div>}
         </section>
       )
     }
@@ -7484,9 +7567,6 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             }}>{poolCreating ? 'Creating…' : 'Create and attach data pool'}</button>
           </details>
 
-          {!editingId && (
-            <p className="scenario-assignment-copy secondary" role="note">Run-bound monitor selections are saved directly against saved scenarios and become available after saving.</p>
-          )}
           {scenarioGroupNameError && (
             <Notice tone="warning" action={<button type="button" className="btn btn-sm btn-secondary" onClick={openScriptComposition}>Rename groups</button>}>
               {scenarioGroupNameError} Duplicate groups are labeled with (#position) until renamed.
@@ -7552,7 +7632,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             )}
           </div>
         )}
-        {blockedScriptGroups.length > 0 && <div className="scenario-source-pending" role="status"><strong>Script review required</strong>{blockedScriptGroups.map((group, index) => <p key={index}>{group.name}: {scriptReadiness.get(group.script_id)?.summary} <button className="btn btn-sm btn-secondary" disabled={!canManageScripts} title={!canManageScripts ? 'Script editing requires script-management permission. Ask a project administrator to review or update this script.' : undefined} onClick={() => openScriptDetour({ scriptId: group.script_id })}>Review script</button></p>)}</div>}
+        {blockedScriptGroups.length > 0 && <div className="scenario-source-pending" role="status"><strong>Script review required</strong>{blockedScriptGroups.map((group, index) => <p key={index}>{group.name}: {scriptReadiness.get(group.script_id)?.summary} <button className="btn btn-sm btn-secondary" disabled={!canManageScripts} title={!canManageScripts ? 'Script editing requires script-management permission. Ask a project administrator to review or update this script.' : undefined} onClick={() => startScriptDetour({ scriptId: group.script_id })}>Review script</button></p>)}</div>}
         {renderReviewSummaryGrid()}
         {renderRuntimePlacementSummary(true, 'h4')}
         <LazyLoadBoundary title="Readiness checks could not be loaded.">
@@ -8007,15 +8087,24 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
               {sourcePending && wizardStep === 'source' && !goalVariantOnNext && <p role="status" className="scenario-source-pending">{sourcePendingMessage}</p>}
               <ScenarioRuntimeRepairNotice form={form} onFormChange={setForm} disabled={savePending || !canManageTests} />
               {renderWizardStep()}
-              <div className="scenario-data-editor" hidden={wizardStep !== 'data'} style={wizardStep !== 'data' ? { display: 'none' } : undefined}>
-                {editingId && activeProjectId && (wizardStep === 'data' || (Boolean(currentDataTargetKey) && visitedDataKey === currentDataTargetKey)) && (
+              {/* Run settings › Monitoring. Kept mounted after a visit so unsaved
+                  bindings and criteria survive other steps; while its tab is
+                  selected this is the Run settings tab panel. */}
+              <div
+                className="scenario-data-editor scenario-run-settings-monitoring"
+                hidden={!monitoringTabActive}
+                style={monitoringTabActive ? undefined : { display: 'none' }}
+                {...(monitoringTabActive ? { id: 'scenario-run-settings-panel', role: 'tabpanel', 'aria-labelledby': 'scenario-run-settings-monitoring-tab' } : {})}
+              >
+                {!editingId && <p className="scenario-assignment-copy secondary" role="note">Run-bound monitor selections are saved against saved scenarios and become available after saving.</p>}
+                {editingId && activeProjectId && (monitoringTabActive || (Boolean(currentMonitorBindingsKey) && visitedMonitorBindingsKey === currentMonitorBindingsKey)) && (
                   <LazyLoadBoundary title="Scenario monitor bindings could not be loaded.">
                     <Suspense fallback={<LoadingState what="monitor bindings" inline />}>
                       <ScenarioMonitorBindings key={`${activeProjectId}:${editingId}:${scenarioDraftGenerationRef.current}`} projectId={activeProjectId} scenarioId={editingId} canEdit={canManageTests} scenarioTag={scenarioBaseline?.etag} onSaved={() => { setMonitorBindingsDirty(false); void adoptBaselineAfterBindingsSave() }} onScenarioChanged={() => setScenarioConflict(conflict => conflict || { reason: scenarioConflictReason(new ApiError('scenario changed', 412)), loading: false, current: null })} onDirtyChange={setMonitorBindingsDirty} />
                     </Suspense>
                   </LazyLoadBoundary>
                 )}
-                {(wizardStep === 'data' || (Boolean(currentMonitorRulesKey) && visitedMonitorRulesKey === currentMonitorRulesKey) || (form.goal_config?.monitor_rules?.length ?? 0) > 0) && (
+                {(monitoringTabActive || (Boolean(currentMonitorRulesKey) && visitedMonitorRulesKey === currentMonitorRulesKey) || (form.goal_config?.monitor_rules?.length ?? 0) > 0) && (
                   <MonitorRuleEditor key={`${activeProjectId}:${scenarioDraftGenerationRef.current}`} projectId={activeProjectId} value={form.goal_config?.monitor_rules || []} canEdit={canManageTests} onChange={rules => setForm(previous => scenarioFormWithGoalField(previous, 'monitor_rules', rules))} onValidationChange={setMonitorEditorError} />
                 )}
               </div>
@@ -8052,8 +8141,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   return
                 }
                 if (targetStep === 'run' && targetRunSection) {
-                  if (targetRunSection === 'infrastructure') openRunSettingsTarget('infrastructure')
-                  else if (targetRunSection === 'runtime') openRunSettingsTarget('runtime')
+                  if (targetRunSection === 'infrastructure' || targetRunSection === 'runtime' || targetRunSection === 'monitoring') openRunSettingsTarget(targetRunSection)
                   else openRunSettingsTarget('scenario', targetRunSection)
                   return
                 }
@@ -8126,7 +8214,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             { message: goalDrivenBlockingMessage, onResolve: () => openRunSettingsTarget('scenario', goalDrivenBlockingMessage.includes('Minimum') || goalDrivenBlockingMessage.includes('Maximum') ? 'advanced' : 'composition') },
             { message: slaEditorError, onResolve: openSlaErrorTarget },
             { message: jointEvidenceBlockingMessage, onResolve: () => openRunSettingsTarget('scenario', 'advanced') },
-            { message: monitorEditorError, onResolve: () => setWizardStepAndRoute('data') },
+            { message: monitorEditorError, onResolve: () => openRunSettingsTarget('monitoring') },
             { message: bindingErrors[0] || '', onResolve: () => setWizardStepAndRoute('data') },
             { message: observerEnvelopeError, onResolve: () => observerEnvelopeError.toLowerCase().includes('browser-protocol script') ? openScriptComposition() : openRunSettingsTarget('scenario', 'composition') },
             { message: aggregateEnvelopeError, onResolve: () => openRunSettingsTarget('scenario', 'composition') },
@@ -8207,7 +8295,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 onClick={() => {
                   if (monitorEditorError) {
                     setError(monitorEditorError)
-                    setWizardStepAndRoute('data')
+                    openRunSettingsTarget('monitoring')
                     return
                   }
                   if (slaEditorError || jointEvidenceBlockingMessage) {

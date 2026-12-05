@@ -25,7 +25,9 @@ export type AppView = AppWorkspaceScope & (
   | { page: 'report'; testId: string; lens?: ReportLens; compare?: string; comparisonId?: string; section?: ReportSection; transaction?: string; population?: 'action' | 'transaction' | 'unknown'; focus?: ReportFocus } & RootCauseRouteState
   // scenarioId opens that scenario in the builder, at scenarioStep when given.
   // scenarioDraftId opens that project scenario draft in the builder.
-  | { page: 'tests'; scenarioView?: 'library' | 'builder' | 'inspect' | 'plans'; scenarioId?: string; scenarioStep?: ScenarioWizardStep; scenarioDraftId?: string; returnTo?: string }
+  // scenarioRunTab names a Run settings tab other than the scenario's own
+  // sections; it is kept only with scenarioStep 'run'.
+  | { page: 'tests'; scenarioView?: 'library' | 'builder' | 'inspect' | 'plans'; scenarioId?: string; scenarioStep?: ScenarioWizardStep; scenarioRunTab?: ScenarioRunTab; scenarioDraftId?: string; returnTo?: string }
   | { page: 'new-test'; scenarioId?: string; prefillStartLocal?: string }
   // The Script builder's steps are routes of one page: the builder (create,
   // with its workflow and Start new category), Recording Studio (record,
@@ -82,6 +84,8 @@ export function scriptsPageStepDepth(step: ScriptsPageStep): number {
 }
 const SCENARIO_VIEWS = ['library', 'builder', 'inspect', 'plans'] as const
 const SCENARIO_STEPS: readonly ScenarioWizardStep[] = ['scripts', 'source', 'run', 'data', 'review']
+export type ScenarioRunTab = 'runtime' | 'monitoring' | 'infrastructure'
+const SCENARIO_RUN_TABS: readonly ScenarioRunTab[] = ['runtime', 'monitoring', 'infrastructure']
 const TEST_WORKSPACE_TABS = ['overview', 'diagnostics', 'configuration', 'infrastructure', 'control', 'graphs', 'archive', 'action-summary', 'load-impact', 'transaction-drilldown'] as const
 const MONITORING_CATEGORIES = ['overview', 'telemetry', 'alerts'] as const
 // Activity filters and page travel in the URL so a reload or link keeps them.
@@ -271,6 +275,8 @@ export function parseAppViewFromHash(hash: string): AppView {
     const scenarioView = params.get('view')
     const scenarioId = params.get('scenarioId')?.trim() || undefined
     const scenarioStep = SCENARIO_STEPS.find(step => step === params.get('step'))
+    const scenarioRunTab = scenarioStep === 'run' ? SCENARIO_RUN_TABS.find(tab => tab === params.get('runTab')) : undefined
+    const stepScope = { ...(scenarioStep ? { scenarioStep } : {}), ...(scenarioRunTab ? { scenarioRunTab } : {}) }
     const returnTo = sanitizeReturnToOrigin(params.get('returnTo'), 'tests')
     const returnScope = returnTo ? { returnTo } : {}
     // A scenario opens in the builder (or read-only inspect view); the library and plans name none.
@@ -278,14 +284,14 @@ export function parseAppViewFromHash(hash: string): AppView {
       return { page: 'tests', scenarioView: 'inspect', scenarioId, ...returnScope, ...workspaceScope }
     }
     if (scenarioId && (!scenarioView || scenarioView === 'builder')) {
-      return { page: 'tests', scenarioView: 'builder', scenarioId, ...(scenarioStep ? { scenarioStep } : {}), ...returnScope, ...workspaceScope }
+      return { page: 'tests', scenarioView: 'builder', scenarioId, ...stepScope, ...returnScope, ...workspaceScope }
     }
     const scenarioDraftId = params.get('draftId')?.trim() || params.get('scenarioDraftId')?.trim() || undefined
     if (scenarioDraftId && (!scenarioView || scenarioView === 'builder')) {
-      return { page: 'tests', scenarioView: 'builder', scenarioDraftId, ...(scenarioStep ? { scenarioStep } : {}), ...returnScope, ...workspaceScope }
+      return { page: 'tests', scenarioView: 'builder', scenarioDraftId, ...stepScope, ...returnScope, ...workspaceScope }
     }
     if (scenarioView === 'builder') {
-      return { page: 'tests', scenarioView: 'builder', ...(scenarioStep ? { scenarioStep } : {}), ...returnScope, ...workspaceScope }
+      return { page: 'tests', scenarioView: 'builder', ...stepScope, ...returnScope, ...workspaceScope }
     }
     if (scenarioView === 'inspect') {
       return { page: 'tests', scenarioView: 'library', ...returnScope, ...workspaceScope }
@@ -597,6 +603,7 @@ export function viewToLocationHash(view: AppView): string {
     } else if (view.scenarioId && view.scenarioStep) {
       params.set('step', view.scenarioStep)
     }
+    if (params.get('step') === 'run' && view.scenarioRunTab) params.set('runTab', view.scenarioRunTab)
     if (view.returnTo) params.set('returnTo', view.returnTo)
     appendWorkspaceScope(params, view)
     const query = params.toString()
@@ -800,6 +807,7 @@ export type ScenarioAuthoringRouteState = {
   scenarioId?: string | null
   scenarioDraftId?: string | null
   scenarioStep?: ScenarioWizardStep | null
+  scenarioRunTab?: ScenarioRunTab | null
 }
 
 export function scenarioRouteForAuthoringState(
@@ -834,6 +842,7 @@ export function scenarioRouteForAuthoringState(
       ...(scenarioId ? { scenarioId } : {}),
       ...(scenarioDraftId ? { scenarioDraftId } : {}),
       ...(scenarioStep ? { scenarioStep } : {}),
+      ...(scenarioStep === 'run' && state.scenarioRunTab ? { scenarioRunTab: state.scenarioRunTab } : {}),
       ...scope,
     }
   }
