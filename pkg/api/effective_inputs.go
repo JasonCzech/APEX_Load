@@ -491,7 +491,6 @@ func (tr *TestRunner) GetTestEffectiveInputs(id string, poolStore dataPoolPersis
 		frozenInputs = cloneRunInputsSnapshot(test.initialArchiveProvenance.Inputs)
 	}
 	dataPools := cloneScenarioDataPoolBindings(test.DataPools)
-	scenarioDataPools := cloneScenarioDataPoolBindings(test.scenarioDataPools)
 	groups := cloneTestGroupInputSnapshotsLocked(test.Groups)
 	if locked {
 		tr.mu.RUnlock()
@@ -515,14 +514,10 @@ func (tr *TestRunner) GetTestEffectiveInputs(id string, poolStore dataPoolPersis
 		return nil, errTestInputsUnavailable
 	}
 
-	// Scenario data bindings are retired: a stored run's bindings are its own.
-	scenarioBindings := scenarioDataPools
-
 	resGroups, issues, usedLibraryErr := tr.evaluateManagedTestGroupsInputs(
 		projectID,
 		groups,
 		dataPools,
-		scenarioBindings,
 		poolStore,
 		editableVal,
 	)
@@ -1640,7 +1635,6 @@ func (tr *TestRunner) evaluateManagedTestGroupsInputs(
 	projectID string,
 	groups []TestGroup,
 	dataPools []storage.ScenarioDataPoolBinding,
-	scenarioBindings []storage.ScenarioDataPoolBinding,
 	poolStore dataPoolPersistence,
 	editable bool,
 ) ([]EffectiveInputsGroup, []EffectiveInputsIssue, error) {
@@ -1654,7 +1648,7 @@ func (tr *TestRunner) evaluateManagedTestGroupsInputs(
 			declaredLiveIn[key] = append(declaredLiveIn[key], group.Name)
 		}
 	}
-	layeredBindings := layeredBindingsForTest(dataPools, scenarioBindings, declaredLiveIn)
+	layeredBindings := layeredBindingsForTest(dataPools, declaredLiveIn)
 	shapes := newDataPoolShapeCache(poolStore)
 	outGroups := make([]EffectiveInputsGroup, 0, len(groups))
 	var issues []EffectiveInputsIssue
@@ -1747,28 +1741,18 @@ func (tr *TestRunner) evaluateManagedTestGroupsInputs(
 // A binding a group's script declared, and no plan entry or run binding
 // overrode, is labelled script; one equal to the scenario's binding of the same
 // name is labelled scenario; any other is the run's.
-func layeredBindingsForTest(dataPools, scenarioBindings []storage.ScenarioDataPoolBinding, declaredLiveIn map[string][]string) []layeredDataBinding {
+// layeredBindingsForTest labels a stored run's bindings: one a script
+// declared (and nothing overrode) is the script's; the rest are the run's.
+// Scenario data bindings are retired, so none is the scenario's.
+func layeredBindingsForTest(dataPools []storage.ScenarioDataPoolBinding, declaredLiveIn map[string][]string) []layeredDataBinding {
 	if len(dataPools) == 0 {
 		return nil
-	}
-	scenarioByAlias := make(map[string]storage.ScenarioDataPoolBinding, len(scenarioBindings))
-	for _, sb := range scenarioBindings {
-		if key := strings.ToLower(strings.TrimSpace(sb.Alias)); key != "" {
-			scenarioByAlias[key] = sb
-		}
 	}
 	out := make([]layeredDataBinding, 0, len(dataPools))
 	for _, b := range dataPools {
 		layer := parameterPatchLayerRun
 		if len(declaredLiveIn[strings.ToLower(strings.TrimSpace(b.Alias))]) > 0 && b.AccessMode == "live" {
 			layer = parameterPatchLayerScript
-		} else if sb, ok := scenarioByAlias[strings.ToLower(strings.TrimSpace(b.Alias))]; ok &&
-			sb.PoolID == b.PoolID &&
-			sb.Scope == b.Scope &&
-			sb.ProjectTableID == b.ProjectTableID &&
-			sb.AccessMode == b.AccessMode &&
-			sb.SelectionStrategy == b.SelectionStrategy {
-			layer = parameterPatchLayerScenario
 		}
 		out = append(out, layeredDataBinding{layer: layer, binding: b})
 	}
@@ -1816,7 +1800,6 @@ func (tr *TestRunner) boundRunInputsSnapshotFromTest(test *ManagedTest) *RunInpu
 		test.ScenarioID,
 		test.Groups,
 		test.DataPools,
-		test.scenarioDataPools,
 	)
 }
 
@@ -1825,14 +1808,12 @@ func (tr *TestRunner) boundRunInputsSnapshotFromParts(
 	scenarioID string,
 	groups []TestGroup,
 	dataPools []storage.ScenarioDataPoolBinding,
-	scenarioDataPools []storage.ScenarioDataPoolBinding,
 ) *RunInputsSnapshot {
 	if len(groups) == 0 || anyGroupScriptMissing(groups) {
 		return nil
 	}
 	normalizedProjectID := normalizeProjectID(projectID)
 	var poolStore dataPoolPersistence
-	scenarioBindings := cloneScenarioDataPoolBindings(scenarioDataPools)
 	if tr != nil {
 		poolStore = tr.dataPoolStore
 	}
@@ -1840,7 +1821,6 @@ func (tr *TestRunner) boundRunInputsSnapshotFromParts(
 		normalizedProjectID,
 		groups,
 		dataPools,
-		scenarioBindings,
 		poolStore,
 		false,
 	)
@@ -1874,7 +1854,6 @@ func runInputsSnapshotFromSnapshot(test *ManagedTest) *RunInputsSnapshot {
 		normalizeProjectID(test.ProjectID),
 		test.Groups,
 		test.DataPools,
-		test.scenarioDataPools,
 		nil,
 		false,
 	)
@@ -1896,7 +1875,6 @@ func runInputsSnapshotFromTestRecord(record *storage.TestRecord, groups []TestGr
 		normalizeProjectID(record.ProjectID),
 		groups,
 		cloneScenarioDataPoolBindings(record.DataPools),
-		nil,
 		nil,
 		false,
 	)
