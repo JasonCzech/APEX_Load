@@ -45185,7 +45185,7 @@ export interface operations {
           "description"?: string;
           "desired_size"?: number;
           "domain_id"?: string;
-          "execution_slot"?: number;
+          "execution_slot"?: (number) | null;
           "execution_target_id"?: string;
           "id"?: string;
           "idle_grace_seconds"?: number;
@@ -78871,20 +78871,12 @@ export interface operations {
     responses: {
       "101": {
         content: {
-          "application/json": {
-            "execution_target_id": string;
-            "generator_id": string;
-            "transport": string;
-          };
+          "application/json": string;
         };
       };
       "2XX": {
         content: {
-          "application/json": {
-            "execution_target_id": string;
-            "generator_id": string;
-            "transport": string;
-          };
+          "application/json": string;
         };
       };
       "400": {
@@ -78910,6 +78902,37 @@ export interface operations {
       "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleGeneratorGatewaySlotConnect": {
+    parameters: {
+      "path": {
+        "slot": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "101": {
+        content: {
+          "application/json": {
+            "execution_target_id": string;
+            "generator_id": string;
+            "transport": string;
+          };
+        };
+      };
+      "2XX": {
+        content: {
+          "application/json": {
+            "execution_target_id": string;
+            "generator_id": string;
+            "transport": string;
+          };
         };
       };
       "default": {
@@ -98173,6 +98196,7 @@ export interface operations {
                 "cpu_user_pct"?: number;
                 "disk_io_time_pct"?: number;
                 "drain_state": string;
+                "execution_slot"?: number;
                 "fleet_pool_id"?: string;
                 "gc_count_delta"?: number;
                 "gc_pause_ms"?: number;
@@ -99423,6 +99447,7 @@ export interface operations {
                 "cpu_user_pct"?: number;
                 "disk_io_time_pct"?: number;
                 "drain_state": string;
+                "execution_slot"?: number;
                 "fleet_pool_id"?: string;
                 "gc_count_delta"?: number;
                 "gc_pause_ms"?: number;
@@ -106439,6 +106464,7 @@ export interface operations {
                   "cpu_user_pct"?: number;
                   "disk_io_time_pct"?: number;
                   "drain_state": string;
+                  "execution_slot"?: number;
                   "fleet_pool_id"?: string;
                   "gc_count_delta"?: number;
                   "gc_pause_ms"?: number;
@@ -107011,6 +107037,7 @@ export interface operations {
                   "cpu_user_pct"?: number;
                   "disk_io_time_pct"?: number;
                   "drain_state": string;
+                  "execution_slot"?: number;
                   "fleet_pool_id"?: string;
                   "gc_count_delta"?: number;
                   "gc_pause_ms"?: number;
@@ -116274,6 +116301,7 @@ export interface operations {
               "cpu_user_pct"?: number;
               "disk_io_time_pct"?: number;
               "drain_state": string;
+              "execution_slot"?: number;
               "fleet_pool_id"?: string;
               "gc_count_delta"?: number;
               "gc_pause_ms"?: number;
@@ -127899,6 +127927,7 @@ export interface operations {
                 "cpu_user_pct"?: number;
                 "disk_io_time_pct"?: number;
                 "drain_state": string;
+                "execution_slot"?: number;
                 "fleet_pool_id"?: string;
                 "gc_count_delta"?: number;
                 "gc_pause_ms"?: number;
@@ -242759,7 +242788,7 @@ export interface operations {
           "description"?: string;
           "desired_size"?: number;
           "domain_id"?: (string) | null;
-          "execution_slot"?: number;
+          "execution_slot"?: (number) | null;
           "execution_target_id"?: (string) | null;
           "id"?: string;
           "idle_grace_seconds"?: (number) | null;
@@ -261139,6 +261168,9 @@ export interface paths {
   };
   "/api/v1/generator-gateway/connect": {
     "get": operations["handleGeneratorGatewayConnect"];
+  };
+  "/api/v1/generator-gateway/slots/{slot}/connect": {
+    "get": operations["handleGeneratorGatewaySlotConnect"];
   };
   "/api/v1/integrations/admin-support/credentials": {
     "put": operations["handlePutAdminSupportCredentials"];

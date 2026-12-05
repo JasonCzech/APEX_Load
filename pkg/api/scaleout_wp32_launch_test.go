@@ -647,7 +647,7 @@ func TestScaleOutWP32SlotSelectionAndControllerCapacityWait(t *testing.T) {
 		t.Fatalf("expected slot 1 when primary saturated, got %+v err=%v", sel, err)
 	}
 
-	// Sequential ExecutionPlan test pins to slot 0, so primary saturation yields ControllerCapacityWait + intended_slot=0.
+	// Sequential ExecutionPlan test is NOT pinned to slot 0 (WP3.6), so primary saturation spills over to slot 1.
 	planRun := &storage.ExecutionPlanRun{
 		ID:        "wp32-seq-plan-run",
 		PlanID:    "wp32-seq-plan",
@@ -664,8 +664,8 @@ func TestScaleOutWP32SlotSelectionAndControllerCapacityWait(t *testing.T) {
 	primary.srv.runner.tests[testA.ID].ExecutionPlan = &TestExecutionPlanLink{PlanID: "wp32-seq-plan", PlanRunID: planRun.ID}
 	primary.srv.runner.mu.Unlock()
 	selSeq, err := primary.srv.runner.selectEligibleSlotForTest(context.Background(), testA.ID, StartTestOptions{}, false)
-	if err != nil || !selSeq.ControllerCapacityWait || selSeq.IntendedSlot != 0 {
-		t.Fatalf("expected ControllerCapacityWait with IntendedSlot=0 for saturated seq plan, got %+v err=%v", selSeq, err)
+	if err != nil || selSeq.ControllerCapacityWait || selSeq.Candidate == nil || selSeq.Candidate.Slot != 1 {
+		t.Fatalf("expected sequential plan to spill over to slot 1 when primary is saturated, got %+v err=%v", selSeq, err)
 	}
 
 	// Parallel test when ALL slots saturated transitions to PENDING with "waiting for controller capacity".

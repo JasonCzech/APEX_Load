@@ -54,6 +54,11 @@ type stopTestPeerCommandRequest struct {
 	Actor  testCreationActor `json:"actor,omitempty"`
 }
 
+type clockObservationPeerCommandRequest struct {
+	TestID      string           `json:"test_id"`
+	Observation ClockObservation `json:"observation"`
+}
+
 func (s *Server) handleInternalReserveRunQuota(w http.ResponseWriter, r *http.Request) {
 	if s == nil || s.runner == nil || !s.runner.isPrimaryExecutionLeader() {
 		writeNotExecutionLeader(w, "", errNotExecutionLeader)
@@ -285,6 +290,27 @@ func (s *Server) handleInternalStopTest(w http.ResponseWriter, r *http.Request) 
 		"ok":      true,
 		"test_id": req.TestID,
 		"mode":    mode,
+	})
+}
+
+func (s *Server) handleInternalRecordClockObservation(w http.ResponseWriter, r *http.Request) {
+	if s == nil || s.runner == nil || !s.runner.isExecutionLeader() {
+		writeNotExecutionLeader(w, "", errNotExecutionLeader)
+		return
+	}
+	var req clockObservationPeerCommandRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	req.TestID = strings.TrimSpace(req.TestID)
+	if req.TestID == "" {
+		writeError(w, http.StatusBadRequest, "test_id is required")
+		return
+	}
+	s.runner.recordClockObservation(req.TestID, req.Observation)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"test_id": req.TestID,
 	})
 }
 

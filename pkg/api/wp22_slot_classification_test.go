@@ -587,14 +587,16 @@ func TestWP22WorkerSlotStartsNoGlobalOrGeneratorLoopsAndReadinessIsRoleAware(t *
 	srv.recoverExecutionLeadership()
 	srv.leadership.reconciling.Store(false)
 
-	// DNS discovery and inventory refresh must both skip on worker slot 1.
+	// DNS discovery was explicitly gated on primary in this fixture (shouldRun=isPrimary),
+	// whereas Phase 3 worker slot 1 refreshes its own slot generator inventory while
+	// still never publishing slot-0's EndpointSlice.
 	disc.runOnce(context.Background())
 	if resolver.lookups.Load() != 0 {
 		t.Fatalf("worker ran DNS discovery lookups = %d, want 0", resolver.lookups.Load())
 	}
 	srv.refreshGeneratorInventory(context.Background())
-	if backend.inventoryCalls.Load() != 0 {
-		t.Fatalf("worker ran SystemInventory refresh calls = %d, want 0", backend.inventoryCalls.Load())
+	if backend.inventoryCalls.Load() != 1 {
+		t.Fatalf("worker SystemInventory refresh calls = %d, want 1", backend.inventoryCalls.Load())
 	}
 	if pub.publishes.Load() != 0 {
 		t.Fatalf("worker published slot-0 EndpointSlice (%d times), want 0", pub.publishes.Load())
@@ -618,9 +620,10 @@ func TestWP22WorkerSlotStartsNoGlobalOrGeneratorLoopsAndReadinessIsRoleAware(t *
 	}
 
 	// Worker readiness must return ready without calling SystemInventory even when backend is distributed.
+	beforeReadiness := backend.inventoryCalls.Load()
 	workerCheck := srv.generatorRPCReadinessWithBackend(context.Background(), backend)
-	if workerCheck.Status != readinessStatusReady || backend.inventoryCalls.Load() != 0 {
-		t.Fatalf("worker readiness = %+v inventoryCalls=%d, want ready & 0 dials", workerCheck, backend.inventoryCalls.Load())
+	if workerCheck.Status != readinessStatusReady || backend.inventoryCalls.Load() != beforeReadiness {
+		t.Fatalf("worker readiness = %+v inventoryCalls=%d (before=%d), want ready & 0 new dials", workerCheck, backend.inventoryCalls.Load(), beforeReadiness)
 	}
 
 	// Saturation must NEVER fail /api/v1/system/readiness.

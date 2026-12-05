@@ -68,6 +68,7 @@ var intentionallyPublicAPIRoutes = map[string]bool{
 	// and, for burst workers, the persisted one-time launch identity before the
 	// WebSocket upgrade. Browser Origins are refused as a separate CSRF guard.
 	"GET /api/v1/generator-gateway/connect":             true,
+	"GET /api/v1/generator-gateway/slots/{slot}/connect": true,
 	"POST /api/v1/integrations/github/webhook":          true,
 	"POST /api/v1/monitoring/collectors/{id}/heartbeat": true,
 }

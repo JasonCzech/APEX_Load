@@ -55,21 +55,49 @@ type slotOwnerTarget struct {
 	SessionProjectID string
 }
 
-type peekedReplaySessionIDKey struct{}
+type (
+	peekedReplaySessionIDKey   struct{}
+	peekedPoolIDKey            struct{}
+	peekedGeneratorTargetKey   struct{}
+)
 
-func withPeekedReplaySessionID(r *http.Request, sessionID string) *http.Request {
+func withPeekedContextValue(r *http.Request, key any, val string) *http.Request {
 	if r == nil {
 		return nil
 	}
-	return r.WithContext(context.WithValue(r.Context(), peekedReplaySessionIDKey{}, strings.TrimSpace(sessionID)))
+	return r.WithContext(context.WithValue(r.Context(), key, strings.TrimSpace(val)))
 }
 
-func peekedReplaySessionIDFromContext(ctx context.Context) (string, bool) {
+func peekedContextString(ctx context.Context, key any) (string, bool) {
 	if ctx == nil {
 		return "", false
 	}
-	v, ok := ctx.Value(peekedReplaySessionIDKey{}).(string)
+	v, ok := ctx.Value(key).(string)
 	return v, ok
+}
+
+func withPeekedReplaySessionID(r *http.Request, sessionID string) *http.Request {
+	return withPeekedContextValue(r, peekedReplaySessionIDKey{}, sessionID)
+}
+
+func peekedReplaySessionIDFromContext(ctx context.Context) (string, bool) {
+	return peekedContextString(ctx, peekedReplaySessionIDKey{})
+}
+
+func withPeekedPoolID(r *http.Request, poolID string) *http.Request {
+	return withPeekedContextValue(r, peekedPoolIDKey{}, poolID)
+}
+
+func peekedPoolIDFromContext(ctx context.Context) (string, bool) {
+	return peekedContextString(ctx, peekedPoolIDKey{})
+}
+
+func withPeekedGeneratorTarget(r *http.Request, target string) *http.Request {
+	return withPeekedContextValue(r, peekedGeneratorTargetKey{}, target)
+}
+
+func peekedGeneratorTargetFromContext(ctx context.Context) (string, bool) {
+	return peekedContextString(ctx, peekedGeneratorTargetKey{})
 }
 
 func writeOwnerSlotMismatchConflict(w http.ResponseWriter, message string) {
@@ -397,6 +425,12 @@ func (s *Server) resolveRouteOwnerTarget(ctx context.Context, r *http.Request, s
 		return s.pickSessionCreateTarget(ctx, isPeer, forceFresh)
 	case routeClassSessionOwner:
 		return s.resolveSessionOwnerTarget(ctx, r, spec, forceFresh)
+	case routeClassGeneratorOwner:
+		slot := s.resolveGeneratorOwnerSlot(ctx, r)
+		return s.resolveTargetForSlot(ctx, slot, false, false, forceFresh)
+	case routeClassPoolOwner:
+		slot := s.resolvePoolOwnerSlot(ctx, r)
+		return s.resolveTargetForSlot(ctx, slot, false, false, forceFresh)
 	case routeClassTestOwner:
 		idOrRef := ""
 		if r != nil {
@@ -780,35 +814,68 @@ func (s *Server) preflightAuthenticateForForward(w http.ResponseWriter, r *http.
 	return true
 }
 
-func peekReplaySessionIDFromBody(w http.ResponseWriter, r *http.Request) (string, bool) {
+func readAndRewindJSONBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	if r == nil || r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
-		return "", true
+		return nil, true
 	}
 	limit := requestMaxBodyBytes(r)
 	if limit > 0 && r.ContentLength > limit {
 		writeError(w, http.StatusRequestEntityTooLarge, "request body exceeds size limit")
-		return "", false
+		return nil, false
 	}
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
 			writeError(w, http.StatusRequestEntityTooLarge, "request body exceeds size limit")
-			return "", false
+			return nil, false
 		}
 		writeError(w, http.StatusBadRequest, "failed to read request body")
-		return "", false
+		return nil, false
 	}
 	_ = r.Body.Close()
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	r.GetBody = func() (io.ReadCloser, error) {
 		return io.NopCloser(bytes.NewReader(raw)), nil
 	}
+	return raw, true
+}
+
+func peekReplaySessionIDFromBody(w http.ResponseWriter, r *http.Request) (string, bool) {
+	raw, ok := readAndRewindJSONBody(w, r)
+	if !ok || len(raw) == 0 {
+		return "", ok
+	}
 	var payload struct {
 		ReplaySessionID string `json:"replay_session_id"`
 	}
 	_ = json.Unmarshal(raw, &payload)
 	return strings.TrimSpace(payload.ReplaySessionID), true
+}
+
+func peekPoolIDFromBody(w http.ResponseWriter, r *http.Request) (string, bool) {
+	raw, ok := readAndRewindJSONBody(w, r)
+	if !ok || len(raw) == 0 {
+		return "", ok
+	}
+	var payload struct {
+		FleetPoolID string `json:"fleet_pool_id"`
+	}
+	_ = json.Unmarshal(raw, &payload)
+	return strings.TrimSpace(payload.FleetPoolID), true
+}
+
+func peekGeneratorTargetFromBody(w http.ResponseWriter, r *http.Request) (string, bool) {
+	raw, ok := readAndRewindJSONBody(w, r)
+	if !ok || len(raw) == 0 {
+		return "", ok
+	}
+	var payload struct {
+		GeneratorID string `json:"generator_id"`
+		Target      string `json:"target"`
+	}
+	_ = json.Unmarshal(raw, &payload)
+	return firstNonEmpty(strings.TrimSpace(payload.GeneratorID), strings.TrimSpace(payload.Target)), true
 }
 
 func isWebSocketUpgradeRequest(r *http.Request) bool {
@@ -1193,6 +1260,26 @@ func (s *Server) withOwnerRouting(pattern string, next http.Handler) http.Handle
 			}
 			r = withPeekedReplaySessionID(r, sessionID)
 		}
+		if spec.PeeksPoolID {
+			if !s.preflightAuthenticateForForward(w, r, spec) {
+				return
+			}
+			poolID, ok := peekPoolIDFromBody(w, r)
+			if !ok {
+				return
+			}
+			r = withPeekedPoolID(r, poolID)
+		}
+		if spec.PeeksGeneratorTarget {
+			if !s.preflightAuthenticateForForward(w, r, spec) {
+				return
+			}
+			genTarget, ok := peekGeneratorTargetFromBody(w, r)
+			if !ok {
+				return
+			}
+			r = withPeekedGeneratorTarget(r, genTarget)
+		}
 
 		preAttemptHeaders := w.Header().Clone()
 		resolveAndExecute := func(target slotOwnerTarget, forceLocalDirect bool) (mismatch bool, done bool) {
@@ -1318,6 +1405,10 @@ func (s *Server) handleInternalPeerCommand(w http.ResponseWriter, r *http.Reques
 		s.handleInternalGrantWake(w, r)
 	case "slot-inventory":
 		s.handleInternalSlotInventory(w, r)
+	case "drop-pool-targets":
+		s.handleInternalDropPoolTargets(w, r)
+	case "record-clock-observation":
+		s.handleInternalRecordClockObservation(w, r)
 	default:
 		writeError(w, http.StatusNotFound, "unknown internal peer command")
 	}

@@ -436,6 +436,10 @@ func (s *Server) handleCreateExecutionTarget(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := s.validateCandidateSlotTargetDisjointness(target.ExecutionSlot, parseStaticExecutionTargetAddresses(target), "", target.ID); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	if err := store.CreateExecutionTarget(target); err != nil {
 		writeComputeConnectionError(w, err)
 		return
@@ -493,6 +497,7 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
+	oldSlot := target.ExecutionSlot
 	var req ExecutionTargetRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid execution target payload")
@@ -507,6 +512,16 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	applyExecutionTargetRequest(target, req)
+	if target.ExecutionSlot != oldSlot {
+		if pools, listErr := store.ListFleetPoolsForExecutionTarget(target.ID); listErr == nil {
+			for _, pool := range pools {
+				if pool != nil && pool.ExecutionSlot != target.ExecutionSlot {
+					writeError(w, http.StatusConflict, fmt.Sprintf("execution target %q is bound to fleet pool %q on slot %d; rebind the fleet pool instead", target.Name, pool.Name, pool.ExecutionSlot))
+					return
+				}
+			}
+		}
+	}
 	if req.EnrollmentToken != nil {
 		expiresAt := time.Time{}
 		if req.EnrollmentTokenExpiresAt != nil {
@@ -523,6 +538,10 @@ func (s *Server) handleUpdateExecutionTarget(w http.ResponseWriter, r *http.Requ
 	target.Capabilities = configuredTargetCapabilities(target)
 	if err := target.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.validateCandidateSlotTargetDisjointness(target.ExecutionSlot, parseStaticExecutionTargetAddresses(target), "", target.ID); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
 	updated, err := store.UpdateExecutionTargetIfUnchanged(target, req.UpdatedAt)

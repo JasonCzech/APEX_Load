@@ -331,6 +331,7 @@ func (s *scenarioScheduler) RunDueSchedules() (runErr error) {
 			return fmt.Errorf("refresh scheduler content before schedule sweep: %w", err)
 		}
 	}
+	s.runner.refreshTestsForHARead()
 	if !s.runner.executionLeaseTermCurrent(leaseTerm) {
 		return errNotExecutionLeader
 	}

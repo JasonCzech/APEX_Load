@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/subtle"
 	"encoding/base64"
@@ -538,11 +539,36 @@ func (s *Server) handleRunMonitorSamples(w http.ResponseWriter, r *http.Request)
 // recordCollectorClock archives the collector's measured offset for the run
 // from the timing its points carry.
 func (s *Server) recordCollectorClock(runID, collectorID string, points []analysis.MetricPoint, now time.Time) {
+	if s == nil || s.runner == nil {
+		return
+	}
 	for _, p := range points {
 		if t := p.Timing; t != nil && t.OffsetStatus == analysis.OffsetMeasured && t.ClockOffsetMs != nil && t.ClockUncertaintyMs != nil {
 			uncertainty := time.Duration(*t.ClockUncertaintyMs * float64(time.Millisecond))
 			estimate := analysis.ClockEstimate{Offset: time.Duration(*t.ClockOffsetMs * float64(time.Millisecond)), RoundTrip: 2 * uncertainty, Uncertainty: uncertainty}
-			s.runner.recordClockObservation(runID, newClockObservation(collectorID, "", analysis.ClockSourceCollector, estimate, now))
+			obs := newClockObservation(collectorID, "", analysis.ClockSourceCollector, estimate, now)
+			if s.scaleOutEnabled && s.runner.peerCommandCaller != nil {
+				s.runner.mu.RLock()
+				resolvedID := s.runner.resolveRefKeyLocked(runID)
+				localTest := s.runner.tests[resolvedID]
+				localOwned := localTest != nil && localTest.executionSlot == s.runner.runnerExecutionSlot() && managedTestEffectivePlacementState(localTest) == "in_window"
+				s.runner.mu.RUnlock()
+				if !localOwned && s.store != nil {
+					if rec, err := s.store.GetTest(resolvedID); err == nil && rec != nil {
+						if strings.EqualFold(strings.TrimSpace(rec.PlacementState), "in_window") && rec.ExecutionSlot >= 0 && rec.ExecutionSlot != s.runner.runnerExecutionSlot() {
+							ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+							var resp map[string]any
+							_, _ = s.runner.peerCommandCaller(ctx, rec.ExecutionSlot, "record-clock-observation", clockObservationPeerCommandRequest{
+								TestID:      rec.ID,
+								Observation: obs,
+							}, &resp, internalCommandMaxBodyBytes)
+							cancel()
+							return
+						}
+					}
+				}
+			}
+			s.runner.recordClockObservation(runID, obs)
 			return
 		}
 	}

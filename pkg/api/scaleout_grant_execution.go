@@ -67,12 +67,13 @@ type grantWakeRequest struct {
 }
 
 type slotInventoryResponse struct {
-	ExecutionSlot     int                       `json:"execution_slot"`
-	Admitted          bool                      `json:"admitted"`
-	LeaseOwnerID      string                    `json:"lease_owner_id,omitempty"`
-	LeaseGeneration   uint64                    `json:"lease_generation,omitempty"`
-	NoUsableGenerator bool                      `json:"no_usable_generator,omitempty"`
-	Inventory         []GeneratorInventoryEntry `json:"inventory,omitempty"`
+	ExecutionSlot       int                       `json:"execution_slot"`
+	Admitted            bool                      `json:"admitted"`
+	LeaseOwnerID        string                    `json:"lease_owner_id,omitempty"`
+	LeaseGeneration     uint64                    `json:"lease_generation,omitempty"`
+	NoUsableGenerator   bool                      `json:"no_usable_generator,omitempty"`
+	CapacitySweepActive bool                      `json:"capacity_sweep_active,omitempty"`
+	Inventory           []GeneratorInventoryEntry `json:"inventory,omitempty"`
 }
 
 type remoteGrantAdmissionUnavailableError struct {
@@ -912,13 +913,18 @@ func (s *Server) handleInternalSlotInventory(w http.ResponseWriter, r *http.Requ
 	}
 	entries, _ := s.runner.cachedGeneratorInventorySnapshot()
 	noUsable := s.runner.startGeneratorAvailabilityError() != nil
+	sweepActive := s.capacitySweep.pendingCount() > 0
+	if !sweepActive && !admitted && s.leadership != nil && s.leadership.IsLeader() {
+		sweepActive = true
+	}
 	writeJSON(w, http.StatusOK, slotInventoryResponse{
-		ExecutionSlot:     s.runner.runnerExecutionSlot(),
-		Admitted:          admitted,
-		LeaseOwnerID:      ownerID,
-		LeaseGeneration:   gen,
-		NoUsableGenerator: noUsable,
-		Inventory:         cloneGeneratorInventoryEntries(entries),
+		ExecutionSlot:       s.runner.runnerExecutionSlot(),
+		Admitted:            admitted,
+		LeaseOwnerID:        ownerID,
+		LeaseGeneration:     gen,
+		NoUsableGenerator:   noUsable,
+		CapacitySweepActive: sweepActive,
+		Inventory:           cloneGeneratorInventoryEntries(entries),
 	})
 }
 

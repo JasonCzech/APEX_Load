@@ -10,6 +10,8 @@ const (
 	routeClassTestOwner
 	routeClassSessionCreate
 	routeClassSessionOwner
+	routeClassGeneratorOwner
+	routeClassPoolOwner
 )
 
 func (c routeClass) String() string {
@@ -24,6 +26,10 @@ func (c routeClass) String() string {
 		return "session_create"
 	case routeClassSessionOwner:
 		return "session_owner"
+	case routeClassGeneratorOwner:
+		return "generator_owner"
+	case routeClassPoolOwner:
+		return "pool_owner"
 	default:
 		return "unknown"
 	}
@@ -56,6 +62,8 @@ type routeClassSpec struct {
 	RetainedReadLocalFallback    bool
 	UsesCIRunID                  bool
 	PeeksReplaySessionID         bool
+	PeeksGeneratorTarget         bool
+	PeeksPoolID                  bool
 	RequiresCollectorToken       bool
 	DirectFanoutIfHealthy        bool
 }
@@ -65,7 +73,6 @@ var routeClassificationTable = map[string]routeClassSpec{
 	"DELETE /api/v1/capacity/timeslots/{id}":                      {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"DELETE /api/v1/execution-plans/{id}":                         {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"DELETE /api/v1/execution-plans/{id}/schedules/{schedule_id}": {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
-	"DELETE /api/v1/fleet/generators/{id}":                        {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"DELETE /api/v1/fleet/pools/{id}":                             {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"DELETE /api/v1/projects/{id}":                                {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"DELETE /api/v1/projects/{id}/monitoring/elk-connections/{connection_id}/inspections/{operation_id}": {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
@@ -85,7 +92,6 @@ var routeClassificationTable = map[string]routeClassSpec{
 	"GET /api/v1/fleet/load-zones":                                                                    {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"GET /api/v1/fleet/pools/{id}/allocation/preflight":                                               {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"GET /api/v1/fleet/provisioner":                                                                   {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
-	"GET /api/v1/generator-gateway/connect":                                                           {Class: routeClassPrimary, AuthProfile: routeAuthPublic},
 	"GET /api/v1/projects/{id}/live-tables":                                                           {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"GET /api/v1/projects/{id}/live-tables/{tableID}":                                                 {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"GET /api/v1/projects/{id}/live-tables/{tableID}/export":                                          {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
@@ -102,9 +108,7 @@ var routeClassificationTable = map[string]routeClassSpec{
 	"GET /api/v1/system/services":                                                                     {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"GET /api/v1/tests/{id}/preparation":                                                              {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"PATCH /api/v1/fleet/alerts/{id}/ack":                                                             {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
-	"PATCH /api/v1/fleet/generators/{id}":                                                             {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"PATCH /api/v1/recorder/{id}/requests/{seq}":                                                      {Class: routeClassPrimary, AuthProfile: routeAuthSpecialized},
-	"PATCH /api/v1/system/generators/drain":                                                           {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/archives/retention/apply":                                                           {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/browser-recorder/install":                                                           {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/capacity/timeslots":                                                                 {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
@@ -121,14 +125,7 @@ var routeClassificationTable = map[string]routeClassSpec{
 	"POST /api/v1/execution-plans/{id}/schedules":                                                     {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/execution-plans/{id}/schedules/preview":                                             {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/execution-plans/{id}/schedules/{schedule_id}/occurrences/{occurrence_id}/resolve":   {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
-	"POST /api/v1/fleet/generators/{id}/cordon":                                                       {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
-	"POST /api/v1/fleet/generators/{id}/drain":                                                        {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
-	"POST /api/v1/fleet/generators/{id}/evacuate":                                                     {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
-	"POST /api/v1/fleet/generators/{id}/uncordon":                                                     {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/fleet/pools":                                                                        {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
-	"POST /api/v1/fleet/provision-requests":                                                           {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
-	"POST /api/v1/fleet/provision-requests/{id}/cancel":                                               {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
-	"POST /api/v1/fleet/provision-requests/{id}/retry":                                                {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/projects/{id}/live-tables":                                                          {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/projects/{id}/live-tables/{tableID}/lifecycle":                                      {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/projects/{id}/live-tables/{tableID}/mutations":                                      {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
@@ -171,9 +168,25 @@ var routeClassificationTable = map[string]routeClassSpec{
 	"PUT /api/v1/system/deployment-targets/{id}":                                                      {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"PUT /api/v1/system/execution-targets/{id}":                                                       {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 
+	// --- routeClassGeneratorOwner ---
+	"DELETE /api/v1/fleet/generators/{id}":         {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric},
+	"PATCH /api/v1/fleet/generators/{id}":          {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric},
+	"PATCH /api/v1/system/generators/drain":        {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric, PeeksGeneratorTarget: true},
+	"POST /api/v1/fleet/generators/{id}/cordon":    {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric},
+	"POST /api/v1/fleet/generators/{id}/drain":     {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric},
+	"POST /api/v1/fleet/generators/{id}/evacuate":  {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric},
+	"POST /api/v1/fleet/generators/{id}/uncordon":  {Class: routeClassGeneratorOwner, AuthProfile: routeAuthGeneric},
+
+	// --- routeClassPoolOwner ---
+	"POST /api/v1/fleet/provision-requests":              {Class: routeClassPoolOwner, AuthProfile: routeAuthGeneric, PeeksPoolID: true},
+	"POST /api/v1/fleet/provision-requests/{id}/cancel":  {Class: routeClassPoolOwner, AuthProfile: routeAuthGeneric},
+	"POST /api/v1/fleet/provision-requests/{id}/retry":   {Class: routeClassPoolOwner, AuthProfile: routeAuthGeneric},
+
 	// --- routeClassTestOwner ---
 	"DELETE /api/v1/tests/{id}":                                {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPrimaryOnly},
-	"DELETE /api/v1/tests/{id}/notes/{note_id}":                {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric},
+	"DELETE /api/v1/tests/{id}/notes/{note_id}":                {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPrimaryOnly},
+	"GET /api/v1/ci/runs/{id}":                                 {Class: routeClassTestOwner, AuthProfile: routeAuthCI, TerminalPolicy: terminalTestPreferSlotFallbackLocal, UsesCIRunID: true},
+	"GET /api/v1/tests/{id}":                                   {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackLocal},
 	"GET /api/v1/tests/{id}/errors/evidence":                   {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackLocal},
 	"GET /api/v1/tests/{id}/groups/{group}/parameters":         {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestLocalDurable},
 	"GET /api/v1/tests/{id}/groups/{group}/runtime-settings":   {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestLocalDurable},
@@ -189,7 +202,7 @@ var routeClassificationTable = map[string]routeClassSpec{
 	"PATCH /api/v1/tests/{id}/goal-targets":                    {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},
 	"PATCH /api/v1/tests/{id}/groups/{group}/runtime-settings": {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},
 	"PATCH /api/v1/tests/{id}/move":                            {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPrimaryOnly},
-	"PATCH /api/v1/tests/{id}/notes/{note_id}":                 {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric},
+	"PATCH /api/v1/tests/{id}/notes/{note_id}":                 {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPrimaryOnly},
 	"PATCH /api/v1/tests/{id}/runtime-adjustments":             {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},
 	"PATCH /api/v1/tests/{id}/vusers":                          {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},
 	"POST /api/v1/ci/runs/{id}/abort":                          {Class: routeClassTestOwner, AuthProfile: routeAuthCI, TerminalPolicy: terminalTestPreferSlotFallbackPrimary, UsesCIRunID: true},
@@ -197,7 +210,7 @@ var routeClassificationTable = map[string]routeClassSpec{
 	"POST /api/v1/tests/{id}/interrupted-stop/resolve":         {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},
 	"POST /api/v1/tests/{id}/live-tables/{tableID}/finalize":   {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},
 	"POST /api/v1/tests/{id}/native-series":                    {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestLocalDurable},
-	"POST /api/v1/tests/{id}/notes":                            {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric},
+	"POST /api/v1/tests/{id}/notes":                            {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPrimaryOnly},
 	"POST /api/v1/tests/{id}/pause":                            {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},
 	"POST /api/v1/tests/{id}/resume":                           {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},
 	"POST /api/v1/tests/{id}/runtime-adjustments/preview":      {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackPrimary},
@@ -370,7 +383,6 @@ var routeClassificationAnySet = map[string]bool{
 	"GET /api/v1/auth/users/{id}":                                                  true,
 	"GET /api/v1/capacity/timeslots":                                               true,
 	"GET /api/v1/capacity/timeslots/{id}":                                          true,
-	"GET /api/v1/ci/runs/{id}":                                                     true,
 	"GET /api/v1/ci/runs/{id}/agent-brief":                                         true,
 	"GET /api/v1/correlation-rulesets":                                             true,
 	"GET /api/v1/correlation-rulesets/{id}":                                        true,
@@ -383,6 +395,8 @@ var routeClassificationAnySet = map[string]bool{
 	"GET /api/v1/docs/endpoint-catalog":                                            true,
 	"GET /api/v1/docs/swagger.yaml":                                                true,
 	"GET /api/v1/domains":                                                          true,
+	"GET /api/v1/generator-gateway/connect":                                        true,
+	"GET /api/v1/generator-gateway/slots/{slot}/connect":                           true,
 	"GET /api/v1/domains/{id}":                                                     true,
 	"GET /api/v1/domains/{id}/application-repository":                              true,
 	"GET /api/v1/domains/{id}/application-repository/categories":                   true,
@@ -578,7 +592,6 @@ var routeClassificationAnySet = map[string]bool{
 	"GET /api/v1/system/usage/snapshots":                                                                    true,
 	"GET /api/v1/system/version":                                                                            true,
 	"GET /api/v1/tests":                                                                                     true,
-	"GET /api/v1/tests/{id}":                                                                                true,
 	"GET /api/v1/tests/{id}/analysis/annotations":                                                           true,
 	"GET /api/v1/tests/{id}/archive":                                                                        true,
 	"GET /api/v1/tests/{id}/archive/agent-brief":                                                            true,

@@ -92,6 +92,11 @@ func (s *Server) recoverExecutionLeadership() {
 // runExecutionRecoverySteps is the durable recovery a new leader completes
 // before admission.
 func (s *Server) runExecutionRecoverySteps() error {
+	if s.scaleOutEnabled && s.runner != nil {
+		if err := s.bindAndValidateSlotGeneratorTargets(s.runner.runnerExecutionSlot()); err != nil {
+			return err
+		}
+	}
 	if err := s.reloadGeneratorDrainStatesOnLeadershipAcquire(); err != nil {
 		return fmt.Errorf("generator drain-state refresh: %w", err)
 	}

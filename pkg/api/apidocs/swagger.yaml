@@ -77087,6 +77087,7 @@ paths:
                 execution_slot:
                   type: integer
                   format: int64
+                  nullable: true
                 execution_target_id:
                   type: string
                 id:
@@ -77512,6 +77513,7 @@ paths:
                 execution_slot:
                   type: integer
                   format: int64
+                  nullable: true
                 execution_target_id:
                   type: string
                   nullable: true
@@ -78664,37 +78666,13 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                description: Upgrades an authenticated generator-originated WebSocket to the reverse gRPC transport.
-                properties:
-                  execution_target_id:
-                    type: string
-                  generator_id:
-                    type: string
-                  transport:
-                    type: string
-                required:
-                  - execution_target_id
-                  - generator_id
-                  - transport
+                type: string
         "101":
           description: Switching Protocols
           content:
             application/json:
               schema:
-                type: object
-                description: Upgrades an authenticated generator-originated WebSocket to the reverse gRPC transport.
-                properties:
-                  execution_target_id:
-                    type: string
-                  generator_id:
-                    type: string
-                  transport:
-                    type: string
-                required:
-                  - execution_target_id
-                  - generator_id
-                  - transport
+                type: string
         "400":
           description: Bad Request
           content:
@@ -78734,6 +78712,61 @@ paths:
       tags:
         - Generator Gateway
       x-handler: handleGeneratorGatewayConnect
+  /api/v1/generator-gateway/slots/{slot}/connect:
+    get:
+      summary: Generator Gateway Slot Connect
+      description: '**Access Control:** Public (no authentication required)'
+      operationId: handleGeneratorGatewaySlotConnect
+      responses:
+        2XX:
+          description: Successful response; exact status is selected by the handler.
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Upgrades an authenticated generator-originated WebSocket for a specific controller slot to the reverse gRPC transport.
+                properties:
+                  execution_target_id:
+                    type: string
+                  generator_id:
+                    type: string
+                  transport:
+                    type: string
+                required:
+                  - execution_target_id
+                  - generator_id
+                  - transport
+        "101":
+          description: Switching Protocols
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Upgrades an authenticated generator-originated WebSocket for a specific controller slot to the reverse gRPC transport.
+                properties:
+                  execution_target_id:
+                    type: string
+                  generator_id:
+                    type: string
+                  transport:
+                    type: string
+                required:
+                  - execution_target_id
+                  - generator_id
+                  - transport
+        default:
+          description: Additional handler-defined response.
+      x-roles: Public (no authentication required)
+      security: []
+      parameters:
+        - name: slot
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Generator Gateway
+      x-handler: handleGeneratorGatewaySlotConnect
   /api/v1/integrations/admin-support/credentials:
     delete:
       summary: Delete Admin Support Credentials
@@ -468659,6 +468692,9 @@ paths:
                           format: double
                         drain_state:
                           type: string
+                        execution_slot:
+                          type: integer
+                          format: int64
                         fleet_pool_id:
                           type: string
                         gc_count_delta:
@@ -531359,6 +531395,9 @@ paths:
                               format: double
                             drain_state:
                               type: string
+                            execution_slot:
+                              type: integer
+                              format: int64
                             fleet_pool_id:
                               type: string
                             gc_count_delta:
@@ -535082,6 +535121,9 @@ paths:
                               format: double
                             drain_state:
                               type: string
+                            execution_slot:
+                              type: integer
+                              format: int64
                             fleet_pool_id:
                               type: string
                             gc_count_delta:
@@ -558961,6 +559003,9 @@ paths:
                                   format: double
                                 drain_state:
                                   type: string
+                                execution_slot:
+                                  type: integer
+                                  format: int64
                                 fleet_pool_id:
                                   type: string
                                 gc_count_delta:
@@ -560788,6 +560833,9 @@ paths:
                                   format: double
                                 drain_state:
                                   type: string
+                                execution_slot:
+                                  type: integer
+                                  format: int64
                                 fleet_pool_id:
                                   type: string
                                 gc_count_delta:
@@ -669163,6 +669211,9 @@ paths:
                               format: double
                             drain_state:
                               type: string
+                            execution_slot:
+                              type: integer
+                              format: int64
                             fleet_pool_id:
                               type: string
                             gc_count_delta:

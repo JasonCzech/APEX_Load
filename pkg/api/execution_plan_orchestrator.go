@@ -1378,6 +1378,67 @@ func (tr *TestRunner) advanceExecutionPlanForTest(test *ManagedTest, terminalSta
 	return tr.advanceExecutionPlanForTestWithTerm(test, terminalStatus, leaseTerm)
 }
 
+// reconcileSequentialExecutionPlansFromStore polls active sequential execution
+// plan entries whose test ran on another slot (scale-out worker) and reached a
+// terminal state durably, advancing the sequential run on Primary.
+func (tr *TestRunner) reconcileSequentialExecutionPlansFromStore() {
+	if tr == nil || !tr.scaleOutEnabled || !tr.isPrimaryExecutionLeader() || tr.testStore == nil {
+		return
+	}
+	type candidate struct {
+		testID    string
+		leaseTerm executionLeaseTerm
+	}
+	tr.seqMu.Lock()
+	var candidates []candidate
+	for _, st := range tr.seqPlanRuns {
+		if st == nil || st.status != "running" || st.cursor < 0 || st.cursor >= len(st.statuses) {
+			continue
+		}
+		entry := st.statuses[st.cursor]
+		testID := strings.TrimSpace(entry.TestID)
+		if testID == "" || !strings.EqualFold(entry.Status, "running") {
+			continue
+		}
+		if !tr.executionLeaseTermCurrent(st.leaseTerm) {
+			continue
+		}
+		candidates = append(candidates, candidate{
+			testID:    testID,
+			leaseTerm: st.leaseTerm,
+		})
+	}
+	tr.seqMu.Unlock()
+	ownSlot := tr.runnerExecutionSlot()
+	for _, item := range candidates {
+		rec, err := tr.testStore.GetTest(item.testID)
+		if err != nil || rec == nil || !isTerminalTestStatus(rec.Status) {
+			continue
+		}
+		// Slot-0 runs advance synchronously via their own onTerminalTransition hook;
+		// only advance remote worker-slot tests here (unless already stuck terminal).
+		if rec.ExecutionSlot == ownSlot && rec.ExecutionSlot == 0 {
+			tr.mu.RLock()
+			localTest := tr.tests[item.testID]
+			localActive := localTest != nil && localTest.executionCtx != nil
+			tr.mu.RUnlock()
+			if localActive {
+				continue
+			}
+		}
+		tr.refreshTestProjectionFromStore(item.testID)
+		tr.mu.RLock()
+		test := tr.tests[item.testID]
+		tr.mu.RUnlock()
+		if test == nil {
+			test = &ManagedTest{ID: rec.ID, Status: rec.Status, Error: rec.Error}
+		}
+		if advErr := tr.advanceExecutionPlanForTestWithTerm(test, rec.Status, item.leaseTerm); advErr != nil && !errors.Is(advErr, errNotExecutionLeader) {
+			slog.Warn("sequential execution-plan cross-slot advancement failed", "test_id", item.testID, "error", advErr)
+		}
+	}
+}
+
 func (tr *TestRunner) setTerminalObserver(observer func(string)) {
 	tr.terminalObserverMu.Lock()
 	tr.terminalObserver = observer
@@ -1422,6 +1483,10 @@ func (tr *TestRunner) advanceExecutionPlanForTestWithTerm(test *ManagedTest, ter
 			tr.seqMu.Unlock()
 			return nil
 		}
+	}
+	if !strings.EqualFold(st.statuses[idx].Status, "running") {
+		tr.seqMu.Unlock()
+		return nil
 	}
 	previousStatus := st.status
 	previousEntries := append([]storage.ExecutionPlanRunEntry(nil), st.statuses...)

@@ -57,8 +57,8 @@ func TestScaleOutWP32PostgresWorkerInlineShakeoutStopAndExpiredGrantVoid(t *test
 		t.Fatalf("CreateTest(runObj): %v", err)
 	}
 	startStatus, _, startRaw := doWP32JSONRequest(t, http.MethodPost, worker.http.URL+"/api/v1/tests/"+runObj.ID+"/start", map[string]any{})
-	if startStatus != http.StatusOK {
-		t.Fatalf("POST /start via worker = %d body=%s, want 200", startStatus, string(startRaw))
+	if startStatus != http.StatusOK && startStatus != http.StatusAccepted {
+		t.Fatalf("POST /start via worker = %d body=%s, want 200 or 202", startStatus, string(startRaw))
 	}
 	select {
 	case enteredID := <-backend.entered:

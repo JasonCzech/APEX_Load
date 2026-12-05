@@ -35,7 +35,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/dynatrace_ingestion.go` | `executionLeaseName` | `slot` | Per-run Dynatrace metric ingestion fenced by owning slot. |
 | `pkg/api/dynatrace_native.go` | `executionLeaseName`, `isPrimaryExecutionLeader` | `primary` | Global Dynatrace inspection / config check on slot 0. |
 | `pkg/api/dynatrace_trace_correlation.go` | `executionLeaseName` | `slot` | Per-run Dynatrace trace correlation fenced by owning slot. |
-| `pkg/api/elastic_cleanup.go` | `executionLeaseName`, `isPrimaryExecutionLeader` | `primary` | Global Elastic inspection cleanup on slot 0. |
+| `pkg/api/elastic_cleanup.go` | `executionLeaseName`, `isExecutionLeader`, `isPrimaryExecutionLeader` | `slot-local` / `primary` | Slot-scoped direct Elastic continuation cleanup per admitted slot leader; global inspection cleanup on primary slot 0. |
 | `pkg/api/elastic_inspections.go` | `isPrimaryExecutionLeader` | `primary` | Elastic telemetry connection inspection on slot 0. |
 | `pkg/api/elastic_monitoring.go` | `executionLeaseName` | `slot` | Per-run Elastic monitoring loop fenced by owning slot. |
 | `pkg/api/entra_graph.go` | `executionLeaseName` | `primary` | Global Entra Graph group membership refresh fenced on slot 0 (`runnerExecutionSlot() == 0` guard in loop). |
@@ -90,7 +90,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/preparation.go` | `isPrimaryExecutionLeader`, `requireExecutionLeader` | `primary` | Prepared starts require slot `0` (`A4`/`Q4`). |
 | `pkg/api/prometheus_connections_inspections.go` | `isPrimaryExecutionLeader` | `primary` | Prometheus connection inspection on slot 0. |
 | `pkg/api/provider_monitor_data.go` | `executionLeaseName` | `slot` | Per-run provider monitor persistence fenced by owning slot. |
-| `pkg/api/provider_monitor_scheduler.go` | `isPrimaryExecutionLeader` | `primary` | Provider monitor scheduler on slot 0. |
+| `pkg/api/provider_monitor_scheduler.go` | `isExecutionLeader`, `isPrimaryExecutionLeader` | `slot-local` / `primary` | Per-slot direct run-monitor polling per admitted slot leader; global provider inspection recovery and AppDynamics retirement on primary slot 0. |
 | `pkg/api/rca_auto_admission.go` | `isPrimaryExecutionLeader` | `primary` | Automatic RCA job admission on slot 0. |
 | `pkg/api/recordbridge_conversion.go` | `requireExecutionLeader` | `session` | Recorder conversion port gated by active slot leadership. |
 | `pkg/api/refkeys.go` | `isPrimaryExecutionLeader` | `primary` | Boot-time durable test ref-key backfill restricted to Primary slot 0 (`WP3.1`). |
@@ -137,3 +137,10 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/storage/storage.go` | `ExecutionLeaseName` | `infra` | Transition option field definitions. |
 | `pkg/storage/test_pending_transition.go` | `ExecutionLeaseName` | `infra` | Pending transition checks parameter `ExecutionLeaseName` matches row's slot. |
 | `pkg/storage/test_shakeout_transition.go` | `ExecutionLeaseName` | `infra` | Shakeout transition checks parameter `ExecutionLeaseName` matches row's slot. |
+| `pkg/api/distributed_epoch.go` | `holdsExecutionLeadership` | `slot-local` | Epoch keeper maintains generator epoch claims for whichever slot holds leadership once targets are bound. |
+| `pkg/api/fleet_autoscaling.go` | `leadership.IsAdmitted`, `runnerExecutionSlot` | `slot-local` | Standby emits no fleet autoscaling metrics; admitted slot holder emits its own `<fleet>` or `<fleet>-slot-<N>` signals without triggering non-leader-route HA classification on `/metrics`. |
+| `pkg/api/generator_scale_limits.go` | `isExecutionLeader` | `slot-local` | Resolves Kubernetes StatefulSet scaling limits for the active controller's slot (`apexload-generator` vs `apexload-generator-slot-<N>`). |
+| `pkg/api/scaleout_commands.go` | `isPrimaryExecutionLeader` | `primary-only` | Primary handles internal `reserve-run-quota`, `release-run-quota`, and pending queue promotion wakes (`promotion-wake`). |
+| `pkg/api/scaleout_generator_targets.go` | `holdsExecutionLeadership`, `isExecutionLeader` | `slot-local` | Validates and binds per-slot generator targets, checks generator-owner slot routing, and handles `drop-pool-targets`. |
+| `pkg/api/scaleout_grant_execution.go` | `isPrimaryExecutionLeader`, `holdsExecutionLeadership`, `executionLeaseName` | `slot-local` / `primary-only` | Primary issues and sweeps remote start grants and voiding; active slots pick up and execute grants for their own slot. |
+| `pkg/api/scaleout_placement.go` | `isPrimaryExecutionLeader` | `primary-only` | Primary selects candidate accepting slots and evaluates placement constraints when admitting or queueing tests. |

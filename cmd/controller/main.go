@@ -186,6 +186,10 @@ func runController() (runErr error) {
 	if err != nil {
 		return fmt.Errorf("configure active controller endpoint routing: %w", err)
 	}
+	activeEndpointPublisherFactory, err := activeEndpointPublisherFactoryFromEnv(haLeaderElection, scaleOutConfig.Enabled, addr)
+	if err != nil {
+		return fmt.Errorf("configure slot controller endpoint routing: %w", err)
+	}
 	importAssetDir, err := importAssetDirFromEnv()
 	if err != nil {
 		return err
@@ -216,8 +220,9 @@ func runController() (runErr error) {
 		ScaleOutPeerKeyFile:          scaleOutConfig.PeerKeyFile,
 		ScaleOutPeerScheme:           scaleOutConfig.PeerScheme,
 		ScaleOutPeerCAFile:           scaleOutConfig.PeerCAFile,
-		ActiveEndpointPublisher:      activeEndpointPublisher,
-		TracingStatus:                tracingRuntime.Status(),
+		ActiveEndpointPublisher:        activeEndpointPublisher,
+		ActiveEndpointPublisherFactory: activeEndpointPublisherFactory,
+		TracingStatus:                  tracingRuntime.Status(),
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -647,6 +652,35 @@ func importAssetDirFromEnv() (string, error) {
 }
 
 func activeEndpointPublisherFromEnv(haEnabled bool, bindAddr string) (api.ExecutionEndpointPublisher, error) {
+	return activeEndpointPublisherForSlotFromEnv(haEnabled, bindAddr, 0)
+}
+
+func activeEndpointPublisherFactoryFromEnv(haEnabled, scaleOutEnabled bool, bindAddr string) (func(int) api.ExecutionEndpointPublisher, error) {
+	if !scaleOutEnabled {
+		return nil, nil
+	}
+	sliceName := strings.TrimSpace(os.Getenv("APEXLOAD_ACTIVE_ENDPOINT_SLICE"))
+	if sliceName == "" {
+		return nil, nil
+	}
+	slot0Pub, err := activeEndpointPublisherForSlotFromEnv(haEnabled, bindAddr, 0)
+	if err != nil {
+		return nil, err
+	}
+	if slot0Pub == nil {
+		return nil, nil
+	}
+	return func(slot int) api.ExecutionEndpointPublisher {
+		pub, pubErr := activeEndpointPublisherForSlotFromEnv(haEnabled, bindAddr, slot)
+		if pubErr != nil {
+			slog.Warn("failed to initialize slot active endpoint publisher", "slot", slot, "error", pubErr)
+			return nil
+		}
+		return pub
+	}, nil
+}
+
+func activeEndpointPublisherForSlotFromEnv(haEnabled bool, bindAddr string, slot int) (api.ExecutionEndpointPublisher, error) {
 	sliceName := strings.TrimSpace(os.Getenv("APEXLOAD_ACTIVE_ENDPOINT_SLICE"))
 	if sliceName == "" {
 		return nil, nil
@@ -660,6 +694,18 @@ func activeEndpointPublisherFromEnv(haEnabled bool, bindAddr string) (api.Execut
 	serviceName := strings.TrimSpace(os.Getenv("APEXLOAD_ACTIVE_ENDPOINT_SERVICE"))
 	if serviceName == "" {
 		serviceName = sliceName
+	}
+	if slot >= 1 {
+		baseSliceStem := strings.TrimSuffix(sliceName, "-active")
+		if baseSliceStem == "" {
+			baseSliceStem = sliceName
+		}
+		sliceName = fmt.Sprintf("%s-slot-%d", baseSliceStem, slot)
+		baseSvcStem := strings.TrimSuffix(serviceName, "-active")
+		if baseSvcStem == "" {
+			baseSvcStem = serviceName
+		}
+		serviceName = fmt.Sprintf("%s-slot-%d", baseSvcStem, slot)
 	}
 	tokenFile := strings.TrimSpace(os.Getenv("APEXLOAD_ACTIVE_ENDPOINT_TOKEN_FILE"))
 	caFile := strings.TrimSpace(os.Getenv("APEXLOAD_ACTIVE_ENDPOINT_CA_FILE"))

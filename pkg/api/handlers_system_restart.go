@@ -82,7 +82,7 @@ func (s *Server) handleGetSystemRestartCapabilities(w http.ResponseWriter, r *ht
 }
 
 func (s *Server) systemRestartCapabilities(r *http.Request) SystemRestartCapabilities {
-	inventory := s.systemInventory(r.Context())
+	inventory := s.clusterSystemInventory(r.Context())
 	caps := SystemRestartCapabilities{
 		Enabled:              false,
 		ExecutionMode:        inventory.ExecutionMode,
@@ -247,7 +247,7 @@ func (s *Server) beginRestart(key string) (func(), bool) {
 }
 
 func (s *Server) restartGeneratorPod(r *http.Request, req SystemRestartRequest) (SystemRestartResult, error) {
-	inventory := s.systemInventory(r.Context())
+	inventory := s.clusterSystemInventory(r.Context())
 	if inventory.ExecutionMode != "distributed" {
 		result := baseRestartResult(req, s.k8sRestart.Namespace)
 		result.Status = "blocked"
@@ -267,7 +267,7 @@ func (s *Server) restartGeneratorPod(r *http.Request, req SystemRestartRequest) 
 	result := baseRestartResult(req, s.k8sRestart.Namespace)
 	result.ActiveVUsers = entry.ActiveVUsers
 	result.Reachable = &reachable
-	result.Workload = s.k8sRestart.GeneratorStatefulSet
+	result.Workload = s.generatorStatefulSetForSlot(entry.ExecutionSlot)
 
 	if !req.Force {
 		if !reachable {
@@ -307,14 +307,20 @@ func (s *Server) restartGeneratorPod(r *http.Request, req SystemRestartRequest) 
 }
 
 func (s *Server) restartGeneratorWorkload(r *http.Request, req SystemRestartRequest) (SystemRestartResult, error) {
-	inventory := s.systemInventory(r.Context())
+	inventory := s.clusterSystemInventory(r.Context())
 	result := baseRestartResult(req, s.k8sRestart.Namespace)
 	result.Workload = s.k8sRestart.GeneratorStatefulSet
 	activeRuns := activeRestartRuns(s.runner.listOperationalTestSnapshots())
 	result.ActiveRunCount = len(activeRuns)
+	targetSlot := 0
 	for _, generator := range inventory.Generators {
 		result.ActiveVUsers += generator.ActiveVUsers
+		if strings.TrimSpace(req.Target) != "" && (generator.Target == req.Target || generator.GeneratorID == req.Target || generator.PodName == req.Target) {
+			targetSlot = generator.ExecutionSlot
+		}
 	}
+	statefulSetName := s.generatorStatefulSetForSlot(targetSlot)
+	result.Workload = statefulSetName
 	if inventory.ExecutionMode != "distributed" {
 		result.Status = "blocked"
 		result.Message = "generator workload restart requires distributed execution"
@@ -327,7 +333,7 @@ func (s *Server) restartGeneratorWorkload(r *http.Request, req SystemRestartRequ
 		s.auditSystemRestart(r, req, "blocked", result, nil)
 		return result, writeConflictResult(result)
 	}
-	if err := s.kubeRestarter.RolloutRestart(r.Context(), "statefulset", s.k8sRestart.Namespace, s.k8sRestart.GeneratorStatefulSet); err != nil {
+	if err := s.kubeRestarter.RolloutRestart(r.Context(), "statefulset", s.k8sRestart.Namespace, statefulSetName); err != nil {
 		result.Status = "failed"
 		result.Message = err.Error()
 		return result, err
@@ -421,18 +427,19 @@ func generatorReachable(status string) bool {
 }
 
 func (s *Server) resolveGeneratorPod(r *http.Request, entry GeneratorInventoryEntry) (KubePodRef, error) {
+	selector := s.generatorSelectorForSlot(entry.ExecutionSlot)
 	host := hostOfTarget(entry.Target)
 	if net.ParseIP(host) != nil {
-		pod, err := s.kubeRestarter.PodByIP(r.Context(), s.k8sRestart.Namespace, s.k8sRestart.GeneratorSelector, host)
+		pod, err := s.kubeRestarter.PodByIP(r.Context(), s.k8sRestart.Namespace, selector, host)
 		if err == nil {
 			return pod, nil
 		}
 	}
-	pods, err := s.kubeRestarter.ListPods(r.Context(), s.k8sRestart.Namespace, s.k8sRestart.GeneratorSelector)
+	pods, err := s.kubeRestarter.ListPods(r.Context(), s.k8sRestart.Namespace, selector)
 	if err != nil {
 		return KubePodRef{}, fmt.Errorf("Kubernetes pod inventory is unavailable: %w", err)
 	}
-	pod := resolveGeneratorPodFromList(entry, pods, s.k8sRestart.GeneratorStatefulSet)
+	pod := resolveGeneratorPodFromList(entry, pods, s.generatorStatefulSetForSlot(entry.ExecutionSlot))
 	if pod.Name == "" {
 		return KubePodRef{}, fmt.Errorf("generator pod is not in the cluster inventory; it may already be gone")
 	}

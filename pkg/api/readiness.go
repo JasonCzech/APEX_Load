@@ -1292,16 +1292,23 @@ func (s *Server) generatorRPCReadinessWithBackend(ctx context.Context, backend t
 			}
 		}
 		if slot := s.leadership.slot(); slot >= 1 {
-			return SystemReadinessCheck{
-				Name:    "generator_rpc",
-				Status:  readinessStatusReady,
-				Message: "worker slot controller does not require generator RPC",
-				Details: map[string]any{
-					"execution_mode": executionMode,
-					"role":           "worker",
-					"execution_slot": slot,
-					"grpc_transport": transport.String(),
-				},
+			hasConfiguredTargets := false
+			if distBackend, ok := backend.(*distributedExecutionBackend); ok {
+				hasConfiguredTargets = distBackend.hasBoundSlotTargets(slot)
+			}
+			zeroDiscoveryFloor := s.generatorDiscovery != nil && s.generatorDiscovery.scaledToZeroReadinessAllowed()
+			if !hasConfiguredTargets || zeroDiscoveryFloor {
+				return SystemReadinessCheck{
+					Name:    "generator_rpc",
+					Status:  readinessStatusReady,
+					Message: "worker slot has no active generator targets required",
+					Details: map[string]any{
+						"execution_mode": executionMode,
+						"role":           "worker",
+						"execution_slot": slot,
+						"grpc_transport": transport.String(),
+					},
+				}
 			}
 		}
 	}

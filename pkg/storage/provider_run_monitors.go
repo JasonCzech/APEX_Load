@@ -251,7 +251,7 @@ func (s *SQLiteStore) PollDirectRunMonitorJobsForSlot(now time.Time, slot int) (
 	rows, err := s.db.Query(`SELECT j.payload, j.state, j.next_sequence
 		FROM run_monitor_jobs j
 		JOIN tests t ON t.id = j.test_id AND t.project_id = j.project_id
-		WHERE j.collector_id = '' AND j.state IN `+monitorJobLiveIn+elasticCleanupReadyPredicate("j.")+slotPred+`
+		WHERE j.collector_id = '' AND j.state IN `+monitorJobLiveIn+elasticCleanupReadyPredicate("j")+slotPred+`
 		ORDER BY j.next_sequence, j.id LIMIT 256`, args...)
 	if err != nil {
 		return nil, err

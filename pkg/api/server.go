@@ -240,8 +240,11 @@ type Server struct {
 	fleetCapacityOwners               map[string]*capacityOperationOwner
 	leadership                        *executionLeadership
 	activeEndpointPublisher           ExecutionEndpointPublisher
+	activeEndpointPublisherFactory    func(int) ExecutionEndpointPublisher
 	activeEndpointMu                  sync.RWMutex
 	activeEndpointSlots               map[int]*activeEndpointSlotState
+	slotEndpointPublishers            map[int]ExecutionEndpointPublisher
+	rawGeneratorTargets               []string
 	mux                               *http.ServeMux
 	backgroundMu                      sync.Mutex
 	backgroundStopping                bool
@@ -646,7 +649,8 @@ type ServerConfig struct {
 	// for leader-only execution/CI traffic. It is configured only for HA
 	// Kubernetes deployments; ordinary read traffic continues to use the
 	// all-replica Service.
-	ActiveEndpointPublisher ExecutionEndpointPublisher
+	ActiveEndpointPublisher        ExecutionEndpointPublisher
+	ActiveEndpointPublisherFactory func(slot int) ExecutionEndpointPublisher
 	// TracingStatus reports whether process-level OTLP export was successfully
 	// initialized. The zero value is the deliberately disabled default.
 	TracingStatus telemetry.Status
@@ -725,9 +729,15 @@ func NewServer(cfg ServerConfig) *Server {
 			slog.Warn("HA execution leadership requested but the store does not support scheduler leases; running single-active")
 		}
 	}
+	rawGeneratorTargets := append([]string(nil), cfg.GeneratorTargets...)
 	staticTargets, discoverySpecs := splitGeneratorTargets(cfg.GeneratorTargets)
+	if cfg.ScaleOutEnabled {
+		// Wait for slot acquisition + disjointness validation before binding targets.
+		staticTargets = nil
+		discoverySpecs = nil
+	}
 	var distributedBackend *distributedExecutionBackend
-	if cfg.EnableDynamicGenerators || len(staticTargets) > 0 || len(discoverySpecs) > 0 {
+	if cfg.EnableDynamicGenerators || len(cfg.GeneratorTargets) > 0 || cfg.ScaleOutEnabled {
 		distributedBackend = newDistributedExecutionBackend(staticTargets, cfg.GeneratorTimeout, nil)
 		distributedBackend.enableRunSupervision(cfg.GeneratorRunSupervisionTTL, cfg.GeneratorRunSupervisionRenew)
 		distributedBackend.ApplyGeneratorDrainStates(loadGeneratorDrainStates(cfg.Store))
@@ -800,7 +810,7 @@ func NewServer(cfg ServerConfig) *Server {
 	runner.setLiveStateStore(cache)
 	startupAuthSettings := normalizeAuthSettings(runner.GetSystemSettings().Auth)
 	var discovery *generatorDiscovery
-	if distributedBackend != nil && len(discoverySpecs) > 0 {
+	if distributedBackend != nil && (len(discoverySpecs) > 0 || cfg.ScaleOutEnabled) {
 		discovery = newGeneratorDiscovery(staticTargets, discoverySpecs, distributedBackend)
 	}
 	proxyAddr := strings.TrimSpace(cfg.ProxyAddr)
@@ -870,9 +880,12 @@ func NewServer(cfg ServerConfig) *Server {
 		ciOIDCExchanges:             make(map[string]ciOIDCExchangeCacheEntry),
 		collectorMetrics:            newCollectorMetricStore(),
 		fleetProvisioningActive:     make(map[string]string),
-		leadership:                  leadership,
-		activeEndpointPublisher:     cfg.ActiveEndpointPublisher,
-		activeEndpointSlots:         make(map[int]*activeEndpointSlotState),
+		leadership:                     leadership,
+		activeEndpointPublisher:        cfg.ActiveEndpointPublisher,
+		activeEndpointPublisherFactory: cfg.ActiveEndpointPublisherFactory,
+		activeEndpointSlots:            make(map[int]*activeEndpointSlotState),
+		slotEndpointPublishers:         make(map[int]ExecutionEndpointPublisher),
+		rawGeneratorTargets:            rawGeneratorTargets,
 		mux:                         http.NewServeMux(),
 		desktopMode:                 cfg.DesktopMode,
 		desktopCapability:           desktopCapability,
@@ -928,6 +941,7 @@ func NewServer(cfg ServerConfig) *Server {
 	if leadership != nil {
 		leadership.setOnTermLoss(func(lostGeneration uint64) {
 			s.clearActiveExecutionEndpoint()
+			s.clearBoundSlotGeneratorTargets()
 			// The epoch cancellation stops the scan; closing a slow directory
 			// stream must not delay generator teardown on lease loss.
 			go runner.closeOrphanArchiveScanner()
@@ -944,10 +958,8 @@ func NewServer(cfg ServerConfig) *Server {
 			// Restore adopted runtimes before publishing normal execution readiness.
 			runner.resumeAdoptedRuns()
 			isPrimary := runner.runnerExecutionSlot() == 0
-			if isPrimary {
-				s.publishActiveExecutionEndpoint()
-				s.generatorDiscovery.trigger()
-			}
+			s.publishActiveExecutionEndpoint()
+			s.generatorDiscovery.trigger()
 			_, generation := leadership.executionLeaseTerm()
 			s.launchBackground(func() {
 				if isPrimary {
@@ -966,7 +978,7 @@ func NewServer(cfg ServerConfig) *Server {
 		runner.interruptedRunHeldHook.Store(&wake)
 	}
 	if s.generatorDiscovery != nil && cfg.ScaleOutEnabled {
-		s.generatorDiscovery.shouldRun = s.isPrimaryExecutionLeader
+		s.generatorDiscovery.shouldRun = s.isExecutionLeader
 	}
 	if err := fileasset.RegisterProjectRoot(s.importAssetDir); err != nil {
 		slog.Warn("invalid import asset store; file assets will be unavailable", "dir", s.importAssetDir, "error", err)
@@ -3173,13 +3185,22 @@ func (s *Server) startTestMirrorCadence() {
 			case <-ticker.C:
 				s.runner.refreshTestsForHARead()
 				if s.scaleOutEnabled {
+					if s.isPrimaryExecutionLeader() {
+						s.runner.reconcileSequentialExecutionPlansFromStore()
+					}
 					s.sweepGrantPlacementCycle(ctx, false)
 				}
 			case <-s.testMirrorWakeCh:
 				s.runner.refreshTestsForHARead()
+				if s.scaleOutEnabled && s.isPrimaryExecutionLeader() {
+					s.runner.reconcileSequentialExecutionPlansFromStore()
+				}
 			case <-s.grantWakeCh:
 				s.runner.refreshTestsForHARead()
 				if s.scaleOutEnabled {
+					if s.isPrimaryExecutionLeader() {
+						s.runner.reconcileSequentialExecutionPlansFromStore()
+					}
 					s.sweepGrantPlacementCycle(ctx, true)
 				}
 			}
@@ -3319,7 +3340,7 @@ func (s *Server) refreshGeneratorInventory(ctx context.Context) {
 	if s == nil || s.runner == nil {
 		return
 	}
-	if s.scaleOutEnabled && !s.isPrimaryExecutionLeader() {
+	if s.scaleOutEnabled && !s.isExecutionLeader() {
 		return
 	}
 	defer func() {
@@ -3402,7 +3423,7 @@ func (s *Server) RunExecutionLeadership(ctx context.Context) {
 		return
 	}
 	var activeEndpointDone chan struct{}
-	if s.activeEndpointPublisher != nil {
+	if s.hasAnyEndpointPublisherConfigured() {
 		activeEndpointDone = make(chan struct{})
 		go func() {
 			defer close(activeEndpointDone)

@@ -120,7 +120,22 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 	// 503 is deliberately not a 4xx: the reverse connector treats 4xx as a
 	// permanent rejection, and this one clears once routing reaches the leader.
 	// Adoption needs this transport before public mutation admission opens.
-	if !s.runner.holdsExecutionLeadership() || s.runner.runnerExecutionSlot() != 0 {
+	if !s.runner.holdsExecutionLeadership() {
+		writeNotExecutionLeader(w, "", nil)
+		return
+	}
+	ownSlot := s.runner.runnerExecutionSlot()
+	if slotParam := strings.TrimSpace(r.PathValue("slot")); slotParam != "" {
+		wantSlot, slotErr := strconv.Atoi(slotParam)
+		if slotErr != nil || wantSlot < 0 {
+			writeError(w, http.StatusBadRequest, "invalid generator gateway execution slot")
+			return
+		}
+		if ownSlot != wantSlot {
+			writeNotExecutionLeader(w, "", nil)
+			return
+		}
+	} else if ownSlot != 0 {
 		writeNotExecutionLeader(w, "", nil)
 		return
 	}
@@ -163,6 +178,12 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusUnauthorized, "generator enrollment was rejected")
 		return
 	}
+	if target.ExecutionSlot != ownSlot {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(fmt.Sprintf(`{"error":"execution target %s is bound to slot %d, not slot %d","code":"wrong_execution_slot"}`+"\n", targetID, target.ExecutionSlot, ownSlot)))
+		return
+	}
 	intentBound, validIntent, err := s.validateGeneratorCapacityEnrollment(targetID, generatorID, r.Header.Get(generatorGatewayLaunchHeader))
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "generator enrollment authority is unavailable")
@@ -182,6 +203,14 @@ func (s *Server) handleGeneratorGatewayConnect(w http.ResponseWriter, r *http.Re
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "generator enrollment authority is unavailable")
 		return
+	}
+	if poolID != "" {
+		if pool, poolErr := s.store.GetFleetPool(poolID); poolErr == nil && pool != nil && pool.ExecutionSlot != ownSlot {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"error":"fleet pool %s for execution target %s is bound to slot %d, not slot %d","code":"wrong_execution_slot"}`+"\n", poolID, targetID, pool.ExecutionSlot, ownSlot)))
+			return
+		}
 	}
 	owners, ok := s.store.(storage.ReverseGeneratorIdentityStore)
 	if !ok {
@@ -369,6 +398,16 @@ func (s *Server) reverseTargetSessionIDs(targetID string) []string {
 	}
 	sort.Strings(ids)
 	return ids
+}
+
+func (s *Server) dropReverseTargetsForExecutionTarget(targetID string) {
+	if s == nil || s.reverseGenerators == nil || strings.TrimSpace(targetID) == "" {
+		return
+	}
+	for _, generatorID := range s.reverseTargetSessionIDs(strings.TrimSpace(targetID)) {
+		s.reverseGenerators.Disconnect(generatorID, 0)
+		s.removeDisconnectedReverseGenerator(strings.TrimSpace(targetID), generatorID)
+	}
 }
 
 func (s *Server) validateBurstGeneratorEnrollment(targetID, generatorID, launchNonce string) bool {

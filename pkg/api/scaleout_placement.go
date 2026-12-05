@@ -304,10 +304,6 @@ func (tr *TestRunner) resolveTestSlotConstraint(id string) (*int, error) {
 	durableExecGen := test.durableExecutionGeneration
 	placementState := managedTestEffectivePlacementState(test)
 	hasProjectLive := managedTestHasProjectLiveTables(test)
-	var planRunID string
-	if test.ExecutionPlan != nil {
-		planRunID = strings.TrimSpace(test.ExecutionPlan.PlanRunID)
-	}
 	poolID := testAssignedPoolID(test)
 	scenarioTargets := collectScenarioSpecificTargets(test.Assignment, test.Groups)
 	tr.mu.RUnlock()
@@ -333,15 +329,6 @@ func (tr *TestRunner) resolveTestSlotConstraint(id string) (*int, error) {
 	if hasProjectLive {
 		if err := pinTo(0, "project-scoped live tables require primary slot 0"); err != nil {
 			return nil, err
-		}
-	}
-	if planRunID != "" && tr.execPlanRunStore != nil {
-		if planRun, err := tr.execPlanRunStore.GetExecutionPlanRun(planRunID); err == nil && planRun != nil {
-			if strings.EqualFold(strings.TrimSpace(planRun.RunMode), "sequential") {
-				if err := pinTo(0, "sequential execution plan runs on slot 0"); err != nil {
-					return nil, err
-				}
-			}
 		}
 	}
 	if poolID != "" && tr.fleetStore != nil {

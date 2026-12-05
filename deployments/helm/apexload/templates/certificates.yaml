@@ -54,6 +54,14 @@ spec:
   dnsNames:
     - apexload-generator.{{ include "apexload.namespace" . }}.svc.cluster.local
     - apexload-generator.{{ include "apexload.namespace" . }}.svc
+{{- $scaleOut := include "apexload.controllerScaleOut" . | fromJson -}}
+{{- if $scaleOut.enabled }}
+{{- $ns := include "apexload.namespace" . }}
+{{- range $slot := untilStep 1 (int $scaleOut.maxSlots) 1 }}
+    - apexload-generator-slot-{{ $slot }}.{{ $ns }}.svc.cluster.local
+    - apexload-generator-slot-{{ $slot }}.{{ $ns }}.svc
+{{- end }}
+{{- end }}
   usages:
     - server auth
   issuerRef:

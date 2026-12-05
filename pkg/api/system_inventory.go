@@ -60,6 +60,7 @@ type GeneratorInventoryEntry struct {
 	PodPlacement                      *GeneratorPodPlacement                 `json:"pod_placement,omitempty"`
 	JavaHost                          *JavaHostCapabilitySummary             `json:"java_host,omitempty"`
 	PodCapacity                       *protocol.CapacitySnapshot             `json:"pod_capacity,omitempty"`
+	ExecutionSlot                     int                                    `json:"execution_slot,omitempty"`
 	Target                            string                                 `json:"target"`
 	GeneratorID                       string                                 `json:"generator_id"`
 	Region                            string                                 `json:"region,omitempty"`
@@ -130,7 +131,77 @@ type DataPlatformInventory struct {
 }
 
 func (s *Server) handleGetSystemInventory(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.systemInventory(r.Context()))
+	writeJSON(w, http.StatusOK, s.clusterSystemInventory(r.Context()))
+}
+
+func (s *Server) clusterSystemInventory(ctx context.Context) SystemInventoryResponse {
+	inv := s.systemInventory(ctx)
+	if s == nil || !s.scaleOutEnabled || s.runner == nil {
+		return inv
+	}
+	ownSlot := s.runner.runnerExecutionSlot()
+	if ownSlot != 0 {
+		return inv
+	}
+	merged := append([]GeneratorInventoryEntry(nil), inv.Generators...)
+	seen := make(map[string]struct{}, len(merged))
+	for _, entry := range merged {
+		if entry.Target != "" {
+			seen[entry.Target] = struct{}{}
+		}
+	}
+	appendRemote := func(slot int, entries []GeneratorInventoryEntry) {
+		for _, entry := range entries {
+			entry.ExecutionSlot = slot
+			if entry.Target != "" {
+				if _, dup := seen[entry.Target]; dup {
+					continue
+				}
+				seen[entry.Target] = struct{}{}
+			}
+			merged = append(merged, entry)
+		}
+	}
+	slots := make(map[int]struct{})
+	type instanceLister interface {
+		ListLiveControllerInstancesContext(ctx context.Context) ([]storage.ControllerInstanceRecord, error)
+	}
+	if lister, ok := s.store.(instanceLister); ok && lister != nil {
+		if instances, err := lister.ListLiveControllerInstancesContext(ctx); err == nil {
+			for _, inst := range instances {
+				if inst.ExecutionSlot != nil && *inst.ExecutionSlot >= 1 {
+					slots[*inst.ExecutionSlot] = struct{}{}
+				}
+			}
+		}
+	}
+	maxSlots := s.effectiveMaxSlots()
+	for slot := 1; slot < maxSlots; slot++ {
+		if _, live := slots[slot]; !live {
+			// Check cached inventory even if instance lease/row is transitioning.
+			if slotCache, ok := s.cache.(slotGeneratorInventoryStore); ok && slotCache != nil {
+				if cached, err := slotCache.GetSlotGeneratorInventory(ctx, slot); err == nil && len(cached) > 0 {
+					appendRemote(slot, cached)
+				}
+			}
+			continue
+		}
+		if slotCache, ok := s.cache.(slotGeneratorInventoryStore); ok && slotCache != nil {
+			if cached, err := slotCache.GetSlotGeneratorInventory(ctx, slot); err == nil && len(cached) > 0 {
+				appendRemote(slot, cached)
+				continue
+			}
+		}
+		if s.runner.peerCommandCaller != nil {
+			var resp slotInventoryResponse
+			status, err := s.runner.peerCommandCaller(ctx, slot, "slot-inventory", struct{}{}, &resp, internalCommandMaxBodyBytes)
+			if err == nil && status == 200 && len(resp.Inventory) > 0 {
+				appendRemote(slot, resp.Inventory)
+			}
+		}
+	}
+	inv.Generators = merged
+	return inv
 }
 
 func (s *Server) systemInventory(ctx context.Context) SystemInventoryResponse {
@@ -139,7 +210,14 @@ func (s *Server) systemInventory(ctx context.Context) SystemInventoryResponse {
 		controllerID = controllerInstanceID()
 	}
 
+	ownSlot := 0
+	if s != nil && s.runner != nil {
+		ownSlot = s.runner.runnerExecutionSlot()
+	}
 	executionMode, entries := s.baseGeneratorInventory(ctx)
+	for i := range entries {
+		entries[i].ExecutionSlot = ownSlot
+	}
 	pods, scaleLimit, podsAvailable := s.enrichGeneratorRestartability(ctx, entries)
 	s.enrichGeneratorInventoryWithPools(entries)
 	s.runner.enrichPodCapacityInventory(entries)
@@ -246,10 +324,11 @@ func (s *Server) enrichGeneratorRestartability(ctx context.Context, entries []Ge
 		return nil, kubeops.StatefulSetAutoscalingLimit{}, false
 	}
 	limit := s.cachedGeneratorScaleLimit(ctx)
+	statefulSet := s.generatorStatefulSetForSlot(s.runner.runnerExecutionSlot())
 	for i := range entries {
 		entries[i].PodPlacement = observedGeneratorPodPlacement(entries[i], pods, s.k8sRestart.Namespace)
 		attachGeneratorScaleLimit(entries[i].PodPlacement, pods, limit)
-		pod := resolveGeneratorPodFromList(entries[i], pods, s.k8sRestart.GeneratorStatefulSet)
+		pod := resolveGeneratorPodFromList(entries[i], pods, statefulSet)
 		if pod.Name != "" {
 			entries[i].PodName = pod.Name
 		}
@@ -358,6 +437,13 @@ func (s *Server) cacheGeneratorInventory(ctx context.Context, generators []Gener
 	}
 	writeCtx, cancel := context.WithTimeout(ctx, defaultCacheWriteTimeout)
 	defer cancel()
+	if s.scaleOutEnabled && s.runner != nil {
+		slot := s.runner.runnerExecutionSlot()
+		if slotCache, ok := s.cache.(slotGeneratorInventoryStore); ok && slotCache != nil {
+			_ = slotCache.SetSlotGeneratorInventory(writeCtx, slot, generators, defaultGeneratorSnapshotTTL)
+			return
+		}
+	}
 	if err := s.cache.SetGeneratorInventory(writeCtx, generators, defaultGeneratorSnapshotTTL); err != nil {
 		return
 	}
