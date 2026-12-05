@@ -161,7 +161,7 @@ func (s *Server) effectiveMaxSlots() int {
 	if s == nil || !s.scaleOutEnabled {
 		return 1
 	}
-	if s.scaleOutMaxSlots > 1 {
+	if s.scaleOutMaxSlots >= 1 {
 		return s.scaleOutMaxSlots
 	}
 	return 8

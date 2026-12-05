@@ -135,13 +135,19 @@ func (s *Server) handleGetSystemInventory(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) clusterSystemInventory(ctx context.Context) SystemInventoryResponse {
+	inv, _ := s.clusterSystemInventoryWithOptions(ctx, false)
+	return inv
+}
+
+func (s *Server) clusterSystemInventoryWithOptions(ctx context.Context, preferLivePeerInventory bool) (SystemInventoryResponse, map[int]bool) {
 	inv := s.systemInventory(ctx)
 	if s == nil || !s.scaleOutEnabled || s.runner == nil {
-		return inv
+		return inv, nil
 	}
 	ownSlot := s.runner.runnerExecutionSlot()
+	liveConfirmed := map[int]bool{ownSlot: true}
 	if ownSlot != 0 {
-		return inv
+		return inv, liveConfirmed
 	}
 	merged := append([]GeneratorInventoryEntry(nil), inv.Generators...)
 	seen := make(map[string]struct{}, len(merged))
@@ -186,22 +192,35 @@ func (s *Server) clusterSystemInventory(ctx context.Context) SystemInventoryResp
 			}
 			continue
 		}
-		if slotCache, ok := s.cache.(slotGeneratorInventoryStore); ok && slotCache != nil {
-			if cached, err := slotCache.GetSlotGeneratorInventory(ctx, slot); err == nil && len(cached) > 0 {
-				appendRemote(slot, cached)
-				continue
+		if !preferLivePeerInventory {
+			if slotCache, ok := s.cache.(slotGeneratorInventoryStore); ok && slotCache != nil {
+				if cached, err := slotCache.GetSlotGeneratorInventory(ctx, slot); err == nil && len(cached) > 0 {
+					appendRemote(slot, cached)
+					continue
+				}
 			}
 		}
 		if s.runner.peerCommandCaller != nil {
 			var resp slotInventoryResponse
 			status, err := s.runner.peerCommandCaller(ctx, slot, "slot-inventory", struct{}{}, &resp, internalCommandMaxBodyBytes)
-			if err == nil && status == 200 && len(resp.Inventory) > 0 {
-				appendRemote(slot, resp.Inventory)
+			if err == nil && status == 200 {
+				liveConfirmed[slot] = true
+				if len(resp.Inventory) > 0 {
+					appendRemote(slot, resp.Inventory)
+				}
+				continue
+			}
+		}
+		if preferLivePeerInventory {
+			if slotCache, ok := s.cache.(slotGeneratorInventoryStore); ok && slotCache != nil {
+				if cached, err := slotCache.GetSlotGeneratorInventory(ctx, slot); err == nil && len(cached) > 0 {
+					appendRemote(slot, cached)
+				}
 			}
 		}
 	}
 	inv.Generators = merged
-	return inv
+	return inv, liveConfirmed
 }
 
 func (s *Server) systemInventory(ctx context.Context) SystemInventoryResponse {

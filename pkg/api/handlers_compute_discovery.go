@@ -84,6 +84,9 @@ type ExecutionTargetPoolCapacity struct {
 }
 
 func (s *Server) handleTestCloudConnection(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	connection, ok := s.loadCloudConnection(w, r.PathValue("id"))
 	if !ok {
 		return
@@ -102,7 +105,15 @@ func (s *Server) handleTestCloudConnection(w http.ResponseWriter, r *http.Reques
 	}
 	result.Status, result.Summary = summarizeClusterProbes(result.Probes)
 	if s.cloudStore != nil {
-		_ = s.cloudStore.UpdateCloudConnectionHealth(connection.ID, result.Status, result.Summary, result.CheckedAt)
+		if fencedStore, ok := s.cloudStore.(interface {
+			UpdateCloudConnectionHealthIfLeaseHeld(context.Context, string, uint64, string, string, string, time.Time) (bool, error)
+		}); ok && s.runner != nil && s.runner.durableExecutionFence {
+			if term, termErr := s.runner.captureExecutionLeaseTerm(); termErr == nil {
+				_, _ = fencedStore.UpdateCloudConnectionHealthIfLeaseHeld(r.Context(), term.ownerID, term.generation, connection.ID, result.Status, result.Summary, result.CheckedAt)
+			}
+		} else {
+			_ = s.cloudStore.UpdateCloudConnectionHealth(connection.ID, result.Status, result.Summary, result.CheckedAt)
+		}
 	}
 	writeJSON(w, http.StatusOK, result)
 }

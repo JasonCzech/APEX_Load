@@ -283,7 +283,8 @@ type TestRunner struct {
 	schedulerContentKnown    bool
 	schedulerContentStale    atomic.Bool // set under mu when the cache diverged from the sweep's token; see invalidateScenarioContentTokensLocked
 	activeStopMu             sync.Mutex
-	runtimeAdjustmentMu      sync.Mutex
+	runtimeAdjustmentGatesMu sync.Mutex
+	runtimeAdjustmentGates   map[string]*runtimeAdjustmentGate
 	scaleQuotaLocksMu        sync.Mutex
 	scaleQuotaLocks          map[string]*scaleQuotaLockGate
 	remoteControlMu          sync.Mutex
@@ -1123,7 +1124,8 @@ type TestSparklinePoint struct {
 }
 
 type ScaleVUsersOptions struct {
-	RampDuration time.Duration
+	RampDuration   time.Duration
+	inheritedQuota *runtimeQuotaAdjustment
 }
 
 type GoalTargetUpdate struct {
@@ -2861,6 +2863,64 @@ func (tr *TestRunner) requireTestExecutionSlotLocked(test *ManagedTest) error {
 	return nil
 }
 
+type runtimeAdjustmentGate struct {
+	mu   sync.RWMutex
+	refs int
+}
+
+func (tr *TestRunner) lockTestRuntimeAdjustment(id string, exclusive bool) func() {
+	if tr == nil {
+		return func() {}
+	}
+	tr.mu.RLock()
+	resolvedID := tr.resolveRefKeyLocked(id)
+	tr.mu.RUnlock()
+	if strings.TrimSpace(resolvedID) == "" {
+		return func() {}
+	}
+	tr.runtimeAdjustmentGatesMu.Lock()
+	if tr.runtimeAdjustmentGates == nil {
+		tr.runtimeAdjustmentGates = make(map[string]*runtimeAdjustmentGate)
+	}
+	gate := tr.runtimeAdjustmentGates[resolvedID]
+	if gate == nil {
+		gate = &runtimeAdjustmentGate{}
+		tr.runtimeAdjustmentGates[resolvedID] = gate
+	}
+	gate.refs++
+	tr.runtimeAdjustmentGatesMu.Unlock()
+
+	if exclusive {
+		gate.mu.Lock()
+	} else {
+		gate.mu.RLock()
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			if exclusive {
+				gate.mu.Unlock()
+			} else {
+				gate.mu.RUnlock()
+			}
+			tr.runtimeAdjustmentGatesMu.Lock()
+			gate.refs--
+			if gate.refs <= 0 && tr.runtimeAdjustmentGates[resolvedID] == gate {
+				delete(tr.runtimeAdjustmentGates, resolvedID)
+			}
+			tr.runtimeAdjustmentGatesMu.Unlock()
+		})
+	}
+}
+
+func (tr *TestRunner) lockTestRuntimeAdjustmentExclusive(id string) func() {
+	return tr.lockTestRuntimeAdjustment(id, true)
+}
+
+func (tr *TestRunner) lockTestRuntimeAdjustmentShared(id string) func() {
+	return tr.lockTestRuntimeAdjustment(id, false)
+}
+
 type scaleQuotaLockGate struct {
 	mu   sync.Mutex
 	refs int
@@ -2908,32 +2968,36 @@ func activeAndRampFloorVUsersLocked(test *ManagedTest) int {
 		return 0
 	}
 	floor := admissionVUserCeiling(test)
+	if len(test.VUserRamps) == 0 || len(test.Groups) == 0 {
+		return floor
+	}
+	proposal := *test
+	proposal.Groups = append([]TestGroup(nil), test.Groups...)
+	changed := false
 	for groupName, ramp := range test.VUserRamps {
-		if ramp.TargetVUsers <= 0 || len(test.Groups) == 0 {
+		if ramp.TargetVUsers <= 0 {
 			continue
 		}
-		proposal := *test
-		proposal.Groups = append([]TestGroup(nil), test.Groups...)
-		matched := false
 		for i := range proposal.Groups {
 			if proposal.Groups[i].Name != groupName {
 				continue
 			}
-			matched = true
 			if proposal.Groups[i].stageDriven {
 				if ramp.TargetVUsers > proposal.Groups[i].currentVUsers {
 					proposal.Groups[i].currentVUsers = ramp.TargetVUsers
+					changed = true
 				}
 			} else if ramp.TargetVUsers > proposal.Groups[i].VUsers {
 				proposal.Groups[i].VUsers = ramp.TargetVUsers
+				changed = true
 			}
 			break
 		}
-		if matched {
-			proposal.TotalVUsers = capacityVUsersForGroups(proposal.Groups)
-			if candidate := admissionVUserCeiling(&proposal); candidate > floor {
-				floor = candidate
-			}
+	}
+	if changed {
+		proposal.TotalVUsers = capacityVUsersForGroups(proposal.Groups)
+		if candidate := admissionVUserCeiling(&proposal); candidate > floor {
+			floor = candidate
 		}
 	}
 	return floor

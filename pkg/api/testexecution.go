@@ -3622,6 +3622,8 @@ func (tr *TestRunner) ScaleVUsers(id string, groupName string, targetVUsers int)
 }
 
 func (tr *TestRunner) ScaleVUsersWithOptions(id string, groupName string, targetVUsers int, opts ScaleVUsersOptions) error {
+	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(id)
+	defer unlockRuntimeAdj()
 	if err := tr.rejectIterationControl(id); err != nil {
 		return err
 	}
@@ -3631,7 +3633,7 @@ func (tr *TestRunner) ScaleVUsersWithOptions(id string, groupName string, target
 	if opts.RampDuration <= 0 {
 		return tr.scaleVUsersNow(id, groupName, targetVUsers, true)
 	}
-	return tr.scheduleVUserScaleRamp(id, groupName, targetVUsers, opts.RampDuration)
+	return tr.scheduleVUserScaleRampWithQuota(id, groupName, targetVUsers, opts.RampDuration, opts.inheritedQuota)
 }
 
 func (tr *TestRunner) scaleVUsersForRuntimeAdjustment(id string, groupName string, targetVUsers int, opts ScaleVUsersOptions) error {
@@ -3641,10 +3643,12 @@ func (tr *TestRunner) scaleVUsersForRuntimeAdjustment(id string, groupName strin
 	if opts.RampDuration <= 0 {
 		return tr.scaleVUsersNow(id, groupName, targetVUsers, true)
 	}
-	return tr.scheduleVUserScaleRamp(id, groupName, targetVUsers, opts.RampDuration)
+	return tr.scheduleVUserScaleRampWithQuota(id, groupName, targetVUsers, opts.RampDuration, opts.inheritedQuota)
 }
 
 func (tr *TestRunner) UpdateGoalTargetTPS(id string, groupName string, targetTPS float64) (*GoalTargetUpdate, error) {
+	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(id)
+	defer unlockRuntimeAdj()
 	return tr.updateGoalTargetTPS(id, groupName, targetTPS, false)
 }
 
@@ -3809,23 +3813,31 @@ func (tr *TestRunner) updateGoalTargetTPS(id string, groupName string, targetTPS
 }
 
 func (tr *TestRunner) scheduleVUserScaleRamp(id string, groupName string, targetVUsers int, rampDuration time.Duration) error {
-	unlockScaleQuota := tr.lockTestScaleQuota(id)
-	defer unlockScaleQuota()
-	return tr.scheduleVUserScaleRampLockedScaleQuota(id, groupName, targetVUsers, rampDuration)
+	return tr.scheduleVUserScaleRampWithQuota(id, groupName, targetVUsers, rampDuration, nil)
 }
 
-func (tr *TestRunner) scheduleVUserScaleRampLockedScaleQuota(id string, groupName string, targetVUsers int, rampDuration time.Duration) error {
-	_, err := tr.startVUserScaleRampLockedScaleQuota(context.Background(), id, groupName, targetVUsers, rampDuration)
+func (tr *TestRunner) scheduleVUserScaleRampWithQuota(id string, groupName string, targetVUsers int, rampDuration time.Duration, inheritedQuota *runtimeQuotaAdjustment) error {
+	unlockScaleQuota := tr.lockTestScaleQuota(id)
+	defer unlockScaleQuota()
+	return tr.scheduleVUserScaleRampLockedScaleQuota(id, groupName, targetVUsers, rampDuration, inheritedQuota)
+}
+
+func (tr *TestRunner) scheduleVUserScaleRampLockedScaleQuota(id string, groupName string, targetVUsers int, rampDuration time.Duration, inheritedQuota *runtimeQuotaAdjustment) error {
+	_, err := tr.startVUserScaleRampLockedScaleQuota(context.Background(), id, groupName, targetVUsers, rampDuration, inheritedQuota)
 	return err
 }
 
 func (tr *TestRunner) startVUserScaleRamp(parent context.Context, id string, groupName string, targetVUsers int, rampDuration time.Duration) (*vuserScaleRamp, error) {
 	unlockScaleQuota := tr.lockTestScaleQuota(id)
 	defer unlockScaleQuota()
-	return tr.startVUserScaleRampLockedScaleQuota(parent, id, groupName, targetVUsers, rampDuration)
+	return tr.startVUserScaleRampLockedScaleQuota(parent, id, groupName, targetVUsers, rampDuration, nil)
 }
 
-func (tr *TestRunner) startVUserScaleRampLockedScaleQuota(parent context.Context, id string, groupName string, targetVUsers int, rampDuration time.Duration) (*vuserScaleRamp, error) {
+func (tr *TestRunner) startVUserScaleRampLockedScaleQuota(parent context.Context, id string, groupName string, targetVUsers int, rampDuration time.Duration, inheritedQuota *runtimeQuotaAdjustment) (*vuserScaleRamp, error) {
+	var inherited runtimeQuotaAdjustment
+	if inheritedQuota != nil {
+		inherited = *inheritedQuota
+	}
 	if targetVUsers < 0 {
 		return nil, fmt.Errorf("target vusers must be non-negative")
 	}
@@ -3879,9 +3891,14 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuota(parent context.Context
 	if currentVUsers == targetVUsers {
 		prevAdj, hasPrev := tr.cancelVUserScaleRampTakeQuotaLocked(test, groupName)
 		floor := activeAndRampFloorVUsersLocked(test)
+		needShrink := floor < test.reservedVUsers
 		tr.mu.Unlock()
+		merged := inherited
 		if hasPrev {
-			tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), prevAdj, floor, false)
+			merged = mergeRuntimeQuotaAdjustments(prevAdj, inherited)
+		}
+		if merged.applied && needShrink {
+			tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), merged, floor, false)
 		}
 		return nil, nil
 	}
@@ -3960,28 +3977,21 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuota(parent context.Context
 	prevAdj, hasPrev := tr.cancelVUserScaleRampTakeQuotaLocked(test, groupName)
 	if currentVUsers == targetVUsers {
 		floor := activeAndRampFloorVUsersLocked(test)
+		needShrink := floor < test.reservedVUsers
 		tr.mu.Unlock()
-		tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+		merged := mergeRuntimeQuotaAdjustments(quotaAdj, inherited)
 		if hasPrev {
-			tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), prevAdj, floor, false)
+			merged = mergeRuntimeQuotaAdjustments(prevAdj, quotaAdj, inherited)
+		}
+		if merged.applied && needShrink {
+			tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), merged, floor, false)
 		}
 		return nil, nil
 	}
 
-	var effectiveAdj runtimeQuotaAdjustment
-	switch {
-	case hasPrev && quotaAdj.applied:
-		effectiveAdj = runtimeQuotaAdjustment{
-			applied:           true,
-			testID:            id,
-			previousReserved:  min(prevAdj.previousReserved, quotaAdj.previousReserved),
-			previousWindowEnd: prevAdj.previousWindowEnd,
-			usedPrimaryRPC:    prevAdj.usedPrimaryRPC || quotaAdj.usedPrimaryRPC,
-		}
-	case quotaAdj.applied:
-		effectiveAdj = quotaAdj
-	case hasPrev:
-		effectiveAdj = prevAdj
+	effectiveAdj := mergeRuntimeQuotaAdjustments(quotaAdj, inherited)
+	if hasPrev {
+		effectiveAdj = mergeRuntimeQuotaAdjustments(prevAdj, quotaAdj, inherited)
 	}
 
 	startedAt := time.Now()
@@ -4762,6 +4772,10 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 	if cancelExistingRamp {
 		prevRampAdj, hasPrevRampAdj = tr.cancelVUserScaleRampTakeQuotaLocked(test, groupName)
 	}
+	rollbackAdj := quotaAdj
+	if hasPrevRampAdj {
+		rollbackAdj = mergeRuntimeQuotaAdjustments(prevRampAdj, quotaAdj)
+	}
 	floorAfter := activeAndRampFloorVUsersLocked(test)
 	curReserved := test.reservedVUsers
 	multiEngine := test.multiEngine
@@ -4804,12 +4818,12 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 			controlErr := errors.Join(scaleErr, fmt.Errorf("rollback VUser scale reservation: %w", rollbackErr))
 			return tr.failClosedUncertainVUserScale(reservation, backend, controlErr)
 		}
-		if quotaAdj.applied {
+		if rollbackAdj.applied {
 			unlockRelQuota := tr.lockTestScaleQuota(id)
 			tr.mu.RLock()
 			floor := activeAndRampFloorVUsersLocked(tr.tests[id])
 			tr.mu.RUnlock()
-			tr.releaseRuntimeQuotaAdjustmentOffLock(context.Background(), quotaAdj, floor)
+			tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), rollbackAdj, floor, false)
 			unlockRelQuota()
 		}
 		return scaleErr
@@ -5180,6 +5194,9 @@ func (tr *TestRunner) cancelAllVUserScaleRampsLocked(test *ManagedTest) {
 }
 
 func (tr *TestRunner) finishVUserScaleRamp(id string, groupName string, ramp *vuserScaleRamp) {
+	unlockQuota := tr.lockTestScaleQuota(id)
+	defer unlockQuota()
+
 	tr.mu.Lock()
 	test, ok := tr.tests[id]
 	if ok && test.vuserScaleRamps != nil {
@@ -5197,24 +5214,16 @@ func (tr *TestRunner) finishVUserScaleRamp(id string, groupName string, ramp *vu
 		}
 	}
 	adj, hasAdj := ramp.takeQuotaAdj()
-	tr.mu.Unlock()
-	if !hasAdj {
-		return
-	}
-	unlockQuota := tr.lockTestScaleQuota(id)
-	tr.mu.RLock()
-	cur := tr.tests[id]
 	needShrink := false
 	floor := 0
-	if cur != nil && !isTerminalTestStatus(cur.Status) {
-		floor = activeAndRampFloorVUsersLocked(cur)
-		needShrink = floor < cur.reservedVUsers
+	if hasAdj && ok && test != nil && !isTerminalTestStatus(test.Status) {
+		floor = activeAndRampFloorVUsersLocked(test)
+		needShrink = floor < test.reservedVUsers
 	}
-	tr.mu.RUnlock()
+	tr.mu.Unlock()
 	if needShrink {
 		tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), adj, floor, false)
 	}
-	unlockQuota()
 }
 
 func cloneVUserRampStatusMap(in map[string]VUserRampStatus) map[string]VUserRampStatus {
@@ -5344,6 +5353,12 @@ func (tr *TestRunner) rollbackDurationReservation(test *ManagedTest, appliedDura
 }
 
 func (tr *TestRunner) AdjustDuration(id string, newDuration time.Duration) error {
+	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(id)
+	defer unlockRuntimeAdj()
+	return tr.adjustDurationInternal(id, newDuration)
+}
+
+func (tr *TestRunner) adjustDurationInternal(id string, newDuration time.Duration) error {
 	if err := tr.rejectIterationControl(id); err != nil {
 		return err
 	}
@@ -5768,6 +5783,8 @@ func (tr *TestRunner) PauseTest(id string) error {
 }
 
 func (tr *TestRunner) ResumeTest(id string) error {
+	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(id)
+	defer unlockRuntimeAdj()
 	if !tr.isExecutionLeader() {
 		return errNotExecutionLeader
 	}

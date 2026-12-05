@@ -110,6 +110,9 @@ func (s *Server) requireCloudStore(w http.ResponseWriter) (storage.CloudConnecti
 }
 
 func (s *Server) handleCreateCloudConnection(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	store, ok := s.requireCloudStore(w)
 	if !ok {
 		return
@@ -134,7 +137,24 @@ func (s *Server) handleCreateCloudConnection(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := store.CreateCloudConnection(connection); err != nil {
+	if fencedStore, ok := store.(interface {
+		CreateCloudConnectionIfLeaseHeld(context.Context, string, uint64, *storage.CloudConnection) (bool, error)
+	}); ok && s.runner != nil && s.runner.durableExecutionFence {
+		term, termErr := s.runner.captureExecutionLeaseTerm()
+		if termErr != nil {
+			writeNotExecutionLeader(w, "", termErr)
+			return
+		}
+		held, createErr := fencedStore.CreateCloudConnectionIfLeaseHeld(r.Context(), term.ownerID, term.generation, connection)
+		if createErr != nil {
+			writeComputeConnectionError(w, createErr)
+			return
+		}
+		if !held {
+			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			return
+		}
+	} else if err := store.CreateCloudConnection(connection); err != nil {
 		writeComputeConnectionError(w, err)
 		return
 	}
@@ -167,6 +187,9 @@ func (s *Server) handleGetCloudConnection(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleUpdateCloudConnection(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	store, ok := s.requireCloudStore(w)
 	if !ok {
 		return
@@ -193,9 +216,29 @@ func (s *Server) handleUpdateCloudConnection(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	updated, err := store.UpdateCloudConnectionIfUnchanged(connection, req.UpdatedAt)
-	if err != nil {
-		writeComputeConnectionError(w, err)
+	var (
+		updated bool
+		updErr  error
+	)
+	if fencedStore, ok := store.(interface {
+		UpdateCloudConnectionIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.CloudConnection, time.Time) (bool, bool, error)
+	}); ok && s.runner != nil && s.runner.durableExecutionFence {
+		term, termErr := s.runner.captureExecutionLeaseTerm()
+		if termErr != nil {
+			writeNotExecutionLeader(w, "", termErr)
+			return
+		}
+		var held bool
+		held, updated, updErr = fencedStore.UpdateCloudConnectionIfUnchangedIfLeaseHeld(r.Context(), term.ownerID, term.generation, connection, req.UpdatedAt)
+		if updErr == nil && !held {
+			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			return
+		}
+	} else {
+		updated, updErr = store.UpdateCloudConnectionIfUnchanged(connection, req.UpdatedAt)
+	}
+	if updErr != nil {
+		writeComputeConnectionError(w, updErr)
 		return
 	}
 	if !updated {
@@ -206,11 +249,35 @@ func (s *Server) handleUpdateCloudConnection(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleDeleteCloudConnection(w http.ResponseWriter, r *http.Request) {
+	if !s.requirePrimaryExecutionLeader(w) {
+		return
+	}
 	store, ok := s.requireCloudStore(w)
 	if !ok {
 		return
 	}
-	deleted, err := store.DeleteCloudConnectionIfUnreferenced(r.PathValue("id"))
+	id := r.PathValue("id")
+	var (
+		deleted bool
+		err     error
+	)
+	if fencedStore, ok := store.(interface {
+		DeleteCloudConnectionIfUnreferencedIfLeaseHeld(context.Context, string, uint64, string) (bool, bool, error)
+	}); ok && s.runner != nil && s.runner.durableExecutionFence {
+		term, termErr := s.runner.captureExecutionLeaseTerm()
+		if termErr != nil {
+			writeNotExecutionLeader(w, "", termErr)
+			return
+		}
+		var held bool
+		held, deleted, err = fencedStore.DeleteCloudConnectionIfUnreferencedIfLeaseHeld(r.Context(), term.ownerID, term.generation, id)
+		if err == nil && !held {
+			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			return
+		}
+	} else {
+		deleted, err = store.DeleteCloudConnectionIfUnreferenced(id)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "cloud connection not found")
 		return
@@ -758,7 +825,15 @@ func (s *Server) handleTestExecutionTarget(w http.ResponseWriter, r *http.Reques
 	}
 	result := s.probeExecutionTarget(r.Context(), target)
 	if s.executionTargetStore != nil {
-		_ = s.executionTargetStore.UpdateExecutionTargetHealth(target.ID, result.Status, result.Summary, result.CheckedAt, result.Capabilities)
+		if fencedStore, ok := s.executionTargetStore.(interface {
+			UpdateExecutionTargetHealthIfLeaseHeld(context.Context, string, uint64, string, string, string, time.Time, storage.TargetCapabilities) (bool, error)
+		}); ok && s.runner != nil && s.runner.durableExecutionFence {
+			if term, termErr := s.runner.captureExecutionLeaseTerm(); termErr == nil {
+				_, _ = fencedStore.UpdateExecutionTargetHealthIfLeaseHeld(r.Context(), term.ownerID, term.generation, target.ID, result.Status, result.Summary, result.CheckedAt, result.Capabilities)
+			}
+		} else {
+			_ = s.executionTargetStore.UpdateExecutionTargetHealth(target.ID, result.Status, result.Summary, result.CheckedAt, result.Capabilities)
+		}
 	}
 	writeJSON(w, http.StatusOK, result)
 }

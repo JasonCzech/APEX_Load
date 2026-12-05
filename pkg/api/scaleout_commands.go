@@ -499,6 +499,33 @@ type runtimeQuotaAdjustment struct {
 	usedPrimaryRPC    bool
 }
 
+func mergeRuntimeQuotaAdjustments(adjs ...runtimeQuotaAdjustment) runtimeQuotaAdjustment {
+	var merged runtimeQuotaAdjustment
+	for _, adj := range adjs {
+		if !adj.applied {
+			continue
+		}
+		if !merged.applied {
+			merged = runtimeQuotaAdjustment{
+				applied:           true,
+				testID:            adj.testID,
+				previousReserved:  adj.previousReserved,
+				previousWindowEnd: cloneTimePtr(adj.previousWindowEnd),
+				usedPrimaryRPC:    adj.usedPrimaryRPC,
+			}
+			continue
+		}
+		if merged.testID == "" {
+			merged.testID = adj.testID
+		}
+		if adj.previousReserved < merged.previousReserved {
+			merged.previousReserved = adj.previousReserved
+		}
+		merged.usedPrimaryRPC = merged.usedPrimaryRPC || adj.usedPrimaryRPC
+	}
+	return merged
+}
+
 func workerWithinReservedQuotaWindowLocked(test, proposal *ManagedTest, now time.Time) bool {
 	if test == nil || proposal == nil {
 		return false

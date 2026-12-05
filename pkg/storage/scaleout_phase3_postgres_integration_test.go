@@ -1171,3 +1171,143 @@ func TestPostgresPhase3Round4ExecutionTargetDeleteFencingAndCapacityRefs(t *test
 		t.Fatalf("delete after terminal capacity refs = (%v, %v, %v), want (true, true, nil)", held, deleted, dErr)
 	}
 }
+
+func TestPostgresPhase3Round5SourceSlotMoveAndFencing(t *testing.T) {
+	pg, _ := newPostgresTestStore(t, "phase3_r5_fencing")
+	s := pg.SQLiteStore
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	acq0, term0, err := s.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "pg-r5-primary", now, 2*time.Minute)
+	if err != nil || !acq0 {
+		t.Fatalf("acquire slot 0: %v %v", acq0, err)
+	}
+	if err := s.ReleaseSchedulerLease(ExecutionLeaseName, term0.OwnerID); err != nil {
+		t.Fatalf("release slot 0: %v", err)
+	}
+	acq0, term0, err = s.TryAcquireSchedulerLeaseTerm(ExecutionLeaseName, "pg-r5-primary", now, 2*time.Minute)
+	if err != nil || !acq0 || term0.Generation < 2 {
+		t.Fatalf("reacquire slot 0: acq=%v term=%+v err=%v", acq0, term0, err)
+	}
+	slot1Lease, _ := ExecutionLeaseNameForSlot(1)
+	acq1, term1, err := s.TryAcquireSchedulerLeaseTerm(slot1Lease, "pg-r5-worker-1", now, 2*time.Minute)
+	if err != nil || !acq1 {
+		t.Fatalf("acquire slot 1: %v %v", acq1, err)
+	}
+
+	// Create an unpooled execution target in worker slot 1.
+	et := &ExecutionTarget{
+		ID: "pg-r5-et-move", Name: "PG R5 Move Target", Kind: "static", Region: "local",
+		ConnectivityMode: "direct", StandingOwner: "apex", BurstOwner: "disabled", ArchiveMode: "controller_pull",
+		ExecutionSlot: 1, Status: "active", Static: &StaticExecutionTargetSpec{Targets: []string{"10.45.0.1:9090"}},
+	}
+	if held, err := s.CreateExecutionTargetIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, et); err != nil || !held {
+		t.Fatalf("CreateExecutionTargetIfLeaseHeld: held=%v err=%v", held, err)
+	}
+
+	// Moving target FROM active worker slot 1 -> slot 0 must reject with ErrFleetPoolRebindTargetSlotActive.
+	etLoaded, err := s.GetExecutionTarget(et.ID)
+	if err != nil {
+		t.Fatalf("GetExecutionTarget: %v", err)
+	}
+	etToSlot0 := *etLoaded
+	etToSlot0.ExecutionSlot = 0
+	held, updated, uErr := s.UpdateExecutionTargetIfUnchangedIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, &etToSlot0, etLoaded.UpdatedAt)
+	if !held || updated || !errors.Is(uErr, ErrFleetPoolRebindTargetSlotActive) {
+		t.Fatalf("move from active slot 1 -> 0 = (%v, %v, %v), want (true, false, ErrFleetPoolRebindTargetSlotActive)", held, updated, uErr)
+	}
+
+	// Release slot 1, then move slot 1 -> 0: must succeed and rotate slot 1's lease generation.
+	if err := s.ReleaseSchedulerLease(slot1Lease, term1.OwnerID); err != nil {
+		t.Fatalf("ReleaseSchedulerLease(slot 1): %v", err)
+	}
+	held, updated, uErr = s.UpdateExecutionTargetIfUnchangedIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, &etToSlot0, etLoaded.UpdatedAt)
+	if !held || !updated || uErr != nil {
+		t.Fatalf("move from idle slot 1 -> 0 = (%v, %v, %v), want (true, true, nil)", held, updated, uErr)
+	}
+	rotatedLease, lErr := s.GetSchedulerLease(slot1Lease)
+	if lErr != nil || rotatedLease == nil || rotatedLease.Generation <= term1.Generation {
+		t.Fatalf("expected slot 1 generation rotated > %d after move away, got %+v (err=%v)", term1.Generation, rotatedLease, lErr)
+	}
+
+	// reverse_generator_owners blocks DeleteExecutionTargetIfUnreferencedIfLeaseHeld and placement UpdateExecutionTarget.
+	if claimed, cErr := s.ClaimReverseGeneratorIdentity(et.ID, "rev-gen-r5"); cErr != nil || !claimed {
+		t.Fatalf("ClaimReverseGeneratorIdentity: claimed=%v err=%v", claimed, cErr)
+	}
+	etAfterMove, _ := s.GetExecutionTarget(et.ID)
+	etBackToSlot1 := *etAfterMove
+	etBackToSlot1.ExecutionSlot = 1
+	held, updated, uErr = s.UpdateExecutionTargetIfUnchangedIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, &etBackToSlot1, etAfterMove.UpdatedAt)
+	if !held || updated || !errors.Is(uErr, ErrExecutionTargetReferenced) {
+		t.Fatalf("update with reverse_generator_owners = (%v, %v, %v), want (true, false, ErrExecutionTargetReferenced)", held, updated, uErr)
+	}
+	held, deleted, dErr := s.DeleteExecutionTargetIfUnreferencedIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, et.ID)
+	if dErr != nil || !held || deleted {
+		t.Fatalf("delete with reverse_generator_owners = (%v, %v, %v), want (true, false, nil)", held, deleted, dErr)
+	}
+	if _, delErr := s.db.Exec(`DELETE FROM reverse_generator_owners WHERE generator_id = ?`, "rev-gen-r5"); delErr != nil {
+		t.Fatalf("cleanup reverse_generator_owners: %v", delErr)
+	}
+
+	// ClusterConnection delete blocks when child execution_target has execution_slot > 0.
+	cluster := &ClusterConnection{
+		ID: "pg-r5-cluster", Name: "PG R5 Cluster", Kind: ClusterKindInCluster,
+		Namespace: "apexload", TLSMode: ClusterTLSSystemRoots, AuthMode: ClusterAuthInCluster, Status: "active",
+	}
+	if held, cErr := s.CreateClusterConnectionIfLeaseHeld(ctx, "stale-owner", term0.Generation, cluster); cErr != nil || held {
+		t.Fatalf("stale CreateClusterConnectionIfLeaseHeld = (%v, %v), want (false, nil)", held, cErr)
+	}
+	if held, cErr := s.CreateClusterConnectionIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, cluster); cErr != nil || !held {
+		t.Fatalf("CreateClusterConnectionIfLeaseHeld = (%v, %v), want (true, nil)", held, cErr)
+	}
+	etSlot1Cluster := &ExecutionTarget{
+		ID: "pg-r5-cluster-et", Name: "PG R5 Cluster Slot 1 ET", Kind: "kubernetes", ClusterConnectionID: cluster.ID,
+		Region: "local", ConnectivityMode: "direct", StandingOwner: "apex", BurstOwner: "disabled", ArchiveMode: "controller_pull",
+		ExecutionSlot: 1, Status: "active",
+	}
+	if held, cErr := s.CreateExecutionTargetIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, etSlot1Cluster); cErr != nil || !held {
+		t.Fatalf("CreateExecutionTargetIfLeaseHeld(cluster child slot 1): held=%v err=%v", held, cErr)
+	}
+	// Stale Primary generation on DeleteClusterConnectionIfLeaseHeld must return held=false; valid Primary lease must return deleted=false due to child slot > 0.
+	if held, del, cErr := s.DeleteClusterConnectionIfLeaseHeld(ctx, term0.OwnerID, term0.Generation-1, cluster.ID); cErr != nil || held || del {
+		t.Fatalf("stale DeleteClusterConnectionIfLeaseHeld = (%v, %v, %v), want (false, false, nil)", held, del, cErr)
+	}
+	if held, del, cErr := s.DeleteClusterConnectionIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, cluster.ID); cErr != nil || !held || del {
+		t.Fatalf("delete cluster with slot-1 target = (%v, %v, %v), want (true, false, nil)", held, del, cErr)
+	}
+
+	// CloudConnection and FleetPool *IfLeaseHeld reject stale Primary lease terms.
+	cloud := &CloudConnection{
+		ID: "pg-r5-cloud", Name: "PG R5 Cloud", Provider: CloudProviderAWS, AuthMode: CloudAuthAWSAmbient,
+		AWSPartition: AWSPartitionCommercial, AWSAccountID: "123456789012", AWSRegion: "us-east-1", Status: "active",
+	}
+	if held, cErr := s.CreateCloudConnectionIfLeaseHeld(ctx, "stale-owner", term0.Generation, cloud); cErr != nil || held {
+		t.Fatalf("stale CreateCloudConnectionIfLeaseHeld = (%v, %v), want (false, nil)", held, cErr)
+	}
+	if held, cErr := s.CreateCloudConnectionIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, cloud); cErr != nil || !held {
+		t.Fatalf("CreateCloudConnectionIfLeaseHeld = (%v, %v), want (true, nil)", held, cErr)
+	}
+	if held, del, dErr := s.DeleteCloudConnectionIfUnreferencedIfLeaseHeld(ctx, term0.OwnerID, term0.Generation-1, cloud.ID); dErr != nil || held || del {
+		t.Fatalf("stale DeleteCloudConnectionIfUnreferencedIfLeaseHeld = (%v, %v, %v), want (false, false, nil)", held, del, dErr)
+	}
+	pool := &FleetPool{
+		ID: "pg-r5-pool", Name: "PG R5 Pool", CloudProvider: "static", ExecutionSlot: 0, Status: "active", CreatedAt: now, UpdatedAt: now,
+	}
+	if held, pErr := s.SaveFleetPoolIfLeaseHeld(ctx, "stale-owner", term0.Generation, pool); pErr != nil || held {
+		t.Fatalf("stale SaveFleetPoolIfLeaseHeld = (%v, %v), want (false, nil)", held, pErr)
+	}
+	if held, pErr := s.SaveFleetPoolIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, pool); pErr != nil || !held {
+		t.Fatalf("SaveFleetPoolIfLeaseHeld = (%v, %v), want (true, nil)", held, pErr)
+	}
+	savedPool, _ := s.GetFleetPool(pool.ID)
+	savedPool.Name = "PG R5 Pool Updated"
+	if held, upd, uErr := s.UpdateFleetPoolIfUnchangedIfLeaseHeld(ctx, "stale-owner", term0.Generation, savedPool, nil, false, savedPool.UpdatedAt); uErr != nil || held || upd {
+		t.Fatalf("stale UpdateFleetPoolIfUnchangedIfLeaseHeld = (%v, %v, %v), want (false, false, nil)", held, upd, uErr)
+	}
+	if held, dErr := s.DeleteFleetPoolIfLeaseHeld(ctx, "stale-owner", term0.Generation, pool.ID); dErr != nil || held {
+		t.Fatalf("stale DeleteFleetPoolIfLeaseHeld = (%v, %v), want (false, nil)", held, dErr)
+	}
+	if held, dErr := s.DeleteFleetPoolIfLeaseHeld(ctx, term0.OwnerID, term0.Generation, pool.ID); dErr != nil || !held {
+		t.Fatalf("DeleteFleetPoolIfLeaseHeld = (%v, %v), want (true, nil)", held, dErr)
+	}
+}

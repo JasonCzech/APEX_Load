@@ -43,11 +43,22 @@ func unmarshalTags(raw string) map[string]string {
 // ---- fleet pools ---------------------------------------------------------
 
 func (s *SQLiteStore) SaveFleetPool(pool *FleetPool) error {
+	_, err := s.saveFleetPoolInternal(context.Background(), pool, "", 0, false)
+	return err
+}
+
+// SaveFleetPoolIfLeaseHeld saves a fleet pool while fenced by Primary slot-0
+// execution lease ownership.
+func (s *SQLiteStore) SaveFleetPoolIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, pool *FleetPool) (bool, error) {
+	return s.saveFleetPoolInternal(ctx, pool, primaryOwnerID, primaryGeneration, true)
+}
+
+func (s *SQLiteStore) saveFleetPoolInternal(ctx context.Context, pool *FleetPool, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, error) {
 	if pool == nil {
-		return fmt.Errorf("fleet pool is required")
+		return false, fmt.Errorf("fleet pool is required")
 	}
 	if pool.ExecutionSlot < 0 {
-		return errors.New("fleet pool execution_slot cannot be negative")
+		return false, errors.New("fleet pool execution_slot cannot be negative")
 	}
 	if pool.Status == "" {
 		pool.Status = "active"
@@ -58,49 +69,55 @@ func (s *SQLiteStore) SaveFleetPool(pool *FleetPool) error {
 		pool.CreatedAt = now
 	}
 	pool.UpdatedAt = now
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
-	lockResult, err := tx.Exec(`UPDATE fleet_pools SET updated_at = updated_at WHERE id = ?`, pool.ID)
+	if fencePrimary {
+		held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)
+		if err != nil || !held {
+			return false, err
+		}
+	}
+	lockResult, err := tx.ExecContext(ctx, `UPDATE fleet_pools SET updated_at = updated_at WHERE id = ?`, pool.ID)
 	if err != nil {
-		return err
+		return true, err
 	}
 	existing, err := lockResult.RowsAffected()
 	if err != nil {
-		return err
+		return true, err
 	}
 	if existing == 1 {
 		var currentExecutionTargetID string
 		var currentExecutionSlot int
-		if err := tx.QueryRow(`SELECT COALESCE(execution_target_id, ''), COALESCE(execution_slot, 0) FROM fleet_pools WHERE id = ?`, pool.ID).Scan(&currentExecutionTargetID, &currentExecutionSlot); err != nil {
-			return err
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(execution_target_id, ''), COALESCE(execution_slot, 0) FROM fleet_pools WHERE id = ?`, pool.ID).Scan(&currentExecutionTargetID, &currentExecutionSlot); err != nil {
+			return true, err
 		}
 		if strings.TrimSpace(currentExecutionTargetID) != strings.TrimSpace(pool.ExecutionTargetID) || currentExecutionSlot != pool.ExecutionSlot {
 			if err := requireFleetPoolCapacityReleasedTx(tx, pool.ID); err != nil {
-				return err
+				return true, err
 			}
 			if strings.TrimSpace(pool.ExecutionTargetID) != "" {
 				targetLocked, err := lockExecutionTargetTx(tx, pool.ExecutionTargetID)
 				if err != nil {
-					return err
+					return true, err
 				}
 				if !targetLocked {
-					return errors.New("execution target does not exist")
+					return true, errors.New("execution target does not exist")
 				}
 			}
 		}
 	} else if strings.TrimSpace(pool.ExecutionTargetID) != "" {
 		targetLocked, err := lockExecutionTargetTx(tx, pool.ExecutionTargetID)
 		if err != nil {
-			return err
+			return true, err
 		}
 		if !targetLocked {
-			return errors.New("execution target does not exist")
+			return true, errors.New("execution target does not exist")
 		}
 	}
-	_, err = tx.Exec(`INSERT INTO fleet_pools (
+	_, err = tx.ExecContext(ctx, `INSERT INTO fleet_pools (
 			id, name, description, cloud_provider, region, min_size, max_size, desired_size, status, tags_json,
 			cluster_id, execution_target_id, execution_slot, allocation_json, domain_id, lifecycle_mode, warm_floor,
 			readiness_timeout_seconds, idle_grace_seconds, runtime_profile_id, capacity_admission, created_at, updated_at)
@@ -122,9 +139,12 @@ func (s *SQLiteStore) SaveFleetPool(pool *FleetPool) error {
 		pool.ReadinessTimeoutSeconds, pool.IdleGraceSeconds, pool.RuntimeProfileID, pool.CapacityAdmission,
 		pool.CreatedAt, pool.UpdatedAt)
 	if err != nil {
-		return err
+		return true, err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // CreateFleetPoolWithMembers creates the pool and its initial membership in a
@@ -161,7 +181,7 @@ func (s *SQLiteStore) createFleetPoolWithMembersInternal(ctx context.Context, po
 		return false, err
 	}
 	defer tx.Rollback()
-	held, prep, err := prepareWorkerSlotAndPrimaryLeasesTx(ctx, tx, s.db.dialect, pool.ExecutionSlot, primaryOwnerID, primaryGeneration, fencePrimary)
+	held, prep, err := prepareWorkerSlotAndPrimaryLeasesTx(ctx, tx, s.db.dialect, []int{pool.ExecutionSlot}, primaryOwnerID, primaryGeneration, fencePrimary)
 	if err != nil || !held {
 		return false, err
 	}
@@ -214,50 +234,70 @@ func lockAndVerifyExecutionTargetSlotTx(tx *storeTx, targetID string, expectedSl
 // UpdateFleetPoolIfUnchanged applies pool fields and an optional full member
 // replacement under one optimistic transaction.
 func (s *SQLiteStore) UpdateFleetPoolIfUnchanged(pool *FleetPool, members []*FleetPoolMember, replaceMembers bool, expectedUpdatedAt time.Time) (bool, error) {
+	held, updated, err := s.updateFleetPoolIfUnchangedInternal(context.Background(), pool, members, replaceMembers, expectedUpdatedAt, "", 0, false)
+	if !held && err == nil {
+		return false, nil
+	}
+	return updated, err
+}
+
+// UpdateFleetPoolIfUnchangedIfLeaseHeld updates a fleet pool under optimistic
+// concurrency while fenced by Primary slot-0 execution lease ownership.
+func (s *SQLiteStore) UpdateFleetPoolIfUnchangedIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, pool *FleetPool, members []*FleetPoolMember, replaceMembers bool, expectedUpdatedAt time.Time) (bool, bool, error) {
+	return s.updateFleetPoolIfUnchangedInternal(ctx, pool, members, replaceMembers, expectedUpdatedAt, primaryOwnerID, primaryGeneration, true)
+}
+
+func (s *SQLiteStore) updateFleetPoolIfUnchangedInternal(ctx context.Context, pool *FleetPool, members []*FleetPoolMember, replaceMembers bool, expectedUpdatedAt time.Time, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, bool, error) {
 	if pool == nil || strings.TrimSpace(pool.ID) == "" {
-		return false, errors.New("fleet pool id is required")
+		return false, false, errors.New("fleet pool id is required")
 	}
 	if expectedUpdatedAt.IsZero() {
-		return false, errors.New("expected fleet pool updated_at is required")
+		return false, false, errors.New("expected fleet pool updated_at is required")
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer tx.Rollback()
+	if fencePrimary {
+		held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)
+		if err != nil || !held {
+			return false, false, err
+		}
+	}
 	var (
 		currentUpdatedAt         time.Time
 		currentUpdatedRaw        string
 		currentExecutionTargetID string
 		currentExecutionSlot     int
 	)
-	if err := tx.QueryRow(`SELECT updated_at, CAST(updated_at AS TEXT), COALESCE(execution_target_id, ''), COALESCE(execution_slot, 0) FROM fleet_pools WHERE id = ?`, pool.ID).Scan(&currentUpdatedAt, &currentUpdatedRaw, &currentExecutionTargetID, &currentExecutionSlot); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT updated_at, CAST(updated_at AS TEXT), COALESCE(execution_target_id, ''), COALESCE(execution_slot, 0) FROM fleet_pools WHERE id = ?`, pool.ID).Scan(&currentUpdatedAt, &currentUpdatedRaw, &currentExecutionTargetID, &currentExecutionSlot); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
+			return true, false, nil
 		}
-		return false, err
+		return true, false, err
 	}
 	if !currentUpdatedAt.Equal(expectedUpdatedAt) {
-		return false, nil
+		return true, false, nil
 	}
 	if strings.TrimSpace(currentExecutionTargetID) != strings.TrimSpace(pool.ExecutionTargetID) {
-		lockResult, err := tx.Exec(`UPDATE fleet_pools SET updated_at = updated_at WHERE id = ?`, pool.ID)
+		lockResult, err := tx.ExecContext(ctx, `UPDATE fleet_pools SET updated_at = updated_at WHERE id = ?`, pool.ID)
 		if err != nil {
-			return false, err
+			return true, false, err
 		}
 		locked, err := lockResult.RowsAffected()
 		if err != nil {
-			return false, err
+			return true, false, err
 		}
 		if locked != 1 {
-			return false, nil
+			return true, false, nil
 		}
 		if err := requireFleetPoolCapacityReleasedTx(tx, pool.ID); err != nil {
-			return false, err
+			return true, false, err
 		}
 		if strings.TrimSpace(pool.ExecutionTargetID) != "" {
 			if err := lockAndVerifyExecutionTargetSlotTx(tx, pool.ExecutionTargetID, currentExecutionSlot); err != nil {
-				return false, err
+				return true, false, err
 			}
 		}
 	}
@@ -266,25 +306,28 @@ func (s *SQLiteStore) UpdateFleetPoolIfUnchanged(pool *FleetPool, members []*Fle
 	// given, so omitting the column would silently reset a constrained pool to
 	// unscoped on every unrelated edit — a silent widening of blast radius.
 	normalizeFleetPoolPlacementDefaults(pool)
-	result, err := tx.Exec(`UPDATE fleet_pools SET name = ?, description = ?, cloud_provider = ?, region = ?, min_size = ?, max_size = ?, desired_size = ?, status = ?, tags_json = ?, cluster_id = ?, execution_target_id = ?, allocation_json = ?, domain_id = ?, lifecycle_mode = ?, warm_floor = ?, readiness_timeout_seconds = ?, idle_grace_seconds = ?, runtime_profile_id = ?, capacity_admission = ?, updated_at = ?
+	result, err := tx.ExecContext(ctx, `UPDATE fleet_pools SET name = ?, description = ?, cloud_provider = ?, region = ?, min_size = ?, max_size = ?, desired_size = ?, status = ?, tags_json = ?, cluster_id = ?, execution_target_id = ?, allocation_json = ?, domain_id = ?, lifecycle_mode = ?, warm_floor = ?, readiness_timeout_seconds = ?, idle_grace_seconds = ?, runtime_profile_id = ?, capacity_admission = ?, updated_at = ?
 		WHERE id = ? AND CAST(updated_at AS TEXT) = ?`, pool.Name, pool.Description, pool.CloudProvider, pool.Region, pool.MinSize, pool.MaxSize,
 		pool.DesiredSize, pool.Status, marshalTags(pool.Tags), pool.ClusterID, pool.ExecutionTargetID,
 		marshalAllocation(pool.Allocation), pool.DomainID, pool.LifecycleMode, pool.WarmFloor,
 		pool.ReadinessTimeoutSeconds, pool.IdleGraceSeconds, pool.RuntimeProfileID, pool.CapacityAdmission,
 		pool.UpdatedAt, pool.ID, currentUpdatedRaw)
 	if err != nil {
-		return false, err
+		return true, false, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil || affected != 1 {
-		return false, err
+		return true, false, err
 	}
 	if replaceMembers {
 		if err := replaceFleetPoolMembersTx(tx, pool.ID, members); err != nil {
-			return false, err
+			return true, false, err
 		}
 	}
-	return true, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, false, err
+	}
+	return true, true, nil
 }
 
 // UpdateFleetPoolDesiredSize updates only provisioner-owned state so a scaling
@@ -411,44 +454,64 @@ func (s *SQLiteStore) ListFleetPools(limit int, offset int) ([]*FleetPool, error
 }
 
 func (s *SQLiteStore) DeleteFleetPool(id string) error {
+	_, err := s.deleteFleetPoolInternal(context.Background(), id, "", 0, false)
+	return err
+}
+
+// DeleteFleetPoolIfLeaseHeld removes a fleet pool while fenced by Primary
+// slot-0 execution lease ownership.
+func (s *SQLiteStore) DeleteFleetPoolIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, id string) (bool, error) {
+	return s.deleteFleetPoolInternal(ctx, id, primaryOwnerID, primaryGeneration, true)
+}
+
+func (s *SQLiteStore) deleteFleetPoolInternal(ctx context.Context, id, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, error) {
 	// Application-level integrity (SQLite FK enforcement is not relied upon):
 	// detach members and generator metadata before removing the pool. All three
 	// writes run in one transaction so a mid-cascade failure cannot leave orphaned
 	// members or generator_metadata referencing a deleted pool (matches the
 	// DeleteScenario cascade convention).
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
+	if fencePrimary {
+		held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)
+		if err != nil || !held {
+			return false, err
+		}
+	}
 	// Lock the pool row against CreateProvisioningRequestIfAbsent. Whichever
 	// operation wins first establishes the invariant: deletion either prevents
 	// the request from being created, or observes it and refuses to orphan an
 	// external scale attempt.
-	result, err := tx.Exec(`UPDATE fleet_pools SET updated_at = updated_at WHERE id = ?`, id)
+	result, err := tx.ExecContext(ctx, `UPDATE fleet_pools SET updated_at = updated_at WHERE id = ?`, id)
 	if err != nil {
-		return err
+		return true, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return err
+		return true, err
 	}
 	if affected != 1 {
-		return sql.ErrNoRows
+		return true, sql.ErrNoRows
 	}
 	if err := requireFleetPoolCapacityReleasedTx(tx, id); err != nil {
-		return err
+		return true, err
 	}
-	if _, err := tx.Exec(`UPDATE generator_metadata SET fleet_pool_id = NULL, updated_at = ? WHERE fleet_pool_id = ?`, time.Now(), id); err != nil {
-		return err
+	if _, err := tx.ExecContext(ctx, `UPDATE generator_metadata SET fleet_pool_id = NULL, updated_at = ? WHERE fleet_pool_id = ?`, time.Now(), id); err != nil {
+		return true, err
 	}
-	if _, err := tx.Exec(`DELETE FROM fleet_pool_members WHERE pool_id = ?`, id); err != nil {
-		return err
+	if _, err := tx.ExecContext(ctx, `DELETE FROM fleet_pool_members WHERE pool_id = ?`, id); err != nil {
+		return true, err
 	}
-	if _, err := tx.Exec(`DELETE FROM fleet_pools WHERE id = ?`, id); err != nil {
-		return err
+	if _, err := tx.ExecContext(ctx, `DELETE FROM fleet_pools WHERE id = ?`, id); err != nil {
+		return true, err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // requireFleetPoolCapacityReleasedTx keeps the durable pool-to-provider binding

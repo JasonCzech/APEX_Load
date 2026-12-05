@@ -4,6 +4,7 @@ package storage
 // Same SQL serves the PostgreSQL backend via rewriteSQL.
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strings"
@@ -63,11 +64,33 @@ func scanClusterConnection(row capacityRowScanner) (*ClusterConnection, error) {
 }
 
 func (s *SQLiteStore) CreateClusterConnection(conn *ClusterConnection) error {
+	_, err := s.createClusterConnectionInternal(context.Background(), conn, "", 0, false)
+	return err
+}
+
+// CreateClusterConnectionIfLeaseHeld creates a cluster connection while
+// fenced by Primary slot-0 execution lease ownership.
+func (s *SQLiteStore) CreateClusterConnectionIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, conn *ClusterConnection) (bool, error) {
+	return s.createClusterConnectionInternal(ctx, conn, primaryOwnerID, primaryGeneration, true)
+}
+
+func (s *SQLiteStore) createClusterConnectionInternal(ctx context.Context, conn *ClusterConnection, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, error) {
 	if conn == nil || strings.TrimSpace(conn.ID) == "" {
-		return errors.New("cluster connection id is required")
+		return false, errors.New("cluster connection id is required")
 	}
 	if err := conn.Validate(); err != nil {
-		return err
+		return false, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if fencePrimary {
+		held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)
+		if err != nil || !held {
+			return false, err
+		}
 	}
 	now := localVersionTimestamp()
 	if conn.CreatedAt.IsZero() {
@@ -77,7 +100,7 @@ func (s *SQLiteStore) CreateClusterConnection(conn *ClusterConnection) error {
 	if conn.Status == "" {
 		conn.Status = "active"
 	}
-	_, err := s.db.Exec(`INSERT INTO cluster_connections (
+	_, err = tx.ExecContext(ctx, `INSERT INTO cluster_connections (
 			id, name, description, kind, api_server_url, namespace, generator_selector,
 			generator_statefulset, generator_container, ca_certificate_pem, tls_mode, auth_mode,
 			azure_tenant_id, azure_client_id, azure_scope, azure_authority,
@@ -97,7 +120,13 @@ func (s *SQLiteStore) CreateClusterConnection(conn *ClusterConnection) error {
 		conn.AWSSecretKeyCiphertext, conn.AWSSecretKeyWrappedKey,
 		conn.AWSExternalIDCiphertext, conn.AWSExternalIDWrappedKey,
 		conn.Status, marshalTags(conn.Labels), conn.CreatedAt, conn.UpdatedAt)
-	return err
+	if err != nil {
+		return true, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // UpdateClusterConnectionIfUnchanged applies administrator edits under an
@@ -108,39 +137,60 @@ func (s *SQLiteStore) CreateClusterConnection(conn *ClusterConnection) error {
 // the request omits a credential; this method writes exactly what it is given,
 // so a caller that passes empty ciphertext WILL clear the stored credential.
 func (s *SQLiteStore) UpdateClusterConnectionIfUnchanged(conn *ClusterConnection, expectedUpdatedAt time.Time) (bool, error) {
+	held, updated, err := s.updateClusterConnectionIfUnchangedInternal(context.Background(), conn, expectedUpdatedAt, "", 0, false)
+	if !held && err == nil {
+		return false, nil
+	}
+	return updated, err
+}
+
+// UpdateClusterConnectionIfUnchangedIfLeaseHeld applies administrator edits
+// under optimistic concurrency while fenced by Primary slot-0 execution lease
+// ownership.
+func (s *SQLiteStore) UpdateClusterConnectionIfUnchangedIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, conn *ClusterConnection, expectedUpdatedAt time.Time) (bool, bool, error) {
+	return s.updateClusterConnectionIfUnchangedInternal(ctx, conn, expectedUpdatedAt, primaryOwnerID, primaryGeneration, true)
+}
+
+func (s *SQLiteStore) updateClusterConnectionIfUnchangedInternal(ctx context.Context, conn *ClusterConnection, expectedUpdatedAt time.Time, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, bool, error) {
 	if conn == nil || strings.TrimSpace(conn.ID) == "" {
-		return false, errors.New("cluster connection id is required")
+		return false, false, errors.New("cluster connection id is required")
 	}
 	if expectedUpdatedAt.IsZero() {
-		return false, errors.New("expected cluster connection updated_at is required")
+		return false, false, errors.New("expected cluster connection updated_at is required")
 	}
 	if err := conn.Validate(); err != nil {
-		return false, err
+		return false, false, err
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer tx.Rollback()
+	if fencePrimary {
+		held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)
+		if err != nil || !held {
+			return false, false, err
+		}
+	}
 
 	var currentUpdatedAt time.Time
 	var currentUpdatedRaw string
 	var currentKind string
-	if err := tx.QueryRow(`SELECT updated_at, CAST(updated_at AS TEXT), kind FROM cluster_connections WHERE id = ?`, conn.ID).
+	if err := tx.QueryRowContext(ctx, `SELECT updated_at, CAST(updated_at AS TEXT), kind FROM cluster_connections WHERE id = ?`, conn.ID).
 		Scan(&currentUpdatedAt, &currentUpdatedRaw, &currentKind); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
+			return true, false, nil
 		}
-		return false, err
+		return true, false, err
 	}
 	if !currentUpdatedAt.Equal(expectedUpdatedAt) {
-		return false, nil
+		return true, false, nil
 	}
 	if currentKind != conn.Kind {
-		return false, ErrClusterConnectionKindImmutable
+		return true, false, ErrClusterConnectionKindImmutable
 	}
 	conn.UpdatedAt = localVersionTimestamp()
-	result, err := tx.Exec(`UPDATE cluster_connections SET
+	result, err := tx.ExecContext(ctx, `UPDATE cluster_connections SET
 			name = ?, description = ?, kind = ?, api_server_url = ?, namespace = ?, generator_selector = ?,
 			generator_statefulset = ?, generator_container = ?, ca_certificate_pem = ?, tls_mode = ?, auth_mode = ?,
 			azure_tenant_id = ?, azure_client_id = ?, azure_scope = ?, azure_authority = ?,
@@ -163,13 +213,16 @@ func (s *SQLiteStore) UpdateClusterConnectionIfUnchanged(conn *ClusterConnection
 		conn.AWSExternalIDCiphertext, conn.AWSExternalIDWrappedKey,
 		conn.Status, marshalTags(conn.Labels), conn.UpdatedAt, conn.ID, currentUpdatedRaw)
 	if err != nil {
-		return false, err
+		return true, false, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil || affected != 1 {
-		return false, err
+		return true, false, err
 	}
-	return true, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, false, err
+	}
+	return true, true, nil
 }
 
 // UpdateClusterConnectionHealth records a probe result. It deliberately skips
@@ -177,19 +230,44 @@ func (s *SQLiteStore) UpdateClusterConnectionIfUnchanged(conn *ClusterConnection
 // UpdateFleetPoolDesiredSize, so a background health write cannot restore stale
 // administrator fields.
 func (s *SQLiteStore) UpdateClusterConnectionHealth(id, status, message string, checkedAt time.Time) error {
-	result, err := s.db.Exec(`UPDATE cluster_connections SET last_check_status = ?, last_check_message = ?, last_checked_at = ?
+	_, err := s.updateClusterConnectionHealthInternal(context.Background(), id, status, message, checkedAt, "", 0, false)
+	return err
+}
+
+// UpdateClusterConnectionHealthIfLeaseHeld records a probe result while fenced
+// by Primary slot-0 execution lease ownership.
+func (s *SQLiteStore) UpdateClusterConnectionHealthIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, id, status, message string, checkedAt time.Time) (bool, error) {
+	return s.updateClusterConnectionHealthInternal(ctx, id, status, message, checkedAt, primaryOwnerID, primaryGeneration, true)
+}
+
+func (s *SQLiteStore) updateClusterConnectionHealthInternal(ctx context.Context, id, status, message string, checkedAt time.Time, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if fencePrimary {
+		held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)
+		if err != nil || !held {
+			return false, err
+		}
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE cluster_connections SET last_check_status = ?, last_check_message = ?, last_checked_at = ?
 		WHERE id = ?`, status, message, checkedAt, id)
 	if err != nil {
-		return err
+		return true, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return err
+		return true, err
 	}
 	if affected != 1 {
-		return sql.ErrNoRows
+		return true, sql.ErrNoRows
 	}
-	return nil
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *SQLiteStore) GetClusterConnection(id string) (*ClusterConnection, error) {
@@ -218,106 +296,78 @@ func (s *SQLiteStore) ListClusterConnections() ([]*ClusterConnection, error) {
 // controller's own cluster on the next scale — i.e. start generators somewhere
 // the administrator never chose. Returns false when pools still reference it.
 func (s *SQLiteStore) DeleteClusterConnectionIfUnreferenced(id string) (bool, error) {
-	tx, err := s.db.Begin()
+	held, deleted, err := s.deleteClusterConnectionIfUnreferencedInternal(context.Background(), id, "", 0, false)
+	if !held && err == nil {
+		return false, nil
+	}
+	return deleted, err
+}
+
+// DeleteClusterConnectionIfLeaseHeld removes an unreferenced cluster connection
+// while fenced by Primary slot-0 execution lease ownership.
+func (s *SQLiteStore) DeleteClusterConnectionIfLeaseHeld(ctx context.Context, primaryOwnerID string, primaryGeneration uint64, id string) (bool, bool, error) {
+	return s.deleteClusterConnectionIfUnreferencedInternal(ctx, id, primaryOwnerID, primaryGeneration, true)
+}
+
+func (s *SQLiteStore) deleteClusterConnectionIfUnreferencedInternal(ctx context.Context, id, primaryOwnerID string, primaryGeneration uint64, fencePrimary bool) (bool, bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer tx.Rollback()
+	if fencePrimary {
+		held, err := schedulerLeaseTermHeldInTransactionContext(ctx, tx, s.db.dialect, ExecutionLeaseName, strings.TrimSpace(primaryOwnerID), primaryGeneration)
+		if err != nil || !held {
+			return false, false, err
+		}
+	}
 
 	var referencing int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM fleet_pools WHERE cluster_id = ?`, id).Scan(&referencing); err != nil {
-		return false, err
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM fleet_pools WHERE cluster_id = ?`, id).Scan(&referencing); err != nil {
+		return true, false, err
 	}
 	if referencing > 0 {
-		return false, nil
+		return true, false, nil
 	}
 	// A domain's default cluster is a reference too. Without this check the
 	// Postgres foreign key would surface as a raw 500 instead of the existing
 	// 409, and on SQLite the delete would fail with an opaque constraint error.
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM domain_deployment_targets WHERE default_cluster_id = ?`, id).Scan(&referencing); err != nil {
-		return false, err
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM domain_deployment_targets WHERE default_cluster_id = ?`, id).Scan(&referencing); err != nil {
+		return true, false, err
 	}
 	if referencing > 0 {
-		return false, nil
+		return true, false, nil
 	}
 	// Every legacy cluster has a normalized execution-target projection. It is
-	// safe to remove that projection with the cluster only when no normalized
-	// pool, domain policy, or active capacity work references it.
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM execution_targets et WHERE et.cluster_connection_id = ? AND (
+	// safe to remove that projection with the cluster only when it is not
+	// assigned to a worker execution slot and no pool, domain policy, enrolled
+	// reverse generator, or active capacity operation references it.
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM execution_targets et WHERE et.cluster_connection_id = ? AND (
+		COALESCE(et.execution_slot, 0) <> 0 OR
 		EXISTS (SELECT 1 FROM fleet_pools fp WHERE fp.execution_target_id = et.id) OR
 		EXISTS (SELECT 1 FROM domain_deployment_targets dt WHERE dt.default_execution_target_id = et.id) OR
 		EXISTS (SELECT 1 FROM domain_execution_target_allowlist da WHERE da.execution_target_id = et.id) OR
-		EXISTS (SELECT 1 FROM capacity_instance_intents ci WHERE ci.execution_target_id = et.id AND ci.state <> ?) OR
+		EXISTS (SELECT 1 FROM reverse_generator_owners rgo WHERE rgo.execution_target_id = et.id AND NOT EXISTS (
+			SELECT 1 FROM capacity_instance_intents ci
+			WHERE ci.execution_target_id = rgo.execution_target_id
+				AND ci.generator_id = rgo.generator_id
+				AND LOWER(TRIM(COALESCE(ci.state, ''))) = ?
+		)) OR
+		EXISTS (SELECT 1 FROM capacity_instance_intents ci WHERE ci.execution_target_id = et.id AND LOWER(TRIM(COALESCE(ci.state, ''))) <> ?) OR
 		EXISTS (SELECT 1 FROM provisioning_requests pr WHERE pr.execution_target_id = et.id AND LOWER(TRIM(COALESCE(pr.status, ''))) NOT IN `+provisioningRequestFinishedIn+`)
-	)`, joinArgs([]any{id, CapacityIntentTerminated}, provisioningRequestFinishedArgs)...).Scan(&referencing); err != nil {
-		return false, err
-	}
-	if referencing > 0 {
-		return false, nil
-	}
-	if _, err := tx.Exec(`DELETE FROM execution_targets WHERE cluster_connection_id = ?`, id); err != nil {
-		return false, err
-	}
-	result, err := tx.Exec(`DELETE FROM cluster_connections WHERE id = ?`, id)
-	if err != nil {
-		return false, err
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	if affected != 1 {
-		return false, sql.ErrNoRows
-	}
-	return true, tx.Commit()
-}
-
-// DeleteClusterConnectionIfLeaseHeld removes an unreferenced cluster connection
-// under Primary (slot 0) execution leadership.
-func (s *SQLiteStore) DeleteClusterConnectionIfLeaseHeld(id, leaseName, leaseOwnerID string) (bool, bool, error) {
-	slot, slotErr := resolveFencedExecutionSlot(leaseName)
-	if slotErr != nil || slot != 0 {
-		return false, false, nil
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return false, false, err
-	}
-	defer tx.Rollback()
-	held, err := schedulerLeaseHeldInTransaction(tx, s.db.dialect, strings.TrimSpace(leaseName), strings.TrimSpace(leaseOwnerID))
-	if err != nil || !held {
-		return false, false, err
-	}
-
-	var referencing int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM fleet_pools WHERE cluster_id = ?`, id).Scan(&referencing); err != nil {
+	)`, joinArgs([]any{id, CapacityIntentTerminated, CapacityIntentTerminated}, provisioningRequestFinishedArgs)...).Scan(&referencing); err != nil {
 		return true, false, err
 	}
 	if referencing > 0 {
 		return true, false, nil
 	}
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM domain_deployment_targets WHERE default_cluster_id = ?`, id).Scan(&referencing); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM reverse_generator_owners WHERE execution_target_id IN (SELECT id FROM execution_targets WHERE cluster_connection_id = ?)`, id); err != nil {
 		return true, false, err
 	}
-	if referencing > 0 {
-		return true, false, nil
-	}
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM execution_targets et WHERE et.cluster_connection_id = ? AND (
-		EXISTS (SELECT 1 FROM fleet_pools fp WHERE fp.execution_target_id = et.id) OR
-		EXISTS (SELECT 1 FROM domain_deployment_targets dt WHERE dt.default_execution_target_id = et.id) OR
-		EXISTS (SELECT 1 FROM domain_execution_target_allowlist da WHERE da.execution_target_id = et.id) OR
-		EXISTS (SELECT 1 FROM capacity_instance_intents ci WHERE ci.execution_target_id = et.id AND ci.state <> ?) OR
-		EXISTS (SELECT 1 FROM provisioning_requests pr WHERE pr.execution_target_id = et.id AND LOWER(TRIM(COALESCE(pr.status, ''))) NOT IN `+provisioningRequestFinishedIn+`)
-	)`, joinArgs([]any{id, CapacityIntentTerminated}, provisioningRequestFinishedArgs)...).Scan(&referencing); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM execution_targets WHERE cluster_connection_id = ?`, id); err != nil {
 		return true, false, err
 	}
-	if referencing > 0 {
-		return true, false, nil
-	}
-	if _, err := tx.Exec(`DELETE FROM execution_targets WHERE cluster_connection_id = ?`, id); err != nil {
-		return true, false, err
-	}
-	result, err := tx.Exec(`DELETE FROM cluster_connections WHERE id = ?`, id)
+	result, err := tx.ExecContext(ctx, `DELETE FROM cluster_connections WHERE id = ?`, id)
 	if err != nil {
 		return true, false, err
 	}

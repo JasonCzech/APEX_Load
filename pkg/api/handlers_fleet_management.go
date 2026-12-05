@@ -358,14 +358,34 @@ func (s *Server) handleUpdateFleetPool(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		updater, supported := s.store.(interface {
-			UpdateFleetPoolIfUnchanged(pool *storage.FleetPool, members []*storage.FleetPoolMember, replaceMembers bool, expectedUpdatedAt time.Time) (bool, error)
-		})
-		if !supported {
-			writeError(w, http.StatusNotImplemented, "optimistic fleet pool updates are not supported by this storage backend")
-			return
+		var (
+			updated bool
+			err     error
+		)
+		if fencedUpdater, ok := s.store.(interface {
+			UpdateFleetPoolIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.FleetPool, []*storage.FleetPoolMember, bool, time.Time) (bool, bool, error)
+		}); ok && s.runner != nil && s.runner.durableExecutionFence {
+			term, termErr := s.runner.captureExecutionLeaseTerm()
+			if termErr != nil {
+				writeNotExecutionLeader(w, "", termErr)
+				return
+			}
+			var held bool
+			held, updated, err = fencedUpdater.UpdateFleetPoolIfUnchangedIfLeaseHeld(r.Context(), term.ownerID, term.generation, existing, req.Members, req.Members != nil, expectedUpdatedAt)
+			if err == nil && !held {
+				writeNotExecutionLeader(w, "", errNotExecutionLeader)
+				return
+			}
+		} else {
+			updater, supported := s.store.(interface {
+				UpdateFleetPoolIfUnchanged(pool *storage.FleetPool, members []*storage.FleetPoolMember, replaceMembers bool, expectedUpdatedAt time.Time) (bool, error)
+			})
+			if !supported {
+				writeError(w, http.StatusNotImplemented, "optimistic fleet pool updates are not supported by this storage backend")
+				return
+			}
+			updated, err = updater.UpdateFleetPoolIfUnchanged(existing, req.Members, req.Members != nil, expectedUpdatedAt)
 		}
-		updated, err := updater.UpdateFleetPoolIfUnchanged(existing, req.Members, req.Members != nil, expectedUpdatedAt)
 		if err != nil {
 			writeFleetMembershipError(w, err, http.StatusBadRequest)
 			return
@@ -394,7 +414,25 @@ func (s *Server) handleDeleteFleetPool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	if err := s.store.DeleteFleetPool(id); err != nil {
+	var err error
+	if fencedDeleter, ok := s.store.(interface {
+		DeleteFleetPoolIfLeaseHeld(context.Context, string, uint64, string) (bool, error)
+	}); ok && s.runner != nil && s.runner.durableExecutionFence {
+		term, termErr := s.runner.captureExecutionLeaseTerm()
+		if termErr != nil {
+			writeNotExecutionLeader(w, "", termErr)
+			return
+		}
+		var held bool
+		held, err = fencedDeleter.DeleteFleetPoolIfLeaseHeld(r.Context(), term.ownerID, term.generation, id)
+		if err == nil && !held {
+			writeNotExecutionLeader(w, "", errNotExecutionLeader)
+			return
+		}
+	} else {
+		err = s.store.DeleteFleetPool(id)
+	}
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "fleet pool not found")
 			return

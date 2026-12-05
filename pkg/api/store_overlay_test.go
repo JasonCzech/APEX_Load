@@ -1527,6 +1527,15 @@ func (o *sqliteStoreOverlay) CreateCloudConnection(a0 *storage.CloudConnection) 
 	return o.base().CreateCloudConnection(a0)
 }
 
+func (o *sqliteStoreOverlay) CreateCloudConnectionIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.CloudConnection) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		CreateCloudConnectionIfLeaseHeld(context.Context, string, uint64, *storage.CloudConnection) (bool, error)
+	}); ok {
+		return fake.CreateCloudConnectionIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().CreateCloudConnectionIfLeaseHeld(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) CreateClusterConnection(a0 *storage.ClusterConnection) error {
 	if fake, ok := o.fake.(interface {
 		CreateClusterConnection(*storage.ClusterConnection) error
@@ -1534,6 +1543,15 @@ func (o *sqliteStoreOverlay) CreateClusterConnection(a0 *storage.ClusterConnecti
 		return fake.CreateClusterConnection(a0)
 	}
 	return o.base().CreateClusterConnection(a0)
+}
+
+func (o *sqliteStoreOverlay) CreateClusterConnectionIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.ClusterConnection) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		CreateClusterConnectionIfLeaseHeld(context.Context, string, uint64, *storage.ClusterConnection) (bool, error)
+	}); ok {
+		return fake.CreateClusterConnectionIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().CreateClusterConnectionIfLeaseHeld(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) CreateConfluenceConnection(a0 *storage.ConfluenceConnection) error {
@@ -2250,13 +2268,22 @@ func (o *sqliteStoreOverlay) DeleteCloudConnectionIfUnreferenced(a0 string) (boo
 	return o.base().DeleteCloudConnectionIfUnreferenced(a0)
 }
 
-func (o *sqliteStoreOverlay) DeleteClusterConnectionIfLeaseHeld(a0 string, a1 string, a2 string) (bool, bool, error) {
+func (o *sqliteStoreOverlay) DeleteCloudConnectionIfUnreferencedIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string) (bool, bool, error) {
 	if fake, ok := o.fake.(interface {
-		DeleteClusterConnectionIfLeaseHeld(string, string, string) (bool, bool, error)
+		DeleteCloudConnectionIfUnreferencedIfLeaseHeld(context.Context, string, uint64, string) (bool, bool, error)
 	}); ok {
-		return fake.DeleteClusterConnectionIfLeaseHeld(a0, a1, a2)
+		return fake.DeleteCloudConnectionIfUnreferencedIfLeaseHeld(a0, a1, a2, a3)
 	}
-	return o.base().DeleteClusterConnectionIfLeaseHeld(a0, a1, a2)
+	return o.base().DeleteCloudConnectionIfUnreferencedIfLeaseHeld(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) DeleteClusterConnectionIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteClusterConnectionIfLeaseHeld(context.Context, string, uint64, string) (bool, bool, error)
+	}); ok {
+		return fake.DeleteClusterConnectionIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().DeleteClusterConnectionIfLeaseHeld(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) DeleteClusterConnectionIfUnreferenced(a0 string) (bool, error) {
@@ -2521,6 +2548,15 @@ func (o *sqliteStoreOverlay) DeleteFleetPool(a0 string) error {
 		return fake.DeleteFleetPool(a0)
 	}
 	return o.base().DeleteFleetPool(a0)
+}
+
+func (o *sqliteStoreOverlay) DeleteFleetPoolIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		DeleteFleetPoolIfLeaseHeld(context.Context, string, uint64, string) (bool, error)
+	}); ok {
+		return fake.DeleteFleetPoolIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().DeleteFleetPoolIfLeaseHeld(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) DeleteFolder(a0 string) error {
@@ -7885,6 +7921,15 @@ func (o *sqliteStoreOverlay) SaveFleetPool(a0 *storage.FleetPool) error {
 	return o.base().SaveFleetPool(a0)
 }
 
+func (o *sqliteStoreOverlay) SaveFleetPoolIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.FleetPool) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		SaveFleetPoolIfLeaseHeld(context.Context, string, uint64, *storage.FleetPool) (bool, error)
+	}); ok {
+		return fake.SaveFleetPoolIfLeaseHeld(a0, a1, a2, a3)
+	}
+	return o.base().SaveFleetPoolIfLeaseHeld(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) SaveFleetPoolMembers(a0 string, a1 []*storage.FleetPoolMember) error {
 	if fake, ok := o.fake.(interface {
 		SaveFleetPoolMembers(string, []*storage.FleetPoolMember) error
@@ -8966,6 +9011,15 @@ func (o *sqliteStoreOverlay) UpdateCloudConnectionHealth(a0 string, a1 string, a
 	return o.base().UpdateCloudConnectionHealth(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) UpdateCloudConnectionHealthIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string, a4 string, a5 string, a6 time.Time) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateCloudConnectionHealthIfLeaseHeld(context.Context, string, uint64, string, string, string, time.Time) (bool, error)
+	}); ok {
+		return fake.UpdateCloudConnectionHealthIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6)
+	}
+	return o.base().UpdateCloudConnectionHealthIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6)
+}
+
 func (o *sqliteStoreOverlay) UpdateCloudConnectionIfUnchanged(a0 *storage.CloudConnection, a1 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		UpdateCloudConnectionIfUnchanged(*storage.CloudConnection, time.Time) (bool, error)
@@ -8973,6 +9027,15 @@ func (o *sqliteStoreOverlay) UpdateCloudConnectionIfUnchanged(a0 *storage.CloudC
 		return fake.UpdateCloudConnectionIfUnchanged(a0, a1)
 	}
 	return o.base().UpdateCloudConnectionIfUnchanged(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) UpdateCloudConnectionIfUnchangedIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.CloudConnection, a4 time.Time) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateCloudConnectionIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.CloudConnection, time.Time) (bool, bool, error)
+	}); ok {
+		return fake.UpdateCloudConnectionIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpdateCloudConnectionIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) UpdateClusterConnectionHealth(a0 string, a1 string, a2 string, a3 time.Time) error {
@@ -8984,6 +9047,15 @@ func (o *sqliteStoreOverlay) UpdateClusterConnectionHealth(a0 string, a1 string,
 	return o.base().UpdateClusterConnectionHealth(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) UpdateClusterConnectionHealthIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string, a4 string, a5 string, a6 time.Time) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateClusterConnectionHealthIfLeaseHeld(context.Context, string, uint64, string, string, string, time.Time) (bool, error)
+	}); ok {
+		return fake.UpdateClusterConnectionHealthIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6)
+	}
+	return o.base().UpdateClusterConnectionHealthIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6)
+}
+
 func (o *sqliteStoreOverlay) UpdateClusterConnectionIfUnchanged(a0 *storage.ClusterConnection, a1 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		UpdateClusterConnectionIfUnchanged(*storage.ClusterConnection, time.Time) (bool, error)
@@ -8991,6 +9063,15 @@ func (o *sqliteStoreOverlay) UpdateClusterConnectionIfUnchanged(a0 *storage.Clus
 		return fake.UpdateClusterConnectionIfUnchanged(a0, a1)
 	}
 	return o.base().UpdateClusterConnectionIfUnchanged(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) UpdateClusterConnectionIfUnchangedIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.ClusterConnection, a4 time.Time) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateClusterConnectionIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.ClusterConnection, time.Time) (bool, bool, error)
+	}); ok {
+		return fake.UpdateClusterConnectionIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4)
+	}
+	return o.base().UpdateClusterConnectionIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) UpdateConfluenceConnectionHealth(a0 string, a1 string, a2 string, a3 string, a4 time.Time, a5 time.Time) error {
@@ -9236,6 +9317,15 @@ func (o *sqliteStoreOverlay) UpdateExecutionTargetHealth(a0 string, a1 string, a
 	return o.base().UpdateExecutionTargetHealth(a0, a1, a2, a3, a4)
 }
 
+func (o *sqliteStoreOverlay) UpdateExecutionTargetHealthIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 string, a4 string, a5 string, a6 time.Time, a7 storage.TargetCapabilities) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateExecutionTargetHealthIfLeaseHeld(context.Context, string, uint64, string, string, string, time.Time, storage.TargetCapabilities) (bool, error)
+	}); ok {
+		return fake.UpdateExecutionTargetHealthIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7)
+	}
+	return o.base().UpdateExecutionTargetHealthIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6, a7)
+}
+
 func (o *sqliteStoreOverlay) UpdateExecutionTargetIfUnchanged(a0 *storage.ExecutionTarget, a1 time.Time) (bool, error) {
 	if fake, ok := o.fake.(interface {
 		UpdateExecutionTargetIfUnchanged(*storage.ExecutionTarget, time.Time) (bool, error)
@@ -9279,6 +9369,15 @@ func (o *sqliteStoreOverlay) UpdateFleetPoolIfUnchanged(a0 *storage.FleetPool, a
 		return fake.UpdateFleetPoolIfUnchanged(a0, a1, a2, a3)
 	}
 	return o.base().UpdateFleetPoolIfUnchanged(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) UpdateFleetPoolIfUnchangedIfLeaseHeld(a0 context.Context, a1 string, a2 uint64, a3 *storage.FleetPool, a4 []*storage.FleetPoolMember, a5 bool, a6 time.Time) (bool, bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateFleetPoolIfUnchangedIfLeaseHeld(context.Context, string, uint64, *storage.FleetPool, []*storage.FleetPoolMember, bool, time.Time) (bool, bool, error)
+	}); ok {
+		return fake.UpdateFleetPoolIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6)
+	}
+	return o.base().UpdateFleetPoolIfUnchangedIfLeaseHeld(a0, a1, a2, a3, a4, a5, a6)
 }
 
 func (o *sqliteStoreOverlay) UpdateFolderIfUnchanged(a0 *storage.Folder, a1 time.Time) (bool, error) {

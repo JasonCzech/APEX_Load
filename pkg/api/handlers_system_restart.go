@@ -249,7 +249,7 @@ func (s *Server) beginRestart(key string) (func(), bool) {
 }
 
 func (s *Server) restartGeneratorPod(r *http.Request, req SystemRestartRequest) (SystemRestartResult, error) {
-	inventory := s.clusterSystemInventory(r.Context())
+	inventory, liveConfirmed := s.clusterSystemInventoryWithOptions(r.Context(), true)
 	if inventory.ExecutionMode != "distributed" {
 		result := baseRestartResult(req, s.k8sRestart.Namespace)
 		result.Status = "blocked"
@@ -265,16 +265,35 @@ func (s *Server) restartGeneratorPod(r *http.Request, req SystemRestartRequest) 
 		s.auditSystemRestart(r, req, "failed", result, nil)
 		return result, restartNotFoundError{message: result.Message}
 	}
+	slotActiveRuns := 0
+	for _, run := range activeRestartRuns(s.runner.listOperationalTestSnapshots()) {
+		if !s.scaleOutEnabled || managedTestEffectiveOwnerSlot(run) == entry.ExecutionSlot {
+			slotActiveRuns++
+		}
+	}
 	reachable := generatorReachable(entry.Status)
 	result := baseRestartResult(req, s.k8sRestart.Namespace)
 	result.ActiveVUsers = entry.ActiveVUsers
+	result.ActiveRunCount = slotActiveRuns
 	result.Reachable = &reachable
 	result.Workload = s.generatorStatefulSetForSlot(entry.ExecutionSlot)
 
 	if !req.Force {
+		if s.scaleOutEnabled && entry.ExecutionSlot >= 1 && !liveConfirmed[entry.ExecutionSlot] {
+			result.Status = "blocked"
+			result.Message = fmt.Sprintf("live generator inventory for slot %d is unavailable; force is required", entry.ExecutionSlot)
+			s.auditSystemRestart(r, req, "blocked", result, nil)
+			return result, writeConflictResult(result)
+		}
 		if !reachable {
 			result.Status = "blocked"
 			result.Message = "generator is unreachable; force is required to restart an unconfirmed pod"
+			s.auditSystemRestart(r, req, "blocked", result, nil)
+			return result, writeConflictResult(result)
+		}
+		if slotActiveRuns > 0 {
+			result.Status = "blocked"
+			result.Message = fmt.Sprintf("execution slot %d has %d active run(s); force is required", entry.ExecutionSlot, slotActiveRuns)
 			s.auditSystemRestart(r, req, "blocked", result, nil)
 			return result, writeConflictResult(result)
 		}
@@ -309,7 +328,7 @@ func (s *Server) restartGeneratorPod(r *http.Request, req SystemRestartRequest) 
 }
 
 func (s *Server) restartGeneratorWorkload(r *http.Request, req SystemRestartRequest) (SystemRestartResult, error) {
-	inventory := s.clusterSystemInventory(r.Context())
+	inventory, _ := s.clusterSystemInventoryWithOptions(r.Context(), true)
 	result := baseRestartResult(req, s.k8sRestart.Namespace)
 	result.Workload = s.k8sRestart.GeneratorStatefulSet
 	if inventory.ExecutionMode != "distributed" {
