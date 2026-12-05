@@ -113,7 +113,6 @@ type ScenarioUpsertPayloadInput = ScenarioPayloadInput & {
   name: string
   projectId?: string
   workloadShapeId?: string
-  dataPools?: ScenarioDataPoolBinding[]
   sourceScenarioId?: string
   /**
    * The editor discards the scenario's unusable stored runtime row: without

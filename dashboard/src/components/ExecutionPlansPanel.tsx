@@ -297,7 +297,6 @@ function PlanEntryInputsDialog({
   projectId,
   entryLabel,
   scenarioId,
-  scenarioBindings,
   sequential,
   value,
   canManage,
@@ -309,7 +308,6 @@ function PlanEntryInputsDialog({
   projectId: string
   entryLabel: string
   scenarioId: string
-  scenarioBindings?: ScenarioDataPoolBinding[]
   sequential: boolean
   value: PlanEntryInputsValue
   canManage: boolean
@@ -401,7 +399,7 @@ function PlanEntryInputsDialog({
           <h3 id="execution-plan-entry-inputs-title">Inputs · {entryLabel}</h3>
         </div>
         <div className="pp-modal-form">
-          <PlanEntryDataNote bindings={scenarioBindings} sequential={sequential} />
+          <PlanEntryDataNote sequential={sequential} />
           {checked.error && (
             <Notice tone="error" action={<button type="button" className="btn btn-secondary btn-sm" onClick={checked.retry}>Retry</button>}>
               {checked.error}
@@ -1740,7 +1738,6 @@ export default function ExecutionPlansPanel({
           projectId={projectId}
           entryLabel={draft.entries[inputsEntryIndex].scenario_id ? entryScenarioName(draft.entries[inputsEntryIndex]) : `Entry ${inputsEntryIndex + 1}`}
           scenarioId={draft.entries[inputsEntryIndex].scenario_id}
-          scenarioBindings={scenarioOptions?.find(option => option.id === draft.entries[inputsEntryIndex].scenario_id)?.data_pools}
           sequential={draft.run_mode === 'sequential'}
           value={{
             data_pools: draft.entries[inputsEntryIndex].data_pools,

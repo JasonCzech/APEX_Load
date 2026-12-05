@@ -21,6 +21,10 @@ func (s *Server) handleCreateScenario(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBodyRefusingUnknownRuntimeSettings(w, r, &req) {
 		return
 	}
+	if len(req.DataPools) > 0 {
+		writeScenarioDataBindingsRetired(w, http.StatusBadRequest, scenarioDataBindingsRetiredMessage)
+		return
+	}
 	req.clientAuthoredRuntime = true
 	ignoredRuntimeFields := ignoredRuntimeFieldsForRequest(req.RuntimeSettings, req.Groups)
 	actorType, actorSubject, actorDisplayName := s.resolveAuditActor(r)
@@ -159,7 +163,8 @@ func (s *Server) scenarioInputWarnings(scenario *StoredScenario) []EffectiveInpu
 	if s == nil || s.runner == nil || scenario == nil {
 		return nil
 	}
-	aliases := dataBindingAliases(scenario.DataPools)
+	// Scenario data bindings are retired, so no binding supplies an alias here.
+	var aliases []string
 	var warnings []EffectiveInputsIssue
 	total := len(scenario.Scripts)
 	for i, ref := range scenario.Scripts {
@@ -178,7 +183,7 @@ func (s *Server) scenarioInputWarnings(scenario *StoredScenario) []EffectiveInpu
 				Code:     effectiveInputsIssueInvalid,
 				Group:    groupName,
 				Layer:    parameterPatchLayerScenario,
-				Message:  err.Error(),
+				Message:  scenarioOverrideDataSourceHint(err).Error(),
 			})
 			continue
 		}
@@ -259,6 +264,10 @@ func (s *Server) handleGetScenario(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateScenario(w http.ResponseWriter, r *http.Request) {
 	var req CreateScenarioRequest
 	if !decodeJSONBodyRefusingUnknownRuntimeSettings(w, r, &req) {
+		return
+	}
+	if len(req.DataPools) > 0 {
+		writeScenarioDataBindingsRetired(w, http.StatusBadRequest, scenarioDataBindingsRetiredMessage)
 		return
 	}
 	req.clientAuthoredRuntime = true
@@ -447,6 +456,10 @@ func (s *Server) resolveScenarioValidationContextProjectID(r *http.Request, req 
 func (s *Server) handleValidateScenarioLoadModel(w http.ResponseWriter, r *http.Request) {
 	var req CreateScenarioRequest
 	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	if len(req.DataPools) > 0 {
+		writeScenarioDataBindingsRetired(w, http.StatusBadRequest, scenarioDataBindingsRetiredMessage)
 		return
 	}
 	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("context_only")), "true") || strings.TrimSpace(r.URL.Query().Get("context_only")) == "1" {

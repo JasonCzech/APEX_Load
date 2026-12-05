@@ -67,16 +67,15 @@ const (
 
 // EffectiveInputsRequest evaluates merged data needs, parameter overrides, and
 // actionable input issues across scenario, execution plan entry, and run layers
-// without saving anything. Unlike POST /api/v1/tests (where a non-nil data_pools
-// array replaces scenario bindings wholesale), plan_entry.data_pools and
-// run.data_pools overlay base bindings by alias for preview convenience.
+// without saving anything. plan_entry.data_pools and run.data_pools replace,
+// by data name, what the scripts supply; scenario-level bindings are retired.
 type EffectiveInputsRequest struct {
 	ProjectID  string                        `json:"project_id,omitempty"`
 	ScenarioID string                        `json:"scenario_id,omitempty"`
 	Groups     []EffectiveInputsGroupRequest `json:"groups,omitempty"`
-	// DataPools overrides base bindings wholesale when scenario_id is set
-	// (including [] to evaluate with no base bindings), or supplies draft base
-	// bindings when evaluating without scenario_id.
+	// DataPools is retired: scenario-level bindings are refused when
+	// non-empty (put bindings under plan_entry or run, or link the data in
+	// the script). An empty list is accepted.
 	DataPools []storage.ScenarioDataPoolBinding `json:"data_pools,omitempty"`
 	// PlanEntry overlays base bindings and parameter overrides for previewing an
 	// execution plan entry (plan_entry.data_pools overlays by alias).
@@ -485,7 +484,6 @@ func (tr *TestRunner) GetTestEffectiveInputs(id string, poolStore dataPoolPersis
 	testID := test.ID
 	status := test.Status
 	projectID := normalizeProjectID(test.ProjectID)
-	scenarioID := strings.TrimSpace(test.ScenarioID)
 	editableVal := testGroupSettingsEditableStatus(status)
 	var frozenInputs *RunInputsSnapshot
 	if !editableVal && test.initialArchiveProvenance != nil && test.initialArchiveProvenance.Inputs != nil {
@@ -516,12 +514,8 @@ func (tr *TestRunner) GetTestEffectiveInputs(id string, poolStore dataPoolPersis
 		return nil, errTestInputsUnavailable
 	}
 
+	// Scenario data bindings are retired: a stored run's bindings are its own.
 	scenarioBindings := scenarioDataPools
-	if len(scenarioBindings) == 0 && scenarioID != "" {
-		if scenario, ok := tr.GetScenario(scenarioID); ok && scenario != nil && normalizeProjectID(scenario.ProjectID) == projectID {
-			scenarioBindings = scenario.DataPools
-		}
-	}
 
 	resGroups, issues, usedLibraryErr := tr.evaluateManagedTestGroupsInputs(
 		projectID,
@@ -632,13 +626,9 @@ func resolveScenarioDraftForEffectiveInputs(req EffectiveInputsRequest, scenario
 			}
 		}
 	}
-	var bindings []storage.ScenarioDataPoolBinding
-	if req.DataPools != nil {
-		bindings = req.DataPools
-	} else if scenario != nil {
-		bindings = scenario.DataPools
-	}
-	return groups, bindings
+	// Scenario data bindings are retired: the base layer has none (a
+	// non-empty top-level data_pools is refused by the handler).
+	return groups, nil
 }
 
 func layerBindings(layer *EffectiveInputsLayer) []storage.ScenarioDataPoolBinding {
@@ -1844,13 +1834,6 @@ func (tr *TestRunner) boundRunInputsSnapshotFromParts(
 	scenarioBindings := cloneScenarioDataPoolBindings(scenarioDataPools)
 	if tr != nil {
 		poolStore = tr.dataPoolStore
-		if len(scenarioBindings) == 0 {
-			if id := strings.TrimSpace(scenarioID); id != "" {
-				if sc, ok := tr.GetScenario(id); ok && sc != nil && normalizeProjectID(sc.ProjectID) == normalizedProjectID {
-					scenarioBindings = sc.DataPools
-				}
-			}
-		}
 	}
 	evalGroups, _, err := tr.evaluateManagedTestGroupsInputs(
 		normalizedProjectID,

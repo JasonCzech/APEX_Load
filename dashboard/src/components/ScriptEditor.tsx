@@ -65,7 +65,6 @@ import { useSecretCatalog } from './useSecretCatalog'
 import { ReferenceFieldContext, type FieldPath, type ReferenceFieldContextValue } from './referenceFieldContext'
 import type { InsertSharedData } from './AuthorInsertDialog'
 import { ScriptDataAliasDetail } from './ScriptDataUsagePanel'
-import { dataBindingMismatches } from './scenarioDataBindingModel'
 import { earlierVariables, scriptActionNames, scriptDataUsage, takenVariableNames, withUniqueResultPrefixes, type DataAliasStep } from './scriptDataUsageModel'
 import { buildDataWorkspaceNav, forEachSourceOptions, resolveDataWorkspaceSelection, sharedDataUsage, type DataWorkspaceSection } from './dataWorkspaceModel'
 import { ForEachSourceContext } from './forEachSourceContext'
@@ -80,7 +79,6 @@ import { useScriptDataPoolLinking } from './useScriptDataPoolLinking'
 import LinkAliasToDataPool from './LinkAliasToDataPool'
 import LinkDataPoolDialogMount from './LinkDataPoolDialogMount'
 import LinkLiveTableDialogMount from './LinkLiveTableDialogMount'
-import { useScriptScenarioBindings } from './useScriptScenarioBindings'
 import { checkFamily, lastStepEvent, replayEventStepKey, replayEventStepPath, replayResolver, type ChecksReplay } from './actionChecksModel'
 import CorrelationReviewDialog from './CorrelationReviewDialog'
 import { applyValueCorrelation, laterUses, stepLayoutKey, suggestValueName, updateStep, type ValueUse } from './responseSelectionModel'
@@ -11405,34 +11403,15 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const dataUsage = useMemo(() => scriptDataUsage(debouncedDataUsageSource.script), [debouncedDataUsageSource.script])
   const scenarioDataUsage = useMemo(() => sharedDataUsage(dataUsage), [dataUsage])
   const forEachSources = useMemo(() => forEachSourceOptions(script, dataUsage, linkedDataPoolColumns), [dataUsage, linkedDataPoolColumns, script])
-  const scenarioBindings = useScriptScenarioBindings(scriptId || undefined, projectId || undefined, scenarioDataUsage.length > 0)
-  const scenarioBindingEntriesFor = useCallback((alias: string) => {
-    const target = alias.trim().toLowerCase()
-    return Array.from(scenarioBindings.byAlias.entries()).flatMap(([key, entries]) =>
-      key.trim().toLowerCase() === target ? entries : [],
-    )
-  }, [scenarioBindings.byAlias])
-  const unboundAliases = useMemo(() => !scriptId || scenarioBindings.status === 'ready'
-    ? new Set(scenarioDataUsage.filter(usage => scenarioBindingEntriesFor(usage.alias).length === 0).map(usage => usage.alias))
-    : undefined, [scenarioBindingEntriesFor, scenarioBindings.status, scenarioDataUsage, scriptId])
-  const mismatchAliases = useMemo(() => {
-    if (!scriptId || scenarioBindings.status !== 'ready') return undefined
-    const mismatches = new Set<string>()
-    for (const usage of scenarioDataUsage) {
-      const entries = scenarioBindingEntriesFor(usage.alias)
-      const need = { ...usage, scripts: ['This script'] }
-      if (entries.some(entry => dataBindingMismatches(entry.binding, need, { columns: [], kind: entry.kind }).length > 0)) {
-        mismatches.add(usage.alias)
-      }
-    }
-    return mismatches
-  }, [scenarioBindingEntriesFor, scenarioBindings.status, scenarioDataUsage, scriptId])
+  // A scenario supplies no data: every name the script uses but does not hold
+  // is supplied at run time, by a plan entry or a run, or not at all.
+  const unboundAliases = useMemo(() => new Set(scenarioDataUsage.map(usage => usage.alias)), [scenarioDataUsage])
   const inspectorStepPath = activeInspectorScope?.subAction ? authorCodeFocus?.stepPath : undefined
   const inspectorStepPathKey = (inspectorStepPath || []).join('/')
   // Only a live-table step's form reads the script's aliases, columns and earlier outputs.
   const inspectorLiveTableContext = useMemo(() => activeInspectorScope?.action.type === 'live_table'
-    ? liveTableFormContext(script, { phase: activeInspectorScope.phase, position: 'before', anchor: { phase: activeInspectorScope.phase, actionIndex: activeInspectorScope.actionIndex, stepPath: inspectorStepPathKey ? inspectorStepPathKey.split('/') : undefined } }, scenarioBindings.byAlias)
-    : undefined, [activeInspectorScope?.action.type, activeInspectorScope?.actionIndex, activeInspectorScope?.phase, inspectorStepPathKey, scenarioBindings.byAlias, script])
+    ? liveTableFormContext(script, { phase: activeInspectorScope.phase, position: 'before', anchor: { phase: activeInspectorScope.phase, actionIndex: activeInspectorScope.actionIndex, stepPath: inspectorStepPathKey ? inspectorStepPathKey.split('/') : undefined } })
+    : undefined, [activeInspectorScope?.action.type, activeInspectorScope?.actionIndex, activeInspectorScope?.phase, inspectorStepPathKey, script])
   // Stored secrets and their bound values, so the picker offers {{secret.NAME:field}}.
   // The bindings dialog bumps the generation after it creates or rebinds one.
   const secretCatalog = useSecretCatalog(projectId, authoringBaseline?.projection.library_placement.application_id || undefined, Boolean(activeInspectorScope), secretCatalogGeneration)
@@ -11875,7 +11854,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   // A new table step at the insertion point: what is set before it, and the names in use.
   const insertSharedData = useMemo((): InsertSharedData => ({
     usage: dataUsage,
-    bindings: scenarioBindings.byAlias,
     context: alias => {
       const anchored = insertPosition !== 'end' && authorCodeFocus?.phase === insertPhase
       const point: InsertionPoint = anchored ? { phase: insertPhase, position: insertPosition, anchor: { phase: insertPhase, actionIndex: authorCodeFocus!.actionIndex, stepPath: authorCodeFocus!.stepPath } } : { phase: insertPhase, position: 'end' }
@@ -11884,11 +11862,11 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         columns: dataUsage.find(usage => usage.alias === alias)?.columns || [],
         taken: takenVariableNames(script),
         names: scriptActionNames(script),
-        earlier: liveTableFormContext(script, point, scenarioBindings.byAlias).outputs,
+        earlier: liveTableFormContext(script, point).outputs,
         variables: earlierVariables(script, point),
       }
     },
-  }), [authorCodeFocus, dataUsage, insertPhase, insertPosition, scenarioBindings.byAlias, script])
+  }), [authorCodeFocus, dataUsage, insertPhase, insertPosition, script])
   // A step the data panel names: select it in the action list.
   const focusDataStep = (step: DataAliasStep) => {
     const { phase, actionIndex, stepPath } = step.position
@@ -13410,9 +13388,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       script,
       sharedUsage: scenarioDataUsage,
       unboundAliases,
-      mismatchAliases,
     }),
-    [mismatchAliases, scenarioDataUsage, script, unboundAliases],
+    [scenarioDataUsage, script, unboundAliases],
   )
   const resolvedDataSelection = useMemo(
     () => resolveDataWorkspaceSelection(
@@ -14596,10 +14573,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         setSharedAssetsDialog(null)
         // Back in the editor: what it shows of them, as they are now.
         if (sharedAssetsDialog.section === 'saved-blocks') void reloadAuthoringComponents()
-        else {
-          scenarioBindings.retry()
-          if (sharedAssetsDialog.section === 'test-data') setDataPoolRefreshKey(nextLinkedDataPoolRefresh())
-        }
+        else if (sharedAssetsDialog.section === 'test-data') setDataPoolRefreshKey(nextLinkedDataPoolRefresh())
       }} /></Suspense></LazyLoadBoundary>}
       {dataPoolLinking.dialog && <LinkDataPoolDialogMount {...dataPoolLinking.dialog} />}
       {dataPoolLinking.liveDialog && <LinkLiveTableDialogMount {...dataPoolLinking.liveDialog} />}
@@ -16035,7 +16009,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                         sharedUsage={scenarioDataUsage}
                         dataUsage={dataUsage}
                         unboundAliases={unboundAliases}
-                        mismatchAliases={mismatchAliases}
                         onMoveDatasetToPool={workspaceTab === 'debug' || !projectId ? undefined : dataPoolLinking.startMove}
                         moveDatasetBlocker={index => datasetPoolMoveBlocker(latestCommittedScriptRef.current, index, {
                           hasUnreviewedRawChanges: hasUnreviewedRawDraft(latestCommittedScriptRef.current.data_sources?.[index], parameterRawDrafts) || hasPendingCellEditsFor(index),
@@ -16048,10 +16021,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                             <ScriptDataAliasDetail
                               item={item}
                               saved={Boolean(scriptId)}
-                              bindings={scenarioBindings}
                               onSelectStep={focusDataStep}
                               alsoDataset={item.suppliedByScript}
-                              onOpenTable={projectId ? (section, resourceId) => setSharedAssetsDialog({ section, resourceId }) : undefined}
                             >
                               <LinkAliasToDataPool item={item} linking={dataPoolLinking.linking} />
                               <details open={item.nativeOperations.length > 0}>

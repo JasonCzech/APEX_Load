@@ -268,3 +268,7 @@ func TestPostgresUpToDateRestartWithMigrationsIssuesNoDDL(t *testing.T) {
 	closePostgresStore(t, openPostgresBootStore(t, scoped))
 	assertQuietRestart(t, "PostgreSQL", reopenPostgresStoreObserved(t, scoped))
 }
+
+func TestPostgresRetireScenarioBindingsMigrationDeletesRows(t *testing.T) {
+	exerciseRetireScenarioBindingsMigration(t, postgresMigrationOpener(t, "retire_bindings"))
+}

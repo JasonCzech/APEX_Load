@@ -605,27 +605,27 @@ export const SCENARIO_FIELD_HELP: Readonly<Record<string, ScenarioFieldHelpEntry
   },
   'data.pool_source': {
     key: 'data.pool_source',
-    label: 'Data pool / New pool creation',
-    scopeLabel: 'Step 4 · Data',
-    whatItDoes: 'Selects a project data pool for a binding or creates and immediately attaches a new empty pool with declared columns.',
+    label: 'Data pool',
+    scopeLabel: 'Run or plan entry binding',
+    whatItDoes: 'Selects the project data pool a run or plan entry binding reads.',
   },
   'data.alias': {
     key: 'data.alias',
     label: 'Binding alias',
-    scopeLabel: 'Per data binding',
+    scopeLabel: 'Run or plan entry binding',
     whatItDoes: 'Maps this dataset to template references like {{data.<alias>.<column>}} across every script group in the scenario.',
     implications: 'Aliases must match what scripts reference and be unique within the scenario.',
   },
   'data.selection_strategy': {
     key: 'data.selection_strategy',
     label: 'Row selection / iteration strategy',
-    scopeLabel: 'Per data binding',
+    scopeLabel: 'Run or plan entry binding',
     whatItDoes: 'Controls whether VUsers read rows sequentially, randomly, uniquely, or consume/lease live table rows dynamically.',
   },
   'data.table_lifetime': {
     key: 'data.table_lifetime',
     label: 'Table lifetime',
-    scopeLabel: 'Per data binding',
+    scopeLabel: 'Run or plan entry binding',
     whatItDoes: 'Selects between an immutable run-start Snapshot, an ephemeral Run-scoped live queue, or a persistent Project live table.',
     options: [
       { value: 'snapshot', label: 'Snapshot (isolated rows)', description: 'Copies rows at launch into a read-only run snapshot.' },

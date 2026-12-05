@@ -49,7 +49,7 @@ function usedByText(uses: SharedAssetScenarioUse[] | undefined, scriptUses?: Sha
   if (!uses) return ''
   const scenarios = new Set(uses.map(use => use.id)).size
   const scripts = new Set((scriptUses || []).map(use => use.id)).size
-  if (scenarios === 0 && scripts === 0) return 'Not used by a script or scenario'
+  if (scenarios === 0 && scripts === 0) return 'Not used by a script'
   const parts = [
     scenarios ? `${scenarios} ${scenarios === 1 ? 'scenario' : 'scenarios'}` : '',
     scripts ? `${scripts} ${scripts === 1 ? 'script' : 'scripts'}` : '',

@@ -39,7 +39,6 @@ var scenarioAuthoredWriterMethods = map[string]bool{
 // those calls. Entries describe how the write is fenced against a concurrent
 // authoring session.
 var scenarioAuthoredWriterCallers = map[string]string{
-	"Server.handleUpdateScenarioDataPools":         "guarded writer: optional If-Match, strict policy",
 	"Server.handleLibraryAssignment":               "guarded writer for scenarios; script placement keeps its own CAS",
 	"Server.handleMonitorBindings":                 "guarded writer: optional If-Match, strict policy",
 	"Server.handleApplyScenarioRuntimeToGroups":    "guarded writer: optional If-Match, strict policy",
@@ -137,7 +136,6 @@ type guardedScenarioWriterCase struct {
 func guardedScenarioWriterCases(id string) []guardedScenarioWriterCase {
 	base := "/api/v1/scenarios/" + id
 	return []guardedScenarioWriterCase{
-		{"PUT /api/v1/scenarios/{id}/data-pools", base + "/data-pools", map[string]any{"data_pools": []any{}}},
 		{"PUT /api/v1/scenarios/{id}/library-assignment", base + "/library-assignment", map[string]any{"application_id": nil, "release_ids": []string{}, "expected_revision": 0}},
 		{"PUT /api/v1/scenarios/{id}/monitor-bindings", base + "/monitor-bindings", map[string]any{}},
 		{"POST /api/v1/scenarios/{id}/runtime/apply-to-groups", base + "/runtime/apply-to-groups", map[string]any{"source_group": 0, "target_groups": []int{}, "fields": []string{"pacing"}}},
@@ -216,7 +214,7 @@ func TestGuardedScenarioWritersHonorIfMatchAndStrictPolicy(t *testing.T) {
 // after admission still refuses the unconditioned write.
 func TestGuardedScenarioWriterRereadsStrictPolicyInTransaction(t *testing.T) {
 	server, store, _, scenario := newScenarioPolicyAvailabilityFixture(t)
-	admission, admitted := server.admitScenarioWriter(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, "/api/v1/scenarios/"+scenario.ID+"/data-pools", nil), scenario.ID, scenario.ProjectID)
+	admission, admitted := server.admitScenarioWriter(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, "/api/v1/scenarios/"+scenario.ID+"/library-assignment", nil), scenario.ID, scenario.ProjectID)
 	if !admitted || !admission.guarded() || admission.guard.Expected != nil {
 		t.Fatalf("unconditioned admission %#v %v", admission, admitted)
 	}
@@ -404,7 +402,7 @@ func TestScenarioSaveAdmitsDurableSources(t *testing.T) {
 func TestGuardedScenarioWriterComparesItsTagInTransaction(t *testing.T) {
 	server, store, _, scenario := newScenarioPolicyAvailabilityFixture(t)
 	_, tag, _ := requireScenarioAuthoringView(t, server, scenario.ID)
-	request := httptest.NewRequest(http.MethodPut, "/api/v1/scenarios/"+scenario.ID+"/data-pools", nil)
+	request := httptest.NewRequest(http.MethodPut, "/api/v1/scenarios/"+scenario.ID+"/library-assignment", nil)
 	request.Header.Set("If-Match", tag)
 	admission, admitted := server.admitScenarioWriter(httptest.NewRecorder(), request, scenario.ID, scenario.ProjectID)
 	if !admitted || !admission.guarded() || admission.guard.Expected == nil {

@@ -106,7 +106,6 @@ export interface ParameterDataDialogProps {
   sharedUsage?: DataAliasUsage[]
   dataUsage?: DataAliasUsage[]
   unboundAliases?: ReadonlySet<string>
-  mismatchAliases?: ReadonlySet<string>
   /** Detail for the selected shared alias; the dialog only chooses which alias. */
   sharedDetail?: ((alias: string) => ReactNode) | null
   onMoveDatasetToPool?: (index: number) => void
@@ -207,7 +206,6 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   onSelectSharedAlias,
   sharedUsage = [],
   unboundAliases,
-  mismatchAliases,
   sharedDetail = null,
   dataEditorMode,
   dataSourceHistory,
@@ -385,8 +383,8 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   }
 
   const nav = useMemo(
-    () => buildDataWorkspaceNav({ script, sharedUsage, unreviewedRawDatasets, unboundAliases, mismatchAliases }),
-    [mismatchAliases, script, sharedUsage, unreviewedRawDatasets, unboundAliases],
+    () => buildDataWorkspaceNav({ script, sharedUsage, unreviewedRawDatasets, unboundAliases }),
+    [script, sharedUsage, unreviewedRawDatasets, unboundAliases],
   )
   const shown = useMemo(() => filterDataWorkspaceNav(nav, parameterSearch), [nav, parameterSearch])
   const selection = useMemo(

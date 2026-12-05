@@ -108,6 +108,21 @@ var schemaMigrations = []schemaMigration{
 	testsExecutionSlotMigration(),
 	slotAwareOwnershipGuardsMigration(),
 	replaySessionLeasesExecutionSlotMigration(),
+	retireScenarioDataPoolBindingsMigration(),
+}
+
+// retireScenarioDataPoolBindingsMigration (107) deletes every scenario data
+// binding. Scenario-level bindings are retired: scripts link their own data,
+// and plan entries and runs carry their own bindings. The table, its sealed
+// triggers and its content-revision tracking stay; deleting a row fires them,
+// so each affected scenario's content revision advances.
+func retireScenarioDataPoolBindingsMigration() schemaMigration {
+	return schemaMigration{
+		version:  107,
+		name:     "retire-scenario-data-pool-bindings",
+		sqlite:   []string{`DELETE FROM scenario_data_pool_bindings`},
+		postgres: []string{`DELETE FROM scenario_data_pool_bindings`},
+	}
 }
 
 // scriptDebugRunsMigration (101) adds saved debug runs (single-user and

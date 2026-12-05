@@ -38,9 +38,6 @@ func TestQueuedRunRevisionUsesImmutableRuntimeScriptAndDataSnapshot(t *testing.T
 			Name: "Primary", ScriptID: script.ID, VUsers: 1,
 			RuntimeSettings: &RuntimeSettingsOverride{Env: map[string]string{"GROUP_TOKEN": "scenario-group-a"}},
 		}},
-		DataPools: []storage.ScenarioDataPoolBinding{{
-			PoolID: pool.ID, PoolName: pool.Name, Alias: "revision_data", AccessMode: "read_only", SelectionStrategy: "sequential",
-		}},
 	}
 	scenario, err := server.runner.StoreScenario(scenarioRequest)
 	if err != nil {
@@ -53,6 +50,10 @@ func TestQueuedRunRevisionUsesImmutableRuntimeScriptAndDataSnapshot(t *testing.T
 		Groups: []CreateGroupEntry{{
 			Name: "Primary", ScriptID: script.ID, VUsers: 1,
 			RuntimeSettings: &RuntimeSettingsOverride{Env: map[string]string{"GROUP_TOKEN": "queued-group-b"}},
+		}},
+		// Scenario data bindings are retired: the run binds its own data.
+		DataPools: []storage.ScenarioDataPoolBinding{{
+			PoolID: pool.ID, PoolName: pool.Name, Alias: "revision_data", AccessMode: "read_only", SelectionStrategy: "sequential",
 		}},
 		creationActor: testCreationActor{Type: "user", Subject: "revision-author"},
 	})

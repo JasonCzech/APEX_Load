@@ -1239,7 +1239,9 @@ func TestGeneratedSwaggerIncludesInferredHandlerContracts(t *testing.T) {
 
 	for path, methods := range spec.Paths {
 		for method, operation := range methods {
-			if (method == "put" || method == "patch") && operation.RequestBody == nil {
+			// The retired scenario binding route answers 410 without reading a body.
+			retired := method == "put" && path == "/api/v1/scenarios/{id}/data-pools"
+			if (method == "put" || method == "patch") && operation.RequestBody == nil && !retired {
 				t.Errorf("%s %s is a body-capable route without a generated request body", method, path)
 			}
 			if (method == "get" || method == "head") && operation.RequestBody != nil {

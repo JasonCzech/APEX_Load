@@ -123,7 +123,7 @@ export default function ScenarioDataBindings({ bindings, pools, scripts, onChang
   return <div className="scenario-data-editor">
     <fieldset className="scenario-data-editor-fields" disabled={disabled}>
     {scriptDetails.loading ? <LoadingState what="script data references" inline /> : scriptDetails.unavailable > 0 && <p role="status">Data requirements could not be inspected for {scriptDetails.unavailable} scripts. Review them in Scripts before running.</p>}
-    <p>Bindings are shared across scenario groups. Reference a column with <code>{'{{data.customers.email}}'}</code>. Each alias identifies one data binding.</p>
+    <p>Bindings are shared across the run's groups. Reference a column with <code>{'{{data.customers.email}}'}</code>. Each alias identifies one data binding.</p>
     {touchedDataBindingErrors(bindings).map(error => <p key={error} role="alert" className="settings-error-inline">{error}</p>)}
     {bindings.length === 0 && <EmptyState compact title={emptyText} hint={emptyHint} />}
     {bindings.map((binding, index) => {

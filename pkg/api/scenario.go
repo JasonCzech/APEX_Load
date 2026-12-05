@@ -413,6 +413,11 @@ func (tr *TestRunner) storeScenarioLockedWithWriter(id string, req CreateScenari
 type scenarioSourceBinder func(snapshot *TestRunner, groups []CreateGroupEntry) error
 
 func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenarioRequest, bind scenarioSourceBinder, writer func(*storage.Scenario, []storage.ScenarioScript, []storage.ScenarioDataPoolBinding) error) (*StoredScenario, error) {
+	// Scenario data bindings are retired; every caller strips or refuses them
+	// first, and this backstop keeps any other path from storing one.
+	if len(req.DataPools) > 0 {
+		return nil, errScenarioDataBindingsRetired
+	}
 	if strings.TrimSpace(req.Name) == "" {
 		return nil, fmt.Errorf("scenario name is required")
 	}
@@ -623,7 +628,7 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 					groupName = testGroups[i].Name
 				}
 				if _, vErr := validateGroupParameterOverridesForSave(i, groupName, stored.Script, groups[i].ParameterOverrides, aliases); vErr != nil {
-					overrideErr = vErr
+					overrideErr = scenarioOverrideDataSourceHint(vErr)
 					break
 				}
 			}
@@ -2090,4 +2095,23 @@ func (tr *TestRunner) removeRefusedScenarioCopy(id string, updatedAt time.Time, 
 		}
 	}
 	return errScenarioCopyCredentialRetired
+}
+
+// scenarioOverrideDataSourceHint explains a scenario parameter override that
+// reads a data name the script does not hold: before scenario data bindings
+// were retired, a scenario binding could supply it.
+func scenarioOverrideDataSourceHint(err error) error {
+	if err == nil || !strings.Contains(err.Error(), "data_source") || !strings.Contains(err.Error(), "does not exist") {
+		return err
+	}
+	return fmt.Errorf("%w; a scenario override reads only data its script holds (scenario data bindings are retired)", err)
+}
+
+// runOverrideDataSourceHint explains the same error when a run is created: a
+// scenario that named data its bindings supplied can no longer start.
+func runOverrideDataSourceHint(err error) error {
+	if err == nil || !strings.Contains(err.Error(), "data_source") || !strings.Contains(err.Error(), "does not exist") {
+		return err
+	}
+	return fmt.Errorf("%w; scenario data bindings are retired, so a parameter override reads only data its script holds or this run binds", err)
 }

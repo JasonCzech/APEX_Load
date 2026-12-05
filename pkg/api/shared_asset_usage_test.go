@@ -66,7 +66,8 @@ func TestSharedAssetUsageReportsEachAssetsUsers(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d %s", w.Code, w.Body)
 	}
-	pools := map[string][]SharedAssetScenarioUse{"usage-pool": {{ID: "usage-scenario", Name: "Checkout run", Alias: "customers"}}}
+	// Scenario data bindings are retired: a leftover binding row is not a use.
+	pools := map[string][]SharedAssetScenarioUse{}
 	tables := map[string][]SharedAssetScenarioUse{}
 	repositories := map[string][]SharedAssetScriptUse{"object-repo-pages": {{ID: "usage-recorded", Name: "Recorded"}}}
 	rulesets := map[string]SharedAssetRulesetUse{"usage-rules": {

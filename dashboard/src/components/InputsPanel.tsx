@@ -114,8 +114,8 @@ const PARAMETERS_INTRO = "Adjust each group's parameters for this scenario. Runs
 
 const INTRO: Record<InputLayer, string> = {
   scenario: 'Choose where each script group reads its data and adjust its parameters for this scenario. Runs, schedules and plan entries of the scenario start from these.',
-  plan_entry: "Change the data and parameters this entry's run uses. Anything you do not change comes from the scenario.",
-  run: 'Change the data and parameters for this run only. Anything you do not change comes from the scenario.',
+  plan_entry: "Change the data and parameters this entry's run uses. Anything you do not change comes from the scenario and its scripts.",
+  run: 'Change the data and parameters for this run only. Anything you do not change comes from the scenario and its scripts.',
 }
 
 const BINDINGS_HEADING: Record<InputLayer, string> = {
@@ -126,19 +126,19 @@ const BINDINGS_HEADING: Record<InputLayer, string> = {
 
 const BINDINGS_HELP: Record<InputLayer, string> = {
   scenario: "A binding supplies one alias to every group. Reference a column as {{data.alias.column}}. A binding with the same alias as a script's own data source replaces that source.",
-  plan_entry: "A binding here replaces the scenario's binding for the same alias; the scenario's other bindings stay.",
-  run: "A binding here replaces the scenario's binding for the same alias; the scenario's other bindings stay for this run.",
+  plan_entry: "A binding here replaces the data a script supplies under the same name; the scripts' other data stays.",
+  run: "A binding here replaces the data a script supplies under the same name; the scripts' other data stays for this run.",
 }
 
 const BINDINGS_EMPTY: Record<InputLayer, { title: string; hint: string } | undefined> = {
   scenario: undefined,
   plan_entry: {
     title: 'No data bindings changed for this entry.',
-    hint: 'Inherited scenario bindings still apply unless replaced here.',
+    hint: 'Scripts use their own data unless a binding here replaces it.',
   },
   run: {
     title: 'No data bindings changed for this run.',
-    hint: 'Scenario and execution plan bindings still apply unless replaced here.',
+    hint: 'Script data and execution plan bindings still apply unless replaced here.',
   },
 }
 

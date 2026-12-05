@@ -125,7 +125,6 @@ describe('dataWorkspaceModel', () => {
       script: withRefs,
       sharedUsage: shared,
       unboundAliases: new Set(['ORDERS']),
-      mismatchAliases: new Set(['USERS', 'work']),
     })
 
     expect(nav.parameters[0].typeChip).toBe('FILE')
@@ -134,10 +133,10 @@ describe('dataWorkspaceModel', () => {
     expect(nav.parameters[2].subtitle).toBe('2 refs · 1 action')
 
     const usersNav = nav.shared.find(item => item.alias === 'users')
-    expect(usersNav?.badges).toEqual(['Binding mismatch', 'Also a dataset in this script'])
-    expect(usersNav?.badgeTone).toBe('warning')
+    expect(usersNav?.badges).toEqual(['Also a dataset in this script'])
+    expect(usersNav?.badgeTone).toBe('info')
     expect(nav.shared.find(item => item.alias === 'orders')?.badge).toBe('Not supplied')
-    expect(nav.shared.find(item => item.alias === 'work')?.badge).toBe('Binding mismatch')
+    expect(nav.shared.find(item => item.alias === 'work')?.badge).toBeUndefined()
   })
 
   it('filters sections case-insensitively across labels, subtitles, and badges', () => {

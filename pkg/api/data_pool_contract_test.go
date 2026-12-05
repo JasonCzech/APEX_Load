@@ -195,48 +195,6 @@ func (s *dataPoolReadCountingStore) ListDataPoolRows(poolID string) ([]*storage.
 	return s.delegate.ListDataPoolRows(poolID)
 }
 
-func TestCreateTestCanonicalizesLegacyStoredScenarioBinding(t *testing.T) {
-	server, scriptID, poolID := seedDataPoolContractServer(t)
-	scenario, err := server.runner.StoreScenario(CreateScenarioRequest{
-		Name: "Legacy pool scenario", Duration: "1m",
-		Groups: []CreateGroupEntry{{ScriptID: scriptID, VUsers: 1}},
-		DataPools: []storage.ScenarioDataPoolBinding{{
-			PoolID: poolID, Alias: "customers", AccessMode: "read_only", SelectionStrategy: "sequential",
-		}},
-	})
-	if err != nil {
-		t.Fatalf("StoreScenario: %v", err)
-	}
-	// Simulate a row authored before the read-only contract. The persistence
-	// layer intentionally remains capable of loading historical values.
-	if err := server.store.SaveScenarioDataPoolBindings(scenario.ID, []storage.ScenarioDataPoolBinding{{
-		ID: "legacy-scenario-binding", ScenarioID: scenario.ID, PoolID: poolID, Alias: "customers",
-		AccessMode: "consume", SelectionStrategy: "sequential", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-	}}); err != nil {
-		t.Fatalf("SaveScenarioDataPoolBindings(legacy): %v", err)
-	}
-
-	restarted := NewTestRunner(2, NewHub(), server.store)
-	legacy, ok := restarted.GetScenario(scenario.ID)
-	if !ok || len(legacy.DataPools) != 1 || legacy.DataPools[0].AccessMode != "consume" {
-		t.Fatalf("legacy scenario was not restored as authored: found=%t scenario=%+v", ok, legacy)
-	}
-	created, err := restarted.CreateTest(CreateTestRequest{ScenarioID: scenario.ID})
-	if err != nil {
-		t.Fatalf("CreateTest(legacy scenario): %v", err)
-	}
-	if len(created.DataPools) != 1 || created.DataPools[0].AccessMode != "read_only" {
-		t.Fatalf("legacy scenario run bindings = %+v, want canonical read_only snapshot", created.DataPools)
-	}
-	durable, err := server.store.GetTest(created.ID)
-	if err != nil {
-		t.Fatalf("GetTest: %v", err)
-	}
-	if len(durable.DataPools) != 1 || durable.DataPools[0].AccessMode != "read_only" {
-		t.Fatalf("durable run bindings = %+v, want canonical read_only snapshot", durable.DataPools)
-	}
-}
-
 func TestQueuedRevisionTreatsReorderedLegacyModesAsImmutableReadOnlySnapshot(t *testing.T) {
 	server, scriptID, firstPoolID := seedDataPoolContractServer(t)
 	now := time.Now().UTC()

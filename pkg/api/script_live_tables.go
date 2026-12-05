@@ -682,8 +682,7 @@ func (tr *TestRunner) groupSourceScriptLocked(group CreateGroupEntry, revisionSo
 // name, is script < execution plan entry < run: a name the request already
 // binds keeps that binding (and the declaration is marked overridden unless
 // the binding is exactly the declared one, as an unchanged revision carries
-// it over). Until scenario bindings are retired, a binding the scenario
-// supplies counts as an explicit one too. Conflicts between scripts refuse
+// it over). Conflicts between scripts refuse
 // the run unless the name is overridden.
 //
 // A revision drops the bindings its source run derived from declarations

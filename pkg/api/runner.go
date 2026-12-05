@@ -2031,18 +2031,20 @@ type StoredScenario struct {
 	// sets the live budgets of every run created from this scenario, unless
 	// the run's request names another; empty uses the system threshold
 	// settings.
-	TelemetryBudgetPolicyID string                            `json:"telemetry_budget_policy_id,omitempty"`
-	Scripts                 []ScenarioScriptRef               `json:"scripts"`
-	Schedules               []*storage.ScenarioSchedule       `json:"schedules,omitempty"`
-	DataPools               []storage.ScenarioDataPoolBinding `json:"data_pools,omitempty"`
-	CreatedAt               time.Time                         `json:"created_at"`
-	UpdatedAt               time.Time                         `json:"updated_at"`
-	ScriptCount             int                               `json:"script_count"`
-	ResultCount             int                               `json:"result_count,omitempty"`
-	AssociatedReleases      []ReleaseRef                      `json:"associated_releases,omitempty"`
-	LastRunTestID           string                            `json:"last_run_test_id,omitempty"`
-	LastRunAt               *time.Time                        `json:"last_run_at,omitempty"`
-	LastRunEndedAt          *time.Time                        `json:"last_run_ended_at,omitempty"`
+	TelemetryBudgetPolicyID string                      `json:"telemetry_budget_policy_id,omitempty"`
+	Scripts                 []ScenarioScriptRef         `json:"scripts"`
+	Schedules               []*storage.ScenarioSchedule `json:"schedules,omitempty"`
+	// DataPools holds leftover binding rows for internal reloads only.
+	// Scenario data bindings are retired, so the field is never serialized.
+	DataPools          []storage.ScenarioDataPoolBinding `json:"-"`
+	CreatedAt          time.Time                         `json:"created_at"`
+	UpdatedAt          time.Time                         `json:"updated_at"`
+	ScriptCount        int                               `json:"script_count"`
+	ResultCount        int                               `json:"result_count,omitempty"`
+	AssociatedReleases []ReleaseRef                      `json:"associated_releases,omitempty"`
+	LastRunTestID      string                            `json:"last_run_test_id,omitempty"`
+	LastRunAt          *time.Time                        `json:"last_run_at,omitempty"`
+	LastRunEndedAt     *time.Time                        `json:"last_run_ended_at,omitempty"`
 	// ContentRevision and AuthoringProjection are set on create and save
 	// responses from the snapshot read in the write transaction, and on an
 	// idempotent create replay only when the durable snapshot is the state in
@@ -2807,9 +2809,9 @@ type CreateTestRequest struct {
 	// JointEvidence chooses the run's joint evidence v4 projection.
 	JointEvidence *engine.JointProjection `json:"joint_evidence,omitempty"`
 	Groups        []CreateGroupEntry      `json:"groups,omitempty"`
-	// DataPools, when non-nil (including an empty array []), supplies the
-	// complete data-pool binding list for the run, replacing any bindings
-	// inherited from scenario_id. Omit or pass null to inherit scenario bindings.
+	// DataPools is the run's own data-pool binding list: each binding replaces
+	// the data a script supplies under the same data name. A scenario supplies
+	// no bindings (they are retired).
 	DataPools []storage.ScenarioDataPoolBinding `json:"data_pools,omitempty"`
 	// Single-script shorthand (backwards compatible)
 	ScriptID string `json:"script_id,omitempty"`
@@ -2868,12 +2870,7 @@ type CreateTestRequest struct {
 	// allowLegacyDataPoolModes is set only by trusted materializers reading
 	// already-durable snapshots (currently execution plans). New API payloads
 	// must never set it and remain subject to the strict read-only contract.
-	allowLegacyDataPoolModes bool
-	// dataPoolOverridesByAlias makes DataPools overrides of the scenario's
-	// bindings, matched by alias, rather than the run's whole binding list. Set
-	// by execution-plan entries, whose overrides leave the scenario's other
-	// bindings (its live tables included) in place.
-	dataPoolOverridesByAlias    bool
+	allowLegacyDataPoolModes    bool
 	planEntryParameterOverrides map[string]map[string]dsl.ParameterPatch
 	// runtimeLayersOverScenario makes RuntimeSettings an override layered over
 	// the scenario's root runtime row (mergeRuntimeSettings) rather than its
