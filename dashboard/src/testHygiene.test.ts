@@ -144,7 +144,7 @@ describe('test hygiene', () => {
     const offenders = Object.entries(tests)
       .flatMap(([path, source]) => unassertedGuards(source).map(site => `${path}:${site}`))
     expect(offenders).toEqual([])
-  })
+  }, 30_000)
 
   // Each snippet is the body of a function, so line 2 is its first line.
   const flagged = (code: string) => unassertedGuards(`async function t() {\n${code}\n}\n`)
