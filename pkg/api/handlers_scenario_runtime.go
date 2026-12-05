@@ -453,7 +453,7 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 				persisted, committed, err := guardedStore.UpdateScenarioWithDataPoolBindingsGuarded(
 					toSave,
 					scripts,
-					append([]storage.ScenarioDataPoolBinding(nil), stored.DataPools...),
+					nil, // scenario data bindings are retired
 					stored.UpdatedAt,
 					*guard[0],
 				)
@@ -468,7 +468,7 @@ func (tr *TestRunner) ApplyScenarioRuntimeToGroups(id string, req ApplyRuntimeTo
 				persisted, err := store.UpdateScenarioWithDataPoolBindingsIfUnchanged(
 					toSave,
 					scripts,
-					append([]storage.ScenarioDataPoolBinding(nil), stored.DataPools...),
+					nil, // scenario data bindings are retired
 					stored.UpdatedAt,
 				)
 				if err != nil {

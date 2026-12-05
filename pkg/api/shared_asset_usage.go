@@ -129,21 +129,9 @@ func (s *Server) handleSharedAssetUsage(w http.ResponseWriter, r *http.Request) 
 	response := SharedAssetUsageResponse{ProjectID: projectID}
 
 	if kinds["data_pools"] || kinds["live_tables"] {
-		bindings, err := store.ListProjectSharedAssetBindings(projectID)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to list data bindings: "+err.Error())
-			return
-		}
+		// Scenario data bindings are retired: no scenario uses a pool or a
+		// project live table directly. The maps stay in the response, empty.
 		pools, tables := map[string][]SharedAssetScenarioUse{}, map[string][]SharedAssetScenarioUse{}
-		for _, binding := range bindings {
-			use := SharedAssetScenarioUse{ID: binding.ScenarioID, Name: binding.ScenarioName, Alias: binding.Alias, Archived: binding.Archived}
-			if binding.PoolID != "" {
-				pools[binding.PoolID] = append(pools[binding.PoolID], use)
-			}
-			if binding.ProjectTableID != "" {
-				tables[binding.ProjectTableID] = append(tables[binding.ProjectTableID], use)
-			}
-		}
 		if kinds["data_pools"] {
 			response.DataPools = &pools
 			linked := map[string][]SharedAssetDataPoolScriptUse{}

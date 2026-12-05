@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 
@@ -669,7 +668,7 @@ func (tr *TestRunner) planEntryParameterOverrideError(entry storage.ExecutionPla
 	}
 	sort.Strings(keys)
 
-	combinedAliases := slices.Concat(dataBindingAliases(scenario.DataPools), dataBindingAliases(entry.DataPools))
+	combinedAliases := dataBindingAliases(entry.DataPools)
 
 	for _, key := range keys {
 		target, exists := byNormName[normalizeEffectiveGroupName(key)]

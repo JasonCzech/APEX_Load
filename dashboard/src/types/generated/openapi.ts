@@ -140726,11 +140726,6 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
-      "500": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
       "default": {
         content?: never;
       };
@@ -248320,62 +248315,11 @@ export interface operations {
       "path": {
         "id": string;
       };
-      "header"?: {
-        "If-Match"?: string;
-      };
     };
-    requestBody: {
-      content: {
-        "application/json": {
-          "data_pools"?: Array<{
-            "access_mode"?: string;
-            "alias"?: string;
-            "created_at"?: string;
-            "id"?: string;
-            "live_options"?: ({
-              "columns"?: Array<string>;
-              "durability"?: string;
-              "empty_policy"?: string;
-              "end_mode"?: string;
-              "lease_ttl_ms"?: number;
-              "max_bytes"?: number;
-              "max_delivery_attempts"?: number;
-              "max_lease_lifetime_ms"?: number;
-              "max_receipts"?: number;
-              "max_result_bytes"?: number;
-              "max_rows"?: number;
-              "operation_timeout_ms"?: number;
-              "output_pool_name"?: string;
-              "profile"?: string;
-              "retry_window_ms"?: number;
-              "seed_policy"?: string;
-              "seed_run_id"?: string;
-              "wait_ms"?: number;
-            }) | null;
-            "pool_id"?: string;
-            "pool_name"?: string;
-            "project_table_id"?: string;
-            "scenario_id"?: string;
-            "scope"?: string;
-            "selection_strategy"?: string;
-            "updated_at"?: string;
-          }>;
-        };
-      };
-    };
+    requestBody?: never;
     responses: {
-      "200": {
-        headers: {
-          "ETag"?: string;
-        };
-        content: {
-          "application/json": Record<string, unknown>;
-        };
-      };
-      "400": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
+      "2XX": {
+        content?: never;
       };
       "401": {
         content: {
@@ -248387,48 +248331,8 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
-      "404": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      "409": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      "412": {
-        content: {
-          "application/json": {
-            "error": string;
-          };
-        };
-      };
-      "413": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      "428": {
-        content: {
-          "application/json": {
-            "error": string;
-          };
-        };
-      };
-      "501": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      "503": {
-        content: {
-          "application/json": {
-            "code"?: "scenario_save_outcome_unknown" | "scenario_writer_if_match_unavailable" | "scenario_save_strict_policy_unavailable";
-            "error": string;
-            "ref"?: string;
-          };
-        };
+      "410": {
+        content?: never;
       };
       "default": {
         content?: never;

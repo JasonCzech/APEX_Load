@@ -413,6 +413,11 @@ func (tr *TestRunner) storeScenarioLockedWithWriter(id string, req CreateScenari
 type scenarioSourceBinder func(snapshot *TestRunner, groups []CreateGroupEntry) error
 
 func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenarioRequest, bind scenarioSourceBinder, writer func(*storage.Scenario, []storage.ScenarioScript, []storage.ScenarioDataPoolBinding) error) (*StoredScenario, error) {
+	// Scenario data bindings are retired; every caller strips or refuses them
+	// first, and this backstop keeps any other path from storing one.
+	if len(req.DataPools) > 0 {
+		return nil, errScenarioDataBindingsRetired
+	}
 	if strings.TrimSpace(req.Name) == "" {
 		return nil, fmt.Errorf("scenario name is required")
 	}

@@ -2868,12 +2868,7 @@ type CreateTestRequest struct {
 	// allowLegacyDataPoolModes is set only by trusted materializers reading
 	// already-durable snapshots (currently execution plans). New API payloads
 	// must never set it and remain subject to the strict read-only contract.
-	allowLegacyDataPoolModes bool
-	// dataPoolOverridesByAlias makes DataPools overrides of the scenario's
-	// bindings, matched by alias, rather than the run's whole binding list. Set
-	// by execution-plan entries, whose overrides leave the scenario's other
-	// bindings (its live tables included) in place.
-	dataPoolOverridesByAlias    bool
+	allowLegacyDataPoolModes    bool
 	planEntryParameterOverrides map[string]map[string]dsl.ParameterPatch
 	// runtimeLayersOverScenario makes RuntimeSettings an override layered over
 	// the scenario's root runtime row (mergeRuntimeSettings) rather than its

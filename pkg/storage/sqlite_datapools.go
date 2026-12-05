@@ -518,13 +518,8 @@ func (s *SQLiteStore) deleteDataPool(id string, expect *DataPoolExpectation) err
 			return ErrDataPoolChanged
 		}
 	}
-	var bindingCount int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM scenario_data_pool_bindings WHERE pool_id = ?`, id).Scan(&bindingCount); err != nil {
-		return err
-	}
-	if bindingCount > 0 {
-		return &DataPoolInUseError{message: "data pool is bound to one or more scenarios"}
-	}
+	// Scenario data bindings are retired (migration 107 deleted them), so
+	// only script links keep a pool.
 	// The project row lock taken above pairs with script writes, which take it
 	// before checking their links: no script can link this pool after the scan.
 	linkingScripts, linkCount, err := scriptsLinkingDataPoolTx(tx, id)
