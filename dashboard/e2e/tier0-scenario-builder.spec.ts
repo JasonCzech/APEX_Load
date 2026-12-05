@@ -78,7 +78,7 @@ test('[U09] the five-step scenario builder preserves the draft and reviews the s
   await vusers.fill('17')
 
   await steps.getByRole('button', { name: /^Data/ }).click()
-  await expect(page.getByRole('heading', { level: 4, name: 'Test data and parameters' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 4, name: 'Test data', exact: true })).toBeVisible()
   // One way to add a binding: nothing to choose until one is added.
   await expect(page.getByRole('button', { name: 'Add data binding', exact: true })).toBeVisible()
   await expect(page.getByRole('combobox', { name: 'Data pool' })).toHaveCount(0)
