@@ -31,7 +31,7 @@ export type AppView = AppWorkspaceScope & (
   // with its workflow and Start new category), Recording Studio (record,
   // with its method and optional open session) and an unsaved draft (draft,
   // which a reload cannot restore and so opens the builder).
-  | { page: 'scripts'; mode?: 'list' | 'create' | 'record' | 'draft' | 'edit' | 'import'; scriptId?: string; scriptWorkspace?: 'author' | 'debug'; scriptTab?: string; importLauncher?: string; importMode?: string; workflow?: ScriptsBuilderWorkflow; category?: ScriptsBuilderCategory; method?: ScriptsRecordMethod; session?: string; returnTo?: string }
+  | { page: 'scripts'; mode?: 'list' | 'create' | 'record' | 'draft' | 'edit' | 'import'; scriptId?: string; scriptWorkspace?: 'author' | 'debug'; scriptTab?: string; scriptDataSource?: string; scriptParameter?: string; importLauncher?: string; importMode?: string; workflow?: ScriptsBuilderWorkflow; category?: ScriptsBuilderCategory; method?: ScriptsRecordMethod; session?: string; returnTo?: string }
   | { page: 'swagger'; search?: string; category?: string; method?: string; access?: 'my' }
   | { page: 'recorder-panel'; sessionId: string; folderId?: string }
   | { page: 'test'; testId: string; tab?: TestWorkspaceTabID }
@@ -381,7 +381,14 @@ export function parseAppViewFromHash(hash: string): AppView {
     const editScoped = mode === 'edit' && Boolean(scriptId)
     const rawWorkspace = editScoped ? params.get('workspace') : null
     const rawTab = editScoped ? params.get('tab') : null
-    const normalizedTab = normalizeScriptEditorTab(rawTab)
+    // One-shot focus on a dataset or parameter of the saved script; it opens the data tab.
+    const focusParam = (name: string) => {
+      const value = editScoped ? params.get(name)?.trim() : undefined
+      return value && value.length <= 256 ? value : undefined
+    }
+    const scriptDataSource = focusParam('dataSource')
+    const scriptParameter = focusParam('parameter')
+    const normalizedTab = scriptDataSource || scriptParameter ? 'parameter-data' : normalizeScriptEditorTab(rawTab)
     const validReturnTo = sanitizeReturnToOrigin(params.get('returnTo'), 'scripts')
     return {
       page: 'scripts',
@@ -393,6 +400,8 @@ export function parseAppViewFromHash(hash: string): AppView {
       ...(scriptId ? { scriptId } : {}),
       ...(rawWorkspace === 'author' || rawWorkspace === 'debug' ? { scriptWorkspace: rawWorkspace } : {}),
       ...(normalizedTab ? { scriptTab: normalizedTab } : {}),
+      ...(scriptDataSource ? { scriptDataSource } : {}),
+      ...(scriptParameter ? { scriptParameter } : {}),
       ...(validReturnTo ? { returnTo: validReturnTo } : {}),
       ...workspaceScope,
     }
@@ -635,6 +644,8 @@ export function viewToLocationHash(view: AppView): string {
     if (view.scriptId) params.set('scriptId', view.scriptId)
     if (view.mode === 'edit' && view.scriptId && view.scriptWorkspace) params.set('workspace', view.scriptWorkspace)
     if (view.mode === 'edit' && view.scriptId && view.scriptTab) params.set('tab', view.scriptTab)
+    if (view.mode === 'edit' && view.scriptId && view.scriptDataSource) params.set('dataSource', view.scriptDataSource)
+    if (view.mode === 'edit' && view.scriptId && view.scriptParameter) params.set('parameter', view.scriptParameter)
     const validReturnTo = sanitizeReturnToOrigin(view.returnTo, 'scripts')
     if (validReturnTo) params.set('returnTo', validReturnTo)
     appendWorkspaceScope(params, view)
